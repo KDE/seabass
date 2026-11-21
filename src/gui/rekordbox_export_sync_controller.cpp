@@ -659,8 +659,8 @@ void RekordboxExportSyncController::stageSelected()
         const auto e = std::get<PlaylistCreate>(*rows[i].edit);
         if (const auto d = reusedDeleteOf.find(e.pdbId); d != reusedDeleteOf.end()) {
             const std::string oldPath = domain::parseReusedPlaylistItemKey(rows[d->second].header.key)->recordedPath;
-            planned.push_back({{d->second}, true, [enginePath, oldPath](int) -> std::unique_ptr<PendingChange> {
-                                   return deleteEnginePlaylistChange(enginePath, oldPath);
+            planned.push_back({{d->second}, true, [enginePath, oldPath](int hint) -> std::unique_ptr<PendingChange> {
+                                   return deleteEnginePlaylistChange(enginePath, oldPath, hint);
                                }});
             deletedEarly.insert(d->second);
         }
@@ -808,8 +808,8 @@ void RekordboxExportSyncController::stageSelected()
         // would find nothing and be skipped as if done.
         const auto &e = std::get<PlaylistDelete>(*rows[i].edit);
         const std::string path = domain::pathAfterRenames(e.pathNow.empty() ? e.path : e.pathNow, stagedRenames);
-        planned.push_back({{i}, true, [enginePath, path](int) -> std::unique_ptr<PendingChange> {
-                               return deleteEnginePlaylistChange(enginePath, path);
+        planned.push_back({{i}, true, [enginePath, path](int hint) -> std::unique_ptr<PendingChange> {
+                               return deleteEnginePlaylistChange(enginePath, path, hint);
                            }});
     }
     for (std::size_t i : removals) {

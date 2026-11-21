@@ -194,10 +194,11 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
-std::unique_ptr<PendingChange> deleteEnginePlaylistChange(QString enginePath, std::string path)
+std::unique_ptr<PendingChange> deleteEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint)
 {
     auto change = std::make_unique<DeletePlaylistChange>(QString(), std::move(enginePath), std::move(path),
-                                                         QStringList{QStringLiteral("engine")});
+                                                         QStringList{QStringLiteral("engine")},
+        QStringLiteral("addcue"), itemCountHint, rekordboxExportSyncOwner().toStdString());
     // A folder's delete comes after the deletes of what rekordbox deleted
     // inside it (deepest first), and takes along what is left, as before.
     change->takeAlongWhatIsBelow();
