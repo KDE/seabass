@@ -650,8 +650,12 @@ void RekordboxExportSyncController::stageSelected()
                                return std::make_unique<AddEngineTrackChange>(enginePath, e.rekordbox, probe, hint);
                            }});
     }
+    // Every rename staged, in its order: what a later delete's path has
+    // been through when it applies (#112).
+    std::vector<std::pair<std::string, std::string>> stagedRenames;
     for (std::size_t i : renames) {
         const auto e = std::get<PlaylistRename>(*rows[i].edit);
+        stagedRenames.emplace_back(e.fromPath, e.toPath);
         planned.push_back({{i}, true, [enginePath, e](int hint) -> std::unique_ptr<PendingChange> {
                                return std::make_unique<RenameEnginePlaylistChange>(enginePath, e.fromPath, e.toPath,
                                                                                    hint);
@@ -769,9 +773,15 @@ void RekordboxExportSyncController::stageSelected()
     metadataChanges(metadataToEngine, true);
     cueChanges(cuesToEngine, true);
     for (std::size_t i : deletes) {
-        const auto e = std::get<PlaylistDelete>(*rows[i].edit);
-        planned.push_back({{i}, true, [enginePath, e](int) -> std::unique_ptr<PendingChange> {
-                               return deleteEnginePlaylistChange(enginePath, e.path);
+        // Where Engine has the playlist when the delete applies: its path
+        // before the save through the renames staged before it, not the
+        // planner's path after every rename of the plan (#112). A rename
+        // left unticked above it leaves it where it is, and a delete there
+        // would find nothing and be skipped as if done.
+        const auto &e = std::get<PlaylistDelete>(*rows[i].edit);
+        const std::string path = domain::pathAfterRenames(e.pathNow.empty() ? e.path : e.pathNow, stagedRenames);
+        planned.push_back({{i}, true, [enginePath, path](int) -> std::unique_ptr<PendingChange> {
+                               return deleteEnginePlaylistChange(enginePath, path);
                            }});
     }
     for (std::size_t i : removals) {

@@ -384,14 +384,7 @@ private:
 
     std::string pathAfterRenames(std::string path) const
     {
-        for (const auto &[from, to] : renamesInOrder) {
-            if (path == from) {
-                path = to;
-            } else if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '/') {
-                path = to + path.substr(from.size());
-            }
-        }
-        return path;
+        return domain::pathAfterRenames(std::move(path), renamesInOrder);
     }
 
     void index()
@@ -1030,6 +1023,7 @@ private:
                 PlaylistDelete del;
                 del.pdbId = b->id;
                 del.path = pathAfterRenames(b->path);
+                del.pathNow = b->path;
                 del.folder = b->folder;
                 const auto members = eMembers.find(b->path);
                 del.engineMembers = members == eMembers.end() ? 0 : static_cast<int>(members->second.size());
@@ -2363,6 +2357,18 @@ bool EngineUpdateProposal::onlyCues() const
 EngineUpdateProposal EngineUpdatePlanner::plan(const EngineUpdateInput &input)
 {
     return Planner(input).run();
+}
+
+std::string pathAfterRenames(std::string path, const std::vector<std::pair<std::string, std::string>> &renames)
+{
+    for (const auto &[from, to] : renames) {
+        if (path == from) {
+            path = to;
+        } else if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '/') {
+            path = to + path.substr(from.size());
+        }
+    }
+    return path;
 }
 
 std::string engineUpdateStateHash(std::string_view canonicalState)
