@@ -219,7 +219,8 @@ int main(int argc, char **argv)
         std::cout << "case 4 (a path two playlists spell: create, rename and delete refuse it) OK\n";
     }
 
-    // 5. Sync takes along what is below a playlist it deletes.
+    // 5. Sync never takes along what is below a playlist it deletes (#137): the
+    //    save is refused whole, naming what is below.
     {
         (void)infrastructure::engine::createEnginePlaylist(library, "Sync Parent/Child");
         using infrastructure::engine::enginePlaylistCountAtPath;
@@ -229,10 +230,10 @@ int main(int argc, char **argv)
         std::cerr << "case 5: applied " << r.appliedIds.size() << ", skipped " << r.skippedIds.size()
                   << ", \"Sync Parent/Child\" there " << enginePlaylistCountAtPath(library, "Sync Parent/Child")
                   << " times\n";
-        assert(r.error.isEmpty() && r.appliedIds.size() == 1 && r.skippedIds.isEmpty());
-        assert(enginePlaylistCountAtPath(library, "Sync Parent") == 0);
-        assert(enginePlaylistCountAtPath(library, "Sync Parent/Child") == 0 && "the playlist inside went with it");
-        std::cout << "case 5 (Sync's delete takes along what is below the playlist) OK\n";
+        assert(!r.error.isEmpty() && r.error.contains(QStringLiteral("Sync Parent/Child")) && r.appliedIds.isEmpty());
+        assert(enginePlaylistCountAtPath(library, "Sync Parent") == 1);
+        assert(enginePlaylistCountAtPath(library, "Sync Parent/Child") == 1 && "the playlist inside stays");
+        std::cout << "case 5 (Sync's delete refuses to take along what is below the playlist) OK\n";
     }
 
     std::cout << "engine_playlist_changes_test: all cases passed\n";

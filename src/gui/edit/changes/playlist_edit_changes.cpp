@@ -648,7 +648,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, m_label);
             const int there = requireOneEnginePlaylist(session.writeRoot(), m_playlist);
-            if (!m_takeAlongWhatIsBelow && there > 0 && enginePlaylistsBelow(session.writeRoot(), m_playlist)) {
+            if (there > 0 && enginePlaylistsBelow(session.writeRoot(), m_playlist)) {
                 leftAlone.push_back("Engine's \"" + m_playlist + "\" holds other playlists");
             } else if (there > 0) {
                 // Engine spells it, so the delete must take it: a delete

@@ -45,6 +45,12 @@
 //           folder under an open conflict waits for its answer, and a
 //           folder left out of Engine is not made with it
 //           (testCreateInConflictedFolder).
+// foldermovedout  Not a hardware step (#137): a folder's delete goes with
+//           the move of a playlist out of it; the move unticked, the
+//           playlist survives (testFolderDeleteWithUntickedMoveOut).
+// folderholdsown  Not a hardware step (#137): a folder's delete is refused
+//           while Engine's copy holds a playlist of its own, by the plan
+//           and by the save (testFolderDeleteHoldingEngineOwn).
 // kindrefused  Not a hardware step (#124): nothing inside a refused folder
 //           is made by a save (testKindChangedRefused).
 //
@@ -1307,6 +1313,250 @@ const d::BaselineTrack *recordedTrack(const d::RekordboxBaseline &record, const 
     return nullptr;
 }
 
+// #137's stick: the record and Engine as if "T73 Order" had sat in a folder
+// "T73 Old Home" (an id export.pdb does not have, so rekordbox deleted the
+// folder) and rekordbox had moved it out to the top level. With `moved`
+// false, "T73 Order" stays where it is and the folder is empty in the
+// record. Gives the folder's id and "T73 Order"'s.
+std::pair<std::uint32_t, std::uint32_t> recordOldHome(const testing::EngineChangeStick &stick, bool moved)
+{
+    std::string error;
+    auto record = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+    assert(record && error.empty());
+    std::uint32_t highest = 0;
+    d::BaselinePlaylist *order = nullptr;
+    for (auto &playlist : record->playlists) {
+        highest = std::max(highest, playlist.id);
+        if (playlist.path == "T73 Order") {
+            order = &playlist;
+        }
+    }
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+        for (const auto &node : pdb.playlistTree()) {
+            highest = std::max(highest, node.id);
+        }
+    }
+    assert(order && !order->folder);
+    const std::uint32_t orderId = order->id;
+    const std::uint32_t homeId = highest + 100;
+    const std::string enginePath = pathToUtf8(stick.engine);
+    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home") > 0);
+    if (moved) {
+        order->path = "T73 Old Home/T73 Order";
+        order->parentId = homeId;
+        assert(seabass::infrastructure::engine::renameEnginePlaylist(enginePath, "T73 Order", "T73 Old Home/T73 Order"));
+    }
+    record->playlists.push_back(d::BaselinePlaylist{homeId, 0, true, "T73 Old Home", {}});
+    assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
+                                                                    &error));
+    return {homeId, orderId};
+}
+
+std::string engineMembersOf(const testing::EngineChangeStick &stick, const std::string &title)
+{
+    std::string out;
+    for (const auto &row : testing::sqlRows(stick.db, "SELECT e.trackId FROM PlaylistEntity e JOIN Playlist p ON p.id "
+                                                      "= e.listId WHERE p.title = '"
+                                                          + title + "' ORDER BY e.id;")) {
+        out += row[0] + " ";
+    }
+    return out;
+}
+
+// #137: rekordbox moved "T73 Order" out of the folder "T73 Old Home" and
+// deleted the folder; the DJ unticks the move. Engine's delete of a folder
+// takes everything below it, so the folder's delete goes with the move:
+// unticked with it, neither applied nor declined. Saved: Engine still has
+// "T73 Old Home/T73 Order" with its tracks; the record keeps the folder,
+// and "T73 Order" where Engine has it, its move declined. At the next
+// analysis the move stays declined, and the folder's delete, which
+// depends on it, is shown held back (no tick), naming the move it waits
+// on; the record keeps the folder as before.
+void testFolderDeleteWithUntickedMoveOut()
+{
+    const auto stick = makeStick("t73_foldermovedout", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const auto [homeId, orderId] = recordOldHome(stick, true);
+    const std::string orderBefore = engineMembersOf(stick, "T73 Order");
+    assert(!orderBefore.empty());
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    const auto got = listed(controller);
+    for (const auto &row : got) {
+        std::cout << "  lists: " << row << "\n";
+    }
+    const std::multiset<std::string> want{"[x] rename T73 Old Home/T73 Order to T73 Order",
+                                          "[x] delete folder T73 Old Home (0)"};
+    assert(sameList(want, got));
+    int move = -1;
+    int del = -1;
+    const auto &rows = controller.rows()->rows();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (describe(rows[i]) == "rename T73 Old Home/T73 Order to T73 Order") {
+            move = static_cast<int>(i);
+        } else if (describe(rows[i]) == "delete folder T73 Old Home (0)") {
+            del = static_cast<int>(i);
+        }
+    }
+    assert(move >= 0 && del >= 0);
+    controller.setIncluded(move, false);
+    const bool delTicked = controller.rows()->rows()[static_cast<std::size_t>(del)].included;
+    if (delTicked) {
+        std::cerr << "FAIL: unticking the move out of \"T73 Old Home\" leaves the folder's delete ticked\n";
+    }
+
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    for (std::size_t i = 0; i < session->pendingChanges().size(); ++i) {
+        std::cout << "    staged " << i << ": " << session->pendingChanges()[i]->description().toStdString() << "\n";
+    }
+    waitForSave(session, controller, false);
+    for (const auto &row : testing::sqlRows(stick.db, "SELECT p.id, p.title, p.parentListId FROM Playlist p ORDER BY p.id;")) {
+        std::cout << "    Engine playlist " << row[0] << " \"" << row[1] << "\" in " << row[2] << "\n";
+    }
+    assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Order';") == 1
+           && "the playlist whose move was left out survives");
+    assert(engineMembersOf(stick, "T73 Order") == orderBefore);
+    assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist p JOIN Playlist f ON f.id = p.parentListId "
+                                        "WHERE p.title = 'T73 Order' AND f.title = 'T73 Old Home';")
+           == 1);
+    assert(!delTicked);
+
+    std::string error;
+    const auto after = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+    assert(after && error.empty());
+    assert(after->findPlaylist(homeId) && after->findPlaylist(homeId)->path == "T73 Old Home");
+    assert(after->findPlaylist(orderId) && after->findPlaylist(orderId)->path == "T73 Old Home/T73 Order");
+    assert(after->declined.count("playlist:" + std::to_string(orderId)) == 1 && "the move left out is declined");
+    assert(after->declined.count("playlist:" + std::to_string(homeId)) == 0 && "the folder's delete is not declined");
+    // The next analysis: the move stays declined, and the folder's delete
+    // is shown held back, naming the move it waits on, and cannot be
+    // ticked.
+    int held = -1;
+    const auto &then = controller.rows()->rows();
+    for (std::size_t i = 0; i < then.size(); ++i) {
+        std::cout << "  then lists: " << describe(then[i]) << ": " << then[i].header.reasonText << "\n";
+        assert(describe(then[i]).find("rename") == std::string::npos && "the move stays declined");
+        if (then[i].section == Section::Conflicts && then[i].header.key == "playlist:" + std::to_string(homeId)) {
+            held = static_cast<int>(i);
+        }
+    }
+    assert(held >= 0 && "the folder's delete is shown held");
+    assert(then[static_cast<std::size_t>(held)].header.reasonText.find("\"T73 Old Home/T73 Order\"")
+           != std::string::npos);
+    assert(!then[static_cast<std::size_t>(held)].included);
+    controller.setIncluded(held, true);
+    assert(!controller.rows()->rows()[static_cast<std::size_t>(held)].included && "a held row cannot be ticked");
+    for (const Row &row : controller.rows()->rows()) {
+        assert(!row.included && "nothing to write");
+    }
+    std::cout << "foldermovedout: a folder's delete waits for the move out of it OK\n";
+}
+
+// #137: rekordbox deleted the folder "T73 Old Home", and Engine's copy
+// holds "T73 Mine", a playlist made on the player that rekordbox never
+// had. The delete would take it along: the page refuses it, naming "T73
+// Mine", and stages no delete. Then the save's own check: the stick
+// analysed with the folder empty (a plain, ticked delete), "T73 Mine" made
+// in it after the stage; the save refuses the folder's delete, names
+// "T73 Mine", and Engine keeps both.
+void testFolderDeleteHoldingEngineOwn()
+{
+    {
+        const auto stick = makeStick("t73_folderholdsown", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const auto ids = recordOldHome(stick, false);
+        const std::uint32_t homeId = ids.first;
+        const std::string enginePath = pathToUtf8(stick.engine);
+        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home/T73 Mine") > 0);
+        assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, "T73 Old Home/T73 Mine",
+                                                                    trackIdOf(stick, "B01")));
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        bool refused = false;
+        for (const Row &row : controller.rows()->rows()) {
+            std::cout << "  lists: " << (row.included ? "[x] " : "[ ] ") << describe(row) << ": "
+                      << row.header.reasonText << "\n";
+            if (row.edit) {
+                if (const auto *del = std::get_if<d::PlaylistDelete>(&*row.edit)) {
+                    if (row.included && del->path == "T73 Old Home") {
+                        std::cerr << "FAIL: the delete of \"T73 Old Home\" is offered ticked\n";
+                    }
+                    assert(!(row.included && del->path == "T73 Old Home"));
+                }
+            }
+            if (row.section == Section::Conflicts && row.header.key == "playlist:" + std::to_string(homeId)
+                && row.header.reasonText.find("\"T73 Old Home/T73 Mine\"") != std::string::npos) {
+                refused = true;
+            }
+        }
+        assert(refused && "a refusal names what the folder holds");
+        controller.stageSelected();
+        LibraryEditSession *session = sessionOf(stick);
+        for (const auto &change : session->pendingChanges()) {
+            assert(change->description().indexOf(QStringLiteral("Delete")) < 0);
+        }
+        assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Mine';") == 1);
+    }
+    {
+        const auto stick = makeStick("t73_folderholdsown_late", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        recordOldHome(stick, false);
+        // A change of its own staged with it: rekordbox renamed "T73
+        // Renamed" to "T73 Renamed 2". Staged before the delete, it lands
+        // first, and goes back with the rest when the delete is refused.
+        {
+            seabass::infrastructure::rekordbox::PdbRowWriter pdb(
+                pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+            std::uint32_t renamedId = 0;
+            for (const auto &node : pdb.playlistTree()) {
+                if (node.name == "T73 Renamed") {
+                    renamedId = node.id;
+                }
+            }
+            assert(renamedId != 0);
+            assert(pdb.renamePlaylist(renamedId, "T73 Renamed 2"));
+            assert(pdb.commit());
+        }
+        const std::string recordBefore = fileBytes(recordOf(stick));
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        const std::multiset<std::string> want{"[x] delete folder T73 Old Home (0)",
+                                              "[x] rename T73 Renamed to T73 Renamed 2"};
+        const auto got = listed(controller);
+        for (const auto &row : got) {
+            std::cout << "  lists: " << row << "\n";
+        }
+        assert(sameList(want, got));
+        controller.stageSelected();
+        assert(controller.errorMessage().isEmpty());
+        LibraryEditSession *session = sessionOf(stick);
+        // Made after the analysis: what the plan could not see.
+        const std::string enginePath = pathToUtf8(stick.engine);
+        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home/T73 Mine") > 0);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
+            finished.wait(100);
+        }
+        assert(!finished.isEmpty());
+        waitUntilIdle(controller);
+        const QString saveError = finished.takeFirst().at(0).toMap().value("error").toString();
+        std::cout << "  save: error \"" << saveError.toStdString() << "\"\n";
+        assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Mine';") == 1
+               && "the save leaves what the folder holds");
+        assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Old Home';") == 1);
+        assert(saveError.contains(QStringLiteral("T73 Mine")));
+        // The whole save went back: the rename staged before the delete
+        // too, and the record is as it was.
+        assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Renamed';") == 1
+               && "the rename staged with it went back");
+        assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Renamed 2';") == 0);
+        assert(fileBytes(recordOf(stick)) == recordBefore && "the record is unchanged");
+    }
+    std::cout << "folderholdsown: a folder's delete never takes what Engine's copy holds of its own OK\n";
+}
+
 // #124 on the page, saved: the record at 128 and Engine hold "T73 Old"
 // (B01) under the id rekordbox now gives the new folder "T73 NewF", which
 // holds "T73 NewF/T73 Kid" (B07); Engine's "T73 Old" also holds B02 since
@@ -1388,7 +1638,7 @@ void testKindChangedRefused()
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|replay|folder|reused|reusedrenamed|kindrefused|conflictedparent\n";
+        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|replay|folder|reused|reusedrenamed|kindrefused|conflictedparent|foldermovedout|folderholdsown\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -1419,6 +1669,10 @@ int main(int argc, char **argv)
         testReusedInRenamedFolder();
     } else if (which == "conflictedparent") {
         testCreateInConflictedFolder();
+    } else if (which == "foldermovedout") {
+        testFolderDeleteWithUntickedMoveOut();
+    } else if (which == "folderholdsown") {
+        testFolderDeleteHoldingEngineOwn();
     } else if (which == "kindrefused") {
         testKindChangedRefused();
     } else {

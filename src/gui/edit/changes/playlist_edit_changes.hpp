@@ -165,18 +165,12 @@ public:
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
-    // Engine's playlist is deleted with the ones below it, as Engine's
-    // delete takes them: Sync after Rekordbox Export's delete of a folder
-    // rekordbox deleted, whose playlists it deletes first.
-    void takeAlongWhatIsBelow() { m_takeAlongWhatIsBelow = true; }
-
 private:
     QString m_pioneerRoot;
     QString m_enginePath;
     std::string m_playlist;
     QStringList m_libraries;
     QString m_owner;
-    bool m_takeAlongWhatIsBelow = false;
     int m_itemCountHint = 1;
     std::string m_label;
 };
