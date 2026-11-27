@@ -159,6 +159,7 @@ TestCase {
                 delete staged["p:" + playlist];
                 pendingRevision++;
             }
+            signal stagedWithNote(string message)
             function keepInPlaylist(playlist, filePath) {
                 calls.push(["keepIn", playlist, filePath]);
                 delete staged["r:" + playlist + "|" + filePath];
@@ -240,6 +241,19 @@ TestCase {
     // A playlist staged to be renamed: listed under the new name in
     // italics, greyed like a new one, its count as it is; tracks staged
     // into it as well add the count after Save, in bold.
+    // An edit staged that leaves a library alone (a folder of the
+    // playlist's name) is said, as news, not as a refusal.
+    function test_aNoteOnStagingIsShown() {
+        const page = makeEditingPage(false);
+        page.playlistEditController.stagedWithNote("\"Mixed\" is deleted from Engine when you Save.");
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        compare(message.title, "Not in every library");
+        compare(message.severity, SeabassDialog.Info, "news, not a refusal");
+        compare(message.headline, "\"Mixed\" is deleted from Engine when you Save.");
+        message.close();
+    }
+
     function test_aRenamedPlaylistIsItalicWithItsCount() {
         const row = createTemporaryObject(playlistRowComponent, testCase,
                                           {name: "Summit", count: 12, edited: true, pendingRename: true});

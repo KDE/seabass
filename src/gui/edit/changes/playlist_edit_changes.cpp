@@ -101,6 +101,33 @@ bool folderAt(const std::vector<Node> &tree, const std::string &path)
     return false;
 }
 
+// Whether a node of the tree lies below `path`: deleting the node at
+// `path` would take it along.
+template<typename Node>
+bool nodesBelow(const std::vector<Node> &tree, const std::string &path)
+{
+    const std::string prefix = path + "/";
+    for (const auto &[node, spelled] : spelledPaths(tree)) {
+        if (spelled.compare(0, prefix.size(), prefix) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether Engine's library at `engineLibraryPath` has a playlist below
+// `path`. Engine's delete takes those along (deleteEnginePlaylist).
+bool enginePlaylistsBelow(const std::string &engineLibraryPath, const std::string &path)
+{
+    const std::string prefix = path + "/";
+    for (const auto &info : infrastructure::engine::listEnginePlaylists(engineLibraryPath)) {
+        if (info.path.compare(0, prefix.size(), prefix) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The one playlist at `path`, or nothing when there is none; throws when
 // there are several, since editing by path would have to guess.
 std::optional<uint32_t> pdbPlaylistId(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path)
@@ -186,7 +213,7 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                                         const std::string &filePath)
 {
     PlaylistWhereabouts where;
-    const auto note = [&](const char *library, int count) {
+    const auto note = [&](const char *library, int count, bool folder, bool holding) {
         where.onStick << QString::fromLatin1(library);
         if (count > 0) {
             where.having << QString::fromLatin1(library);
@@ -194,32 +221,50 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
         if (count > 1) {
             where.several << QString::fromLatin1(library);
         }
+        if (count > 0 && folder) {
+            where.folders << QString::fromLatin1(library);
+        }
+        if (count > 0 && holding) {
+            where.holdingOthers << QString::fromLatin1(library);
+        }
     };
     const std::string pioneer = pioneerRoot.toStdString();
     if (!pioneer.empty() && std::filesystem::exists(pathFromUtf8(exportPdbOf(pioneer)))) {
         int count = 0;
+        bool folder = false;
+        bool holding = false;
         try {
-            count = static_cast<int>(pdbPlaylistIds(infrastructure::rekordbox::PdbRowWriter(exportPdbOf(pioneer)), playlist).size());
+            const infrastructure::rekordbox::PdbRowWriter rows(exportPdbOf(pioneer));
+            count = static_cast<int>(pdbPlaylistIds(rows, playlist).size());
+            folder = count > 0 && folderAt(rows.playlistTree(), playlist);
+            holding = count > 0 && nodesBelow(rows.playlistTree(), playlist);
         } catch (const std::exception &) {
         }
-        note("rekordbox", count);
+        note("rekordbox", count, folder, holding);
     }
     if (!pioneer.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer)) {
         int count = 0;
+        bool folder = false;
+        bool holding = false;
         try {
-            count = infrastructure::onelibrary::OneLibraryCueWriter(pioneer).playlistCountAtPath(playlist);
+            infrastructure::onelibrary::OneLibraryCueWriter writer(pioneer);
+            count = writer.playlistCountAtPath(playlist);
+            folder = count > 0 && folderAt(writer.playlistTree(), playlist);
+            holding = count > 0 && nodesBelow(writer.playlistTree(), playlist);
         } catch (const std::exception &) {
         }
-        note("onelibrary", count);
+        note("onelibrary", count, folder, holding);
     }
     const std::string engine = enginePath.toStdString();
     if (!engine.empty() && std::filesystem::exists(pathFromUtf8(engineDbOf(engine)))) {
         int count = 0;
+        bool holding = false;
         try {
             count = infrastructure::engine::enginePlaylistCountAtPath(engine, playlist);
+            holding = count > 0 && enginePlaylistsBelow(engine, playlist);
         } catch (const std::exception &) {
         }
-        note("engine", count);
+        note("engine", count, false, holding);
     }
     if (!filePath.empty()) {
         for (const QString &library : where.onStick) {
@@ -474,12 +519,17 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
 {
     const std::string pioneer = m_pioneerRoot.toStdString();
     int deleted = 0;
+    // Left alone for what the node is there: a folder, or a playlist
+    // holding others. Said in the log.
+    std::vector<std::string> leftAlone;
     try {
         if (m_libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, DeleteLabel);
             infrastructure::rekordbox::PdbRowWriter rows(exportPdbOf(session.writeRoot()));
             if (const auto id = pdbPlaylistId(rows, m_playlist)) {
-                if (rows.deletePlaylist(*id) > 0) {
+                if (folderAt(rows.playlistTree(), m_playlist)) {
+                    leftAlone.push_back("rekordbox's \"" + m_playlist + "\" is a folder, not a playlist");
+                } else if (rows.deletePlaylist(*id) > 0) {
                     if (!rows.commit()) {
                         return ChangeOutcome::failure(QStringLiteral("could not write export.pdb"));
                     }
@@ -490,8 +540,11 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
         }
         if (m_libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), DeleteLabel);
-            requireOneOneLibraryPlaylist(sharedOneLibraryWriter(ctx, pioneer), m_playlist);
-            if (sharedOneLibraryWriter(ctx, pioneer).deletePlaylist(m_playlist) > 0) {
+            auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+            requireOneOneLibraryPlaylist(writer, m_playlist);
+            if (writer.playlistCountAtPath(m_playlist) > 0 && folderAt(writer.playlistTree(), m_playlist)) {
+                leftAlone.push_back("OneLibrary's \"" + m_playlist + "\" is a folder, not a playlist");
+            } else if (writer.deletePlaylist(m_playlist) > 0) {
                 ++deleted;
             }
         }
@@ -499,13 +552,20 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, DeleteLabel);
             requireOneEnginePlaylist(session.writeRoot(), m_playlist);
-            if (infrastructure::engine::deleteEnginePlaylist(session.writeRoot(), m_playlist) > 0) {
+            if (!m_takeAlongWhatIsBelow
+                && infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist) > 0
+                && enginePlaylistsBelow(session.writeRoot(), m_playlist)) {
+                leftAlone.push_back("Engine's \"" + m_playlist + "\" holds other playlists");
+            } else if (infrastructure::engine::deleteEnginePlaylist(session.writeRoot(), m_playlist) > 0) {
                 session.noteItemApplied();
                 ++deleted;
             }
         }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    for (const auto &why : leftAlone) {
+        ctx.log().record("playlist-delete: not deleted from \"" + m_playlist + "\" there: " + why);
     }
     if (deleted == 0) {
         ctx.log().record("playlist-delete: \"" + m_playlist + "\" is in no library any more, skipped");
@@ -1086,6 +1146,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             if (const auto why = refusal("rekordbox", static_cast<int>(ids.size()),
                                          static_cast<int>(pdbPlaylistIds(rows, renamed).size()))) {
                 leftAlone.push_back(*why);
+            } else if (folderAt(rows.playlistTree(), m_playlist)) {
+                leftAlone.push_back("rekordbox's \"" + m_playlist + "\" is a folder, not a playlist");
             } else if (rows.renamePlaylist(ids.front(), m_newName)) {
                 if (!rows.commit()) {
                     return ChangeOutcome::failure(QStringLiteral("could not write export.pdb"));
@@ -1100,6 +1162,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             if (const auto why = refusal("OneLibrary", writer.playlistCountAtPath(m_playlist),
                                          writer.playlistCountAtPath(renamed))) {
                 leftAlone.push_back(*why);
+            } else if (folderAt(writer.playlistTree(), m_playlist)) {
+                leftAlone.push_back("OneLibrary's \"" + m_playlist + "\" is a folder, not a playlist");
             } else if (writer.renamePlaylist(m_playlist, m_newName)) {
                 ++done;
             }

@@ -37,6 +37,57 @@ QString displayNames(const QStringList &libraries)
     return names.join(QStringLiteral(", "));
 }
 
+// "rekordbox", "rekordbox and Engine", "rekordbox, OneLibrary and Engine".
+QString spokenNames(const QStringList &libraries)
+{
+    QStringList names;
+    for (const QString &l : libraries) {
+        names << displayNames({l});
+    }
+    if (names.size() <= 1) {
+        return names.join(QString());
+    }
+    const QString last = names.takeLast();
+    return names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
+}
+
+// What a delete of the playlist at `where` reaches: of the libraries
+// having a node at that path, the ones where it is a playlist. A folder of
+// that name (rekordbox, OneLibrary) is not this playlist, and a playlist
+// holding others (Engine) would take them along: those libraries are left
+// alone, and `why` says so for the person.
+struct DeleteReach
+{
+    QStringList libraries;
+    QStringList why;
+};
+
+DeleteReach deleteReach(const PlaylistWhereabouts &where)
+{
+    DeleteReach reach;
+    QStringList folders;
+    QStringList holding;
+    for (const QString &library : where.having) {
+        if (where.folders.contains(library)) {
+            folders << library;
+        } else if (where.holdingOthers.contains(library)) {
+            holding << library;
+        } else {
+            reach.libraries << library;
+        }
+    }
+    if (!folders.isEmpty()) {
+        reach.why << QStringLiteral("In %1 it is a folder, not a playlist, and it stays with everything in it.")
+                         .arg(spokenNames(folders));
+    }
+    if (!holding.isEmpty()) {
+        reach.why << QStringLiteral("In %1 it holds other playlists, and it stays with them: delete or move those "
+                                    "first.")
+                         .arg(spokenNames(holding));
+    }
+    return reach;
+}
+
 QString ambiguous(const QString &playlist, const QStringList &libraries)
 {
     return QStringLiteral("More than one playlist is called \"%1\" (in %2), so Seabass cannot tell which "
@@ -488,13 +539,22 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
             setErrorMessage(ambiguous(playlist, where.several));
             return;
         }
-        if (!m_session->stage(std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, name, where.having))) {
+        const DeleteReach reach = deleteReach(where);
+        if (reach.libraries.isEmpty()) {
+            setErrorMessage(QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, reach.why.join(QLatin1Char(' '))));
+            return;
+        }
+        if (!m_session->stage(std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, name, reach.libraries))) {
             return;  // the session reported why (another page's edits)
         }
         m_staged.insert(DeletePlaylistChange::idFor(name));
         record(DeletePlaylistChange::idFor(name), {QStringLiteral("delete"), playlist});
         ++m_pendingRevision;
         emit pendingChanged();
+        if (!reach.why.isEmpty()) {
+            notify(QStringLiteral("\"%1\" is deleted from %2 when you Save. %3")
+                       .arg(playlist, spokenNames(reach.libraries), reach.why.join(QLatin1Char(' '))));
+        }
     });
     return true;
 }
@@ -624,8 +684,23 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath, const 
                    setErrorMessage(ambiguous(playlist, where.several));
                    return;
                }
+               // A folder of that name (rekordbox, OneLibrary) is not this
+               // playlist: it keeps its name, and the person is told.
+               QStringList libraries;
+               QStringList folders;
+               for (const QString &library : where.having) {
+                   (where.folders.contains(library) ? folders : libraries) << library;
+               }
+               const QString folderWords =
+                   folders.isEmpty() ? QString()
+                                     : QStringLiteral("In %1 it is a folder, not a playlist, and it keeps its name.")
+                                           .arg(spokenNames(folders));
+               if (libraries.isEmpty()) {
+                   setErrorMessage(QStringLiteral("\"%1\" is not renamed. %2").arg(playlist, folderWords));
+                   return;
+               }
                if (!m_session->stage(std::make_unique<RenamePlaylistChange>(rekordboxPath, enginePath, from.toStdString(),
-                                                                            name.toStdString(), where.having))) {
+                                                                            name.toStdString(), libraries))) {
                    return;
                }
                const QString id = RenamePlaylistChange::idFor(from.toStdString());
@@ -637,6 +712,10 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath, const 
                record(id, {QStringLiteral("rename"), from, QString(), QString(), -1, name});
                ++m_pendingRevision;
                emit pendingChanged();
+               if (!folderWords.isEmpty()) {
+                   notify(QStringLiteral("\"%1\" is renamed \"%2\" in %3 when you Save. %4")
+                              .arg(playlist, renamed, spokenNames(libraries), folderWords));
+               }
            });
     return true;
 }
@@ -982,6 +1061,14 @@ void PlaylistEditController::setErrorMessage(const QString &message)
     if (m_errorMessage != message) {
         m_errorMessage = message;
         emit errorMessageChanged();
+    }
+}
+
+void PlaylistEditController::notify(const QString &message)
+{
+    // Kept calls are made again as they were staged: told once, then.
+    if (!m_replaying) {
+        emit stagedWithNote(message);
     }
 }
 

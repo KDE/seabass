@@ -19,6 +19,10 @@
 // 4. A path Engine spells twice ("Twice/Child", a folder's child and a
 //    root titled with a "/"): create, rename and delete all refuse it,
 //    nothing written.
+// 5. Sync's delete of a playlist that still holds another ("Sync Parent"
+//    holding "Child") deletes both, as Engine's delete takes them: the
+//    check that leaves such a playlist alone is Browse's and Library
+//    Health's (#150), not Sync's, whose plan deletes deepest first.
 
 #include <cassert>
 #include <filesystem>
@@ -213,6 +217,22 @@ int main(int argc, char **argv)
         refusedWith(std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Twice/Child")),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\""));
         std::cout << "case 4 (a path two playlists spell: create, rename and delete refuse it) OK\n";
+    }
+
+    // 5. Sync takes along what is below a playlist it deletes.
+    {
+        (void)infrastructure::engine::createEnginePlaylist(library, "Sync Parent/Child");
+        using infrastructure::engine::enginePlaylistCountAtPath;
+        assert(enginePlaylistCountAtPath(library, "Sync Parent/Child") == 1);
+        std::shared_ptr<PendingChange> remove(deleteEnginePlaylistChange(stick.enginePath(), "Sync Parent"));
+        const SaveLoopResult r = testing::saveChanges({remove}, stick.pioneerPath(), stick.enginePath());
+        std::cerr << "case 5: applied " << r.appliedIds.size() << ", skipped " << r.skippedIds.size()
+                  << ", \"Sync Parent/Child\" there " << enginePlaylistCountAtPath(library, "Sync Parent/Child")
+                  << " times\n";
+        assert(r.error.isEmpty() && r.appliedIds.size() == 1 && r.skippedIds.isEmpty());
+        assert(enginePlaylistCountAtPath(library, "Sync Parent") == 0);
+        assert(enginePlaylistCountAtPath(library, "Sync Parent/Child") == 0 && "the playlist inside went with it");
+        std::cout << "case 5 (Sync's delete takes along what is below the playlist) OK\n";
     }
 
     std::cout << "engine_playlist_changes_test: all cases passed\n";
