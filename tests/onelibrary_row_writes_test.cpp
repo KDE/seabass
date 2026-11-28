@@ -34,15 +34,19 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "domain/duplicate_cleanup.hpp"
 #include "domain/library_consistency.hpp"
+#include "domain/metadata_restore.hpp"
 #include "domain/local_restore.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/merge_cues_change.hpp"
 #include "gui/edit/changes/remove_junk_cue_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
+#include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -53,6 +57,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
 
@@ -400,6 +405,79 @@ void adapterOwnRow()
     deviceAsItWas(*t, "the OneLibrary cue adapter on the row with files of its own");
 }
 
+void repairDeviceLibrarySurvivor()
+{
+    auto t = twoRows("repair_device");
+    if (!t) return ++failures, void();
+    domain::LibraryConsistencyIssue issue;
+    issue.survivor = deviceRow(*t);
+    issue.survivorCues = with(t->device, padEight());
+    const auto result = save(t->stick, {std::make_shared<RepairIssueChange>(t->stick.pioneerQ(), issue, 1)});
+    check(result.error.isEmpty(), "the repair saves");
+    mirroredOnlyIntoTheSharedRow(*t, issue.survivorCues, "Library Health's repair onto DeviceLibrary's row");
+}
+
+void restoreMetadataDeviceLibrary()
+{
+    auto t = twoRows("restore_metadata_device");
+    if (!t) return ++failures, void();
+    domain::MetadataRestoreProposal proposal;
+    proposal.stickTrack = deviceRow(*t);
+    proposal.cues = with(t->device, padEight());
+    proposal.cuesOffered = true;
+    const auto result = save(t->stick, {std::make_shared<RestoreMetadataChange>(QStringLiteral("rekordbox"),
+                                                                                 t->stick.pioneerQ(), QStringLiteral("102"),
+                                                                                 proposal, 1)});
+    check(result.error.isEmpty(), "the restore saves");
+    mirroredOnlyIntoTheSharedRow(*t, proposal.cues, "Restore Metadata onto DeviceLibrary's row");
+}
+
+// A byte for byte copy of 102's audio file in a folder of its own as a
+// second DeviceLibrary row, with no cues and no OneLibrary row: a copy
+// Clean Up removes. Read back as the reader gives it.
+std::optional<Track> deviceLibraryCopyOf102(const TwoRows &t)
+{
+    namespace rb = infrastructure::rekordbox;
+    const Track device = deviceRow(t);
+    const fs::path audio = pathFromUtf8(device.filePath);
+    const fs::path copy = audio.parent_path() / "removed copy" / audio.filename();
+    fs::create_directories(copy.parent_path());
+    fs::copy_file(audio, copy, fs::copy_options::overwrite_existing);
+    std::uint32_t id = 0;
+    {
+        rb::PdbRowWriter rows(pathToUtf8(t.stick.root / "PIONEER" / "rekordbox" / "export.pdb"));
+        rb::PdbRowWriter::NewTrack row;
+        row.pathOnStick = "/" + pathToGenericUtf8(fs::relative(copy, t.stick.root));
+        row.title = device.title.empty() ? pathToUtf8(audio.stem()) : device.title;
+        row.durationSeconds = static_cast<int>(std::lround(device.durationSeconds));
+        row.sampleRateHz = 44100;
+        row.date = "2026-11-28";
+        id = rows.addTrack(row);
+        if (!rows.commit()) {
+            return std::nullopt;
+        }
+    }
+    return testing::deviceLibraryRowWithCues(t.stick.str(), std::to_string(id));
+}
+
+void cleanUpSurvivorMirror()
+{
+    auto t = twoRows("cleanup_survivor");
+    if (!t) return ++failures, void();
+    const auto doomed = deviceLibraryCopyOf102(*t);
+    if (!doomed) return ++failures, void();
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = deviceRow(*t);
+    plan.toRemove = {*doomed};
+    plan.group.tracks = {plan.survivor, *doomed};
+    plan.removedShiftMs = {0.0};
+    plan.mergedCuesForSurvivor = with(t->device, padEight());
+    const auto result =
+        save(t->stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), t->stick.pioneerQ(), plan, 1)});
+    check(result.error.isEmpty(), "the clean up saves");
+    mirroredOnlyIntoTheSharedRow(*t, plan.mergedCuesForSurvivor, "Clean Up's survivor, DeviceLibrary's row");
+}
+
 std::shared_ptr<SyncPlanChange> syncOnto(const TwoRows &t, const Track &target, const std::vector<CuePoint> &cues)
 {
     domain::SyncPlan plan;
@@ -634,6 +712,9 @@ int main(int argc, char **argv)
         {"repair-own", repairOwnRow},
         {"merge-cues-mirror", mergeCuesMirror},
         {"adapter-own", adapterOwnRow},
+        {"repair-device", repairDeviceLibrarySurvivor},
+        {"restore-metadata-device", restoreMetadataDeviceLibrary},
+        {"cleanup-survivor", cleanUpSurvivorMirror},
         {"sync-device", syncOntoDeviceLibrary},
         {"sync-own", syncOntoOwnRow},
         {"sync-twins", syncOntoTwinRows},

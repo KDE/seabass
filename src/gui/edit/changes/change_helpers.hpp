@@ -79,8 +79,9 @@ QString mirrorCuesOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mir
                             const std::string &filePath, const std::vector<domain::CuePoint> &cues,
                             SaveContext &ctx, const std::string &logTag, const QString &what);
 
-// The analysis files (.DAT, .EXT, .2EX on the stick) a cue write to the
-// DeviceLibrary row `sourceId` writes, through the save's shared index.
+// The analysis files a cue write to the DeviceLibrary row `sourceId`
+// writes (rekordboxCueFilesFor(): its .EXT, and its .DAT when it is on the
+// stick), found through the save's shared index.
 // Empty for an id that is not one or a row naming none.
 std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &pioneerRoot, const std::string &sourceId);
 
