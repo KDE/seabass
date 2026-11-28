@@ -884,6 +884,33 @@ public:
         return ok;
     }
 
+    // A second OneLibrary row for the file of the row `contentId`, naming
+    // the same analysis file, its cue table rows copied too. The new row's
+    // content id, or empty on failure.
+    Q_INVOKABLE QString addOneLibraryRowSharingItsFile(const QString &stickRoot, const QString &contentId)
+    {
+        namespace ol = seabass::infrastructure::onelibrary;
+        try {
+            const std::string pioneer = (stickRoot + "/PIONEER").toStdString();
+            std::string copy;
+            {
+                ol::SqlCipherLibrary lib;
+                ol::SqlCipherDb db(lib, ol::OneLibraryCueWriter::dbPathFor(pioneer), /*readOnly=*/false);
+                db.exec(ol::oneLibraryKeyPragma(ol::OneLibraryCueWriter::dbPathFor(pioneer)));
+                copy = copyOneLibraryRow(db, contentId.toStdString());
+            }
+            const auto original = oneLibraryRowWithCues(stickRoot, contentId);
+            const auto added = oneLibraryRowWithCues(stickRoot, QString::fromStdString(copy));
+            if (!original || !added || original->analysisFile != added->analysisFile || original->filePath != added->filePath) {
+                return {};
+            }
+            return QString::fromStdString(copy);
+        } catch (const std::exception &e) {
+            qWarning() << "addOneLibraryRowSharingItsFile:" << e.what();
+            return {};
+        }
+    }
+
     // A OneLibrary row's cue table (the database's, not its analysis
     // file's), read from the scratch copy through the writer's own
     // connection, each understood entry as {hot, number, positionMs, loop}
@@ -1878,6 +1905,30 @@ public:
     }
 
 private:
+    // A copy of the content row `contentId` under the next free id, every
+    // column as it is, with a copy of its cue table rows (under new
+    // cue_ids), as an export listing one file under two rows leaves it.
+    // The new row's content id.
+    static std::string copyOneLibraryRow(seabass::infrastructure::onelibrary::SqlCipherDb &db, const std::string &contentId)
+    {
+        namespace ol = seabass::infrastructure::onelibrary;
+        const auto top = [&db](const std::string &sql) {
+            ol::SqlCipherStatement select(db, sql);
+            return select.step() && !select.columnIsNull(0) ? select.columnInt64(0) : std::int64_t{0};
+        };
+        const std::string copy = std::to_string(top("SELECT max(content_id) FROM content") + 1);
+        const std::string cueIdsFrom = std::to_string(top("SELECT max(cue_id) FROM cue"));
+        db.exec("CREATE TEMP TABLE copied AS SELECT * FROM content WHERE content_id = " + contentId);
+        db.exec("UPDATE copied SET content_id = " + copy);
+        db.exec("INSERT INTO content SELECT * FROM copied");
+        db.exec("DROP TABLE copied");
+        db.exec("CREATE TEMP TABLE copiedCues AS SELECT * FROM cue WHERE content_id = " + contentId);
+        db.exec("UPDATE copiedCues SET content_id = " + copy + ", cue_id = cue_id + " + cueIdsFrom);
+        db.exec("INSERT INTO cue SELECT * FROM copiedCues");
+        db.exec("DROP TABLE copiedCues");
+        return copy;
+    }
+
     // giveOneLibraryItsOwnAnalysis() and addOneLibraryRowWithItsOwnAnalysis():
     // the OneLibrary row naming the DeviceLibrary row's analysis file
     // ("shared") and the one naming the copy ("own"), which is that same
@@ -1924,17 +1975,7 @@ private:
                 ol::SqlCipherDb db(lib, ol::OneLibraryCueWriter::dbPathFor(pioneer), /*readOnly=*/false);
                 db.exec(ol::oneLibraryKeyPragma(ol::OneLibraryCueWriter::dbPathFor(pioneer)));
                 if (addRow) {
-                    {
-                        ol::SqlCipherStatement top(db, "SELECT max(content_id) FROM content");
-                        if (!top.step()) {
-                            return {};
-                        }
-                        own = std::to_string(top.columnInt64(0) + 1);
-                    }
-                    db.exec("CREATE TEMP TABLE copied AS SELECT * FROM content WHERE content_id = " + oneRow->sourceId);
-                    db.exec("UPDATE copied SET content_id = " + own);
-                    db.exec("INSERT INTO content SELECT * FROM copied");
-                    db.exec("DROP TABLE copied");
+                    own = copyOneLibraryRow(db, oneRow->sourceId);
                 }
                 db.exec("UPDATE content SET analysisDataFilePath = '" + dat + "' WHERE content_id = " + own);
             }

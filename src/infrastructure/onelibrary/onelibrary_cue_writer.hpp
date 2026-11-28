@@ -224,13 +224,14 @@ public:
     // another place (rekordbox::MovedCue), which keep their stored bytes.
     void writeCuesForPath(const std::string &filePath, const std::vector<domain::CuePoint> &cues,
                           const std::vector<rekordbox::MovedCue> &moved = {});
-    // The same write for the one content row `contentId`: the analysis
-    // file it names and its own cue table rows, and no other row of the
-    // file. For a caller that knows which row it means, where the rows of
-    // one file name different analysis files (Align Cue Points). Throws
-    // OneLibraryRowMissing when no row has the id.
-    void writeCuesForContent(int64_t contentId, const std::vector<domain::CuePoint> &cues,
-                             const std::vector<rekordbox::MovedCue> &moved = {});
+    // The same write for the content rows `contentIds`: the analysis files
+    // they name, each once, and their own cue table rows, in one
+    // transaction, and no other row of the file. For a caller that knows
+    // which rows it means, where the rows of one file name different
+    // analysis files (Align Cue Points). Throws OneLibraryRowMissing when
+    // an id names no row.
+    void writeCuesForContents(const std::vector<int64_t> &contentIds, const std::vector<domain::CuePoint> &cues,
+                              const std::vector<rekordbox::MovedCue> &moved = {});
 
     // Library Health's #57 repair: removes these cue rows, each named by
     // (content_id, cue_id), with their hotCueBankList_cue links, in one
@@ -255,7 +256,7 @@ public:
     // may write for this file path. Empty when OneLibrary does not list
     // the path or its rows name no analysis file on the stick.
     std::vector<std::string> cueFilesForPath(const std::string &filePath);
-    // The same for the one content row `contentId` (writeCuesForContent()).
+    // The same for the one content row `contentId` (writeCuesForContents()).
     std::vector<std::string> cueFilesForContent(int64_t contentId);
 
     // Called with each analysis file just before writeCuesForPath()
@@ -642,7 +643,7 @@ private:
     SqlCipherDb &writeConnection();
     SqlCipherDb &verifyConnection();
 
-    // writeCuesForPath() and writeCuesForContent(): the analysis files
+    // writeCuesForPath() and writeCuesForContents(): the analysis files
     // the rows name, then the cue table. `what` names the rows in a
     // warning.
     void writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,

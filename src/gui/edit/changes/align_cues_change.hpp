@@ -36,8 +36,9 @@ namespace seabass::gui
 // A DeviceLibrary row's cues are mirrored into the OneLibrary rows of the
 // same file that name the same analysis files, and no other. A OneLibrary
 // row with files of its own is a row of its own on the page, and its own
-// change writes that row alone (one file can be listed under several
-// rows, naming different analysis files).
+// change writes that row and the rows of the same file naming the very
+// same analysis files, which the page lists as one with it (one file can
+// be listed under several rows, naming different analysis files).
 //
 // Its own editor ("align-cues"), not Library Health's: every change of
 // that page carries a track's whole cue list as it was scanned, and two of

@@ -376,13 +376,25 @@ std::vector<int64_t> theRow(SqlCipherDb &db, int64_t contentId)
 
 }  // namespace
 
-void OneLibraryCueWriter::writeCuesForContent(int64_t contentId, const std::vector<CuePoint> &requested,
-                                              const std::vector<rekordbox::MovedCue> &moved)
+void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &contentIds, const std::vector<CuePoint> &requested,
+                                               const std::vector<rekordbox::MovedCue> &moved)
 {
     // The staleness guard of writeCuesForPath().
     checkNotStale();
     SqlCipherDb &db = writeConnection();
-    writeCuesForRows(db, "content_id " + std::to_string(contentId), theRow(db, contentId), requested, moved);
+    std::vector<int64_t> rows;
+    std::string what = "content_id";
+    for (const int64_t contentId : contentIds) {
+        if (std::find(rows.begin(), rows.end(), contentId) == rows.end()) {
+            theRow(db, contentId);
+            rows.push_back(contentId);
+            what += " " + std::to_string(contentId);
+        }
+    }
+    if (rows.empty()) {
+        return;
+    }
+    writeCuesForRows(db, what, rows, requested, moved);
 }
 
 void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
@@ -711,7 +723,7 @@ std::vector<std::string> OneLibraryCueWriter::cueFilesForContent(int64_t content
     try {
         return cueFilesOfRows(db, theRow(db, contentId));
     } catch (const OneLibraryRowMissing &) {
-        return {};  // no row, nothing writeCuesForContent() could write
+        return {};  // no row, nothing writeCuesForContents() could write
     }
 }
 
