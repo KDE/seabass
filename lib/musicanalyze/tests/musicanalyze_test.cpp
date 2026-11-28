@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -317,6 +318,55 @@ Audio byTempoMap(int rate, const std::vector<Stretch> &map, std::vector<double> 
     return audio;
 }
 
+// A drum machine whose loudest hits lie between the beats for a third of
+// the track: a kick on every beat, and in one stretch of 32 beats in
+// three a snare on the off-beat. Over the last `outro` of the track (a
+// share of its length) the kicks are gone and the snare goes on alone.
+// Its tempo never moves. `kicks` gets where the kicks are, in ms.
+Audio snareBetweenTheBeats(int rate, double bpm, double seconds, double firstBeat, double snareGain, double outro, std::uint32_t seed,
+                           std::vector<double> &kicks)
+{
+    Audio audio = silence(rate, seconds);
+    Noise noise(seed);
+    const double beat = 60.0 / bpm;
+    std::size_t count = 0;
+    for (double at = firstBeat; at < seconds - 0.5; at += beat, ++count) {
+        if (at >= (1.0 - outro) * seconds) {
+            addBurst(audio, at + beat / 2.0, snareGain, 0.08, true, noise);
+            continue;
+        }
+        addKick(audio, at, 0.7);
+        kicks.push_back(at * 1000.0);
+        if ((count / 32) % 3 == 1) {
+            addBurst(audio, at + beat / 2.0, snareGain, 0.08, true, noise);
+        }
+    }
+    return audio;
+}
+
+// A drum machine that stops halfway for a pause which is no whole number
+// of beats long, and goes on at the tempo it had: a kick on every beat,
+// with a hat between the beats where `hats` says so.
+Audio pausedOffTheBeat(int rate, double bpm, double seconds, double firstBeat, double pauseBeats, bool hats, std::vector<double> &kicks)
+{
+    Audio audio = silence(rate, seconds);
+    Noise noise(1);
+    const double beat = 60.0 / bpm;
+    bool paused = false;
+    for (double at = firstBeat; at < seconds - 0.5; at += beat) {
+        if (!paused && at > seconds / 2.0) {
+            at += pauseBeats * beat;
+            paused = true;
+        }
+        addKick(audio, at, 0.7);
+        kicks.push_back(at * 1000.0);
+        if (hats) {
+            addBurst(audio, at + beat / 2.0, 0.15, 0.05, false, noise);
+        }
+    }
+    return audio;
+}
+
 // Four chords, two seconds each, round and round: each note a tone with
 // two overtones, the chord's root an octave down under it. The notes are
 // MIDI numbers.
@@ -456,12 +506,18 @@ std::vector<Line> resultsNow()
     // A minor, D minor, E, A minor; and E flat, A flat, B flat, E flat.
     const Audio aMinor = chords(44100, {{57, 60, 64}, {50, 53, 57}, {52, 56, 59}, {57, 60, 64}}, 40.0);
     const Audio eFlat = chords(44100, {{51, 55, 58}, {56, 60, 63}, {58, 62, 65}, {51, 55, 58}}, 40.0);
+    // Where their kicks are is not asked here.
+    std::vector<double> kickPlaces;
+    const Audio snare = snareBetweenTheBeats(44100, 124.0, 300.0, 0.25, 1.0, 0.0, 1, kickPlaces);
+    const Audio paused = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, 8.3, true, kickPlaces);
     return {gridLine("house-126", house126),
             gridLine("house-126-at-48-khz", house126at48),
             gridLine("kick-and-snare-170", turns170),
             gridLine("kick-and-snare-170-range-60-110", turns170, TempoRange{60.0, 110.0}),
             gridLine("climbing-118-to-128", climb),
             gridLine("loosely-played", loose),
+            gridLine("snare-between-the-beats", snare),
+            gridLine("paused-off-the-beat", paused),
             gridLine("drums-across-a-passage", passage),
             gridLine("tempo-map-140-then-90", jumpFarOff),
             gridLine("tempo-map-128-then-100", jumpToTheEdge),
@@ -1204,6 +1260,77 @@ void tempoMapsWithinAQuarterAreFollowed()
     }
 }
 
+// How many of `places` have one of the grid's beats within `withinMs`.
+std::size_t withABeatNear(const GridAnalysis &grid, const std::vector<double> &places, double withinMs)
+{
+    std::size_t count = 0;
+    for (const double place : places) {
+        const auto after = std::lower_bound(grid.beats.begin(), grid.beats.end(), place,
+                                            [](const Beat &beat, double time) { return beat.timeMs < time; });
+        double nearest = 1e9;
+        if (after != grid.beats.end()) {
+            nearest = std::min(nearest, std::abs(after->timeMs - place));
+        }
+        if (after != grid.beats.begin()) {
+            nearest = std::min(nearest, std::abs(std::prev(after)->timeMs - place));
+        }
+        count += nearest <= withinMs ? 1 : 0;
+    }
+    return count;
+}
+
+// A tempo that holds is not followed off its beats. Where a snare
+// between the beats is the loudest hit for a third of the track, the
+// windows of those stretches do not have their peak on the kicks, and a
+// follower that went after the peaks would sit half a beat out there or
+// all through: the straight grid, which has every one of its beats on a
+// kick, is kept. Also where the kicks stop a few bars before the end and
+// the snare goes on: a twentieth of a track is no track that goes on
+// without its straight grid.
+void aTempoThatHoldsIsNotFollowedOffItsBeats()
+{
+    struct Case
+    {
+        double snare;
+        double outro;
+        std::uint32_t seed;
+    };
+    for (const Case &made : {Case{0.9, 0.0, 1}, Case{0.9, 0.0, 2}, Case{0.9, 0.0, 3}, Case{1.0, 0.0, 1}, Case{1.0, 0.0, 2},
+                             Case{1.0, 0.0, 3}, Case{0.9, 0.05, 1}, Case{0.9, 0.05, 2}}) {
+        std::vector<double> kicks;
+        const Audio audio = snareBetweenTheBeats(44100, 124.0, 300.0, 0.25, made.snare, made.outro, made.seed, kicks);
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+        const std::size_t onABeat = withABeatNear(grid, kicks, 10.0);
+        check(grid.error.empty() && !grid.followsTempo && kicks.size() > 550 && onABeat == kicks.size(),
+              "a drum machine under a snare between the beats (gain " + number(made.snare, 1) + ", the last " + number(made.outro, 2)
+                  + " without kicks, noise " + std::to_string(made.seed) + ") keeps its straight grid on the kicks: "
+                  + std::to_string(onABeat) + " of " + std::to_string(kicks.size()) + " kicks have a beat within 10 ms, follows "
+                  + (grid.followsTempo ? "1" : "0"));
+    }
+}
+
+// And one that holds its tempo and jumps is still followed. After a
+// pause that is no whole number of beats long a straight grid has its
+// beats between the kicks: by 0.08 of a beat, some 40 ms (a pause of
+// 12.08 beats), and its hits lie in two places; or by so much that those
+// beats have no hit near them at all, and then the track goes on for
+// good without the straight grid's hits.
+void aJumpAcrossAPauseIsFollowedThoughTheTempoHolds()
+{
+    for (const double pause : {4.25, 8.3, 12.08, 16.37}) {
+        for (const bool hats : {false, true}) {
+            std::vector<double> kicks;
+            const Audio audio = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, pause, hats, kicks);
+            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+            const std::size_t onABeat = withABeatNear(grid, kicks, 10.0);
+            check(grid.error.empty() && grid.followsTempo && kicks.size() > 450 && 20 * onABeat >= 19 * kicks.size(),
+                  "a drum machine that pauses for " + number(pause, 2) + " beats" + (hats ? " (with hats)" : "")
+                      + " is followed across the pause: " + std::to_string(onABeat) + " of " + std::to_string(kicks.size())
+                      + " kicks have a beat within 10 ms, follows " + (grid.followsTempo ? "1" : "0"));
+        }
+    }
+}
+
 void theVersionIsTheHeaders()
 {
     const std::string expected = std::to_string(MUSICANALYZE_VERSION_MAJOR) + "." + std::to_string(MUSICANALYZE_VERSION_MINOR) + "."
@@ -1237,6 +1364,8 @@ int main(int argc, char **argv)
     whatKeepsNoTimeIsNoRhythm();
     aGridKeepsToTheDrumsThroughAPassageWithoutThem();
     tempoMapsWithinAQuarterAreFollowed();
+    aTempoThatHoldsIsNotFollowedOffItsBeats();
+    aJumpAcrossAPauseIsFollowedThoughTheTempoHolds();
     checkResults(arguments[0]);
     if (failures != 0) {
         std::cerr << failures << " failed\n";

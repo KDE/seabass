@@ -1757,6 +1757,149 @@ estimate on that stretch alone, taken when its grid then sits on the
 hits), and a grid should be able to say where it is in doubt, stretch
 by stretch, where one confidence for the track hides a half that is
 wrong.
+### The club stick's leftovers one by one, and that a tempo that holds keeps its straight grid
+
+What was left against us on the club stick's tuning half (the tracks
+over 10 ms off that nobody has heard, and the ones whose grid follows)
+was looked at track by track, against the audio itself and by no
+analyser of ours: the audio in a low band (40 to 150 Hz, a kick's body)
+and a high one (2 to 8 kHz, the clicks), each band's rise folded over
+rekordbox's beats in stretches of 30 s, and where our beats lie on the
+same scale.
+
+- Row 411, 80 ms after rekordbox's and running apart: the audio is at
+  126.000 BPM in every stretch, rekordbox has 126.017, and its line is
+  55 ms early at the start and 100 ms at the end. Ours holds its place
+  on the kicks. Rekordbox's tempo is a hair off there.
+- Row 666, followed, 125 ms off: one tempo all through and a jump of
+  about a third of a beat across a breakdown. Our followed grid stays
+  30 ms before the kick's body on both sides of it; rekordbox's one
+  straight grid is off after the breakdown.
+- Rows 216 and 626 (one recording twice), followed, 118 ms early: ours
+  is wrong. The kicks stay on rekordbox's beats all through (the low
+  band 13 ms after its line in every stretch that has them); the
+  loudest hits are on the off-beat and on the sixteenth before the
+  beat, and the grid goes to the sixteenth. Its straight grid has the
+  same fault, 104 and 115 ms early: over the whole track the onsets
+  from 70 Hz weigh most on the sixteenth. Open.
+- Rows 594 and 505 (one recording twice), 18 ms late: ours is on the
+  body, the click of these kicks lies 18 to 20 ms before our line and
+  rekordbox is on it. The click setting saw it at the edge of its 20 ms
+  and did not move: 40 of the 341 stronger beats click at the grid, and
+  the places differ by 11 ms. Open.
+
+**The click setting, asked further out.** Of the 1,178 straight grids on
+rekordbox's beat on the two electronic tuning halves, 1,004 have a
+click that half of their stronger beats agree on within 2.5 ms when the
+click is looked for 45 ms either way and not 20; on 965 of them it lies
+within 2 ms of our line. Six have it 14 to 20 ms before the line: rows
+594 and 505, where rekordbox is on that click, and four more (three
+recordings) where rekordbox is with our line and the click is before
+both. Ten have it 7 to 33 ms after the line, four of them the long
+kicks Sebastian heard as ours right: there the click of this band is at
+rekordbox's place and his ear took our earlier one. So a grid that went
+all the way to a clear click before it would leave rekordbox's place on
+three recordings to reach it on one. That is for the ear to say, and it
+is not built.
+
+**The low end does not say where the beat is.** The same low band folded
+over our own beats, for the 1,236 straight grids of those halves: where
+our grid is on rekordbox's beat (1,121 tracks) the low end's fullest
+30 ms lies 29 ms after our line at the middle track (a quarter of them
+within 16 ms, a quarter beyond 47). It has more of its rise at our line
+than half a beat on on 944 of them, cannot say on 160 and has more half
+a beat on on 17; and on 76 it is fullest a quarter of a beat from a
+grid that is right: bass lines. On the tracks half a beat out, where
+the low end is on our line he said ours every time he decided (the
+collection 15 of 15 from pictures, the club stick 10 of 10 by ear);
+where it is on rekordbox's line he still said ours on 6 of 9. No rule
+comes of it, for half a beat or for the sixteenth of rows 216 and 626.
+
+**A tempo that holds keeps its straight grid** (GridRevision 5). On the
+six tuning halves 424 tracks are followed. The lab's runs had 394 of
+them (the first variety list by its tuning half only), and on 78 of
+those the tempo curve wanders by three thousandths at most: a drum
+machine. Their straight grid explains under 85 percent of the windows
+because for stretches the loudest hits lie between the beats, and the
+follower goes after those: three such tracks of the collection end half
+a beat out. A drum machine keeps time through such a stretch, and so
+does a straight grid. What following is still for where the tempo holds
+is a jump, as on row 666.
+
+Four forms were tried before the one that is in, each on every one of
+the 394 (a run with all of them kept straight gives the other grid of
+each):
+
+| a track whose tempo holds is followed | in line with rekordbox's grid, of 394 | within 3 ms |
+|---|---|---|
+| as it was: where the windows say so | 267 | 106 |
+| never | 262, and row 666 lost | 104 |
+| where the followed grid sits tighter by a tenth | 269 | 112 |
+| where it has a tenth more of all its beats on a hit | 267 | 110 |
+| tighter by a tenth, or the track goes on without its straight grid's hits (what is in) | 269 | 112 |
+
+The third reads a grid by the beats that have a hit, and a generated
+track showed what that misses: a drum machine that pauses for a number
+of beats that is not whole, with nothing else playing, has every later
+beat of its straight grid between two kicks, where no hit is near, and
+the grid reads as tight. The fourth counts those beats against it and
+so rewards the fault itself: a grid that hops to wherever hits are has
+more of its beats on one. What tells a jump from a hop is that after a
+hop the straight grid has its hits again. So the choice, where the
+tempo holds: the track is followed if the followed grid sits tighter by
+a tenth (the straight grid's hits lie in two places), or if the track
+goes on without the straight grid's hits for good: over a tenth of the
+followed grid's beats are on a hit before the first or after the last
+beat of the straight grid that is on its own. The second is asked only
+of the track that the windows do not explain: asked of the tracks
+between three quarters and 85 percent too, it followed two straight
+grids off rekordbox's beat (one of the collection, one of the club
+stick).
+
+Against the analyser as it was, every track of the six sets:
+
+| | tuning halves | held-back halves |
+|---|---|---|
+| grids that change | 10 of 2,020 | 14 of 2,005 |
+| collection: within 3 ms | 621, then 625 of 751 | 574, then 577 of 724 |
+| collection: half a beat out | 37, then 34 | 36, then 36 |
+| club stick: within 3 ms | 403, then 404 of 535 | 430, then 433 of 554 |
+| second playlist: within 3 ms | 43, then 44 of 126 | 32, then 32 of 105 |
+| CD rips: within 3 ms | 124, then 124 of 368 | 116, then 115 of 362 |
+| all six: within 10 ms | 1,500, then 1,503 | 1,504, then 1,505 |
+
+Every changed grid goes from followed to straight; none goes the other
+way. The ten of the tuning halves: collection rows 35486473, 169979209
+and 55475211 from half a beat out onto rekordbox's beat (within 1 ms,
+6 ms and 1 ms), collection row 82751948 from a grid that ran 545 ms
+apart to 1 ms (he had taken the followed one for ours from pictures;
+against the audio the kicks hold their place on rekordbox's line all
+through), collection row 195589969, club row 1095 and second-playlist
+row 214047226 from 4 or 5 ms off to about 1 ms and less; CD rip
+174982905 from another tempo to
+rekordbox's tempo 132 ms early, which is as wrong; indie row 218063527
+unchanged in kind; and indie row 67867467 the worse for it, 15 ms after
+rekordbox's where its followed grid was 5 ms after: its hits begin
+softly, its followed grid had each beat on its own onset, and the
+straight grid sits on the body, where the click setting takes it
+another 4 ms later. That is the fault of rows 594 and 505 again, and
+not this rule's.
+
+What the library's test holds of this, each broken once in a copy of
+the library to see the test fail by the check meant: the rule itself (a
+generated drum machine under a snare between the beats for a third of
+the track is followed without it, with 362 of its 619 kicks on a beat,
+or none); that a jump is still followed, by its two ways (a pause of
+12.08 beats by the tightness, pauses of 4.25, 8.3 and 16.37 by the
+track going on without the straight grid's hits); and that a twentieth
+of a track without kicks at its end is no such going on. What it does
+not hold: where "holds" ends (with every tempo taken to hold, the
+generated tracks pass; asked by the tightness alone, that was in line
+on 269 of the 394 and within 3 ms on 115, so the limit is a caution
+and not a finding), and
+that the tracks between three quarters and 85 percent are not asked
+whether they go on without their straight grid (the two tracks that
+showed it are real music).
 
 ## Denon again: the new music, and the players
 

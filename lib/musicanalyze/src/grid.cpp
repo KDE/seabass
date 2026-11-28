@@ -2163,23 +2163,36 @@ std::vector<double> trackBeats(const std::vector<double> &onsets, const TempoCur
     return whole;
 }
 
-// How tightly a grid sits on the hits. A beat counts when the onset
-// function has a strong onset within 50 ms of it: at least half as strong
-// as the beat a quarter of the way down this grid's own list of strongest
-// (its 75th percentile). Of those beats, the share whose onset lies within
-// 12 ms of where this grid's onsets usually lie against its beats. A grid
-// that follows the playing has its hits at one place all through the
-// track; one the playing runs away from has them wandering. A beat with no
-// onset near it says nothing either way. Nothing where under 16 of the
-// beats lie 50 ms or more inside the track, the grid has no strong onsets,
-// or under 8 of its beats have one.
-std::optional<double> tightness(const std::vector<double> &beats, const std::vector<double> &onsets)
+// How a grid sits on the hits. A beat counts when the onset function has
+// a strong onset within 50 ms of it: at least half as strong as the beat
+// a quarter of the way down this grid's own list of strongest (its 75th
+// percentile). Of those beats, the ones whose onset lies within 12 ms of
+// where this grid's onsets usually lie against its beats are on their
+// hit. A grid that follows the playing has its hits at one place all
+// through the track; one the playing runs away from has them wandering.
+// A beat with no onset near it says nothing either way.
+struct OnTheHits
+{
+    // How tightly the grid sits: of the beats with a strong onset near
+    // them, the share that is on its hit.
+    double tight = 0.0;
+    // The beats that are on their hit, in ms, in the order of the grid.
+    std::vector<double> timesMs;
+    // How many of the grid's beats were asked: those 50 ms and more
+    // inside the track.
+    std::size_t beats = 0;
+};
+
+// Nothing where under 16 of the beats lie 50 ms or more inside the track,
+// the grid has no strong onsets, or under 8 of its beats have one.
+std::optional<OnTheHits> onTheHits(const std::vector<double> &beats, const std::vector<double> &onsets)
 {
     constexpr std::ptrdiff_t ReachMs = 50;
     constexpr double NearMs = 12.0;
     const auto length = static_cast<std::ptrdiff_t>(onsets.size());
     std::vector<double> peaks;
     std::vector<double> places;
+    std::vector<double> times;
     for (const double beat : beats) {
         if (!std::isfinite(beat) || beat < 0.0 || beat >= static_cast<double>(length)) {
             continue;
@@ -2199,6 +2212,7 @@ std::optional<double> tightness(const std::vector<double> &beats, const std::vec
         }
         peaks.push_back(best);
         places.push_back(static_cast<double>(at));
+        times.push_back(beat);
     }
     if (peaks.size() < 16) {
         return std::nullopt;
@@ -2217,11 +2231,34 @@ std::optional<double> tightness(const std::vector<double> &beats, const std::vec
         return std::nullopt;
     }
     const double usual = quantile(kept, 0.5);
-    std::size_t near = 0;
-    for (const double place : kept) {
-        near += std::abs(place - usual) <= NearMs ? 1 : 0;
+    OnTheHits found;
+    for (std::size_t i = 0; i < peaks.size(); ++i) {
+        if (peaks[i] >= 0.5 * strong && std::abs(places[i] - usual) <= NearMs) {
+            found.timesMs.push_back(times[i]);
+        }
     }
-    return static_cast<double>(near) / static_cast<double>(kept.size());
+    found.tight = static_cast<double>(found.timesMs.size()) / static_cast<double>(kept.size());
+    found.beats = peaks.size();
+    return found;
+}
+
+// Whether a track goes on with hits that its straight grid has no part
+// in: of the followed grid's beats, over a tenth are on their hit and lie
+// before the first or after the last beat of the straight grid that is
+// on its hit (with a beat's room). A stretch in the middle whose hits lie
+// elsewhere, after which the straight grid has its hits again, is not
+// that, and neither are a few bars at either end.
+bool goesOnWithout(const OnTheHits &straight, const OnTheHits &followed, double period)
+{
+    constexpr double Share = 0.10;
+    if (straight.timesMs.empty() || followed.beats == 0) {
+        return false;
+    }
+    std::size_t outside = 0;
+    for (const double time : followed.timesMs) {
+        outside += time < straight.timesMs.front() - period || time > straight.timesMs.back() + period ? 1 : 0;
+    }
+    return static_cast<double>(outside) > Share * static_cast<double>(followed.beats);
 }
 
 // How far the tempo wanders: the spread of the curve's periods (5th to
@@ -2506,11 +2543,12 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
     // count)? On a track made with a drum machine nearly all: on the
     // collection the grid explains 99 percent of the windows of the
     // middle track. Where it explains fewer than three quarters, the
-    // tempo is taken to move and the track is followed; between three
-    // quarters and 85 percent the two grids are compared (below). Above
-    // that the followed grid is not asked: on real music it strays from a
-    // straight grid that is right more often than it finds a tempo that
-    // moves.
+    // tempo is taken to move and the track is followed, unless the tempo
+    // curve says that the tempo holds; then, and between three quarters
+    // and 85 percent, the two grids are compared (below). Above 85
+    // percent the followed grid is not asked: on real music it strays
+    // from a straight grid that is right more often than it finds a
+    // tempo that moves.
     bool moves = false;
     std::vector<double> followed;
     // How sure the grid is, 0 to 1: of the windows with a rhythm, the
@@ -2588,7 +2626,8 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
             // path's beats nor how sure the window follower is of itself
             // told the two kinds of track apart as well as the curve does.
             constexpr double Wanders = 0.01;
-            if (wander(measured) > Wanders) {
+            const double wanders = wander(measured);
+            if (wanders > Wanders) {
                 double pathSure = 0.0;
                 std::vector<double> path = trackBeats(onsets, measured, pathSure);
                 if (path.size() >= 8) {
@@ -2605,11 +2644,51 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
                 }
             }
             setOnOnsets(followed, onsets);
-            bool taken = static_cast<double>(explained) < ExplainsTheTrack * static_cast<double>(withRhythm);
+            // A tempo that holds needs no following for the tempo's sake.
+            // Where the curve keeps to one tempo within three thousandths
+            // (a drum machine holds to one; 0 is a curve with too few
+            // windows to say), the windows that the straight grid does not
+            // explain are mostly stretches whose loudest hits lie between
+            // the beats, and a follower goes after those: it ends half a
+            // beat out, or a quarter. A drum machine keeps time through
+            // such a stretch, and so does its straight grid. What following
+            // is still for on such a track is a jump (a pause that is not
+            // a whole number of beats long, an edit). A jump shows in the
+            // straight grid's hits, which then lie in two places, or, with
+            // nothing else playing, in a track that goes on without them
+            // for good. So the two grids are asked themselves here as
+            // well, wherever the straight one explains under 85 percent of
+            // the windows, and the straight one is kept where it sits as
+            // tightly and has its hits again after a stretch without them;
+            // also where the grids cannot be asked (too few beats with a
+            // hit).
+            //
+            // Against rekordbox's grid on the six sets: of the 424 tracks of
+            // the tuning halves that the windows alone would have
+            // followed, 10 are kept straight, three of them on rekordbox's
+            // beat where their followed grid is half a beat out; six more
+            // grids are within 3 ms of it than where the windows alone
+            // decide, and one leaves 10 ms (its straight grid sits on the
+            // body of the hit, its followed one on the attack). On the
+            // held-back halves 14 are kept straight and five more grids
+            // are within 3 ms. Keeping every track whose tempo holds
+            // straight without asking loses: a run of 78 such tracks was
+            // in line with rekordbox's grid on 45 when followed and on 40
+            // when kept straight, a track with a jump among those lost. A track
+            // between three quarters and 85 percent is not asked whether
+            // it goes on without its straight grid: two such tracks,
+            // asked, were followed off rekordbox's beat.
+            constexpr double Holds = 0.003;
+            const bool holds = wanders > 0.0 && wanders <= Holds;
+            const bool unexplained = static_cast<double>(explained) < ExplainsTheTrack * static_cast<double>(withRhythm);
+            bool taken = unexplained && !holds;
             if (!taken && followed.size() >= 8) {
-                const std::optional<double> ofFollowed = tightness(followed, onsets);
-                const std::optional<double> ofStraight = ofFollowed ? tightness(straight, onsets) : std::nullopt;
-                taken = ofFollowed && ofStraight && *ofFollowed - *ofStraight > TighterBy;
+                const std::optional<OnTheHits> ofFollowed = onTheHits(followed, onsets);
+                const std::optional<OnTheHits> ofStraight = ofFollowed ? onTheHits(straight, onsets) : std::nullopt;
+                if (ofFollowed && ofStraight) {
+                    taken = ofFollowed->tight - ofStraight->tight > TighterBy
+                            || (unexplained && goesOnWithout(*ofStraight, *ofFollowed, period));
+                }
             }
             moves = taken && followed.size() >= 8;
             if (moves) {

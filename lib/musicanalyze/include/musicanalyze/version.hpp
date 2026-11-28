@@ -37,7 +37,12 @@ namespace musicanalyze
 // as they are where those repeat too (measuredSharply() in grid.cpp):
 // other followed grids, by a few ms on most and by much where a grid was
 // carried through a passage with nothing to correct it by.
-inline constexpr int GridRevision = 5;
+// Grid 6: a track whose tempo holds (the tempo curve wanders by three
+// thousandths at most) is followed only where the followed grid sits
+// tighter on the hits than the straight one, or the track goes on
+// without the straight grid's hits: a few tracks that were followed get
+// a straight grid.
+inline constexpr int GridRevision = 6;
 inline constexpr int KeyRevision = 1;
 inline constexpr int WaveformRevision = 1;
 
