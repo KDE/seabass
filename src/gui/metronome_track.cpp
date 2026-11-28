@@ -46,6 +46,10 @@ double MetronomeTrack::lengthMs() const
 void MetronomeTrack::load(const QUrl &file)
 {
     if (!file.isLocalFile()) {
+        // A web link dropped on the window: said, not met with silence.
+        // What is loaded stays as it is.
+        m_error = QStringLiteral("Only a file on this computer can be played");
+        emit changed();
         return;
     }
     if (m_stop) {

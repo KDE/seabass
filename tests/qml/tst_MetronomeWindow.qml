@@ -62,6 +62,43 @@ TestCase {
         verify(findChild(metronome, "metronomeRobot") !== null);
     }
 
+    // A web link dropped on the window is no file Seabass can read: it
+    // is said so, not met with silence.
+    function test_aLinkThatIsNoLocalFileIsSaidSo() {
+        const metronome = createTemporaryObject(windowComponent, testCase);
+        verify(metronome !== null);
+        const track = findChild(metronome, "metronomeTrack");
+        track.load("https://example.org/song.mp3");
+        compare(track.busy, false);
+        compare(track.error, "Only a file on this computer can be played");
+        compare(findChild(metronome, "metronomeSummary").text, track.error);
+        compare(track.beatCount, 0);
+    }
+
+    // The link takes nothing away: the file that was loaded keeps its
+    // beats, and the next file that can be read takes the words away.
+    function test_aLinkLeavesTheLoadedFileAndTheNextFileClearsItsError() {
+        const file = stickFixture.scratchDirectory() + "/metronome/kept under a link.wav";
+        verify(artworkFixture.writeBeatWav(file, 24, 120));
+        const metronome = createTemporaryObject(windowComponent, testCase, { firstFile: fileUrl(file) });
+        verify(metronome !== null);
+        const track = findChild(metronome, "metronomeTrack");
+        tryCompare(track, "busy", false, 60000);
+        compare(track.error, "");
+        const beats = track.beatCount;
+        verify(beats >= 44, "beats: " + beats);
+        track.load("https://example.org/song.mp3");
+        compare(track.error, "Only a file on this computer can be played");
+        compare(track.busy, false);
+        compare(track.beatCount, beats);
+        compare(track.title, "kept under a link");
+        track.load(fileUrl(file));
+        compare(track.error, "");
+        tryCompare(track, "busy", false, 60000);
+        compare(track.error, "");
+        compare(track.beatCount, beats);
+    }
+
     // The whole of it on a file with a beat: found, summed up, timed,
     // and what the robot and the strips ask is answered.
     function test_aFileWithABeatIsAnalysedAndItsBeatsAreThere() {
