@@ -308,6 +308,9 @@ public:
         // commit itself failed and nothing it covered landed.
         QStringList appliedIds;
         QStringList skippedIds;
+        // The skips left alone as still to do (ChangeOutcome::leaveAlone):
+        // not done, whatever appliedIds says.
+        QStringList leftAloneIds;
         // No change failed, the save was not cancelled, and the commit
         // landed.
         bool succeeded = false;

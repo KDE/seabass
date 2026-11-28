@@ -22,6 +22,8 @@
 // 6. #126: the same id with no create (Engine had the new path), the
 //    delete staged late and not reached, a member add before it landed:
 //    the record keeps the old playlist whole, nothing of the new one's.
+// 7. #155: a sync left alone (Sync cannot tell which OneLibrary row its
+//    cues belong to) is not recorded as landed.
 
 #include <QCoreApplication>
 
@@ -34,6 +36,7 @@
 
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
+#include "onelibrary_rows_fixture.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 
 using namespace seabass;
@@ -366,6 +369,49 @@ int main(int argc, char **argv)
             assert(domain::parseItemKey(key));
         }
         std::cout << "case 6 (#126: a stopped save before a late reused delete keeps the old playlist whole) OK\n";
+    }
+
+    // 7. #155: a wrapped sync onto a rekordbox track whose file OneLibrary
+    //    also lists under a row with analysis files of its own is left
+    //    alone (Sync cannot tell where the cues belong). It did not land:
+    //    the record keeps the track's previous cues, so the next Sync after
+    //    Export offers the restore again.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_left_alone");
+        testing::levelImportCounter(stick);
+        std::optional<domain::Track> track;
+        for (const auto &candidate : testing::rekordboxTracks(stick, 40)) {
+            if (testing::giveOneLibraryItsOwnAnalysis(testing::stickRootOf(stick), candidate.sourceId, true)) {
+                track = candidate;
+                break;
+            }
+        }
+        assert(track && "a rekordbox track whose OneLibrary row names its analysis file");
+        const std::string k1 = testing::keyOf(stick, *track);
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, *track, 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, *track, 1, ValueOrigin::Rekordbox, 9000.0)};
+        const auto sync = owned(testing::syncOntoRekordbox(stick, *track, {CuePoint{CuePoint::Kind::Hot, 1, 1234.0, "", "synced"}}));
+        const SaveLoopResult saved = testing::saveChanges(
+            {sync, record(stick, next, {{sync->id().toStdString(), {"cue:hot:2:" + k1}}})}, stick.pioneerPath(),
+            stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(saved.skippedIds.contains(sync->id()) && saved.leftAloneIds.contains(sync->id())
+               && "the sync is left alone as still to do");
+        const auto recorded = testing::readBaseline(stick);
+        assert(recorded);
+        const auto &row = *recorded->findTrack(k1);
+        if (row.cues.size() != 1 || row.cues[0].cue.positionMs != 4000.0) {
+            std::cerr << "case 7: the record moved on to a restore that did not happen: "
+                      << (row.cues.empty() ? -1.0 : row.cues[0].cue.positionMs) << "\n";
+        }
+        assert(row.cues.size() == 1 && row.cues[0].cue.positionMs == 4000.0
+               && row.cues[0].origin == ValueOrigin::Rekordbox && "not landed: the previous cue, so it is offered again");
+        std::cout << "case 7 (#155: a sync left alone is not recorded as landed) OK\n";
     }
 
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";

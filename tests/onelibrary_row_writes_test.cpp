@@ -494,7 +494,8 @@ std::shared_ptr<SyncPlanChange> syncOnto(const TwoRows &t, const Track &target, 
 void leftAloneBySync(const TwoRows &t, const SaveLoopResult &result, const std::string &what)
 {
     check(result.error.isEmpty(), what + ": the save does not fail");
-    check(result.skippedIds.size() == 1, what + ": the track is left alone (skipped)");
+    check(result.skippedIds.size() == 1 && result.leftAloneIds.size() == 1,
+          what + ": the track is left alone (skipped, still to do)");
     check(!result.notes.isEmpty() && result.notes.front().contains(QStringLiteral("cannot tell")),
           what + ": and the summary says why: " + result.notes.join(QStringLiteral(" | ")).toStdString());
     deviceAsItWas(t, what);
@@ -515,6 +516,36 @@ void syncOntoOwnRow()
     if (!t) return ++failures, void();
     const auto result = save(t->stick, {syncOnto(*t, ownRow(*t), with(t->ownFile, padEight()))});
     leftAloneBySync(*t, result, "Sync onto the OneLibrary row with files of its own");
+}
+
+// A file only OneLibrary lists, under two rows naming different analysis
+// files, as the planner pairs it with Engine (no DeviceLibrary row speaks
+// for it): Sync onto either row cannot tell whether the cues belong to the
+// other, and leaves the track alone.
+void syncOntoOneLibraryOnlyFile()
+{
+    auto t = twoRows("sync_onelibrary_only");
+    if (!t) return ++failures, void();
+    const Track device = deviceRow(*t);
+    const fs::path audio = pathFromUtf8(device.filePath);
+    const fs::path only = audio.parent_path() / "onelibrary only" / audio.filename();
+    fs::create_directories(only.parent_path());
+    fs::copy_file(audio, only, fs::copy_options::overwrite_existing);
+    const std::string onStick = "/" + pathToGenericUtf8(fs::relative(only, t->stick.root));
+    // Both rows of the new file: copies of the two rows of 102, so one
+    // names DeviceLibrary's analysis file of 102 and one the copy, and no
+    // DeviceLibrary row lists the file itself.
+    const std::string a = testing::copyOneLibraryRow(t->stick.str(), t->shared);
+    const std::string b = testing::copyOneLibraryRow(t->stick.str(), t->own);
+    testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = '" + onStick + "' WHERE content_id IN (" + a + ", " + b + ")");
+    const std::vector<CuePoint> aFile = t->stick.file(a);
+    const std::vector<CuePoint> bFile = t->stick.file(b);
+    check(!sameCues(aFile, bFile), "the two rows of the file hold different cues");
+    const auto result = save(t->stick, {syncOnto(*t, *t->stick.oneLibraryRow(b), with(bFile, padEight()))});
+    check(result.error.isEmpty() && result.leftAloneIds.size() == 1, "the sync is left alone");
+    check(sameCues(t->stick.file(a), aFile) && sameCues(t->stick.file(b), bFile), "both rows' files as they were");
+    deviceAsItWas(*t, "Sync onto a OneLibrary-only file under two rows");
+    ownRowAsItWas(*t, "Sync onto a OneLibrary-only file under two rows");
 }
 
 // Two OneLibrary rows of one file naming one analysis file of their own,
@@ -718,6 +749,7 @@ int main(int argc, char **argv)
         {"sync-device", syncOntoDeviceLibrary},
         {"sync-own", syncOntoOwnRow},
         {"sync-twins", syncOntoTwinRows},
+        {"sync-onelibrary-only", syncOntoOneLibraryOnlyFile},
         {"align-no-path", alignRowWithoutPath},
         {"align-spellings", alignTwinsInTwoSpellings},
         {"writer-entry", writerEntry},

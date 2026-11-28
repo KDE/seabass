@@ -31,6 +31,9 @@ struct SaveLoopResult
     // repair let "1174 of 1174 tracks repaired" stand over a save whose
     // images had all become unreadable since the scan.
     QStringList skippedIds;
+    // The part of skippedIds left alone as still to do
+    // (ChangeOutcome::leaveAlone).
+    QStringList leftAloneIds;
     // The change that failed, if any (it and everything after it stay
     // pending). When writing the rows the changes before had held for
     // export.pdb failed (SaveContext::landHeldWrites()), the last of those

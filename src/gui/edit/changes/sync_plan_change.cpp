@@ -196,13 +196,15 @@ bool stillHolds(const domain::Track &track, const std::vector<domain::CuePoint> 
 ChangeOutcome leftAloneAsUnknown(SaveContext &ctx, const domain::Track &tgt, const std::string &why)
 {
     const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
-    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: Device Library Plus lists its file under another row "
-                                      "with analysis files of its own, and Sync cannot tell whether these cue points "
-                                      "belong there too.")
-                           .arg(title));
+    // Named as the page and this change's other notes name the library
+    // (formatLabel()). Nothing on the stick was changed for the track.
+    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2 lists its file under another row with analysis files "
+                                      "of its own, and Sync cannot tell whether these cue points belong there too. "
+                                      "Nothing of the track was changed.")
+                           .arg(title, formatLabel("onelibrary")));
     ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + tgt.format + " alone: " + why
                      + "; Sync cannot tell whether the cues belong there too");
-    return ChangeOutcome::skip();
+    return ChangeOutcome::leaveAlone();
 }
 
 }  // namespace
@@ -419,7 +421,7 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // every file the change declared -- so the stick is left as it was
         // before this track, not half synced.
         //
-        // Through mirrorCuesOrExplain() rather than a writeCuesForPath()
+        // Through mirrorCuesToSharingRowsOrExplain() rather than a write
         // of its own, because writing blind here was refusing syncs that
         // are perfectly fine (#14). A track Device Library Plus does not
         // list has no copy to keep in step, so there is nothing to
@@ -430,12 +432,13 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // tracks have no OneLibrary row, so this was not an edge case:
         // syncing any of them failed the whole save and undid itself.
         //
-        // mirrorCuesOrExplain() asks hasTrackAtPath() first and treats
-        // "no row" as nothing to do, which is what it is. A write that
+        // mirrorCuesToSharingRowsOrExplain() asks hasTrackAtPath() first
+        // and treats "no row" as nothing to do, which is what it is. A write that
         // genuinely fails still fails the change, and the log now
         // separates the two -- "also wrote into OneLibrary" against
         // "does not list this file; nothing to mirror" -- so the line
-        // #14 wanted to assert on can actually carry that weight.
+        // #14 wanted to assert on can actually carry that weight. It writes
+        // only the rows sharing the analysis files just written (#155).
         if (!tgt.filePath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
             const QString failed = mirrorCuesToSharingRowsOrExplain(
                 sharedOneLibraryWriter(ctx, catalogPath), tgt.filePath, written, m_plan.cuesToApply, ctx, "sync",

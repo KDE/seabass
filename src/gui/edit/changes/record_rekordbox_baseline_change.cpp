@@ -105,7 +105,11 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         std::set<std::string> landed;
         std::size_t changesNotLanded = 0;
         for (const auto &[changeId, keys] : m_appliedBy) {
-            if (!after.appliedIds.contains(QString::fromStdString(changeId))) {
+            // A change left alone as still to do did not land: its items
+            // keep their previous values, so the next analysis offers them
+            // again.
+            const QString id = QString::fromStdString(changeId);
+            if (!after.appliedIds.contains(id) || after.leftAloneIds.contains(id)) {
                 ++changesNotLanded;
                 notLanded.insert(keys.begin(), keys.end());
             } else {

@@ -445,6 +445,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (outcome.skipped) {
             result.skippedIds << change->id();
         }
+        if (outcome.leftAlone) {
+            result.leftAloneIds << change->id();
+        }
         ctx.progress().tick(backupUnits + ++done);
     }
 
@@ -496,6 +499,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         }
         result.appliedIds.clear();
         result.skippedIds.clear();
+        result.leftAloneIds.clear();
     }
     // Only when nothing actually failed: a warning saying "the changes are
     // applied, do not save again" beside an error that clears appliedIds
@@ -520,6 +524,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (!ctx.saveFailed()) {
             after.appliedIds = result.appliedIds;
             after.skippedIds = result.skippedIds;
+            after.leftAloneIds = result.leftAloneIds;
         }
         after.succeeded = result.error.isEmpty() && !result.cancelled && !ctx.saveFailed();
         for (const auto &change : changes) {
@@ -561,6 +566,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // change as still pending rather than guess which did.
         result.appliedIds.clear();
         result.skippedIds.clear();
+        result.leftAloneIds.clear();
         if (result.error.isEmpty()) {
             result.error = *finish.error;
         }

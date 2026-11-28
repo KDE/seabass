@@ -67,10 +67,18 @@ struct ChangeOutcome
     // for one track; and not a success either, which the summary would
     // count as done. See SaveLoopResult::skippedIds.
     bool skipped = false;
+    // Skipped, and what it was for is still to be done: the change could
+    // not tell what to write (Sync, a file whose OneLibrary rows name
+    // different analysis files). Not "nothing to do", which an ordinary
+    // skip may mean: a record of what a save did keeps it as not done
+    // (SaveLoopResult::leftAloneIds, RecordRekordboxBaselineChange), so it
+    // is offered again.
+    bool leftAlone = false;
 
-    static ChangeOutcome success() { return {true, {}, false}; }
-    static ChangeOutcome skip() { return {true, {}, true}; }
-    static ChangeOutcome failure(QString error) { return {false, std::move(error), false}; }
+    static ChangeOutcome success() { return {true, {}, false, false}; }
+    static ChangeOutcome skip() { return {true, {}, true, false}; }
+    static ChangeOutcome leaveAlone() { return {true, {}, true, true}; }
+    static ChangeOutcome failure(QString error) { return {false, std::move(error), false, false}; }
 };
 
 // One staged edit to a library: exactly what one Save step writes. The
