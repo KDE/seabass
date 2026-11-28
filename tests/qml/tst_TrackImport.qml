@@ -817,6 +817,15 @@ TestCase {
         review.open();
         tryCompare(review, "opened", true);
         tryVerify(() => review.opacity === 1 && review.scale === 1);
+        // The dialog hands its default button the focus in a call it puts
+        // off when it opens. A key pressed on a switch before that call ran
+        // loses the focus between press and release, and the switch never
+        // turns. Calls put off run in the order they were asked for, so
+        // this one runs after the dialog's.
+        let dialogSettled = false;
+        Qt.callLater(() => { dialogSettled = true; });
+        tryVerify(() => dialogSettled);
+        compare(findChild(page, "cueReviewDoneButton").activeFocus, true);
         const scroll = findChild(page, "cueReviewScroll");
         const flick = scroll.contentItem;
         tryVerify(() => flick.contentHeight > flick.height + 100, 2000, "the review scrolls");
