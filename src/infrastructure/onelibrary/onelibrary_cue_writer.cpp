@@ -384,9 +384,23 @@ void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &conte
     SqlCipherDb &db = writeConnection();
     std::vector<int64_t> rows;
     std::string what = "content_id";
+    const bool hasColumn = hasAnalysisPathColumn(db);
+    std::optional<std::string> analysisKey;
     for (const int64_t contentId : contentIds) {
         if (std::find(rows.begin(), rows.end(), contentId) == rows.end()) {
             theRow(db, contentId);
+            // One list for rows naming one analysis file: the same list
+            // over two rows' different files would put one row's cues over
+            // the cues only the other holds. Refused before anything is
+            // written.
+            const std::vector<std::string> named = analysisFilesOf(db, {contentId}, hasColumn);
+            const std::string key = named.empty() ? std::string() : application::normalizedPathKey(named.front());
+            if (analysisKey && *analysisKey != key) {
+                throw std::invalid_argument("onelibrary: content_id " + std::to_string(rows.front()) + " and "
+                                            + std::to_string(contentId)
+                                            + " name different analysis files; one cue list is not written over both");
+            }
+            analysisKey = key;
             rows.push_back(contentId);
             what += " " + std::to_string(contentId);
         }
@@ -395,6 +409,100 @@ void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &conte
         return;
     }
     writeCuesForRows(db, what, rows, requested, moved);
+}
+
+std::vector<int64_t> OneLibraryCueWriter::contentIdsSharingFiles(const std::string &filePath,
+                                                                 const std::vector<std::string> &written,
+                                                                 std::vector<int64_t> *ofTheirOwn)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    std::vector<int64_t> ids;
+    try {
+        ids = contentIdsAt(db, toContentPath(m_stickRoot, filePath));
+    } catch (const OneLibraryRowInTwoSpellings &) {
+        throw;  // rows there, and nothing says which: not "no row"
+    } catch (const OneLibraryRowMissing &) {
+        return {};
+    }
+    std::set<std::string> writtenKeys;
+    for (const std::string &file : written) {
+        writtenKeys.insert(application::normalizedPathKey(file));
+    }
+    std::vector<int64_t> sharing;
+    for (const int64_t contentId : ids) {
+        const std::vector<std::string> files = cueFilesOfRows(db, {contentId});
+        // None is not the same: a row naming no file on the stick shares
+        // none, and what it holds is not known to be wrong.
+        if (files.empty()) {
+            continue;
+        }
+        const bool shares = std::all_of(files.begin(), files.end(), [&writtenKeys](const std::string &file) {
+            return writtenKeys.count(application::normalizedPathKey(file)) > 0;
+        });
+        if (shares) {
+            sharing.push_back(contentId);
+        } else if (ofTheirOwn) {
+            ofTheirOwn->push_back(contentId);
+        }
+    }
+    return sharing;
+}
+
+std::vector<int64_t> OneLibraryCueWriter::contentIdsWithAnalysisOf(int64_t contentId, std::vector<int64_t> *namingOther)
+{
+    checkNotStale();
+    std::vector<int64_t> rows{contentId};
+    std::vector<int64_t> other;
+    try {
+        SqlCipherDb &db = writeConnection();
+        if (!hasAnalysisPathColumn(db)) {
+            return rows;
+        }
+        std::string path;
+        std::string analysis;
+        {
+            SqlCipherStatement own(db, "SELECT path, analysisDataFilePath FROM content WHERE content_id = ?");
+            own.bindInt64(1, contentId);
+            if (!own.step()) {
+                return rows;
+            }
+            path = own.columnIsNull(0) ? std::string() : own.columnText(0);
+            analysis = own.columnIsNull(1) ? std::string() : own.columnText(1);
+        }
+        const std::string pathKey = application::normalizedPathKey(path);
+        if (pathKey.empty()) {
+            return rows;
+        }
+        const std::string analysisKey = application::normalizedPathKey(analysis);
+        // The row's own stored path, spelt as the page compares paths
+        // (normalizedPathKey: FAT32 and exFAT do not tell case apart), so
+        // the save writes the rows the page listed as one.
+        SqlCipherStatement scan(db, "SELECT content_id, path, analysisDataFilePath FROM content "
+                                    "WHERE path IS NOT NULL ORDER BY content_id");
+        while (scan.step()) {
+            const int64_t id = scan.columnInt64(0);
+            if (id == contentId || application::normalizedPathKey(scan.columnText(1)) != pathKey) {
+                continue;
+            }
+            const std::string key =
+                scan.columnIsNull(2) ? std::string() : application::normalizedPathKey(scan.columnText(2));
+            if (!analysisKey.empty() && key == analysisKey) {
+                rows.push_back(id);
+            } else if (!key.empty()) {
+                other.push_back(id);
+            }
+        }
+    } catch (const std::exception &) {
+        // The rows beside it could not be looked up: the row alone, which
+        // is the one the caller means.
+        rows = {contentId};
+        other.clear();
+    }
+    if (namingOther) {
+        *namingOther = std::move(other);
+    }
+    return rows;
 }
 
 void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,

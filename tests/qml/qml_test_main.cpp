@@ -42,6 +42,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "../fixture_copy.hpp"
+#include "../onelibrary_rows_fixture.hpp"
 #include "../nothing_else_running.hpp"
 #include "../scratch_path.hpp"
 #include "gui/seabass_settings.hpp"
@@ -776,16 +777,9 @@ public:
             }
             const std::string pioneer = (stickRoot + "/PIONEER").toStdString();
             if (format == QLatin1String("onelibrary")) {
-                auto row = oneLibraryRowWithCues(stickRoot, sourceId);
-                if (!row || index < 0 || index >= static_cast<int>(row->cues.size())) {
-                    return false;
-                }
-                row->cues[static_cast<std::size_t>(index)].positionMs += deltaMs;
                 // The row's own analysis file only: another row of the
                 // same file may name another one.
-                seabass::infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(row->analysisFile,
-                                                                                                    row->cues);
-                return true;
+                return seabass::testing::moveOneLibraryCue(stickRoot.toStdString(), sourceId.toStdString(), index, deltaMs);
             }
             seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(pioneer);
             for (const seabass::domain::Track &row : reader.readTracks()) {
@@ -889,22 +883,9 @@ public:
     // content id, or empty on failure.
     Q_INVOKABLE QString addOneLibraryRowSharingItsFile(const QString &stickRoot, const QString &contentId)
     {
-        namespace ol = seabass::infrastructure::onelibrary;
         try {
-            const std::string pioneer = (stickRoot + "/PIONEER").toStdString();
-            std::string copy;
-            {
-                ol::SqlCipherLibrary lib;
-                ol::SqlCipherDb db(lib, ol::OneLibraryCueWriter::dbPathFor(pioneer), /*readOnly=*/false);
-                db.exec(ol::oneLibraryKeyPragma(ol::OneLibraryCueWriter::dbPathFor(pioneer)));
-                copy = copyOneLibraryRow(db, contentId.toStdString());
-            }
-            const auto original = oneLibraryRowWithCues(stickRoot, contentId);
-            const auto added = oneLibraryRowWithCues(stickRoot, QString::fromStdString(copy));
-            if (!original || !added || original->analysisFile != added->analysisFile || original->filePath != added->filePath) {
-                return {};
-            }
-            return QString::fromStdString(copy);
+            return QString::fromStdString(
+                seabass::testing::addOneLibraryRowSharingItsFile(stickRoot.toStdString(), contentId.toStdString()).value_or(std::string()));
         } catch (const std::exception &e) {
             qWarning() << "addOneLibraryRowSharingItsFile:" << e.what();
             return {};
@@ -1905,112 +1886,26 @@ public:
     }
 
 private:
-    // A copy of the content row `contentId` under the next free id, every
-    // column as it is, with a copy of its cue table rows (under new
-    // cue_ids), as an export listing one file under two rows leaves it.
-    // The new row's content id.
-    static std::string copyOneLibraryRow(seabass::infrastructure::onelibrary::SqlCipherDb &db, const std::string &contentId)
-    {
-        namespace ol = seabass::infrastructure::onelibrary;
-        const auto top = [&db](const std::string &sql) {
-            ol::SqlCipherStatement select(db, sql);
-            return select.step() && !select.columnIsNull(0) ? select.columnInt64(0) : std::int64_t{0};
-        };
-        const std::string copy = std::to_string(top("SELECT max(content_id) FROM content") + 1);
-        const std::string cueIdsFrom = std::to_string(top("SELECT max(cue_id) FROM cue"));
-        db.exec("CREATE TEMP TABLE copied AS SELECT * FROM content WHERE content_id = " + contentId);
-        db.exec("UPDATE copied SET content_id = " + copy);
-        db.exec("INSERT INTO content SELECT * FROM copied");
-        db.exec("DROP TABLE copied");
-        db.exec("CREATE TEMP TABLE copiedCues AS SELECT * FROM cue WHERE content_id = " + contentId);
-        db.exec("UPDATE copiedCues SET content_id = " + copy + ", cue_id = cue_id + " + cueIdsFrom);
-        db.exec("INSERT INTO cue SELECT * FROM copiedCues");
-        db.exec("DROP TABLE copiedCues");
-        return copy;
-    }
-
     // giveOneLibraryItsOwnAnalysis() and addOneLibraryRowWithItsOwnAnalysis():
-    // the OneLibrary row naming the DeviceLibrary row's analysis file
-    // ("shared") and the one naming the copy ("own"), which is that same
-    // row unless `addRow`.
+    // seabass::testing::giveOneLibraryItsOwnAnalysis() as {shared, own}.
     QVariantMap ownAnalysisFor(const QString &stickRoot, const QString &rekordboxId, bool addRow)
     {
-        namespace fs = std::filesystem;
-        namespace ol = seabass::infrastructure::onelibrary;
-        using seabass::application::normalizedPathKey;
         try {
-            const std::string pioneer = (stickRoot + "/PIONEER").toStdString();
-            std::optional<seabass::domain::Track> deviceRow;
-            for (const seabass::domain::Track &row : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
-                if (row.sourceId == rekordboxId.toStdString()) {
-                    deviceRow = row;
-                }
-            }
-            if (!deviceRow || deviceRow->analysisFile.empty()) {
+            const auto rows = seabass::testing::giveOneLibraryItsOwnAnalysis(stickRoot.toStdString(), rekordboxId.toStdString(), addRow);
+            if (!rows) {
                 return {};
             }
-            std::optional<seabass::domain::Track> oneRow;
-            for (const seabass::domain::Track &row : ol::OneLibraryReader(pioneer, seabass::infrastructure::ReadFor::Writing).readTracks()) {
-                if (normalizedPathKey(row.filePath) == normalizedPathKey(deviceRow->filePath)) {
-                    oneRow = row;
-                }
-            }
-            if (!oneRow || normalizedPathKey(oneRow->analysisFile) != normalizedPathKey(deviceRow->analysisFile)) {
-                return {};
-            }
-            const std::string dat = "/PIONEER/USBANLZ/P0OW/0000" + rekordboxId.toStdString() + "/ANLZ0000.DAT";
-            const fs::path root = seabass::pathFromUtf8(stickRoot.toStdString());
-            const fs::path from = (root / seabass::pathFromUtf8(deviceRow->analysisFile.substr(1))).parent_path();
-            const fs::path to = (root / seabass::pathFromUtf8(dat.substr(1))).parent_path();
-            fs::create_directories(to);
-            for (const char *extension : {"DAT", "EXT", "2EX"}) {
-                const fs::path file = from / (std::string("ANLZ0000.") + extension);
-                if (fs::exists(file)) {
-                    fs::copy_file(file, to / file.filename(), fs::copy_options::overwrite_existing);
-                }
-            }
-            std::string own = oneRow->sourceId;
-            {
-                ol::SqlCipherLibrary lib;
-                ol::SqlCipherDb db(lib, ol::OneLibraryCueWriter::dbPathFor(pioneer), /*readOnly=*/false);
-                db.exec(ol::oneLibraryKeyPragma(ol::OneLibraryCueWriter::dbPathFor(pioneer)));
-                if (addRow) {
-                    own = copyOneLibraryRow(db, oneRow->sourceId);
-                }
-                db.exec("UPDATE content SET analysisDataFilePath = '" + dat + "' WHERE content_id = " + own);
-            }
-            const auto moved = oneLibraryRowWithCues(stickRoot, QString::fromStdString(own));
-            if (!moved || normalizedPathKey(moved->analysisFile) != normalizedPathKey(dat)) {
-                return {};
-            }
-            if (addRow) {
-                const auto shared = oneLibraryRowWithCues(stickRoot, QString::fromStdString(oneRow->sourceId));
-                if (!shared || normalizedPathKey(shared->analysisFile) != normalizedPathKey(deviceRow->analysisFile)) {
-                    return {};
-                }
-            }
-            return {{QStringLiteral("shared"), addRow ? QString::fromStdString(oneRow->sourceId) : QString()},
-                    {QStringLiteral("own"), QString::fromStdString(own)}};
+            return {{QStringLiteral("shared"), QString::fromStdString(rows->shared)},
+                    {QStringLiteral("own"), QString::fromStdString(rows->own)}};
         } catch (const std::exception &e) {
             qWarning() << "ownAnalysisFor:" << e.what();
             return {};
         }
     }
 
-    // A OneLibrary row by its content id with its cues, read from the live
-    // database and the analysis files it names, past every cache.
     static std::optional<seabass::domain::Track> oneLibraryRowWithCues(const QString &stickRoot, const QString &contentId)
     {
-        seabass::infrastructure::onelibrary::OneLibraryReader reader((stickRoot + "/PIONEER").toStdString(),
-                                                                     seabass::infrastructure::ReadFor::Writing);
-        for (const seabass::domain::Track &row : reader.readTracks()) {
-            if (row.sourceId == contentId.toStdString()) {
-                std::vector<seabass::domain::Track> one{row};
-                reader.fillCues(one);
-                return one.front();
-            }
-        }
-        return std::nullopt;
+        return seabass::testing::oneLibraryRowWithCues(stickRoot.toStdString(), contentId.toStdString());
     }
 
     // fillLargeExportSyncRows' proposal: per section, in Section's order,

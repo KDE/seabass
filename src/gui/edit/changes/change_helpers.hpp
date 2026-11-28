@@ -20,6 +20,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 namespace seabass::gui
 {
@@ -69,9 +70,56 @@ QString junkKeyFor(const domain::Track &track);
 // Otherwise the message the change must fail with. Failing also puts the
 // DeviceLibrary half back: the save loop restores every file the change
 // declared.
+//
+// Every OneLibrary row of the file is written. That is right only for a
+// whole-file action that has checked every row of the file holds one cue
+// set (Restore Analysis, Analyse Again): a change to one DeviceLibrary
+// row's cues mirrors through mirrorCuesToSharingRowsOrExplain() instead.
 QString mirrorCuesOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mirror,
                             const std::string &filePath, const std::vector<domain::CuePoint> &cues,
                             SaveContext &ctx, const std::string &logTag, const QString &what);
+
+// The analysis files (.DAT, .EXT, .2EX on the stick) a cue write to the
+// DeviceLibrary row `sourceId` writes, through the save's shared index.
+// Empty for an id that is not one or a row naming none.
+std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &pioneerRoot, const std::string &sourceId);
+
+// The rule every change writing one track's cues follows on a stick where
+// OneLibrary lists one audio file under several rows, which can name
+// different analysis files (an export does both):
+//
+// - A DeviceLibrary row's cues are mirrored into the OneLibrary rows of
+//   its file whose own analysis files are among the files just written
+//   (`written`), cue tables included, and into no other row
+//   (OneLibraryCueWriter::contentIdsSharingFiles()). A row naming files
+//   of its own holds cues of its own, which may not be these.
+// - A OneLibrary row's own change writes that row and the rows of its file
+//   naming the same analysis file, which are one cue source with it
+//   (OneLibraryCueWriter::contentIdsWithAnalysisOf()), and no other.
+//
+// mirrorIntoRowsSharingFiles() is the first: the rows it wrote, in one
+// transaction, the exportLibrary.db under `pioneerRoot` backed up first
+// under `backupLabel` when that is not empty. None shares: nothing is written, and the log says so
+// under `logTag`. Throws what the writer throws.
+std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
+                                                     infrastructure::onelibrary::OneLibraryCueWriter &mirror,
+                                                     const std::string &pioneerRoot, const std::string &filePath,
+                                                     const std::vector<std::string> &written,
+                                                     const std::vector<domain::CuePoint> &cues,
+                                                     const std::vector<infrastructure::rekordbox::MovedCue> &moved,
+                                                     const std::string &logTag, const std::string &backupLabel);
+// The second: the rows it wrote. Throws what the writer throws.
+std::vector<std::int64_t> writeOneLibraryRow(infrastructure::onelibrary::OneLibraryCueWriter &writer,
+                                             std::int64_t contentId, const std::vector<domain::CuePoint> &cues,
+                                             const std::vector<infrastructure::rekordbox::MovedCue> &moved = {});
+
+// mirrorCuesOrExplain() for a change to one DeviceLibrary row's cues: the
+// same answers, the cues going only into the rows sharing `written`
+// (mirrorIntoRowsSharingFiles()).
+QString mirrorCuesToSharingRowsOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mirror,
+                                         const std::string &filePath, const std::vector<std::string> &written,
+                                         const std::vector<domain::CuePoint> &cues, SaveContext &ctx,
+                                         const std::string &logTag, const QString &what);
 
 // The cues of `cues` the rekordbox and OneLibrary writers leave out
 // (rekordbox::cuesWithNoPlace()), in the save log: one line per track,

@@ -132,37 +132,6 @@ bool sameColoursAndLabels(const std::vector<domain::CuePoint> &asRead, const std
     return true;
 }
 
-// Whether every analysis file a OneLibrary row would have written is one
-// DeviceLibrary's row has just written, spelt as paths are compared. None
-// is not the same: a row naming no file on the stick shares none.
-bool sameFiles(const std::vector<std::string> &oneLibraryFiles, const std::vector<std::string> &deviceLibraryFiles)
-{
-    if (oneLibraryFiles.empty()) {
-        return false;
-    }
-    std::set<std::string> written;
-    for (const std::string &file : deviceLibraryFiles) {
-        written.insert(application::normalizedPathKey(file));
-    }
-    return std::all_of(oneLibraryFiles.begin(), oneLibraryFiles.end(),
-                       [&written](const std::string &file) { return written.count(application::normalizedPathKey(file)) > 0; });
-}
-
-// Whether two rows' analysis files are the same files, spelt as paths are
-// compared.
-bool sameFileSet(const std::vector<std::string> &a, const std::vector<std::string> &b)
-{
-    std::set<std::string> left;
-    std::set<std::string> right;
-    for (const std::string &file : a) {
-        left.insert(application::normalizedPathKey(file));
-    }
-    for (const std::string &file : b) {
-        right.insert(application::normalizedPathKey(file));
-    }
-    return left == right;
-}
-
 }  // namespace
 
 AlignCuesChange::AlignCuesChange(QString path, domain::Track track, std::vector<domain::CuePoint> aligned,
@@ -312,19 +281,7 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
                 } else {
                     const std::vector<std::string> written =
                         analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
-                    std::vector<int64_t> sharing;
-                    for (const int64_t contentId : oneLibrary.contentIdsForFile(m_track.filePath)) {
-                        if (sameFiles(oneLibrary.cueFilesForContent(contentId), written)) {
-                            sharing.push_back(contentId);
-                        }
-                    }
-                    if (sharing.empty()) {
-                        ctx.log().record(std::string(Label) + ": no OneLibrary row of this file names the analysis "
-                                         "files just written; nothing mirrored");
-                    } else {
-                        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), Label);
-                    }
-                    oneLibrary.writeCuesForContents(sharing, m_aligned, moved);
+                    mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, m_aligned, moved, Label, Label);
                 }
             } catch (const std::exception &e) {
                 ctx.log().record(std::string(Label) + ": OneLibrary cue mirror failed: " + e.what());
@@ -345,17 +302,8 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         // naming the very same analysis files, which the page listed as
         // this one (one cue source: their cue tables are kept in step with
         // it). Never a row naming other files, DeviceLibrary's among them.
-        const int64_t listed = std::stoll(m_track.sourceId);
-        const std::vector<std::string> ownFiles = w.oneLibrary->cueFilesForContent(listed);
-        std::vector<int64_t> rows{listed};
-        if (!ownFiles.empty()) {
-            for (const int64_t contentId : w.oneLibrary->contentIdsForFile(m_track.filePath)) {
-                if (contentId != listed && sameFileSet(w.oneLibrary->cueFilesForContent(contentId), ownFiles)) {
-                    rows.push_back(contentId);
-                }
-            }
-        }
-        w.oneLibrary->writeCuesForContents(rows, m_aligned, infrastructure::rekordbox::movedCues(m_track.cues, m_aligned));
+        writeOneLibraryRow(*w.oneLibrary, std::stoll(m_track.sourceId), m_aligned,
+                           infrastructure::rekordbox::movedCues(m_track.cues, m_aligned));
     }
     ctx.log().record(std::string(Label) + ": moved " + std::to_string(m_moved) + " cue point(s) of \"" + m_track.title
                      + "\" (" + m_track.format + ", id=" + m_track.sourceId + ") onto the beat grid");

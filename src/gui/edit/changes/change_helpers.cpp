@@ -149,6 +149,73 @@ QString mirrorCuesOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mir
     }
 }
 
+std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &pioneerRoot, const std::string &sourceId)
+{
+    const std::string root = pioneerRoot.toStdString();
+    std::optional<std::string> analyzePath;
+    try {
+        const auto id = static_cast<std::uint32_t>(std::stoul(sourceId));
+        const auto *index = sharedAnlzPathIndex(ctx, pioneerRoot);
+        analyzePath = index ? index->pathFor(id) : infrastructure::rekordbox::findAnlzPathForTrackId(root, id);
+    } catch (const std::exception &) {
+        return {};
+    }
+    return analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
+}
+
+std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
+                                                     infrastructure::onelibrary::OneLibraryCueWriter &mirror,
+                                                     const std::string &pioneerRoot, const std::string &filePath,
+                                                     const std::vector<std::string> &written,
+                                                     const std::vector<domain::CuePoint> &cues,
+                                                     const std::vector<infrastructure::rekordbox::MovedCue> &moved,
+                                                     const std::string &logTag, const std::string &backupLabel)
+{
+    const std::vector<std::int64_t> sharing = mirror.contentIdsSharingFiles(filePath, written);
+    if (sharing.empty()) {
+        ctx.log().record(logTag + ": no OneLibrary row of this file names the analysis files just written; nothing mirrored");
+        return sharing;
+    }
+    if (!backupLabel.empty()) {
+        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot), backupLabel);
+    }
+    mirror.writeCuesForContents(sharing, cues, moved);
+    return sharing;
+}
+
+std::vector<std::int64_t> writeOneLibraryRow(infrastructure::onelibrary::OneLibraryCueWriter &writer,
+                                             std::int64_t contentId, const std::vector<domain::CuePoint> &cues,
+                                             const std::vector<infrastructure::rekordbox::MovedCue> &moved)
+{
+    const std::vector<std::int64_t> rows = writer.contentIdsWithAnalysisOf(contentId);
+    writer.writeCuesForContents(rows, cues, moved);
+    return rows;
+}
+
+QString mirrorCuesToSharingRowsOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mirror,
+                                         const std::string &filePath, const std::vector<std::string> &written,
+                                         const std::vector<domain::CuePoint> &cues, SaveContext &ctx,
+                                         const std::string &logTag, const QString &what)
+{
+    try {
+        if (!mirror.hasTrackAtPath(filePath)) {
+            ctx.log().record(logTag + ": OneLibrary does not list this file; nothing to mirror");
+            return {};
+        }
+        if (!mirrorIntoRowsSharingFiles(ctx, mirror, {}, filePath, written, cues, {}, logTag, {}).empty()) {
+            recordCuesLeftOut(ctx, filePath, {}, cues);
+            ctx.log().record(logTag + ": also wrote into OneLibrary");
+        }
+        return {};
+    } catch (const std::exception &e) {
+        ctx.log().record(logTag + ": OneLibrary write failed: " + e.what());
+        return QStringLiteral("Could not %1 in Device Library Plus: %2. The save stops here and puts back "
+                              "what this change wrote, so DeviceLibrary and Device Library Plus stay in "
+                              "agreement.")
+            .arg(what, QString::fromUtf8(e.what()));
+    }
+}
+
 namespace
 {
 // The tracks and left-out cues already said in this save's log.

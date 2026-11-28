@@ -4585,6 +4585,23 @@ if(TARGET seabass_edit)
     endif()
     add_test(NAME junk_cue_mirror_failure_test COMMAND junk_cue_mirror_failure_test)
 
+    # Each change's cue write on a stick copy where one file has two
+    # OneLibrary rows naming different analysis files: only the rows the
+    # change means are written. One ctest per case.
+    add_executable(onelibrary_row_writes_test tests/onelibrary_row_writes_test.cpp)
+    target_include_directories(onelibrary_row_writes_test PRIVATE src tests)
+    target_compile_definitions(onelibrary_row_writes_test PRIVATE
+        SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SEABASS_CLI="$<TARGET_FILE:seabass-cli>")
+    target_link_libraries(onelibrary_row_writes_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(onelibrary_row_writes_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_dependencies(onelibrary_row_writes_test seabass-cli)
+    set(_onelibrary_row_write_cases writer-entry align-no-path align-spellings)
+    foreach(_case IN LISTS _onelibrary_row_write_cases)
+        add_test(NAME onelibrary_row_writes_${_case} COMMAND onelibrary_row_writes_test ${_case})
+    endforeach()
+
     add_executable(align_playlist_change_test tests/align_playlist_change_test.cpp)
     target_include_directories(align_playlist_change_test PRIVATE src tests)
     target_link_libraries(align_playlist_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)

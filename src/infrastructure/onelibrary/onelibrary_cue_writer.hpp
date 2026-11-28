@@ -224,14 +224,42 @@ public:
     // another place (rekordbox::MovedCue), which keep their stored bytes.
     void writeCuesForPath(const std::string &filePath, const std::vector<domain::CuePoint> &cues,
                           const std::vector<rekordbox::MovedCue> &moved = {});
-    // The same write for the content rows `contentIds`: the analysis files
-    // they name, each once, and their own cue table rows, in one
-    // transaction, and no other row of the file. For a caller that knows
-    // which rows it means, where the rows of one file name different
-    // analysis files (Align Cue Points). Throws OneLibraryRowMissing when
-    // an id names no row.
+    // The same write for the content rows `contentIds`: the analysis file
+    // they name, once, and their own cue table rows, in one transaction,
+    // and no other row of the file. For a caller that knows which rows it
+    // means, where the rows of one file name different analysis files
+    // (contentIdsSharingFiles(), contentIdsWithAnalysisOf()). The rows
+    // must all name the same analysis file (or all none): one list over
+    // two rows' different files would put one row's cues over those only
+    // the other holds, so such a set throws std::invalid_argument. An id
+    // naming no row throws OneLibraryRowMissing. Either before anything
+    // is written. An id given twice is written once; an empty list writes
+    // nothing.
     void writeCuesForContents(const std::vector<int64_t> &contentIds, const std::vector<domain::CuePoint> &cues,
                               const std::vector<rekordbox::MovedCue> &moved = {});
+
+    // The rows of `filePath` a DeviceLibrary row's cue write is mirrored
+    // into: those whose own analysis files on the stick (cueFilesForContent())
+    // are all among `written`, the files that write has just written. One
+    // cue list with that row. A row naming files of its own holds cues of
+    // its own and is not one of them (it goes into `ofTheirOwn` when
+    // given), nor is a row naming no file on the stick: what it holds is
+    // not known to be wrong. Empty when OneLibrary does not list the file;
+    // throws OneLibraryRowInTwoSpellings as contentIdsForFile() does. One
+    // staleness check for all the rows.
+    std::vector<int64_t> contentIdsSharingFiles(const std::string &filePath, const std::vector<std::string> &written,
+                                                std::vector<int64_t> *ofTheirOwn = nullptr);
+    // The row `contentId` and the other rows of its audio file naming the
+    // same analysis file: one cue source, which a change to that row
+    // writes as one (writeCuesForContents()). The audio file is the row's
+    // own stored path, compared as normalizedPathKey compares paths, the
+    // rule Align Cue Points lists such rows by. The rows of that file
+    // naming another analysis file go into `namingOther` when given.
+    // Never throws for the lookup: when it cannot be made (no row, no
+    // stored path, no analysis file named, a query that fails) it is the
+    // row alone, and `namingOther` empty. Throws only when the database
+    // changed since this writer opened it, as every write does.
+    std::vector<int64_t> contentIdsWithAnalysisOf(int64_t contentId, std::vector<int64_t> *namingOther = nullptr);
 
     // Library Health's #57 repair: removes these cue rows, each named by
     // (content_id, cue_id), with their hotCueBankList_cue links, in one

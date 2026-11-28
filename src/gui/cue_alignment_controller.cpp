@@ -131,8 +131,10 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
     // And OneLibrary rows of one file naming one analysis file no
     // DeviceLibrary row names are one cue source too: listed once, as the
     // first of them, whose write keeps the others' cue tables in step
-    // (AlignCuesChange). Keyed by the file and the analysis file, as that
-    // write picks its rows.
+    // (AlignCuesChange). Keyed by the file and the analysis file, each as
+    // normalizedPathKey spells it, as that write picks its rows
+    // (OneLibraryCueWriter::contentIdsWithAnalysisOf()); a row whose path
+    // could not be read is a source of its own, as it is to that write.
     std::set<std::pair<std::string, std::string>> oneLibrarySources;
 
     // The libraries there are, in the order they are measured: the
@@ -206,7 +208,7 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
             if (format == "onelibrary" && rekordboxAnalysisFiles.count(analysisKey) > 0) {
                 continue;
             }
-            if (format == "onelibrary" && !analysisKey.empty()
+            if (format == "onelibrary" && !analysisKey.empty() && !track.filePath.empty()
                 && !oneLibrarySources.emplace(application::normalizedPathKey(track.filePath), analysisKey).second) {
                 continue;
             }
