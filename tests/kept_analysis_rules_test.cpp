@@ -2023,13 +2023,16 @@ int main(int argc, char **argv)
         {
             const std::string name = "v one.wav";
             exportOver(name, 4);
-            const auto [bPath, b] = copyAnalysisOf(name, "00000025");
-            pointOneLibraryOf(name, bPath);
             const auto grid = infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer), pdbRow(name).sourceId);
             require(grid.size() > 20, "25: v one has rekordbox's grid");
             const std::pair<double, double> onBeats{std::round(grid[8].timeMs), std::round(grid[16].timeMs)};
+            // Set while both libraries name one analysis file, then the
+            // file copied for OneLibrary: a cue set on DeviceLibrary's row
+            // is not mirrored into a OneLibrary row naming files of its own.
             setCue(name, 1, onBeats.first);
             setCue(name, 2, onBeats.second);
+            const auto [bPath, b] = copyAnalysisOf(name, "00000025");
+            pointOneLibraryOf(name, bPath);
             require(std::abs(oneLibraryHotCue(name, 1) - onBeats.first) < 1.0, "25: v one: OneLibrary has the cues");
             analyseAgainStaged(QStringLiteral("CueSplit"), "25: Analyse again of v one");
             importer.setMoveCuesForAll(true);

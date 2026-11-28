@@ -205,7 +205,9 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
             return ChangeOutcome::failure("This track has no known file path in OneLibrary: can't write a cue.");
         }
         ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot), "add-cue");
-        sharedOneLibraryWriter(ctx, pioneerRoot).writeCuesForPath(track->filePath, cues);
+        // The row listed and the rows naming its analysis file, never
+        // another row of the file: `cues` is this row's list.
+        writeOneLibraryRow(sharedOneLibraryWriter(ctx, pioneerRoot), std::stoll(id), cues);
         recordCuesLeftOut(ctx, track->filePath, id, cues);
         ctx.log().record("add-cue: added " + kind + " cue at " + positionText + "ms to OneLibrary track id=" + id
                          + " (\"" + track->title + "\")");
@@ -288,9 +290,11 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
             auto &oneLibrary = sharedOneLibraryWriter(ctx, pioneerRoot);
             if (!oneLibrary.hasTrackAtPath(track->filePath)) {
                 ctx.log().record("add-cue: OneLibrary does not list this file; nothing to mirror");
-            } else {
-                ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot), "add-cue");
-                oneLibrary.writeCuesForPath(track->filePath, cues);
+            } else if (!mirrorIntoRowsSharingFiles(ctx, oneLibrary, pioneerRoot, track->filePath,
+                                                   deviceLibraryCueFiles(ctx, m_path, id), cues, {}, "add-cue", "add-cue")
+                            .empty()) {
+                // Only the rows naming the analysis files just written: a
+                // row with files of its own holds cues of its own.
                 recordCuesLeftOut(ctx, track->filePath, id, cues);
                 ctx.log().record("add-cue: also wrote into OneLibrary");
             }
