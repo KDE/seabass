@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/audio/embedded_artwork.hpp"
+#include "infrastructure/audio/read_only_taglib_stream.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <taglib/aifffile.h>
 #include <taglib/attachedpictureframe.h>
 #include <taglib/flacfile.h>
+#include <taglib/id3v2framefactory.h>
 #include <taglib/flacpicture.h>
 #include <taglib/id3v2tag.h>
 #include <taglib/mp4file.h>
@@ -99,7 +101,12 @@ std::string readEmbeddedArtwork(const std::string &audioFile)
     const std::filesystem::path path = pathFromUtf8(audioFile);
 
     if (endsWith(".mp3")) {
-        TagLib::MPEG::File file(path.c_str(), false);
+        ReadOnlyTagLibStream stream(path);
+#if TAGLIB_MAJOR_VERSION >= 2
+        TagLib::MPEG::File file(stream.get(), false);
+#else
+        TagLib::MPEG::File file(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false);
+#endif
         if (file.isValid()) {
             return fromId3(file.ID3v2Tag());
         }
@@ -111,21 +118,28 @@ std::string readEmbeddedArtwork(const std::string &audioFile)
     // found (embedded_artwork_test, case 13); a WAV's was, but by way of
     // a reader for a different format.
     if (endsWith(".aiff") || endsWith(".aif")) {
-        TagLib::RIFF::AIFF::File file(path.c_str(), false);
+        ReadOnlyTagLibStream stream(path);
+        TagLib::RIFF::AIFF::File file(stream.get(), false);
         if (file.isValid() && file.hasID3v2Tag()) {
             return fromId3(file.tag());
         }
         return {};
     }
     if (endsWith(".wav")) {
-        TagLib::RIFF::WAV::File file(path.c_str(), false);
+        ReadOnlyTagLibStream stream(path);
+        TagLib::RIFF::WAV::File file(stream.get(), false);
         if (file.isValid() && file.hasID3v2Tag()) {
             return fromId3(file.ID3v2Tag());
         }
         return {};
     }
     if (endsWith(".flac")) {
-        TagLib::FLAC::File file(path.c_str(), false);
+        ReadOnlyTagLibStream stream(path);
+#if TAGLIB_MAJOR_VERSION >= 2
+        TagLib::FLAC::File file(stream.get(), false);
+#else
+        TagLib::FLAC::File file(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false);
+#endif
         if (!file.isValid()) {
             return {};
         }
@@ -136,7 +150,8 @@ std::string readEmbeddedArtwork(const std::string &audioFile)
         return picture;
     }
     if (endsWith(".m4a") || endsWith(".mp4") || endsWith(".m4b")) {
-        TagLib::MP4::File file(path.c_str(), false);
+        ReadOnlyTagLibStream stream(path);
+        TagLib::MP4::File file(stream.get(), false);
         if (!file.isValid() || file.tag() == nullptr) {
             return {};
         }
@@ -157,14 +172,16 @@ std::string readEmbeddedArtwork(const std::string &audioFile)
     // comment. These were opened as FLAC::File, which looks for "fLaC"
     // where an Ogg stream has "OggS", so no Ogg file ever gave a cover.
     if (endsWith(".ogg")) {
-        TagLib::Ogg::Vorbis::File file(path.c_str(), false);
+        ReadOnlyTagLibStream stream(path);
+        TagLib::Ogg::Vorbis::File file(stream.get(), false);
         if (file.isValid() && file.tag() != nullptr) {
             return fromPictures(file.tag()->pictureList());
         }
         return {};
     }
     if (endsWith(".opus")) {
-        TagLib::Ogg::Opus::File file(path.c_str(), false);
+        ReadOnlyTagLibStream stream(path);
+        TagLib::Ogg::Opus::File file(stream.get(), false);
         if (file.isValid() && file.tag() != nullptr) {
             return fromPictures(file.tag()->pictureList());
         }

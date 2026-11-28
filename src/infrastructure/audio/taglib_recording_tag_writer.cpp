@@ -14,11 +14,13 @@
 
 #include <taglib/flacfile.h>
 #include <taglib/flacpicture.h>
+#include <taglib/id3v2framefactory.h>
 #include <taglib/tbytevector.h>
 #include <taglib/tstring.h>
 #include <taglib/xiphcomment.h>
 
 #include "infrastructure/audio/flac_stream_info.hpp"
+#include "infrastructure/audio/read_only_taglib_stream.hpp"
 #include "infrastructure/audio/recording_file_steps.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -111,8 +113,12 @@ bool writeTags(const fs::path &path, const application::RecordingTags &tags)
 // asked for. Empty when they agree.
 std::string compareTags(const fs::path &path, const application::RecordingTags &tags)
 {
-    const fs::path name = longPathSafe(path);
-    TagLib::FLAC::File file(name.c_str(), false);
+    ReadOnlyTagLibStream stream(longPathSafe(path));
+#if TAGLIB_MAJOR_VERSION >= 2
+    TagLib::FLAC::File file(stream.get(), false);
+#else
+    TagLib::FLAC::File file(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false);
+#endif
     if (!file.isValid()) {
         return "the tagged file could not be read back";
     }

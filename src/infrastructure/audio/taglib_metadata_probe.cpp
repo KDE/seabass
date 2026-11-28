@@ -6,6 +6,7 @@
 
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/audio/read_only_taglib_stream.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <filesystem>
@@ -64,7 +65,8 @@ std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::st
     // whose const char* constructor reads the ANSI code page; the
     // fs::path's c_str() is the wchar_t* its other constructor takes.
     const std::filesystem::path path = pathFromUtf8(absoluteFilePath);
-    TagLib::FileRef file(path.c_str(), true, TagLib::AudioProperties::Average);
+    ReadOnlyTagLibStream stream(path);
+    TagLib::FileRef file(stream.get(), true, TagLib::AudioProperties::Average);
     if (file.isNull() || file.file() == nullptr || !file.file()->isValid()) {
         return std::nullopt;
     }
@@ -120,7 +122,8 @@ void fillMp3LeadIn(application::FileMetadata &metadata, const std::string &absol
 int bitsPerSampleOf(const std::string &absoluteFilePath)
 {
     const std::filesystem::path path = pathFromUtf8(absoluteFilePath);
-    TagLib::FileRef file(path.c_str(), true, TagLib::AudioProperties::Fast);
+    ReadOnlyTagLibStream stream(path);
+    TagLib::FileRef file(stream.get(), true, TagLib::AudioProperties::Fast);
     if (file.isNull() || file.file() == nullptr || !file.file()->isValid()) {
         return 0;
     }

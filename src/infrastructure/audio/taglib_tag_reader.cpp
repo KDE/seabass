@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/audio/taglib_tag_reader.hpp"
+#include "infrastructure/audio/read_only_taglib_stream.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -66,7 +67,8 @@ std::optional<domain::TrackTags> readTags(const std::string &absoluteFilePath)
     // The path as TagLibMetadataProbe hands it over, for the same reason.
     // No audio properties: the import reads those through the probe.
     const std::filesystem::path path = pathFromUtf8(absoluteFilePath);
-    TagLib::FileRef file(path.c_str(), false);
+    ReadOnlyTagLibStream stream(path);
+    TagLib::FileRef file(stream.get(), false);
     // The isValid() half is TagLibMetadataProbe's guard, kept although no
     // file of taglib_tag_reader_test trips it alone: a missing file, a
     // text file and garbage named .flac all come back null already.

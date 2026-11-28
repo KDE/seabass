@@ -2386,6 +2386,16 @@ if(TARGET seabass_taglib)
     target_link_libraries(exact_sample_count_test PRIVATE seabass_taglib seabass_core_testing DjInterop SQLite::SQLite3)
     add_test(NAME exact_sample_count_test COMMAND exact_sample_count_test ${CMAKE_SOURCE_DIR}/tests/fixtures)
 
+    # Every TagLib read opens its file read-only: a writable open costs a
+    # tenth of a second at every close on a USB stick mounted with flush.
+    # Told by inotify, so Linux only.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(taglib_read_only_test tests/taglib_read_only_test.cpp)
+        target_include_directories(taglib_read_only_test PRIVATE src)
+        target_link_libraries(taglib_read_only_test PRIVATE seabass_taglib seabass_core_testing DjInterop SQLite::SQLite3)
+        add_test(NAME taglib_read_only_test COMMAND taglib_read_only_test ${CMAKE_SOURCE_DIR}/tests/fixtures)
+    endif()
+
     add_executable(taglib_duration_probe_test tests/taglib_duration_probe_test.cpp)
     target_link_libraries(taglib_duration_probe_test PRIVATE seabass_taglib)
     add_test(NAME taglib_duration_probe_test COMMAND taglib_duration_probe_test)

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/audio/exact_sample_count.hpp"
+#include "infrastructure/audio/read_only_taglib_stream.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -13,6 +14,7 @@
 
 #include <taglib/aifffile.h>
 #include <taglib/flacfile.h>
+#include <taglib/id3v2framefactory.h>
 #include <taglib/mpegfile.h>
 #include <taglib/wavfile.h>
 #include <taglib/xingheader.h>
@@ -296,12 +298,18 @@ std::optional<ExactSampleCount> readExactSampleCount(const std::string &absolute
     }
     const std::string extension = lowerExtension(path);
     if (extension == ".flac") {
-        TagLib::FLAC::File file(path.c_str(), true, TagLib::AudioProperties::Average);
+        ReadOnlyTagLibStream stream(path);
+#if TAGLIB_MAJOR_VERSION >= 2
+        TagLib::FLAC::File file(stream.get(), true, TagLib::AudioProperties::Average);
+#else
+        TagLib::FLAC::File file(stream.get(), TagLib::ID3v2::FrameFactory::instance(), true, TagLib::AudioProperties::Average);
+#endif
         const auto *p = file.isValid() ? file.audioProperties() : nullptr;
         return p ? counted(p->sampleFrames(), p->sampleRate(), Source::FlacStreamInfo) : std::nullopt;
     }
     if (extension == ".wav") {
-        TagLib::RIFF::WAV::File file(path.c_str(), true, TagLib::AudioProperties::Average);
+        ReadOnlyTagLibStream stream(path);
+        TagLib::RIFF::WAV::File file(stream.get(), true, TagLib::AudioProperties::Average);
         const auto *p = file.isValid() ? file.audioProperties() : nullptr;
         // 1 PCM, 3 IEEE float, 0xFFFE extensible: a frame is channels
         // times the sample's bytes. Anything compressed has no such rule.
@@ -311,7 +319,8 @@ std::optional<ExactSampleCount> readExactSampleCount(const std::string &absolute
         return counted(p->sampleFrames(), p->sampleRate(), Source::WavData);
     }
     if (extension == ".aif" || extension == ".aiff") {
-        TagLib::RIFF::AIFF::File file(path.c_str(), true, TagLib::AudioProperties::Average);
+        ReadOnlyTagLibStream stream(path);
+        TagLib::RIFF::AIFF::File file(stream.get(), true, TagLib::AudioProperties::Average);
         const auto *p = file.isValid() ? file.audioProperties() : nullptr;
         return p ? counted(p->sampleFrames(), p->sampleRate(), Source::AiffComm) : std::nullopt;
     }
@@ -320,7 +329,12 @@ std::optional<ExactSampleCount> readExactSampleCount(const std::string &absolute
         return moov ? mp4SampleCountOf(*moov) : std::nullopt;
     }
     if (extension == ".mp3") {
-        TagLib::MPEG::File file(path.c_str(), true, TagLib::AudioProperties::Average);
+        ReadOnlyTagLibStream stream(path);
+#if TAGLIB_MAJOR_VERSION >= 2
+        TagLib::MPEG::File file(stream.get(), true, TagLib::AudioProperties::Average);
+#else
+        TagLib::MPEG::File file(stream.get(), TagLib::ID3v2::FrameFactory::instance(), true, TagLib::AudioProperties::Average);
+#endif
         const auto *p = file.isValid() ? file.audioProperties() : nullptr;
         if (p == nullptr || p->xingHeader() == nullptr || p->xingHeader()->totalFrames() == 0 || p->layer() != 3) {
             return std::nullopt;
