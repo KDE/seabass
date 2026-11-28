@@ -191,6 +191,20 @@ bool stillHolds(const domain::Track &track, const std::vector<domain::CuePoint> 
     return true;
 }
 
+// Sync's rule where it cannot know: "\"<title>\" was left alone: ..." in
+// the summary and a line in the log, and nothing written for the track.
+ChangeOutcome leftAloneAsUnknown(SaveContext &ctx, const domain::Track &tgt, const std::string &why)
+{
+    const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
+    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: Device Library Plus lists its file under another row "
+                                      "with analysis files of its own, and Sync cannot tell whether these cue points "
+                                      "belong there too.")
+                           .arg(title));
+    ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + tgt.format + " alone: " + why
+                     + "; Sync cannot tell whether the cues belong there too");
+    return ChangeOutcome::skip();
+}
+
 }  // namespace
 
 SyncPlanChange::SyncPlanChange(QString rekordboxPath, QString enginePath, SyncPlan plan, int itemCountHint)
@@ -361,10 +375,32 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         const uint32_t trackId = static_cast<uint32_t>(std::stoul(tgt.sourceId));
         auto analyzePath = pathIndex ? pathIndex->pathFor(trackId)
                                      : infrastructure::rekordbox::findAnlzPathForTrackId(catalogPath, trackId);
-        if (analyzePath) {
-            for (const auto &file : infrastructure::rekordbox::rekordboxCueFilesFor(catalogPath, *analyzePath)) {
-                ctx.backupOnce(file, "sync");
+        const std::vector<std::string> written = analyzePath
+            ? infrastructure::rekordbox::rekordboxCueFilesFor(catalogPath, *analyzePath)
+            : std::vector<std::string>{};
+        // The cues go into the OneLibrary rows of the file naming the
+        // analysis files written here, which are one cue list with this
+        // row. A row of the file naming files of its own holds cues of its
+        // own, which nothing compared with these: whether they belong
+        // there too, Sync cannot know, so it writes nothing for the track.
+        // Asked before anything is written. A lookup that fails is left to
+        // the mirror below, which fails the change over it.
+        if (!tgt.filePath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
+            std::vector<std::int64_t> ofTheirOwn;
+            try {
+                auto &oneLibrary = sharedOneLibraryWriter(ctx, catalogPath);
+                if (oneLibrary.hasTrackAtPath(tgt.filePath)) {
+                    oneLibrary.contentIdsSharingFiles(tgt.filePath, written, &ofTheirOwn);
+                }
+            } catch (const std::exception &) {
+                ofTheirOwn.clear();
             }
+            if (!ofTheirOwn.empty()) {
+                return leftAloneAsUnknown(ctx, tgt, "OneLibrary lists its file under a row with analysis files of its own");
+            }
+        }
+        for (const auto &file : written) {
+            ctx.backupOnce(file, "sync");
         }
         writer.rekordbox->writeHotCues(tgt.sourceId, m_plan.cuesToApply);
         recordCuesLeftOut(ctx, tgt.filePath, tgt.sourceId, m_plan.cuesToApply);
@@ -401,10 +437,9 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // "does not list this file; nothing to mirror" -- so the line
         // #14 wanted to assert on can actually carry that weight.
         if (!tgt.filePath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
-            const QString failed =
-                mirrorCuesOrExplain(sharedOneLibraryWriter(ctx, catalogPath), tgt.filePath, m_plan.cuesToApply, ctx,
-                                    "sync", QStringLiteral("write the cues for \"%1\"")
-                                                .arg(QString::fromStdString(tgt.title)));
+            const QString failed = mirrorCuesToSharingRowsOrExplain(
+                sharedOneLibraryWriter(ctx, catalogPath), tgt.filePath, written, m_plan.cuesToApply, ctx, "sync",
+                QStringLiteral("write the cues for \"%1\"").arg(QString::fromStdString(tgt.title)));
             if (!failed.isEmpty()) {
                 return ChangeOutcome::failure(failed);
             }
@@ -412,7 +447,17 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
     } else if (targetFormat == "engine") {
         writer.engine->writeHotCues(tgt.sourceId, m_plan.cuesToApply);
     } else {
-        writer.oneLibrary->writeCuesForPath(tgt.filePath, m_plan.cuesToApply);
+        // The row planned (its sourceId is its content id) and the rows of
+        // its file naming its analysis file. Another row of the file naming
+        // other analysis files holds cues of its own: as above, Sync cannot
+        // know whether these belong there, and writes nothing.
+        std::vector<std::int64_t> namingOther;
+        const std::vector<std::int64_t> rows =
+            writer.oneLibrary->contentIdsWithAnalysisOf(std::stoll(tgt.sourceId), &namingOther);
+        if (!namingOther.empty()) {
+            return leftAloneAsUnknown(ctx, tgt, "OneLibrary lists its file under another row naming other analysis files");
+        }
+        writer.oneLibrary->writeCuesForContents(rows, m_plan.cuesToApply);
         recordCuesLeftOut(ctx, tgt.filePath, tgt.sourceId, m_plan.cuesToApply);
     }
     writer.session.noteItemApplied();
