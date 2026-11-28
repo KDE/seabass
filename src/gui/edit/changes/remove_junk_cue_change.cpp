@@ -187,10 +187,10 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
         const uint32_t trackId = static_cast<uint32_t>(std::stoul(m_track.sourceId));
         auto analyzePath = pathIndex ? pathIndex->pathFor(trackId)
                                      : infrastructure::rekordbox::findAnlzPathForTrackId(root, trackId);
-        if (analyzePath) {
-            for (const auto &file : infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath)) {
-                ctx.backupOnce(file, "junk-cue-cleanup");
-            }
+        const std::vector<std::string> written =
+            analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
+        for (const auto &file : written) {
+            ctx.backupOnce(file, "junk-cue-cleanup");
         }
         w.rekordbox->writeHotCues(m_track.sourceId, remainingCues);
         // export.pdb and exportLibrary.db are one library in two formats,
@@ -209,14 +209,19 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
         // write, as AddCueChange asks it, rather than inferred from the
         // exception -- 635 of 1118 tracks on a real stick are in that
         // position and none of them is a failure.
+        //
+        // Only into the OneLibrary rows naming the analysis files just
+        // written (mirrorIntoRowsSharingFiles()): a row of the same file
+        // naming files of its own holds cues of its own, which this list
+        // would go over.
         if (w.hasOneLibrary && !m_track.filePath.empty()) {
             try {
                 auto &oneLibrary = sharedOneLibraryWriter(ctx, root);
                 if (!oneLibrary.hasTrackAtPath(m_track.filePath)) {
                     ctx.log().record("junk-cue: OneLibrary does not list this file; nothing to mirror");
                 } else {
-                    ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), "junk-cue-cleanup");
-                    oneLibrary.writeCuesForPath(m_track.filePath, remainingCues);
+                    mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, remainingCues, {},
+                                               "junk-cue", "junk-cue-cleanup");
                 }
             } catch (const std::exception &e) {
                 ctx.log().record(std::string("junk-cue: OneLibrary cue mirror failed: ") + e.what());
@@ -231,7 +236,9 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
         w.engine->writeHotCues(m_track.sourceId, remainingCues);
         w.engineSession->noteItemApplied();
     } else if (format == "onelibrary") {
-        w.oneLibrary->writeCuesForPath(m_track.filePath, remainingCues);
+        // The row listed (its sourceId is its content id) and the rows
+        // naming its analysis file, never another row of the file.
+        writeOneLibraryRow(*w.oneLibrary, std::stoll(m_track.sourceId), remainingCues);
     } else {
         return ChangeOutcome::failure("Unknown library format: " + format);
     }
