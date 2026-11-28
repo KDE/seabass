@@ -61,7 +61,9 @@ namespace
 class NoopChange : public seabass::gui::PendingChange
 {
 public:
-    explicit NoopChange(QString id, std::atomic<bool> *release = nullptr) : m_id(std::move(id)), m_release(release)
+    explicit NoopChange(QString id, std::atomic<bool> *release = nullptr,
+                        seabass::gui::ChangeOutcome outcome = seabass::gui::ChangeOutcome::success())
+        : m_id(std::move(id)), m_release(release), m_outcome(std::move(outcome))
     {
     }
     QString id() const override { return m_id; }
@@ -73,12 +75,13 @@ public:
         while (m_release != nullptr && !m_release->load()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        return seabass::gui::ChangeOutcome::success();
+        return m_outcome;
     }
 
 private:
     QString m_id;
     std::atomic<bool> *m_release;
+    seabass::gui::ChangeOutcome m_outcome;
 };
 
 std::unique_ptr<FileLibraryEditLockStore> lockStoreIn(const fs::path &dir,
@@ -687,6 +690,43 @@ int main(int argc, char **argv)
         media.closeFolder(seabass::gui::pathToQString(folderB));
         registry.setMediaController(nullptr);
         std::cout << "case 17 (an opened folder no longer listed is unknown, not another stick) OK\n";
+    }
+
+    // Case 18 (#155): a change left alone is a skip, counted in "skipped"
+    // as every skip is, and counted again in "leftAlone", so the summary
+    // dialog says the changed-after-the-scan reason only for the others.
+    {
+        using seabass::gui::ChangeOutcome;
+        const fs::path folder = scratch / "left-alone";
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        std::ofstream(folder / ".test-stick-id") << "strong:left-alone";
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-left-alone");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("LA"),
+                                                           seabass::gui::pathToQString(folder / "PIONEER"));
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:written"))));
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:skipped"), nullptr, ChangeOutcome::skip())));
+        assert(session->stage(
+            std::make_unique<NoopChange>(QStringLiteral("test:left-alone"), nullptr, ChangeOutcome::leaveAlone())));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        if (!summary.value("error").toString().isEmpty()) {
+            std::cerr << "the left-alone save failed: " << summary.value("error").toString().toStdString() << "\n";
+            assert(false);
+        }
+        std::cout << "  written " << summary.value("written").toInt() << ", skipped "
+                  << summary.value("skipped").toInt() << ", left alone " << summary.value("leftAlone").toInt() << "\n";
+        assert(summary.value("written").toInt() == 1 && summary.value("total").toInt() == 3);
+        assert(summary.value("skipped").toInt() == 2 && "a left-alone change is still a skip");
+        assert(summary.value("leftAlone").toInt() == 1 && "and is counted apart");
+        registry.closeSession(id);
+        fs::remove_all(folder);
+        std::cout << "case 18 (#155: a left-alone change is counted apart from the other skips) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

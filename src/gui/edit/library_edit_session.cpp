@@ -635,6 +635,7 @@ void LibraryEditSession::onSaveFinished()
 
     std::set<QString> applied(result.appliedIds.begin(), result.appliedIds.end());
     const std::set<QString> skipped(result.skippedIds.begin(), result.skippedIds.end());
+    const std::set<QString> leftAlone(result.leftAloneIds.begin(), result.leftAloneIds.end());
     std::set<QString> formats;
     // Counted here, while the changes still exist: the erase below takes
     // the applied ones with it. In units, not in changes -- see
@@ -644,11 +645,18 @@ void LibraryEditSession::onSaveFinished()
     // the user would learn that.
     int writtenUnits = 0;
     int skippedUnits = 0;
+    // The part of skippedUnits Sync left alone (ChangeOutcome::leaveAlone):
+    // those did not change on the stick after the scan, which is what the
+    // summary says of the other skips, so it has to tell them apart.
+    int leftAloneUnits = 0;
     int stillPendingUnits = 0;
     for (const auto &change : m_changes) {
         if (applied.count(change->id())) {
             if (skipped.count(change->id())) {
                 skippedUnits += change->unitsWritten();
+                if (leftAlone.count(change->id())) {
+                    leftAloneUnits += change->unitsWritten();
+                }
             } else {
                 writtenUnits += change->unitsWritten() - change->unitsSkipped();
                 skippedUnits += change->unitsSkipped();
@@ -719,6 +727,7 @@ void LibraryEditSession::onSaveFinished()
         {"written", writtenUnits},
         {"total", writtenUnits + skippedUnits + stillPendingUnits},
         {"skipped", skippedUnits},
+        {"leftAlone", leftAloneUnits},
         {"unit", m_savingUnit},
         {"verb", m_savingVerb},
         // The save was Undo Last Save, whether or not it landed: pages say

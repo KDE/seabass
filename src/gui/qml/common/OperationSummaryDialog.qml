@@ -17,9 +17,10 @@ import "SaveSummary.js" as SaveSummary
 // summary: {written, total, unit, cancelled, error, rolledBack} plus an optional
 // verb ("written" by default; "deleted" for a prune), an optional
 // detail line that replaces the default cancel explanation, and an
-// optional skipped count (part of total, not of written). An optional
-// headline and guidance lead the dialog when the page has something to
-// say about what the user can do now; the count then follows as detail.
+// optional skipped count (part of total, not of written) with the part
+// of it left alone (leftAlone). An optional headline and guidance lead
+// the dialog when the page has something to say about what the user can
+// do now; the count then follows as detail.
 SeabassDialog {
     id: dialog
     property var summary: ({})
@@ -54,15 +55,28 @@ SeabassDialog {
     // not in written, so the count sentence already shows a shortfall;
     // this says where it went, which the count alone cannot.
     readonly property int skipped: dialog.summary.skipped !== undefined ? dialog.summary.skipped : 0
+    // The part of skipped Sync left alone because it could not tell which
+    // OneLibrary row a track's cue points belong to (#155). Nothing changed
+    // on the stick for those, so the changed-after-the-scan reason is said
+    // only of the rest, and these get a reason of their own.
+    readonly property int leftAlone: dialog.summary.leftAlone !== undefined ? dialog.summary.leftAlone : 0
+    readonly property int changedOnStick: dialog.skipped - dialog.leftAlone
     readonly property string skippedSentence: {
-        if (dialog.skipped <= 0) {
-            return "";
+        const parts = [];
+        if (dialog.changedOnStick > 0) {
+            const one = dialog.changedOnStick === 1;
+            parts.push(dialog.changedOnStick + " " + (one ? dialog.singularUnit : dialog.unit) + " skipped, because "
+                + (one ? "it" : "they")
+                + " changed on the stick after the scan. The stick's log names "
+                + (one ? "it." : "each one."));
         }
-        const noun = dialog.skipped === 1 ? dialog.singularUnit : dialog.unit;
-        return dialog.skipped + " " + noun + " skipped, because "
-            + (dialog.skipped === 1 ? "it" : "they")
-            + " changed on the stick after the scan. The stick's log names "
-            + (dialog.skipped === 1 ? "it." : "each one.");
+        if (dialog.leftAlone > 0) {
+            const one = dialog.leftAlone === 1;
+            parts.push(dialog.leftAlone + " " + (one ? dialog.singularUnit : dialog.unit)
+                + " left alone, because Sync could not tell where " + (one ? "its" : "their")
+                + " cue points belong. Nothing of " + (one ? "it" : "them") + " was changed.");
+        }
+        return parts.join(" ");
     }
 
     // "27 cues removed." when everything staged went through, and

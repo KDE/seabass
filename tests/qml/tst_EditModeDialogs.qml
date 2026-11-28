@@ -296,6 +296,44 @@ TestCase {
         dialog.close();
     }
 
+    // A track Sync left alone (#155: it could not tell which OneLibrary row
+    // its cue points belong to) is a skip too, but it did not change on the
+    // stick after the scan: saying so stood right above the note saying
+    // why it was really left. Each is counted and said on its own.
+    function test_summaryDialogTellsLeftAloneFromChangedOnTheStick() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+        const leftAloneOne = "1 track left alone, because Sync could not tell where its cue points belong. "
+            + "Nothing of it was changed.";
+
+        // Only left alone: no word of the stick having changed.
+        dialog.show({written: 2, total: 3, skipped: 1, leftAlone: 1, unit: "tracks", verb: "synchronised",
+                     cancelled: false, error: ""});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "countLabel").text, "2 of 3 tracks synchronised.");
+        compare(findByObjectName(dialog, "detailLabel").text, leftAloneOne);
+        compare(dialog.title, "Done, with some skipped");
+        dialog.close();
+
+        // Both: each count said once, and correctly.
+        dialog.show({written: 1, total: 6, skipped: 5, leftAlone: 2, unit: "tracks", verb: "synchronised",
+                     cancelled: false, error: ""});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "3 tracks skipped, because they changed on the stick after the scan. "
+                + "The stick's log names each one. "
+                + "2 tracks left alone, because Sync could not tell where their cue points belong. "
+                + "Nothing of them was changed.");
+        dialog.close();
+
+        // None left alone: the changed-on-the-stick sentence as before.
+        dialog.show({written: 1, total: 2, skipped: 1, leftAlone: 0, unit: "tracks", verb: "synchronised",
+                     cancelled: false, error: ""});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "1 track skipped, because it changed on the stick after the scan. The stick's log names it.");
+        dialog.close();
+    }
+
     // A part of the save the count cannot say (the beat grids and
     // waveforms a sync copied with its tracks): said after everything
     // else, never in place of it, and the save stays plain Done.
