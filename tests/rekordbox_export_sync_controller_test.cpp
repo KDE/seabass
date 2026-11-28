@@ -52,6 +52,11 @@
 // 13. #126: a reused id among rekordbox playlists sharing one path: the old
 //     playlist offered for deletion and deleted (testReusedAtASharedPath).
 //
+// 16. A cue row onto Engine whose Engine row's quickCues blob is damaged:
+//     the save skips it, the record holds none of its cue items, and once
+//     the row is whole again the next analysis offers the row again
+//     (testDamagedEngineRow; argv[2] "damaged" runs it alone).
+//
 // argv[1]: tests/fixtures/anonymized_library.
 
 #include <QCoreApplication>
@@ -2241,6 +2246,117 @@ void testEmptyAnswerWithARecord(const fs::path &fixture)
                  "is nothing to stage) OK\n";
 }
 
+
+// 16. A cue update onto Engine that meets a damaged Engine row was not
+//     written: the record must not say it was, or the next analysis takes
+//     rekordbox's cues for synced and never offers them again.
+void testDamagedEngineRow(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_damaged_row");
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && !controller.hasBaseline());
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    // The first cue row onto Engine whose Engine row has cues to cut short.
+    int cue = -1;
+    std::string engineId;
+    const auto &rows = rowsOf(controller);
+    for (std::size_t i = 0; i < rows.size() && cue < 0; ++i) {
+        if (rows[i].section != Section::CuesToEngine || !rows[i].edit) {
+            continue;
+        }
+        const auto &plan = std::get<seabass::domain::CueEdit>(*rows[i].edit).plan;
+        const auto &engine = plan.match.trackA.format == "engine" ? plan.match.trackA : plan.match.trackB;
+        if (engine.format != "engine" || engine.sourceId.empty()
+            || engine.sourceId.find_first_not_of("0123456789") != std::string::npos) {
+            continue;
+        }
+        if (testing::sqlScalar(stick.db, "SELECT count(*) FROM PerformanceData WHERE trackId = " + engine.sourceId
+                                             + " AND length(quickCues) > 12;")
+            == 1) {
+            cue = static_cast<int>(i);
+            engineId = engine.sourceId;
+        }
+    }
+    assert(cue >= 0 && "the fixture proposes cues for an Engine row that has some");
+    controller.setIncluded(cue, true);
+    const Row cueRow = rowsOf(controller)[static_cast<std::size_t>(cue)];
+    const auto &edit = std::get<seabass::domain::CueEdit>(*cueRow.edit);
+    assert(!cueRow.header.cueItems.empty());
+    std::cout << "  cue row " << cueRow.header.key << " onto Engine id " << engineId << ", "
+              << cueRow.header.cueItems.size() << " cue item(s)\n";
+
+    // Cut short, the stream no longer ends: damaged as the save loop's
+    // DamagedEngineRowError means it. Kept, to make the row whole again.
+    const std::string where = " WHERE trackId = " + engineId + ";";
+    const auto healthy = testing::sqlRows(stick.db, "SELECT hex(quickCues) FROM PerformanceData" + where);
+    assert(healthy.size() == 1 && !healthy[0][0].empty());
+    assert(testing::sqlExec(stick.db, "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 14)" + where));
+
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    const QVariantMap summary =
+        saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    std::cout << "  summary: " << summary.value("written").toInt() << " of " << summary.value("total").toInt()
+              << ", skipped " << summary.value("skipped").toInt() << "; error \""
+              << summary.value("error").toString().toStdString() << "\"; notes \""
+              << summary.value("notes").toString().toStdString() << "\"\n";
+    assert(summary.value("error").toString().isEmpty());
+    assert(summary.value("skipped").toInt() == 1 && summary.value("written").toInt() == 0);
+    // Said as a damaged row, not as Sync being unsure (left alone) or as
+    // the stick changing after the scan.
+    assert(summary.value("damagedRow").toInt() == 1 && summary.value("leftAlone").toInt() == 0);
+    assert(summary.value("notes").toString().contains(QStringLiteral("the Engine row is damaged")));
+
+    // (a) The record holds none of the row's cue items: nothing of them
+    //     reached Engine, and on a first run there is no earlier value.
+    const auto baseline = testing::readBaseline(stick);
+    assert(baseline && "the record of the save is on the stick");
+    std::set<std::string> recordedItems;
+    if (const auto *track = baseline->findTrack(edit.pathKey)) {
+        for (const auto &c : track->cues) {
+            recordedItems.insert(seabass::domain::cueItemKey(edit.pathKey, c.cue));
+        }
+    }
+    int moved = 0;
+    for (const auto &item : cueRow.header.cueItems) {
+        moved += recordedItems.count(item.key) ? 1 : 0;
+    }
+    if (moved > 0) {
+        std::cerr << "case 16: the record holds " << moved << " of the " << cueRow.header.cueItems.size()
+                  << " cue item(s) that were never written onto Engine\n";
+    }
+    assert(moved == 0 && "an update skipped for a damaged Engine row is not recorded as synced");
+
+    // (b) The row made whole again (the player re-analysed it, or a
+    //     repair): the next analysis offers the update again.
+    assert(testing::sqlExec(stick.db, "UPDATE PerformanceData SET quickCues = X'" + healthy[0][0] + "'" + where));
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && controller.hasBaseline());
+    // Offered as it was the first time: a ticked cue row onto Engine, not
+    // a row of Engine's own kept or a question.
+    int offered = 0;
+    for (const auto &row : rowsOf(controller)) {
+        for (const auto &item : cueRow.header.cueItems) {
+            const bool holds = row.header.key == item.key
+                || std::any_of(row.header.cueItems.begin(), row.header.cueItems.end(),
+                               [&](const auto &i) { return i.key == item.key; });
+            if (holds) {
+                std::cout << "  after the row is whole again: " << item.key << " listed in section "
+                          << static_cast<int>(row.section) << (row.included ? ", ticked" : ", unticked") << " ("
+                          << row.header.reasonText << ")\n";
+                offered += row.section == Section::CuesToEngine && row.included ? 1 : 0;
+            }
+        }
+    }
+    assert(offered == static_cast<int>(cueRow.header.cueItems.size())
+           && "the update that was never written is offered again");
+    std::cout << "case 16 (a cue update skipped for a damaged Engine row is not recorded, and is offered again) OK\n";
+}
 }  // namespace
 
 // 13. #126 on a copy of the fixture's stick: rekordbox spells one path for
@@ -2798,6 +2914,10 @@ int main(int argc, char **argv)
             testWaitingAnswers();
             return 0;
         }
+        if (which == "damaged") {
+            testDamagedEngineRow(fixture);
+            return 0;
+        }
         const std::map<std::string, UnsureSave> cases{{"a", UnsureSave::Rekordbox},
                                                       {"b", UnsureSave::Engine},
                                                       {"c", UnsureSave::CancelAfterCreate},
@@ -2841,6 +2961,7 @@ int main(int argc, char **argv)
     testUnsureReuse(fixture, UnsureSave::CancelAfterDelete);
     testUnsureReuse(fixture, UnsureSave::EngineAdded);
     testUnsureReuse(fixture, UnsureSave::EngineAddedCancel);
+    testDamagedEngineRow(fixture);
     std::cout << "rekordbox_export_sync_controller_test: all cases OK\n";
     return 0;
 }

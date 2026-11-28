@@ -24,6 +24,9 @@
 //    the record keeps the old playlist whole, nothing of the new one's.
 // 7. #155: a sync left alone (Sync cannot tell which OneLibrary row its
 //    cues belong to) is not recorded as landed.
+// 8. A sync onto Engine that meets a damaged Engine row is skipped, and
+//    so is the change staged with it as one unit: neither landed, and
+//    both tracks keep their previous record whole, rating and cue.
 
 #include <QCoreApplication>
 
@@ -33,6 +36,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
@@ -92,6 +96,21 @@ public:
 
 private:
     QString m_id;
+};
+
+// A change of the page's that is one unit with others: the keys a cancel
+// or a damaged Engine row takes the whole unit by.
+class InUnit final : public OwnedChange
+{
+public:
+    InUnit(std::unique_ptr<PendingChange> inner, QStringList keys)
+        : OwnedChange(rekordboxExportSyncOwner(), std::move(inner)), m_keys(std::move(keys))
+    {
+    }
+    QStringList unitKeys() const override { return m_keys; }
+
+private:
+    QStringList m_keys;
 };
 
 int main(int argc, char **argv)
@@ -412,6 +431,79 @@ int main(int argc, char **argv)
         assert(row.cues.size() == 1 && row.cues[0].cue.positionMs == 4000.0
                && row.cues[0].origin == ValueOrigin::Rekordbox && "not landed: the previous cue, so it is offered again");
         std::cout << "case 7 (#155: a sync left alone is not recorded as landed) OK\n";
+    }
+
+    // 8. A sync onto Engine track 6 whose quickCues blob is damaged: the
+    //    writer refuses the row, the save skips the change, and the change
+    //    staged with it as one unit (here one that would fail the save if
+    //    it ran) is skipped too. Neither landed: each track keeps the
+    //    record it had, its rating and its cue, so the next Sync after
+    //    Export offers the update again.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_damaged_row");
+        testing::levelImportCounter(stick);
+        // Cut short, the stream no longer ends: damaged, as the save loop's
+        // DamagedEngineRowError means it (engine_damaged_blob_save_test).
+        assert(testing::sqlScalar(stick.db, "SELECT length(quickCues) FROM PerformanceData WHERE trackId = "
+                                                 + std::to_string(testing::EngineTrackId) + ";")
+               > 12);
+        assert(testing::sqlExec(stick.db, "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 14) "
+                                          "WHERE trackId = "
+                                              + std::to_string(testing::EngineTrackId) + ";"));
+        const auto tracks = testing::rekordboxTracks(stick, 3);
+        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        const std::string k2 = testing::keyOf(stick, tracks[1]);
+        const std::string k3 = testing::keyOf(stick, tracks[2]);
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0),
+                           testing::baselineRow(stick, tracks[1], 2, ValueOrigin::Rekordbox, 4500.0),
+                           testing::baselineRow(stick, tracks[2], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, tracks[0], 3, ValueOrigin::Rekordbox, 9000.0),
+                       testing::baselineRow(stick, tracks[1], 4, ValueOrigin::Rekordbox, 9500.0),
+                       testing::baselineRow(stick, tracks[2], 5, ValueOrigin::Rekordbox, 7000.0)};
+        const QStringList unit{QStringLiteral("unit:damaged")};
+        const std::shared_ptr<PendingChange> sync = std::make_shared<InUnit>(testing::syncOntoEngine(stick), unit);
+        const std::shared_ptr<PendingChange> mate = std::make_shared<InUnit>(
+            std::make_unique<testing::FailingChange>(QStringLiteral("mate")), unit);
+        const SaveLoopResult saved = testing::saveChanges(
+            {sync, mate,
+             record(stick, next,
+                    {{sync->id().toStdString(), {"cue:hot:2:" + k1, "rating:" + k1}},
+                     {mate->id().toStdString(), {"cue:hot:2:" + k2, "rating:" + k2}}})},
+            stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        for (const QString &note : saved.notes) {
+            std::cout << "  note: " << note.toStdString() << "\n";
+        }
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(saved.skippedIds.contains(sync->id()) && saved.skippedIds.contains(mate->id())
+               && "the change that met the damaged row and the rest of its unit are skipped");
+        assert(saved.leftAloneIds.contains(sync->id()) && saved.leftAloneIds.contains(mate->id())
+               && "both left alone as still to do");
+        const auto recorded = testing::readBaseline(stick);
+        assert(recorded);
+        bool kept = true;
+        for (const auto &[key, rating, cueAt] :
+             {std::tuple{k1, 1, 4000.0}, std::tuple{k2, 2, 4500.0}}) {
+            const auto *row = recorded->findTrack(key);
+            const bool same = row && row->rating == rating && row->ratingOrigin == ValueOrigin::Rekordbox
+                && row->cues.size() == 1 && row->cues[0].cue.positionMs == cueAt
+                && row->cues[0].origin == ValueOrigin::Rekordbox;
+            if (!same) {
+                std::cerr << "case 8: the record moved on for a change that did not land: rating "
+                          << (row && row->rating ? *row->rating : -1) << ", cue at "
+                          << (row && !row->cues.empty() ? row->cues[0].cue.positionMs : -1.0) << "\n";
+            }
+            kept = kept && same;
+        }
+        assert(kept && "not landed: each track keeps its previous record, so it is offered again");
+        // A track no change of the save wrote takes the new record.
+        const auto *landed = recorded->findTrack(k3);
+        assert(landed && landed->rating == 5 && landed->cues.size() == 1 && landed->cues[0].cue.positionMs == 7000.0);
+        std::cout << "case 8 (a sync that met a damaged Engine row, and its unit, are not recorded as landed) OK\n";
     }
 
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";

@@ -69,10 +69,11 @@ struct ChangeOutcome
     bool skipped = false;
     // Skipped, and what it was for is still to be done: the change could
     // not tell what to write (Sync, a file whose OneLibrary rows name
-    // different analysis files). Not "nothing to do", which an ordinary
-    // skip may mean: a record of what a save did keeps it as not done
-    // (SaveLoopResult::leftAloneIds, RecordRekordboxBaselineChange), so it
-    // is offered again.
+    // different analysis files), or the save took it back because it met
+    // a damaged Engine row, with the rest of its unit (runSaveLoop()). Not
+    // "nothing to do", which an ordinary skip may mean: a record of what a
+    // save did keeps it as not done (SaveLoopResult::leftAloneIds,
+    // RecordRekordboxBaselineChange), so it is offered again.
     bool leftAlone = false;
 
     static ChangeOutcome success() { return {true, {}, false, false}; }

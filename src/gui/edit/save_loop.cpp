@@ -341,8 +341,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                              + "\": part of the same change as a damaged Engine row");
             ctx.addSummaryNote(QStringLiteral("Not written either, part of the same change: %1")
                                    .arg(change->description()));
+            // Never applied, and still to do: as left alone as the change
+            // that met the row (below).
             result.appliedIds << change->id();
             result.skippedIds << change->id();
+            result.leftAloneIds << change->id();
             result.damagedRowIds << change->id();
             ctx.progress().tick(backupUnits + ++done);
             continue;
@@ -398,7 +401,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     outcome = ChangeOutcome::failure(QString::fromStdString(e.what()) + QStringLiteral("; ")
                                                      + *undoError);
                 } else {
-                    outcome = ChangeOutcome::skip();
+                    // Left alone, not an ordinary skip: nothing of it is on
+                    // the stick (rolled back above) and what it was for is
+                    // still to do once the row is whole. A record of what
+                    // the save did (RecordRekordboxBaselineChange) keeps it
+                    // as not done, so it is offered again. Its reason is the
+                    // damaged row (damagedRowIds), which the summary says.
+                    outcome = ChangeOutcome::leaveAlone();
                     damagedRowSkipped = true;
                     skippedUnitKeys << change->unitKeys();
                     result.damagedRowIds << change->id();
