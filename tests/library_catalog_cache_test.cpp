@@ -21,9 +21,14 @@
 #include <filesystem>
 #include <fstream>
 
+#include <djinterop/djinterop.hpp>
+
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "mp3_fixture.hpp"
 #include "scratch_path.hpp"
@@ -631,7 +636,8 @@ void stagedCases()
         });
         assert(cache.plannedUnits("rekordbox", stick, Detail::Tracks) == 10);
         assert(cache.plannedUnits("rekordbox", stick, Detail::Cues) == 20);
-        assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 30);
+        // rekordbox's cover check is announced with nothing to check: one.
+        assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 10 + 10 + 10 + 1);
         // Engine's cue pass ticks a row at a time while it asks each cued
         // MP3's lead-in (#50).
         assert(cache.plannedUnits("engine", "/stick/Engine Library", Detail::Full) == 20 + 20 + 40);
@@ -643,11 +649,11 @@ void stagedCases()
         cache.tracksFor("rekordbox", stick, Detail::Cues);
         assert(cache.plannedUnits("rekordbox", stick, Detail::Tracks) == 0 && "a stage the entry holds costs nothing");
         assert(cache.plannedUnits("rekordbox", stick, Detail::Cues) == 0);
-        assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 10 && "only the file check is left");
+        assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 10 + 1 && "only the file and cover checks are left");
         cache.tracksFor("rekordbox", stick, Detail::Full);
         assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 0);
         cache.invalidate("rekordbox", stick);
-        assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 30 && "an invalidated entry is read again");
+        assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 31 && "an invalidated entry is read again");
         std::cout << "stage 15 (plannedUnits counts the passes still to run) OK\n";
     }
 
@@ -918,6 +924,111 @@ void analysisFileFreshnessCases(const std::filesystem::path &fixture)
                   << tracks.size() << " rows) OK\n";
     }
     fs::remove_all(root);
+}
+
+// The plan covers what the passes announce, on a real catalog and on one
+// with no tracks: a page that plans its one bar with plannedUnits() (#58)
+// folds every stretch the passes announce into it, and on PhasedProgress
+// a stretch of n moves the bar n and one of no count moves it 1. A plan
+// short of that ends the bar before the work does. Each stage alone, for
+// all three catalogs, over copies of the fixture and over the same
+// catalogs with no tracks: export.pdb's tracks table cut to its header
+// page, OneLibrary's content emptied, a new Engine database. The empty
+// ones use exactly their plan. The fixture's plan is never short, though
+// it is not exact: the cue and file checks skip rows that need none.
+void plannedUnitsMatchThePassesCases(const std::filesystem::path &fixture)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = seabass::testing::scratchRoot() / "library_catalog_cache_test_planned_units";
+    fs::remove_all(root);
+    const fs::path full = root / "full";
+    const fs::path empty = root / "empty";
+    for (const fs::path &stick : {full, empty}) {
+        fs::create_directories(stick);
+        fs::copy(fixture / "rekordbox", stick / "PIONEER", fs::copy_options::recursive);
+    }
+    fs::copy(fixture / "engine", full / "Engine Library", fs::copy_options::recursive);
+    djinterop::engine::create_database(seabass::pathToUtf8(empty / "Engine Library"));
+    {
+        // The table directory follows the 28-byte file header, 16 bytes
+        // a table: type, empty candidate, first page, last page. The
+        // tracks table (type 0) ending at its first page, which is the
+        // table's header page and holds no rows, is a table with none.
+        std::fstream pdb(empty / "PIONEER" / "rekordbox" / "export.pdb",
+                         std::ios::in | std::ios::out | std::ios::binary);
+        const auto u32At = [&](std::streamoff offset) {
+            unsigned char b[4] = {};
+            pdb.seekg(offset);
+            pdb.read(reinterpret_cast<char *>(b), 4);
+            return std::uint32_t(b[0]) | std::uint32_t(b[1]) << 8 | std::uint32_t(b[2]) << 16
+                   | std::uint32_t(b[3]) << 24;
+        };
+        const std::uint32_t tables = u32At(8);
+        bool cut = false;
+        for (std::uint32_t i = 0; i < tables; ++i) {
+            const std::streamoff entry = 28 + 16 * static_cast<std::streamoff>(i);
+            if (u32At(entry) != 0) {
+                continue;
+            }
+            const std::uint32_t first = u32At(entry + 8);
+            const unsigned char b[4] = {static_cast<unsigned char>(first), static_cast<unsigned char>(first >> 8),
+                                        static_cast<unsigned char>(first >> 16),
+                                        static_cast<unsigned char>(first >> 24)};
+            pdb.seekp(entry + 12);
+            pdb.write(reinterpret_cast<const char *>(b), 4);
+            cut = true;
+        }
+        assert(cut && pdb.good());
+    }
+    {
+        using namespace seabass::infrastructure::onelibrary;
+        SqlCipherLibrary lib;
+        SqlCipherDb db(lib, OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(empty / "PIONEER")), false);
+        db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
+        db.exec("DELETE FROM content;");
+    }
+
+    struct Units : seabass::application::ProgressReporter
+    {
+        size_t used = 0;
+        std::vector<std::string> stretches;
+        void start(const std::string &label, size_t total) override
+        {
+            used += std::max<size_t>(total, 1);
+            stretches.push_back(label + " " + std::to_string(total));
+        }
+        void tick(size_t) override {}
+        void finish() override {}
+        void warn(const std::string &) override {}
+    };
+
+    bool agree = true;
+    for (const fs::path &stick : {full, empty}) {
+        const bool isEmpty = stick == empty;
+        for (const std::string format : {"rekordbox", "onelibrary", "engine"}) {
+            const std::string path = seabass::pathToUtf8(stick / (format == "engine" ? "Engine Library" : "PIONEER"));
+            LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(),
+                                      LibraryCatalogCache::realMtimeForTesting());
+            const auto rows = cache.countTracks(format, path);
+            assert(rows.has_value() && (*rows == 0) == isEmpty);
+            for (const Detail detail : {Detail::Tracks, Detail::Cues, Detail::Full}) {
+                const auto planned = cache.plannedUnits(format, path, detail);
+                assert(planned.has_value());
+                Units units;
+                cache.tracksFor(format, path, detail, units);
+                std::cout << "  " << (isEmpty ? "empty " : "full ") << format << " stage "
+                          << static_cast<int>(detail) << ": planned " << *planned << ", used " << units.used << " (";
+                for (size_t i = 0; i < units.stretches.size(); ++i) {
+                    std::cout << (i ? ", " : "") << units.stretches[i];
+                }
+                std::cout << ")\n";
+                agree = agree && (isEmpty ? units.used == *planned : units.used <= *planned);
+            }
+        }
+    }
+    assert(agree && "an empty library uses its plan, and no stage runs past it");
+    fs::remove_all(root);
+    std::cout << "stage 19 (plannedUnits() is what the passes use, for a library with tracks and one without) OK\n";
 }
 
 #ifdef SEABASS_TEST_HAVE_PROBE
@@ -1408,6 +1519,7 @@ int main(int argc, char **argv)
     rememberedCountCases();
     if (argc > 1) {
         analysisFileFreshnessCases(seabass::pathFromUtf8(argv[1]));
+        plannedUnitsMatchThePassesCases(seabass::pathFromUtf8(argv[1]));
 #ifdef SEABASS_TEST_HAVE_PROBE
         engineSampleRateCases(seabass::pathFromUtf8(argv[1]));
 #else

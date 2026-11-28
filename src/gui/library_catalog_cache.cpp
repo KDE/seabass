@@ -329,24 +329,31 @@ std::optional<size_t> realCount(const std::string &format, const std::string &pa
 // What realStage() announces for one stage of one catalog of `tracks`
 // rows, in ticks. Kept next to realStage() so a stage that gains or
 // loses an announcement changes this line too.
+//
+// Each stretch counted as PhasedProgress moves the bar: n for a stretch
+// of n, and 1 for one announced with no count, which every stretch is
+// on a catalog with no tracks. Planned at 0, an empty library's read
+// ran the bar to its end before the read was done.
 size_t unitsOfStage(LibraryCatalogCache::Detail stage, const std::string &format, size_t tracks)
 {
+    const size_t stretch = std::max<size_t>(tracks, 1);
     switch (stage) {
     case LibraryCatalogCache::Detail::Tracks:
         // "Scanning rekordbox tracks", "Scanning Engine tracks", "Reading
         // OneLibrary": one per row.
-        return tracks;
+        return stretch;
     case LibraryCatalogCache::Detail::Cues:
         // "Reading rekordbox cues", "Reading OneLibrary cues": one per
         // row, the analysis files; "Reading Engine cues": one per row,
         // the lead-in of each cued MP3 (#50, LibdjinteropEngineReader::
         // fillCues()).
-        return format == "rekordbox" || format == "onelibrary" || format == "engine" ? tracks : 0;
+        return format == "rekordbox" || format == "onelibrary" || format == "engine" ? stretch : 0;
     case LibraryCatalogCache::Detail::Full:
-        // completeTracks(): "Checking files" per row, and for the two
-        // catalogs that name cover files, "Checking cover files" per row.
-        // The duration passes announce nothing.
-        return format == "rekordbox" ? tracks : 2 * tracks;
+        // completeTracks(): "Checking files" per row, and "Checking cover
+        // files" per row for the two catalogs that name cover files. For
+        // rekordbox that second stretch is still announced, with nothing
+        // to check. The duration passes announce nothing.
+        return stretch + (format == "rekordbox" ? 1 : stretch);
     }
     return 0;
 }
