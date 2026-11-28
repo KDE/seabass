@@ -343,6 +343,97 @@ TestCase {
         verify(byKey(o.c)["rekordbox:105"] === undefined, "the one that was as read is aligned");
     }
 
+    // The read of the stick is one counted bar (#58), on the page's busy
+    // overlay: one total announced before anything is counted and never
+    // replaced, a count that only goes up and ends on it, and a label for
+    // each library read and measured. The plan is the work: each library's
+    // measuring takes as many units as it has rows (one when it has none),
+    // and the last one ends on the total by its own count, not by the jump
+    // the end of the operation makes to it. Also with an Engine library
+    // that holds no track, read once already so the catalog cache serves
+    // it: what the bar then counts is this page's own measuring. (The
+    // cache's own reads of a library without rows are not planned exactly,
+    // which is the cache's matter, not this page's.)
+    function test_theScanIsOneCountedBar_data() {
+        return [{tag: "whole stick", emptyEngine: false},
+                {tag: "an Engine library without tracks, catalogs already read", emptyEngine: true}];
+    }
+    function test_theScanIsOneCountedBar(data) {
+        const stick = freshStick();
+        const page = createTemporaryObject(pageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const c = page.controller;
+        const overlay = findChild(page, "alignBusyOverlay");
+        verify(overlay !== null);
+        // The page scanned as it opened; this one is watched from its start.
+        tryVerify(() => c.checked && !c.busy, 120000, "the first read ends");
+        // A fresh copy, so the catalogs are read again rather than served.
+        const again = freshStick();
+        if (data.emptyEngine) {
+            verify(stickFixture.emptyEngineLibrary(again), "the copy's Engine library is emptied");
+            c.scan(again + "/PIONEER", again + "/Engine Library");
+            tryVerify(() => c.checked && !c.busy, 120000, "the catalogs are read once");
+        }
+        const log = [];
+        const shown = [];
+        c.scanProgressChanged.connect(() => log.push({current: c.scanCurrent, total: c.scanTotal, label: c.scanLabel}));
+        overlay.currentChanged.connect(() => shown.push({current: overlay.current, total: overlay.total}));
+        overlay.totalChanged.connect(() => shown.push({current: overlay.current, total: overlay.total}));
+        c.scan(again + "/PIONEER", again + "/Engine Library");
+        verify(c.busy, "scanning");
+        tryVerify(() => c.checked && !c.busy, 120000, "the read ends");
+        compare(c.errorMessage, "");
+
+        verify(log.length > 0, "the bar must have moved at all");
+        let total = 0;
+        let last = 0;
+        const labels = [];
+        const startOf = {};
+        for (let i = 0; i < log.length; ++i) {
+            const e = log[i];
+            if (total === 0) {
+                if (e.total <= 0) {
+                    compare(e.current, 0, "nothing is counted before the total is known (state " + i + ")");
+                    continue;
+                }
+                total = e.total;
+            }
+            compare(e.total, total, "one total, announced once and never replaced (state " + i + ")");
+            verify(e.current >= last, "the count never goes back: " + last + " then " + e.current);
+            verify(e.current <= total, "and never past the total");
+            last = e.current;
+            if (labels.indexOf(e.label) < 0) {
+                labels.push(e.label);
+                startOf[e.label] = e.current;
+            }
+        }
+        verify(total > 0, "a total must have been announced: " + JSON.stringify(log));
+        compare(last, total, "the count ends on the total");
+        for (const label of ["Measuring DeviceLibrary cue points", "Measuring OneLibrary cue points",
+                             "Measuring Engine OS cue points"]) {
+            verify(labels.indexOf(label) >= 0, "the bar must name \"" + label + "\"; it named " + JSON.stringify(labels));
+        }
+        const measuring = [
+            {label: "Measuring DeviceLibrary cue points", format: "rekordbox", path: again + "/PIONEER"},
+            {label: "Measuring OneLibrary cue points", format: "onelibrary", path: again + "/PIONEER"},
+            {label: "Measuring Engine OS cue points", format: "engine", path: again + "/Engine Library"},
+        ];
+        for (const step of measuring) {
+            const rowCount = stickFixture.catalogTrackCount(step.format, step.path);
+            verify(rowCount >= 0, step.format + " is counted");
+            if (step.format === "engine") {
+                compare(rowCount === 0, data.emptyEngine);
+            }
+            const at = labels.indexOf(step.label);
+            const end = at + 1 < labels.length ? startOf[labels[at + 1]] : total;
+            compare(end - startOf[step.label], Math.max(1, rowCount),
+                    step.label + " takes a unit a row: " + JSON.stringify(labels.map(l => [l, startOf[l]])) + " of " + total);
+        }
+        verify(shown.some(e => e.total === total && e.current > 0 && e.current < total),
+               "the overlay showed the count part way: " + JSON.stringify(shown));
+    }
+
     // A OneLibrary row naming an analysis file of its own is a cue source
     // of its own: it is listed as itself, and aligning the DeviceLibrary
     // row of the same song writes DeviceLibrary's file and leaves

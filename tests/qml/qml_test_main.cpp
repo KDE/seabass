@@ -854,6 +854,36 @@ public:
         return out;
     }
 
+    // How many rows the catalog cache holds for a library (format and
+    // catalog folder as a page asks for them), read now if it has none.
+    Q_INVOKABLE int catalogTrackCount(const QString &format, const QString &path)
+    {
+        try {
+            return static_cast<int>(seabass::gui::LibraryCatalogCache::instance()
+                                        .tracksFor(format.toStdString(), path.toStdString(),
+                                                   seabass::gui::LibraryCatalogCache::Detail::Tracks)
+                                        .size());
+        } catch (const std::exception &e) {
+            qWarning() << "catalogTrackCount:" << e.what();
+            return -1;
+        }
+    }
+
+    // Takes every track out of a stick copy's Engine library: a library
+    // that is there and holds nothing.
+    Q_INVOKABLE bool emptyEngineLibrary(const QString &stickRoot)
+    {
+        sqlite3 *db = nullptr;
+        const std::string file = (stickRoot + "/Engine Library/Database2/m.db").toStdString();
+        if (sqlite3_open(file.c_str(), &db) != SQLITE_OK) {
+            sqlite3_close(db);
+            return false;
+        }
+        const bool ok = sqlite3_exec(db, "DELETE FROM Track;", nullptr, nullptr, nullptr) == SQLITE_OK;
+        sqlite3_close(db);
+        return ok;
+    }
+
     // A OneLibrary row's cue table (the database's, not its analysis
     // file's), read from the scratch copy through the writer's own
     // connection, each understood entry as {hot, number, positionMs, loop}

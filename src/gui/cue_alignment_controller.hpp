@@ -16,6 +16,7 @@
 #include <memory>
 #include <vector>
 
+#include "application/ports/progress_reporter.hpp"
 #include "domain/cue_beat_alignment.hpp"
 #include "domain/track.hpp"
 #include "gui/async_request.hpp"
@@ -24,6 +25,7 @@ namespace seabass::gui
 {
 
 class LibraryEditSession;
+class QtProgressReporter;
 
 // One track with a cue point off its beat, as the scan measured it: the
 // library's row with its cues as read, the cues on the timeline of that
@@ -143,6 +145,12 @@ class CueAlignmentController : public QObject
     // A scan has finished since the page opened (or since the last save).
     Q_PROPERTY(bool checked READ checked NOTIFY scanChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    // The read of the stick as one counted bar (#58): its total announced
+    // once, the count only going up, scanLabel the step under way. 0 of 0
+    // while the plan is being counted, or when a catalog cannot be.
+    Q_PROPERTY(int scanCurrent READ scanCurrent NOTIFY scanProgressChanged)
+    Q_PROPERTY(int scanTotal READ scanTotal NOTIFY scanProgressChanged)
+    Q_PROPERTY(QString scanLabel READ scanLabel NOTIFY scanProgressChanged)
     // How far from its beat a cue point may be and still be listed, in
     // milliseconds, 2 to maximumToleranceMs. Kept in the settings.
     Q_PROPERTY(int toleranceMs READ toleranceMs WRITE setToleranceMs NOTIFY toleranceChanged)
@@ -181,6 +189,9 @@ public:
     bool writing() const;
     bool checked() const { return m_result != nullptr; }
     QString errorMessage() const { return m_errorMessage; }
+    int scanCurrent() const { return m_scanCurrent; }
+    int scanTotal() const { return m_scanTotal; }
+    QString scanLabel() const { return m_scanLabel; }
     int toleranceMs() const { return m_toleranceMs; }
     void setToleranceMs(int ms);
     int maximumToleranceMs() const { return MaximumToleranceMs; }
@@ -212,10 +223,13 @@ signals:
     void listChanged();
     void toleranceChanged();
     void errorMessageChanged();
+    void scanProgressChanged();
 
 private:
     void attachSession();
     void setErrorMessage(const QString &message);
+    std::shared_ptr<QtProgressReporter> makeReporter();
+    void setScanProgress(int current, int total, const QString &label);
     // The rows the scan gives at the tolerance set, ticks and staged marks
     // kept for the tracks still listed.
     void relist();
@@ -223,6 +237,9 @@ private:
     QString m_rekordboxPath;
     QString m_enginePath;
     QString m_errorMessage;
+    int m_scanCurrent = 0;
+    int m_scanTotal = 0;
+    QString m_scanLabel;
     int m_toleranceMs = DefaultToleranceMs;
     std::shared_ptr<const CueAlignmentScan> m_result;
     CueAlignmentListModel m_model;
@@ -236,7 +253,9 @@ private:
 // The scan itself, off the GUI thread: every library present, read at the
 // catalog cache's cue stage, each track's grid read from its own library.
 // Free, so a test can run it on a stick copy without a controller.
+// `progress` gets one bar for all of it, counted before the first read.
 std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordboxPath, const QString &enginePath,
+                                                         application::ProgressReporter &progress,
                                                          application::CancellationToken cancel);
 
 }  // namespace seabass::gui

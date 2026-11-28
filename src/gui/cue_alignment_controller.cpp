@@ -11,14 +11,21 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "application/path_key.hpp"
+#include "application/phased_progress.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/main_thread_shared.hpp"
+#include "gui/qt_progress_reporter.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
@@ -97,9 +104,19 @@ int wholeMs(double offMs)
     return std::max(1, static_cast<int>(std::lround(std::abs(offMs))));
 }
 
+// A library as the page names it, for the bar's steps.
+std::string libraryName(const std::string &format)
+{
+    if (format == "engine") {
+        return "Engine OS";
+    }
+    return format == "onelibrary" ? "OneLibrary" : "DeviceLibrary";
+}
+
 }  // namespace
 
 std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordboxPath, const QString &enginePath,
+                                                         application::ProgressReporter &reporter,
                                                          application::CancellationToken cancel)
 {
     auto scan = std::make_shared<CueAlignmentScan>();
@@ -111,10 +128,45 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
     // are one cue source (see domain::Track::analysisFile): listed once,
     // as the DeviceLibrary row, whose write mirrors into OneLibrary.
     std::set<std::string> rekordboxAnalysisFiles;
+
+    // The libraries there are, in the order they are measured: the
+    // DeviceLibrary rows first, whose analysis files the OneLibrary rows
+    // are told apart by.
+    std::vector<std::pair<std::string, QString>> libraries;
+    std::error_code ec;
+    if (!pioneerRoot.empty() && fs::exists(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb", ec)) {
+        libraries.emplace_back("rekordbox", rekordboxPath);
+    }
+    if (!pioneerRoot.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
+        libraries.emplace_back("onelibrary", rekordboxPath);
+    }
+    if (!engineRoot.empty() && fs::exists(infrastructure::engine::engineMainDatabasePath(stickRoot), ec)) {
+        libraries.emplace_back("engine", enginePath);
+    }
+
+    // One bar for the whole read (#58), counted first: what the catalog
+    // cache still has to read of each library, a unit a track for its
+    // measuring, and one for Engine's grids, read in one go. A library
+    // that cannot be counted leaves the bar uncounted, as everywhere.
+    auto &cache = LibraryCatalogCache::instance();
+    std::optional<size_t> planned = 0;
+    const auto plan = [&planned](std::optional<size_t> units) {
+        planned = planned && units ? std::optional<size_t>(*planned + *units) : std::nullopt;
+    };
+    for (const auto &[format, path] : libraries) {
+        plan(cache.plannedUnits(format, path.toStdString(), LibraryCatalogCache::Detail::Cues, cancel));
+        // A library with no row still takes its one unit to measure.
+        const std::optional<size_t> rows = cache.countTracks(format, path.toStdString(), cancel);
+        plan(rows ? std::optional<size_t>(std::max<size_t>(*rows, 1)) : std::nullopt);
+        if (format == "engine") {
+            plan(1);
+        }
+    }
+    application::PhasedProgress progress(reporter, "Measuring cue points against the beat grids", planned.value_or(0));
+
     const auto measure = [&](const std::string &format, const QString &path) {
         const std::vector<domain::Track> tracks =
-            LibraryCatalogCache::instance().tracksFor(format, path.toStdString(), LibraryCatalogCache::Detail::Cues,
-                                                      application::NullProgressReporter::instance(), cancel);
+            cache.tracksFor(format, path.toStdString(), LibraryCatalogCache::Detail::Cues, progress, cancel);
         scan->formats << QString::fromStdString(format);
         // Engine's grids in one opening of its database, for the rows
         // that will be measured.
@@ -126,10 +178,15 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
                     ids.push_back(track.sourceId);
                 }
             }
+            progress.start("Reading Engine OS beat grids", 0);
             engineGrids = infrastructure::engine::readBeatGrids(engineRoot, ids, [&cancel] { return cancel.cancelled(); });
+            progress.finish();
         }
+        progress.start("Measuring " + libraryName(format) + " cue points", tracks.size());
+        std::size_t done = 0;
         for (const domain::Track &track : tracks) {
             cancel.throwIfCancelled();
+            progress.tick(done++);
             // Spelt as paths are compared: export.pdb pads the path, the
             // two catalogs may differ in case and separator.
             const std::string analysisKey =
@@ -209,18 +266,13 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
             measured.track = track;
             scan->tracks.push_back(std::move(measured));
         }
+        progress.finish();
     };
 
-    std::error_code ec;
-    if (!pioneerRoot.empty() && fs::exists(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb", ec)) {
-        measure("rekordbox", rekordboxPath);
+    for (const auto &[format, path] : libraries) {
+        measure(format, path);
     }
-    if (!pioneerRoot.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
-        measure("onelibrary", rekordboxPath);
-    }
-    if (!engineRoot.empty() && fs::exists(infrastructure::engine::engineMainDatabasePath(stickRoot), ec)) {
-        measure("engine", enginePath);
-    }
+    progress.done();
     std::stable_sort(scan->tracks.begin(), scan->tracks.end(), [](const MeasuredTrack &a, const MeasuredTrack &b) {
         return a.track.title != b.track.title ? a.track.title < b.track.title : a.track.format < b.track.format;
     });
@@ -477,6 +529,7 @@ void CueAlignmentController::scan(const QString &rekordboxPath, const QString &e
     setErrorMessage({});
     const QString any = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
     const QString stickRoot = QString::fromStdString(pathToGenericUtf8(pathFromUtf8(any.toStdString()).parent_path()));
+    setScanProgress(0, 0, {});
     AsyncRequest<std::shared_ptr<const CueAlignmentScan>>::Ending ending;
     ending.result = [this](std::shared_ptr<const CueAlignmentScan> &&result) {
         m_result = std::move(result);
@@ -487,11 +540,46 @@ void CueAlignmentController::scan(const QString &rekordboxPath, const QString &e
         setErrorMessage(QStringLiteral("Could not read the stick's cue points and beat grids: %1").arg(message));
     };
     ending.cancelled = [] {};
+    auto reporter = makeReporter();
     m_scan.restart(QStringLiteral("cue-alignment:") + any, stickRoot,
-                   [rekordboxPath, enginePath](application::CancellationToken cancel) {
-                       return scanCueAlignment(rekordboxPath, enginePath, cancel);
+                   [rekordboxPath, enginePath, reporter](application::CancellationToken cancel) {
+                       return scanCueAlignment(rekordboxPath, enginePath, *reporter, cancel);
                    },
                    std::move(ending));
+}
+
+std::shared_ptr<QtProgressReporter> CueAlignmentController::makeReporter()
+{
+    auto reporter = makeMainThreadShared<QtProgressReporter>();
+    const auto current = m_scan.speaksForNext();
+    // One announcement per scan (#58), as StickStatisticsController's.
+    connect(reporter.get(), &QtProgressReporter::started, this, [this, current](const QString &label, int total) {
+        if (current()) {
+            setScanProgress(0, total, label);
+        }
+    });
+    connect(reporter.get(), &QtProgressReporter::phaseChanged, this, [this, current](const QString &label) {
+        if (current()) {
+            setScanProgress(m_scanCurrent, m_scanTotal, label);
+        }
+    });
+    connect(reporter.get(), &QtProgressReporter::progressed, this, [this, current](int done) {
+        if (current()) {
+            setScanProgress(done, m_scanTotal, m_scanLabel);
+        }
+    });
+    return reporter;
+}
+
+void CueAlignmentController::setScanProgress(int current, int total, const QString &label)
+{
+    if (m_scanCurrent == current && m_scanTotal == total && m_scanLabel == label) {
+        return;
+    }
+    m_scanCurrent = current;
+    m_scanTotal = total;
+    m_scanLabel = label;
+    emit scanProgressChanged();
 }
 
 void CueAlignmentController::cancelScan()

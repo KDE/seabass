@@ -311,7 +311,10 @@ Page {
         objectName: "alignBusyOverlay"
         anchors.fill: parent
         busy: root.controller.busy
+        current: root.controller.scanCurrent
+        total: root.controller.scanTotal
         label: "Measuring cue points against the beat grids..."
+        currentItem: root.controller.scanLabel
         cancellable: true
         onCancelRequested: root.controller.cancelScan()
     }
