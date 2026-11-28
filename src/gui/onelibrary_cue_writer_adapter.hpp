@@ -53,7 +53,12 @@ public:
         if (it == m_sourceIdToPath.end()) {
             throw std::runtime_error("onelibrary: no known file path for source id=" + trackSourceId);
         }
-        writer().writeCuesForPath(it->second, cues);
+        // The row itself (a OneLibrary source id is its content_id) and the
+        // rows naming its analysis file, never every row of the file: one
+        // file can be listed under rows naming different analysis files,
+        // and `cues` is this row's list.
+        auto &w = writer();
+        w.writeCuesForContents(w.contentIdsWithAnalysisOf(std::stoll(trackSourceId)), cues);
     }
 
     // For a caller that learns its tracks one at a time rather than
