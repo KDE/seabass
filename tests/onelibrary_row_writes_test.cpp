@@ -124,6 +124,46 @@ std::vector<CuePoint> hotOnly(const std::vector<CuePoint> &cues)
     return hot;
 }
 
+// The microseconds the cue table keeps for a time in milliseconds, cut as
+// writeCueRows() cuts them, so a table read back compares exactly.
+std::int64_t tableUsec(double ms)
+{
+    return static_cast<std::int64_t>(ms * 1000.0);
+}
+
+// The cue table holds exactly `expected`, every kind of it: memory cues
+// and loops as well as hot cues, in any order. The table keeps a kind
+// (0 memory, 1 to 8 the pad), the in and out time and the loop flag, so
+// those are what is compared, and exactly: a mirror that dropped memory
+// cues or loops, moved a cue or lost a loop's end must not pass. (Colour
+// and comment the table keeps in its own form, so they are not compared
+// here.)
+bool tableHolds(const std::vector<CuePoint> &table, const std::vector<CuePoint> &expected)
+{
+    if (table.size() != expected.size()) {
+        return false;
+    }
+    const auto same = [](const CuePoint &row, const CuePoint &cue) {
+        return row.kind == cue.kind && (cue.kind != CuePoint::Kind::Hot || row.hotCueNumber == cue.hotCueNumber)
+            && row.isLoop == cue.isLoop && std::llround(row.positionMs * 1000.0) == tableUsec(cue.positionMs)
+            && (!cue.isLoop || std::llround(row.loopEndMs * 1000.0) == tableUsec(cue.loopEndMs));
+    };
+    std::vector<bool> used(table.size(), false);
+    for (const CuePoint &cue : expected) {
+        bool found = false;
+        for (std::size_t i = 0; i < table.size() && !found; ++i) {
+            if (!used[i] && same(table[i], cue)) {
+                used[i] = true;
+                found = true;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
 CuePoint padEight()
 {
     CuePoint cue;
@@ -131,6 +171,18 @@ CuePoint padEight()
     cue.hotCueNumber = 8;
     cue.positionMs = 45000.0;
     cue.color = "#FF0000";
+    return cue;
+}
+
+// A memory loop: the fixture's row 102 holds no loop, so the cases that
+// write one give the table's loop flag and out time something to keep.
+CuePoint memoryLoop()
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Memory;
+    cue.positionMs = 30000.0;
+    cue.isLoop = true;
+    cue.loopEndMs = 32000.0;
     return cue;
 }
 
@@ -271,8 +323,9 @@ void deviceAsItWas(const TwoRows &t, const std::string &what)
 void mirroredOnlyIntoTheSharedRow(const TwoRows &t, const std::vector<CuePoint> &expected, const std::string &what)
 {
     check(sameCues(t.stick.device(), expected), what + ": DeviceLibrary's file: " + describe(t.stick.device()));
-    check(sameCues(hotOnly(t.stick.table(t.shared)), hotOnly(expected)),
-          what + ": the shared row's cue table follows it: " + describe(t.stick.table(t.shared)));
+    check(tableHolds(t.stick.table(t.shared), expected),
+          what + ": the shared row's cue table follows it, every kind: " + describe(t.stick.table(t.shared))
+              + " against " + describe(expected));
     ownRowAsItWas(t, what);
 }
 
@@ -331,7 +384,8 @@ void removeJunkOwnRow()
         save(t->stick, {std::make_shared<RemoveJunkCueChange>(t->stick.pioneerQ(), own, std::vector<CuePoint>{gone})});
     check(result.error.isEmpty(), "the removal saves");
     check(sameCues(t->stick.file(t->own), expected), "the row's own file lost the cue: " + describe(t->stick.file(t->own)));
-    check(sameCues(hotOnly(t->stick.table(t->own)), hotOnly(expected)), "and its cue table");
+    check(tableHolds(t->stick.table(t->own), expected),
+          "and its cue table, every kind: " + describe(t->stick.table(t->own)) + " against " + describe(expected));
     deviceAsItWas(*t, "Remove Junk Cues on the OneLibrary row with files of its own");
 }
 
@@ -411,7 +465,7 @@ void repairDeviceLibrarySurvivor()
     if (!t) return ++failures, void();
     domain::LibraryConsistencyIssue issue;
     issue.survivor = deviceRow(*t);
-    issue.survivorCues = with(t->device, padEight());
+    issue.survivorCues = with(with(t->device, padEight()), memoryLoop());
     const auto result = save(t->stick, {std::make_shared<RepairIssueChange>(t->stick.pioneerQ(), issue, 1)});
     check(result.error.isEmpty(), "the repair saves");
     mirroredOnlyIntoTheSharedRow(*t, issue.survivorCues, "Library Health's repair onto DeviceLibrary's row");
@@ -423,7 +477,7 @@ void restoreMetadataDeviceLibrary()
     if (!t) return ++failures, void();
     domain::MetadataRestoreProposal proposal;
     proposal.stickTrack = deviceRow(*t);
-    proposal.cues = with(t->device, padEight());
+    proposal.cues = with(with(t->device, padEight()), memoryLoop());
     proposal.cuesOffered = true;
     const auto result = save(t->stick, {std::make_shared<RestoreMetadataChange>(QStringLiteral("rekordbox"),
                                                                                  t->stick.pioneerQ(), QStringLiteral("102"),
@@ -540,10 +594,19 @@ void syncOntoOneLibraryOnlyFile()
     testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = '" + onStick + "' WHERE content_id IN (" + a + ", " + b + ")");
     const std::vector<CuePoint> aFile = t->stick.file(a);
     const std::vector<CuePoint> bFile = t->stick.file(b);
+    const std::vector<CuePoint> aTable = t->stick.table(a);
+    const std::vector<CuePoint> bTable = t->stick.table(b);
     check(!sameCues(aFile, bFile), "the two rows of the file hold different cues");
+    check(!aTable.empty() && !bTable.empty(), "and both have cue tables, which a write would change");
     const auto result = save(t->stick, {syncOnto(*t, *t->stick.oneLibraryRow(b), with(bFile, padEight()))});
     check(result.error.isEmpty() && result.leftAloneIds.size() == 1, "the sync is left alone");
     check(sameCues(t->stick.file(a), aFile) && sameCues(t->stick.file(b), bFile), "both rows' files as they were");
+    // Nothing written anywhere: a write that skipped the files but still
+    // reached a table would leave the row's table and file disagreeing.
+    check(tableHolds(t->stick.table(a), aTable),
+          "the first row's cue table as it was: " + describe(t->stick.table(a)) + " against " + describe(aTable));
+    check(tableHolds(t->stick.table(b), bTable),
+          "the second row's cue table as it was: " + describe(t->stick.table(b)) + " against " + describe(bTable));
     deviceAsItWas(*t, "Sync onto a OneLibrary-only file under two rows");
     ownRowAsItWas(*t, "Sync onto a OneLibrary-only file under two rows");
 }
@@ -598,11 +661,12 @@ void alignTwinsInTwoSpellings()
     testing::execOnOneLibrary(stick.str(), "UPDATE content SET path = upper(path) WHERE content_id = " + *second);
     const Track listed = *stick.oneLibraryRow(first->own);
     std::vector<CuePoint> aligned = listed.cues;
-    aligned.front().positionMs += 3.0;  // a hot cue: the tables are compared by their hot cues
+    aligned.front().positionMs += 3.0;
     const auto result = save(stick, {std::make_shared<AlignCuesChange>(stick.pioneerQ(), listed, aligned, 0.0, 1)});
     check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the alignment saves");
-    check(sameCues(hotOnly(stick.table(first->own)), hotOnly(aligned)), "the listed row's cue table");
-    check(sameCues(hotOnly(stick.table(*second)), hotOnly(aligned)),
+    check(tableHolds(stick.table(first->own), aligned),
+          "the listed row's cue table: " + describe(stick.table(first->own)) + " against " + describe(aligned));
+    check(tableHolds(stick.table(*second), aligned),
           "the other spelling's cue table too: " + describe(stick.table(*second)) + " against " + describe(aligned));
 }
 
@@ -754,6 +818,7 @@ void cliSync()
 // copies the first's cues onto the second.
 struct DuplicateCopy
 {
+    std::string deviceRow;  // the second copy's DeviceLibrary row, the one written onto
     std::string sharedRow;
     std::string ownRow;
     std::vector<CuePoint> ownFile;
@@ -799,6 +864,7 @@ std::optional<DuplicateCopy> duplicatesOf102(const TwoRows &t)
     }
     const std::string sourcePath = copyAudio("copy one");
     const std::string targetPath = copyAudio("copy two");
+    std::uint32_t targetId = 0;
     {
         rb::PdbRowWriter rows(pathToUtf8(root / "PIONEER" / "rekordbox" / "export.pdb"));
         for (const auto &[path, dat] : {std::pair{sourcePath, sourceDat}, std::pair{targetPath, targetDat}}) {
@@ -810,13 +876,17 @@ std::optional<DuplicateCopy> duplicatesOf102(const TwoRows &t)
             row.durationSeconds = static_cast<int>(std::lround(device.durationSeconds));
             row.sampleRateHz = 44100;
             row.date = "2026-11-28";
-            rows.addTrack(row);
+            const std::uint32_t id = rows.addTrack(row);
+            if (dat == targetDat) {
+                targetId = id;
+            }
         }
         if (!rows.commit()) {
             return std::nullopt;
         }
     }
     DuplicateCopy d;
+    d.deviceRow = std::to_string(targetId);
     d.sharedRow = testing::copyOneLibraryRow(t.stick.str(), t.shared);
     d.ownRow = testing::copyOneLibraryRow(t.stick.str(), t.shared);
     for (const auto &[row, dat] : {std::pair{d.sharedRow, targetDat}, std::pair{d.ownRow, ownDat}}) {
@@ -831,7 +901,8 @@ std::optional<DuplicateCopy> duplicatesOf102(const TwoRows &t)
     }
     d.ownFile = t.stick.file(d.ownRow);
     d.ownTable = t.stick.table(d.ownRow);
-    if (!sameCues(d.ownFile, {padThree}) || !sameCues(d.ownTable, {padThree}) || !t.stick.file(d.sharedRow).empty()) {
+    if (!sameCues(d.ownFile, {padThree}) || !sameCues(d.ownTable, {padThree}) || !t.stick.file(d.sharedRow).empty()
+        || targetId == 0 || !t.stick.device(d.deviceRow).empty()) {
         std::cerr << "the copy's OneLibrary rows are not as built: own " << describe(d.ownFile) << "\n";
         return std::nullopt;
     }
@@ -848,10 +919,19 @@ void cliScanConsolidation()
     const std::string out = run(cli + " scan --auto --rekordbox \"" + t->stick.pioneer() + "\"",
                                 t->stick.root.parent_path() / "cli_scan.txt");
     check(out.find("also wrote them to the OneLibrary copy") != std::string::npos, "the copy's shared row is mirrored");
+    // The console line is what scan says; the copy's DeviceLibrary file is
+    // what the players read, so it has to hold the cues copied. The shared
+    // row names the same file, so the mirror writes it too: this catches a
+    // consolidation that reached the file by neither write, not which of
+    // the two did.
+    check(sameCues(t->stick.device(d->deviceRow), t->device),
+          "the copy's DeviceLibrary file has the cues copied: " + describe(t->stick.device(d->deviceRow)) + " against "
+              + describe(t->device));
     check(out.find("not written to 1 OneLibrary row(s) of the file with analysis files of their own") != std::string::npos,
           "and the row of its own is said to be left as it was");
-    check(sameCues(hotOnly(t->stick.table(d->sharedRow)), hotOnly(t->device)),
-          "the copy's shared row's table has the cues copied: " + describe(t->stick.table(d->sharedRow)));
+    check(tableHolds(t->stick.table(d->sharedRow), t->device),
+          "the copy's shared row's table has the cues copied, every kind: " + describe(t->stick.table(d->sharedRow))
+              + " against " + describe(t->device));
     check(sameCues(t->stick.file(d->ownRow), d->ownFile), "the copy's own row keeps its file: " + describe(t->stick.file(d->ownRow)));
     check(sameCues(t->stick.table(d->ownRow), d->ownTable), "and its table: " + describe(t->stick.table(d->ownRow)));
     deviceAsItWas(*t, "scan's consolidation onto the copy");
