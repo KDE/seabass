@@ -234,6 +234,8 @@ set(SEABASS_GUI_SOURCES
     media_controller.cpp
     metronome_track.hpp
     metronome_track.cpp
+    metronome_arguments.hpp
+    metronome_arguments.cpp
     scan_controller.hpp
     scan_controller.cpp
     duplicates_controller.hpp

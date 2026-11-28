@@ -4289,6 +4289,13 @@ if(TARGET seabass_edit)
         seabass_core Qt6::Core Qt6::Concurrent)
     add_test(NAME prefetch_at_exit_test COMMAND prefetch_at_exit_test)
 
+    # `seabass --metronome [file]`: what the command line says, and that
+    # an option of Qt's or an unknown one is left alone.
+    add_executable(metronome_arguments_test tests/metronome_arguments_test.cpp src/gui/metronome_arguments.cpp)
+    target_include_directories(metronome_arguments_test PRIVATE src)
+    target_link_libraries(metronome_arguments_test PRIVATE Qt6::Core)
+    add_test(NAME metronome_arguments_test COMMAND metronome_arguments_test)
+
     # docs/async-requests.md's seven rules, against gui::AsyncRequest.
     add_executable(async_request_test tests/async_request_test.cpp)
     target_include_directories(async_request_test PRIVATE src)

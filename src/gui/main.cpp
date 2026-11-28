@@ -24,6 +24,7 @@
 #include "gui/controls_style.hpp"
 #include "gui/cover_image_provider.hpp"
 #include "gui/interface_font.hpp"
+#include "gui/metronome_arguments.hpp"
 #include "gui/seabass_settings.hpp"
 
 namespace
@@ -216,17 +217,14 @@ int main(int argc, char **argv)
     seabass::gui::registerCoverImageProvider(engine.get());
     // `seabass --metronome [file]`: the robot that jumps to a track's
     // beat, in place of the app's own window. It reads the one file and
-    // opens no stick.
-    const QStringList arguments = app.arguments();
-    if (arguments.contains(QStringLiteral("--metronome"))) {
-        // The first argument that is no option is the file: a path,
-        // from here if it is a relative one, or a file: address.
+    // opens no stick. The file is a path, from here if it is a relative
+    // one, or a file: address; one that starts with a dash is named
+    // after a "--".
+    const seabass::gui::MetronomeArguments metronome = seabass::gui::parseMetronomeArguments(app.arguments());
+    if (metronome.metronome) {
         QUrl file;
-        for (qsizetype i = 1; i < arguments.size(); ++i) {
-            if (!arguments.at(i).startsWith(QLatin1Char('-'))) {
-                file = QUrl::fromUserInput(arguments.at(i), QDir::currentPath(), QUrl::AssumeLocalFile);
-                break;
-            }
+        if (!metronome.file.isEmpty()) {
+            file = QUrl::fromUserInput(metronome.file, QDir::currentPath(), QUrl::AssumeLocalFile);
         }
         engine->setInitialProperties({{QStringLiteral("firstFile"), file}});
         engine->loadFromModule("SeabassGui", "MetronomeWindow");
