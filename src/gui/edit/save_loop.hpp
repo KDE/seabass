@@ -34,6 +34,11 @@ struct SaveLoopResult
     // The part of skippedIds left alone as still to do
     // (ChangeOutcome::leaveAlone).
     QStringList leftAloneIds;
+    // The part of skippedIds not written because of a damaged Engine row:
+    // the change that met it, rolled back, and the rest of its unit, never
+    // applied. Kept apart for what the summary says of them: neither did
+    // the stick change after the scan, nor was Sync unsure.
+    QStringList damagedRowIds;
     // The change that failed, if any (it and everything after it stay
     // pending). When writing the rows the changes before had held for
     // export.pdb failed (SaveContext::landHeldWrites()), the last of those

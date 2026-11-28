@@ -636,6 +636,7 @@ void LibraryEditSession::onSaveFinished()
     std::set<QString> applied(result.appliedIds.begin(), result.appliedIds.end());
     const std::set<QString> skipped(result.skippedIds.begin(), result.skippedIds.end());
     const std::set<QString> leftAlone(result.leftAloneIds.begin(), result.leftAloneIds.end());
+    const std::set<QString> damagedRow(result.damagedRowIds.begin(), result.damagedRowIds.end());
     std::set<QString> formats;
     // Counted here, while the changes still exist: the erase below takes
     // the applied ones with it. In units, not in changes -- see
@@ -649,12 +650,17 @@ void LibraryEditSession::onSaveFinished()
     // those did not change on the stick after the scan, which is what the
     // summary says of the other skips, so it has to tell them apart.
     int leftAloneUnits = 0;
+    // The part of skippedUnits not written for a damaged Engine row
+    // (SaveLoopResult::damagedRowIds), which has a reason of its own too.
+    int damagedRowUnits = 0;
     int stillPendingUnits = 0;
     for (const auto &change : m_changes) {
         if (applied.count(change->id())) {
             if (skipped.count(change->id())) {
                 skippedUnits += change->unitsWritten();
-                if (leftAlone.count(change->id())) {
+                if (damagedRow.count(change->id())) {
+                    damagedRowUnits += change->unitsWritten();
+                } else if (leftAlone.count(change->id())) {
                     leftAloneUnits += change->unitsWritten();
                 }
             } else {
@@ -728,6 +734,7 @@ void LibraryEditSession::onSaveFinished()
         {"total", writtenUnits + skippedUnits + stillPendingUnits},
         {"skipped", skippedUnits},
         {"leftAlone", leftAloneUnits},
+        {"damagedRow", damagedRowUnits},
         {"unit", m_savingUnit},
         {"verb", m_savingVerb},
         // The save was Undo Last Save, whether or not it landed: pages say

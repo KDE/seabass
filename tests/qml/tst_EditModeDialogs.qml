@@ -334,6 +334,36 @@ TestCase {
         dialog.close();
     }
 
+    // A change not written because it met a damaged Engine row, or is of
+    // the same unit as one that did, is a skip too: it neither changed on
+    // the stick after the scan nor was left alone by Sync, and the save's
+    // note says the row is damaged. It is counted and said on its own.
+    function test_summaryDialogSaysADamagedEngineRowSkipOnItsOwn() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+
+        // Only a damaged row: no word of the stick changing or of Sync.
+        dialog.show({written: 2, total: 3, skipped: 1, leftAlone: 0, damagedRow: 1, unit: "tracks",
+                     verb: "synchronised", cancelled: false, error: ""});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "countLabel").text, "2 of 3 tracks synchronised.");
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "1 track not written, because of a damaged Engine row. The stick's log names it.");
+        compare(dialog.title, "Done, with some skipped");
+        dialog.close();
+
+        // All three kinds: each count said once, and correctly.
+        dialog.show({written: 1, total: 7, skipped: 6, leftAlone: 1, damagedRow: 2, unit: "tracks",
+                     verb: "synchronised", cancelled: false, error: ""});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "3 tracks skipped, because they changed on the stick after the scan. "
+                + "The stick's log names each one. "
+                + "1 track left alone, because Sync could not tell where its cue points belong. "
+                + "Nothing of it was changed. "
+                + "2 tracks not written, because of a damaged Engine row. The stick's log names each one.");
+        dialog.close();
+    }
+
     // A part of the save the count cannot say (the beat grids and
     // waveforms a sync copied with its tracks): said after everything
     // else, never in place of it, and the save stays plain Done.

@@ -18,7 +18,8 @@ import "SaveSummary.js" as SaveSummary
 // verb ("written" by default; "deleted" for a prune), an optional
 // detail line that replaces the default cancel explanation, and an
 // optional skipped count (part of total, not of written) with the part
-// of it left alone (leftAlone). An optional headline and guidance lead
+// of it left alone (leftAlone) and the part not written for a damaged
+// Engine row (damagedRow). An optional headline and guidance lead
 // the dialog when the page has something to say about what the user can
 // do now; the count then follows as detail.
 SeabassDialog {
@@ -60,7 +61,12 @@ SeabassDialog {
     // on the stick for those, so the changed-after-the-scan reason is said
     // only of the rest, and these get a reason of their own.
     readonly property int leftAlone: dialog.summary.leftAlone !== undefined ? dialog.summary.leftAlone : 0
-    readonly property int changedOnStick: dialog.skipped - dialog.leftAlone
+    // The part of skipped not written because an Engine row it met, or a
+    // change of the same unit met, is damaged (the save's note names the
+    // row). Neither changed on the stick after the scan nor left alone by
+    // Sync, so it gets a reason of its own too.
+    readonly property int damagedRow: dialog.summary.damagedRow !== undefined ? dialog.summary.damagedRow : 0
+    readonly property int changedOnStick: dialog.skipped - dialog.leftAlone - dialog.damagedRow
     readonly property string skippedSentence: {
         const parts = [];
         if (dialog.changedOnStick > 0) {
@@ -75,6 +81,12 @@ SeabassDialog {
             parts.push(dialog.leftAlone + " " + (one ? dialog.singularUnit : dialog.unit)
                 + " left alone, because Sync could not tell where " + (one ? "its" : "their")
                 + " cue points belong. Nothing of " + (one ? "it" : "them") + " was changed.");
+        }
+        if (dialog.damagedRow > 0) {
+            const one = dialog.damagedRow === 1;
+            parts.push(dialog.damagedRow + " " + (one ? dialog.singularUnit : dialog.unit)
+                + " not written, because of a damaged Engine row. The stick's log names "
+                + (one ? "it." : "each one."));
         }
         return parts.join(" ");
     }

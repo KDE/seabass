@@ -39,6 +39,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -82,6 +83,49 @@ private:
     QString m_id;
     std::atomic<bool> *m_release;
     seabass::gui::ChangeOutcome m_outcome;
+};
+
+// One unit with the others of `keys`: meets a damaged Engine row, as the
+// Engine cue writer refuses one (DamagedEngineRowError), before writing.
+class DamagedRowChange : public seabass::gui::PendingChange
+{
+public:
+    DamagedRowChange(QString id, QStringList keys) : m_id(std::move(id)), m_keys(std::move(keys)) {}
+    QString id() const override { return m_id; }
+    QString description() const override { return m_id; }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    QStringList unitKeys() const override { return m_keys; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        throw seabass::infrastructure::engine::DamagedEngineRowError("track id=1 has a damaged quickCues blob");
+    }
+
+private:
+    QString m_id;
+    QStringList m_keys;
+};
+
+// One unit with the others of `keys`, and a failure if it is ever
+// applied: a save it is part of goes through only when the unit rule
+// skipped it.
+class FailsIfAppliedChange : public seabass::gui::PendingChange
+{
+public:
+    FailsIfAppliedChange(QString id, QStringList keys) : m_id(std::move(id)), m_keys(std::move(keys)) {}
+    QString id() const override { return m_id; }
+    QString description() const override { return m_id; }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    QStringList unitKeys() const override { return m_keys; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::failure(QStringLiteral("applied, though its unit met a damaged row"));
+    }
+
+private:
+    QString m_id;
+    QStringList m_keys;
 };
 
 std::unique_ptr<FileLibraryEditLockStore> lockStoreIn(const fs::path &dir,
@@ -727,6 +771,49 @@ int main(int argc, char **argv)
         registry.closeSession(id);
         fs::remove_all(folder);
         std::cout << "case 18 (#155: a left-alone change is counted apart from the other skips) OK\n";
+    }
+
+    // Case 19: a change that meets a damaged Engine row is skipped, and so
+    // is the change of its unit after it (one that fails the save if it is
+    // ever applied). Both are skips, counted in "skipped", and counted
+    // again in "damagedRow", never in "leftAlone": the summary says the
+    // damaged row of them, not that the stick changed after the scan or
+    // that Sync was unsure.
+    {
+        const fs::path folder = scratch / "damaged-row";
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        std::ofstream(folder / ".test-stick-id") << "strong:damaged-row";
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-damaged-row");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("DR"),
+                                                           seabass::gui::pathToQString(folder / "PIONEER"));
+        const QStringList unit{QStringLiteral("unit:damaged")};
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:written"))));
+        assert(session->stage(std::make_unique<DamagedRowChange>(QStringLiteral("test:damaged"), unit)));
+        // Fails the save if applied: skipped only by the unit rule, never
+        // by meeting a damaged row of its own.
+        assert(session->stage(std::make_unique<FailsIfAppliedChange>(QStringLiteral("test:same-unit"), unit)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        if (!summary.value("error").toString().isEmpty()) {
+            std::cerr << "the damaged-row save failed: " << summary.value("error").toString().toStdString() << "\n";
+            assert(false);
+        }
+        std::cout << "  written " << summary.value("written").toInt() << ", skipped "
+                  << summary.value("skipped").toInt() << ", left alone " << summary.value("leftAlone").toInt()
+                  << ", damaged row " << summary.value("damagedRow").toInt() << "\n";
+        assert(summary.value("written").toInt() == 1 && summary.value("total").toInt() == 3);
+        assert(summary.value("skipped").toInt() == 2 && "a damaged-row skip is still a skip");
+        assert(summary.value("damagedRow").toInt() == 2 && "both, the change that met the row and its unit");
+        assert(summary.value("leftAlone").toInt() == 0 && "Sync was not unsure about them");
+        registry.closeSession(id);
+        fs::remove_all(folder);
+        std::cout << "case 19 (a damaged-row skip is counted apart from the other skips) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

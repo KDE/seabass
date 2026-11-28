@@ -343,6 +343,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                    .arg(change->description()));
             result.appliedIds << change->id();
             result.skippedIds << change->id();
+            result.damagedRowIds << change->id();
             ctx.progress().tick(backupUnits + ++done);
             continue;
         }
@@ -400,6 +401,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     outcome = ChangeOutcome::skip();
                     damagedRowSkipped = true;
                     skippedUnitKeys << change->unitKeys();
+                    result.damagedRowIds << change->id();
                     ctx.log().record("save: skipped \"" + change->description().toStdString() + "\": " + e.what());
                     ctx.addSummaryNote(QStringLiteral("Not written, the Engine row is damaged: %1")
                                            .arg(QString::fromStdString(e.what())));
@@ -500,6 +502,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         result.appliedIds.clear();
         result.skippedIds.clear();
         result.leftAloneIds.clear();
+        result.damagedRowIds.clear();
     }
     // Only when nothing actually failed: a warning saying "the changes are
     // applied, do not save again" beside an error that clears appliedIds
@@ -567,6 +570,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         result.appliedIds.clear();
         result.skippedIds.clear();
         result.leftAloneIds.clear();
+        result.damagedRowIds.clear();
         if (result.error.isEmpty()) {
             result.error = *finish.error;
         }
