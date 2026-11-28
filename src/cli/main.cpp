@@ -1843,6 +1843,95 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         }
     }
 
+    // Sync's rule where it cannot know which OneLibrary row a track's cues
+    // belong to, as the app's SyncPlanChange has it (#155): a rekordbox
+    // target whose file OneLibrary also lists under a row naming analysis
+    // files of its own, or a OneLibrary target whose file has another row
+    // naming other analysis files. Nothing is written for such a track.
+    // Asked for the proposal (cannotTellFromRows() below), so it and the
+    // count to confirm leave such a track out and say why, and asked here
+    // again, of the writer, just before each write. A lookup that fails
+    // is unsure too. Why, or empty; `sharing` gets the rows a rekordbox
+    // target's cues are mirrored into.
+    using seabass::infrastructure::onelibrary::OneLibraryCueWriter;
+    auto cannotTell = [&](OneLibraryCueWriter &oneLibrary, const SyncPlan &plan,
+                          std::vector<int64_t> *sharing) -> std::string {
+        const auto *target = targetOf(plan);
+        if (target->format == "onelibrary") {
+            std::vector<int64_t> namingOther;
+            oneLibrary.contentIdsWithAnalysisOf(std::stoll(target->sourceId), &namingOther);
+            return namingOther.empty() ? std::string()
+                                       : "OneLibrary lists its file under another row with analysis files of its own";
+        }
+        if (target->filePath.empty()) {
+            return {};
+        }
+        try {
+            if (!oneLibrary.hasTrackAtPath(target->filePath)) {
+                return {};
+            }
+            std::vector<std::string> written;
+            if (auto analyzePath = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
+                    *resolved.rekordboxPath, static_cast<uint32_t>(std::stoul(target->sourceId)))) {
+                written = seabass::infrastructure::rekordbox::rekordboxCueFilesFor(*resolved.rekordboxPath, *analyzePath);
+            }
+            std::vector<int64_t> ofTheirOwn;
+            std::vector<int64_t> rows = oneLibrary.contentIdsSharingFiles(target->filePath, written, &ofTheirOwn);
+            if (!ofTheirOwn.empty()) {
+                return "OneLibrary lists its file under another row with analysis files of its own";
+            }
+            if (sharing) {
+                *sharing = std::move(rows);
+            }
+            return {};
+        } catch (const std::exception &e) {
+            return std::string("its OneLibrary rows could not be read (") + e.what() + ")";
+        }
+    };
+    // The same question for the proposal, from the rows already read: the
+    // writer's own connection would be a write to exportLibrary.db (its
+    // -wal and -shm), and a dry run writes nothing. A row counts when it
+    // names an analysis file that is on the stick, as the writer counts it.
+    const fs::path stickRootPath = seabass::pathFromUtf8(*resolved.rekordboxPath).parent_path();
+    auto cannotTellFromRows = [&](const SyncPlan &plan) -> std::string {
+        using seabass::application::normalizedPathKey;
+        const auto *target = targetOf(plan);
+        if (target->filePath.empty()) {
+            return {};
+        }
+        const std::string fileKey = normalizedPathKey(target->filePath);
+        const std::string ownKey = normalizedPathKey(target->analysisFile);
+        for (const auto &row : oneLibraryTracks) {
+            if (row.sourceId == target->sourceId && target->format == "onelibrary") {
+                continue;
+            }
+            if (row.analysisFile.empty() || normalizedPathKey(row.filePath) != fileKey
+                || normalizedPathKey(row.analysisFile) == ownKey) {
+                continue;
+            }
+            std::error_code ec;
+            if (fs::is_regular_file(stickRootPath / seabass::pathFromUtf8(row.analysisFile.substr(1)), ec)) {
+                return "OneLibrary lists its file under another row with analysis files of its own";
+            }
+        }
+        return {};
+    };
+    std::vector<std::pair<const SyncPlan *, std::string>> leftAloneUnsure;
+    if (hasOneLibrary && (!toRekordbox.empty() || !toOneLibrary.empty())) {
+        for (auto *bucket : {&toRekordbox, &toOneLibrary}) {
+            std::vector<const SyncPlan *> kept;
+            for (const auto *plan : *bucket) {
+                std::string why = cannotTellFromRows(*plan);
+                if (why.empty()) {
+                    kept.push_back(plan);
+                } else {
+                    leftAloneUnsure.emplace_back(plan, std::move(why));
+                }
+            }
+            *bucket = std::move(kept);
+        }
+    }
+
     if (!hotCueChoices.empty()) {
         Console::info("");
         Console::warn("Cues differ on both sides for " + std::to_string(hotCueChoices.size())
@@ -1870,6 +1959,16 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         }
     }
 
+    if (!leftAloneUnsure.empty()) {
+        Console::info("");
+        Console::warn("Left alone, " + std::to_string(leftAloneUnsure.size())
+                      + " track(s): sync cannot tell which OneLibrary row their cue points belong to.");
+        for (const auto &[plan, why] : leftAloneUnsure) {
+            Console::info("  \"" + targetOf(*plan)->filename + "\" (" + targetOf(*plan)->format + ")");
+            Console::info("  why: " + why);
+        }
+    }
+
     // Cues Engine has no free pad for. Never written and never counted as
     // missing, the way Engine DJ's own import leaves them; said here, so a
     // DJ knows which of rekordbox's memory cues the player will not show.
@@ -1893,11 +1992,14 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         // are not consistent -- they were just listed as disagreeing -- and a
         // last line saying otherwise is what a reader, or a script, keeps.
         const std::size_t choices = hotCueChoices.size() + sourceConflicts.size();
-        if (choices == 0) {
+        if (choices == 0 && leftAloneUnsure.empty()) {
             Console::info("  nothing to sync: matched tracks' cues are already consistent (or empty on both sides).");
-        } else {
+        } else if (choices > 0) {
             Console::info("  nothing else to sync. " + std::to_string(choices)
                           + " track(s) above still disagree and need a choice in the app.");
+        } else {
+            Console::info("  nothing else to sync. " + std::to_string(leftAloneUnsure.size())
+                          + " track(s) above are left alone.");
         }
         return 0;
     }
@@ -2059,18 +2161,19 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             }
         }
 
-        // Sync's rule where it cannot know which OneLibrary row a track's
-        // cues belong to (the app's SyncPlanChange): the file is listed
-        // under a row naming analysis files of its own beside the rows the
-        // write reaches. Nothing is written for that track, and it says so.
-        size_t leftAloneAsUnknown = 0;
-        auto leaveAlone = [&](const seabass::domain::Track &target) {
+        // The tracks cannotTell() left out above, and any it finds now,
+        // just before the write: nothing written, and said.
+        size_t leftAloneAsUnknown = leftAloneUnsure.size();
+        for (const auto &[plan, why] : leftAloneUnsure) {
+            rekordboxLogOpt->record("sync: left " + targetOf(*plan)->format + " track id=" + targetOf(*plan)->sourceId
+                                    + " alone: " + why + "; sync cannot tell which OneLibrary row its cues belong to");
+        }
+        auto leaveAlone = [&](const seabass::domain::Track &target, const std::string &why) {
             ++leftAloneAsUnknown;
-            Console::warn("left \"" + target.filename + "\" alone: OneLibrary lists it under another row with "
-                          "analysis files of its own, and sync cannot tell whether these cue points belong there too");
-            rekordboxLogOpt->record("sync: left " + target.format + " track id=" + target.sourceId
-                                    + " alone: OneLibrary lists its file under a row with analysis files of its own; "
-                                      "sync cannot tell whether the cues belong there too");
+            Console::warn("left \"" + target.filename + "\" alone: " + why
+                          + ", and sync cannot tell which OneLibrary row its cue points belong to");
+            rekordboxLogOpt->record("sync: left " + target.format + " track id=" + target.sourceId + " alone: " + why
+                                    + "; sync cannot tell which OneLibrary row its cues belong to");
         };
 
         size_t rekordboxCuesCopied = 0;
@@ -2086,23 +2189,12 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 const auto *target = targetOf(*plan);
                 const auto &source =
                     plan->direction == SyncPlan::Direction::ToB ? plan->match.trackA : plan->match.trackB;
-                // The analysis files this write writes, and the OneLibrary
-                // rows naming them, which the cues are mirrored into.
-                std::vector<std::string> written;
-                if (auto analyzePath = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
-                        *resolved.rekordboxPath, static_cast<uint32_t>(std::stoul(target->sourceId)))) {
-                    written = seabass::infrastructure::rekordbox::rekordboxCueFilesFor(*resolved.rekordboxPath, *analyzePath);
-                }
+                // The OneLibrary rows the cues are mirrored into, asked
+                // again before anything of the track is written.
                 std::vector<int64_t> sharing;
-                if (mirror && !target->filePath.empty()) {
-                    std::vector<int64_t> ofTheirOwn;
-                    try {
-                        sharing = mirror->contentIdsSharingFiles(target->filePath, written, &ofTheirOwn);
-                    } catch (const std::exception &) {
-                        // Left to the mirror below, which says so.
-                    }
-                    if (!ofTheirOwn.empty()) {
-                        leaveAlone(*target);
+                if (mirror) {
+                    if (const std::string why = cannotTell(*mirror, *plan, &sharing); !why.empty()) {
+                        leaveAlone(*target, why);
                         continue;
                     }
                 }
@@ -2115,13 +2207,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
                 // export.pdb and exportLibrary.db are one library in two
                 // formats, so a cue written to one belongs in the other.
-                // This is why sync does not plan them as a pair.
-                // Only into the rows naming the analysis files just
-                // written: a row with files of its own is never written
-                // over (one with files of its own left the track alone).
+                // This is why sync does not plan them as a pair. Only into
+                // the rows naming the analysis files just written: a row
+                // with files of its own left the track alone above.
                 if (mirror && !target->filePath.empty()) {
                     try {
-                        sharing = mirror->contentIdsSharingFiles(target->filePath, written);
                         if (sharing.empty()) {
                             rekordboxLogOpt->record("sync: no OneLibrary row of track id=" + target->sourceId
                                                     + " names its analysis files; nothing mirrored");
@@ -2131,10 +2221,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                                                     + target->sourceId);
                         }
                     } catch (const std::exception &e) {
-                        // Best-effort, matching the GUI: the rekordbox write
-                        // already landed, and failing the whole sync over the
-                        // mirror would leave the user worse off than a stale
-                        // copy they can re-run.
+                        // The app fails such a change and puts its rekordbox
+                        // write back. The command line has no put-back for one
+                        // track: the rekordbox write stands, and the warning
+                        // says the two formats now differ for it.
                         Console::warn(std::string("could not mirror into OneLibrary: ") + e.what());
                         rekordboxLogOpt->record(std::string("sync: OneLibrary cue mirror failed: ") + e.what());
                     }
@@ -2152,12 +2242,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                     plan->direction == SyncPlan::Direction::ToB ? plan->match.trackA : plan->match.trackB;
                 // The row planned (its sourceId is its content id) and the
                 // rows of its file naming its analysis file.
-                std::vector<int64_t> namingOther;
-                const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(target->sourceId), &namingOther);
-                if (!namingOther.empty()) {
-                    leaveAlone(*target);
+                if (const std::string why = cannotTell(writer, *plan, nullptr); !why.empty()) {
+                    leaveAlone(*target, why);
                     continue;
                 }
+                const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(target->sourceId));
                 writer.writeCuesForContents(rows, plan->cuesToApply);
                 oneLibraryCuesCopied += plan->cuesToApply.size();
                 ++oneLibrarySynced;
@@ -3540,7 +3629,13 @@ int main(int argc, char **argv)
                 try {
                     // Only into the OneLibrary rows naming the analysis files
                     // the copy's write wrote: a row of the file naming files of
-                    // its own holds cues of its own, and is left as it is.
+                    // its own holds cues of its own, and is left as it is, with
+                    // a warning. The rule of the app's changes (Copy Cues, its
+                    // counterpart), not Sync's, which leaves the whole track
+                    // alone: this copies onto a copy that has no cues, decided
+                    // from DeviceLibrary's rows alone, and loses nothing of the
+                    // row it leaves. Sync's plan assumed that row was reached
+                    // by its mirror; this one never read it.
                     std::vector<std::string> written;
                     if (auto analyzePath = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
                             pioneerRoot, static_cast<uint32_t>(std::stoul(copy.sourceId)))) {
@@ -3562,8 +3657,9 @@ int main(int argc, char **argv)
                                    + " as they were");
                     }
                 } catch (const std::exception &e) {
-                    // Best-effort, as in sync: the rekordbox write landed,
-                    // and the warning says the copies now differ.
+                    // The rekordbox write landed and has no put-back here
+                    // (the app's change would be put back whole): the warning
+                    // says the two formats now differ for the copy.
                     Console::warn(std::string("could not mirror into OneLibrary: ") + e.what());
                     log.record(std::string("rekordbox: OneLibrary cue mirror failed: ") + e.what());
                 }

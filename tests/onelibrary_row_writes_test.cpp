@@ -654,11 +654,14 @@ void writerEntry()
 
 // ---- the command line -----------------------------------------------------
 
+int lastExit = -1;
+
 std::string run(const std::string &command, const fs::path &out)
 {
     const std::string line = command + " > \"" + pathToUtf8(out) + "\" 2>&1";
     std::cout << "running: " << line << "\n";
     const int status = std::system(line.c_str());
+    lastExit = status;
     std::ifstream in(out);
     std::string text((std::istreambuf_iterator<char>(in)), {});
     std::cout << text << "(exit " << status << ")\n";
@@ -670,7 +673,8 @@ std::string run(const std::string &command, const fs::path &out)
 // of the file gets two hot cues, and every other Engine row goes: Sync
 // plans one copy, Engine's hot cues onto rekordbox's row. (The fixture's
 // other rekordbox rows name analysis files that are not on it, which a
-// copy onto them cannot write.)
+// copy onto them cannot write.) One more Engine row stays, which Sync
+// copies rekordbox's cues onto.
 bool engineHotCuesForDeviceLibrary(TwoRows &t)
 {
     std::vector<CuePoint> memory;
@@ -689,12 +693,17 @@ bool engineHotCuesForDeviceLibrary(TwoRows &t)
     const std::string file = deviceRow(t).filename;
     const std::string engine = pathToUtf8(t.stick.root / "Engine Library");
     std::string engineId;
+    // And one more Engine row Sync copies rekordbox's cues onto, so the
+    // save has something to write and a summary to count it in.
+    std::string alsoSynced;
     for (const Track &row : infrastructure::engine::LibdjinteropEngineReader(engine).readTracks()) {
         if (row.filename == file) {
             engineId = row.sourceId;
+        } else if (row.filename == "beats-C-badcrc-44100.mp3") {
+            alsoSynced = row.sourceId;
         }
     }
-    if (engineId.empty()) {
+    if (engineId.empty() || alsoSynced.empty()) {
         return false;
     }
     CuePoint padOne = padEight();
@@ -707,7 +716,7 @@ bool engineHotCuesForDeviceLibrary(TwoRows &t)
         sqlite3_close(db);
         return false;
     }
-    const bool ok = sqlite3_exec(db, ("DELETE FROM Track WHERE id != " + engineId + ";").c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+    const bool ok = sqlite3_exec(db, ("DELETE FROM Track WHERE id NOT IN (" + engineId + ", " + alsoSynced + ");").c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
     sqlite3_close(db);
     return ok && sameCues(t.device, memory);
 }
@@ -721,14 +730,132 @@ void cliSync()
     const std::string args = " sync --rekordbox \"" + t->stick.pioneer() + "\" --engine \""
         + pathToUtf8(t->stick.root / "Engine Library") + "\"";
     const std::string dry = run(cli + args + " --dry-run", t->stick.root.parent_path() / "cli_sync_dry.txt");
-    const std::string file = deviceRow(*t).filename;
-    check(dry.find("Would copy cues to rekordbox") != std::string::npos
-              && dry.find(file, dry.find("Would copy cues to rekordbox")) != std::string::npos,
-          "the dry run plans a copy onto rekordbox's row of " + file);
+    check(dry.find(deviceRow(*t).filename) != std::string::npos, "the dry run names 102's file");
+    check(dry.find("Left alone, 1 track(s): sync cannot tell which OneLibrary row their cue points belong to.")
+              != std::string::npos,
+          "the dry run says the track will be left alone");
+    check(dry.find("Would copy cues to rekordbox") == std::string::npos, "and does not offer to copy onto it");
     const std::string out = run(cli + args + " --auto", t->stick.root.parent_path() / "cli_sync.txt");
-    check(out.find("cannot tell") != std::string::npos, "the command line says it cannot tell which row");
+    check(lastExit == 0, "the sync exits 0");
+    check(out.find("left 1 track(s) alone: sync cannot tell which OneLibrary row their cue points belong to")
+              != std::string::npos,
+          "the summary counts the track left alone");
+    check(out.find("synced 1 track(s) to Engine") != std::string::npos, "the other track is synced and counted");
+    check(out.find("track(s) to rekordbox") == std::string::npos, "and the track left alone is not counted as synced");
     deviceAsItWas(*t, "seabass-cli sync onto DeviceLibrary's row");
     ownRowAsItWas(*t, "seabass-cli sync onto DeviceLibrary's row");
+}
+
+// Two byte for byte copies of 102's audio file as two more DeviceLibrary
+// rows of one artist and title: the first with 102's cues in analysis
+// files of its own, the second with none, and two OneLibrary rows for the
+// second: one naming that row's analysis file, one a copy of them of its
+// own holding a hot cue only it has. scan's duplicate consolidation then
+// copies the first's cues onto the second.
+struct DuplicateCopy
+{
+    std::string sharedRow;
+    std::string ownRow;
+    std::vector<CuePoint> ownFile;
+    std::vector<CuePoint> ownTable;
+};
+
+std::optional<DuplicateCopy> duplicatesOf102(const TwoRows &t)
+{
+    namespace rb = infrastructure::rekordbox;
+    const Track device = deviceRow(t);
+    const fs::path root = t.stick.root;
+    const fs::path audio = pathFromUtf8(device.filePath);
+    const auto copyAudio = [&](const std::string &folder) {
+        // The same name in two folders, as copies of one song are.
+        const fs::path copy = audio.parent_path() / folder / audio.filename();
+        fs::create_directories(copy.parent_path());
+        fs::copy_file(audio, copy, fs::copy_options::overwrite_existing);
+        return "/" + pathToGenericUtf8(fs::relative(copy, root));
+    };
+    const auto copyAnalysis = [&](const std::string &dat) {
+        const fs::path from = (root / pathFromUtf8(device.analysisFile.substr(1))).parent_path();
+        const fs::path to = (root / pathFromUtf8(dat.substr(1))).parent_path();
+        fs::create_directories(to);
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            const fs::path file = from / (std::string("ANLZ0000.") + extension);
+            if (fs::exists(file)) {
+                fs::copy_file(file, to / file.filename(), fs::copy_options::overwrite_existing);
+            }
+        }
+    };
+    const std::string sourceDat = "/PIONEER/USBANLZ/P0DP/0000D0P0/ANLZ0000.DAT";
+    const std::string targetDat = "/PIONEER/USBANLZ/P0DP/0000D0P1/ANLZ0000.DAT";
+    const std::string ownDat = "/PIONEER/USBANLZ/P0DP/0000D0P2/ANLZ0000.DAT";
+    for (const std::string &dat : {sourceDat, targetDat, ownDat}) {
+        copyAnalysis(dat);
+    }
+    rb::RekordboxCueWriter cues(t.stick.pioneer());
+    CuePoint padThree = padEight();
+    padThree.hotCueNumber = 3;
+    padThree.positionMs = 7000.0;
+    if (!cues.writeCuesToAnalysisFile(targetDat, {}) || !cues.writeCuesToAnalysisFile(ownDat, {padThree})) {
+        return std::nullopt;
+    }
+    const std::string sourcePath = copyAudio("copy one");
+    const std::string targetPath = copyAudio("copy two");
+    {
+        rb::PdbRowWriter rows(pathToUtf8(root / "PIONEER" / "rekordbox" / "export.pdb"));
+        for (const auto &[path, dat] : {std::pair{sourcePath, sourceDat}, std::pair{targetPath, targetDat}}) {
+            rb::PdbRowWriter::NewTrack row;
+            row.pathOnStick = path;
+            row.title = "A Copied Song";
+            row.artist = "An Artist";
+            row.analyzePath = dat;
+            row.durationSeconds = static_cast<int>(std::lround(device.durationSeconds));
+            row.sampleRateHz = 44100;
+            row.date = "2026-11-28";
+            rows.addTrack(row);
+        }
+        if (!rows.commit()) {
+            return std::nullopt;
+        }
+    }
+    DuplicateCopy d;
+    d.sharedRow = testing::copyOneLibraryRow(t.stick.str(), t.shared);
+    d.ownRow = testing::copyOneLibraryRow(t.stick.str(), t.shared);
+    for (const auto &[row, dat] : {std::pair{d.sharedRow, targetDat}, std::pair{d.ownRow, ownDat}}) {
+        testing::execOnOneLibrary(t.stick.str(), "UPDATE content SET path = '" + targetPath
+                                                     + "', analysisDataFilePath = '" + dat + "' WHERE content_id = " + row);
+        testing::execOnOneLibrary(t.stick.str(), "DELETE FROM cue WHERE content_id = " + row);
+    }
+    // The row of its own has its pad 3 in its table too.
+    {
+        infrastructure::onelibrary::OneLibraryCueWriter writer(t.stick.pioneer());
+        writer.writeCuesForContents({std::stoll(d.ownRow)}, {padThree});
+    }
+    d.ownFile = t.stick.file(d.ownRow);
+    d.ownTable = t.stick.table(d.ownRow);
+    if (!sameCues(d.ownFile, {padThree}) || !sameCues(d.ownTable, {padThree}) || !t.stick.file(d.sharedRow).empty()) {
+        std::cerr << "the copy's OneLibrary rows are not as built: own " << describe(d.ownFile) << "\n";
+        return std::nullopt;
+    }
+    return d;
+}
+
+void cliScanConsolidation()
+{
+    auto t = twoRows("cli_scan");
+    if (!t) return ++failures, void();
+    const auto d = duplicatesOf102(*t);
+    if (!d) return ++failures, void();
+    const std::string cli = std::string("SEABASS_IGNORE_REMOVABLE_MEDIA=1 \"") + SEABASS_CLI + "\"";
+    const std::string out = run(cli + " scan --auto --rekordbox \"" + t->stick.pioneer() + "\"",
+                                t->stick.root.parent_path() / "cli_scan.txt");
+    check(out.find("also wrote them to the OneLibrary copy") != std::string::npos, "the copy's shared row is mirrored");
+    check(out.find("not written to 1 OneLibrary row(s) of the file with analysis files of their own") != std::string::npos,
+          "and the row of its own is said to be left as it was");
+    check(sameCues(hotOnly(t->stick.table(d->sharedRow)), hotOnly(t->device)),
+          "the copy's shared row's table has the cues copied: " + describe(t->stick.table(d->sharedRow)));
+    check(sameCues(t->stick.file(d->ownRow), d->ownFile), "the copy's own row keeps its file: " + describe(t->stick.file(d->ownRow)));
+    check(sameCues(t->stick.table(d->ownRow), d->ownTable), "and its table: " + describe(t->stick.table(d->ownRow)));
+    deviceAsItWas(*t, "scan's consolidation onto the copy");
+    ownRowAsItWas(*t, "scan's consolidation onto the copy");
 }
 
 }  // namespace
@@ -754,6 +881,7 @@ int main(int argc, char **argv)
         {"align-spellings", alignTwinsInTwoSpellings},
         {"writer-entry", writerEntry},
         {"cli-sync", cliSync},
+        {"cli-scan", cliScanConsolidation},
     };
     if (argc != 2 || cases.count(argv[1]) == 0) {
         std::cerr << "usage: onelibrary_row_writes_test <case>\n";

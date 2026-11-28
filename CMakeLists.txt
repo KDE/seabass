@@ -4601,8 +4601,8 @@ if(TARGET seabass_edit)
         add-cue-mirror add-cue-own repair-own adapter-own merge-cues-mirror repair-device restore-metadata-device
         cleanup-survivor sync-device sync-own sync-twins sync-onelibrary-only)
     if(NOT WIN32)
-        # The case runs the command line through the shell.
-        list(APPEND _onelibrary_row_write_cases cli-sync)
+        # The cases run the command line through the shell.
+        list(APPEND _onelibrary_row_write_cases cli-sync cli-scan)
     endif()
     foreach(_case IN LISTS _onelibrary_row_write_cases)
         add_test(NAME onelibrary_row_writes_${_case} COMMAND onelibrary_row_writes_test ${_case})
