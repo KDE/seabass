@@ -171,9 +171,10 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
             // the two disagreeing, which is the exact state this whole
             // feature exists to remove.
             if (w.hasOneLibrary && !survivor.filePath.empty()) {
-                const QString failed =
-                    mirrorCuesOrExplain(sharedOneLibraryWriter(ctx, root), survivor.filePath, m_issue.survivorCues,
-                                        ctx, "consistency", QStringLiteral("merge the cues onto the survivor"));
+                const QString failed = mirrorCuesToSharingRowsOrExplain(
+                    sharedOneLibraryWriter(ctx, root), survivor.filePath,
+                    analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{},
+                    m_issue.survivorCues, ctx, "consistency", QStringLiteral("merge the cues onto the survivor"));
                 if (!failed.isEmpty()) {
                     return ChangeOutcome::failure(failed);
                 }
@@ -240,7 +241,9 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
         }
     } else if (format == "onelibrary") {
         if (!m_issue.survivorCues.empty()) {
-            w.oneLibrary->writeCuesForPath(survivor.filePath, m_issue.survivorCues);
+            // The survivor's row (its sourceId is its content id) and the
+            // rows naming its analysis file, never another row of the file.
+            writeOneLibraryRow(*w.oneLibrary, std::stoll(survivor.sourceId), m_issue.survivorCues);
             w.session.noteItemApplied();
             ctx.log().record("consistency: merged cues onto survivor \"" + survivor.title + "\"");
         }
