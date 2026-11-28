@@ -1726,6 +1726,38 @@ The second reading is made only for a grid that is followed, and costs
 at a time: 3.87 s, then 4.12 s); a straight grid takes as long as
 before (seven tracks: 5.87 s, then 5.82 s).
 
+### Tracks by their tempo map, and two that get one straight grid
+
+The library's test makes tracks from a tempo map now (so many seconds
+from one tempo to another, a kick on every beat, a clap on the second
+and fourth, a hat between), after a generated track whose tempo ramps
+and jumps, with every beat known, had been put through the analyser.
+What a grid has to do there is checked: a tempo that holds
+is one straight grid; a climb from 120 to 128 and a jump from 128 to
+106 are followed on every kick (a bar after the jump allowed); 87 then
+174 stays on the pulse, counted at either tempo.
+
+What a grid does not do is recorded as it comes out, so that a change
+shows. The tempo curve looks for a window's period from 0.78 to 1.28 of
+the track's own beat, on purpose: at two thirds, three quarters, four
+thirds and three halves of a beat a rhythm repeats too, and those are
+no change of tempo. A stretch at a tempo outside that is heard at one
+of those relatives where the track is followed (90 after 124 is held
+at 135, and 174 at 130). On a track of two halves it is not heard at
+all: 140 then 90, and 128 then 100 (a beat exactly 1.28 times as long,
+the edge), each get one straight grid at the first tempo over the
+whole track, sure of itself at 0.92 and 0.88. The windows of the half
+out of range have no rhythm as the curve hears them, so they do not
+count when the straight grid is asked whether it explains the track,
+and the half it cannot hear passes for a breakdown.
+
+Two things follow, neither done: a stretch with clear hits and no
+rhythm in range should be given a tempo of its own (the track's tempo
+estimate on that stretch alone, taken when its grid then sits on the
+hits), and a grid should be able to say where it is in doubt, stretch
+by stretch, where one confidence for the track hides a half that is
+wrong.
+
 ## Denon again: the new music, and the players
 
 **Engine DJ Desktop on the new sets** (tuning halves; again one

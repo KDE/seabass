@@ -267,6 +267,56 @@ Audio drumsAcrossAPassage(int rate, std::uint32_t seed, std::vector<double> &kic
     return audio;
 }
 
+// A stretch of a track's tempo: so many seconds, the tempo moving evenly
+// from one to the other.
+struct Stretch
+{
+    double seconds = 0.0;
+    double fromBpm = 0.0;
+    double toBpm = 0.0;
+};
+
+// A track by its tempo map: a kick on every beat (the first of four
+// louder), a clap on the second and the fourth, a hat between the beats,
+// the beats where the tempo of each stretch puts them, the count going
+// on across a jump. `kicks` gets their moments in ms.
+Audio byTempoMap(int rate, const std::vector<Stretch> &map, std::vector<double> &kicks)
+{
+    double seconds = 0.5;
+    for (const Stretch &stretch : map) {
+        seconds += stretch.seconds;
+    }
+    // The beats, by adding up the tempo a millisecond at a time.
+    std::vector<double> beats;
+    double from = 0.0;
+    double counted = 1.0;
+    for (const Stretch &stretch : map) {
+        const auto steps = static_cast<std::size_t>(stretch.seconds * 1000.0);
+        for (std::size_t i = 0; i < steps; ++i) {
+            const double bpm = stretch.fromBpm + (stretch.toBpm - stretch.fromBpm) * static_cast<double>(i) / static_cast<double>(steps);
+            const double next = counted + bpm / 60000.0;
+            if (std::floor(next) > std::floor(counted)) {
+                beats.push_back(from + (static_cast<double>(i) + (std::floor(next) - counted) / (next - counted)) / 1000.0);
+            }
+            counted = next;
+        }
+        from += stretch.seconds;
+    }
+    Audio audio = silence(rate, seconds);
+    Noise noise(6);
+    for (std::size_t n = 0; n < beats.size(); ++n) {
+        addKick(audio, beats[n], n % 4 == 0 ? 0.7 : 0.56);
+        if (n % 4 == 1 || n % 4 == 3) {
+            addBurst(audio, beats[n], 0.3, 0.12, true, noise);
+        }
+        if (n + 1 < beats.size()) {
+            addBurst(audio, (beats[n] + beats[n + 1]) / 2.0, 0.15, 0.05, false, noise);
+        }
+        kicks.push_back(beats[n] * 1000.0);
+    }
+    return audio;
+}
+
 // Four chords, two seconds each, round and round: each note a tone with
 // two overtones, the chord's root an octave down under it. The notes are
 // MIDI numbers.
@@ -393,6 +443,16 @@ std::vector<Line> resultsNow()
     std::vector<double> kicks;
     std::vector<double> leftOut;
     const Audio passage = drumsAcrossAPassage(44100, 5, kicks, leftOut);
+    // Tempo maps a grid does not follow, kept as it makes them: a tempo a
+    // third and more off the track's own is outside what the tempo curve
+    // looks at, and is held at a tempo two thirds or three quarters of it.
+    // And one on the edge of what it looks at: 100 after 128 is a beat
+    // 1.28 times as long.
+    std::vector<double> unused;
+    const Audio jumpFarOff = byTempoMap(44100, {{40.0, 140.0, 140.0}, {40.0, 90.0, 90.0}}, unused);
+    const Audio jumpToTheEdge = byTempoMap(44100, {{32.0, 128.0, 128.0}, {32.0, 100.0, 100.0}}, unused);
+    const Audio climbToTheDouble = byTempoMap(44100, {{24.0, 90.0, 90.0}, {32.0, 90.0, 174.0}, {24.0, 174.0, 174.0}}, unused);
+    const Audio awayAndBack = byTempoMap(44100, {{32.0, 124.0, 124.0}, {32.0, 90.0, 90.0}, {32.0, 124.0, 124.0}}, unused);
     // A minor, D minor, E, A minor; and E flat, A flat, B flat, E flat.
     const Audio aMinor = chords(44100, {{57, 60, 64}, {50, 53, 57}, {52, 56, 59}, {57, 60, 64}}, 40.0);
     const Audio eFlat = chords(44100, {{51, 55, 58}, {56, 60, 63}, {58, 62, 65}, {51, 55, 58}}, 40.0);
@@ -403,6 +463,10 @@ std::vector<Line> resultsNow()
             gridLine("climbing-118-to-128", climb),
             gridLine("loosely-played", loose),
             gridLine("drums-across-a-passage", passage),
+            gridLine("tempo-map-140-then-90", jumpFarOff),
+            gridLine("tempo-map-128-then-100", jumpToTheEdge),
+            gridLine("tempo-map-90-climbing-to-174", climbToTheDouble),
+            gridLine("tempo-map-124-then-90-then-124", awayAndBack),
             keyLine("chords-a-minor", aMinor),
             keyLine("chords-e-flat", eFlat),
             waveformLine("house-126", house126),
@@ -1061,6 +1125,85 @@ void aGridKeepsToTheDrumsThroughAPassageWithoutThem()
     }
 }
 
+// How many of `moments` have one of the grid's beats within `ms`.
+std::size_t withABeat(const GridAnalysis &grid, const std::vector<double> &moments, double ms)
+{
+    std::size_t count = 0;
+    for (const double moment : moments) {
+        double nearest = 1e9;
+        for (const Beat &ours : grid.beats) {
+            nearest = std::min(nearest, std::abs(ours.timeMs - moment));
+        }
+        count += nearest <= ms ? 1 : 0;
+    }
+    return count;
+}
+
+// A tempo that holds is one straight grid; one that climbs or jumps by
+// less than a quarter is followed, on every kick; and a jump to the
+// double leaves the grid on the pulse: every kick of the slower part
+// has a beat, and every beat of the grid in the faster part is on a
+// kick, whichever of the two tempos the grid is counted at there.
+void tempoMapsWithinAQuarterAreFollowed()
+{
+    {
+        std::vector<double> kicks;
+        const Audio audio = byTempoMap(44100, {{120.0, 124.0, 124.0}}, kicks);
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+        check(grid.error.empty() && !grid.followsTempo && std::abs(usualBpm(grid.beats) - 124.0) < 0.05,
+              "a tempo that holds is one straight grid at it: " + number(usualBpm(grid.beats), 3) + " BPM");
+        check(withABeat(grid, kicks, 15.0) == kicks.size(), "and every kick has a beat within 15 ms: "
+                                                              + std::to_string(withABeat(grid, kicks, 15.0)) + " of " + std::to_string(kicks.size()));
+    }
+    {
+        std::vector<double> kicks;
+        const Audio audio = byTempoMap(44100, {{32.0, 120.0, 120.0}, {24.0, 120.0, 128.0}, {32.0, 128.0, 128.0}}, kicks);
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+        check(grid.error.empty() && grid.followsTempo && withABeat(grid, kicks, 25.0) == kicks.size(),
+              "a tempo that climbs from 120 to 128 is followed on every kick: " + std::to_string(withABeat(grid, kicks, 25.0)) + " of "
+                  + std::to_string(kicks.size()) + " within 25 ms");
+    }
+    {
+        std::vector<double> kicks;
+        const Audio audio = byTempoMap(44100, {{32.0, 128.0, 128.0}, {32.0, 106.0, 106.0}}, kicks);
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+        // A bar after the jump may pass before the grid is on again.
+        check(grid.error.empty() && grid.followsTempo && withABeat(grid, kicks, 25.0) + 4 >= kicks.size(),
+              "a jump from 128 to 106 is followed within a bar: " + std::to_string(withABeat(grid, kicks, 25.0)) + " of "
+                  + std::to_string(kicks.size()) + " kicks within 25 ms");
+    }
+    {
+        std::vector<double> kicks;
+        const Audio audio = byTempoMap(44100, {{40.0, 87.0, 87.0}, {40.0, 174.0, 174.0}}, kicks);
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+        std::vector<double> slow;
+        std::vector<double> fast;
+        for (const double kick : kicks) {
+            (kick < 40000.0 ? slow : fast).push_back(kick);
+        }
+        std::size_t onAKick = 0;
+        std::size_t inTheFastPart = 0;
+        for (const Beat &ours : grid.beats) {
+            // A second after the jump the grid may still be finding it.
+            if (ours.timeMs < 41000.0 || ours.timeMs > fast.back()) {
+                continue;
+            }
+            ++inTheFastPart;
+            double nearest = 1e9;
+            for (const double kick : fast) {
+                nearest = std::min(nearest, std::abs(ours.timeMs - kick));
+            }
+            onAKick += nearest <= 25.0 ? 1 : 0;
+        }
+        check(grid.error.empty() && withABeat(grid, slow, 25.0) + 2 >= slow.size(),
+              "87 then 174: every kick of the slower part has a beat: " + std::to_string(withABeat(grid, slow, 25.0)) + " of "
+                  + std::to_string(slow.size()));
+        check(inTheFastPart > 50 && onAKick == inTheFastPart,
+              "and every beat of the grid in the faster part is on a kick: " + std::to_string(onAKick) + " of "
+                  + std::to_string(inTheFastPart));
+    }
+}
+
 void theVersionIsTheHeaders()
 {
     const std::string expected = std::to_string(MUSICANALYZE_VERSION_MAJOR) + "." + std::to_string(MUSICANALYZE_VERSION_MINOR) + "."
@@ -1093,6 +1236,7 @@ int main(int argc, char **argv)
     aTempoIsHeardThoughNoHitIsOnTheMillisecond();
     whatKeepsNoTimeIsNoRhythm();
     aGridKeepsToTheDrumsThroughAPassageWithoutThem();
+    tempoMapsWithinAQuarterAreFollowed();
     checkResults(arguments[0]);
     if (failures != 0) {
         std::cerr << failures << " failed\n";
