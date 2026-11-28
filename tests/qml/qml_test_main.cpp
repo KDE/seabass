@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 #include <filesystem>
 #include <fstream>
+#include "application/path_key.hpp"
 #include "application/sync_analysis_policy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -715,7 +716,9 @@ public:
     // cache: a DeviceLibrary row's ("rekordbox") from its analysis files,
     // on rekordbox's timeline; an Engine row's as Engine stores them, on
     // its own. Each {hot, number, positionMs, loop, loopEndMs, comment,
-    // color}; empty when the row cannot be read.
+    // color}; empty when the row cannot be read. A OneLibrary row
+    // ("onelibrary") is named by its content id, its cues read from the
+    // analysis file it names, as a player reads them.
     Q_INVOKABLE QVariantList cuesOnStick(const QString &stickRoot, const QString &format, const QString &sourceId)
     {
         QVariantList out;
@@ -724,6 +727,10 @@ public:
             if (format == QLatin1String("engine")) {
                 seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer((stickRoot + "/Engine Library").toStdString());
                 cues = writer.storedCues(sourceId.toStdString()).value_or(std::vector<seabass::domain::CuePoint>{});
+            } else if (format == QLatin1String("onelibrary")) {
+                if (const auto row = oneLibraryRowWithCues(stickRoot, sourceId)) {
+                    cues = row->cues;
+                }
             } else {
                 seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader((stickRoot + "/PIONEER").toStdString());
                 for (const seabass::domain::Track &row : reader.readTracks()) {
@@ -767,6 +774,18 @@ public:
                 return true;
             }
             const std::string pioneer = (stickRoot + "/PIONEER").toStdString();
+            if (format == QLatin1String("onelibrary")) {
+                auto row = oneLibraryRowWithCues(stickRoot, sourceId);
+                if (!row || index < 0 || index >= static_cast<int>(row->cues.size())) {
+                    return false;
+                }
+                row->cues[static_cast<std::size_t>(index)].positionMs += deltaMs;
+                // The row's own analysis file only: another row of the
+                // same file may name another one.
+                seabass::infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(row->analysisFile,
+                                                                                                    row->cues);
+                return true;
+            }
             seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(pioneer);
             for (const seabass::domain::Track &row : reader.readTracks()) {
                 if (row.sourceId != sourceId.toStdString()) {
@@ -785,6 +804,77 @@ public:
         } catch (const std::exception &) {
         }
         return false;
+    }
+
+    // Gives the OneLibrary row of the DeviceLibrary row `rekordboxId` an
+    // analysis file of its own: the row's files copied to a folder of
+    // their own and the OneLibrary row pointed at the copy, as an export
+    // that keeps the two formats' analysis apart makes it. Until either
+    // is written the two hold the same cues. The OneLibrary row's content
+    // id, or empty when the two rows did not name one file to start with.
+    Q_INVOKABLE QString giveOneLibraryItsOwnAnalysis(const QString &stickRoot, const QString &rekordboxId)
+    {
+        return ownAnalysisFor(stickRoot, rekordboxId, false).value(QStringLiteral("own")).toString();
+    }
+
+    // The same with a second OneLibrary row for the file: the first still
+    // names DeviceLibrary's analysis file, the one added (a copy of it in
+    // every other column) names a copy of the files of its own, as an
+    // export listing one file under two rows leaves it. {shared, own}:
+    // the two rows' content ids, or an empty map on failure.
+    Q_INVOKABLE QVariantMap addOneLibraryRowWithItsOwnAnalysis(const QString &stickRoot, const QString &rekordboxId)
+    {
+        return ownAnalysisFor(stickRoot, rekordboxId, true);
+    }
+
+    // The OneLibrary rows (content ids) listing the audio file of the
+    // DeviceLibrary row `rekordboxId`, in the database's order.
+    Q_INVOKABLE QStringList oneLibraryRowsOf(const QString &stickRoot, const QString &rekordboxId)
+    {
+        QStringList out;
+        try {
+            const std::string pioneer = (stickRoot + "/PIONEER").toStdString();
+            std::string path;
+            for (const seabass::domain::Track &row : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+                if (row.sourceId == rekordboxId.toStdString()) {
+                    path = seabass::application::normalizedPathKey(row.filePath);
+                }
+            }
+            for (const seabass::domain::Track &row :
+                 seabass::infrastructure::onelibrary::OneLibraryReader(pioneer, seabass::infrastructure::ReadFor::Writing).readTracks()) {
+                if (!path.empty() && seabass::application::normalizedPathKey(row.filePath) == path) {
+                    out << QString::fromStdString(row.sourceId);
+                }
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "oneLibraryRowsOf:" << e.what();
+            return {};
+        }
+        return out;
+    }
+
+    // A OneLibrary row's cue table (the database's, not its analysis
+    // file's), read from the scratch copy through the writer's own
+    // connection, each understood entry as {hot, number, positionMs, loop}
+    // in cue_id order. Empty when it cannot be read.
+    Q_INVOKABLE QVariantList oneLibraryCueTable(const QString &stickRoot, const QString &contentId)
+    {
+        QVariantList out;
+        try {
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter writer((stickRoot + "/PIONEER").toStdString());
+            for (const seabass::domain::CueTableEntry &entry : writer.cueTableOf(contentId.toLongLong())) {
+                if (entry.understood()) {
+                    out << QVariantMap{{"hot", entry.cue.kind == seabass::domain::CuePoint::Kind::Hot},
+                                       {"number", entry.cue.hotCueNumber},
+                                       {"positionMs", entry.cue.positionMs},
+                                       {"loop", entry.cue.isLoop}};
+                }
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "oneLibraryCueTable:" << e.what();
+            return {};
+        }
+        return out;
     }
 
     // stickCopy without its Engine Library: a stick with only a rekordbox
@@ -1726,6 +1816,100 @@ public:
     }
 
 private:
+    // giveOneLibraryItsOwnAnalysis() and addOneLibraryRowWithItsOwnAnalysis():
+    // the OneLibrary row naming the DeviceLibrary row's analysis file
+    // ("shared") and the one naming the copy ("own"), which is that same
+    // row unless `addRow`.
+    QVariantMap ownAnalysisFor(const QString &stickRoot, const QString &rekordboxId, bool addRow)
+    {
+        namespace fs = std::filesystem;
+        namespace ol = seabass::infrastructure::onelibrary;
+        using seabass::application::normalizedPathKey;
+        try {
+            const std::string pioneer = (stickRoot + "/PIONEER").toStdString();
+            std::optional<seabass::domain::Track> deviceRow;
+            for (const seabass::domain::Track &row : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+                if (row.sourceId == rekordboxId.toStdString()) {
+                    deviceRow = row;
+                }
+            }
+            if (!deviceRow || deviceRow->analysisFile.empty()) {
+                return {};
+            }
+            std::optional<seabass::domain::Track> oneRow;
+            for (const seabass::domain::Track &row : ol::OneLibraryReader(pioneer, seabass::infrastructure::ReadFor::Writing).readTracks()) {
+                if (normalizedPathKey(row.filePath) == normalizedPathKey(deviceRow->filePath)) {
+                    oneRow = row;
+                }
+            }
+            if (!oneRow || normalizedPathKey(oneRow->analysisFile) != normalizedPathKey(deviceRow->analysisFile)) {
+                return {};
+            }
+            const std::string dat = "/PIONEER/USBANLZ/P0OW/0000" + rekordboxId.toStdString() + "/ANLZ0000.DAT";
+            const fs::path root = seabass::pathFromUtf8(stickRoot.toStdString());
+            const fs::path from = (root / seabass::pathFromUtf8(deviceRow->analysisFile.substr(1))).parent_path();
+            const fs::path to = (root / seabass::pathFromUtf8(dat.substr(1))).parent_path();
+            fs::create_directories(to);
+            for (const char *extension : {"DAT", "EXT", "2EX"}) {
+                const fs::path file = from / (std::string("ANLZ0000.") + extension);
+                if (fs::exists(file)) {
+                    fs::copy_file(file, to / file.filename(), fs::copy_options::overwrite_existing);
+                }
+            }
+            std::string own = oneRow->sourceId;
+            {
+                ol::SqlCipherLibrary lib;
+                ol::SqlCipherDb db(lib, ol::OneLibraryCueWriter::dbPathFor(pioneer), /*readOnly=*/false);
+                db.exec(ol::oneLibraryKeyPragma(ol::OneLibraryCueWriter::dbPathFor(pioneer)));
+                if (addRow) {
+                    {
+                        ol::SqlCipherStatement top(db, "SELECT max(content_id) FROM content");
+                        if (!top.step()) {
+                            return {};
+                        }
+                        own = std::to_string(top.columnInt64(0) + 1);
+                    }
+                    db.exec("CREATE TEMP TABLE copied AS SELECT * FROM content WHERE content_id = " + oneRow->sourceId);
+                    db.exec("UPDATE copied SET content_id = " + own);
+                    db.exec("INSERT INTO content SELECT * FROM copied");
+                    db.exec("DROP TABLE copied");
+                }
+                db.exec("UPDATE content SET analysisDataFilePath = '" + dat + "' WHERE content_id = " + own);
+            }
+            const auto moved = oneLibraryRowWithCues(stickRoot, QString::fromStdString(own));
+            if (!moved || normalizedPathKey(moved->analysisFile) != normalizedPathKey(dat)) {
+                return {};
+            }
+            if (addRow) {
+                const auto shared = oneLibraryRowWithCues(stickRoot, QString::fromStdString(oneRow->sourceId));
+                if (!shared || normalizedPathKey(shared->analysisFile) != normalizedPathKey(deviceRow->analysisFile)) {
+                    return {};
+                }
+            }
+            return {{QStringLiteral("shared"), addRow ? QString::fromStdString(oneRow->sourceId) : QString()},
+                    {QStringLiteral("own"), QString::fromStdString(own)}};
+        } catch (const std::exception &e) {
+            qWarning() << "ownAnalysisFor:" << e.what();
+            return {};
+        }
+    }
+
+    // A OneLibrary row by its content id with its cues, read from the live
+    // database and the analysis files it names, past every cache.
+    static std::optional<seabass::domain::Track> oneLibraryRowWithCues(const QString &stickRoot, const QString &contentId)
+    {
+        seabass::infrastructure::onelibrary::OneLibraryReader reader((stickRoot + "/PIONEER").toStdString(),
+                                                                     seabass::infrastructure::ReadFor::Writing);
+        for (const seabass::domain::Track &row : reader.readTracks()) {
+            if (row.sourceId == contentId.toStdString()) {
+                std::vector<seabass::domain::Track> one{row};
+                reader.fillCues(one);
+                return one.front();
+            }
+        }
+        return std::nullopt;
+    }
+
     // fillLargeExportSyncRows' proposal: per section, in Section's order,
     // 100 conflicts, 60 playlist creates, 400 adds, 200 removals, 600
     // memberships, 150 ratings to Engine, 150 cue rows, 100 ratings back

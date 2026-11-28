@@ -277,6 +277,15 @@ TestCase {
             }
         }
         compare(moved, 1);
+        // OneLibrary's row of the song names the same analysis file, so
+        // what a player reads there moved with it; its cue table, which
+        // DeviceLibrary does not share, is written to match.
+        const oneLibraryRows = stickFixture.oneLibraryRowsOf(stick, "102");
+        compare(oneLibraryRows.length, 1);
+        compare(JSON.stringify(stickFixture.cuesOnStick(stick, "onelibrary", oneLibraryRows[0])), JSON.stringify(rekordboxAfter));
+        const table = stickFixture.oneLibraryCueTable(stick, oneLibraryRows[0]);
+        verify(tableHoldsHotCuesOf(table, rekordboxAfter),
+               "OneLibrary's cue table has the moved cue: " + JSON.stringify(table) + " against " + JSON.stringify(rekordboxAfter));
         const engineAfter = stickFixture.cuesOnStick(stick, "engine", "107");
         compare(engineAfter.length, engineBefore.length);
         moved = 0;
@@ -332,6 +341,177 @@ TestCase {
                 "Engine's row is as the other program left it");
         tryVerify(() => o.c.checked && !o.c.busy && o.c.stagedCount === 0, 120000, "read again after the save");
         verify(byKey(o.c)["rekordbox:105"] === undefined, "the one that was as read is aligned");
+    }
+
+    // A OneLibrary row naming an analysis file of its own is a cue source
+    // of its own: it is listed as itself, and aligning the DeviceLibrary
+    // row of the same song writes DeviceLibrary's file and leaves
+    // OneLibrary's as it was. Aligned in turn, OneLibrary's row gets its
+    // own cues onto its beats, the cue only it has where it was, and
+    // DeviceLibrary's file is not touched by that.
+    function test_aOneLibraryRowWithItsOwnAnalysisIsNotMirroredOver() {
+        const stick = freshStick();
+        const contentId = stickFixture.giveOneLibraryItsOwnAnalysis(stick, "102");
+        verify(contentId.length > 0, "OneLibrary's row of 102 must get a file of its own");
+        // OneLibrary's copy now holds one cue DeviceLibrary's does not:
+        // its first cue 4 s later, on another click.
+        verify(stickFixture.moveCueOnStick(stick, "onelibrary", contentId, 0, 4000), "OneLibrary's first cue moved");
+        const oneBefore = stickFixture.cuesOnStick(stick, "onelibrary", contentId);
+        const deviceBefore = stickFixture.cuesOnStick(stick, "rekordbox", "102");
+        verify(oneBefore.length > 1 && oneBefore.length === deviceBefore.length, JSON.stringify(oneBefore));
+        verify(Math.abs(oneBefore[0].positionMs - deviceBefore[0].positionMs - 4000) < 1.5,
+               "the two files differ in the first cue: " + JSON.stringify([oneBefore[0], deviceBefore[0]]));
+
+        const o = openOn(stick);
+        o.c.toleranceMs = 100;
+        const oneKey = "onelibrary:" + contentId;
+        const listed = byKey(o.c);
+        verify(listed[oneKey] !== undefined, "OneLibrary's row is listed by itself: " + JSON.stringify(Object.keys(listed)));
+        compare(listed[oneKey].detail, "Hot cue B 2 ms late");
+        verify(listed["rekordbox:102"] !== undefined);
+        const index = key => rows(o.c).findIndex(row => row.key === key);
+
+        o.c.setTicked(index("rekordbox:102"), true);
+        mouseClick(findChild(o.page, "stageButton"));
+        compare(o.c.stagedCount, 1);
+        let summary = saveAndWait(o);
+        compare(summary.written, 1, JSON.stringify(summary));
+        compare(JSON.stringify(stickFixture.cuesOnStick(stick, "onelibrary", contentId)), JSON.stringify(oneBefore),
+                "OneLibrary's own file is as it was");
+        const deviceAligned = stickFixture.cuesOnStick(stick, "rekordbox", "102");
+        compare(deviceAligned.length, deviceBefore.length);
+        compare(deviceAligned[0].positionMs, deviceBefore[0].positionMs, "DeviceLibrary's first cue where it was");
+        tryVerify(() => o.c.checked && !o.c.busy && o.c.stagedCount === 0, 120000, "read again after the save");
+        tryVerify(() => byKey(o.c)["rekordbox:102"] === undefined, 120000, "DeviceLibrary's pad is on its beat");
+        verify(byKey(o.c)[oneKey] !== undefined, "OneLibrary's is still off it");
+
+        o.c.setTicked(index(oneKey), true);
+        compare(o.c.tickedCount, 1);
+        // The save's progress is modal, and a style's exit transition keeps
+        // its dimmed backdrop over the page for a moment after the save:
+        // the click goes in once it is gone.
+        tryVerify(() => !findChild(o.page, "writeProgressDialog").visible, 10000, "the save's progress is gone");
+        mouseClick(findChild(o.page, "stageButton"));
+        compare(o.c.stagedCount, 1);
+        summary = saveAndWait(o);
+        compare(summary.written, 1, JSON.stringify(summary));
+        const oneAfter = stickFixture.cuesOnStick(stick, "onelibrary", contentId);
+        compare(oneAfter.length, oneBefore.length);
+        let moved = 0;
+        for (let i = 0; i < oneBefore.length; ++i) {
+            compare(oneAfter[i].color, oneBefore[i].color, "cue " + i + " keeps its colour");
+            compare(oneAfter[i].comment, oneBefore[i].comment, "cue " + i + " keeps its comment");
+            if (oneAfter[i].positionMs !== oneBefore[i].positionMs) {
+                ++moved;
+                compare(oneBefore[i].hot && oneBefore[i].number === 2, true, "only hot cue B moved: " + JSON.stringify(oneBefore[i]));
+                const by = oneBefore[i].positionMs - oneAfter[i].positionMs;
+                verify(by >= 1.5 && by <= 3, oneBefore[i].positionMs + " to " + oneAfter[i].positionMs);
+            }
+        }
+        compare(moved, 1);
+        compare(JSON.stringify(stickFixture.cuesOnStick(stick, "rekordbox", "102")), JSON.stringify(deviceAligned),
+                "DeviceLibrary's file is not touched by OneLibrary's alignment");
+        tryVerify(() => o.c.checked && !o.c.busy && o.c.stagedCount === 0, 120000, "read again after the second save");
+        tryVerify(() => byKey(o.c)[oneKey] === undefined, 120000, "OneLibrary's pad is on its beat");
+    }
+
+    // Whether a OneLibrary row's cue table holds the hot cues `file` holds
+    // (the analysis file's as cuesOnStick reads it), each within a
+    // millisecond: the table keeps microseconds, the file milliseconds.
+    function tableHoldsHotCuesOf(table, file) {
+        const hot = file.filter(cue => cue.hot && !cue.loop);
+        const tableHot = table.filter(cue => cue.hot && !cue.loop);
+        return hot.length > 0 && hot.length === tableHot.length
+            && hot.every(cue => tableHot.some(t => t.number === cue.number && Math.abs(t.positionMs - cue.positionMs) < 1));
+    }
+
+    // Two OneLibrary rows for one song (exports do list a file twice):
+    // the first names DeviceLibrary's analysis file, the second a copy of
+    // its own whose first cue only it has, 4 s later on another click. The
+    // page lists DeviceLibrary's row and the second OneLibrary row, the
+    // first being DeviceLibrary's in another catalog.
+    function twoOneLibraryRows() {
+        const stick = freshStick();
+        const ids = stickFixture.addOneLibraryRowWithItsOwnAnalysis(stick, "102");
+        verify(ids.shared !== undefined && ids.own !== undefined && ids.shared.length > 0 && ids.own.length > 0,
+               "OneLibrary gets a second row of 102 with files of its own: " + JSON.stringify(ids));
+        compare(JSON.stringify(stickFixture.oneLibraryRowsOf(stick, "102").sort()), JSON.stringify([ids.shared, ids.own].sort()));
+        verify(stickFixture.moveCueOnStick(stick, "onelibrary", ids.own, 0, 4000), "the second row's first cue moved");
+        const device = stickFixture.cuesOnStick(stick, "rekordbox", "102");
+        verify(JSON.stringify(stickFixture.cuesOnStick(stick, "onelibrary", ids.shared)) === JSON.stringify(device),
+               "the first row reads DeviceLibrary's file");
+        const own = stickFixture.cuesOnStick(stick, "onelibrary", ids.own);
+        verify(Math.abs(own[0].positionMs - device[0].positionMs - 4000) < 1.5, JSON.stringify([own[0], device[0]]));
+        const o = openOn(stick);
+        o.c.toleranceMs = 100;
+        const listed = byKey(o.c);
+        verify(listed["rekordbox:102"] !== undefined && listed["onelibrary:" + ids.own] !== undefined
+               && listed["onelibrary:" + ids.shared] === undefined, JSON.stringify(Object.keys(listed)));
+        return {stick: stick, ids: ids, o: o, device: device, own: own, ownTable: stickFixture.oneLibraryCueTable(stick, ids.own)};
+    }
+
+    // Only the cue at `index` of `after` differs from `before`, by 1.5 to
+    // 3 ms earlier (hot cue B, 2 ms late), and every other cue is exact.
+    function verifyOnlyHotCueBMoved(before, after, what) {
+        compare(after.length, before.length, what);
+        let moved = 0;
+        for (let i = 0; i < before.length; ++i) {
+            if (after[i].positionMs !== before[i].positionMs) {
+                ++moved;
+                compare(before[i].hot && before[i].number === 2, true, what + ": only hot cue B moved: " + JSON.stringify(before[i]));
+                const by = before[i].positionMs - after[i].positionMs;
+                verify(by >= 1.5 && by <= 3, what + ": " + before[i].positionMs + " to " + after[i].positionMs);
+            }
+        }
+        compare(moved, 1, what);
+    }
+
+    // Aligning DeviceLibrary's row of a song OneLibrary lists twice: the
+    // OneLibrary row sharing DeviceLibrary's analysis file gets the moved
+    // cue in its cue table too, and the row with files of its own is left
+    // as it was, file and table.
+    function test_aSharedOneLibraryRowIsMirroredBesideOneWithItsOwnFiles() {
+        const t = twoOneLibraryRows();
+        const index = key => rows(t.o.c).findIndex(row => row.key === key);
+        t.o.c.setTicked(index("rekordbox:102"), true);
+        mouseClick(findChild(t.o.page, "stageButton"));
+        compare(t.o.c.stagedCount, 1);
+        const summary = saveAndWait(t.o);
+        compare(summary.written, 1, JSON.stringify(summary));
+        const device = stickFixture.cuesOnStick(t.stick, "rekordbox", "102");
+        verifyOnlyHotCueBMoved(t.device, device, "DeviceLibrary's file");
+        const table = stickFixture.oneLibraryCueTable(t.stick, t.ids.shared);
+        verify(tableHoldsHotCuesOf(table, device),
+               "the shared row's cue table has the aligned cues: " + JSON.stringify(table) + " against " + JSON.stringify(device));
+        compare(JSON.stringify(stickFixture.cuesOnStick(t.stick, "onelibrary", t.ids.own)), JSON.stringify(t.own),
+                "the other row's own file is as it was");
+        compare(JSON.stringify(stickFixture.oneLibraryCueTable(t.stick, t.ids.own)), JSON.stringify(t.ownTable),
+                "and its cue table");
+    }
+
+    // Both staged in one save: each row's own file and table gets its own
+    // list, DeviceLibrary's file never the other row's.
+    function test_eachOneLibraryRowOfASongWritesOnlyItsOwnFile() {
+        const t = twoOneLibraryRows();
+        const ownKey = "onelibrary:" + t.ids.own;
+        const index = key => rows(t.o.c).findIndex(row => row.key === key);
+        t.o.c.setTicked(index("rekordbox:102"), true);
+        t.o.c.setTicked(index(ownKey), true);
+        mouseClick(findChild(t.o.page, "stageButton"));
+        compare(t.o.c.stagedCount, 2);
+        const summary = saveAndWait(t.o);
+        compare(summary.written, 2, JSON.stringify(summary));
+        const device = stickFixture.cuesOnStick(t.stick, "rekordbox", "102");
+        verifyOnlyHotCueBMoved(t.device, device, "DeviceLibrary's file");
+        const own = stickFixture.cuesOnStick(t.stick, "onelibrary", t.ids.own);
+        verifyOnlyHotCueBMoved(t.own, own, "the second row's own file");
+        verify(tableHoldsHotCuesOf(stickFixture.oneLibraryCueTable(t.stick, t.ids.shared), device),
+               "the shared row's table follows DeviceLibrary's file");
+        verify(tableHoldsHotCuesOf(stickFixture.oneLibraryCueTable(t.stick, t.ids.own), own),
+               "the second row's table follows its own file");
+        tryVerify(() => t.o.c.checked && !t.o.c.busy && t.o.c.stagedCount === 0, 120000, "read again after the save");
+        tryVerify(() => byKey(t.o.c)[ownKey] === undefined && byKey(t.o.c)["rekordbox:102"] === undefined, 120000,
+                  "both on their beats");
     }
 
     function test_theSaveButtonSaysAlign() {

@@ -4,13 +4,16 @@
 
 #include "gui/edit/changes/align_cues_change.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -127,6 +130,22 @@ bool sameColoursAndLabels(const std::vector<domain::CuePoint> &asRead, const std
         }
     }
     return true;
+}
+
+// Whether every analysis file a OneLibrary row would have written is one
+// DeviceLibrary's row has just written, spelt as paths are compared. None
+// is not the same: a row naming no file on the stick shares none.
+bool sameFiles(const std::vector<std::string> &oneLibraryFiles, const std::vector<std::string> &deviceLibraryFiles)
+{
+    if (oneLibraryFiles.empty()) {
+        return false;
+    }
+    std::set<std::string> written;
+    for (const std::string &file : deviceLibraryFiles) {
+        written.insert(application::normalizedPathKey(file));
+    }
+    return std::all_of(oneLibraryFiles.begin(), oneLibraryFiles.end(),
+                       [&written](const std::string &file) { return written.count(application::normalizedPathKey(file)) > 0; });
 }
 
 }  // namespace
@@ -260,14 +279,39 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         // with itself, so a mirror that fails fails the change, and the
         // save puts back what it wrote. A file OneLibrary does not list
         // has no copy to keep in step (as RemoveJunkCueChange).
+        //
+        // Only into the OneLibrary rows that name the analysis files just
+        // written, which are one cue list with this row; their cue tables
+        // are kept in step with it. A row of the same file naming files of
+        // its own holds cues of its own, which may not be these: the page
+        // lists it by itself, measured against its own grid, and it is
+        // aligned by its own change. Mirrored from here, DeviceLibrary's
+        // list would go over whatever only that row's files hold. An
+        // export can list one file under several rows, so this is decided
+        // row by row, never for the file.
         if (w.hasOneLibrary && !m_track.filePath.empty()) {
             try {
                 auto &oneLibrary = sharedOneLibraryWriter(ctx, root);
                 if (!oneLibrary.hasTrackAtPath(m_track.filePath)) {
                     ctx.log().record(std::string(Label) + ": OneLibrary does not list this file; nothing to mirror");
                 } else {
-                    ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), Label);
-                    oneLibrary.writeCuesForPath(m_track.filePath, m_aligned, moved);
+                    const std::vector<std::string> written =
+                        analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
+                    std::vector<int64_t> sharing;
+                    for (const int64_t contentId : oneLibrary.contentIdsForFile(m_track.filePath)) {
+                        if (sameFiles(oneLibrary.cueFilesForContent(contentId), written)) {
+                            sharing.push_back(contentId);
+                        }
+                    }
+                    if (sharing.empty()) {
+                        ctx.log().record(std::string(Label) + ": no OneLibrary row of this file names the analysis "
+                                         "files just written; nothing mirrored");
+                    } else {
+                        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), Label);
+                    }
+                    for (const int64_t contentId : sharing) {
+                        oneLibrary.writeCuesForContent(contentId, m_aligned, moved);
+                    }
                 }
             } catch (const std::exception &e) {
                 ctx.log().record(std::string(Label) + ": OneLibrary cue mirror failed: " + e.what());
@@ -284,7 +328,11 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         w.engine->writeEngineStoredCues(m_track.sourceId, m_aligned);
         w.engineSession->noteItemApplied();
     } else {
-        w.oneLibrary->writeCuesForPath(m_track.filePath, m_aligned, infrastructure::rekordbox::movedCues(m_track.cues, m_aligned));
+        // This row alone, the row the page listed and read: another row of
+        // the same file may name other analysis files, DeviceLibrary's
+        // among them.
+        w.oneLibrary->writeCuesForContent(std::stoll(m_track.sourceId), m_aligned,
+                                          infrastructure::rekordbox::movedCues(m_track.cues, m_aligned));
     }
     ctx.log().record(std::string(Label) + ": moved " + std::to_string(m_moved) + " cue point(s) of \"" + m_track.title
                      + "\" (" + m_track.format + ", id=" + m_track.sourceId + ") onto the beat grid");

@@ -354,6 +354,41 @@ void OneLibraryCueWriter::writeCuesForPath(const std::string &filePath, const st
     // between construction and this call.
     checkNotStale();
 
+    std::string contentPath = toContentPath(m_stickRoot, filePath);
+    SqlCipherDb &db = writeConnection();
+    // Every row listing this file gets the same cues; see contentIdsAt().
+    writeCuesForRows(db, contentPath, contentIdsAt(db, contentPath), requested, moved);
+}
+
+namespace
+{
+
+// The row `contentId` alone, or OneLibraryRowMissing.
+std::vector<int64_t> theRow(SqlCipherDb &db, int64_t contentId)
+{
+    SqlCipherStatement find(db, "SELECT 1 FROM content WHERE content_id = ?");
+    find.bindInt64(1, contentId);
+    if (!find.step()) {
+        throw OneLibraryRowMissing("onelibrary: no content row with content_id " + std::to_string(contentId));
+    }
+    return {contentId};
+}
+
+}  // namespace
+
+void OneLibraryCueWriter::writeCuesForContent(int64_t contentId, const std::vector<CuePoint> &requested,
+                                              const std::vector<rekordbox::MovedCue> &moved)
+{
+    // The staleness guard of writeCuesForPath().
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    writeCuesForRows(db, "content_id " + std::to_string(contentId), theRow(db, contentId), requested, moved);
+}
+
+void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
+                                           const std::vector<CuePoint> &requested,
+                                           const std::vector<rekordbox::MovedCue> &moved)
+{
     // A cue before the start of the track, at a time that is not a
     // number, or past what the analysis files hold, is left out and the
     // rest written, as the analysis files below leave it out: the table
@@ -361,11 +396,6 @@ void OneLibraryCueWriter::writeCuesForPath(const std::string &filePath, const st
     // none. This call has no result to say so in: the caller's save log
     // does (rekordbox::cuesWithNoPlace(), recordCuesLeftOut()).
     const std::vector<CuePoint> cues = rekordbox::writableCues(requested);
-
-    std::string contentPath = toContentPath(m_stickRoot, filePath);
-    SqlCipherDb &db = writeConnection();
-    // Every row listing this file gets the same cues; see contentIdsAt().
-    const std::vector<int64_t> contentIds = contentIdsAt(db, contentPath);
 
     // The cues a player shows first: the analysis file each row names,
     // through the writer DeviceLibrary's cues go through, with its
@@ -395,7 +425,7 @@ void OneLibraryCueWriter::writeCuesForPath(const std::string &filePath, const st
                 // Nothing analysed the track, or the file was lost. The
                 // table below is all there is to write, and no player is
                 // known to read it, so say so rather than pass in silence.
-                std::cerr << "warning: onelibrary: " << contentPath << " names analysis file " << analysisFile
+                std::cerr << "warning: onelibrary: " << what << " names analysis file " << analysisFile
                           << ", which is not on the stick; its cues went into the cue table only\n";
                 continue;
             }
@@ -667,19 +697,34 @@ std::vector<std::string> OneLibraryCueWriter::cueFilesForPath(const std::string 
 {
     checkNotStale();
     SqlCipherDb &db = writeConnection();
-    std::vector<std::string> files;
     try {
-        for (const std::string &analysisFile :
-             analysisFilesOf(db, contentIdsAt(db, toContentPath(m_stickRoot, filePath)), hasAnalysisPathColumn(db))) {
-            for (std::string &file : rekordbox::rekordboxCueFilesFor(m_anlzRoot, analysisFile)) {
-                std::error_code ec;
-                if (fs::is_regular_file(pathFromUtf8(file), ec)) {
-                    files.push_back(std::move(file));
-                }
+        return cueFilesOfRows(db, contentIdsAt(db, toContentPath(m_stickRoot, filePath)));
+    } catch (const OneLibraryRowMissing &) {
+        return {};  // no row, nothing writeCuesForPath() could write
+    }
+}
+
+std::vector<std::string> OneLibraryCueWriter::cueFilesForContent(int64_t contentId)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    try {
+        return cueFilesOfRows(db, theRow(db, contentId));
+    } catch (const OneLibraryRowMissing &) {
+        return {};  // no row, nothing writeCuesForContent() could write
+    }
+}
+
+std::vector<std::string> OneLibraryCueWriter::cueFilesOfRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds)
+{
+    std::vector<std::string> files;
+    for (const std::string &analysisFile : analysisFilesOf(db, contentIds, hasAnalysisPathColumn(db))) {
+        for (std::string &file : rekordbox::rekordboxCueFilesFor(m_anlzRoot, analysisFile)) {
+            std::error_code ec;
+            if (fs::is_regular_file(pathFromUtf8(file), ec)) {
+                files.push_back(std::move(file));
             }
         }
-    } catch (const OneLibraryRowMissing &) {
-        // No row, nothing writeCuesForPath() could write.
     }
     return files;
 }
