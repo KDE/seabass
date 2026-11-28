@@ -112,6 +112,7 @@
 #endif
 
 #include "infrastructure/audio/flac_stream_info.hpp"
+#include "infrastructure/audio/qt_decoder_start.hpp"
 #include "infrastructure/audio/qt_flac_recording_encoder.hpp"
 #include "infrastructure/audio/recording_file_steps.hpp"
 #include "infrastructure/audio/wav_pcm_file.hpp"
@@ -1235,6 +1236,98 @@ void cancels(const std::string &dir)
     }
 }
 
+// The check's decoder started and silent: Qt Multimedia's start race
+// (qt_decoder_start.hpp), made here by not starting it. An attempt that
+// gave nothing is started again; one that never gives anything ends at
+// the stall timeout, and a cancel stays a cancel.
+void silentCheckStarts(const std::string &dir)
+{
+    namespace decoder_start = infrastructure::audio::decoder_start;
+    // Back to decoders that start, whichever way the case ends.
+    struct Silence
+    {
+        explicit Silence(int attempts) { decoder_start::setSilentAttemptsForTesting(attempts, 100); }
+        ~Silence() { decoder_start::setSilentAttemptsForTesting(0); }
+        Silence(const Silence &) = delete;
+        Silence &operator=(const Silence &) = delete;
+    };
+    const WavSpec spec{44100, 2, 16, 44100 * 3};
+    const std::string wav = dir + "/silent-start.wav";
+    recording_test::writeWav(wav, spec);
+
+    // None silent, one, two: the check reads the whole file all the same.
+    for (const int silent : {0, 1, 2}) {
+        const std::string label = "check started silent " + std::to_string(silent) + " time(s)";
+        const std::string flac = dir + "/silent-start-" + std::to_string(silent) + ".flac";
+        Run run;
+        {
+            const Silence silence(silent);
+            QtFlacRecordingEncoder encoder(5000);
+            run = encode(encoder, wav, flac);
+        }
+        check(run.result.encoded && run.result.error.empty(), label + ": encoded (" + run.result.error + ")");
+        check(run.result.framesVerified == spec.frames,
+              label + ": every frame was checked (" + std::to_string(run.result.framesVerified) + ")");
+        check(exists(flac) && noTempBeside(flac), label + ": the FLAC has its name, no temporary file");
+        check(recording_test::compareWithSignal(recording_test::decodeAll(flac), spec).empty(),
+              label + ": the FLAC decodes to the signal");
+    }
+
+    // Every attempt silent: refused at the stall timeout of the last one,
+    // not hung, and nothing named.
+    {
+        const std::string flac = dir + "/silent-start-all.flac";
+        constexpr int StallMs = 1500;
+        Run run;
+        qint64 checkMs = -1;
+        {
+            const Silence silence(decoder_start::Attempts);
+            QtFlacRecordingEncoder encoder(StallMs);
+            QElapsedTimer timer;
+            encoder.setBeforeCheckForTests([&timer](const std::string &) { timer.start(); });
+            run = encode(encoder, wav, flac);
+            checkMs = timer.isValid() ? timer.elapsed() : -1;
+        }
+        check(!run.result.encoded && !run.result.cancelled
+                  && run.result.error.find("the check of the encoded file gave no sign of progress for "
+                                           + std::to_string(StallMs) + " ms")
+                      != std::string::npos,
+              "check silent every time: refused as a stall (" + run.result.error + ")");
+        check(run.result.framesVerified == 0, "check silent every time: nothing verified");
+        // Two waits of 100 ms, then the stall timeout.
+        check(checkMs >= StallMs && checkMs < StallMs + 3000,
+              "check silent every time: ended after the stall timeout, in " + std::to_string(checkMs) + " ms");
+        check(!exists(flac) && noTempBeside(flac), "check silent every time: no FLAC, no temporary file");
+    }
+
+    // Cancelled while the first attempt is silent: a cancel, long before
+    // the stall timeout, and nothing is left behind.
+    {
+        const std::string flac = dir + "/silent-start-cancel.flac";
+        application::CancellationToken token;
+        Run run;
+        qint64 checkMs = -1;
+        {
+            const Silence silence(decoder_start::Attempts);
+            QtFlacRecordingEncoder encoder(5000);
+            QElapsedTimer timer;
+            encoder.setBeforeCheckForTests([&timer, token](const std::string &) mutable {
+                timer.start();
+                token.cancel();
+            });
+            run = encode(encoder, wav, flac, token);
+            checkMs = timer.isValid() ? timer.elapsed() : -1;
+        }
+        check(run.result.cancelled && !run.result.encoded && run.result.error.empty(),
+              "cancel during a silent check: the answer is cancelled (" + run.result.error + ")");
+        // The cancel poll answers in tens of milliseconds; the bound is
+        // wide for a loaded machine and still far below the stall timeout.
+        check(checkMs >= 0 && checkMs < 2000,
+              "cancel during a silent check: within the cancel poll, in " + std::to_string(checkMs) + " ms");
+        check(!exists(flac) && noTempBeside(flac), "cancel during a silent check: no FLAC, no temporary file");
+    }
+}
+
 // The encoder in a worker thread with no event loop of its own running,
 // the way the app calls it.
 void workerThread(const std::string &dir)
@@ -1363,6 +1456,7 @@ int main(int argc, char **argv)
         leftovers(dir);
         cancels(dir);
         workerThread(dir);
+        silentCheckStarts(dir);
     }
     if (failures > 0) {
         std::cerr << failures << " check(s) FAILED\n";

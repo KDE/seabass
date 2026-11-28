@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "infrastructure/audio/flac_stream_info.hpp"
+#include "infrastructure/audio/qt_decoder_start.hpp"
 #include "infrastructure/audio/recording_file_steps.hpp"
 #include "infrastructure/audio/wav_pcm_file.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -717,104 +718,164 @@ private:
             return fail("the encoded file's MD5 is not that of the recording's samples");
         }
 
-        QAudioDecoder decoder;
-        if (!decoder.isSupported()) {
-            return fail("there is no audio decoder to check the encoded file with");
-        }
-        decoder.setSource(QUrl::fromLocalFile(qtPath(m_temp)));
-        Waiter waiter(m_stallTimeoutMs, m_options.cancel);
-        std::string error;
-        std::uint64_t verified = 0;
-        std::vector<std::byte> wavBytes;
-        bool finished = false;
-        const int channels = layout.channels;
-
-        const auto take = [&]() {
-            try {
-                while (error.empty() && decoder.bufferAvailable()) {
-                    const QAudioBuffer buffer = decoder.read();
-                    if (!buffer.isValid()) {
-                        continue;
-                    }
-                    const QAudioFormat format = buffer.format();
-                    if (format.sampleRate() != layout.sampleRate || format.channelCount() != channels) {
-                        error = "the encoded file decodes to another sample rate or channel count";
-                        break;
-                    }
-                    const auto frames = static_cast<std::uint64_t>(buffer.frameCount());
-                    if (verified + frames > layout.frames) {
-                        error = "the encoded file holds more audio than the recording";
-                        break;
-                    }
-                    wavBytes.resize(static_cast<std::size_t>(frames) * static_cast<std::size_t>(layout.blockAlign));
-                    m_wav->readFrames(verified, wavBytes);
-                    const auto samples = static_cast<qsizetype>(frames) * channels;
-                    const std::optional<qsizetype> differs
-                        = firstDifference(buffer, wavBytes.data(), samples, layout.bitsPerSample);
-                    if (!differs) {
-                        error = "the encoded file decodes to samples that cannot be compared at full precision";
-                    } else if (*differs >= 0) {
-                        const std::uint64_t frame = verified + static_cast<std::uint64_t>(*differs / channels);
-                        error = "the encoded file differs from the recording at frame " + std::to_string(frame)
-                            + ", channel " + std::to_string(*differs % channels + 1);
-                    }
-                    if (!error.empty()) {
-                        break;
-                    }
-                    verified += frames;
-                    waiter.alive();
-                    // Short of 1 until the FLAC has its name: 1 is the
-                    // end of the whole job.
-                    report(std::min(LastCheckProgress, EncodingShare
-                                                           + (1.0 - EncodingShare) * static_cast<double>(verified)
-                                                               / static_cast<double>(layout.frames)));
-                    if (m_options.cancel.cancelled()) {
-                        waiter.cancelled = true;
-                        break;
-                    }
-                }
-            } catch (const std::exception &e) {
-                error = std::string("the WAV could not be read again: ") + e.what();
-            }
-            if (!error.empty() || waiter.cancelled) {
-                decoder.stop();
-                waiter.finish();
-            }
+        // One attempt at decoding the file, with state of its own: an
+        // attempt that gave nothing is started again from the beginning
+        // (qt_decoder_start.hpp), and by then it has verified nothing that
+        // could carry over.
+        struct Check
+        {
+            bool unsupported = false;
+            std::string error;
+            std::uint64_t verified = 0;
+            bool finished = false;
+            bool stalled = false;
+            bool cancelled = false;
+            bool gaveNothing = false;
         };
-        QObject::connect(&decoder, &QAudioDecoder::bufferReady, &waiter.loop, take);
-        QObject::connect(&decoder, &QAudioDecoder::finished, &waiter.loop, [&]() {
-            take();
-            finished = true;
-            waiter.finish();
+        const auto checkOnce = [&](const decoder_start::Attempt &attempt) {
+            Check check;
+            QAudioDecoder decoder;
+            if (!decoder.isSupported()) {
+                check.unsupported = true;
+                return check;
+            }
+            decoder.setSource(QUrl::fromLocalFile(qtPath(m_temp)));
+            // A waiter of the attempt's own: the watch quits its loop
+            // without finishing it, and the next attempt starts its
+            // stall timer and its cancel poll afresh.
+            Waiter waiter(m_stallTimeoutMs, m_options.cancel);
+            decoder_start::FirstSampleWatch watch(attempt, waiter.loop, m_stallTimeoutMs);
+            std::string &error = check.error;
+            std::uint64_t &verified = check.verified;
+            std::vector<std::byte> wavBytes;
+            const int channels = layout.channels;
+
+            const auto take = [&]() {
+                try {
+                    while (error.empty() && decoder.bufferAvailable()) {
+                        const QAudioBuffer buffer = decoder.read();
+                        if (!buffer.isValid()) {
+                            continue;
+                        }
+                        const QAudioFormat format = buffer.format();
+                        if (format.sampleRate() != layout.sampleRate || format.channelCount() != channels) {
+                            error = "the encoded file decodes to another sample rate or channel count";
+                            break;
+                        }
+                        const auto frames = static_cast<std::uint64_t>(buffer.frameCount());
+                        if (verified + frames > layout.frames) {
+                            error = "the encoded file holds more audio than the recording";
+                            break;
+                        }
+                        wavBytes.resize(static_cast<std::size_t>(frames)
+                                        * static_cast<std::size_t>(layout.blockAlign));
+                        m_wav->readFrames(verified, wavBytes);
+                        const auto samples = static_cast<qsizetype>(frames) * channels;
+                        const std::optional<qsizetype> differs
+                            = firstDifference(buffer, wavBytes.data(), samples, layout.bitsPerSample);
+                        if (!differs) {
+                            error = "the encoded file decodes to samples that cannot be compared at full precision";
+                        } else if (*differs >= 0) {
+                            const std::uint64_t frame = verified + static_cast<std::uint64_t>(*differs / channels);
+                            error = "the encoded file differs from the recording at frame " + std::to_string(frame)
+                                + ", channel " + std::to_string(*differs % channels + 1);
+                        }
+                        if (!error.empty()) {
+                            break;
+                        }
+                        verified += frames;
+                        waiter.alive();
+                        // Short of 1 until the FLAC has its name: 1 is the
+                        // end of the whole job.
+                        report(std::min(LastCheckProgress,
+                                        EncodingShare
+                                            + (1.0 - EncodingShare) * static_cast<double>(verified)
+                                                / static_cast<double>(layout.frames)));
+                        if (m_options.cancel.cancelled()) {
+                            waiter.cancelled = true;
+                            break;
+                        }
+                    }
+                } catch (const std::exception &e) {
+                    error = std::string("the WAV could not be read again: ") + e.what();
+                }
+                if (!error.empty() || waiter.cancelled) {
+                    decoder.stop();
+                    waiter.finish();
+                }
+            };
+            // Every handler asks the watch first: a buffer that comes
+            // after it gave the attempt up is not compared.
+            QObject::connect(&decoder, &QAudioDecoder::bufferReady, &waiter.loop, [&]() {
+                if (!watch.heard()) {
+                    return;
+                }
+                take();
+            });
+            QObject::connect(&decoder, &QAudioDecoder::finished, &waiter.loop, [&]() {
+                if (!watch.heard()) {
+                    return;
+                }
+                take();
+                check.finished = true;
+                waiter.finish();
+            });
+            QObject::connect(&decoder, QOverload<QAudioDecoder::Error>::of(&QAudioDecoder::error), &waiter.loop,
+                             [&](QAudioDecoder::Error) {
+                                 if (!watch.heard()) {
+                                     return;
+                                 }
+                                 if (error.empty()) {
+                                     error = "the encoded file could not be decoded: "
+                                         + decoder.errorString().toStdString();
+                                 }
+                                 waiter.finish();
+                             });
+            // A silenced attempt is a test's: the decoder is not started,
+            // which is how the fault looks from outside.
+            if (!attempt.silenced) {
+                decoder.start();
+                if (decoder.error() != QAudioDecoder::NoError && error.empty()) {
+                    error = "the encoded file could not be decoded: " + decoder.errorString().toStdString();
+                    waiter.finish();
+                }
+            }
+            waiter.run();
+            // Stopped here, and gone with this scope, before another
+            // attempt starts a decoder of its own.
+            decoder.stop();
+            check.stalled = waiter.stalled;
+            check.cancelled = waiter.cancelled;
+            // A cancel is a cancel, whatever the attempt gave.
+            check.gaveNothing = watch.gaveNothing() && !check.cancelled;
+            return check;
+        };
+
+        Check check;
+        decoder_start::run(pathToUtf8(m_temp), [&](const decoder_start::Attempt &attempt) {
+            check = checkOnce(attempt);
+            return check.gaveNothing;
         });
-        QObject::connect(&decoder, QOverload<QAudioDecoder::Error>::of(&QAudioDecoder::error), &waiter.loop,
-                         [&](QAudioDecoder::Error) {
-                             if (error.empty()) {
-                                 error = "the encoded file could not be decoded: " + decoder.errorString().toStdString();
-                             }
-                             waiter.finish();
-                         });
-        decoder.start();
-        if (decoder.error() != QAudioDecoder::NoError && error.empty()) {
-            error = "the encoded file could not be decoded: " + decoder.errorString().toStdString();
-            waiter.finish();
-        }
-        waiter.run();
-        decoder.stop();
+        const std::uint64_t verified = check.verified;
         m_result.framesVerified = verified;
 
-        if (waiter.cancelled) {
+        if (check.unsupported) {
+            return fail("there is no audio decoder to check the encoded file with");
+        }
+        if (check.cancelled) {
             m_cancelled = true;
             return false;
         }
-        if (!error.empty()) {
-            return fail(error);
+        if (!check.error.empty()) {
+            return fail(check.error);
         }
-        if (waiter.stalled) {
+        // Also where every attempt gave nothing: the last one has no wait
+        // of its own, so it ends here, at the stall timeout.
+        if (check.stalled) {
             return fail("the check of the encoded file gave no sign of progress for "
                         + std::to_string(m_stallTimeoutMs) + " ms");
         }
-        if (!finished || verified != layout.frames) {
+        if (!check.finished || verified != layout.frames) {
             return fail("the encoded file holds " + std::to_string(verified) + " frames of the recording's "
                         + std::to_string(layout.frames));
         }
