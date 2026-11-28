@@ -541,8 +541,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                          track.title + "\")");
 
         if (writer.mirror && !track.filePath.empty()) {
-            const QString failed = mirrorCuesOrExplain(*writer.mirror, track.filePath, cues, ctx, LogTag,
-                                                       QStringLiteral("restore the cues"));
+            const QString failed =
+                mirrorCuesToSharingRowsOrExplain(*writer.mirror, track.filePath, deviceLibraryCueFiles(ctx, m_path, sourceId),
+                                                 cues, ctx, LogTag, QStringLiteral("restore the cues"));
             if (!failed.isEmpty()) {
                 return ChangeOutcome::failure(failed);
             }

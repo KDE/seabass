@@ -569,8 +569,8 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             && !plan.survivor.filePath.empty()
             && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(fc.pioneerRoot) && !oneLibraryWrittenAsCatalog) {
             const QString failed =
-                mirrorCuesOrExplain(sharedOneLibraryWriter(ctx, fc.pioneerRoot), plan.survivor.filePath,
-                                    forTheMirror, ctx, "cleanup",
+                mirrorCuesToSharingRowsOrExplain(sharedOneLibraryWriter(ctx, fc.pioneerRoot), plan.survivor.filePath,
+                                                 deviceLibraryCueFiles(ctx, m_path, survivorId), forTheMirror, ctx, "cleanup",
                                     QStringLiteral("write the merged cues onto \"%1\"")
                                         .arg(QString::fromStdString(plan.survivor.title)));
             if (!failed.isEmpty()) {

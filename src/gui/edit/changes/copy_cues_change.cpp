@@ -213,8 +213,9 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
         }
         ctx.log().record(line);
         if (format.mirror && !target.filePath.empty()) {
-            const QString failed = mirrorCuesOrExplain(*format.mirror, target.filePath, cues, ctx,
-                                                       "duplicate-cue-consolidation", QStringLiteral("copy the cues"));
+            const QString failed = mirrorCuesToSharingRowsOrExplain(
+                *format.mirror, target.filePath, deviceLibraryCueFiles(ctx, m_path, target.sourceId), cues, ctx,
+                "duplicate-cue-consolidation", QStringLiteral("copy the cues"));
             if (!failed.isEmpty()) {
                 return ChangeOutcome::failure(failed);
             }

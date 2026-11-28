@@ -185,8 +185,9 @@ ChangeOutcome MergeCuesChange::apply(SaveContext &ctx)
                      + " (\"" + track.title + "\") from local backup");
 
     if (writer.mirror && !track.filePath.empty()) {
-        const QString failed = mirrorCuesOrExplain(*writer.mirror, track.filePath, m_candidate.mergedCues, ctx,
-                                                   "local-restore", QStringLiteral("merge the cues"));
+        const QString failed = mirrorCuesToSharingRowsOrExplain(
+            *writer.mirror, track.filePath, deviceLibraryCueFiles(ctx, m_path, track.sourceId), m_candidate.mergedCues,
+            ctx, "local-restore", QStringLiteral("merge the cues"));
         if (!failed.isEmpty()) {
             return ChangeOutcome::failure(failed);
         }
