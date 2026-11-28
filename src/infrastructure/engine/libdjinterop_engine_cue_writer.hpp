@@ -120,6 +120,8 @@ public:
     // whose timeline they were on: a copy an earlier build took from a
     // marked row holds rekordbox's positions, one taken from a played row
     // Engine's. Left with the mark it had, the row is as before the write.
+    // Each pad's colour is written as it was read: a cue without one stays
+    // without one, never given the pad's default.
     void writeEngineStoredCues(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues);
 
     // The same write at a sample rate the caller read from the audio file,

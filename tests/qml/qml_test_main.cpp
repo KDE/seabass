@@ -75,6 +75,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QWheelEvent>
+#include <djinterop/djinterop.hpp>
 #include <djinterop/engine/v3/beat_data_blob.hpp>
 #include <djinterop/engine/v3/overview_waveform_data_blob.hpp>
 #include <djinterop/engine/v3/track_data_blob.hpp>
@@ -875,6 +876,37 @@ public:
             return {};
         }
         return out;
+    }
+
+    // Gives every hot cue of an Engine row the colour `hex` ("#RRGGBB"),
+    // or none when it is empty, written through libdjinterop itself as a
+    // player leaves them (no colour is alpha 0), positions and labels as
+    // they were.
+    Q_INVOKABLE bool setEngineHotCueColours(const QString &stickRoot, const QString &sourceId, const QString &hex)
+    {
+        try {
+            auto db = djinterop::engine::load_database((stickRoot + "/Engine Library").toStdString());
+            auto track = db.track_by_id(sourceId.toLongLong());
+            if (!track) {
+                return false;
+            }
+            std::vector<std::optional<djinterop::hot_cue>> pads = track->hot_cues();
+            bool any = false;
+            for (auto &pad : pads) {
+                if (pad) {
+                    pad->color = hex.isEmpty() ? djinterop::pad_color{}
+                                               : djinterop::pad_color{static_cast<std::uint8_t>(hex.mid(1, 2).toUInt(nullptr, 16)),
+                                                                      static_cast<std::uint8_t>(hex.mid(3, 2).toUInt(nullptr, 16)),
+                                                                      static_cast<std::uint8_t>(hex.mid(5, 2).toUInt(nullptr, 16)), 0xFF};
+                    any = true;
+                }
+            }
+            track->set_hot_cues(pads);
+            return any;
+        } catch (const std::exception &e) {
+            qWarning() << "setEngineHotCueColours:" << e.what();
+            return false;
+        }
     }
 
     // stickCopy without its Engine Library: a stick with only a rekordbox

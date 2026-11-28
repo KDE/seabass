@@ -85,6 +85,22 @@ djinterop::pad_color padColor(const std::string &color, int slot)
     return defaultPadColor(slot);
 }
 
+// A pad's colour as Engine stored it (writeEngineStoredCues()): the cue
+// was read from Engine, not brought in from rekordbox, so whatever it had
+// it keeps. No colour stays none (alpha 0, as colorHex() read it), and
+// black stays black: padColor()'s default is for a cue rekordbox gives
+// without one, and would colour a pad the user never coloured.
+djinterop::pad_color storedPadColor(const std::string &color)
+{
+    if (color.size() == 7 && color[0] == '#') {
+        auto hexByte = [&](size_t pos) {
+            return static_cast<std::uint8_t>(std::stoi(color.substr(pos, 2), nullptr, 16));
+        };
+        return djinterop::pad_color{hexByte(1), hexByte(3), hexByte(5), 0xFF};
+    }
+    return djinterop::pad_color{};
+}
+
 // The rules for what the lead-in shift (#50) puts at or before Engine's 0,
 // shared by writeCues() and the move of a marked row's stored cues
 // (movedOntoEngineTimeline()). Each takes a position already moved by the
@@ -349,6 +365,10 @@ void LibdjinteropEngineCueWriter::writeCues(const std::string &trackSourceId,
     const std::optional<double> knownShiftMs = asStored ? std::nullopt : knownShiftMsOf(*track);
     const double shiftMs = knownShiftMs.value_or(0.0);
     const auto toSamples = [&](double rekordboxMs) { return clampedToStart((rekordboxMs - shiftMs) / 1000.0 * sampleRate); };
+    // And colours Engine stored are taken as they are, none included.
+    const auto colourOf = [asStored](const std::string &color, int pad) {
+        return asStored ? storedPadColor(color) : padColor(color, pad);
+    };
 
     std::vector<std::optional<djinterop::hot_cue>> slots(HotCueSlotCount);
     // Engine's hot loops are a separate 8-slot array (loop_at()/loops()),
@@ -417,9 +437,9 @@ void LibdjinteropEngineCueWriter::writeCues(const std::string &trackSourceId,
                 }
                 continue;
             }
-            loopSlots[slot] = djinterop::loop{domain::withoutTrailingNuls(cue.comment), startOffset, endOffset, padColor(cue.color, slot + 1)};
+            loopSlots[slot] = djinterop::loop{domain::withoutTrailingNuls(cue.comment), startOffset, endOffset, colourOf(cue.color, slot + 1)};
         } else {
-            slots[slot] = djinterop::hot_cue{domain::withoutTrailingNuls(cue.comment), startOffset, padColor(cue.color, slot + 1)};
+            slots[slot] = djinterop::hot_cue{domain::withoutTrailingNuls(cue.comment), startOffset, colourOf(cue.color, slot + 1)};
         }
     }
 

@@ -514,6 +514,42 @@ TestCase {
                   "both on their beats");
     }
 
+    // An Engine pad that has no colour, moved onto its beat, still has
+    // none, and one Engine keeps black stays black: the pad's default
+    // colour is for a cue copied in from rekordbox, not for one Engine
+    // already holds.
+    function test_anEngineCueKeepsItsColourOrItsLackOfOne_data() {
+        return [{tag: "no colour", colour: ""}, {tag: "black", colour: "#000000"}];
+    }
+    function test_anEngineCueKeepsItsColourOrItsLackOfOne(data) {
+        const stick = freshStick();
+        verify(stickFixture.setEngineHotCueColours(stick, "107", data.colour), "Engine's row 107 has hot cues to colour");
+        const before = stickFixture.cuesOnStick(stick, "engine", "107");
+        const hotBefore = before.filter(cue => cue.hot && !cue.loop);
+        verify(hotBefore.length > 0 && hotBefore.every(cue => cue.color === data.colour), JSON.stringify(before));
+
+        const o = openOn(stick);
+        o.c.toleranceMs = 100;
+        const index = key => rows(o.c).findIndex(row => row.key === key);
+        verify(index("engine:107") >= 0, "Engine's pad 1 is listed");
+        o.c.setTicked(index("engine:107"), true);
+        mouseClick(findChild(o.page, "stageButton"));
+        compare(o.c.stagedCount, 1);
+        const summary = saveAndWait(o);
+        compare(summary.written, 1, JSON.stringify(summary));
+
+        const after = stickFixture.cuesOnStick(stick, "engine", "107");
+        compare(after.length, before.length);
+        let moved = 0;
+        for (let i = 0; i < before.length; ++i) {
+            compare(after[i].color, before[i].color, "cue " + i + " keeps its colour, or its lack of one");
+            if (Math.abs(after[i].positionMs - before[i].positionMs) > 0.01) {
+                ++moved;
+            }
+        }
+        compare(moved, 1, "pad 1 moved onto its beat");
+    }
+
     function test_theSaveButtonSaysAlign() {
         const page = createTemporaryObject(pageComponent, testCase, {
             rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "/nonexistent/TESTSTICK/Engine Library"});
