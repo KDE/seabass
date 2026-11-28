@@ -220,6 +220,53 @@ Audio looselyPlayed(int rate, double seconds, std::vector<double> &beats)
     return audio;
 }
 
+// Machine drums at 126 BPM (a kick on every beat, a hat between) with a
+// second line of hits beside them that a hand plays on a clock of its
+// own: 3 ms a beat slower than the drums, every hit up to 10 ms early or
+// late. After a minute a passage of two minutes with no beat in it, only
+// a held tone; then the drums and the second line again for 40 s, the
+// kicks exactly where the beat would be; and to the end the drums alone
+// and half a percent slower, so that no straight grid is the track's.
+// `kicks` gets the moments of the kicks before the passage and in the
+// 40 s after it, `leftOut` those of the beats the passage has no kick
+// on, in ms.
+Audio drumsAcrossAPassage(int rate, std::uint32_t seed, std::vector<double> &kicks, std::vector<double> &leftOut)
+{
+    constexpr double Drums = 60.0;
+    constexpr double Passage = 120.0;
+    constexpr double DrumsAgain = 40.0;
+    constexpr double Slower = 60.0;
+    const double seconds = Drums + Passage + DrumsAgain + Slower;
+    Audio audio = silence(rate, seconds);
+    Noise sound(1);
+    const double beat = 60.0 / 126.0;
+    double at = 0.3;
+    for (; at < Drums + Passage + DrumsAgain - 0.3; at += beat) {
+        if (at >= Drums && at < Drums + Passage) {
+            leftOut.push_back(at * 1000.0);
+            continue;
+        }
+        kicks.push_back(at * 1000.0);
+        addKick(audio, at, 0.7);
+        addBurst(audio, at + beat / 2.0, 0.15, 0.05, false, sound);
+    }
+    for (const double slowerBeat = 60.0 / 125.37; at < seconds - 0.6; at += slowerBeat) {
+        addKick(audio, at, 0.7);
+        addBurst(audio, at + slowerBeat / 2.0, 0.15, 0.05, false, sound);
+    }
+    for (auto i = static_cast<std::size_t>(Drums * rate); i < static_cast<std::size_t>((Drums + Passage) * rate); ++i) {
+        audio.samples[i] += static_cast<float>(0.1 * std::sin(2.0 * std::numbers::pi * 220.0 * static_cast<double>(i) / rate));
+    }
+    Noise hand(12);
+    Noise when(seed + 100);
+    for (double hit = 0.45; hit < Drums + Passage + DrumsAgain - 0.3; hit += 0.4792) {
+        if (hit < Drums - 0.2 || hit >= Drums + Passage) {
+            addBurst(audio, hit + 0.010 * when.next(), 0.5, 0.04, true, hand);
+        }
+    }
+    return audio;
+}
+
 // Four chords, two seconds each, round and round: each note a tone with
 // two overtones, the chord's root an octave down under it. The notes are
 // MIDI numbers.
@@ -343,6 +390,9 @@ std::vector<Line> resultsNow()
     const Audio climb = climbing(44100, 118.0, 128.0, 90.0, 0.3);
     std::vector<double> played;
     const Audio loose = looselyPlayed(44100, 100.0, played);
+    std::vector<double> kicks;
+    std::vector<double> leftOut;
+    const Audio passage = drumsAcrossAPassage(44100, 5, kicks, leftOut);
     // A minor, D minor, E, A minor; and E flat, A flat, B flat, E flat.
     const Audio aMinor = chords(44100, {{57, 60, 64}, {50, 53, 57}, {52, 56, 59}, {57, 60, 64}}, 40.0);
     const Audio eFlat = chords(44100, {{51, 55, 58}, {56, 60, 63}, {58, 62, 65}, {51, 55, 58}}, 40.0);
@@ -352,6 +402,7 @@ std::vector<Line> resultsNow()
             gridLine("kick-and-snare-170-range-60-110", turns170, TempoRange{60.0, 110.0}),
             gridLine("climbing-118-to-128", climb),
             gridLine("loosely-played", loose),
+            gridLine("drums-across-a-passage", passage),
             keyLine("chords-a-minor", aMinor),
             keyLine("chords-e-flat", eFlat),
             waveformLine("house-126", house126),
@@ -972,6 +1023,44 @@ void whatKeepsNoTimeIsNoRhythm()
           "noise: no grid followed, and none sure (confidence " + number(grid.confidence, 3) + ")");
 }
 
+// Of two lines of hits at tempos a little apart, the grid is the one's
+// whose hits come back to the millisecond, the machine drums', and it
+// stays on their beat through a passage without them: the tempo it is
+// carried at is read where the drums are, as sharply as they play, and
+// the looser line beside them has no say in it. (Read 10 ms wide, the
+// two lines are one peak and the tempo lies between them: a grid at
+// that tempo slides along the kicks where they play, and in the passage
+// it is anywhere.)
+void aGridKeepsToTheDrumsThroughAPassageWithoutThem()
+{
+    const auto within25 = [](const GridAnalysis &grid, const std::vector<double> &moments) {
+        std::size_t withOne = 0;
+        for (const double moment : moments) {
+            double nearest = 1e9;
+            for (const Beat &ours : grid.beats) {
+                nearest = std::min(nearest, std::abs(ours.timeMs - moment));
+            }
+            withOne += nearest <= 25.0 ? 1 : 0;
+        }
+        return withOne;
+    };
+    for (const std::uint32_t seed : {5u, 8u, 10u}) {
+        std::vector<double> kicks;
+        std::vector<double> leftOut;
+        const Audio audio = drumsAcrossAPassage(44100, seed, kicks, leftOut);
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+        const std::size_t onKicks = within25(grid, kicks);
+        const std::size_t onLeftOut = within25(grid, leftOut);
+        check(grid.error.empty() && grid.followsTempo, "drums beside a looser line, a passage without them and the drums again are followed");
+        check(kicks.size() > 200 && 10 * onKicks >= 9 * kicks.size(),
+              "the grid is the drums' and not the looser line's: " + std::to_string(onKicks) + " of " + std::to_string(kicks.size())
+                  + " kicks have a beat within 25 ms");
+        check(leftOut.size() > 240 && onLeftOut == leftOut.size(),
+              "through two minutes without drums it stays on their beat: " + std::to_string(onLeftOut) + " of "
+                  + std::to_string(leftOut.size()) + " beats of the passage have one of ours within 25 ms");
+    }
+}
+
 void theVersionIsTheHeaders()
 {
     const std::string expected = std::to_string(MUSICANALYZE_VERSION_MAJOR) + "." + std::to_string(MUSICANALYZE_VERSION_MINOR) + "."
@@ -1003,6 +1092,7 @@ int main(int argc, char **argv)
     aMovedGridHasEveryBeatInTheAudio();
     aTempoIsHeardThoughNoHitIsOnTheMillisecond();
     whatKeepsNoTimeIsNoRhythm();
+    aGridKeepsToTheDrumsThroughAPassageWithoutThem();
     checkResults(arguments[0]);
     if (failures != 0) {
         std::cerr << failures << " failed\n";

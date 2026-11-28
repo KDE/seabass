@@ -1648,6 +1648,84 @@ had preferred our grid to rekordbox's do (three of the collection, two
 of the first variety list, four of the CD rips); both versions of each
 are with him to look at and listen to.
 
+### What he heard on those nine, and that the curve measures sharply where it hears sharply
+
+He listened on 28 November. By ear the new grid follows the playing
+better on two of the nine and the old one on one; on six he could not
+tell (by the pictures: one, one and seven; on one track eye and ear
+disagree, and the ear decides). The six count as undecided from here
+on, as every "cannot tell" does: they had counted as right while the
+grid he approved stood.
+
+The one he heard as worse is a track of machine drums with a passage
+of 76 s without them. Its grid ran early by 15 ms every half minute
+through its third minute, 88 ms in the end, and then jumped back. In
+the windows with drums the wide curve's periods scatter, six windows
+in a row from 447.61 to 447.92 ms a beat, where the same windows of
+the onsets as they are give 447.75 to 447.80. Through the passage
+neither curve has a rhythm, and the grid is carried at what lies
+between the readings at the passage's edges: 447.92 falling to 447.60
+as heard wide, 447.75 rising to 448.38 read sharply. Carried at the
+first it comes out over an eighth of a beat beside the drums. There
+the follower does not take the beat for its own; after three windows
+it takes what is heaviest in them, which on this track is something
+else, and spaces the passage's beats evenly towards that.
+
+So the curve hears wide and measures sharply. A window that has a
+rhythm in both curves, the two a percent apart at most, takes its
+period from the onsets as they are; the windows with no rhythm lie
+between those. The wide curve still says where there is a rhythm at
+all, and gives the period where only it hears one.
+
+| | tuning half | half kept aside |
+|---|---|---|
+| CD rips | 171, then 169 of 368 | 177, then 177 of 362 |
+| second playlist | 68, then 68 of 126 | 50, then 49 of 105 |
+| first variety list (all tuning) | 57, then 57 of 110 | |
+| indie playlist | 86, then 87 of 130 | 109, then 109 of 150 |
+| collection | 659, then 659 of 751 | 626, then 627 of 724 |
+| club stick | 459, then 459 of 535 | 485, then 486 of 554 |
+
+(Within 10 ms of rekordbox's, before and after: 1,500 and 1,499 of
+2,020, 1,447 and 1,448 of 1,895.) No gain in these counts and none
+meant. Of the 3,920 tracks 492 have another grid, 7 of them by over
+3 ms at their middle beat; most differ in one stretch. The track above
+has the grid he approved again, to two hundredths of a millisecond, and
+the two he heard as better with the wide curve keep the grid they have
+today. Four more grids he had approved change by over 3 ms at some
+stretch (three of the collection, one of the CD rips); they and the
+track above are with him to look at and listen to before this goes
+anywhere.
+
+Beside it in the lab, tuning halves. Without the limit of a percent:
+92 tracks come out otherwise, as near to rekordbox's beats as with it
+(49 in a hundred of the beats within 10 ms either way), 1,500 within
+10 ms; on the halves kept aside 1,444 for 1,448. The limit stays for
+that and because it leaves fifty grids as they are; no generated audio
+reaches it (it takes two lines of hits whose strengths lie within a
+narrow band of each other), so the library's test does not either. A
+finer reading of the wide peak itself, a parabola through the eight
+lags either side of its top: 1,481 within 10 ms for 1,475 (of the
+1,964 tracks of the lab's runs, which had half of the first variety
+list), nearly all of it on the CD rips; it does not cure the track above and
+moves the two grids he heard as right, and is kept as an idea for the
+windows only the wide curve hears.
+
+The library's test has such a track made of sounds: machine drums
+with a looser line of hits beside them, 3 ms a beat slower and up to
+10 ms off its own time, two minutes without drums, and the drums again.
+Read 10 ms wide the two lines are one peak; the grid slides along the
+kicks (66 of 209 have a beat within 25 ms on the first of three such
+tracks) and is anywhere in the passage. With this, nine in ten kicks
+and every beat of the passage have one. Six ways of breaking it make
+the library's test fail; removing the limit of a percent is the
+seventh, and is not caught.
+
+The second reading is made only for a grid that is followed, and costs
+6 to 7 in a hundred of the grid's time there (six followed tracks one
+at a time: 3.87 s, then 4.12 s); a straight grid takes as long as
+before (seven tracks: 5.87 s, then 5.82 s).
+
 ## Denon again: the new music, and the players
 
 **Engine DJ Desktop on the new sets** (tuning halves; again one

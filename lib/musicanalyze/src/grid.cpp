@@ -1634,6 +1634,39 @@ struct TempoCurve
     }
 };
 
+// The windows that have no rhythm of their own take their period from
+// those that have: between two of them in proportion, and before the
+// first and after the last what that one has. With no rhythm in any
+// window, the curve stays as it is.
+void betweenItsRhythms(TempoCurve &curve)
+{
+    std::vector<std::size_t> known;
+    for (std::size_t w = 0; w < curve.rhythm.size(); ++w) {
+        if (curve.rhythm[w]) {
+            known.push_back(w);
+        }
+    }
+    if (known.empty()) {
+        return;
+    }
+    for (std::size_t w = 0; w < curve.periodsMs.size(); ++w) {
+        if (curve.rhythm[w]) {
+            continue;
+        }
+        const auto after = std::lower_bound(known.begin(), known.end(), w);
+        if (after == known.begin()) {
+            curve.periodsMs[w] = curve.periodsMs[*after];
+        } else if (after == known.end()) {
+            curve.periodsMs[w] = curve.periodsMs[*std::prev(after)];
+        } else {
+            const std::size_t a = *std::prev(after);
+            const std::size_t b = *after;
+            const double part = static_cast<double>(w - a) / static_cast<double>(b - a);
+            curve.periodsMs[w] = curve.periodsMs[a] + part * (curve.periodsMs[b] - curve.periodsMs[a]);
+        }
+    }
+}
+
 // Every 2 s the autocorrelation of the 8 s around it, at the lags from
 // 0.78 to 1.28 of `guess` (a quarter either way: wide enough for a ramp
 // from 100 to 125 BPM, and short of the lags at two thirds, three
@@ -1749,41 +1782,79 @@ std::optional<TempoCurve> tempoCurve(const std::vector<double> &onsets, double g
     // and none of them repeats.
     constexpr double HasAPeak = 0.3;
     constexpr double RepeatsItself = 0.2;
-    curve.periodsMs.assign(scores.size(), std::numeric_limits<double>::quiet_NaN());
+    // No window with a rhythm (noise, speech): the curve is flat at the
+    // guess and says of every window that it has none. That is not the
+    // same as no curve, which is a track too short to have one.
+    curve.periodsMs.assign(scores.size(), guess);
     curve.rhythm.assign(scores.size(), false);
-    std::vector<std::size_t> known;
     for (std::size_t w = 0; w < scores.size(); ++w) {
         const std::size_t k = path[w];
         if (scores[w][k] >= HasAPeak && scores[w][k] * scale >= RepeatsItself * sizes[w] && k > 0 && k + 1 < lags) {
             curve.periodsMs[w] = static_cast<double>(firstLag) + parabolaPeak(scores[w], k);
             curve.rhythm[w] = true;
-            known.push_back(w);
         }
     }
-    // No window with a rhythm (noise, speech): the curve is flat at the
-    // guess and says of every window that it has none. That is not the
-    // same as no curve, which is a track too short to have one.
-    if (known.empty()) {
-        std::fill(curve.periodsMs.begin(), curve.periodsMs.end(), guess);
-        return curve;
-    }
-    for (std::size_t w = 0; w < scores.size(); ++w) {
-        if (std::isfinite(curve.periodsMs[w])) {
-            continue;
-        }
-        const auto after = std::lower_bound(known.begin(), known.end(), w);
-        if (after == known.begin()) {
-            curve.periodsMs[w] = curve.periodsMs[*after];
-        } else if (after == known.end()) {
-            curve.periodsMs[w] = curve.periodsMs[*std::prev(after)];
-        } else {
-            const std::size_t a = *std::prev(after);
-            const std::size_t b = *after;
-            const double part = static_cast<double>(w - a) / static_cast<double>(b - a);
-            curve.periodsMs[w] = curve.periodsMs[a] + part * (curve.periodsMs[b] - curve.periodsMs[a]);
-        }
-    }
+    betweenItsRhythms(curve);
     return curve;
+}
+
+// A curve that hears wide (CurveHearsWithinMs) finds the rhythm of played
+// music and measures a tempo poorly: the peak it reads is some 14 ms
+// across and flat at the top, and where on it the highest point falls is
+// decided by whatever else lies under it. Beside drums that keep exact
+// time, a looser line of hits a little off their tempo moves the reading
+// towards itself; and with nothing of the kind, the readings of one
+// steady tempo still scatter by a few tenths of a millisecond a beat,
+// where those of the onsets as they are scatter by a few hundredths.
+// A grid whose windows are folded at such a period finds the drums'
+// hits smeared and the looser line's no worse, and slides along the
+// kicks; and one carried at it through a passage with nothing to correct
+// it by (two minutes at a quarter of a millisecond a beat wrong are an
+// eighth of a beat) comes out where the follower no longer takes the
+// beat for its own.
+//
+// Where a window's hits come back to the millisecond as well, the same
+// window of the onsets as they are (`sharp`) has a rhythm too, and its
+// peak is two or three ms across: the finer reading of the same tempo.
+// A window that has a rhythm in both takes the period from there when
+// the two agree on the tempo to a percent. Further apart they are not
+// two readings of the top of one peak: the onsets as they are repeat at
+// something else there, a quiet line that keeps exact time at a tempo of
+// its own under a band, and the curve keeps what it heard. A window with
+// a rhythm only when heard wide keeps its own as well, which is what
+// hearing wide is for. The windows with no rhythm then lie between the
+// others anew. Whether a tempo wanders (wander()) is asked of these
+// periods too.
+//
+// Measured on the 3,920 tracks of the six sets against the wide reading
+// alone: another grid on 492, on 7 of them by over 3 ms at its middle
+// beat; within 10 ms of rekordbox's 1,499 of the 2,020 of the tuning
+// halves for 1,500, and 1,448 of the 1,895 kept aside for 1,447. The
+// counts do not show what it is for. On a track of machine drums with a
+// passage of 76 s without them, a grid carried at the wide reading comes
+// out over an eighth of a beat beside the drums and runs 88 ms early
+// before it finds them again; carried at this one it stays within 35 ms
+// of rekordbox's, and is the grid Sebastian took for the right one by
+// ear. With no limit to how far the two readings may lie apart, 92
+// tracks of the tuning halves come out otherwise, no nearer to
+// rekordbox's beats and no further, and 1,444 of those kept aside are
+// within 10 ms.
+constexpr double TheSameTempoWithin = 0.01;
+void measuredSharply(TempoCurve &curve, const TempoCurve &sharp)
+{
+    if (sharp.periodsMs.size() != curve.periodsMs.size()) {
+        return;
+    }
+    bool any = false;
+    for (std::size_t w = 0; w < curve.periodsMs.size(); ++w) {
+        if (curve.rhythm[w] && sharp.rhythm[w] && std::abs(sharp.periodsMs[w] / curve.periodsMs[w] - 1.0) <= TheSameTempoWithin) {
+            curve.periodsMs[w] = sharp.periodsMs[w];
+            any = true;
+        }
+    }
+    if (any) {
+        betweenItsRhythms(curve);
+    }
 }
 
 // The beats of a track whose tempo moves, by following windows of eight
@@ -2449,8 +2520,8 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
     // regular in the audio at all (noise, speech) leaves it at 0, with a
     // grid that means nothing.
     double sure = 0.0;
-    if (const std::optional<TempoCurve> curve =
-            tempoCurve(broadened(leveled(both.forTempo), CurveHearsWithinMs), period, allowed)) {
+    const std::vector<double> forCurve = leveled(both.forTempo);
+    if (const std::optional<TempoCurve> curve = tempoCurve(broadened(forCurve, CurveHearsWithinMs), period, allowed)) {
         const std::vector<WindowReading> readings = readWindows(onsets, period, phase);
         std::vector<double> offsets;
         std::size_t withRhythm = 0;
@@ -2493,9 +2564,17 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
         constexpr double TighterBy = 0.10;
         sure = withRhythm > 0 ? static_cast<double>(explained) / static_cast<double>(withRhythm) : 0.0;
         if (withRhythm > 0 && static_cast<double>(explained) < NearlyExplainsTheTrack * static_cast<double>(withRhythm)) {
+            // The periods a grid is followed at, read as finely as the
+            // track allows (measuredSharply()). A straight grid asks the
+            // curve only where there is a rhythm, which is the wide
+            // reading's to say, and is spared the second one.
+            TempoCurve measured = *curve;
+            if (const std::optional<TempoCurve> sharp = tempoCurve(forCurve, period, allowed)) {
+                measuredSharply(measured, *sharp);
+            }
             std::size_t windowsSure = 0;
             std::size_t windowsTried = 0;
-            followed = followWindows(onsets, *curve, period, phase, windowsSure, windowsTried);
+            followed = followWindows(onsets, measured, period, phase, windowsSure, windowsTried);
             double followedSure =
                 windowsTried > 0 ? static_cast<double>(windowsSure) / static_cast<double>(windowsTried) : 0.0;
             // A drummer or a drum machine? Where the tempo wanders by over
@@ -2509,9 +2588,9 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
             // path's beats nor how sure the window follower is of itself
             // told the two kinds of track apart as well as the curve does.
             constexpr double Wanders = 0.01;
-            if (wander(*curve) > Wanders) {
+            if (wander(measured) > Wanders) {
                 double pathSure = 0.0;
-                std::vector<double> path = trackBeats(onsets, *curve, pathSure);
+                std::vector<double> path = trackBeats(onsets, measured, pathSure);
                 if (path.size() >= 8) {
                     // A path finds beats in anything, speech and noise
                     // included, and is sure of them by its own measure:

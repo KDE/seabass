@@ -33,7 +33,11 @@ namespace musicanalyze
 // spread over some 10 ms either way (CurveHearsWithinMs in grid.cpp):
 // other followed grids, other tracks followed, and another confidence
 // where a rhythm is found in more of a track.
-inline constexpr int GridRevision = 4;
+// Grid 5: a window of the tempo curve takes its period from the onsets
+// as they are where those repeat too (measuredSharply() in grid.cpp):
+// other followed grids, by a few ms on most and by much where a grid was
+// carried through a passage with nothing to correct it by.
+inline constexpr int GridRevision = 5;
 inline constexpr int KeyRevision = 1;
 inline constexpr int WaveformRevision = 1;
 

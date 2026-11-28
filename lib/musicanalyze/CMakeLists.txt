@@ -79,6 +79,12 @@ if(MUSICANALYZE_TESTS)
     add_executable(musicanalyze_test tests/musicanalyze_test.cpp)
     target_link_libraries(musicanalyze_test PRIVATE musicanalyze)
     set_target_properties(musicanalyze_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    # The test makes its audio with the same arithmetic on every machine,
+    # as the library analyzes it (see above): a hit placed a sample apart
+    # is another grid than the one in tests/results.txt.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(musicanalyze_test PRIVATE -ffp-contract=off)
+    endif()
     add_test(NAME musicanalyze_test COMMAND musicanalyze_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/results.txt")
     add_executable(musicanalyze_mix_test tests/mix_test.cpp)
     target_link_libraries(musicanalyze_mix_test PRIVATE musicanalyze)
