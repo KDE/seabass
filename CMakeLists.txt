@@ -1106,6 +1106,31 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 if(TARGET Qt6::Multimedia)
+    # A decoder of our own on FFmpeg's libraries (ffmpeg_pcm_source.hpp),
+    # for what an analysis reads: built where pkg-config finds them, and
+    # then the one openAnalysisPcmSource() hands out. Without them, or
+    # with -DSEABASS_FFMPEG_DECODER=OFF, analysis decodes through Qt
+    # Multimedia as before.
+    option(SEABASS_FFMPEG_DECODER "Decode for analysis through FFmpeg's libraries directly" ON)
+    if(SEABASS_FFMPEG_DECODER)
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            # FFmpeg 5.1 at the least: a frame's channel layout as this reads it.
+            pkg_check_modules(SEABASS_FFMPEG QUIET IMPORTED_TARGET
+                "libavformat>=59.27.100" "libavcodec>=59.37.100" "libavutil>=57.28.100")
+        endif()
+    endif()
+    if(SEABASS_FFMPEG_DECODER AND SEABASS_FFMPEG_FOUND)
+        add_library(seabass_audio_ffmpeg STATIC
+            src/infrastructure/audio/ffmpeg_audio_reader.cpp
+            src/infrastructure/audio/ffmpeg_pcm_source.cpp)
+        target_include_directories(seabass_audio_ffmpeg PUBLIC src)
+        target_link_libraries(seabass_audio_ffmpeg PUBLIC PkgConfig::SEABASS_FFMPEG)
+        set_target_properties(seabass_audio_ffmpeg PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        message(STATUS "Analysis decoder: FFmpeg's libraries (libavformat, libavcodec, libavutil found)")
+    else()
+        message(STATUS "Analysis decoder: Qt Multimedia (no libavformat, libavcodec, libavutil by pkg-config, or switched off)")
+    endif()
     add_library(seabass_audio_qt STATIC
         src/infrastructure/audio/qt_multimedia_duration_probe.cpp
         src/infrastructure/audio/qt_multimedia_silence_probe.cpp
@@ -1121,6 +1146,11 @@ if(TARGET Qt6::Multimedia)
     target_include_directories(seabass_audio_qt PUBLIC src)
     target_link_libraries(seabass_audio_qt PUBLIC Qt6::Core Qt6::Multimedia seabass_mp3_lead_in)
     target_compile_definitions(seabass_audio_qt PUBLIC SEABASS_HAVE_QT_AUDIO)
+    target_sources(seabass_audio_qt PRIVATE src/infrastructure/audio/analysis_pcm_source.cpp)
+    if(TARGET seabass_audio_ffmpeg)
+        target_link_libraries(seabass_audio_qt PUBLIC seabass_audio_ffmpeg)
+        target_compile_definitions(seabass_audio_qt PUBLIC SEABASS_HAVE_FFMPEG_DECODER)
+    endif()
     # seabass-cli is declared above this point, so it is linked here
     # rather than at its own definition.
     target_link_libraries(seabass-cli PRIVATE seabass_audio_qt)
@@ -5939,6 +5969,27 @@ if(TARGET seabass_audio_qt)
     target_link_libraries(qt_decoder_start_test PRIVATE seabass_audio_qt seabass_core Qt6::Core)
     add_test(NAME qt_decoder_start_test COMMAND qt_decoder_start_test ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment)
     set_tests_properties(qt_decoder_start_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The decoder on FFmpeg's libraries, compared sample for sample with
+    # Qt Multimedia's (ticket 154).
+    if(TARGET seabass_audio_ffmpeg)
+        add_executable(ffmpeg_pcm_source_test tests/ffmpeg_pcm_source_test.cpp)
+        target_include_directories(ffmpeg_pcm_source_test PRIVATE src)
+        target_link_libraries(ffmpeg_pcm_source_test PRIVATE seabass_audio_ffmpeg seabass_audio_qt Qt6::Core)
+        add_test(NAME ffmpeg_pcm_source_test COMMAND ffmpeg_pcm_source_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-click
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/decoders)
+        set_tests_properties(ffmpeg_pcm_source_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # And the three classes that decode for something other than
+        # analysis, each through both decoders.
+        add_executable(ffmpeg_decoders_test tests/ffmpeg_decoders_test.cpp)
+        target_include_directories(ffmpeg_decoders_test PRIVATE src)
+        target_link_libraries(ffmpeg_decoders_test PRIVATE seabass_audio_qt seabass_core Qt6::Core)
+        add_test(NAME ffmpeg_decoders_test COMMAND ffmpeg_decoders_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-click
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/decoders)
+        set_tests_properties(ffmpeg_decoders_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
 endif()
 
 # Keeping a recording: WAVs the test writes (tones and noise, 16 and 24
