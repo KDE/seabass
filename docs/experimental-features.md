@@ -460,6 +460,69 @@ from day one.
   `copy-beatgrids` (with `--waveforms` an experiment of its own) has no
   experimental gate, as the command line has none.
 
+- **Matching: kicks alike and groove fit** (added 2026-11-29) — two
+  helpers in the Matching panel for finding a track that mixes well with
+  the picked one, both shown only with Experimental on and both still
+  **needing testing** (the panel says so). "Kick: Alike" is one more
+  filter: only tracks whose kick body (30 to 150 Hz) comes as late after
+  its attack (2 to 8 kHz) as the picked track's, within 5 ms
+  (`KickAlikeToleranceMs`), are kept; a row then says how many ms later
+  or sooner, and the panel says how many that might fit were left out
+  for want of a measure. Kicks of one lag but different decay read a few
+  ms apart (a fast rise is read later the slower it dies), so kicks alike
+  are kicks of a like shape. "Sort: Groove" orders the candidates by how
+  their groove fits the picked track's: the same swing in the upper
+  bands, and the bass (30 to 70 Hz) where the picked track's is not
+  (`musicanalyze::grooveFit`). Each track's own kick is left out of that
+  bass comparison for as long as it rises in that band (measured per
+  track, the first burst after the attack, never more than 150 ms; the
+  wider of the two tracks); a track with little bass away from its kicks
+  has none to compare, and the score is its swing alone. A three-step
+  mark (weak, fair, strong) says the score, its tooltip in words what was
+  found. The steps are the thirds of the score's spread between random
+  pairs of the lab's tracks within 6 % tempo (0.68 and 0.92):
+  a guess, like every threshold here. Tracks without a measure come after
+  those with one, in the usual order. Known limits: bass above about 70
+  Hz falls in a band the comparison does not look at; a sub ducked by
+  every kick in both tracks reads as bass in the same place (which it
+  is).
+
+  Both read measures the panel's "Listen to the rest" button takes: a
+  pass (`MixFitController`) that reads the tracks' beat grids from their
+  library, a batch at a time, decodes each track that has one, measures
+  it on that grid (`lib/musicanalyze`, mix.hpp) and keeps the result on
+  the stick (`Seabass/caches/mix.jsonl`). Before it starts the panel says
+  about how long it takes (about a second a track on an 8-thread
+  desktop, 0.54 s a minute of audio on one core) and that the stick is
+  taken for that time. It is a stick operation like a restore: it holds
+  the stick's direct-write hold for its whole run, so it does not start
+  beside a save, a restore, a clone or a format, and none of them starts
+  beside it; it runs in a modal dialog with progress and Cancel, which
+  lets the tracks in hand finish. It reads audio and analysis files and
+  writes that one cache, at most once a minute and at its end, each save
+  under the stick write lock for its own write. A save that fails, a
+  pulled stick (after which nothing more is written) or a library whose
+  grids cannot be read stops it with a sentence. A track whose library
+  has no grid is not measured, and is counted and said as such, as is one
+  that could not be read. Some 20 MB a minute of audio for each track in
+  hand at its peak is held back from the shared memory gate before the
+  track starts. Nothing is read of the cache until the panel is shown
+  with Experimental on. A browsed backup is not listened to. With
+  Experimental off the panel asks and shows exactly what it did before.
+
+  Measured, not listened to: on 751 tracks of a private collection the
+  kick's lag was steady through the track on 390 (lags from 20 to 76
+  ms), and the groove fit separates random pairs widely; the port in the
+  app gives the lab prototype's numbers (lag within 0.005 ms, every
+  groove picture correlating above 0.99999 on 160 of those tracks; the
+  app's stricter rules for a kick's body changed no track's steadiness
+  there), and refuses none of the 751 tracks' own grids. **Neither has
+  been listening-tested: nobody has yet confirmed that a high score
+  sounds like a good mix.** Promote once a blind listening test says the
+  picks of each beat chance: pairs the filter keeps and pairs ranked
+  strong against pairs drawn at random from the same key and tempo,
+  judged without knowing which is which.
+
 ## Graduated to stable
 
 - **Create Engine Library** (added 2026-08-30, graduated 2026-11-19, on
