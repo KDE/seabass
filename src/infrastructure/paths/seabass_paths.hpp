@@ -64,14 +64,16 @@ std::string normalStickRootForCatalogPath(const std::string &catalogPath);
 
 // The names folders on the stick list, each folder read once and kept
 // (#152): for sameFileOnStick(), by a lookup that asks it of many rows.
-// Kept as long as its owner is; a name made or removed since is not seen
-// (see sameFileOnStick() for why that cannot lead to "two files" wrongly).
+// Kept as long as its owner is; sameFileOnStick() trusts a kept listing
+// only where a name made or removed since cannot change its answer.
 class FolderNames
 {
 public:
-    // The names `folder` lists, as the filesystem spells them; nullopt
-    // when it cannot be read. Never throws.
-    const std::optional<std::set<std::string>> &of(const fs::path &folder);
+    // The names `folder` lists, as the filesystem spells them, read again
+    // when `again` (and kept in place of what was kept); nullopt when it
+    // cannot be read, or any name in it cannot be: a listing is whole or
+    // none. Never throws.
+    const std::optional<std::set<std::string>> &of(const fs::path &folder, bool again = false);
 
 private:
     std::map<std::string, std::optional<std::set<std::string>>> m_names;
@@ -84,15 +86,20 @@ private:
 // beside "a.mp3"), true when both are there and each folder lists only
 // one of the two spellings where they differ (FAT32 and exFAT, which fold
 // case, and macOS, which lists names decomposed). nullopt when either is
-// not there, a folder cannot be read, it lists neither spelling, or
-// anything else cannot be answered. Decided by what the folders list,
-// never by device and inode, which a FUSE mount may make up per name.
+// not there, either is not absolute, a folder cannot be read, it lists
+// neither spelling, or anything else cannot be answered. Decided by what
+// the folders list, never by device and inode, which a FUSE mount may
+// make up per name. A link counts as a name of its own: a symlink or a
+// hard link beside its target in the other spelling answers "two files",
+// and the row in that spelling is left out (the safe way round; FAT32
+// and exFAT hold no links).
 //
 // `folders` keeps the listings; whether each path is there is asked every
-// time. A listing missing a name made since can only answer true where
-// the key alone would have; one holding a name removed since meets that
-// name's own check first. Two entries listed at once were two files, so
-// "two files" is never answered for one. Never throws.
+// time. A kept listing is trusted where it lists both spellings: two
+// entries listed at once were two files, and a name removed since fails
+// its own check first. Where it lists one, the folder is read again
+// before "one file" is answered, so a file made since in the other
+// spelling (an import's copy, a file moved back) is seen. Never throws.
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders);
 
 // Whether two paths are spelled alike once their separators are one

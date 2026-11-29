@@ -111,40 +111,53 @@ std::string normalStickRootForCatalogPath(const std::string &catalogPath)
     return normalStickRoot(pathToUtf8(pathFromUtf8(normalStickRoot(catalogPath)).parent_path()));
 }
 
-const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &folder)
+namespace
 {
-    std::string key;
-    try {
-        key = pathToGenericUtf8(folder);
-    } catch (const std::exception &) {
-        static const std::optional<std::set<std::string>> none;
-        return none;
-    }
-    if (const auto known = m_names.find(key); known != m_names.end()) {
-        return known->second;
-    }
-    std::optional<std::set<std::string>> names;
+
+// What `folder` lists, whole, or nullopt on any failure.
+std::optional<std::set<std::string>> listedNames(const fs::path &folder)
+{
     try {
         std::error_code ec;
         DirectoryReader reader(folder, ec);
-        if (!ec) {
-            names.emplace();
-            fs::path child;
-            while (reader.next(child, ec)) {
-                try {
-                    names->insert(pathToUtf8(child.filename()));
-                } catch (const std::exception &) {
-                    // A name that is not UTF-8 is neither spelling.
-                }
-            }
-            if (ec) {
-                names.reset();
-            }
+        if (ec) {
+            return std::nullopt;
         }
-    } catch (const std::exception &) {
-        names.reset();
+        std::set<std::string> names;
+        fs::path child;
+        while (reader.next(child, ec)) {
+            names.insert(pathToUtf8(child.filename()));
+        }
+        if (ec) {
+            return std::nullopt;
+        }
+        return names;
+    } catch (...) {
+        // A name that is not UTF-8, or no memory: not a listing to go by.
+        return std::nullopt;
     }
-    return m_names.emplace(key, std::move(names)).first->second;
+}
+
+}  // namespace
+
+const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &folder, bool again)
+{
+    static const std::optional<std::set<std::string>> none;
+    try {
+        const std::string key = pathToGenericUtf8(folder);
+        const auto known = m_names.find(key);
+        if (known != m_names.end() && !again) {
+            return known->second;
+        }
+        std::optional<std::set<std::string>> names = listedNames(folder);
+        if (known != m_names.end()) {
+            known->second = std::move(names);
+            return known->second;
+        }
+        return m_names.emplace(key, std::move(names)).first->second;
+    } catch (...) {
+        return none;
+    }
 }
 
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders)
@@ -156,7 +169,10 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
         if (!fs::exists(longPathSafe(first), ec) || ec || !fs::exists(longPathSafe(second), ec) || ec) {
             return std::nullopt;
         }
-        if (pathToGenericUtf8(first.root_path()) != pathToGenericUtf8(second.root_path())) {
+        // Both on the stick, absolute: from a relative path the folders
+        // would be listed from wherever the process is.
+        if (first.root_path().empty()
+            || pathToGenericUtf8(first.root_path()) != pathToGenericUtf8(second.root_path())) {
             return std::nullopt;
         }
         std::vector<fs::path> ours;
@@ -184,15 +200,21 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
                 folder /= ours[i];
                 continue;
             }
-            const auto &names = folders.of(folder);
-            if (!names) {
-                return std::nullopt;
-            }
-            const bool listsOne = names->count(one) > 0;
-            const bool listsOther = names->count(other) > 0;
-            if (listsOne && listsOther) {
-                // Two entries, and both paths there: two places.
-                return false;
+            // A kept listing for "two entries"; read again for "one",
+            // which a file made since in the other spelling would change.
+            bool listsOne = false;
+            bool listsOther = false;
+            for (const bool again : {false, true}) {
+                const auto &names = folders.of(folder, again);
+                if (!names) {
+                    return std::nullopt;
+                }
+                listsOne = names->count(one) > 0;
+                listsOther = names->count(other) > 0;
+                if (listsOne && listsOther) {
+                    // Two entries, and both paths there: two places.
+                    return false;
+                }
             }
             if (!listsOne && !listsOther) {
                 return std::nullopt;

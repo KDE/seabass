@@ -143,8 +143,9 @@ std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot,
 // not there, or the folders cannot tell, the key decides. So a file not
 // there yet when it is looked up (an import before its copy) is answered
 // by the key alone, which on a case-sensitive stick can take another
-// file's row for its own: the change then finds rows it did not expect
-// and refuses, the safe way round. With them the rows
+// file's row for its own: a change that wants exactly one row (Import's
+// read-back of the row it made) refuses then, any other acts on the rows
+// the key gives, as it did before #152. With them the rows
 // engineTrackIdsForFile() finds, so no lookup finds fewer rows than that
 // one. Ascending by id. Reads every row's path once rather than once per
 // file.

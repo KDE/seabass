@@ -586,8 +586,9 @@ public:
     // is not there, or the folders cannot tell, the key decides. So a
     // file not there yet when it is looked up (an import before its copy)
     // is answered by the key alone, which on a case-sensitive stick can
-    // take another file's row for its own: the change then finds rows it
-    // did not expect and refuses, the safe way round.
+    // take another file's row for its own: a change that wants exactly
+    // one row (Import's read-back of the row it made) refuses then, any
+    // other acts on the rows the key gives, as it did before #152.
     //
     // With them, first, the rows trackIdsWithFilePath() finds for "/" and
     // `file` relative to the stick (std::filesystem::relative(), through
@@ -951,6 +952,11 @@ private:
                         size_t from, size_t count);
     mutable RowIndex m_index;
     bool m_indexed = true;
+    // The stick's folders as listed for trackIdsForFile() without the
+    // index (the index keeps its own): kept with the writer, which
+    // paths::sameFileOnStick() trusts only where a kept listing cannot
+    // mislead it.
+    mutable paths::FolderNames m_walkFolders;
 
     // An edit that is all or nothing (addTrack(), setTrackTempoAndKey()):
     // the pages it writes are taken aside before their first write and put

@@ -4165,10 +4165,9 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
         }
         return ids;
     }
-    paths::FolderNames folders;
     for (const auto &[id, path] : trackFilePaths()) {
         if (const auto [joined, key] = readersFile(stickRoot, path); key == wanted) {
-            take(id, joined, folders);
+            take(id, joined, m_walkFolders);
         }
     }
     return ids;

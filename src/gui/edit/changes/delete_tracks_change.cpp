@@ -214,8 +214,9 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         // EngineTrackFileIndex), OneLibrary by its rows' paths here. All
         // three leave out a row in another spelling whose file the stick's
         // folders say is another one (a case-sensitive stick holding
-        // "A.mp3" beside "a.mp3", paths::sameFileOnStick()), so no library
-        // keeps a file's row that another removes.
+        // "A.mp3" beside "a.mp3", paths::sameFileOnStick()), by one rule,
+        // so the three agree on such a row wherever the folders can
+        // answer; where they cannot, all three go by the key.
         //
         // One rule for all three libraries, before anything is removed:
         // every row of the file's key is the file, however many spellings
