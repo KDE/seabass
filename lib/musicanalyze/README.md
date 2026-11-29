@@ -7,7 +7,8 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # musicanalyze
 
 Finds the beat grid, the tempo, the musical key and a three-band waveform
-of a track from its decoded audio. Written for Seabass and kept apart
+of a track from its decoded audio, and, given a grid, two measures for
+finding tracks that mix well together. Written for Seabass and kept apart
 from it on purpose: C++20, the standard library, and no dependency on the
 rest of this repository, so another project can carry the directory as it
 is.
@@ -62,6 +63,27 @@ and `KeyAnalyzer` (key.hpp), `waveformFromSamples()` and `WaveformMeter`
 (waveform.hpp). The headers say what each listens to and how it decides.
 Decoding is the caller's: the library takes samples, not files.
 
+## Mixing measures (experimental)
+
+`measureMix()` and `MixMeter` (mix.hpp) take two measures of a track on
+a beat grid the caller gives (from the track's library, or from
+`analyze()`): how long the body of the kick comes after its attack, and
+a picture of the groove, five bands' rises folded onto one bar.
+`kicksAlike()` and `grooveFit()` compare two tracks by them. They are
+not part of `analyze()`, and they have their own revision,
+`MixRevision`, in mix.hpp.
+
+Both were shown to be measurable on 751 tracks of a private collection:
+the kick's lag was steady through the track on 390 of them, and the
+groove fit of random pairs spreads widely. Neither has been tested by
+listening: nobody has yet confirmed that two tracks it says fit sound
+good mixed.
+
+Fed in pieces, a meter holds 5.3 MB a minute of music, and `finish()`
+takes some 19 MB a minute at its peak; audio over half an hour is
+refused, as are rates under 22050 Hz. A track of four minutes takes
+about 2 s on one core.
+
 ## What it costs
 
 Measured on one core of a desktop machine of 2024, optimized build: a
@@ -80,7 +102,7 @@ minute at 44.1 kHz.
 Any of:
 
 - `add_subdirectory(musicanalyze)` and link `musicanalyze::musicanalyze`.
-- Compile the five files in `src/` with `include/` on the include path.
+- Compile the six files in `src/` with `include/` on the include path.
   There is no generated header and no configure step.
 - Build and install it on its own (`cmake -S . -B build && cmake --build
   build && cmake --install build`), then `find_package(musicanalyze)`.
@@ -92,13 +114,18 @@ project around it uses.
 
 Two things are numbered, in `include/musicanalyze/version.hpp`:
 
-- The library's **version** (0.4.0) is about its interface. Before 1.0 a
+- The library's **version** (0.5.0) is about its interface. Before 1.0 a
   new minor version may change it.
 - A **revision** each for the grid, the key and the waveform is about
   results: it goes up with every change after which the same audio can
   give another result, and with no other. Store it beside a result and
   you know later which tracks an improved analyzer would do differently,
   and which code a wrong grid came from.
+- The mixing measures keep a revision of their own, `MixRevision` in
+  mix.hpp, and a guard of their own, `tests/mix_results.txt`, rather
+  than a place in `Revisions` and `tests/results.txt`: they are
+  experimental and change on their own, and the revisions an
+  application stores beside its analyses should not move with them.
 
 ## Tests
 
@@ -111,6 +138,15 @@ revision is hard to forget. After raising one, write the file again with
 Linux on x86-64; each number has a little room for another compiler's
 arithmetic, and if the test fails on your platform with the library
 unchanged, that is worth a report.
+
+`musicanalyze_mix_test` checks the mixing measures on audio it makes,
+and holds their results to `tests/mix_results.txt` as `musicanalyze_test`
+holds the analysis's to `tests/results.txt` (`--write` after raising
+`MixRevision`). It makes every sound a formula of time, so one track
+can be made at any rate: a kick's lag is measured where it was put, a
+grid moved off the attacks or audio at another rate gives the same
+result, pieces give the whole, a grid that does not fit is refused, and
+grooves that interlock fit better than grooves that collide.
 
 The larger tests (drummers who wander, tempo ranges, tunings, sample
 rates) are still in Seabass's own suite, `tests/seabass_grid_analyser_test.cpp`,

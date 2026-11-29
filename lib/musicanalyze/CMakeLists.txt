@@ -26,6 +26,7 @@ add_library(musicanalyze STATIC
     src/analysis.cpp
     src/grid.cpp
     src/key.cpp
+    src/mix.cpp
     src/version.cpp
     src/waveform.cpp
 )
@@ -53,11 +54,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(musicanalyze PRIVATE -ffp-contract=off)
 endif()
 
-# The grid analyzer filters a whole track ten times over: built optimized
-# even in a Debug build (GCC and Clang), so a test suite that analyzes
-# audio is not several times slower for it.
+# The grid analyzer filters a whole track ten times over, the mix meter
+# seven times: built optimized even in a Debug build (GCC and Clang), so a
+# test suite that analyzes audio is not several times slower for it.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set_source_files_properties(src/grid.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+    set_source_files_properties(src/grid.cpp src/mix.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 
 get_directory_property(_musicanalyze_has_parent PARENT_DIRECTORY)
@@ -79,6 +80,10 @@ if(MUSICANALYZE_TESTS)
     target_link_libraries(musicanalyze_test PRIVATE musicanalyze)
     set_target_properties(musicanalyze_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     add_test(NAME musicanalyze_test COMMAND musicanalyze_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/results.txt")
+    add_executable(musicanalyze_mix_test tests/mix_test.cpp)
+    target_link_libraries(musicanalyze_mix_test PRIVATE musicanalyze)
+    set_target_properties(musicanalyze_mix_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    add_test(NAME musicanalyze_mix_test COMMAND musicanalyze_mix_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/mix_results.txt")
 endif()
 
 # Installed only where it is the project being built: carried inside
