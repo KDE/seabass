@@ -434,11 +434,12 @@ bool sameCueSet(const std::vector<domain::CuePoint> &a, const std::vector<domain
     return true;
 }
 
-// export.pdb's track rows by their file, read once for a save: which rows
-// a file has does not change while Analyse again writes tempos and keys.
-// export.pdb as it was when the save began, read once for the save's
-// look at each file's rows; found by trackIdsForFile(), the rule the
-// rows written are found by, so the rows looked at are the rows written.
+// export.pdb as the first Analyse again of a save finds it on the stick,
+// read once for the save's look at each file's rows and the analysis
+// files they name, by trackIdsForFile(). The rows written are looked up
+// again in the save's own export.pdb before anything is written, and a
+// file whose rows there are not these is left alone: a change earlier in
+// the save may have added or pointed a row at it since.
 struct PdbRowsByFile
 {
     explicit PdbRowsByFile(const std::string &pdb)
@@ -878,6 +879,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             bool unreadable = false;
         };
         std::vector<RowCues> deviceLibraryRows;
+        // export.pdb's rows of the file whose analysis files were looked
+        // at: the only rows that get its tempo and key.
+        std::vector<std::uint32_t> pdbIdsLookedAt;
         std::vector<RowCues> oneLibraryRows;
         std::set<std::string> declaredFiles;
         for (const AnalysisFileOf &of : m_analysisFiles) {
@@ -895,6 +899,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 "track-reanalysis:pdb-rows:" + application::normalizedPathKey(pioneer),
                 [&]() { return std::make_unique<PdbRowsByFile>(exportPdbUnder(pioneer)); });
             const std::vector<std::uint32_t> ids = byFile.writer.trackIdsForFile(pioneer, m_audioFile);
+            pdbIdsLookedAt = ids;
             if (!ids.empty()) {
                 const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
                 const auto source = infrastructure::rekordbox::anlzSourceForPioneerRoot(pioneer);
@@ -1124,6 +1129,22 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         if (toDeviceLibrary) {
             rekordboxSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, m_itemCountHint, Label);
             pdbRows.emplace(exportPdbUnder(rekordboxSession->writeRoot()));
+            // The rows to be written, in the save's own export.pdb, are the
+            // rows looked at above, or nothing is written: a row added or
+            // pointed at the file earlier in this save would get the new
+            // tempo over a grid in analysis files nobody looked at, and a
+            // row gone would leave the files written for a row that is not
+            // there.
+            std::vector<std::uint32_t> toWriteIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
+            std::vector<std::uint32_t> lookedAt = pdbIdsLookedAt;
+            std::sort(toWriteIds.begin(), toWriteIds.end());
+            std::sort(lookedAt.begin(), lookedAt.end());
+            if (toWriteIds != lookedAt) {
+                leftAlone("left as it is, nothing written: its rows in export.pdb changed in this save since they "
+                          "were looked at (" + std::to_string(lookedAt.size()) + " then, "
+                          + std::to_string(toWriteIds.size()) + " now)");
+                return ChangeOutcome::skip();
+            }
         }
         // The record of the track's kept original, as this change leaves it
         // before anything of the track is written (nullopt: none kept).
@@ -1276,7 +1297,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                     }
                 }
                 if (pdbRows) {
-                    for (const std::uint32_t row : pdbRows->trackIdsForFile(pioneer, m_audioFile)) {
+                    for (const std::uint32_t row : pdbIdsLookedAt) {
                         if (const auto values = pdbRows->trackTempoAndKeyId(row)) {
                             entry.rows.push_back({"rekordbox", row, values->tempo, values->keyId, values->keyName});
                         }
@@ -1334,9 +1355,10 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         if (toDeviceLibrary) {
             FormatWriteSession &session = *rekordboxSession;
             infrastructure::rekordbox::PdbRowWriter &rows = *pdbRows;
-            // Every row the reader lists for the file, in any spelling: the
-            // rows whose analysis files were looked at above.
-            const std::vector<std::uint32_t> ids = rows.trackIdsForFile(pioneer, m_audioFile);
+            // The rows whose analysis files were looked at above, which
+            // the save's export.pdb lists for the file as well (checked
+            // before the first write).
+            const std::vector<std::uint32_t> &ids = pdbIdsLookedAt;
             int keys = 0;
             for (const std::uint32_t row : ids) {
                 bool rowTookKey = false;
