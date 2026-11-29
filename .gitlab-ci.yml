@@ -1251,9 +1251,17 @@ linux:package:
     - seabass_release_from_tag . "$CI_COMMIT_TAG"
     # SEABASS_PUBLISHED_BUILD: a package to hand out, so even a dev one
     # checks for updates (see CMakeLists.txt).
+    # SEABASS_FFMPEG_DECODER=OFF, said here because a published build
+    # refuses to lose Seabass's own decoder silently: this package uses the
+    # distribution's libraries, and FFmpeg's change their names with every
+    # major version (libavformat.so.60 on Ubuntu 24.04, another on 26.04),
+    # so a binary linked to this image's would not start on the other.
+    # Until FFmpeg goes into lib/ beside TagLib, or is linked in as the
+    # macOS package does, this package decodes through Qt Multimedia.
     - cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
         -DSEABASS_LIBDJINTEROP_TESTS=OFF -DSEABASS_TESTS=OFF
         -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON
+        -DSEABASS_FFMPEG_DECODER=OFF
     - cmake --build build-rel --target seabass seabass-cli
     - name="seabass-${SEABASS_VERSION}_${SEABASS_CHANNEL}_linux"
     - mkdir -p "stage/$name/bin" package-out

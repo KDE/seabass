@@ -41,6 +41,12 @@ class subinfo(info.infoclass):
         self.runtimeDependencies["libs/qt/qtdeclarative"] = None
         self.runtimeDependencies["libs/qt/qtmultimedia"] = None
         self.runtimeDependencies["libs/qt/qtsvg"] = None
+        # Seabass's own decoder links FFmpeg's libraries itself
+        # (SEABASS_FFMPEG_DECODER, ffmpeg_pcm_source.hpp). They are in the
+        # root already, by way of qtmultimedia; named here so that a change
+        # in that recipe cannot take them away unnoticed. A published build
+        # refuses to configure without them.
+        self.runtimeDependencies["libs/ffmpeg"] = None
         self.runtimeDependencies["libs/zlib"] = None
         self.runtimeDependencies["libs/sqlite"] = None
         # Loaded via LoadLibrary/dlopen at runtime, never linked (see

@@ -1129,6 +1129,21 @@ if(TARGET Qt6::Multimedia)
         set_target_properties(seabass_audio_ffmpeg PROPERTIES POSITION_INDEPENDENT_CODE ON)
         message(STATUS "Analysis decoder: FFmpeg's libraries (libavformat, libavcodec, libavutil found)")
     else()
+        # A package to hand out never loses the decoder by accident: what
+        # it would decode through instead is Qt Multimedia's, whose start
+        # sometimes never answers and, on a newer FFmpeg, crashes in
+        # libswresample. A change in a build image or a packaging recipe
+        # that takes FFmpeg's headers away fails here, where it is seen,
+        # and not in a DJ's analysis. A package that is to go without says
+        # so itself with -DSEABASS_FFMPEG_DECODER=OFF.
+        if(SEABASS_PUBLISHED_BUILD AND SEABASS_FFMPEG_DECODER)
+            message(FATAL_ERROR
+                "A published build (SEABASS_PUBLISHED_BUILD) was asked for with Seabass's own decoder "
+                "(SEABASS_FFMPEG_DECODER, on by default), but pkg-config finds no libavformat >= 59.27.100, "
+                "libavcodec >= 59.37.100 and libavutil >= 57.28.100. Give the build FFmpeg's development "
+                "files, or pass -DSEABASS_FFMPEG_DECODER=OFF to make a package that decodes through Qt "
+                "Multimedia, knowingly.")
+        endif()
         message(STATUS "Analysis decoder: Qt Multimedia (no libavformat, libavcodec, libavutil by pkg-config, or switched off)")
     endif()
     add_library(seabass_audio_qt STATIC
