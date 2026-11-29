@@ -15,6 +15,7 @@
 #include "domain/track.hpp"
 #include <optional>
 
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -297,5 +298,14 @@ FormatWriteSession *existingFormatWriteSession(SaveContext &ctx, const std::stri
 // true, and so never opens the file any other way. One that has to,
 // within its own apply(), calls SaveContext::landHeldWrites() first.
 infrastructure::rekordbox::PdbRowWriter &sharedPdbRows(SaveContext &ctx, const FormatWriteSession &session);
+
+// The save's one lookup of Engine rows by file for the library `session`
+// writes (its writeRoot(), paths relative to its realRoot()), shared by
+// every change that asks: the rows' paths are read once and kept while
+// the library has no row added (EngineTrackFileIndex), so a playlist of a
+// thousand tracks does not read the Track table a thousand times. A row
+// a change earlier in the save added is found. Closed with the save's
+// other shared() resources when a change goes back.
+infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext &ctx, const FormatWriteSession &session);
 
 }  // namespace seabass::gui

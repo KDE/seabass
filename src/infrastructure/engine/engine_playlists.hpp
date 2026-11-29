@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -120,9 +121,60 @@ std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot);
 // Read live by default (ReadFor::Writing): a save looks up the rows it is
 // writing. A look that only reads the stick passes ReadFor::Reading and
 // reads its shared read copy (#110).
+//
+// By the exact bytes of the path, the row's own spelling first (#103):
+// the rows setEngineTrackPath() points elsewhere, where two rows that
+// differ only in case are two rows. A change finding the rows the reader
+// lists for a file uses EngineTrackFileIndex.
 std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot, const std::string &realLibraryPath,
                                                 const std::string &filePath,
                                                 ReadFor purpose = ReadFor::Writing);
+
+// The rows the Engine reader lists for a file, for many files of one
+// library (#152): every row whose path, joined to `realLibraryPath`
+// lexically as the reader joins it, has the file's
+// application::normalizedPathKey, so "../Contents//x.mp3", an absolute
+// path or another letter case is found for the file as the reader lists
+// it. Every one of them is the file. With them the rows
+// engineTrackIdsForFile() finds, so no lookup finds fewer rows than that
+// one. Ascending by id. Reads every row's path once rather than once per
+// file.
+//
+// What it read is kept between calls and checked against the library on
+// each one without reading the rows again: a row added since is told by
+// the Track table's AUTOINCREMENT counter (sqlite_sequence), which moves
+// on every insert and never back, and then the rows above what it said
+// before are read (all of them when it went back: a library put back); each
+// row the kept keys name for the file is read again by id and kept only
+// while its path still has the file's key, which drops a row removed or
+// pointed elsewhere since; and the exact lookups are made live every
+// time, which finds a row pointed at the file since in the file's own or
+// the disk's spelling. What it cannot see is a row pointed at the file
+// since in a third spelling: nothing in Seabass writes one (a relink
+// writes the disk's spelling, setEngineTrackPath()).
+//
+// A library without Database2/m.db (Engine 1.x) is looked up by the exact
+// lookup alone, as before.
+class EngineTrackFileIndex
+{
+public:
+    EngineTrackFileIndex(std::string databaseRoot, std::string realLibraryPath, ReadFor purpose = ReadFor::Writing);
+
+    // The rows of `filePath` (absolute). Throws when the library cannot
+    // be read.
+    std::vector<std::int64_t> idsForFile(const std::string &filePath);
+
+private:
+    std::string m_databaseRoot;
+    std::string m_realLibraryPath;
+    ReadFor m_purpose;
+    // The database file read last, the counter it had then (nullopt when
+    // it had none to read), and its rows' ids by key.
+    std::string m_readFrom;
+    std::optional<std::int64_t> m_sequence;
+    bool m_read = false;
+    std::map<std::string, std::vector<std::int64_t>> m_idsByKey;
+};
 
 // Points every Track row for `filePath` at `newFilePath` instead (#103),
 // both absolute on the stick, in the library at `databaseRoot` by the

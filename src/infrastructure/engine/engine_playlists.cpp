@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -19,6 +20,7 @@
 #include <djinterop/djinterop.hpp>
 #include <sqlite3.h>
 
+#include "application/path_key.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -248,6 +250,176 @@ std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot,
         ids.push_back(t.id());
     }
     return ids;
+}
+
+namespace
+{
+
+// normalizedPathKey of the path the Engine reader makes of a row's
+// stored path: joined to the library folder and normalised lexically.
+// Empty when it cannot be made (bytes that are not UTF-8, which the
+// reader could not list either).
+std::string readersKey(const std::filesystem::path &library, const std::string &stored)
+{
+    try {
+        return application::normalizedPathKey(pathToUtf8((library / pathFromUtf8(stored)).lexically_normal()));
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+// A read-only connection to one m.db, closed with this.
+class ReadOnlyDb
+{
+public:
+    explicit ReadOnlyDb(const std::string &file)
+        : m_file(file)
+    {
+        if (sqlite3_open_v2(file.c_str(), &m_db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+            const std::string why = m_db ? sqlite3_errmsg(m_db) : "out of memory";
+            sqlite3_close(m_db);
+            throw std::runtime_error("engine: could not open " + file + ": " + why);
+        }
+        sqlite3_busy_timeout(m_db, 5000);
+    }
+    ~ReadOnlyDb() { sqlite3_close(m_db); }
+    ReadOnlyDb(const ReadOnlyDb &) = delete;
+    ReadOnlyDb &operator=(const ReadOnlyDb &) = delete;
+
+    // Runs `sql` with `bind` binding its parameters, `row` called for
+    // each row. False when it cannot be prepared (a table that is not
+    // there); throws when a step fails.
+    bool each(const char *sql, const std::function<void(sqlite3_stmt *)> &bind,
+              const std::function<void(sqlite3_stmt *)> &row)
+    {
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            sqlite3_finalize(stmt);
+            return false;
+        }
+        bind(stmt);
+        int rc = SQLITE_ROW;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            row(stmt);
+        }
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE) {
+            throw std::runtime_error("engine: could not read the tracks' paths in " + m_file + ": "
+                                     + sqlite3_errmsg(m_db));
+        }
+        return true;
+    }
+
+private:
+    std::string m_file;
+    sqlite3 *m_db = nullptr;
+};
+
+std::string columnText(sqlite3_stmt *stmt, int column)
+{
+    const auto *t = reinterpret_cast<const char *>(sqlite3_column_text(stmt, column));
+    return t ? std::string(t) : std::string();
+}
+
+}  // namespace
+
+EngineTrackFileIndex::EngineTrackFileIndex(std::string databaseRoot, std::string realLibraryPath, ReadFor purpose)
+    : m_databaseRoot(std::move(databaseRoot)), m_realLibraryPath(std::move(realLibraryPath)), m_purpose(purpose)
+{
+}
+
+std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath)
+{
+    // Live for a save, else from the shared read copy when a read would
+    // write beside m.db (#110).
+    const StickDatabaseRead read = StickDatabaseRead::engine(m_databaseRoot, StickDatabaseRead::IfNoCopy::Make, m_purpose);
+    const std::string file = pathToUtf8(pathFromUtf8(read.rootUtf8()) / "Database2" / "m.db");
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(pathFromUtf8(file), ec)) {
+        auto db = djinterop::engine::load_database(read.rootUtf8());
+        std::vector<std::int64_t> ids;
+        for (const auto &t : tracksForFile(db, filePath, m_realLibraryPath)) {
+            ids.push_back(t.id());
+        }
+        std::sort(ids.begin(), ids.end());
+        return ids;
+    }
+
+    ReadOnlyDb db(file);
+    const auto none = [](sqlite3_stmt *) {};
+    std::optional<std::int64_t> sequence;
+    db.each("SELECT seq FROM sqlite_sequence WHERE name = 'Track'", none,
+            [&](sqlite3_stmt *stmt) { sequence = sqlite3_column_int64(stmt, 0); });
+    const std::filesystem::path library = pathFromUtf8(m_realLibraryPath);
+    // Only the rows added since when the counter moved on: AUTOINCREMENT
+    // gives every new row an id above every id the table has had, so the
+    // rows read before are still the ones below it. Everything again when
+    // the counter went back (a library put back) or was not there.
+    const bool onlyNew = m_read && m_readFrom == file && m_sequence && sequence && *sequence > *m_sequence;
+    if (!m_read || m_readFrom != file || m_sequence != sequence) {
+        std::map<std::string, std::vector<std::int64_t>> byKey = onlyNew ? std::move(m_idsByKey)
+                                                                         : std::map<std::string, std::vector<std::int64_t>>();
+        m_read = false;
+        if (!db.each(
+                "SELECT id, path FROM Track WHERE path IS NOT NULL AND path <> '' AND id > ?1 ORDER BY id",
+                [&](sqlite3_stmt *stmt) { sqlite3_bind_int64(stmt, 1, onlyNew ? *m_sequence : INT64_MIN); },
+                [&](sqlite3_stmt *stmt) {
+                    if (const std::string key = readersKey(library, columnText(stmt, 1)); !key.empty()) {
+                        byKey[key].push_back(sqlite3_column_int64(stmt, 0));
+                    }
+                })) {
+            throw std::runtime_error("engine: " + file + " has no Track table to read");
+        }
+        m_idsByKey = std::move(byKey);
+        m_readFrom = file;
+        m_sequence = sequence;
+        m_read = true;
+    }
+
+    std::set<std::int64_t> ids;
+    std::string wanted;
+    try {
+        wanted = application::normalizedPathKey(filePath);
+    } catch (const std::exception &) {
+    }
+    if (!wanted.empty()) {
+        if (const auto kept = m_idsByKey.find(wanted); kept != m_idsByKey.end()) {
+            for (const std::int64_t id : kept->second) {
+                db.each(
+                    "SELECT path FROM Track WHERE id = ?1", [&](sqlite3_stmt *stmt) { sqlite3_bind_int64(stmt, 1, id); },
+                    [&](sqlite3_stmt *stmt) {
+                        if (readersKey(library, columnText(stmt, 0)) == wanted) {
+                            ids.insert(id);
+                        }
+                    });
+            }
+        }
+    }
+
+    // The exact lookup, as tracksForFile() makes it: by the row's own
+    // spelling, and by the disk's only when that finds none.
+    const auto byPath = [&](const std::string &path) {
+        bool any = false;
+        db.each(
+            "SELECT id FROM Track WHERE path = ?1",
+            [&](sqlite3_stmt *stmt) { sqlite3_bind_text(stmt, 1, path.c_str(), -1, SQLITE_TRANSIENT); },
+            [&](sqlite3_stmt *stmt) {
+                ids.insert(sqlite3_column_int64(stmt, 0));
+                any = true;
+            });
+        return any;
+    };
+    const auto lexical =
+        pathFromUtf8(filePath).lexically_normal().lexically_relative(pathFromUtf8(paths::normalStickRoot(m_realLibraryPath)));
+    const std::string own = pathToGenericUtf8(lexical);
+    if (own.empty() || own == "." || !byPath(own)) {
+        const auto resolved = std::filesystem::relative(pathFromUtf8(filePath), library, ec);
+        const std::string disk = pathToGenericUtf8(resolved);
+        if (!ec && !resolved.empty() && disk != own) {
+            byPath(disk);
+        }
+    }
+    return std::vector<std::int64_t>(ids.begin(), ids.end());
 }
 
 int setEngineTrackPath(const std::string &databaseRoot, const std::string &realLibraryPath,

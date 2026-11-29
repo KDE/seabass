@@ -572,6 +572,16 @@ struct HeldPdbRows
 
 }  // namespace
 
+infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext &ctx, const FormatWriteSession &session)
+{
+    return ctx.shared<infrastructure::engine::EngineTrackFileIndex>(
+        "engine-track-files:" + application::normalizedPathKey(session.writeRoot()) + "\n"
+            + application::normalizedPathKey(session.realRoot()),
+        [&]() {
+            return std::make_unique<infrastructure::engine::EngineTrackFileIndex>(session.writeRoot(), session.realRoot());
+        });
+}
+
 infrastructure::rekordbox::PdbRowWriter &sharedPdbRows(SaveContext &ctx, const FormatWriteSession &session)
 {
     const std::string pdb = pathToUtf8(pathFromUtf8(session.writeRoot()) / "rekordbox" / "export.pdb");

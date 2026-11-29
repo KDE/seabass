@@ -5,6 +5,7 @@
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/pdb_row_encoding.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 #include <algorithm>
 #include <zlib.h>
@@ -2906,6 +2907,32 @@ std::string trimmedPath(std::string path)
     return path;
 }
 
+// normalizedPathKey of `storedPath`, a row's file_path, joined to the
+// stick at `stickRoot` as the readers join it (trackFilePathOnStick()):
+// the key the readers list the row's file under. Empty when there is no
+// path, or it cannot be made (bytes that are not UTF-8, which the
+// readers could not list either).
+std::string readersFileKey(const std::string &stickRoot, const std::string &storedPath)
+{
+    const std::string trimmed = trimmedPath(storedPath);
+    if (trimmed.empty()) {
+        return {};
+    }
+    try {
+        return application::normalizedPathKey(trackFilePathOnStick(stickRoot, trimmed));
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+void noteFileKey(std::map<std::string, std::vector<uint32_t>> &ids, const std::string &stickRoot, uint32_t id,
+                 const std::string &storedPath)
+{
+    if (const std::string key = readersFileKey(stickRoot, storedPath); !key.empty()) {
+        ids[key].push_back(id);
+    }
+}
+
 }  // namespace
 
 PdbRowWriter::WorkCounts PdbRowWriter::workCountsForTesting()
@@ -2930,6 +2957,9 @@ void PdbRowWriter::noteTrackRow(TrackTableIndex &index, uint32_t id, const std::
     index.rowsInOrder[order] = {id, path};
     index.byPathKey[application::normalizedPathKey(path)].insert(order);
     index.idsByPath[trimmedPath(path)].push_back(id);
+    if (index.byFileKey.stickRoot) {
+        noteFileKey(index.byFileKey.ids, *index.byFileKey.stickRoot, id, path);
+    }
     try {
         index.byAnalysisKey[application::normalizedPathKey(analyzePath())].insert(order);
     } catch (const std::exception &e) {
@@ -4055,6 +4085,44 @@ std::vector<uint32_t> PdbRowWriter::trackIdsWithFilePath(const std::string &path
                 }
             }
         });
+    }
+    return ids;
+}
+
+std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const
+{
+    std::string wanted;
+    try {
+        wanted = application::normalizedPathKey(file);
+    } catch (const std::exception &) {
+        return {};
+    }
+    if (wanted.empty()) {
+        return {};
+    }
+    // The readers' spelling of the stick root, so a row joins to the
+    // same path here as there.
+    const std::string stickRoot = paths::normalStickRootForCatalogPath(pioneerRoot);
+    if (m_indexed && m_format == Format::Export) {
+        TrackTableIndex &tracks = trackIndex();
+        if (!tracks.unreadablePath.empty()) {
+            std::rethrow_exception(tracks.unreadablePath.begin()->second.error);
+        }
+        if (tracks.byFileKey.stickRoot != stickRoot) {
+            tracks.byFileKey = {};
+            tracks.byFileKey.stickRoot = stickRoot;
+            for (const auto &[order, row] : tracks.rowsInOrder) {
+                noteFileKey(tracks.byFileKey.ids, stickRoot, row.first, row.second);
+            }
+        }
+        const auto found = tracks.byFileKey.ids.find(wanted);
+        return found == tracks.byFileKey.ids.end() ? std::vector<uint32_t>() : found->second;
+    }
+    std::vector<uint32_t> ids;
+    for (const auto &[id, path] : trackFilePaths()) {
+        if (readersFileKey(stickRoot, path) == wanted) {
+            ids.push_back(id);
+        }
     }
     return ids;
 }

@@ -568,6 +568,19 @@ public:
     // export.pdb spells it ("/Contents/Artist/track.mp3"), space padding
     // ignored. More than one when the file was imported twice.
     std::vector<uint32_t> trackIdsWithFilePath(const std::string &pathOnStick) const;
+    // The ids of the track rows the readers list for `file`, absolute on
+    // the stick whose PIONEER folder is `pioneerRoot` (the real one, also
+    // when this writer edits a scratch copy): every row whose file_path,
+    // joined to the stick as the readers join it (trackFilePathOnStick()),
+    // has the file's application::normalizedPathKey, in table order. So a
+    // row stored as "//Contents/x.mp3", "/Contents/./x.mp3" or in another
+    // letter case is found for the file, as the readers list it. Every
+    // one of them is the file; more than one when the file was imported
+    // twice or is stored in two spellings. The first call for a stick
+    // reads every row's path once; the answer is kept and follows the
+    // rows this writer adds or removes after. Throws as
+    // trackIdsWithFilePath() does when a row's file_path cannot be read.
+    std::vector<uint32_t> trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const;
     // Every present track row's id and file_path as stored, space padding
     // trimmed, in table order: for a caller that matches rows to a file by
     // its own rule rather than by the exact bytes. Throws as
@@ -844,6 +857,19 @@ private:
         std::map<std::string, std::set<std::uint64_t>> byAnalysisKey;
         // Ids by file_path as stored, trailing blanks trimmed, in order.
         std::map<std::string, std::vector<uint32_t>> idsByPath;
+        // Ids by the file a row names, for trackIdsForFile(): by
+        // normalizedPathKey of file_path joined to `stickRoot` as the
+        // readers join it, in order. Made by the first call for a stick
+        // root and kept up to date by noteTrackRow() from then on. Made
+        // from rowsInOrder, which is compared, so it is not compared
+        // itself: an index built fresh has none until it is asked.
+        struct FileKeys
+        {
+            std::optional<std::string> stickRoot;
+            std::map<std::string, std::vector<uint32_t>> ids;
+            bool operator==(const FileKeys &) const { return true; }
+        };
+        FileKeys byFileKey;
         // Places of the rows whose file_path, or (of a row whose file_path
         // reads) whose analyze_path, the parser cannot read, with what it
         // threw: the walks the index replaced read those strings only when
