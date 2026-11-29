@@ -53,6 +53,9 @@
 //     nothing written, saying why in the log and the save's summary,
 //     rather than the new tempo going onto a row whose analysis files
 //     nobody looked at.
+// 14. Analyse again of a track one of whose rows names, since it was
+//     staged, an analysis file that was not the track's: nothing written,
+//     and the save's summary says why.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -1049,6 +1052,56 @@ int main(int argc, char **argv)
         invalidate();
         require(!infrastructure::rekordbox::PdbRowWriter(pdbFile).trackExists(planted->row), "13: Undo takes the row away");
         std::cout << "case 13 (a row given to the file earlier in the save: Analyse again writes nothing) OK\n";
+    }
+
+    // 14. A row naming an analysis file that was not the track's when it
+    //     was analysed: given to the file after Analyse again was staged.
+    {
+        analyseAgain(QStringLiteral("Spelled"), false);
+        // The track's own analysis files copied to a folder no row names.
+        const std::string otherDat = "/PIONEER/USBANLZ/P999/00000001/ANLZ0000.DAT";
+        const fs::path otherFolder = stick.root / "PIONEER" / "USBANLZ" / "P999" / "00000001";
+        fs::create_directories(otherFolder);
+        for (const char *extension : {"DAT", "EXT"}) {
+            fs::copy_file(anlzOf(spelled, extension), otherFolder / (std::string("ANLZ0000.") + extension),
+                          fs::copy_options::overwrite_existing);
+        }
+        std::uint32_t planted = 0;
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            const std::string stored = "/Contents/UnknownArtist/UnknownAlbum/./" + spelled;
+            const std::string head = "/Contents/Planted";
+            infrastructure::rekordbox::PdbRowWriter::NewTrack track;
+            track.pathOnStick = head + std::string(stored.size() - head.size() - 1 - spelled.size(), 'x') + "/" + spelled;
+            track.title = "planted";
+            track.analyzePath = otherDat;
+            track.date = "2026-11-29";
+            planted = rows.addTrack(track);
+            std::string refusal;
+            require(rows.setTrackFilePath(planted, spelled, stored, &refusal), "14: the row planted: " + refusal);
+            require(rows.commit(), "14: export.pdb written");
+        }
+        const std::size_t logBefore = logText().size();
+        const QVariantMap summary = saveNow();
+        require(summary.value("error").toString().isEmpty(), "14: the save lands");
+        require(logText().substr(logBefore).find("which was not one of the track's when it was analysed") != std::string::npos,
+                "14: Analyse again leaves the track alone, saying why in the log");
+        require(summary.value("notes").toString().contains(
+                    QStringLiteral("One track was not analysed again: one of its rows in rekordbox now names an "
+                                   "analysis file that was not its own when it was analysed")),
+                "14: the summary says why: " + summary.value("notes").toString().toStdString());
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            require(bytesOf(anlzOf(spelled, extension)) == spelledOriginal[extension],
+                    std::string("14: the .") + extension + " is not written");
+        }
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            require(rows.removeTrack(planted) && rows.commit(), "14: the planted row taken away again");
+        }
+        fs::remove_all(stick.root / "PIONEER" / "USBANLZ" / "P999");
+        invalidate();
+        std::cout << "case 14 (a row naming an analysis file that was not the track's: Analyse again writes nothing, "
+                     "and the summary says why) OK\n";
     }
 
     // 11. A stick that goes takes its counts along, told by the

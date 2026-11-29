@@ -46,6 +46,12 @@
 // 13. Delete Tracks of a.mp3 beside A.mp3, with a row of each in every
 //     library: where they are two files, only a.mp3's rows go, in all
 //     three alike; where the filesystem folds case, every row goes.
+// 14. The folders' answer itself: a file made in the other case after the
+//     folder was listed is seen; two folders in two spellings are two
+//     places and one folder is one; one real folder in another spelling
+//     is one place where the filesystem folds case and cannot be answered
+//     where it does not; neither spelling listed, and relative paths,
+//     cannot be answered.
 //
 // Analyse again and Restore original analysis at Save are in
 // original_analysis_restore_test (case 12). Copy Analysis calls the Engine
@@ -600,6 +606,9 @@ int main(int argc, char **argv)
                         + (indexed ? " (indexed)" : " (walked)"));
         }
         fs::remove(link);
+#else
+        std::cout << "keyed_row_lookup_test: 10: the stick root given through a link is not checked on Windows, "
+                     "which makes no symlink without rights a test cannot count on\n";
 #endif
     }
 
@@ -750,6 +759,73 @@ int main(int argc, char **argv)
         require(!engineLeft.count(lowerE) && engineLeft.count(upperE) == (twoFiles ? 1u : 0u), "13: Engine's rows" + how);
         require(!oneLibraryLeft.count(oneLibraryRows[1]) && oneLibraryLeft.count(oneLibraryRows[0]) == (twoFiles ? 1u : 0u),
                 "13: OneLibrary's rows" + how);
+    }
+
+    // 14. The folders' answer itself (paths::sameFileOnStick()).
+    if (run(14)) {
+        namespace paths = infrastructure::paths;
+        const fs::path contents = stick.at.root / "Contents";
+        const bool twoFiles = holdsTwoFiles(contents / "CaseAsked", "14");
+        const std::string how = twoFiles ? " (case-sensitive)" : " (folds case)";
+        const auto write = [](const fs::path &file, const std::string &bytes) {
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << bytes;
+        };
+
+        // A listing kept from before a file in the other case was made in
+        // the folder: the folder is read again before "one file".
+        {
+            const fs::path folder = contents / "CaseLater";
+            write(folder / "M.mp3", "the upper case file");
+            paths::FolderNames folders;
+            require(folders.of(folder).has_value() && folders.of(folder)->count("M.mp3") == 1, "14: the folder listed");
+            write(folder / "m.mp3", "the lower case file");
+            require(paths::sameFileOnStick(pathToUtf8(folder / "M.mp3"), pathToUtf8(folder / "m.mp3"), folders)
+                        == std::optional<bool>(!twoFiles),
+                    "14: a file made since the folder was listed is seen" + how);
+        }
+
+        // Two names differing at once, in a folder name and the file's.
+        {
+            write(contents / "Twice" / "Inner" / "x.mp3", "one");
+            write(contents / "twice" / "INNER" / "x.mp3", "two");
+            paths::FolderNames folders;
+            require(paths::sameFileOnStick(pathToUtf8(contents / "Twice" / "Inner" / "x.mp3"),
+                                           pathToUtf8(contents / "twice" / "INNER" / "x.mp3"), folders)
+                        == std::optional<bool>(!twoFiles),
+                    "14: two folders in two spellings are two places, one folder is one" + how);
+            // Only one real folder: on a case-sensitive filesystem the
+            // other spelling names nothing, which cannot be answered.
+            write(contents / "Once" / "Inner" / "x.mp3", "one");
+            const auto once = paths::sameFileOnStick(pathToUtf8(contents / "Once" / "Inner" / "x.mp3"),
+                                                     pathToUtf8(contents / "once" / "INNER" / "x.mp3"), folders);
+            require(twoFiles ? !once.has_value() : once == std::optional<bool>(true),
+                    "14: one real folder in another spelling" + how);
+        }
+
+        // Neither spelling listed where they differ: on a filesystem that
+        // folds case both open the file and the folder lists a third
+        // spelling, which cannot be answered; on a case-sensitive one
+        // neither is there, which cannot be answered either.
+        {
+            write(contents / "Neither" / "x.mp3", "one");
+            paths::FolderNames folders;
+            require(!paths::sameFileOnStick(pathToUtf8(contents / "nEITHER" / "x.mp3"),
+                                            pathToUtf8(contents / "NEITHER" / "x.mp3"), folders)
+                         .has_value(),
+                    "14: neither spelling listed cannot be answered" + how);
+        }
+
+        // Relative paths are not asked of the folders, wherever the
+        // process is.
+        {
+            const fs::path before = fs::current_path();
+            fs::current_path(stick.at.root);
+            paths::FolderNames folders;
+            const auto relative = paths::sameFileOnStick("Contents/CaseAsked/A.mp3", "Contents/CaseAsked/a.mp3", folders);
+            fs::current_path(before);
+            require(!relative.has_value(), "14: relative paths cannot be answered");
+        }
     }
 
     std::cout << "keyed_row_lookup_test: all checks passed\n";
