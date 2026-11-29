@@ -130,22 +130,36 @@ constexpr int CheckStepsAfter = 4;
 // Measured with this rule by another analysis on 181 tracks, the burst
 // ending 50/66/91/103/119/132/143 ms after the click at 5/25/50/75/90/
 // 95/99 % (later than 150 ms on 0.6 %, never later than 200 ms); on the
-// lab's 751 tracks, 55/81/103/122/149/150/150 ms with the margin, at the
-// ceiling on 71 (in steps: median 6, 90 % 9, 99 % 10).
+// lab's 751 tracks, those led by their kick (see KickBurstTopByMs),
+// 54/79/100/116/137/149/150 ms with the margin, at the ceiling on 31 (in
+// steps: median 5, 90 % 8, 99 % 9.5).
 constexpr double KickFoldBeforeMs = 20.0;
 constexpr double KickFirstBurstByMs = 120.0;
 constexpr double KickBurstEndShare = 0.1;
 constexpr double KickLowEndMarginMs = 10.0;
 constexpr double KickLowEndCeilingMs = 150.0;
+// A first burst that tops later than this after the attack is not the
+// kick's: the lowest band is led by a bass note, and there is no kick's
+// low end to leave out. Measured by another analysis: a kick's burst
+// starts 20 ms after the click and tops at 57 ms at the median, by 102 ms
+// on 99 %; on the 63 of its 722 tracks not led by their kick, the burst
+// started at 75 ms and topped at 112 ms at the median (this analysis's
+// ends there: 59/84/104/122/150/150/150 ms at 5/25/50/75/90/95/99 %,
+// 10.7 % at the ceiling). On the lab's 751: of the 71 at the ceiling,
+// the tops lay at 79/98/106/117/119 ms (5/25/50/75/95 %), 40 later than
+// this; on the others at 56 ms at the median. 53 of the 751 are led so.
+constexpr double KickBurstTopByMs = 105.0;
 // The steps grooveFit() leaves out of the lowest band's comparison, where
 // a kick's low end sits: the step before each beat (a step is centered
 // on its place) to the last step its low end reaches, the wider of the
-// two tracks'. A track whose kick's end was not measured reaches step
-// KickDefaultLastStep (on 722 tracks measured by another analysis, 99 %
-// of kicks had stopped rising in 30 to 150 Hz by 5.4 steps); none
-// reaches past KickLatestLastStep, half a beat less a step.
+// two tracks'. None reaches past KickLatestLastStep, half a beat less a
+// step, and a track whose kick's end is unknown (too few kicks with a
+// body, or no burst found) reaches it: cutting more loses only bass,
+// cutting less lets a kick in. Every track's reaches KickSmallestLastStep
+// at least (the step before the beat, the beat and the two after); one
+// not led by its kick reaches that and no more.
 constexpr int KickStepsBefore = 1;
-constexpr int KickDefaultLastStep = 5;
+constexpr int KickSmallestLastStep = 2;
 constexpr int KickLatestLastStep = 11;
 
 // A grid's times are taken up to this far from the audio's start, in ms;
@@ -733,6 +747,10 @@ std::optional<double> lowEndAfter(const std::vector<double> &rise, const std::ve
     if (!(*first > floor)) {
         return std::nullopt;
     }
+    // Led by a bass note, not the kick: no kick's low end (0).
+    if (static_cast<double>(first - fold.begin() - before) / EnvelopeRate * 1000.0 > KickBurstTopByMs) {
+        return 0.0;
+    }
     const double threshold = floor + KickBurstEndShare * *first;
     const auto end = std::find_if(first, fold.end(), [threshold](double v) { return v <= threshold; });
     const double endMs = static_cast<double>(end - fold.begin() - before) / EnvelopeRate * 1000.0;
@@ -1173,10 +1191,10 @@ MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::sp
 int kickLastStep(const MixMeasures &m)
 {
     if (!m.kickLowEndMs || !(m.beatMs > 0.0)) {
-        return KickDefaultLastStep;
+        return KickLatestLastStep;
     }
     const double stepMs = m.beatMs / StepsPerBeat;
-    return std::clamp(static_cast<int>(std::ceil(*m.kickLowEndMs / stepMs)), 0, KickLatestLastStep);
+    return std::clamp(static_cast<int>(std::ceil(*m.kickLowEndMs / stepMs)), KickSmallestLastStep, KickLatestLastStep);
 }
 
 GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKickStep)

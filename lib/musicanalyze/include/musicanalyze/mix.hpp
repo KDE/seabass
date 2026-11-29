@@ -126,8 +126,9 @@ struct MixMeasures
     // Where the kick's rises in the lowest groove band end, in ms after
     // its attack: the first burst of that band's rises folded from the
     // kicks' attacks (those with a body, at least 16), with a margin, and
-    // never past 150 ms (what rises later is bass). None where too few
-    // kicks had a body, or no burst stood out.
+    // never past 150 ms (what rises later is bass); 0 where that band's
+    // first burst tops later than 105 ms, so is a bass note's and not the
+    // kick's. None where too few kicks had a body, or no burst stood out.
     std::optional<double> kickLowEndMs;
 
     // Each band's rises over the bars that have a kick, as a share of the
@@ -206,8 +207,8 @@ struct GrooveFit
 };
 
 // The last step of a beat a track's kick rises to in the lowest band, at
-// its own tempo: kickLowEndMs in steps of beatMs / 24; a
-// default where it was not measured.
+// its own tempo: kickLowEndMs in steps of beatMs / 24, two at least;
+// the latest, eleven, where it is unknown.
 int kickLastStep(const MixMeasures &m);
 
 // How well two grooves fit: the best of the four ways one bar can lie

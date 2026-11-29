@@ -652,6 +652,34 @@ void longKicksAreLeftOutWhereTheyLast()
     check(!grooveFit(offBeat, kickOnly).lowCompared, "and is not compared");
 }
 
+// The lowest band led by a bass note rising from about 90 ms after each
+// beat to its top at 125 ms, the kick's body above that band (100 Hz): no
+// kick's low end but the smallest window is left out, and the note is
+// bass.
+void aBassLedLowBandIsBass()
+{
+    Recipe recipe;
+    recipe.bodyHz = 100.0;
+    recipe.bassBetween = true;
+    recipe.bassAt = 0.095 / (60.0 / recipe.bpm);
+    const MixMeasures m = measured(make(recipe));
+    check(m.kickLowEndMs && *m.kickLowEndMs == 0.0,
+          "not led by the kick (low end " + (m.kickLowEndMs ? number(*m.kickLowEndMs) : std::string("none")) + ")");
+    check(kickLastStep(m) == 2, "the smallest window: " + std::to_string(kickLastStep(m)));
+    check(lowAwayFromTheKicks(m) >= MixNoBassBelow, "the note is bass (" + number(lowAwayFromTheKicks(m)) + ")");
+}
+
+// A track whose kicks have no body to fold: where they stop rising in the
+// lowest band is unknown, and the cautious window is taken.
+void anUnknownKickEndIsCautious()
+{
+    Recipe recipe;
+    recipe.body = false;
+    const MixMeasures m = measured(make(recipe));
+    check(!m.kickLowEndMs, "clicks without a body: no end measured");
+    check(kickLastStep(m) == 11, "the cautious window: " + std::to_string(kickLastStep(m)));
+}
+
 // A kick with a long tail (falling over 150 ms) and a bass note starting
 // under it: the bass is seen, the tail is not taken for kick.
 void aBassUnderALongTailIsSeen()
@@ -1052,6 +1080,8 @@ int main(int argc, char **argv)
     kicksAlikeAreWithinTheTolerance();
     longKicksAreLeftOutWhereTheyLast();
     aBassUnderALongTailIsSeen();
+    aBassLedLowBandIsBass();
+    anUnknownKickEndIsCautious();
     theFastRiseBiasByDecay();
     softKicksUnderLoudSixteenthsAreTaken();
     aDecoderOffsetIsInsideTheReach();
