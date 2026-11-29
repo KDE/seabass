@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <system_error>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -228,8 +229,15 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             where.holdingOthers << QString::fromLatin1(library);
         }
     };
+    // Whether a library's file is there. A file that cannot be asked
+    // about (a stick pulled, no permission) is not there: this is called
+    // from the GUI and must not throw.
+    const auto isThere = [](const std::string &file) {
+        std::error_code ec;
+        return std::filesystem::exists(pathFromUtf8(file), ec) && !ec;
+    };
     const std::string pioneer = pioneerRoot.toStdString();
-    if (!pioneer.empty() && std::filesystem::exists(pathFromUtf8(exportPdbOf(pioneer)))) {
+    if (!pioneer.empty() && isThere(exportPdbOf(pioneer))) {
         int count = 0;
         bool folder = false;
         bool holding = false;
@@ -256,7 +264,7 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
         note("onelibrary", count, folder, holding);
     }
     const std::string engine = enginePath.toStdString();
-    if (!engine.empty() && std::filesystem::exists(pathFromUtf8(engineDbOf(engine)))) {
+    if (!engine.empty() && isThere(engineDbOf(engine))) {
         int count = 0;
         bool holding = false;
         try {

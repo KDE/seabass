@@ -1066,4 +1066,42 @@ TestCase {
         verify(enginePlaylists.indexOf("Moved") >= 0 && enginePlaylists.indexOf("Mixed R") < 0, "Engine's renamed");
         verify(enginePlaylists.indexOf("Holder/Inside") >= 0, "the playlist inside Engine's Holder stays");
     }
+
+    // A name that is a folder in rekordbox and OneLibrary and, in Engine, a
+    // playlist holding others (Engine's shape of the same folder): renamed
+    // in Engine alone, the libraries would disagree on its name, so the
+    // rename is refused, saying why and what to do, and nothing changes.
+    function test_aFolderInTwoFormatsIsNotRenamed() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.plantFolder(stick, "Sets", library), library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Sets/A", ["rekordbox", "onelibrary", "engine"], 0).length, 0);
+        const before = {};
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            before[library] = JSON.stringify(stickFixture.playlistsIn(stick, library));
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Sets/A") >= 0, "precondition: " + library);
+        }
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Sets") >= 0, "precondition: " + library);
+        }
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        verify(!edited(browse, browse.renamePlaylist(pioneer, engine, "Sets", "Gigs")));
+        compare(browse.errorMessage, "\"Sets\" is not renamed. In rekordbox and OneLibrary it is a folder, and in "
+                + "Engine a playlist holding other playlists: renamed in Engine only, it would be \"Gigs\" there "
+                + "and still \"Sets\" in rekordbox and OneLibrary. Rename the folder in rekordbox and the playlist "
+                + "in Engine DJ instead.");
+        compare(session.pendingCount, 0, "nothing staged");
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            compare(JSON.stringify(stickFixture.playlistsIn(stick, library)), before[library], library + " unchanged");
+        }
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Sets") >= 0, library + ": the folder stays");
+        }
+    }
 }

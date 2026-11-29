@@ -684,6 +684,26 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath, const 
                    setErrorMessage(ambiguous(playlist, where.several));
                    return;
                }
+               // The same folder in two formats: a folder in rekordbox or
+               // OneLibrary, in Engine a playlist holding others. Renamed in
+               // Engine alone, it would have the new name there and the old
+               // one in the others. Refused whether or not the folder holds
+               // playlists itself: an empty folder left under the old name
+               // beside Engine's renamed one is the same split.
+               QStringList holding;
+               for (const QString &library : where.holdingOthers) {
+                   if (!where.folders.contains(library)) {
+                       holding << library;
+                   }
+               }
+               if (!where.folders.isEmpty() && !holding.isEmpty()) {
+                   setErrorMessage(QStringLiteral("\"%1\" is not renamed. In %2 it is a folder, and in %3 a playlist "
+                                                  "holding other playlists: renamed in %3 only, it would be "
+                                                  "\"%4\" there and still \"%1\" in %2. Rename the folder in "
+                                                  "rekordbox and the playlist in Engine DJ instead.")
+                                       .arg(playlist, spokenNames(where.folders), spokenNames(holding), renamed));
+                   return;
+               }
                // A folder of that name (rekordbox, OneLibrary) is not this
                // playlist: it keeps its name, and the person is told.
                QStringList libraries;

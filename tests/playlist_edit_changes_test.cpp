@@ -568,8 +568,8 @@ int main(int argc, char **argv)
     // 10. Renaming: Q1 to "Q One" in all three, read back by path with its
     //     tracks in their order; a name taken, an ambiguous path and an
     //     Engine library with a smart playlist filed by the name are left
-    //     alone, each said; a folder takes its children's paths along; a
-    //     name with "/" fails.
+    //     alone, each said; an Engine playlist holding another takes its
+    //     children's paths along; a name with "/" fails.
     {
         const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
         const std::string mdb = pathToUtf8(library / "Database2" / "m.db");
@@ -694,38 +694,24 @@ int main(int argc, char **argv)
         assert(result.appliedIds.size() == 1 && playlistWhereabouts(pioneerQ, libraryQ, "Q Two").having == all);
         assert(std::get<2>(orderIn("Q Two")) == std::get<2>(before) && "Engine's entries in their order");
 
-        // A folder: "Crate" holding "Inside" (with a02) in all three,
-        // renamed to "Box": rekordbox's and OneLibrary's folder is no
-        // playlist and keeps its name, said; Engine's "Crate" is a playlist
-        // holding "Inside", renamed, the child's path following, its track
-        // staying.
+        // An Engine playlist holding another: "Crate" holding "Inside"
+        // (with a02) in Engine only, renamed to "Box" there; the child's
+        // path follows and its track stays. (A name that is also a folder
+        // in rekordbox or OneLibrary is refused before staging, by Browse:
+        // tst_CueTablePage's test_aFolderInTwoFormatsIsNotRenamed.)
         {
-            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
-            const uint32_t crate = rows.createPlaylist(0, "Crate", true);
-            const uint32_t inside = rows.createPlaylist(crate, "Inside", false);
-            rows.appendPlaylistEntries(inside, {A02.pdbId});
-            assert(rows.commit());
-            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
-            w.createPlaylist("", "Crate", true);
-            w.createPlaylist("Crate", "Inside", false);
-            w.addToPlaylist("Crate/Inside", file(A02));
             infrastructure::engine::createEnginePlaylist(pathToUtf8(library), "Crate/Inside");
             infrastructure::engine::insertIntoEnginePlaylist(pathToUtf8(library), "Crate/Inside", engineId[A02.relative],
                                                              std::nullopt);
         }
-        assert(playlistWhereabouts(pioneerQ, libraryQ, "Crate/Inside").having == all);
-        mark = logText().size();
-        result = save(rename("Crate", "Box", all));
+        const QStringList engineOnly{QStringLiteral("engine")};
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Crate").holdingOthers == engineOnly);
+        result = save(rename("Crate", "Box", engineOnly));
         assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
-        const QStringList pioneerSide{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
-        assert(playlistWhereabouts(pioneerQ, libraryQ, "Box/Inside").having == QStringList{QStringLiteral("engine")}
-               && "Engine's child follows");
-        assert(playlistWhereabouts(pioneerQ, libraryQ, "Crate/Inside").having == pioneerSide && "the folders' stay");
-        assert(playlistWhereabouts(pioneerQ, libraryQ, "Crate").having == pioneerSide);
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Box/Inside").having == engineOnly && "Engine's child follows");
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Crate/Inside").having.isEmpty());
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Crate").having.isEmpty());
         assert(engineMembers(library, "Box/Inside") == std::vector<std::int64_t>{engineId[A02.relative]});
-        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Crate/Inside").size() == 1);
-        assert(logText().substr(mark).find("not renamed in \"Crate\" there: rekordbox's \"Crate\" is a folder")
-               != std::string::npos);
 
         // A name with a "/" fails, nothing written.
         {
@@ -742,7 +728,7 @@ int main(int argc, char **argv)
             assert(playlistWhereabouts(pioneerQ, libraryQ, " Padded").having.isEmpty() && "written nowhere");
         }
     }
-    std::cout << "case 10 (a playlist renamed in all three libraries; a folder keeps its name) OK\n";
+    std::cout << "case 10 (a playlist renamed in all three libraries; an Engine playlist holding another takes it along) OK\n";
 
     // 11. Which libraries have a row for a file, asked with the playlist
     //     in one lookup, as an add needs to know before it is staged: a01
