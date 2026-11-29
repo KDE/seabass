@@ -26,19 +26,42 @@
 # supports macOS 12, Seabass needs no newer, and Qt's own 6.8 binaries are
 # built for 12.0. Craft can no longer use an external Qt, and building
 # Qt 6.8 inside it means building FFmpeg and everything under it too, so
-# this builds the four libraries Seabass needs beside Qt itself, against
+# this builds the libraries Seabass needs beside Qt itself, against
 # 12.0, and deploys with macdeployqt.
 #
 # The libraries are built once into <work dir>/deps and reused, one prefix
-# per set of architectures; OpenSSL and SQLCipher once per architecture
-# and joined with lipo, TagLib for all of them in one go:
+# per set of architectures; OpenSSL, SQLCipher and FFmpeg once per
+# architecture and joined with lipo, TagLib for all of them in one go:
 #   - OpenSSL, static, only to be linked into SQLCipher;
 #   - SQLCipher 4 (the version and options craft-blueprint/libs/sqlcipher4
 #     uses), as libsqlcipher.0.dylib, which Seabass dlopen()s from the
 #     bundle's Frameworks;
-#   - TagLib, static.
+#   - TagLib, static;
+#   - FFmpeg, static and audio only: what Seabass's own decoder reads the
+#     samples of a track with for an analysis (ffmpeg_pcm_source.hpp).
+#     Qt's packages carry FFmpeg's libraries for the player but neither
+#     headers nor pkg-config files, so without this the build would fall
+#     back to decoding through Qt Multimedia, with the start that never
+#     answers and the crash in libswresample that decoder was written to
+#     leave behind. The series Qt 6.8.3 itself carries (7.1), so an
+#     analysis and the player decode with the same decoders' code. It is
+#     linked into seabass and seabass-cli; Qt's own copy stays Qt's.
 # zlib and SQLite are the system's: both are in every macOS since long
 # before 12.
+#
+# The versions and checksums below are pins. FFmpeg reads files from
+# anywhere: when the 7.1 series gets a security release, ffmpeg_version
+# and ffmpeg_sha256 move to it (the checksum of the .tar.gz from
+# ffmpeg.org/releases), and the decoder comparison tests are run once
+# against a build made with this script's prefix.
+#
+# Needs on the PATH, beside Xcode's tools: cmake and ninja. Two more
+# tools are used from the PATH where they are there and built here, for
+# the build machine, where they are not (the CI job's Mac has neither):
+# pkg-config, through which the build finds FFmpeg (pkgconf, when built
+# here), and, for an Intel slice, nasm: FFmpeg's x86 assembly needs it,
+# and without it the decoders are several times slower, so an Intel
+# slice is never built without.
 set -u
 set -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
@@ -68,6 +91,12 @@ openssl_version=3.5.9
 sqlcipher_version=4.19.0
 sqlcipher_sha256=7075f96cbabe45b4ecfc2e6b1745a625f856f695b0827a5506ce9ed85b906aa0
 taglib_version=2.1.1
+ffmpeg_version=7.1.5
+ffmpeg_sha256=a3cc1c02de1e25e7ff988600c901a4f5c5303651565a2feaf8e59a25d5af782d
+nasm_version=2.16.03
+nasm_sha256=5bc940dd8a4245686976a8f7e96ba9340a0915f2d5b88356874890e207bdb581
+pkgconf_version=2.3.0
+pkgconf_sha256=a2df680578e85f609f2fa67bd3d0fc0dc71b4bf084fc49119de84cd6ed28e723
 
 deps="$work/deps"
 # One prefix per set of architectures: an Intel-only build's libraries in
@@ -89,6 +118,55 @@ fetch() {  # <url> <file> [sha256]
 }
 
 mkdir -p "$deps" "$prefix" || exit 1
+
+# Everything missing is said at once, before an hour of building.
+missing=()
+for tool in cmake ninja; do
+    command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+    echo "not on the PATH:" >&2
+    printf '  %s\n' "${missing[@]}" >&2
+    exit 1
+fi
+
+# Tools for the build machine itself, built only where the PATH has none:
+# for its own architecture, whatever the package's are, and outside the
+# deployment target (they run here and go into no package).
+tools="$deps/tools"
+build_tool() {  # <name> <version> <url> <sha256> <configure arguments...>
+    local name="$1" version="$2" url="$3" sha="$4" source
+    shift 4
+    source="$deps/tool-$name"
+    echo "== $name $version (for this build machine)"
+    fetch "$url" "$name-$version.tar.gz" "$sha" || return 1
+    rm -rf "$source" && mkdir -p "$source" &&
+        tar -xzf "$deps/$name-$version.tar.gz" -C "$source" --strip-components 1 || return 1
+    (cd "$source" && unset MACOSX_DEPLOYMENT_TARGET &&
+        ./configure --prefix="$tools" "$@" >"$deps/$name.log" 2>&1 &&
+        make -j"$jobs" >>"$deps/$name.log" 2>&1 && make install >>"$deps/$name.log" 2>&1) ||
+        { echo "$name failed; see $deps/$name.log" >&2; tail -n 40 "$deps/$name.log" >&2; return 1; }
+}
+needs_nasm=no
+for a in "${arches[@]}"; do
+    if [ "$a" = x86_64 ]; then needs_nasm=yes; fi
+done
+if [ "$needs_nasm" = yes ] && ! command -v nasm >/dev/null 2>&1 && [ ! -x "$tools/bin/nasm" ]; then
+    build_tool nasm "$nasm_version" \
+        "https://www.nasm.us/pub/nasm/releasebuilds/$nasm_version/nasm-$nasm_version.tar.gz" "$nasm_sha256" || exit 1
+fi
+if ! command -v pkg-config >/dev/null 2>&1 && [ ! -x "$tools/bin/pkg-config" ]; then
+    build_tool pkgconf "$pkgconf_version" \
+        "https://distfiles.ariadne.space/pkgconf/pkgconf-$pkgconf_version.tar.gz" "$pkgconf_sha256" \
+        --disable-shared || exit 1
+    ln -sf pkgconf "$tools/bin/pkg-config" || exit 1
+fi
+# After the PATH's own: a tool the machine has is the one used.
+export PATH="$PATH:$tools/bin"
+if [ "$needs_nasm" = yes ]; then
+    command -v nasm >/dev/null 2>&1 || { echo "no nasm, on the PATH or built here" >&2; exit 1; }
+fi
+command -v pkg-config >/dev/null 2>&1 || { echo "no pkg-config, on the PATH or built here" >&2; exit 1; }
 
 # Every compile below names its architecture, so nothing is built for the
 # host by accident: on an Apple Silicon Mac the default is arm64.
@@ -156,7 +234,128 @@ build_sqlcipher() {  # <arch> <prefix>, with that arch's OpenSSL already in <pre
     mv "$lib" "$p/lib/libsqlcipher.0.dylib" || return 1
 }
 
+# What Seabass decodes for an analysis, and nothing else: the containers
+# and codecs of the files a DJ library holds (MP3, FLAC, AAC and ALAC in
+# MP4, Vorbis and Opus in Ogg, PCM in WAV and AIFF), read from files only.
+# No video, no encoders, no filters, no network, no programs, and nothing
+# found on the build machine by itself (--disable-autodetect): what is in
+# the package is what is listed here. libswresample stays because the
+# Opus decoder needs it. The two picture decoders are for cover art: a
+# file that carries one has it as a second stream, and without a decoder
+# for it FFmpeg reads on through the file looking for the picture's size
+# and complains of it for every such track. PNG needs zlib, the system's,
+# and so do compressed tags. LGPL: nothing here asks for the GPL or the
+# non-free parts.
+ffmpeg_demuxers=(mp3 flac mov ogg wav aiff aac)
+ffmpeg_decoders=(mp3float mp3 flac aac alac vorbis opus mjpeg png
+    pcm_u8 pcm_s8 pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_s32be
+    pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
+ffmpeg_parsers=(mpegaudio flac aac vorbis opus mjpeg png)
+build_ffmpeg() {  # <arch> <prefix>
+    local a="$1" p="$2" demuxers decoders parsers dir name upper
+    demuxers="$(IFS=,; echo "${ffmpeg_demuxers[*]}")"
+    decoders="$(IFS=,; echo "${ffmpeg_decoders[*]}")"
+    parsers="$(IFS=,; echo "${ffmpeg_parsers[*]}")"
+    echo "== FFmpeg $ffmpeg_version (static, audio only, $a, macOS $target)"
+    fetch "https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.gz" "ffmpeg-$ffmpeg_version.tar.gz" \
+        "$ffmpeg_sha256" || return 1
+    rm -rf "$deps/ffmpeg-$a" && mkdir -p "$deps/ffmpeg-$a" &&
+        tar -xzf "$deps/ffmpeg-$ffmpeg_version.tar.gz" -C "$deps/ffmpeg-$a" --strip-components 1 || return 1
+    # No header of an FFmpeg installed here before: one the new version no
+    # longer has would otherwise stay.
+    for dir in libavformat libavcodec libswresample libavutil; do
+        rm -rf "$p/include/$dir" || return 1
+    done
+    # Cross-compiling is said for both: the host may be either, and
+    # configure then runs none of what it builds. Threads are asked for
+    # by name: the decoders set their tables up once, behind a lock, and
+    # several tracks are analysed at a time.
+    (cd "$deps/ffmpeg-$a" &&
+        ./configure --prefix="$p" --enable-cross-compile --arch="$a" --target-os=darwin \
+            --cc="clang -arch $a" --sysroot="$SDKROOT" \
+            --extra-cflags="-mmacosx-version-min=$target" \
+            --extra-ldflags="-mmacosx-version-min=$target" \
+            --disable-shared --enable-static --enable-pic \
+            --disable-programs --disable-doc --disable-autodetect --disable-everything --disable-network \
+            --disable-avdevice --disable-avfilter --disable-swscale \
+            --enable-pthreads --enable-zlib --disable-iconv \
+            --enable-protocol=file \
+            --enable-demuxer="$demuxers" --enable-decoder="$decoders" --enable-parser="$parsers" \
+            >"$deps/ffmpeg-$a.log" 2>&1 &&
+        make -j"$jobs" >>"$deps/ffmpeg-$a.log" 2>&1 && make install >>"$deps/ffmpeg-$a.log" 2>&1) ||
+        { echo "FFmpeg ($a) failed; see $deps/ffmpeg-$a.log" >&2; tail -n 40 "$deps/ffmpeg-$a.log" >&2; return 1; }
+    # What was asked for is what was built, read from what configure wrote
+    # down. A decoder left out because something it needs was not there is
+    # a warning to configure and a file Seabass cannot analyse to a DJ;
+    # an FFmpeg without threads is a race between two analyses; one
+    # without its x86 assembly is several times slower.
+    local asked=(file_protocol)
+    for name in "${ffmpeg_demuxers[@]}"; do asked+=("${name}_demuxer"); done
+    for name in "${ffmpeg_decoders[@]}"; do asked+=("${name}_decoder"); done
+    for name in "${ffmpeg_parsers[@]}"; do asked+=("${name}_parser"); done
+    for name in "${asked[@]}"; do
+        upper="$(echo "$name" | tr '[:lower:]' '[:upper:]')"
+        grep -qxF "#define CONFIG_$upper 1" "$deps/ffmpeg-$a/config_components.h" ||
+            { echo "FFmpeg ($a) was built without $name" >&2; return 1; }
+    done
+    for name in HAVE_PTHREADS CONFIG_ZLIB; do
+        grep -qxF "#define $name 1" "$deps/ffmpeg-$a/config.h" ||
+            { echo "FFmpeg ($a): $name is not set" >&2; return 1; }
+    done
+    if [ "$a" = x86_64 ]; then
+        grep -qxF "#define HAVE_X86ASM 1" "$deps/ffmpeg-$a/config.h" ||
+            { echo "FFmpeg ($a) was built without its x86 assembly" >&2; return 1; }
+    fi
+}
+
 mkdir -p "$prefix/lib" "$prefix/include" || exit 1
+ffmpeg_libs=(libavformat.a libavcodec.a libswresample.a libavutil.a)
+# Named for its version: a pin that moved builds again, and a run cut
+# short before the end leaves no stamp.
+ffmpeg_stamp="$prefix/lib/ffmpeg-$ffmpeg_version.built"
+if [ ! -f "$ffmpeg_stamp" ]; then
+    for a in "${arches[@]}"; do
+        p="$deps/single-$a"
+        [ -f "$p/lib/ffmpeg-$ffmpeg_version.built" ] || { build_ffmpeg "$a" "$p" && touch "$p/lib/ffmpeg-$ffmpeg_version.built"; } || exit 1
+    done
+    echo "== joining FFmpeg: $arch_list"
+    for lib in "${ffmpeg_libs[@]}"; do
+        inputs=()
+        for a in "${arches[@]}"; do inputs+=("$deps/single-$a/lib/$lib"); done
+        lipo -create "${inputs[@]}" -output "$prefix/lib/$lib" || exit 1
+    done
+    # The headers are the same for every architecture; so are the
+    # pkg-config files, but for the prefix they name.
+    first="$deps/single-${arches[0]}"
+    for dir in libavformat libavcodec libswresample libavutil; do
+        rm -rf "$prefix/include/$dir" && cp -R "$first/include/$dir" "$prefix/include/$dir" || exit 1
+    done
+    mkdir -p "$prefix/lib/pkgconfig" || exit 1
+    # FFmpeg writes the prefix, the library folder and the header folder
+    # into each file as whole paths: every one of them is moved, or the
+    # build would link the first architecture's libraries alone. By awk's
+    # index(), which takes the path as it is, where sed would read it as
+    # a pattern.
+    for pc in libavformat libavcodec libswresample libavutil; do
+        awk -v from="$first" -v to="$prefix" '{
+            out = ""
+            while ((at = index($0, from)) > 0) {
+                out = out substr($0, 1, at - 1) to
+                $0 = substr($0, at + length(from))
+            }
+            print out $0
+        }' "$first/lib/pkgconfig/$pc.pc" >"$prefix/lib/pkgconfig/$pc.pc" || exit 1
+        if grep -qF "$first" "$prefix/lib/pkgconfig/$pc.pc"; then
+            echo "$pc.pc still names $first" >&2; exit 1
+        fi
+        for line in "prefix=$prefix" "libdir=$prefix/lib" "includedir=$prefix/include"; do
+            grep -qxF "$line" "$prefix/lib/pkgconfig/$pc.pc" ||
+                { echo "$pc.pc does not say $line" >&2; cat "$prefix/lib/pkgconfig/$pc.pc" >&2; exit 1; }
+        done
+    done
+    touch "$ffmpeg_stamp" || exit 1
+fi
+
 if [ ! -f "$prefix/lib/libsqlcipher.0.dylib" ]; then
     # Each architecture on its own, then one library with every slice.
     for a in "${arches[@]}"; do
@@ -203,6 +402,9 @@ echo "== Seabass ($arch_list, macOS $target, Qt $(basename "$(dirname "$qt")"))"
 # One per set of architectures, like the prefix: a build configured for
 # another set keeps that set's library paths in its cache.
 build="$work/build-$(IFS=-; echo "${arches[*]}")"
+# FFmpeg is found through pkg-config: this prefix's first, so that an
+# FFmpeg of the build machine's own (Homebrew's) is never the one linked.
+PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
 cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES="$cmake_arches" -DCMAKE_OSX_DEPLOYMENT_TARGET="$target" -DCMAKE_OSX_SYSROOT="$SDKROOT" \
     -DCMAKE_PREFIX_PATH="$qt;$prefix" -DCMAKE_FIND_FRAMEWORK=LAST \
@@ -214,6 +416,14 @@ cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
 # architecture only.
 grep -q "TagLib_DIR:PATH=$prefix" "$build/CMakeCache.txt" ||
     { echo "the build did not find the TagLib built here" >&2; grep TagLib "$build/CMakeCache.txt" >&2; exit 1; }
+# The decoder of Seabass's own, on the FFmpeg built here: a package that
+# decodes through Qt Multimedia instead is not one to hand out.
+grep -q "Analysis decoder: FFmpeg's libraries" "$work/configure.log" ||
+    { echo "the build did not find FFmpeg; it would decode through Qt Multimedia" >&2
+      grep "Analysis decoder" "$work/configure.log" >&2; exit 1; }
+grep -q "SEABASS_FFMPEG_LIBRARY_DIRS:INTERNAL=$prefix/lib" "$build/CMakeCache.txt" ||
+    { echo "the build did not find the FFmpeg built here" >&2
+      grep "SEABASS_FFMPEG_" "$build/CMakeCache.txt" >&2; exit 1; }
 cmake --build "$build" >"$work/build.log" 2>&1 ||
     { echo "build failed; see $work/build.log" >&2; tail -n 60 "$work/build.log" >&2; exit 1; }
 
