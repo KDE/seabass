@@ -4209,7 +4209,8 @@ if(TARGET seabass_edit)
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(original_analysis_restore_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
-        # The kept original read back for the zoomed waveform.
+        # Restore original analysis of one track, from its row's menu, and
+        # the kept original read back for the zoomed waveform.
         add_executable(original_analysis_track_restore_test
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp

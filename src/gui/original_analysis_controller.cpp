@@ -12,7 +12,9 @@
 #include <filesystem>
 #include <set>
 
+#include "application/path_key.hpp"
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
 #include "gui/analysis_settings.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
@@ -107,7 +109,9 @@ OriginalAnalysisController::~OriginalAnalysisController()
     // The workers write nothing and hold their own copies of what they
     // read: told to stop, waited for a moment, then let go.
     m_cancel.cancel();
-    m_warmCancel.cancel();
+    for (auto &[id, cancel] : m_warmCancels) {
+        cancel.cancel();
+    }
     waitBriefly(m_prepareWatcher);
     waitBriefly(m_countWatcher);
     for (auto &warm : m_warmFutures) {
@@ -119,7 +123,20 @@ OriginalAnalysisController::~OriginalAnalysisController()
 
 void OriginalAnalysisController::onStickRemoved(const QString &libraryId)
 {
+    // Its warms stop; one that finishes all the same is not kept
+    // (forgetKeptAnalysisNames() and forgetKeptRecordsUnder() see to it).
+    if (const auto cancel = m_warmCancels.find(libraryId); cancel != m_warmCancels.end()) {
+        cancel->second.cancel();
+        m_warmCancels.erase(cancel);
+    }
     forgetKeptAnalysisNames(libraryId.toStdString());
+    // By its root too, which the names may not know (never listed).
+    if (const auto paths = m_warmPaths.find(libraryId); paths != m_warmPaths.end()) {
+        const QString any = paths->second.first.isEmpty() ? paths->second.second : paths->second.first;
+        if (!any.isEmpty()) {
+            forgetKeptRecordsUnder(pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(any.toStdString())));
+        }
+    }
     m_warmPaths.erase(libraryId);
     std::erase_if(m_stickIds, [&](const auto &known) { return known.second == libraryId; });
 }
@@ -140,13 +157,19 @@ void OriginalAnalysisController::setErrorMessage(const QString &message)
     }
 }
 
+void OriginalAnalysisController::refuse(const QString &message)
+{
+    setErrorMessage(message);
+    emit restoreRefused(message);
+}
+
 bool OriginalAnalysisController::attachSession(const QString &rekordboxPath, const QString &enginePath)
 {
     auto *registry = EditSessionRegistry::instance();
     LibraryEditSession *session =
         registry->sessionFor(registry->libraryIdForPath(rekordboxPath.isEmpty() ? enginePath : rekordboxPath));
     if (!session) {
-        setErrorMessage(QStringLiteral("This stick cannot be edited."));
+        refuse(QStringLiteral("This stick cannot be edited."));
         return false;
     }
     if (session != m_session) {
@@ -229,7 +252,11 @@ void OriginalAnalysisController::warmKeptCounts(const QString &rekordboxPath, co
     }
     m_warmPaths[QString::fromStdString(request.stickId)] = {rekordboxPath, enginePath};
     std::erase_if(m_warmFutures, [](const QFuture<bool> &f) { return f.isFinished(); });
-    m_warmFutures.push_back(runRead([request, cancel = m_warmCancel]() {
+    const QString id = QString::fromStdString(request.stickId);
+    if (m_warmCancels.find(id) == m_warmCancels.end()) {
+        m_warmCancels.emplace(id, application::CancellationToken());
+    }
+    m_warmFutures.push_back(runRead([request, cancel = m_warmCancels.at(id)]() {
         try {
             seabass::gui::warmKeptCounts(request, cancel);
             return true;
@@ -263,33 +290,97 @@ void OriginalAnalysisController::onCounted()
     emit keptCountChanged();
 }
 
+QString OriginalAnalysisController::cachedKeptWhose(const QString &rekordboxPath, const QString &enginePath,
+                                                   const QString &playlist) const
+{
+    const QString id = stickIdFor(rekordboxPath, enginePath);
+    if (id.isEmpty()) {
+        return {};
+    }
+    int withEngine = 0;
+    const int count = keptCountFromCache(id.toStdString(), playlist.toStdString(), &withEngine);
+    return count > 0 && withEngine == 0 ? QStringLiteral("rekordbox") : QString();
+}
+
+QString OriginalAnalysisController::keptOriginalOf(const QString &rekordboxPath, const QString &enginePath,
+                                                   const QString &filePath) const
+{
+    // Analyse again keeps only where rekordbox's libraries are.
+    if (rekordboxPath.isEmpty() || filePath.isEmpty()) {
+        return {};
+    }
+    const QString id = stickIdFor(rekordboxPath, enginePath);
+    if (id.isEmpty()) {
+        return {};
+    }
+    const fs::path root = pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(rekordboxPath.toStdString()));
+    const std::string relative = application::stickRelativePathOf(filePath.toStdString(), pathToUtf8(root));
+    if (relative.empty()) {
+        return {};
+    }
+    switch (keptOriginalFromCache(id.toStdString(), root, application::normalizedPathKey(relative))) {
+    case KeptOriginal::Rekordbox:
+        return QStringLiteral("rekordbox");
+    case KeptOriginal::RekordboxWithEngine:
+        return QStringLiteral("both");
+    case KeptOriginal::Unknown:
+    case KeptOriginal::None:
+        break;
+    }
+    return {};
+}
+
 bool OriginalAnalysisController::restoreOriginalAnalysis(const QString &rekordboxPath, const QString &enginePath,
                                                          const QString &playlist)
 {
     setErrorMessage({});
-    if (m_busy) {
-        setErrorMessage(QStringLiteral("The original analysis is being looked up already."));
-        return false;
-    }
     if (playlist.isEmpty()) {
-        setErrorMessage(QStringLiteral("Restore original analysis takes the tracks of a playlist."));
-        return false;
-    }
-    if (!attachSession(rekordboxPath, enginePath)) {
-        return false;
-    }
-    if (m_session->writing()) {
-        setErrorMessage(QStringLiteral("A save is writing to this stick. Restore when it has finished."));
+        refuse(QStringLiteral("Restore original analysis takes the tracks of a playlist."));
         return false;
     }
     AnalysisRestoreRequest request;
     request.rekordboxPath = rekordboxPath;
     request.enginePath = enginePath;
     request.playlist = playlist.toStdString();
+    return startRestore(std::move(request), playlist, {});
+}
+
+bool OriginalAnalysisController::restoreOriginalAnalysisOfTrack(const QString &rekordboxPath,
+                                                                const QString &enginePath, const QString &filePath)
+{
+    setErrorMessage({});
+    if (filePath.isEmpty()) {
+        refuse(QStringLiteral("Restore original analysis takes a track's file."));
+        return false;
+    }
+    AnalysisRestoreRequest request;
+    request.rekordboxPath = rekordboxPath;
+    request.enginePath = enginePath;
+    request.filePath = filePath.toStdString();
+    return startRestore(std::move(request), {}, pathToQString(pathFromUtf8(request.filePath).filename()));
+}
+
+bool OriginalAnalysisController::startRestore(AnalysisRestoreRequest request, const QString &playlist,
+                                              const QString &track)
+{
+    if (m_busy) {
+        refuse(QStringLiteral("The original analysis is being looked up already."));
+        return false;
+    }
+    if (!attachSession(request.rekordboxPath, request.enginePath)) {
+        return false;
+    }
+    if (m_session->writing()) {
+        refuse(QStringLiteral("A save is writing to this stick. Restore when it has finished."));
+        return false;
+    }
     request.cueFollowThresholdMs = storedCueFollowThresholdMs(openSeabassSettings());
     m_request = request;
     m_preparingPlaylist = playlist;
+    m_preparingTrack = track;
     m_cancel = application::CancellationToken();
+    // A restore that is refused takes back nothing of the one before.
+    m_lastStagedIds.clear();
     setBusy(true);
     m_prepareWatcher.setFuture(
         runRead([request, cancel = m_cancel]() { return prepareAnalysisRestore(request, cancel); }));
@@ -301,17 +392,19 @@ void OriginalAnalysisController::onPrepared()
     QString thrown;
     PreparedAnalysisRestore prepared = takeResult(m_prepareWatcher, &thrown);
     const QString playlist = m_preparingPlaylist;
+    const QString track = m_preparingTrack;
     m_preparingPlaylist.clear();
+    m_preparingTrack.clear();
     setBusy(false);
     if (m_cancel.cancelled()) {
         return;
     }
     if (!thrown.isEmpty()) {
-        setErrorMessage(QStringLiteral("The original analysis could not be looked up: %1").arg(thrown));
+        refuse(QStringLiteral("The original analysis could not be looked up: %1").arg(thrown));
         return;
     }
     if (!prepared.refusal.empty()) {
-        setErrorMessage(QString::fromStdString(prepared.refusal));
+        refuse(QString::fromStdString(prepared.refusal));
         return;
     }
     if (!attachSession(m_request.rekordboxPath, m_request.enginePath)) {
@@ -319,11 +412,17 @@ void OriginalAnalysisController::onPrepared()
     }
     // A track whose Analyse again waits to be saved keeps waiting: the two
     // would write over each other in one save.
+    // A track whose restore waits already (an earlier one, accepted) is
+    // left as it was staged, its cue switch as chosen: staged again it
+    // would be replaced, and this dialog's Take back would take it away.
     std::vector<std::shared_ptr<RestoreAnalysisChange>> changes;
+    int alreadyStaged = 0;
     for (auto &change : prepared.changes) {
         if (m_session->hasChange(ReanalyseTrackChange::idFor(change->stickPath()))) {
             prepared.leftAlone.push_back({change->audioFile(), "Analyse again of it waits to be saved: save it or take "
                                                                "it back first"});
+        } else if (m_session->hasChange(change->id())) {
+            ++alreadyStaged;
         } else {
             changes.push_back(change);
         }
@@ -331,14 +430,17 @@ void OriginalAnalysisController::onPrepared()
     if (!changes.empty()) {
         std::vector<std::shared_ptr<PendingChange>> pending(changes.begin(), changes.end());
         if (!m_session->stageAll(std::move(pending))) {
-            setErrorMessage(QStringLiteral("The restores could not be staged on this stick."));
+            refuse(QStringLiteral("The restores could not be staged on this stick."));
             return;
         }
-        std::erase_if(m_staged, [&](const auto &earlier) {
-            return std::any_of(changes.begin(), changes.end(), [&](const auto &c) { return c->id() == earlier->id(); });
-        });
         m_staged.insert(m_staged.end(), changes.begin(), changes.end());
         emit stagedChanged();
+    }
+    // The dialog's review and Take back are this restore's: an earlier one
+    // stays staged as it was.
+    m_lastStagedIds.clear();
+    for (const auto &change : changes) {
+        m_lastStagedIds.insert(change->id());
     }
     int cueTracks = 0;
     int cuesToMove = 0;
@@ -365,7 +467,9 @@ void OriginalAnalysisController::onPrepared()
     }
     m_lastRestore = QVariantMap{
         {QStringLiteral("playlist"), playlist},
+        {QStringLiteral("track"), track},
         {QStringLiteral("staged"), static_cast<int>(changes.size())},
+        {QStringLiteral("alreadyStaged"), alreadyStaged},
         {QStringLiteral("tracks"), prepared.tracks},
         {QStringLiteral("leftAlone"), leftAlone},
         {QStringLiteral("cueTracks"), cueTracks},
@@ -381,10 +485,18 @@ void OriginalAnalysisController::onPrepared()
     emit restoreReady();
 }
 
+bool OriginalAnalysisController::isOfLastRestore(const RestoreAnalysisChange &change) const
+{
+    return m_lastStagedIds.contains(change.id());
+}
+
 QVariantList OriginalAnalysisController::cueReview() const
 {
     QVariantList rows;
     for (const auto &change : m_staged) {
+        if (!isOfLastRestore(*change)) {
+            continue;
+        }
         const auto &plan = change->cueReview().plan;
         if (plan.moves.empty()) {
             continue;
@@ -421,7 +533,8 @@ bool OriginalAnalysisController::setMoveCuesBackForAll(bool move)
         return false;
     }
     for (const auto &change : m_staged) {
-        if (!change->cueReview().plan.moves.empty() && change->cueReview().cuesCannotMove.empty()) {
+        if (isOfLastRestore(*change) && !change->cueReview().plan.moves.empty()
+            && change->cueReview().cuesCannotMove.empty()) {
             change->setMoveCues(move);
         }
     }
@@ -431,15 +544,21 @@ bool OriginalAnalysisController::setMoveCuesBackForAll(bool move)
 
 void OriginalAnalysisController::dropStaged()
 {
-    if (!m_session || m_session->writing() || m_staged.empty()) {
+    if (!m_session || m_session->writing()) {
         return;
     }
     QStringList ids;
     for (const auto &change : m_staged) {
-        ids << change->id();
+        if (isOfLastRestore(*change)) {
+            ids << change->id();
+        }
+    }
+    if (ids.isEmpty()) {
+        return;
     }
     m_session->unstageAll(ids);
-    m_staged.clear();
+    std::erase_if(m_staged, [this](const auto &change) { return isOfLastRestore(*change); });
+    m_lastStagedIds.clear();
     emit stagedChanged();
     emit cueReviewChanged();
 }
@@ -696,6 +815,10 @@ void KeptAnalysisSpaceController::removeIncluded()
                 }
             }
         }
+        // The playlist and row menus go by the kept folders' names and
+        // records: told here, on the worker, which reads the records the
+        // removal touched (and stats each file).
+        noteKeptAnalysisFilesChanged(root, removal.touched);
         return removal;
     }));
 }
@@ -710,12 +833,6 @@ void KeptAnalysisSpaceController::onRemoved()
     QString thrown;
     const Removal removal = takeResult(m_removeWatcher, &thrown);
     m_writeHold.release();
-    // The playlist menu's count goes by the kept folders' names.
-    const QString any = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
-    if (!any.isEmpty()) {
-        noteKeptAnalysisFilesChanged(pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(any.toStdString())),
-                                     removal.touched);
-    }
     m_removing = false;
     emit busyChanged();
     QVariantMap summary{

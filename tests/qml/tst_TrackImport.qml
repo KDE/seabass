@@ -618,6 +618,125 @@ TestCase {
         menu.close();
     }
 
+    // ---- Restore original analysis on the page: the real menus and
+    // dialog, a stand-in controller recording what they ask. ----
+
+    Component {
+        id: fakeOriginalComponent
+        QtObject {
+            id: fakeOriginal
+            property var calls: []
+            property bool busy: false
+            property var lastRestore: ({})
+            property var cueReview: []
+            property string errorMessage: ""
+            // What keptOriginalOf() answers, by file.
+            property var keptOf: ({})
+            signal restoreReady()
+            signal restoreRefused(string message)
+            function warmKeptCounts(rekordbox, engine) {}
+            function refreshKeptCount(rekordbox, engine, playlist) {}
+            function cachedKeptCount(rekordbox, engine, playlist) { return playlist === "Peak" ? 2 : -1; }
+            function cachedKeptWhose(rekordbox, engine, playlist) { return ""; }
+            function keptOriginalOf(rekordbox, engine, file) { return fakeOriginal.keptOf[file] ?? ""; }
+            function restoreOriginalAnalysisOfTrack(rekordbox, engine, file) {
+                fakeOriginal.calls.push(["track", rekordbox, engine, file]);
+                return true;
+            }
+            function restoreOriginalAnalysis(rekordbox, engine, playlist) {
+                fakeOriginal.calls.push(["playlist", rekordbox, engine, playlist]);
+                return true;
+            }
+            function setMoveCuesBack(id, move) { return true; }
+            function setMoveCuesBackForAll(move) { return true; }
+            function dropStaged() {}
+        }
+    }
+    readonly property string keptTrack: "/nonexistent/TESTSTICK/Contents/Artist/kept one.mp3"
+    function keptRow() {
+        return {sourceId: "7", title: "Kept One", artist: "Someone", key: "8A", bpm: 124, filePath: testCase.keptTrack,
+                streamingSource: "", artworkPath: "", fallbackArtworkPath: "", playlistNames: ["Peak"]};
+    }
+    function pageWithOriginal(experimental) {
+        const page = makePage(experimental);
+        const fake = createTemporaryObject(fakeOriginalComponent, testCase);
+        const kept = {};
+        kept[testCase.keptTrack] = "both";
+        fake.keptOf = kept;
+        page.originalAnalysisController = fake;
+        return page;
+    }
+
+    // A track row's menu offers the track's restore, named by whose
+    // original is kept; triggered, the controller is asked for that row's
+    // file; its answer opens the page's dialog, a refusal too.
+    function test_theRowMenuRestoresTheTracksOriginal() {
+        const page = pageWithOriginal(true);
+        const fake = page.originalAnalysisController;
+        const menu = findChild(page, "trackMenu");
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        const item = findChild(page, "restoreTrackAnalysisItem");
+        verify(item !== null, "the row menu has the item");
+        compare(item.visible, true, "something kept: offered");
+        compare(item.text, "Restore original analysis", "both libraries' originals: plainly");
+        item.triggered();
+        compare(JSON.stringify(fake.calls), JSON.stringify([["track"].concat(testCase.stick, [testCase.keptTrack])]),
+                "the row's own file is restored");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        const kept = {};
+        kept[testCase.keptTrack] = "rekordbox";
+        fake.keptOf = kept;
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        compare(item.text, "Restore original rekordbox analysis");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        const other = keptRow();
+        other.filePath = "/nonexistent/TESTSTICK/Contents/Artist/nothing kept.mp3";
+        page.openTrackMenu(other, page);
+        tryCompare(menu, "opened", true);
+        compare(item.visible, false, "nothing kept: absent");
+        menu.close();
+        tryCompare(menu, "visible", false);
+
+        const dialog = findChild(page, "restoreOriginalAnalysisDialog");
+        verify(dialog !== null, "the page has the dialog");
+        fake.lastRestore = {playlist: "", track: "kept one.mp3", staged: 1, tracks: 1, leftAlone: []};
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "\"kept one.mp3\" will get back the analysis rekordbox or the player made.");
+        mouseClick(findChild(dialog, "restoreOkButton"));
+        tryCompare(dialog, "opened", false);
+        fake.restoreRefused("This track has no original analysis that Analyse again kept.");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "This track has no original analysis that Analyse again kept.", "a refusal is shown");
+        mouseClick(findChild(dialog, "restoreOkButton"));
+        tryCompare(dialog, "opened", false);
+    }
+
+    // Experimental off: no row menu item; the playlist's stays, as always.
+    function test_withoutExperimentalTheRowMenuHasNoRestore() {
+        const page = pageWithOriginal(false);
+        const menu = findChild(page, "trackMenu");
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        compare(findChild(page, "restoreTrackAnalysisItem").visible, false);
+        menu.close();
+        tryCompare(menu, "visible", false);
+        const playlistMenu = findChild(page, "playlistMenu");
+        page.openPlaylistMenu("Peak", page);
+        tryCompare(playlistMenu, "opened", true);
+        const playlistItem = findChild(page, "restoreOriginalAnalysisItem");
+        compare(playlistItem.visible, true, "the way back stays");
+        compare(playlistItem.text, "Restore original analysis (2 track(s))");
+        playlistItem.triggered();
+        compare(JSON.stringify(page.originalAnalysisController.calls),
+                JSON.stringify([["playlist"].concat(testCase.stick, ["Peak"])]));
+        playlistMenu.close();
+    }
+
     // Experimental off: no Analyse again either.
     function test_withoutExperimentalNoAnalyseAgain() {
         const page = makePage(false);

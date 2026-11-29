@@ -7,6 +7,7 @@
 #include <QFutureWatcher>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QQmlEngine>
 #include <QString>
 #include <QVariantList>
@@ -30,8 +31,9 @@ namespace seabass::gui
 
 class LibraryEditSession;
 
-// Restore original analysis, for Browse's playlist menu: the tracks of a
-// playlist whose analysis by rekordbox Analyse again kept on the stick
+// Restore original analysis, for Browse's playlist menu and (with the
+// Experimental switch on) its row menu: the tracks of a playlist, or one
+// track, whose analysis by rekordbox Analyse again kept on the stick
 // (before it first replaced it) are each given it back, the player's too
 // where it is kept with it, one RestoreAnalysisChange per track, staged in
 // the stick's edit session; nothing is written until the save. A track
@@ -59,12 +61,15 @@ class OriginalAnalysisController : public QObject
     // none is known.
     Q_PROPERTY(QString keptCountPlaylist READ keptCountPlaylist NOTIFY keptCountChanged)
     Q_PROPERTY(int keptCount READ keptCount NOTIFY keptCountChanged)
-    // {playlist, staged, tracks, leftAlone: [{name, why}], cueTracks,
+    // {playlist, track (the file's name, for one track; empty for a
+    // playlist), staged (what this restore staged), alreadyStaged (tracks
+    // whose restore waited already and were left as staged), tracks, leftAlone: [{name, why}], cueTracks,
     // cuesToMove, autoCueTracks, askedCueTracks, cueFollowThresholdMs,
     // blockedCueTracks, unknownOriginTracks, cuesCannotMoveTracks}; a
     // track whose cue points cannot go back is counted only in the last.
     Q_PROPERTY(QVariantMap lastRestore READ lastRestore NOTIFY restoreReady)
-    // The staged restores whose review moves cue points:
+    // The last restore's staged changes whose review moves cue points
+    // (an earlier restore's stay staged, and are not listed):
     // [{changeId, subject, moves, largestMoveMs, moveCues, chosen,
     // cannotMove}]; `cannotMove` says why the cue points cannot go back
     // (empty when they can), and such a track's switch stays off.
@@ -92,6 +97,18 @@ public:
     // moment it opens and must not change while it is open.
     Q_INVOKABLE int cachedKeptCount(const QString &rekordboxPath, const QString &enginePath,
                                     const QString &playlist) const;
+    // Whose originals the playlist's count is of, from the same cache:
+    // "rekordbox" when none of them has the player's analysis kept with
+    // it, "" otherwise (some or all have it, or nothing is known).
+    Q_INVOKABLE QString cachedKeptWhose(const QString &rekordboxPath, const QString &enginePath,
+                                        const QString &playlist) const;
+    // What is kept of one track, for its row's menu, at once from the
+    // names the warm listed (keptOriginalFromCache(), no read of the
+    // stick): "rekordbox" (rekordbox's alone), "both" (the player's goes
+    // back with it), or "" (nothing of Analyse again's kept, or not known
+    // yet).
+    Q_INVOKABLE QString keptOriginalOf(const QString &rekordboxPath, const QString &enginePath,
+                                       const QString &filePath) const;
     // Reads the stick's playlists and kept folders in the background, so
     // cachedKeptCount() knows every playlist's count before its menu first
     // opens: when Browse loads a stick, and again after each save on it.
@@ -100,12 +117,16 @@ public:
     // errorMessage set, when it cannot start. restoreReady() when staged.
     Q_INVOKABLE bool restoreOriginalAnalysis(const QString &rekordboxPath, const QString &enginePath,
                                              const QString &playlist);
+    // The same for one track, by its audio file as its rows name it: the
+    // same prepare and the same change, staged alone.
+    Q_INVOKABLE bool restoreOriginalAnalysisOfTrack(const QString &rekordboxPath, const QString &enginePath,
+                                                    const QString &filePath);
     // The person's choice for one track's cue points, or every track's;
     // a track whose cue points cannot go back keeps its switch off. False
     // while a save writes.
     Q_INVOKABLE bool setMoveCuesBack(const QString &changeId, bool move);
     Q_INVOKABLE bool setMoveCuesBackForAll(bool move);
-    // Takes the staged restores back.
+    // Takes back what the last restore staged; an earlier restore's stay.
     Q_INVOKABLE void dropStaged();
 
 signals:
@@ -113,16 +134,22 @@ signals:
     void errorMessageChanged();
     void keptCountChanged();
     void restoreReady();
+    // A restore that could not start, or was refused once prepared: the
+    // reason, also in errorMessage, for the dialog to say.
+    void restoreRefused(const QString &message);
     void cueReviewChanged();
     void stagedChanged();
 
 private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath);
+    bool isOfLastRestore(const RestoreAnalysisChange &change) const;
+    bool startRestore(AnalysisRestoreRequest request, const QString &playlist, const QString &track);
     void onPrepared();
     void onCounted();
     void onStickRemoved(const QString &libraryId);
     void setBusy(bool busy);
     void setErrorMessage(const QString &message);
+    void refuse(const QString &message);
     void prune();
     // The stick's identity, which the counts are kept under.
     QString stickIdFor(const QString &rekordboxPath, const QString &enginePath) const;
@@ -133,6 +160,7 @@ private:
     application::CancellationToken m_cancel;
     AnalysisRestoreRequest m_request;
     QString m_preparingPlaylist;
+    QString m_preparingTrack;
     QString m_countingPlaylist;
     std::optional<AnalysisRestoreRequest> m_countNext;
     AnalysisRestoreRequest m_counting;
@@ -143,14 +171,17 @@ private:
     std::vector<QFuture<bool>> m_warmFutures;
     // stickRemoved of the MediaController followed now, if any.
     QMetaObject::Connection m_followedMedia;
-    // Never replaced, so the destructor stops every warm still running.
-    application::CancellationToken m_warmCancel;
+    // Each stick's warms, stopped when it goes; the destructor stops all.
+    std::map<QString, application::CancellationToken> m_warmCancels;
     QString m_keptCountPlaylist;
     int m_keptCount = -1;
     bool m_busy = false;
     QString m_errorMessage;
     QVariantMap m_lastRestore;
     std::vector<std::shared_ptr<RestoreAnalysisChange>> m_staged;
+    // What the last restore staged, by id: what its dialog reviews and
+    // takes back.
+    QSet<QString> m_lastStagedIds;
 };
 
 // Free Up Space's kept original analyses: rekordbox's kept by Analyse

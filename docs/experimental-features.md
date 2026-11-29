@@ -154,10 +154,12 @@ from day one.
   data is lost: rekordbox's own analysis was no longer on the stick in
   any of the three, and what Restore puts back is what was there before.
 
-  Restore original analysis and Free Up Space's list of what is kept are
-  not behind the Experimental switch: with the switch off they still
-  show, but only when something is kept on the stick, since they are the
-  way back from Analyse again. With nothing kept, neither shows at all.
+  Restore original analysis in a playlist's menu and Free Up Space's list
+  of what is kept are not behind the Experimental switch: with the switch
+  off they still show, but only when something is kept on the stick,
+  since they are the way back from Analyse again. With nothing kept,
+  neither shows at all. The row menu's restore of one track and the
+  original in the zoomed waveform (below) are Experimental.
 
   "Restore original analysis", in a playlist's menu, puts back what is
   kept for each of its tracks, in every library that has something kept:
@@ -205,6 +207,45 @@ from day one.
   back: the player's analysis kept by Copy Beat Grids, and its beat grid
   ledger line, stay for Restore Engine's Analysis. `seabass-cli kept-analysis` counts what
   is kept on a stick.
+
+  **Restore one track** (added 2026-11-29), shown only with Experimental
+  on: a track row's menu in Browse has "Restore original rekordbox
+  analysis" where rekordbox's analysis of the track is kept by Analyse
+  again, and "Restore original analysis" where, beside it, its record
+  says Analyse again kept the player's analysis too and a kept Engine
+  entry of the track is there (the restore then checks that entry is the
+  one the record names); none where nothing of Analyse again's is kept. It stages the same change as the playlist's item for
+  that one track (`restoreOriginalAnalysisOfTrack`, the same prepare,
+  refusals and cue review) and opens the same dialog. A track whose Analyse again waits to
+  be saved is left as it is, with that reason, as the playlist's restore
+  leaves it. A restore that cannot start or is refused once prepared
+  (nothing kept any more, a library that cannot be read, a save writing)
+  opens the dialog saying why; so does a refusal of the playlist's
+  restore, which used to go unseen. The dialog's review and Take back are
+  that one restore's: what an earlier restore staged stays staged, and a
+  track whose restore waits already (the same track again, a track of a
+  playlist restored before, a playlist of a track restored before) is
+  left as it was staged, its cue switch as chosen, which the dialog says;
+  Take back is offered only for what the restore staged itself. The menu
+  decides from the kept folders' names and records,
+  listed once on a worker when Browse loads the stick and kept up to date
+  by every save (a record is read again only when its size or time
+  changed), so it never reads the stick when it opens. The
+  playlist's item likewise says "Restore original rekordbox analysis (N
+  tracks)" where none of its kept tracks has the player's analysis kept
+  with it; with Experimental off it reads as it always did.
+
+  What neither menu offers: the player's original analysis kept with no
+  rekordbox original beside it. Analyse again keeps Engine's original of
+  every Engine row it writes, but only names it in a rekordbox record,
+  which exists only where it also kept rekordbox's; and both menus restore
+  only from that record. So an Engine original kept by Copy Beat Grids, by
+  Analyse again on a track whose rekordbox grid was Seabass's already, or
+  by Analyse again on a stick without rekordbox's libraries, goes back only
+  from Beat Grids & Waveforms' "Restore Engine's Analysis". That page needs
+  both libraries on the stick (it pairs rekordbox's rows with Engine's): on
+  an Engine-only stick nothing in Seabass puts back what Analyse again kept
+  there. Whether Browse should, and how, is not decided.
 
   **The original beside the analysis now** (added 2026-11-29), shown only
   with Experimental on: the zoomed waveform opened from a track's details

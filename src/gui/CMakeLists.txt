@@ -195,6 +195,7 @@ set(SEABASS_GUI_QML_FILES
     qml/WaveformView.qml
     qml/ReanalysisCueStrip.qml
     qml/RestoreOriginalAnalysisMenuItem.qml
+    qml/RestoreTrackAnalysisMenuItem.qml
     qml/RestoreOriginalAnalysisDialog.qml
     qml/KeptAnalysisSection.qml
     qml/WaveformZoomPopup.qml

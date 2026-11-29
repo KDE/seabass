@@ -106,14 +106,25 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
         {"rekordbox", &read.catalogs.rekordbox}, {"onelibrary", &read.catalogs.oneLibrary}, {"engine", &read.catalogs.engine}};
     std::vector<std::string> order;
     std::map<std::string, PlaylistFile> files;
+    // One track: its rows, wherever they are listed.
+    const std::string oneFile = request.filePath.empty() ? std::string() : application::normalizedPathKey(request.filePath);
     for (const auto &[library, catalog] : byLibrary) {
         if (!*catalog) {
             continue;
         }
         std::multimap<int, const domain::Track *> listed;
         for (const domain::Track &row : **catalog) {
+            if (row.filePath.empty()) {
+                continue;
+            }
+            if (!oneFile.empty()) {
+                if (application::normalizedPathKey(row.filePath) == oneFile) {
+                    listed.emplace(0, &row);
+                }
+                continue;
+            }
             for (const auto &membership : row.playlists) {
-                if (membership.name == request.playlist && !row.filePath.empty()) {
+                if (membership.name == request.playlist) {
                     listed.emplace(membership.position, &row);
                 }
             }
@@ -386,7 +397,9 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
     }
     prepared.changes = std::move(changes);
     if (prepared.changes.empty() && prepared.leftAlone.empty()) {
-        prepared.refusal = "No track of \"" + request.playlist + "\" has an original analysis that Analyse again kept.";
+        prepared.refusal = request.filePath.empty()
+                               ? "No track of \"" + request.playlist + "\" has an original analysis that Analyse again kept."
+                               : "This track has no original analysis that Analyse again kept.";
     }
     return prepared;
 }

@@ -142,6 +142,12 @@ struct KeptAnalysisNames
 {
     std::set<std::string> rekordbox;
     std::set<std::string> engine;
+    // The rekordbox entries (their file names) whose record says Analyse
+    // again kept the player's analysis with them (engineKept): read from
+    // the records once with the listing, a few hundred bytes each and only
+    // where an Engine entry of the same name is there, so a menu can name
+    // whose original it gives back without reading the stick.
+    std::set<std::string> rekordboxWithEngine;
 };
 std::shared_ptr<const KeptAnalysisNames> keptAnalysisNamesOf(const std::string &stickId,
                                                              const std::filesystem::path &stickRoot);
@@ -155,13 +161,29 @@ void noteKeptAnalysisPlaylist(const std::string &stickId, const std::filesystem:
 // The count for the playlist from what is kept in memory, at once: 0 when
 // the stick's rekordbox kept folder is known to hold nothing, else -1 when
 // the stick's names or the playlist's tracks are not known yet.
-int keptCountFromCache(const std::string &stickId, const std::string &playlist);
+// `withEngine`, when given, is set to how many of those counted have the
+// player's analysis kept with rekordbox's (KeptAnalysisNames::
+// rekordboxWithEngine, and the Engine entry still there).
+int keptCountFromCache(const std::string &stickId, const std::string &playlist, int *withEngine = nullptr);
+// What is kept of one track (`pathKey`, the ledger's key) by Analyse
+// again, from what is kept in memory, at once: Unknown while the stick's
+// names are not listed yet. An Engine entry alone (Beat Grids &
+// Waveforms') is None here: it goes back on that page.
+enum class KeptOriginal { Unknown, None, Rekordbox, RekordboxWithEngine };
+KeptOriginal keptOriginalFromCache(const std::string &stickId, const std::filesystem::path &stickRoot,
+                                   const std::string &pathKey);
 // Each of `files` (absolute, UTF-8) in the kept folders of the stick at
 // `stickRoot` as it is on the stick now, there or not: a save's store
 // tells each file it touched once the save is over, and Free Up Space
 // each file it removed. The names stay right without a new listing.
 void noteKeptAnalysisFilesChanged(const std::filesystem::path &stickRoot, const std::set<std::string> &files);
-// One stick's names and playlists (it went away), or every stick's.
+// What the records under a stick's root said (it went away, by its root
+// where its identity is not known); a read already under way is not kept.
+void forgetKeptRecordsUnder(const std::filesystem::path &stickRoot);
+// For a test: how many records under the root are kept in memory.
+int keptRecordsCachedForTesting(const std::filesystem::path &stickRoot);
+// One stick's names and playlists (it went away), or every stick's, with
+// what their records said; a listing already under way is not kept.
 void forgetKeptAnalysisNames(const std::string &stickId);
 void forgetKeptAnalysisNames();
 

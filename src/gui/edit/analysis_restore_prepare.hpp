@@ -24,13 +24,18 @@ namespace seabass::gui
 
 // Restore original analysis: the tracks of a playlist whose analysis by
 // rekordbox or the player is kept on the stick (Analyse again, Beat
-// Grids & Waveforms), each given it back.
+// Grids & Waveforms), each given it back; or one track, from its row's
+// menu.
 struct AnalysisRestoreRequest
 {
     QString rekordboxPath;
     QString enginePath;
     // The playlist by its path ("Folder/List"), as the libraries name it.
     std::string playlist;
+    // One track instead of a playlist: its audio file as the rows name it
+    // (absolute, UTF-8). Every row of that file in every library is the
+    // track, whatever playlists hold it; `playlist` is then not read.
+    std::string filePath;
     // As ReanalysisRequest's: a track whose cue moves back are all under
     // this many ms has them follow without being asked; 0 asks about every
     // track.
@@ -47,8 +52,8 @@ struct PreparedAnalysisRestore
     std::string refusal;
     // One change per track with something kept, in playlist order.
     std::vector<std::shared_ptr<RestoreAnalysisChange>> changes;
-    // The playlist's tracks (each file once), and those with something
-    // kept that cannot be given it back, with the reason.
+    // The playlist's tracks (each file once; 1 for a track), and those
+    // with something kept that cannot be given it back, with the reason.
     int tracks = 0;
     std::vector<LeftOut> leftAlone;
 };
@@ -69,7 +74,7 @@ struct SeabassGridsOnStick
 };
 
 // Reads the stick's libraries and its kept analyses, and stages nothing:
-// one change per playlist track that has rekordbox's analysis kept by
+// one change per playlist track (or for the request's one track) that has rekordbox's analysis kept by
 // Analyse again (the player's goes back with it where it is kept too; the
 // player's kept alone, by Beat Grids & Waveforms, is that page's to
 // restore and is not touched here), with the review of its cues (old grid the .DAT's now,

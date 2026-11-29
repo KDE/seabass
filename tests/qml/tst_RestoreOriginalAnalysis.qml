@@ -33,10 +33,27 @@ TestCase {
             property var cueReview: []
             // What cachedKeptCount() answers: -1 for nothing known.
             property int cachedCount: -1
+            // What cachedKeptWhose() answers for "Warm Up".
+            property string cachedWhose: ""
+            // What keptOriginalOf() answers, by file.
+            property var keptOf: ({})
             signal restoreReady()
+            signal restoreRefused(string message)
 
             function cachedKeptCount(rekordbox, engine, playlist) {
                 return playlist === "Warm Up" ? fake.cachedCount : -1;
+            }
+            function cachedKeptWhose(rekordbox, engine, playlist) {
+                fake.calls.push("whose:" + playlist);
+                return playlist === "Warm Up" ? fake.cachedWhose : "";
+            }
+            function keptOriginalOf(rekordbox, engine, file) {
+                fake.calls.push("keptOf:" + file);
+                return fake.keptOf[file] ?? "";
+            }
+            function restoreOriginalAnalysisOfTrack(rekordbox, engine, file) {
+                fake.calls.push("restoreTrack:" + file);
+                return true;
             }
             function refreshKeptCount(rekordbox, engine, playlist) { fake.calls.push("count:" + playlist); }
             function restoreOriginalAnalysis(rekordbox, engine, playlist) {
@@ -69,6 +86,26 @@ TestCase {
                 rekordboxPath: "/stick/PIONEER"
                 enginePath: "/stick/Engine Library"
                 playlist: "Warm Up"
+            }
+        }
+    }
+
+    Component {
+        id: trackMenuComponent
+        Menu {
+            id: trackMenu
+            property alias item: trackItem
+            required property var controller
+            property bool experimental: true
+            property string filePath: "/stick/Contents/one.wav"
+            MenuItem { text: "Find matching tracks" }
+            RestoreTrackAnalysisMenuItem {
+                id: trackItem
+                controller: trackMenu.controller
+                rekordboxPath: "/stick/PIONEER"
+                enginePath: "/stick/Engine Library"
+                filePath: trackMenu.filePath
+                experimental: trackMenu.experimental
             }
         }
     }
@@ -153,6 +190,171 @@ TestCase {
         verify(calledWith(fake, "count:Peak Time"));
         compare(item.visible, false, "another playlist's answer does not show it");
         menu.close();
+    }
+
+    // With Experimental on the playlist's item says whose originals it
+    // gives back: rekordbox's where none has the player's kept with it,
+    // plainly the original analysis where some or all have. Off, it reads
+    // as it always did, and is there all the same: the way back.
+    function test_menuItemSaysWhose() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const menu = createTemporaryObject(menuComponent, testCase, {controller: fake});
+        const item = menu.item;
+        fake.cachedCount = 2;
+        const textWhen = (experimental, whose) => {
+            item.experimental = experimental;
+            fake.cachedWhose = whose;
+            menu.open();
+            tryCompare(menu, "opened", true);
+            const shown = item.visible;
+            const text = item.text;
+            menu.close();
+            tryCompare(menu, "visible", false);
+            verify(shown, "shown with something kept");
+            return text;
+        };
+        compare(textWhen(true, "rekordbox"), "Restore original rekordbox analysis (2 track(s))", "rekordbox's alone");
+        compare(textWhen(true, ""), "Restore original analysis (2 track(s))", "some with the player's");
+        fake.calls = [];
+        compare(textWhen(false, "rekordbox"), "Restore original analysis (2 track(s))", "Experimental off: as always");
+        verify(!fake.calls.some(call => call.startsWith("whose:")), "not even asked: " + fake.calls.join(","));
+    }
+
+    // A track row's item: named by whose original is kept, absent where
+    // nothing is or nothing is known, and only with Experimental on.
+    // Triggered, that one track's restore starts.
+    function test_trackMenuItem() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const menu = createTemporaryObject(trackMenuComponent, testCase, {controller: fake});
+        const item = menu.item;
+        const openedWith = (file, whose) => {
+            menu.filePath = file;
+            const kept = {};
+            kept[file] = whose;
+            fake.keptOf = kept;
+            menu.open();
+            tryCompare(menu, "opened", true);
+            const state = {visible: item.visible, enabled: item.enabled, text: item.text};
+            return state;
+        };
+        const closed = () => {
+            menu.close();
+            tryCompare(menu, "visible", false);
+        };
+        compare(item.visible, false, "absent before the menu opens");
+
+        let state = openedWith("/stick/Contents/one.wav", "rekordbox");
+        compare(state.visible, true, "rekordbox's kept: shown");
+        compare(state.enabled, true);
+        compare(state.text, "Restore original rekordbox analysis");
+        verify(calledWith(fake, "keptOf:/stick/Contents/one.wav"), "asked about this track when the menu opened");
+        fake.busy = true;
+        compare(item.enabled, false, "disabled while the controller is busy");
+        fake.busy = false;
+        item.triggered();
+        verify(calledWith(fake, "restoreTrack:/stick/Contents/one.wav"), "the track's restore starts: " + fake.calls.join(","));
+        closed();
+
+        state = openedWith("/stick/Contents/two.wav", "both");
+        compare(state.visible, true, "both libraries' kept: shown");
+        compare(state.text, "Restore original analysis", "plainly, as both go back");
+        closed();
+
+        state = openedWith("/stick/Contents/three.wav", "");
+        compare(state.visible, false, "nothing kept: absent");
+        compare(state.enabled, false, "and not reachable by the keyboard");
+        closed();
+
+        // Experimental off: absent, and the controller not even asked.
+        menu.experimental = false;
+        fake.calls = [];
+        state = openedWith("/stick/Contents/one.wav", "rekordbox");
+        compare(state.visible, false, "absent with Experimental off");
+        verify(!fake.calls.some(call => call.startsWith("keptOf:")), fake.calls.join(","));
+        closed();
+    }
+
+    // A refusal opens the dialog saying why, with nothing of an outcome;
+    // a restore after it shows its outcome again.
+    function test_dialogShowsARefusal() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        fake.lastRestore = {playlist: "Warm Up", staged: 2, tracks: 2, leftAlone: [{name: "x.wav", why: "old"}]};
+        fake.cueReview = [{changeId: "restore:one", subject: "One", moves: 1, largestMoveMs: 5, moveCues: false}];
+        fake.restoreRefused("This track has no original analysis that Analyse again kept.");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "This track has no original analysis that Analyse again kept.");
+        compare(dialog.severity, SeabassDialog.Warning);
+        compare(dialog.detailText, "", "nothing of an earlier outcome");
+        compare(findChild(dialog, "restoreLeftAloneLabel").visible, false);
+        compare(findChild(dialog, "restoreCueTracks").visible, false);
+        compare(findChild(dialog, "restoreTakeBackButton").visible, false);
+        mouseClick(findChild(dialog, "restoreOkButton"));
+        tryCompare(dialog, "opened", false);
+        fake.lastRestore = {playlist: "", track: "one.wav", staged: 1, tracks: 1, leftAlone: []};
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "\"one.wav\" will get back the analysis rekordbox or the player made.",
+                "one track's restore names it");
+        verify(dialog.detailText.startsWith("Its beat grid, waveforms and tempo go back to what they were before Seabass "
+                                            + "analysed it again."), dialog.detailText);
+    }
+
+    // A restore of tracks whose restore waits already: they stay as they
+    // were staged, the dialog says so, and Take back is only for what it
+    // staged itself.
+    function test_dialogSaysWhatWaitsAlready() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        fake.lastRestore = {playlist: "", track: "one.wav", staged: 0, alreadyStaged: 1, tracks: 1, leftAlone: []};
+        fake.cueReview = [];
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "The original analysis of \"one.wav\" already waits to be saved.");
+        compare(dialog.detailText, "To restore it another way, discard the staged changes with Cancel beside Save, then "
+                                   + "restore again. Cancel takes back every staged change.", "and how to restore it otherwise");
+        compare(dialog.severity, SeabassDialog.Info);
+        compare(findChild(dialog, "restoreTakeBackButton").visible, false, "nothing of this restore's to take back");
+        mouseClick(findChild(dialog, "restoreOkButton"));
+        tryCompare(dialog, "opened", false);
+        fake.lastRestore = {playlist: "Warm Up", track: "", staged: 0, alreadyStaged: 2, tracks: 2, leftAlone: []};
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "The original analysis of 2 track(s) of \"Warm Up\" already waits to be saved.");
+        verify(dialog.detailText.startsWith("To restore them another way"), dialog.detailText);
+        mouseClick(findChild(dialog, "restoreOkButton"));
+        tryCompare(dialog, "opened", false);
+        fake.lastRestore = {playlist: "Warm Up", track: "", staged: 1, alreadyStaged: 1, tracks: 2, leftAlone: []};
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf("1 track(s) already wait to be saved and stay as they are. To restore it "
+                                         + "another way, discard the staged changes with Cancel beside Save") >= 0,
+               dialog.detailText);
+        const takeBack = findChild(dialog, "restoreTakeBackButton");
+        compare(takeBack.visible, true, "Take back for the one this restore staged");
+        mouseClick(takeBack);
+        verify(calledWith(fake, "drop"));
+    }
+
+    // One track's restore that stages nothing names the track.
+    function test_dialogTrackNothingStaged() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        fake.lastRestore = {playlist: "", track: "one.wav", staged: 0, tracks: 1,
+                            leftAlone: [{name: "one.wav", why: "Analyse again of it waits to be saved: save it or "
+                                                               + "take it back first"}],
+                            cueTracks: 0, cuesToMove: 0, autoCueTracks: 0, askedCueTracks: 0,
+                            cueFollowThresholdMs: 20};
+        fake.cueReview = [];
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "\"one.wav\" cannot get its original analysis back.");
+        verify(findChild(dialog, "restoreLeftAloneLabel").text.indexOf("waits to be saved") >= 0);
+        mouseClick(findChild(dialog, "restoreOkButton"));
+        tryCompare(dialog, "opened", false);
     }
 
     function test_dialogStaged() {

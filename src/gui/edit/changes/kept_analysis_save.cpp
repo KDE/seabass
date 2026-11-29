@@ -13,11 +13,13 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string_view>
 
 #include "application/path_key.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -298,12 +300,109 @@ std::string rootKey(const fs::path &root)
     return application::normalizedPathKey(pathToUtf8(root));
 }
 
+constexpr std::string_view RekordboxEntrySuffix = ".tsv.gz";
+constexpr std::string_view RekordboxRecordSuffix = ".seabass.tsv";
+
+bool endsWith(const std::string &name, std::string_view suffix)
+{
+    return name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// The Engine entry's file name of the track whose rekordbox entry is
+// `entryName`: both are named by the same hash of the track's key.
+std::string engineNameOf(const std::string &entryName)
+{
+    return entryName.substr(0, entryName.size() - RekordboxEntrySuffix.size()) + ".tsv";
+}
+
+// What a record said, by its file's size and modification time: a warm
+// after every save reads only the records that changed (a stat each for
+// the rest). The two fields that change what is read here change the
+// record's length too (engineKept "-" or a fingerprint, seabassGrids one
+// more), so a FAT stick's two-second time step does not hide a rewrite.
+// A record a save touched is read afresh regardless
+// (noteKeptAnalysisFilesChanged()).
+struct RecordSeen
+{
+    std::uintmax_t size = 0;
+    fs::file_time_type modified;
+    bool keptEngine = false;
+};
+
+struct RecordCache
+{
+    std::mutex mutex;
+    std::map<std::string, RecordSeen> byFile;
+    // Up by one each time records are forgotten (a stick gone): a read
+    // that started before is not stored, so a warm still listing the
+    // stick that went cannot put its records back.
+    std::uint64_t epoch = 0;
+};
+
+RecordCache &recordCache()
+{
+    static RecordCache cache;
+    return cache;
+}
+
+// Whether the record beside the rekordbox entry `entry` says Analyse again
+// kept the player's analysis too; a record missing or unreadable says not.
+bool recordKeptEngine(const fs::path &entry)
+{
+    const fs::path file = infrastructure::local::keptRekordboxRecordFileBeside(entry);
+    const std::string key = application::normalizedPathKey(pathToUtf8(file));
+    std::error_code sizeEc;
+    std::error_code timeEc;
+    const std::uintmax_t size = fs::file_size(file, sizeEc);
+    const fs::file_time_type modified = fs::last_write_time(file, timeEc);
+    RecordCache &cache = recordCache();
+    std::uint64_t epoch = 0;
+    {
+        std::lock_guard lock(cache.mutex);
+        epoch = cache.epoch;
+    }
+    if (!sizeEc && !timeEc) {
+        std::lock_guard lock(cache.mutex);
+        if (const auto seen = cache.byFile.find(key);
+            seen != cache.byFile.end() && seen->second.size == size && seen->second.modified == modified) {
+            return seen->second.keptEngine;
+        }
+    }
+    const auto read = infrastructure::local::readKeptRekordboxRecordFile(file);
+    const bool keptEngine = read.status == infrastructure::local::KeptRekordboxRecordLookup::Status::Found
+                            && !read.record.engineKept.empty();
+    std::lock_guard lock(cache.mutex);
+    if (cache.epoch != epoch) {
+        return keptEngine;
+    }
+    if (!sizeEc && !timeEc) {
+        cache.byFile[key] = RecordSeen{size, modified, keptEngine};
+    } else {
+        cache.byFile.erase(key);
+    }
+    return keptEngine;
+}
+
 std::shared_ptr<const KeptAnalysisNames> listNames(const fs::path &root)
 {
     auto names = std::make_shared<KeptAnalysisNames>();
-    names->rekordbox = fileNamesIn(infrastructure::paths::stickKeptRekordboxAnalysisDir(root));
+    const fs::path rekordboxDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(root);
+    names->rekordbox = fileNamesIn(rekordboxDir);
     names->engine = fileNamesIn(infrastructure::paths::stickKeptEngineAnalysisDir(root));
+    // Only a record whose track has an Engine entry too can name one.
+    for (const std::string &name : names->rekordbox) {
+        if (endsWith(name, RekordboxEntrySuffix) && names->engine.count(engineNameOf(name)) > 0
+            && recordKeptEngine(rekordboxDir / pathFromUtf8(name))) {
+            names->rekordboxWithEngine.insert(name);
+        }
+    }
     return names;
+}
+
+// Whether the rekordbox entry `name` goes back with the player's analysis.
+bool withEngine(const KeptAnalysisNames &names, const std::string &name)
+{
+    return names.rekordboxWithEngine.count(name) > 0 && names.engine.count(engineNameOf(name)) > 0;
 }
 
 }  // namespace
@@ -359,6 +458,25 @@ void noteKeptAnalysisFilesChanged(const fs::path &stickRoot, const std::set<std:
 {
     const fs::path rekordboxDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(stickRoot);
     const fs::path engineDir = infrastructure::paths::stickKeptEngineAnalysisDir(stickRoot);
+    // A record written again may say otherwise about the player's
+    // analysis: read before the lock is taken (a few hundred bytes, and
+    // only for a record a save or a removal touched).
+    std::map<std::string, bool> recordsNow;
+    for (const std::string &file : files) {
+        const fs::path path = pathFromUtf8(file);
+        const std::string name = pathToUtf8(path.filename());
+        if (rootKey(path.parent_path()) != rootKey(rekordboxDir) || !endsWith(name, RekordboxRecordSuffix)) {
+            continue;
+        }
+        const std::string entry =
+            name.substr(0, name.size() - RekordboxRecordSuffix.size()) + std::string(RekordboxEntrySuffix);
+        {
+            RecordCache &cache = recordCache();
+            std::lock_guard lock(cache.mutex);
+            cache.byFile.erase(application::normalizedPathKey(pathToUtf8(path)));
+        }
+        recordsNow[entry] = recordKeptEngine(rekordboxDir / pathFromUtf8(entry));
+    }
     NameCache &cache = nameCache();
     std::lock_guard lock(cache.mutex);
     for (auto &[id, stick] : cache.byStick) {
@@ -387,26 +505,76 @@ void noteKeptAnalysisFilesChanged(const fs::path &stickRoot, const std::set<std:
                 into->erase(name);
             }
         }
+        for (const auto &[entry, kept] : recordsNow) {
+            if (kept) {
+                names->rekordboxWithEngine.insert(entry);
+            } else {
+                names->rekordboxWithEngine.erase(entry);
+            }
+        }
         stick.names = std::move(names);
     }
 }
 
+void forgetKeptRecordsUnder(const fs::path &stickRoot)
+{
+    const std::string root = rootKey(stickRoot);
+    RecordCache &records = recordCache();
+    std::lock_guard lock(records.mutex);
+    ++records.epoch;
+    std::erase_if(records.byFile, [&](const auto &entry) { return entry.first.rfind(root + "/", 0) == 0; });
+}
+
+int keptRecordsCachedForTesting(const fs::path &stickRoot)
+{
+    const std::string root = rootKey(stickRoot);
+    RecordCache &records = recordCache();
+    std::lock_guard lock(records.mutex);
+    return static_cast<int>(std::count_if(records.byFile.begin(), records.byFile.end(),
+                                          [&](const auto &entry) { return entry.first.rfind(root + "/", 0) == 0; }));
+}
+
 void forgetKeptAnalysisNames(const std::string &stickId)
 {
-    NameCache &cache = nameCache();
-    std::lock_guard lock(cache.mutex);
-    cache.byStick.erase(stickId);
+    std::optional<fs::path> root;
+    {
+        NameCache &cache = nameCache();
+        std::lock_guard lock(cache.mutex);
+        if (const auto stick = cache.byStick.find(stickId); stick != cache.byStick.end()) {
+            root = stick->second.root;
+            // Kept, its version up and nothing in it, rather than erased: a
+            // listing that started before then finds another version and
+            // is not stored (relistKeptAnalysisNames()).
+            stick->second = StickNames{stick->second.root, nullptr, stick->second.version + 1, {}};
+        }
+    }
+    // What its records said goes with it: another stick may come at the
+    // same mount point.
+    if (root) {
+        forgetKeptRecordsUnder(*root);
+    }
 }
 
 void forgetKeptAnalysisNames()
 {
-    NameCache &cache = nameCache();
-    std::lock_guard lock(cache.mutex);
-    cache.byStick.clear();
+    {
+        NameCache &cache = nameCache();
+        std::lock_guard lock(cache.mutex);
+        for (auto &[id, stick] : cache.byStick) {
+            stick = StickNames{stick.root, nullptr, stick.version + 1, {}};
+        }
+    }
+    RecordCache &records = recordCache();
+    std::lock_guard lock(records.mutex);
+    ++records.epoch;
+    records.byFile.clear();
 }
 
-int keptCountFromCache(const std::string &stickId, const std::string &playlist)
+int keptCountFromCache(const std::string &stickId, const std::string &playlist, int *withEngineCount)
 {
+    if (withEngineCount) {
+        *withEngineCount = 0;
+    }
     NameCache &cache = nameCache();
     std::lock_guard lock(cache.mutex);
     const auto stick = cache.byStick.find(stickId);
@@ -421,11 +589,37 @@ int keptCountFromCache(const std::string &stickId, const std::string &playlist)
     if (listed == stick->second.playlists.end()) {
         return -1;
     }
+    const KeptAnalysisNames &names = *stick->second.names;
     int count = 0;
     for (const std::string &name : listed->second) {
-        count += stick->second.names->rekordbox.count(name) > 0 ? 1 : 0;
+        if (names.rekordbox.count(name) == 0) {
+            continue;
+        }
+        ++count;
+        if (withEngineCount && withEngine(names, name)) {
+            ++*withEngineCount;
+        }
     }
     return count;
+}
+
+KeptOriginal keptOriginalFromCache(const std::string &stickId, const fs::path &stickRoot, const std::string &pathKey)
+{
+    if (pathKey.empty()) {
+        return KeptOriginal::None;
+    }
+    const std::string name = pathToUtf8(infrastructure::local::keptRekordboxAnalysisFile(stickRoot, pathKey).filename());
+    NameCache &cache = nameCache();
+    std::lock_guard lock(cache.mutex);
+    const auto stick = cache.byStick.find(stickId);
+    if (stick == cache.byStick.end() || !stick->second.names || rootKey(stick->second.root) != rootKey(stickRoot)) {
+        return KeptOriginal::Unknown;
+    }
+    const KeptAnalysisNames &names = *stick->second.names;
+    if (names.rekordbox.count(name) == 0) {
+        return KeptOriginal::None;
+    }
+    return withEngine(names, name) ? KeptOriginal::RekordboxWithEngine : KeptOriginal::Rekordbox;
 }
 
 }  // namespace seabass::gui

@@ -2,12 +2,14 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// The kept original read back for the zoomed waveform's "Original" side
-// (gui/original_analysis_view.hpp), on a copy of the anonymised fixture
-// stick with the real edit session, no real audio (synthetic WAVs) and no
-// real stick. Set up as original_analysis_restore_test sets up its tracks:
-// imported by Seabass, then made to stand for tracks rekordbox (and the
-// player) analysed.
+// Restore original analysis of one track, from its row's menu, and the
+// kept original read back for the zoomed waveform's "Original" side
+// (OriginalAnalysisController::restoreOriginalAnalysisOfTrack,
+// keptOriginalOf, cachedKeptWhose; gui/original_analysis_view.hpp), on a
+// copy of the anonymised fixture stick with the real edit session, no real
+// audio (synthetic WAVs) and no real stick. Set up as
+// original_analysis_restore_test sets up its tracks: imported by Seabass,
+// then made to stand for tracks rekordbox (and the player) analysed.
 //
 // "t one" and "t four" (playlist "Kept") have rekordbox's and the
 // player's analysis kept by Analyse again, and t one a hot cue on a beat
@@ -39,9 +41,52 @@
 //    rate; a beat number beyond an int gives no grid.
 // 1f. Two sets kept: the view shows the set of the file the shown row
 //    names, whichever order they are kept in.
+// 2. What the menus say, from the names the warm listed: "both" for t one,
+//    "rekordbox" for t two, nothing for t three; the playlist of t two
+//    alone says rekordbox's, the mixed one does not.
+// 2b. A record written again outside a save is read again by the next
+//    warm (its size changed).
+// 2c. What a stick's records said is forgotten when it goes, by its
+//    identity or its root.
+// 3. Refused while Analyse again of the track waits to be saved: left
+//    alone with the reason, nothing staged.
+// 4. t one alone restored: one change, staged and saved; its grid and
+//    Engine's back, its kept entries gone; every other row of the three
+//    databases, every column, and the other tracks' files untouched. The
+//    menu's answer follows the save.
+// 5. Undo Last Save: t one as before the restore, kept entries back.
+// 6. t two, rekordbox's alone: rekordbox's grid back, Engine's left as it
+//    was and its kept entry left for Beat Grids & Waveforms.
+// 7. A track with nothing kept: refused, saying so (restoreRefused, which
+//    the dialog shows), nothing staged.
+// 8. t one restored with its cue switch on: the cue back on rekordbox's
+//    beat in all three libraries.
+// 9. A save with a track's restore that goes back (an import with a
+//    folder in its way): every file and the kept store as before.
+// 10. The audio file replaced (another size): the view says so and shows
+//    nothing; the restore is refused at the save, nothing written.
+// 11. A damaged kept entry: the view says so; the restore leaves the track
+//    out with the reason, nothing staged.
+// 12. t five, two kept sets in the other order: restored, each file gets
+//    its own original grid back.
+// 13. Two restores one after the other: the second's dialog reviews and
+//    takes back its own alone, and Move all leaves the first's switch; the
+//    first stays staged.
+// 14. A restore of a track whose restore waits already (the same track
+//    again, a track of a restored playlist, a playlist of a restored
+//    track) leaves it as staged, its switch as chosen, and does not take it
+//    back.
+// 15. A refusal after two restores takes back neither; a save between two
+//    restores leaves Take back the second's alone.
+// 16. Beat Grids & Waveforms' changes of a track (Restore Engine's
+//    Analysis, Copy Beat Grids) are never staged beside its restore, in
+//    either order: they belong to another editor of the stick.
+// 17. A stick removed, told through the MediaController: its records and
+//    names are forgotten by the controller.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
+#include <QThread>
 
 #include <djinterop/engine/v3/beat_data_blob.hpp>
 
@@ -54,17 +99,27 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <optional>
+#include <sstream>
 #include <vector>
 
 #include "application/path_key.hpp"
 #include "gui/beat_grid_display.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
+#include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/kept_analysis_save.hpp"
+#include "gui/edit/changes/restore_analysis_change.hpp"
+#include "gui/edit/track_import_prepare.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/media_controller.hpp"
+#include "gui/original_analysis_controller.hpp"
 #include "gui/original_analysis_view.hpp"
 #include "gui/track_import_controller.hpp"
+#include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -152,6 +207,16 @@ bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
     return done();
 }
 
+// For what has no signal (the warm): the event loop turned until `done`.
+bool waitUntil(const std::function<bool()> &done)
+{
+    for (int i = 0; i < 600 && !done(); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(50);
+    }
+    return done();
+}
+
 std::string bytesOf(const fs::path &file)
 {
     std::ifstream in(file, std::ios::binary);
@@ -221,6 +286,121 @@ double hotCueOf(const domain::Track &track)
     return -1.0;
 }
 
+// A file's bytes, or none where there is no file.
+std::optional<std::string> fileBytes(const fs::path &file)
+{
+    return fs::exists(file) ? std::optional<std::string>(bytesOf(file)) : std::nullopt;
+}
+
+// What a restore of one track may change in the libraries, and nothing
+// else: its own rows' analysis columns, and Engine's import counter (the
+// save keeps it level with export.pdb, which the test asserts). Every
+// other table, row and column of both SQLite databases, and every other
+// column of the track's own rows, is compared before and after.
+struct Masked
+{
+    const char *table;
+    // The column naming the restored track's row ("" for every row).
+    const char *keyColumn;
+    // Its columns the restore writes.
+    std::set<std::string> columns;
+};
+const std::vector<Masked> &engineMasked()
+{
+    // The player's analysis as Restore puts it back (application::
+    // EngineAnalysisColumns): 2.x keeps the blobs in Track, 3.x in
+    // PerformanceData. And the row's lastEditTime, which Engine's schema
+    // stamps on every update of a Track row (trigger_after_update_Track).
+    static const std::vector<Masked> masked{
+        {"Track", "id", {"isAnalyzed", "isBeatGridLocked", "bpm", "bpmAnalyzed", "key", "trackData",
+                         "overviewWaveFormData", "beatData", "lastEditTime"}},
+        {"PerformanceData", "trackId", {"isAnalyzed", "isBeatGridLocked", "trackData", "overviewWaveFormData", "beatData"}},
+        {"Information", "", {"lastRekordBoxLibraryImportReadCounter"}},
+    };
+    return masked;
+}
+const std::vector<Masked> &oneLibraryMasked()
+{
+    // The tempo and key Restore puts back in the track's content row.
+    static const std::vector<Masked> masked{{"content", "content_id", {"bpmx100", "key_id"}}};
+    return masked;
+}
+
+// Every row of every table, each as the text of all its columns (a blob
+// as hex, quote() gives X'..'), sorted; a masked column of the rows it
+// names reads "*". `query` runs a statement of one text column and gives
+// each row's text.
+std::vector<std::string> everyRow(const std::function<std::vector<std::string>(const std::string &)> &query,
+                                  const std::vector<Masked> &masked, const std::string &trackId)
+{
+    std::vector<std::string> rows;
+    for (const std::string &table : query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")) {
+        const auto mask = std::find_if(masked.begin(), masked.end(), [&](const Masked &m) { return table == m.table; });
+        std::string all = "'" + table + "'";
+        for (const std::string &column : query("SELECT name FROM pragma_table_info('" + table + "')")) {
+            std::string value = "quote(\"" + column + "\")";
+            if (mask != masked.end() && mask->columns.count(column) > 0) {
+                const std::string named = std::string(mask->keyColumn).empty()
+                                              ? std::string("1")
+                                              : "\"" + std::string(mask->keyColumn) + "\" IS " + trackId;
+                value = "(CASE WHEN " + named + " THEN '*' ELSE " + value + " END)";
+            }
+            all += " || '|" + column + "=' || " + value;
+        }
+        std::vector<std::string> tableRows = query("SELECT " + all + " FROM \"" + table + "\"");
+        std::sort(tableRows.begin(), tableRows.end());
+        rows.insert(rows.end(), tableRows.begin(), tableRows.end());
+    }
+    return rows;
+}
+
+std::vector<std::string> sqliteQuery(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    std::vector<std::string> out;
+    if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+        sqlite3_close(handle);
+        return {"cannot open"};
+    }
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(handle, sql.c_str(), -1, &statement, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(statement) == SQLITE_ROW) {
+            const unsigned char *text = sqlite3_column_text(statement, 0);
+            out.emplace_back(text ? reinterpret_cast<const char *>(text) : "NULL");
+        }
+    } else {
+        out.push_back(std::string("cannot run: ") + sqlite3_errmsg(handle));
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(handle);
+    return out;
+}
+
+// Where two rows of everyRow() differ: the table and each column whose
+// value differs, before and after.
+std::string differingColumns(const std::string &before, const std::string &after)
+{
+    const auto split = [](const std::string &row) {
+        std::vector<std::string> parts;
+        std::stringstream in(row);
+        for (std::string part; std::getline(in, part, '|');) {
+            parts.push_back(part.substr(0, 120));
+        }
+        return parts;
+    };
+    const auto a = split(before);
+    const auto b = split(after);
+    std::string out = a.empty() ? std::string() : a[0];
+    for (std::size_t i = 1; i < std::max(a.size(), b.size()); ++i) {
+        const std::string x = i < a.size() ? a[i] : "(none)";
+        const std::string y = i < b.size() ? b[i] : "(none)";
+        if (x != y) {
+            out += "; " + x + " -> " + y;
+        }
+    }
+    return out;
+}
+
 bool sameBeats(const std::vector<domain::Beat> &a, const std::vector<domain::Beat> &b, double upToMs)
 {
     std::size_t compared = 0;
@@ -276,6 +456,7 @@ int main(int argc, char **argv)
 
     TrackImportController importer;
     importer.setExperimentalEnabled(true);
+    OriginalAnalysisController restorer;
     auto *registry = EditSessionRegistry::instance();
     LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(pioneer));
     require(session != nullptr, "the stick has an edit session");
@@ -286,12 +467,24 @@ int main(int argc, char **argv)
         require(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }), "save ends");
         return session->lastSummary();
     };
+    const auto undoNow = [&]() {
+        finished.clear();
+        session->undoLastSave();
+        require(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }), "undo ends");
+    };
     const auto analyseAgain = [&](const QString &playlist) {
         require(importer.analyseAgain(pioneer, engine, playlist), "Analyse again starts");
         require(waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); }),
                 "Analyse again ends");
         require(importer.errorMessage().isEmpty(), "Analyse again: " + importer.errorMessage().toStdString());
         return importer.lastReanalysis();
+    };
+    const auto restoreTrack = [&](const std::string &name) {
+        require(restorer.restoreOriginalAnalysisOfTrack(pioneer, engine, pathToQString(onStick / name)),
+                "the restore starts: " + restorer.errorMessage().toStdString());
+        require(waitFor(&restorer, &OriginalAnalysisController::busyChanged, [&] { return !restorer.busy(); }),
+                "the restore is prepared");
+        return restorer.lastRestore();
     };
     const auto keyOf = [](const std::string &name) {
         return application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + name);
@@ -355,9 +548,102 @@ int main(int argc, char **argv)
         }
         return out;
     };
+    const auto logText = [&]() { return bytesOf(stick.root / "Seabass" / "seabass.log"); };
     const auto writeBytes = [](const fs::path &file, const std::string &bytes) {
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out << bytes;
+    };
+    // Every cue place of the track in each library, in order.
+    const auto cuesOf = [&](const std::string &name) {
+        std::vector<double> places;
+        for (const auto &track : {pdbRow(name), oneLibraryRow(name), engineRow(name)}) {
+            for (const auto &cue : track.cues) {
+                places.push_back(cue.positionMs);
+            }
+            places.push_back(-1.0);
+        }
+        return places;
+    };
+    // Every row of the three databases, every column, but the analysis a
+    // restore of `name` writes (engineMasked(), oneLibraryMasked(), and for
+    // export.pdb its tempo and its .EXT's time): Engine's m.db and exportLibrary.db read on
+    // copies, export.pdb through every field its reader gives (no raw row
+    // of it is read: a column the reader does not give is not compared).
+    const auto othersOf = [&](const std::string &name) {
+        std::vector<std::string> rows;
+        const fs::path copies = computer / "copies";
+        fs::create_directories(copies);
+        fs::copy_file(stick.engine / "Database2" / "m.db", copies / "m.db", fs::copy_options::overwrite_existing);
+        const auto engineRows = everyRow([&](const std::string &sql) { return sqliteQuery(copies / "m.db", sql); },
+                                         engineMasked(), engineRow(name).sourceId);
+        rows.insert(rows.end(), engineRows.begin(), engineRows.end());
+        const fs::path oneLibraryCopy = copies / "exportLibrary.db";
+        fs::copy_file(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(stick.pioneer)), oneLibraryCopy,
+                      fs::copy_options::overwrite_existing);
+        const std::int64_t content = infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                                         .tempoAndKeyIdsForPath(pathToUtf8(onStick / name)).at(0).contentId;
+        {
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb db(lib, pathToUtf8(oneLibraryCopy), false);
+            db.exec("PRAGMA key = '" + infrastructure::onelibrary::deriveOneLibraryKey() + "';");
+            const auto oneLibraryRows = everyRow(
+                [&](const std::string &sql) {
+                    std::vector<std::string> out;
+                    infrastructure::onelibrary::SqlCipherStatement statement(db, sql);
+                    while (statement.step()) {
+                        out.push_back(statement.columnIsNull(0) ? "NULL" : statement.columnText(0));
+                    }
+                    return out;
+                },
+                oneLibraryMasked(), std::to_string(content));
+            rows.insert(rows.end(), oneLibraryRows.begin(), oneLibraryRows.end());
+        }
+        for (const auto &track : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+            const bool restored = pathToUtf8(pathFromUtf8(track.filePath).filename()) == name;
+            std::ostringstream row;
+            row.precision(17);
+            row << "pdb|" << track.sourceId << '|' << track.format << '|' << track.isUnreferenced << '|' << track.title << '|'
+                << track.artist << '|' << track.filename << '|' << track.filePath << '|' << track.artworkPath << '|'
+                << track.analysisFile << '|' << static_cast<int>(track.cueLists) << '|' << track.streamingSource << '|'
+                << track.fileSizeBytes << '|' << track.catalogFileBytes << '|' << track.bitrate << '|'
+                << track.durationSeconds << '|' << track.durationIsEstimated << '|' << track.durationIsProbed << '|'
+                << (restored ? std::string("*") : std::to_string(track.bpm)) << '|' << track.key << '|'
+                << track.cueRateUnverified << '|' << track.cueTimelineShiftMs << '|'
+                << track.engineCuesOnRekordboxTimeline << '|' << track.engineCueWriteShiftMs << '|'
+                << track.storedEngineCueShiftMs.value_or(-1.0) << '|' << track.rating.value_or(-1) << '|' << track.comment
+                << '|' << track.album << '|' << track.playCount.value_or(-1) << '|'
+                << (track.lastPlayedAt ? track.lastPlayedAt->time_since_epoch().count() : -1) << '|'
+                // The .EXT's mtime, which a restore of the track rewrites.
+                << (restored ? std::string("*") : std::to_string(track.metadataModifiedAt));
+            for (const auto &cue : track.cues) {
+                row << "|cue " << static_cast<int>(cue.kind) << ' ' << cue.hotCueNumber << ' ' << cue.positionMs << ' '
+                    << cue.isLoop << ' ' << cue.loopEndMs << ' ' << cue.color << ' ' << cue.comment;
+            }
+            for (const auto &catalogRow : track.catalogRows) {
+                row << "|row " << catalogRow.format << ' ' << catalogRow.sourceId;
+            }
+            for (const auto &playlist : track.playlists) {
+                row << "|in " << playlist.name << ' ' << playlist.position << ' ' << playlist.playlistId;
+            }
+            rows.push_back(row.str());
+        }
+        return rows;
+    };
+    // The cue switch of a staged restore, as the session holds it.
+    const auto stagedMovesCues = [&](const QString &id) {
+        for (const auto &change : session->pendingChanges()) {
+            if (const auto restore = std::dynamic_pointer_cast<RestoreAnalysisChange>(change); restore && restore->id() == id) {
+                return std::optional<bool>(restore->moveCues());
+            }
+        }
+        return std::optional<bool>();
+    };
+    const auto restorePlaylist = [&](const QString &playlist) {
+        require(restorer.restoreOriginalAnalysis(pioneer, engine, playlist),
+                "the restore starts: " + restorer.errorMessage().toStdString());
+        require(waitFor(&restorer, &OriginalAnalysisController::busyChanged, [&] { return !restorer.busy(); }),
+                "the restore is prepared");
+        return restorer.lastRestore();
     };
     const auto viewOf = [&](const std::string &name) {
         return readKeptOriginalView("rekordbox", pathToUtf8(stick.pioneer), pdbRow(name).sourceId,
@@ -739,5 +1025,473 @@ int main(int argc, char **argv)
         std::cout << "case 1f (the view shows the kept set of the shown row's file) OK\n";
     }
 
+    // 2. The menus' answers, from the warm.
+    {
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")) == "both"; }),
+                "2: t one has rekordbox's and the player's kept: " + restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")).toStdString());
+        require(restorer.keptOriginalOf(pioneer, engine, fileOf("t two.wav")) == QLatin1String("rekordbox"),
+                "2: t two has rekordbox's alone");
+        require(restorer.keptOriginalOf(pioneer, engine, fileOf("t three.wav")).isEmpty(), "2: t three has nothing");
+        require(restorer.keptOriginalOf(QString(), engine, fileOf("t one.wav")).isEmpty(),
+                "2: nothing of Analyse again's without rekordbox's libraries");
+        require(waitUntil([&] { return restorer.cachedKeptCount(pioneer, engine, QStringLiteral("Alone")) == 1; }),
+                "2: Alone's count is warm");
+        require(restorer.cachedKeptWhose(pioneer, engine, QStringLiteral("Alone")) == QLatin1String("rekordbox"),
+                "2: Alone gives back rekordbox's alone");
+        require(restorer.cachedKeptCount(pioneer, engine, QStringLiteral("Kept")) == 2
+                    && restorer.cachedKeptWhose(pioneer, engine, QStringLiteral("Kept")).isEmpty(),
+                "2: Kept has two, with the player's: plainly the original analysis");
+        std::cout << "case 2 (the menus name whose original is kept) OK\n";
+    }
+
+    // 2b. A record written again outside a save (as by another Seabass):
+    //     the next warm reads it again, as its size changed.
+    {
+        const fs::path recordFile = local::keptRekordboxRecordFile(stick.root, keyOf("t four.wav"));
+        const std::string before = bytesOf(recordFile);
+        local::StickKeptRekordboxAnalysisStore store(stick.root);
+        auto record = store.findRecord(keyOf("t four.wav"));
+        record.record.engineKept.clear();
+        store.keepRecord(record.record);
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t four.wav")) == "rekordbox"; }),
+                "2b: the record read again");
+        writeBytes(recordFile, before);
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t four.wav")) == "both"; }),
+                "2b: and again");
+        std::cout << "case 2b (a record that changed is read again) OK\n";
+    }
+
+    // 2c. The stick goes: what its records said goes with it, by its
+    //     identity and by its root.
+    {
+        require(keptRecordsCachedForTesting(stick.root) > 0, "2c: records remembered after the warm");
+        forgetKeptAnalysisNames(registry->libraryIdForPath(pioneer).toStdString());
+        require(keptRecordsCachedForTesting(stick.root) == 0, "2c: forgotten with the stick");
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")) == "both"; }),
+                "2c: warmed again");
+        require(keptRecordsCachedForTesting(stick.root) > 0, "2c: remembered again");
+        forgetKeptRecordsUnder(stick.root);
+        require(keptRecordsCachedForTesting(stick.root) == 0, "2c: forgotten by its root");
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return keptRecordsCachedForTesting(stick.root) > 0; }), "2c: warmed again");
+        std::cout << "case 2c (what a stick's records said goes with the stick) OK\n";
+    }
+
+    // 3. Analyse again of t two waits: its restore leaves it alone.
+    {
+        analyseAgain(QStringLiteral("Alone"));
+        const int pending = session->pendingCount();
+        const QVariantMap left = restoreTrack("t two.wav");
+        require(restorer.errorMessage().isEmpty(), "3: " + restorer.errorMessage().toStdString());
+        require(left.value("staged").toInt() == 0 && left.value("track").toString() == QLatin1String("t two.wav"),
+                "3: nothing staged for t two");
+        const QVariantList leftAlone = left.value("leftAlone").toList();
+        require(leftAlone.size() == 1 && leftAlone[0].toMap().value("why").toString().contains("waits to be saved"),
+                "3: left alone, saying Analyse again of it waits");
+        require(session->pendingCount() == pending, "3: nothing added to what waits");
+        importer.dropReanalysis(QStringLiteral("Alone"));
+        require(session->pendingCount() == 0, "3: Analyse again taken back");
+        std::cout << "case 3 (refused while Analyse again of the track waits) OK\n";
+    }
+
+    // 4. t one alone.
+    const std::map<std::string, std::string> beforeRestore{{"dat", bytesOf(anlzOf("t one.wav", "DAT"))},
+                                                           {"kept", bytesOf(keptFile("t one.wav"))},
+                                                           {"keptEngine", bytesOf(keptEngineFile("t one.wav"))},
+                                                           {"fourDat", bytesOf(anlzOf("t four.wav", "DAT"))},
+                                                           {"fourExt", bytesOf(anlzOf("t four.wav", "EXT"))},
+                                                           {"four2ex", bytesOf(anlzOf("t four.wav", "2EX"))},
+                                                           {"fourKept", bytesOf(keptFile("t four.wav"))},
+                                                           {"fourKeptEngine", bytesOf(keptEngineFile("t four.wav"))}};
+    const std::vector<std::int64_t> fourTempoKeys = tempoAndKeys("t four.wav");
+    const std::vector<double> fourCues = cuesOf("t four.wav");
+    const std::vector<double> fiveCues = cuesOf("t five.wav");
+    std::map<std::string, std::vector<std::optional<std::string>>> othersBefore;
+    std::map<std::string, std::vector<std::int64_t>> othersTempo;
+    std::map<std::string, std::vector<double>> othersCues;
+    for (const std::string name : {"t two.wav", "t three.wav"}) {
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            othersBefore[name].push_back(fileBytes(anlzOf(name, extension)));
+        }
+        othersBefore[name].push_back(fileBytes(keptFile(name)));
+        othersBefore[name].push_back(fileBytes(keptEngineFile(name)));
+        othersBefore[name].push_back(engineGrid(name));
+        othersTempo[name] = tempoAndKeys(name);
+        othersCues[name] = cuesOf(name);
+    }
+    const std::vector<std::int64_t> oneTempoKeysNow = tempoAndKeys("t one.wav");
+    const std::vector<std::string> otherRowsBefore = othersOf("t one.wav");
+    const std::string seabassEngineGrid = engineGrid("t one.wav");
+    const std::string fourEngineGrid = engineGrid("t four.wav");
+    {
+        const QVariantMap staged = restoreTrack("t one.wav");
+        require(restorer.errorMessage().isEmpty(), "4: " + restorer.errorMessage().toStdString());
+        require(staged.value("staged").toInt() == 1 && staged.value("tracks").toInt() == 1
+                    && staged.value("track").toString() == QLatin1String("t one.wav")
+                    && staged.value("playlist").toString().isEmpty(),
+                "4: one restore staged, of t one");
+        require(session->pendingCount() == 1
+                    && session->hasChange(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav")),
+                "4: the change is t one's");
+        require(saveNow().value("error").toString().isEmpty(), "4: the restore is saved");
+        invalidate();
+        require(datGrid("t one.wav") == originalGrid["t one.wav"], "4: rekordbox's grid back");
+        require(engineGrid("t one.wav") == originalEngineGrid["t one.wav"], "4: Engine's grid back");
+        require(!fs::exists(keptFile("t one.wav")) && !fs::exists(keptEngineFile("t one.wav")), "4: t one's kept entries gone");
+        require(ledger().count(keyOf("t one.wav")) == 0, "4: t one is no longer Seabass's in the ledger");
+        require(bytesOf(anlzOf("t four.wav", "DAT")) == beforeRestore.at("fourDat")
+                    && bytesOf(keptFile("t four.wav")) == beforeRestore.at("fourKept")
+                    && engineGrid("t four.wav") == fourEngineGrid,
+                "4: t four, in the same playlist, untouched");
+        require(bytesOf(anlzOf("t four.wav", "EXT")) == beforeRestore.at("fourExt")
+                    && bytesOf(anlzOf("t four.wav", "2EX")) == beforeRestore.at("four2ex")
+                    && bytesOf(keptEngineFile("t four.wav")) == beforeRestore.at("fourKeptEngine"),
+                "4: t four's .EXT, .2EX and kept Engine entry untouched");
+        require(tempoAndKeys("t four.wav") == fourTempoKeys && cuesOf("t four.wav") == fourCues
+                    && cuesOf("t five.wav") == fiveCues,
+                "4: the other tracks' tempo, key and cues in export.pdb and exportLibrary.db, and their cues in Engine, "
+                "untouched");
+        {
+            const std::vector<std::string> otherRowsAfter = othersOf("t one.wav");
+            std::string first;
+            for (std::size_t i = 0; i < std::max(otherRowsBefore.size(), otherRowsAfter.size()) && first.empty(); ++i) {
+                if (i >= otherRowsBefore.size() || i >= otherRowsAfter.size() || otherRowsBefore[i] != otherRowsAfter[i]) {
+                    first = differingColumns(i < otherRowsBefore.size() ? otherRowsBefore[i] : std::string("(none)"),
+                                             i < otherRowsAfter.size() ? otherRowsAfter[i] : std::string("(none)"));
+                }
+            }
+            for (const char *table : {"Track|", "PerformanceData|", "Information|", "content|", "pdb|"}) {
+                require(std::any_of(otherRowsBefore.begin(), otherRowsBefore.end(),
+                                    [&](const std::string &row) { return row.rfind(table, 0) == 0; }),
+                        std::string("4: other rows of ") + table + " read");
+            }
+            require(first.empty(),
+                    "4: every table, row and column of exportLibrary.db and Engine's m.db, and every field export.pdb's "
+                    "reader gives, as it was but t one's analysis and Engine's import counter: " + first);
+            // The import counter the save moves: level with export.pdb, or
+            // the player offers its rekordbox import on the next insert.
+            const auto import = infrastructure::engine::readRekordboxImportState(stick.engineUtf8(), pathToUtf8(stick.pioneer));
+            require(import.error.empty() && import.engineCounter == import.librarySequence && !import.playerWillOfferImport(),
+                    "4: Engine's import counter level with export.pdb's sequence");
+        }
+        for (const std::string name : {"t two.wav", "t three.wav"}) {
+            std::vector<std::optional<std::string>> now;
+            for (const char *extension : {"DAT", "EXT", "2EX"}) {
+                now.push_back(fileBytes(anlzOf(name, extension)));
+            }
+            now.push_back(fileBytes(keptFile(name)));
+            now.push_back(fileBytes(keptEngineFile(name)));
+            now.push_back(engineGrid(name));
+            require(now == othersBefore[name] && tempoAndKeys(name) == othersTempo[name] && cuesOf(name) == othersCues[name],
+                    "4: " + name + " untouched: its files, kept entries, Engine grid, tempo, key and cues");
+        }
+        require(oneTempoKeysNow != oneTempoKeys && tempoAndKeys("t one.wav") == oneTempoKeys,
+                "4: t one's tempo and key back in export.pdb and exportLibrary.db");
+        require(std::abs(hotCueOf(pdbRow("t one.wav")) - seabassCue) < 1.0,
+                "4: its cue left where Analyse again put it, its switch off");
+        require(restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")).isEmpty(),
+                "4: the menu offers t one nothing any more, with no new warm");
+        require(restorer.keptOriginalOf(pioneer, engine, fileOf("t four.wav")) == QLatin1String("both"),
+                "4: and still offers t four");
+        std::cout << "case 4 (one track of a playlist restored, the others untouched) OK\n";
+    }
+
+    // 5. Undo.
+    {
+        undoNow();
+        invalidate();
+        require(bytesOf(anlzOf("t one.wav", "DAT")) == beforeRestore.at("dat"), "5: t one's .DAT as before the restore");
+        require(bytesOf(keptFile("t one.wav")) == beforeRestore.at("kept")
+                    && bytesOf(keptEngineFile("t one.wav")) == beforeRestore.at("keptEngine"),
+                "5: the kept entries back");
+        require(engineGrid("t one.wav") == seabassEngineGrid, "5: Engine holds Seabass's grid again");
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")) == "both"; }),
+                "5: offered again");
+        std::cout << "case 5 (Undo Last Save of one track's restore) OK\n";
+    }
+
+    // 6. t two, rekordbox's alone.
+    {
+        const std::string engineBefore = engineGrid("t two.wav");
+        const QVariantMap staged = restoreTrack("t two.wav");
+        require(restorer.errorMessage().isEmpty() && staged.value("staged").toInt() == 1, "6: t two's restore staged");
+        require(saveNow().value("error").toString().isEmpty(), "6: saved");
+        invalidate();
+        require(datGrid("t two.wav") == originalGrid["t two.wav"], "6: rekordbox's grid back");
+        require(engineGrid("t two.wav") == engineBefore, "6: Engine's grid as it was");
+        require(!fs::exists(keptFile("t two.wav")), "6: rekordbox's kept entry gone");
+        require(fs::exists(keptEngineFile("t two.wav")), "6: the player's, Beat Grids & Waveforms', stays for that page");
+        std::cout << "case 6 (rekordbox's alone restored, Engine left as it was) OK\n";
+    }
+
+    // 7. Nothing kept.
+    {
+        QSignalSpy refused(&restorer, &OriginalAnalysisController::restoreRefused);
+        require(restorer.restoreOriginalAnalysisOfTrack(pioneer, engine, fileOf("t three.wav")), "7: the restore starts");
+        require(waitFor(&restorer, &OriginalAnalysisController::busyChanged, [&] { return !restorer.busy(); }),
+                "7: prepared");
+        require(restorer.errorMessage() == QLatin1String("This track has no original analysis that Analyse again kept."),
+                "7: refused, saying so: " + restorer.errorMessage().toStdString());
+        require(session->pendingCount() == 0, "7: nothing staged");
+        require(refused.size() == 1 && refused[0][0].toString() == restorer.errorMessage(),
+                "7: the refusal is told, for the dialog to show");
+        std::cout << "case 7 (a track with nothing kept is refused) OK\n";
+    }
+
+    // 8. t one with its cue switch on.
+    {
+        restoreTrack("t one.wav");
+        const QString id = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
+        require(restorer.cueReview().size() == 1, "8: t one's cues are asked about");
+        require(restorer.setMoveCuesBack(id, true), "8: the switch is set");
+        require(saveNow().value("error").toString().isEmpty(), "8: saved");
+        invalidate();
+        require(std::abs(hotCueOf(pdbRow("t one.wav")) - onBeat) < 1.0
+                    && std::abs(hotCueOf(oneLibraryRow("t one.wav")) - onBeat) < 1.0
+                    && std::abs(hotCueOf(engineRow("t one.wav")) - onBeat) < 1.5,
+                "8: the cue back on rekordbox's beat in all three libraries");
+        undoNow();
+        invalidate();
+        require(bytesOf(keptFile("t one.wav")) == beforeRestore.at("kept"), "8: undone");
+        std::cout << "case 8 (one track's cue points move back with its grid) OK\n";
+    }
+
+    // 9. A save with t one's restore in it that goes back.
+    {
+        restoreTrack("t one.wav");
+        writeBeatWav(computer / "t blocked.wav", 30, 120.0);
+        ImportRequest request;
+        request.offered = {pathToUtf8(computer / "t blocked.wav")};
+        request.rekordboxPath = pioneer;
+        request.enginePath = engine;
+        request.date = "2026-11-29";
+        const PreparedImport prepared = prepareTrackImport(request, application::CancellationToken{});
+        require(prepared.refusal.empty() && !prepared.staged.changes.empty(), "9: the blocked import is prepared");
+        require(session->stageAll(prepared.staged.changes), "9: the blocked import is staged");
+        QStringList ids;
+        fs::path destination;
+        for (const auto &staged : prepared.staged.changes) {
+            ids << staged->id();
+            if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(staged)) {
+                destination = pathFromUtf8(import->destinationFile());
+            }
+        }
+        require(!destination.empty(), "9: the import has a destination");
+        fs::create_directories(destination);  // in the way
+        require(!saveNow().value("error").toString().isEmpty(), "9: the save goes back");
+        require(bytesOf(anlzOf("t one.wav", "DAT")) == beforeRestore.at("dat")
+                    && bytesOf(keptFile("t one.wav")) == beforeRestore.at("kept")
+                    && bytesOf(keptEngineFile("t one.wav")) == beforeRestore.at("keptEngine")
+                    && engineGrid("t one.wav") == seabassEngineGrid,
+                "9: t one's files, its kept entries and Engine's grid as before");
+        fs::remove_all(destination);
+        session->unstageAll(ids);
+        restorer.dropStaged();
+        require(session->pendingCount() == 0, "9: nothing waits");
+        std::cout << "case 9 (a save with one track's restore that goes back leaves everything as it was) OK\n";
+    }
+
+    // 10. t one's audio file replaced by one of another size.
+    {
+        const fs::path audio = onStick / "t one.wav";
+        const auto size = fs::file_size(audio);
+        {
+            std::ofstream out(audio, std::ios::binary | std::ios::app);
+            out << std::string(100, '\0');
+        }
+        const KeptOriginalView view = viewOf("t one.wav");
+        require(!view.available && view.why == "kept of the audio file as it was before it changed",
+                "10: the view shows nothing, saying why: " + view.why);
+        restoreTrack("t one.wav");
+        const std::size_t logBefore = logText().size();
+        const QVariantMap saved = saveNow();
+        require(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 0, "10: nothing written");
+        require(logText().substr(logBefore).find("its audio file changed since its analysis was kept") != std::string::npos,
+                "10: refused at the save, saying why");
+        require(bytesOf(anlzOf("t one.wav", "DAT")) == beforeRestore.at("dat")
+                    && bytesOf(keptFile("t one.wav")) == beforeRestore.at("kept"),
+                "10: t one's files and kept entry as they were");
+        fs::resize_file(audio, size);
+        invalidate();
+        require(viewOf("t one.wav").available, "10: the file as it was: shown again");
+        std::cout << "case 10 (a replaced audio file: not shown, refused, nothing written) OK\n";
+    }
+
+    // 11. t four's kept entry damaged.
+    {
+        const fs::path file = keptFile("t four.wav");
+        std::string damaged = beforeRestore.at("fourKept");
+        damaged[damaged.size() / 2] = static_cast<char>(damaged[damaged.size() / 2] ^ 0x5a);
+        writeBytes(file, damaged);
+        const KeptOriginalView view = viewOf("t four.wav");
+        require(!view.available && view.why == "what is kept cannot be read", "11: the view says so: " + view.why);
+        const QVariantMap left = restoreTrack("t four.wav");
+        const QVariantList leftAlone = left.value("leftAlone").toList();
+        require(left.value("staged").toInt() == 0 && leftAlone.size() == 1
+                    && leftAlone[0].toMap().value("why").toString().contains(QStringLiteral("cannot be read")),
+                "11: left alone with the reason");
+        require(session->pendingCount() == 0, "11: nothing staged");
+        writeBytes(file, beforeRestore.at("fourKept"));
+        std::cout << "case 11 (a damaged kept entry: not shown, left alone) OK\n";
+    }
+
+    // 12. t five: two files, kept in the other order.
+    {
+        const QVariantMap staged = restoreTrack("t five.wav");
+        require(restorer.errorMessage().isEmpty() && staged.value("staged").toInt() == 1, "12: t five's restore staged");
+        require(saveNow().value("error").toString().isEmpty(), "12: saved");
+        invalidate();
+        require(gridOfFile(fiveA) == fiveAGrid && gridOfFile(fiveB) == fiveBGrid,
+                "12: each file its own original grid back");
+        require(!fs::exists(keptFile("t five.wav")), "12: the kept entry gone");
+        std::cout << "case 12 (a track whose rows name two files gets both back) OK\n";
+    }
+
+    // 13. Two restores, one after the other: Take back in the second's
+    //     dialog takes back the second's alone.
+    {
+        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        require(restoreTrack("t one.wav").value("staged").toInt() == 1, "13: t one's restore staged");
+        require(restorer.cueReview().size() == 1, "13: its dialog reviews t one's cue");
+        require(restoreTrack("t four.wav").value("staged").toInt() == 1, "13: then t four's");
+        require(session->hasChange(oneChange) && session->hasChange(fourChange), "13: both wait");
+        require(restorer.cueReview().isEmpty(), "13: t four's dialog does not review t one's cue");
+        require(stagedMovesCues(oneChange) == false, "13: t one's switch off, as its review set it");
+        restorer.setMoveCuesBackForAll(true);
+        require(stagedMovesCues(oneChange) == false, "13: Move all in t four's dialog leaves t one's switch");
+        restorer.dropStaged();
+        require(!session->hasChange(fourChange), "13: Take back took t four's back");
+        require(session->hasChange(oneChange), "13: t one's, staged by the restore before, still waits");
+        session->unstageAll({oneChange});
+        require(session->pendingCount() == 0, "13: nothing waits");
+        std::cout << "case 13 (Take back takes back the last restore's alone) OK\n";
+    }
+
+    // 14. A restore of a track whose restore waits already leaves it as it
+    //     was staged, its switch as chosen, and its Take back has nothing
+    //     of it: the same track again, a track of a playlist restored, a
+    //     playlist of a track restored.
+    {
+        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        // The same track twice.
+        restoreTrack("t one.wav");
+        require(restorer.setMoveCuesBack(oneChange, true), "14: t one's switch set");
+        QVariantMap again = restoreTrack("t one.wav");
+        require(again.value("staged").toInt() == 0 && again.value("alreadyStaged").toInt() == 1,
+                "14: t one again: nothing new staged, one waiting already");
+        restorer.dropStaged();
+        require(session->hasChange(oneChange) && stagedMovesCues(oneChange) == true,
+                "14: t one's first restore still waits, its switch as chosen");
+        session->unstageAll({oneChange});
+        // A playlist, then a track of it.
+        QVariantMap playlist = restorePlaylist(QStringLiteral("Kept"));
+        require(playlist.value("staged").toInt() == 2, "14: Kept stages t one and t four");
+        require(restorer.setMoveCuesBack(oneChange, true), "14: t one's switch set in Kept's dialog");
+        again = restoreTrack("t one.wav");
+        require(again.value("staged").toInt() == 0 && again.value("alreadyStaged").toInt() == 1, "14: t one: waits already");
+        restorer.dropStaged();
+        require(session->hasChange(oneChange) && session->hasChange(fourChange) && stagedMovesCues(oneChange) == true,
+                "14: Kept's restores still wait, t one's switch as chosen there");
+        session->unstageAll({oneChange, fourChange});
+        // A track, then its playlist.
+        restoreTrack("t one.wav");
+        playlist = restorePlaylist(QStringLiteral("Kept"));
+        require(playlist.value("staged").toInt() == 1 && playlist.value("alreadyStaged").toInt() == 1,
+                "14: Kept stages t four, t one waits already");
+        require(restorer.cueReview().isEmpty(), "14: Kept's review has nothing of t one's");
+        restorer.dropStaged();
+        require(session->hasChange(oneChange) && !session->hasChange(fourChange),
+                "14: Take back took t four's alone; t one's own restore still waits");
+        session->unstageAll({oneChange});
+        require(session->pendingCount() == 0, "14: nothing waits");
+        std::cout << "case 14 (a restore leaves a track whose restore waits already as it was) OK\n";
+    }
+
+    // 15. A refusal after two restores takes back neither; a save between
+    //     two restores leaves Take back the second's alone.
+    {
+        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        restoreTrack("t one.wav");
+        restoreTrack("t four.wav");
+        require(restorer.restoreOriginalAnalysisOfTrack(pioneer, engine, fileOf("t three.wav")), "15: the third starts");
+        require(waitFor(&restorer, &OriginalAnalysisController::busyChanged, [&] { return !restorer.busy(); }),
+                "15: prepared");
+        require(!restorer.errorMessage().isEmpty(), "15: the third is refused");
+        restorer.dropStaged();
+        require(session->hasChange(oneChange) && session->hasChange(fourChange), "15: both earlier restores still wait");
+        session->unstageAll({oneChange, fourChange});
+        restoreTrack("t one.wav");
+        require(saveNow().value("error").toString().isEmpty(), "15: t one's restore saved");
+        invalidate();
+        require(datGrid("t one.wav") == originalGrid["t one.wav"], "15: t one's grid back");
+        restoreTrack("t four.wav");
+        restorer.dropStaged();
+        require(session->pendingCount() == 0, "15: Take back took t four's, nothing else waits");
+        require(datGrid("t one.wav") == originalGrid["t one.wav"], "15: t one as saved");
+        std::cout << "case 15 (a refusal takes nothing back; a save between restores) OK\n";
+    }
+
+    // 16. Beat Grids & Waveforms' changes of the same track beside this
+    //     restore: they cannot be staged together. The page's changes
+    //     belong to another editor of the stick, and its session takes one
+    //     editor's changes at a time, either order; what waits is the one
+    //     staged first, alone.
+    {
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        application::BeatGridCopyItem item;
+        item.rekordboxTrackId = pdbRow("t four.wav").sourceId;
+        item.engineTrackId = engineRow("t four.wav").sourceId;
+        item.stickRelativePath = "Contents/UnknownArtist/UnknownAlbum/t four.wav";
+        item.ledgerKey = keyOf("t four.wav");
+        item.filePath = pathToUtf8(onStick / "t four.wav");
+        const auto engineRestore = [&]() {
+            return std::make_unique<EngineAnalysisChange>(EngineAnalysisChange::Kind::Restore, engine,
+                                                          pathToUtf8(stick.root), item, std::string(), 1, true);
+        };
+        const auto copy = [&]() {
+            return std::make_unique<CopyAnalysisChange>(engine, pioneer, pathToUtf8(stick.root), item, std::string("digest"),
+                                                        application::AnalysisImportOptions{}, std::string(), 1, true);
+        };
+        require(restoreTrack("t four.wav").value("staged").toInt() == 1, "16: t four's restore staged");
+        require(!session->stage(engineRestore()), "16: Restore Engine's Analysis of it is refused beside it");
+        require(!session->stage(copy()), "16: so is Copy Beat Grids' change of it");
+        require(session->pendingCount() == 1 && session->hasChange(fourChange), "16: the restore alone waits");
+        restorer.dropStaged();
+        require(session->stage(engineRestore()), "16: Restore Engine's Analysis staged first");
+        QSignalSpy refused(&restorer, &OriginalAnalysisController::restoreRefused);
+        require(restorer.restoreOriginalAnalysisOfTrack(pioneer, engine, fileOf("t four.wav")), "16: the restore starts");
+        require(waitFor(&restorer, &OriginalAnalysisController::busyChanged, [&] { return !restorer.busy(); }),
+                "16: prepared");
+        require(refused.size() == 1 && !session->hasChange(fourChange) && session->pendingCount() == 1,
+                "16: then the track's restore is refused, and says so; the page's change alone waits");
+        session->discard();
+        require(session->pendingCount() == 0, "16: nothing waits");
+        std::cout << "case 16 (Beat Grids & Waveforms' changes of a track are never staged beside its restore) OK\n";
+    }
+
+    // 17. The stick goes, told by the registry's MediaController: the
+    //     controller forgets its names and records and stops its warms.
+    //     Last: the stick is then gone for the controller.
+    {
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return keptRecordsCachedForTesting(stick.root) > 0
+                                       && restorer.keptOriginalOf(pioneer, engine, fileOf("t four.wav")) == "both"; }),
+                "17: warmed");
+        seabass::gui::MediaController media;
+        registry->setMediaController(&media);
+        emit media.stickRemoved(registry->libraryIdForPath(pioneer), QStringLiteral("STICK"));
+        require(keptRecordsCachedForTesting(stick.root) == 0, "17: its records forgotten");
+        require(restorer.keptOriginalOf(pioneer, engine, fileOf("t four.wav")).isEmpty(), "17: and its names");
+        registry->setMediaController(nullptr);
+        std::cout << "case 17 (a stick that goes takes its records along) OK\n";
+    }
     return 0;
 }

@@ -462,6 +462,11 @@ KeptRekordboxRecordLookup readRecordFile(const fs::path &file, const std::string
 
 }  // namespace
 
+KeptRekordboxRecordLookup readKeptRekordboxRecordFile(const fs::path &file)
+{
+    return readRecordFile(file, std::string());
+}
+
 KeptRekordboxRecordLookup StickKeptRekordboxAnalysisStore::findRecord(const std::string &pathKey) const
 {
     return readRecordFile(keptRekordboxRecordFile(m_stickRoot, pathKey), pathKey);

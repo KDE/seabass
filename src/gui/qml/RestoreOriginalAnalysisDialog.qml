@@ -15,7 +15,10 @@ import SeabassGui
 // threshold set in Preferences, as for Analyse again. A track whose cue
 // points cannot go back (rekordbox's libraries hold different ones) has
 // its switch off and disabled, with the reason under it. Nothing is
-// written until the save.
+// written until the save. A restore that could not start, or that was
+// refused once prepared (nothing kept any more, a library that cannot be
+// read, a save writing), opens it too, saying why
+// (OriginalAnalysisController::restoreRefused).
 SeabassDialog {
     id: dialog
     objectName: "restoreOriginalAnalysisDialog"
@@ -23,30 +26,67 @@ SeabassDialog {
     required property var controller
 
     contentHeightFollowsContent: true
-    readonly property var outcome: controller.lastRestore ?? ({})
+    // The reason of the last refusal; empty for an outcome.
+    property string refusal: ""
+    readonly property bool refused: refusal.length > 0
+    readonly property var outcome: refused ? ({}) : controller.lastRestore ?? ({})
     readonly property int staged: outcome.staged ?? 0
+    // Tracks whose restore waited already: left as they were staged, and
+    // not this dialog's to take back.
+    readonly property int alreadyStaged: outcome.alreadyStaged ?? 0
     readonly property var leftAlone: outcome.leftAlone ?? []
     readonly property string playlist: outcome.playlist ?? ""
+    // One track's restore, from its row's menu: its file's name.
+    readonly property string track: outcome.track ?? ""
     readonly property int autoCueTracks: outcome.autoCueTracks ?? 0
     readonly property int askedCueTracks: outcome.askedCueTracks ?? 0
     readonly property int thresholdMs: outcome.cueFollowThresholdMs ?? 0
     readonly property int blockedCueTracks: outcome.blockedCueTracks ?? 0
     readonly property int unknownOriginTracks: outcome.unknownOriginTracks ?? 0
     readonly property int cuesCannotMoveTracks: outcome.cuesCannotMoveTracks ?? 0
-    readonly property var tracks: controller.cueReview ?? []
+    readonly property var tracks: refused ? [] : controller.cueReview ?? []
 
     Connections {
         target: dialog.controller
-        function onRestoreReady() { dialog.open(); }
+        function onRestoreReady() {
+            dialog.refusal = "";
+            dialog.open();
+        }
+        function onRestoreRefused(message) {
+            dialog.refusal = message;
+            dialog.open();
+        }
     }
 
-    severity: staged > 0 ? SeabassDialog.Info : SeabassDialog.Warning
+    severity: staged > 0 || alreadyStaged > 0 ? SeabassDialog.Info : SeabassDialog.Warning
     title: qsTr("Restore original analysis")
-    headline: staged > 0 ? qsTr("%n track(s) will get back the analysis rekordbox or the player made.", "", staged)
+    headline: refused ? refusal
+        : staged === 1 && track.length > 0 ? qsTr("\"%1\" will get back the analysis rekordbox or the player made.").arg(track)
+        : staged > 0 ? qsTr("%n track(s) will get back the analysis rekordbox or the player made.", "", staged)
+        : alreadyStaged > 0 && track.length > 0 ? qsTr("The original analysis of \"%1\" already waits to be saved.").arg(track)
+        : alreadyStaged > 0 ? qsTr("The original analysis of %n track(s) of \"%1\" already waits to be saved.", "",
+                                   alreadyStaged).arg(playlist)
+        : track.length > 0 ? qsTr("\"%1\" cannot get its original analysis back.").arg(track)
         : qsTr("No track of \"%1\" can get its original analysis back.").arg(playlist)
-    detailText: (staged > 0 ? qsTr("Their beat grid, waveforms and tempo go back to what they were before Seabass "
-                                   + "analysed them again. Cue points you set since stay. Nothing is written until "
-                                   + "you save.") : "")
+    detailText: (staged === 1 ? qsTr("Its beat grid, waveforms and tempo go back to what they were before Seabass "
+                                     + "analysed it again. Cue points you set since stay. Nothing is written until "
+                                     + "you save.")
+        : staged > 0 ? qsTr("Their beat grid, waveforms and tempo go back to what they were before Seabass "
+                            + "analysed them again. Cue points you set since stay. Nothing is written until "
+                            + "you save.") : "")
+        + (staged > 0 && alreadyStaged > 0
+            ? "\n\n" + qsTr("%n track(s) already wait to be saved and stay as they are.", "", alreadyStaged)
+            : "")
+        // How to restore a waiting one another way (with other cue points,
+        // say): this dialog leaves it as it was staged.
+        + (alreadyStaged > 0
+            ? (staged > 0 ? " " : "")
+                + (alreadyStaged === 1
+                    ? qsTr("To restore it another way, discard the staged changes with Cancel beside Save, then "
+                           + "restore again. Cancel takes back every staged change.")
+                    : qsTr("To restore them another way, discard the staged changes with Cancel beside Save, then "
+                           + "restore again. Cancel takes back every staged change."))
+            : "")
         + (autoCueTracks > 0
             ? "\n\n" + qsTr("On %n track(s) the cue points Analyse again moved go back with the grid on their own, "
                             + "as they move by less than %1 ms.", "", autoCueTracks).arg(thresholdMs)

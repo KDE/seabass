@@ -235,6 +235,11 @@ private:
     std::function<void(const std::string &)> m_beforeChange;
 };
 
+// A record read from its file alone, whatever track it is of (the key it
+// holds is not checked): for a listing that knows the file and not the
+// key, as Browse's menus do (keptAnalysisNamesOf()).
+KeptRekordboxRecordLookup readKeptRekordboxRecordFile(const std::filesystem::path &file);
+
 // The entry's first four lines, read without the kept bytes after them
 // (and so without its checksum, which covers the whole file): what a
 // listing needs. nullopt for a file whose head is not this format.

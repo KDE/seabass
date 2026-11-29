@@ -16,7 +16,11 @@ import SeabassGui
 // pointer. Each opening asks the controller once for a new answer, for
 // the next opening; while no answer is known the item is absent. Triggered, the
 // restores are prepared and staged, and the controller's restoreReady()
-// opens RestoreOriginalAnalysisDialog.
+// opens RestoreOriginalAnalysisDialog. With the Experimental switch on it
+// names whose originals they are: rekordbox's where none of the tracks has
+// the player's analysis kept with it (cachedKeptWhose()), plainly the
+// original analysis where some or all have; off, it reads as it always
+// did, the way back for everyone.
 MenuItem {
     id: item
     objectName: "restoreOriginalAnalysisItem"
@@ -26,16 +30,23 @@ MenuItem {
     required property string enginePath
     required property string playlist
 
-    // The count this opening of the menu goes by; 0 until it opens.
+    property bool experimental: false
+
+    // The count this opening of the menu goes by; 0 until it opens. And
+    // whose originals they are, "rekordbox" or "" (see above).
     property int kept: 0
+    property string whose: ""
 
     function prepare() {
         if (item.playlist.length === 0) {
             item.kept = 0;
+            item.whose = "";
             return;
         }
         const cached = item.controller.cachedKeptCount(item.rekordboxPath, item.enginePath, item.playlist);
         item.kept = cached > 0 ? cached : 0;
+        item.whose = item.experimental && item.kept > 0
+            ? item.controller.cachedKeptWhose(item.rekordboxPath, item.enginePath, item.playlist) : "";
         item.controller.refreshKeptCount(item.rekordboxPath, item.enginePath, item.playlist);
     }
     Connections {
@@ -47,6 +58,8 @@ MenuItem {
     height: visible ? implicitHeight : 0
     // Never reached by the keyboard while hidden.
     enabled: visible && kept > 0 && controller.busy !== true
-    text: kept > 0 ? qsTr("Restore original analysis (%n track(s))", "", kept) : qsTr("Restore original analysis")
+    text: kept <= 0 ? qsTr("Restore original analysis")
+        : whose === "rekordbox" ? qsTr("Restore original rekordbox analysis (%n track(s))", "", kept)
+        : qsTr("Restore original analysis (%n track(s))", "", kept)
     onTriggered: item.controller.restoreOriginalAnalysis(item.rekordboxPath, item.enginePath, item.playlist)
 }
