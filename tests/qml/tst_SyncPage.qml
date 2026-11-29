@@ -501,6 +501,19 @@ TestCase {
         verify(toast.showing && toast.opacity === 1 && overlay.visible && bar.visible, "both still showing");
     }
 
+    // The scan's count is its passes weighed by what they cost, nothing a
+    // person counts: the overlay says how far along it is instead.
+    function test_theScanSaysHowFarAlongNotTheCount() {
+        const page = openPage(1100, 720);
+        const overlay = findWhere(page, (item) => item.etaText !== undefined && item.cancelRequested !== undefined);
+        verify(overlay !== null, "the page's progress overlay was not found");
+        overlay.current = 85412;
+        overlay.total = 171922;
+        overlay.busy = true;
+        compare(findChild(overlay, "unitsLabel").text, "49%");
+        overlay.busy = false;
+    }
+
     // Undo Last Save finishes through the same signal as a save, and
     // synced no cues: the toast says what the undo did, not this page's
     // "Marked as already imported", and no summary dialog opens.

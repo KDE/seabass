@@ -13,6 +13,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "application/use_cases/fill_file_sizes.hpp"
@@ -189,6 +190,38 @@ int main()
         check(scanned[1].artworkPath.empty() && scanned[2].artworkPath.empty(),
               "ScanLibrary drops the missing covers, as the GUI's Full stage does");
         check(scanned[3].artworkPath == gone, "and leaves rekordbox's alone");
+    }
+
+    // A tick a row each pass counted, a second row of a file already looked
+    // at included: two rows sharing one audio file and one cover end each
+    // pass at 2, the count it announced. Ticking the files alone ended both
+    // at 1, short of their own count, and a bar laid out by the count
+    // (Sync Cue Points) then jumped at the end.
+    {
+        struct Ticks : seabass::application::ProgressReporter
+        {
+            std::vector<std::pair<std::string, size_t>> starts;
+            std::vector<size_t> ticks;
+            void start(const std::string &label, size_t total) override { starts.emplace_back(label, total); }
+            void tick(size_t current) override { ticks.push_back(current); }
+            void finish() override {}
+            void warn(const std::string &) override {}
+        };
+        const fs::path shared = root / "Contents" / "shared.mp3";
+        plant(shared, 77);
+        std::vector<Track> twice{row("a", shared), row("b", shared)};
+        for (Track &track : twice) {
+            track.artworkPath = seabass::pathToUtf8(shared);
+        }
+        Ticks sizes;
+        seabass::application::fillFileSizes(twice, seabass::application::CancellationToken::none(), sizes);
+        check(sizes.starts.size() == 1 && sizes.starts[0].second == 2 && sizes.ticks == std::vector<size_t>{1, 2},
+              "the file check ticks each row it counted, the second row of one file included");
+        check(twice[1].fileSizeBytes == 77, "and the second row takes the size the first found");
+        Ticks covers;
+        seabass::application::dropMissingArtwork(twice, seabass::application::CancellationToken::none(), covers);
+        check(covers.starts.size() == 1 && covers.starts[0].second == 2 && covers.ticks == std::vector<size_t>{1, 2},
+              "the cover check ticks each row it counted, the second row of one cover included");
     }
 
     if (failures != 0) {

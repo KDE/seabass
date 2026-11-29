@@ -1231,7 +1231,10 @@ Page {
         current: syncController.scanCurrent
         total: syncController.scanTotal
         label: syncController.scanLabel.length > 0 ? syncController.scanLabel : "Scanning for sync differences..."
-        unitName: "tracks"
+        // How far along, not a count: the count is the scan's work, each
+        // pass weighed by what a unit of it costs (SyncController::
+        // scanWeights()), which means nothing to read.
+        unitName: "%"
         cancellable: syncController.scanCancellable
         onCancelRequested: {
             root.cancellingScan = true;

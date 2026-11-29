@@ -83,6 +83,17 @@ void PhasedProgress::done()
     m_underlying.finish();
 }
 
+void PhasedProgress::skip(size_t units)
+{
+    if (m_plannedTotal == 0) {
+        return;
+    }
+    endStretch();
+    m_position += units;
+    m_offset = m_position;
+    report(m_position);
+}
+
 void PhasedProgress::endStretch()
 {
     if (!m_inStretch) {
@@ -108,6 +119,44 @@ void PhasedProgress::report(size_t position)
     }
     m_reported = clamped;
     m_underlying.tick(clamped);
+}
+
+void WeightedStretches::start(const std::string &label, size_t total)
+{
+    m_count = total;
+    m_span = 0;
+    if (m_bar.plannedTotal() == 0) {
+        // No plan to lay it onto: named, on a sweeping bar.
+        m_bar.start(label, 0);
+        return;
+    }
+    if (const auto planned = m_plan.take(label)) {
+        m_span = *planned;
+    } else if (total > 0) {
+        m_span = total * m_plan.weights().weightOf(label);
+    }
+    // A stretch with no count and no plan is announced as it is, and
+    // PhasedProgress moves the bar 1 when it ends; one with no count and a
+    // planned span sits at its start and takes the span when it ends.
+    m_bar.start(label, m_span);
+}
+
+void WeightedStretches::tick(size_t current)
+{
+    if (m_bar.plannedTotal() == 0 || m_count == 0) {
+        return;  // no plan, or nothing counted: nothing to tick through
+    }
+    // In proportion, in integers: forward only, and exactly the span once
+    // the count is done. A pass that ticks past its count is held at it.
+    m_bar.tick(std::min(current, m_count) * m_span / m_count);
+}
+
+void WeightedStretches::settle()
+{
+    const size_t rest = m_plan.takeRest();
+    if (rest > 0) {
+        m_bar.skip(rest);
+    }
 }
 
 }  // namespace seabass::application

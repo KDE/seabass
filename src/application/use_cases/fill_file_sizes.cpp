@@ -33,7 +33,7 @@ std::optional<std::uint64_t> fileSizeOnDisk(const std::string &utf8Path)
 void fillFileSizes(std::vector<domain::Track> &tracks, CancellationToken cancel, ProgressReporter &progress)
 {
     std::unordered_map<std::string, std::uint64_t> sizeByPath;
-    size_t statted = 0;
+    size_t checked = 0;
     // Announced, or the ticks land on whatever phase went before: a stat
     // per file over USB is seconds on a real stick, and it read as "busy".
     size_t toStat = 0;
@@ -49,9 +49,12 @@ void fillFileSizes(std::vector<domain::Track> &tracks, CancellationToken cancel,
         if (known == sizeByPath.end()) {
             cancel.throwIfCancelled();
             known = sizeByPath.emplace(track.filePath, fileSizeOnDisk(track.filePath).value_or(0)).first;
-            progress.tick(++statted);
         }
         track.fileSizeBytes = known->second;
+        // A tick a row counted, a second row of a file already looked at
+        // included: ticking only the files ended the pass short of its
+        // own count, and a bar laid out by the count jumped at the end.
+        progress.tick(++checked);
     }
 }
 
@@ -85,8 +88,8 @@ void dropMissingArtworkWhere(std::vector<domain::Track> &tracks, const Cancellat
             } catch (const std::exception &) {
             }
             known = presentByPath.emplace(track.artworkPath, present).first;
-            progress.tick(++looked);
         }
+        progress.tick(++looked);  // a row counted, as in fillFileSizes()
         if (!known->second) {
             track.artworkPath.clear();
         }

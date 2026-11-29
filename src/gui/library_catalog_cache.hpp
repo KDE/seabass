@@ -22,6 +22,12 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
+#include "domain/track_scope.hpp"
+
+namespace seabass::application
+{
+class BarPlan;
+}
 
 namespace seabass::gui
 {
@@ -210,9 +216,13 @@ public:
     // before the first read begins (#58). Nothing when the catalog cannot
     // be counted, which the caller treats as "size unknown". Throws
     // application::OperationCancelled when `cancel` is set before a count
-    // it has to make.
+    // it has to make. With `plan`, each stretch is also added to it, in
+    // the order the passes announce them and weighed with its weights,
+    // and the units are the weighed ones: the plan a page lays its bar
+    // out with (application::WeightedStretches).
     std::optional<size_t> plannedUnits(const std::string &format, const std::string &path, Detail detail,
-                                       application::CancellationToken cancel = application::CancellationToken::none());
+                                       application::CancellationToken cancel = application::CancellationToken::none(),
+                                       application::BarPlan *plan = nullptr);
     // The catalog's row count (LibraryReader::countTracks(): a page-header
     // sum, a count(*)), for a caller sizing its own per-row stretch on the
     // same bar. Counted once per state of the catalog file and remembered:
@@ -230,6 +240,13 @@ public:
     // open.
     std::optional<size_t> countTracks(const std::string &format, const std::string &path,
                                       application::CancellationToken cancel = application::CancellationToken::none());
+    // How many of the tracks the cache holds for the catalog, as it is on
+    // disk now, `scope` takes in. Nothing when it holds none: it reads no
+    // catalog, only the catalog file's time. For a scan scoped to a
+    // playlist, planning its passes at the playlist's size before it
+    // reads anything.
+    std::optional<size_t> heldInScope(const std::string &format, const std::string &path,
+                                      const domain::TrackScope &scope);
     // Test seam: the count countTracks() makes when it has none
     // remembered, in place of the real reader's.
     using CountFn = std::function<std::optional<size_t>(const std::string &format, const std::string &path)>;

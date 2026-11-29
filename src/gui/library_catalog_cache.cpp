@@ -14,6 +14,7 @@
 #include <stdexcept>
 
 #include "application/path_key.hpp"
+#include "application/phased_progress.hpp"
 #include "application/ports/library_reader.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "domain/matching_policy.hpp"
@@ -333,27 +334,39 @@ std::optional<size_t> realCount(const std::string &format, const std::string &pa
 // Each stretch counted as PhasedProgress moves the bar: n for a stretch
 // of n, and 1 for one announced with no count, which every stretch is
 // on a catalog with no tracks. Planned at 0, an empty library's read
-// ran the bar to its end before the read was done.
-size_t unitsOfStage(LibraryCatalogCache::Detail stage, const std::string &format, size_t tracks)
+// ran the bar to its end before the read was done. Each stretch by the
+// label it is announced with and in the order it is, into the plan a
+// page lays its bar out with (application::BarPlan).
+size_t unitsOfStage(LibraryCatalogCache::Detail stage, const std::string &format, size_t tracks,
+                    application::BarPlan &plan)
 {
-    const size_t stretch = std::max<size_t>(tracks, 1);
     switch (stage) {
     case LibraryCatalogCache::Detail::Tracks:
-        // "Scanning rekordbox tracks", "Scanning Engine tracks", "Reading
-        // OneLibrary": one per row.
-        return stretch;
+        // One per row.
+        return plan.add(format == "rekordbox" ? "Scanning rekordbox tracks"
+                        : format == "engine" ? "Scanning Engine tracks"
+                                             : "Reading OneLibrary",
+                        tracks);
     case LibraryCatalogCache::Detail::Cues:
-        // "Reading rekordbox cues", "Reading OneLibrary cues": one per
-        // row, the analysis files; "Reading Engine cues": one per row,
-        // the lead-in of each cued MP3 (#50, LibdjinteropEngineReader::
-        // fillCues()).
-        return format == "rekordbox" || format == "onelibrary" || format == "engine" ? stretch : 0;
-    case LibraryCatalogCache::Detail::Full:
+        // rekordbox and OneLibrary: one per row, the analysis files;
+        // Engine: one per row, the lead-in of each cued MP3 (#50,
+        // LibdjinteropEngineReader::fillCues()).
+        if (format == "rekordbox") {
+            return plan.add("Reading rekordbox cues", tracks);
+        }
+        if (format == "onelibrary") {
+            return plan.add("Reading OneLibrary cues", tracks);
+        }
+        return format == "engine" ? plan.add("Reading Engine cues", tracks) : 0;
+    case LibraryCatalogCache::Detail::Full: {
         // completeTracks(): "Checking files" per row, and "Checking cover
         // files" per row for the two catalogs that name cover files. For
         // rekordbox that second stretch is still announced, with nothing
-        // to check. The duration passes announce nothing.
-        return stretch + (format == "rekordbox" ? 1 : stretch);
+        // to check. The duration passes announce nothing. Planned in that
+        // order, the order the plan hands them out in.
+        const size_t files = plan.add("Checking files", tracks);
+        return files + plan.add("Checking cover files", format == "rekordbox" ? 0 : tracks);
+    }
     }
     return 0;
 }
@@ -495,6 +508,26 @@ void LibraryCatalogCache::setCountFnForTesting(CountFn countFn)
     m_counts.clear();
 }
 
+std::optional<size_t> LibraryCatalogCache::heldInScope(const std::string &format, const std::string &path,
+                                                       const domain::TrackScope &scope)
+{
+    std::chrono::system_clock::time_point currentMtime;
+    try {
+        currentMtime = m_mtimeFn(format, path);
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+    const int readSettings = readSettingsOf(format);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_entries.find(keyFor(format, path));
+    if (it == m_entries.end() || it->second.stage == 0 || it->second.mtime != currentMtime
+        || it->second.readSettings != readSettings) {
+        return std::nullopt;
+    }
+    return static_cast<size_t>(std::count_if(it->second.tracks.begin(), it->second.tracks.end(),
+                                             [&](const domain::Track &track) { return scope.matches(track); }));
+}
+
 std::optional<size_t> LibraryCatalogCache::countTracks(const std::string &format, const std::string &path,
                                                        application::CancellationToken cancel)
 {
@@ -531,7 +564,8 @@ std::optional<size_t> LibraryCatalogCache::countTracks(const std::string &format
 }
 
 std::optional<size_t> LibraryCatalogCache::plannedUnits(const std::string &format, const std::string &path,
-                                                        Detail detail, application::CancellationToken cancel)
+                                                        Detail detail, application::CancellationToken cancel,
+                                                        application::BarPlan *plan)
 {
     const int wanted = stageNumber(detail);
     const std::string key = keyFor(format, path);
@@ -580,8 +614,10 @@ std::optional<size_t> LibraryCatalogCache::plannedUnits(const std::string &forma
         return std::nullopt;
     }
     size_t units = 0;
+    application::BarPlan unweighted;
+    application::BarPlan &into = plan ? *plan : unweighted;
     for (int stage = have + 1; stage <= wanted; ++stage) {
-        units += unitsOfStage(detailOf(stage), format, *tracks);
+        units += unitsOfStage(detailOf(stage), format, *tracks, into);
     }
     return units;
 }

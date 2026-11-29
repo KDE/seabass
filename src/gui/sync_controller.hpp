@@ -27,6 +27,11 @@
 #include "gui/staged_cue_edit_controller.hpp"
 #include "gui/sync_plan_list_model.hpp"
 
+namespace seabass::application
+{
+class StretchWeights;
+}
+
 namespace seabass::gui
 {
 
@@ -158,6 +163,10 @@ class SyncController : public StagedCueEditController
 
 public:
     explicit SyncController(QObject *parent = nullptr);
+
+    // What a unit of each stretch of the scan costs: its one bar is
+    // planned and moved with these, so it keeps the pace of the work.
+    static const application::StretchWeights &scanWeights();
 
     SyncPlanListModel *plansModel() { return &m_model; }
     int rekordboxTrackCount() const { return m_rekordboxTrackCount; }

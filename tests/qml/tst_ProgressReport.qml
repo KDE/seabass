@@ -61,4 +61,29 @@ TestCase {
             grabImage(report).save(screenshotDir + "/ProgressReport-steps-" + row.tag + ".png");
         }
     }
+
+    // unitName "%" says how far along the work is, never the count: 100%
+    // only at the end.
+    function test_aShareInsteadOfTheCount_data() {
+        return [
+            {tag: "start", done: 0, total: 171922, text: "0%"},
+            {tag: "middle", done: 85412, total: 171922, text: "49%"},
+            {tag: "nearly", done: 171921, total: 171922, text: "99%"},
+            {tag: "end", done: 171922, total: 171922, text: "100%"},
+        ];
+    }
+
+    function test_aShareInsteadOfTheCount(row) {
+        const report = createTemporaryObject(reportComponent, testCase,
+                                             {width: 400, unitName: "%", unitsDone: row.done, unitsTotal: row.total});
+        verify(report);
+        compare(findChild(report, "unitsLabel").text, row.text);
+    }
+
+    function test_otherwiseTheCount() {
+        const report = createTemporaryObject(reportComponent, testCase,
+                                             {width: 400, unitName: "files", unitsDone: 3, unitsTotal: 10});
+        verify(report);
+        compare(findChild(report, "unitsLabel").text, "3 / 10 files");
+    }
 }

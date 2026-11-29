@@ -17,6 +17,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 
@@ -379,6 +380,91 @@ std::vector<domain::CueOffsetFinding> findCueOffsetsIn(const std::vector<domain:
     return findings;
 }
 
+// The playlists' sizes the last scan of a library counted, with the times
+// of the catalog files it read them from: a scan scoped to a playlist
+// plans its passes after the reads at the playlist's size, and a page
+// makes its controller afresh, so the first scan of a page opened on a
+// remembered playlist has only this to go by when the catalog cache holds
+// none of the library. Process wide, keyed by the library's paths; a
+// catalog written since, or another stick at the same path, has other
+// times and is not taken.
+struct PlaylistSizes
+{
+    std::vector<std::chrono::system_clock::time_point> catalogTimes;
+    QVariantMap counts;
+};
+
+std::mutex s_playlistSizesMutex;
+std::map<QString, PlaylistSizes> s_playlistSizes;
+
+QString librarySizesKey(const QString &rekordboxPath, const QString &enginePath)
+{
+    return rekordboxPath + QLatin1Char('\n') + enginePath;
+}
+
+// The times of the catalog files a scan of the library reads; none for a
+// file that is not there.
+std::vector<std::chrono::system_clock::time_point> catalogTimesOf(const QString &rekordboxPath,
+                                                                  const QString &enginePath)
+{
+    std::vector<std::string> files;
+    if (!rekordboxPath.isEmpty()) {
+        files.push_back(pathToUtf8(pathFromQString(rekordboxPath) / "rekordbox" / "export.pdb"));
+        files.push_back(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(rekordboxPath.toStdString()));
+    }
+    if (!enginePath.isEmpty()) {
+        files.push_back(pathToUtf8(pathFromQString(enginePath) / "Database2" / "m.db"));
+    }
+    std::vector<std::chrono::system_clock::time_point> times;
+    for (const std::string &file : files) {
+        try {
+            times.push_back(fileMtime(file));
+        } catch (const std::exception &) {
+            times.push_back({});
+        }
+    }
+    return times;
+}
+
+// How many tracks the playlist holds, before anything is read: from the
+// tracks the catalog cache holds (the most any catalog has, as the
+// playlist picker counts), else from the last scan of this library if its
+// catalogs are as it read them. Nothing when neither knows.
+std::optional<size_t> playlistSizeBeforeTheReads(LibraryCatalogCache &cache, const QString &playlistName,
+                                                 const QString &rekordboxPath, const QString &enginePath,
+                                                 bool hasOneLibrary)
+{
+    const domain::TrackScope scope = domain::TrackScope::playlist(playlistName.toStdString());
+    std::optional<size_t> held;
+    const auto take = [&](const char *format, const QString &path) {
+        if (const auto n = cache.heldInScope(format, path.toStdString(), scope)) {
+            held = std::max(held.value_or(0), *n);
+        }
+    };
+    if (!rekordboxPath.isEmpty()) {
+        take("rekordbox", rekordboxPath);
+    }
+    if (!enginePath.isEmpty()) {
+        take("engine", enginePath);
+    }
+    if (hasOneLibrary) {
+        take("onelibrary", rekordboxPath);
+    }
+    if (held) {
+        return held;
+    }
+    std::lock_guard<std::mutex> lock(s_playlistSizesMutex);
+    const auto it = s_playlistSizes.find(librarySizesKey(rekordboxPath, enginePath));
+    if (it == s_playlistSizes.end() || it->second.catalogTimes != catalogTimesOf(rekordboxPath, enginePath)) {
+        return std::nullopt;
+    }
+    const auto counted = it->second.counts.constFind(playlistName);
+    if (counted == it->second.counts.constEnd() || counted->toInt() < 0) {
+        return std::nullopt;
+    }
+    return static_cast<size_t>(counted->toInt());
+}
+
 SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString playlistName,
                                application::AnalysisCopyOptions analysisOptions, std::string stickRoot,
                                std::shared_ptr<QtProgressReporter> reporter, application::CancellationToken cancel)
@@ -413,28 +499,55 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                 planned = std::nullopt;
             }
         };
+        // Each catalog's read and the passes after them planned stretch by
+        // stretch, a plan each, so a stretch planned for one read is never
+        // handed to another's. A read can announce less than its plan: the
+        // prefetch finishes a pass between the plan and the read, or a
+        // wait on its pass misses one too quick to see. What is left of a
+        // read's plan is paid when the read returns (settle()), so the bar
+        // stands where the plan says before the next read starts.
+        const application::StretchWeights &weights = SyncController::scanWeights();
+        application::BarPlan rekordboxPlan(weights), enginePlan(weights), oneLibraryPlan(weights),
+            comparisonsPlan(weights);
         if (hasRekordbox) {
             addUnits(catalogCache.plannedUnits("rekordbox", rekordboxPath.toStdString(), LibraryCatalogCache::Detail::Full,
-                                               cancel));
+                                               cancel, &rekordboxPlan));
             rekordboxRows = catalogCache.countTracks("rekordbox", rekordboxPath.toStdString(), cancel);
         }
         if (hasEngine) {
-            addUnits(
-                catalogCache.plannedUnits("engine", enginePath.toStdString(), LibraryCatalogCache::Detail::Full, cancel));
+            addUnits(catalogCache.plannedUnits("engine", enginePath.toStdString(), LibraryCatalogCache::Detail::Full,
+                                               cancel, &enginePlan));
             engineRows = catalogCache.countTracks("engine", enginePath.toStdString(), cancel);
         }
         if (hasOneLibrary) {
             addUnits(catalogCache.plannedUnits("onelibrary", rekordboxPath.toStdString(),
-                                               LibraryCatalogCache::Detail::Full, cancel));
+                                               LibraryCatalogCache::Detail::Full, cancel, &oneLibraryPlan));
             oneLibraryRows = catalogCache.countTracks("onelibrary", rekordboxPath.toStdString(), cancel);
         }
+        // A stretch of at most the smaller catalog's rows, or the
+        // playlist's size when the scan is scoped to one and its size is
+        // known before the reads (playlistSizeBeforeTheReads()): planned
+        // for the whole library, a playlist's few tracks filled a third of
+        // the bar or more in a few big steps at the end. With no size the
+        // whole library, which the stretch fills whatever it counts. With
+        // no rows it is still announced, and costs 1.
+        const std::optional<size_t> scopeTracks =
+            playlistName.isEmpty() ? std::nullopt
+                                   : playlistSizeBeforeTheReads(catalogCache, playlistName, rekordboxPath, enginePath,
+                                                                hasOneLibrary);
+        const auto stretchOf = [&comparisonsPlan, scopeTracks](const char *label, std::optional<size_t> a,
+                                                               std::optional<size_t> b) {
+            if (!a || !b) {
+                return std::optional<size_t>();
+            }
+            const size_t rows = std::min(*a, *b);
+            return std::optional<size_t>(comparisonsPlan.add(label, scopeTracks ? std::min(rows, *scopeTracks) : rows));
+        };
         if (hasRekordbox && hasEngine) {
-            addUnits(rekordboxRows && engineRows ? std::optional<size_t>(std::min(*rekordboxRows, *engineRows))
-                                                 : std::nullopt);
+            addUnits(stretchOf("Comparing cues", rekordboxRows, engineRows));
         }
         if (hasEngine && hasOneLibrary) {
-            addUnits(engineRows && oneLibraryRows ? std::optional<size_t>(std::min(*engineRows, *oneLibraryRows))
-                                                  : std::nullopt);
+            addUnits(stretchOf("Comparing cues", engineRows, oneLibraryRows));
         }
         // With an analysis switch on, "Checking beat grids and waveforms":
         // at most one tick per track rekordbox and Engine share. With both
@@ -446,21 +559,26 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
             result.analysedWaveforms = analysisOptions.waveforms;
         }
         if (withAnalysis) {
-            addUnits(rekordboxRows && engineRows ? std::optional<size_t>(std::min(*rekordboxRows, *engineRows))
-                                                 : std::nullopt);
+            addUnits(stretchOf("Checking beat grids and waveforms", rekordboxRows, engineRows));
         }
-        application::PhasedProgress progress(*reporter, "Comparing the libraries", planned.value_or(0));
+        application::PhasedProgress bar(*reporter, "Comparing the libraries", planned.value_or(0));
+        application::WeightedStretches rekordboxProgress(bar, std::move(rekordboxPlan));
+        application::WeightedStretches engineProgress(bar, std::move(enginePlan));
+        application::WeightedStretches oneLibraryProgress(bar, std::move(oneLibraryPlan));
+        application::WeightedStretches progress(bar, std::move(comparisonsPlan));
 
         if (hasRekordbox) {
             // Full, not Cues: matching refuses to pair two tracks of one
             // name while either length is unknown, and the lengths a
             // catalog leaves out are probed in the Full stage.
             rekordboxTracks = catalogCache.tracksFor("rekordbox", rekordboxPath.toStdString(),
-                                                     LibraryCatalogCache::Detail::Full, progress, cancel);
+                                                     LibraryCatalogCache::Detail::Full, rekordboxProgress, cancel);
+            rekordboxProgress.settle();
             rekordboxMtime = fileMtime(pathToUtf8(pathFromQString(rekordboxPath) / "rekordbox" / "export.pdb"));
         }
         if (hasEngine) {
-            engineTracks = catalogCache.tracksFor("engine", enginePath.toStdString(), LibraryCatalogCache::Detail::Full, progress, cancel);
+            engineTracks = catalogCache.tracksFor("engine", enginePath.toStdString(), LibraryCatalogCache::Detail::Full, engineProgress, cancel);
+            engineProgress.settle();
             // Streaming tracks (TIDAL) have no real local file. Never
             // sync cues onto/from one. See domain::Track::streamingSource's
             // own doc comment.
@@ -470,12 +588,19 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
             engineMtime = fileMtime(pathToUtf8(pathFromQString(enginePath) / "Database2" / "m.db"));
         }
         if (hasOneLibrary) {
-            oneLibraryTracks = catalogCache.tracksFor("onelibrary", rekordboxPath.toStdString(), LibraryCatalogCache::Detail::Full, progress, cancel);
+            oneLibraryTracks = catalogCache.tracksFor("onelibrary", rekordboxPath.toStdString(), LibraryCatalogCache::Detail::Full, oneLibraryProgress, cancel);
+            oneLibraryProgress.settle();
             oneLibraryMtime =
                 fileMtime(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(rekordboxPath.toStdString()));
         }
 
         collectPlaylistSummary(rekordboxTracks, engineTracks, oneLibraryTracks, result);
+        {
+            // For the next scan scoped to one of them, by any page.
+            PlaylistSizes sizes{catalogTimesOf(rekordboxPath, enginePath), result.playlistTrackCounts};
+            std::lock_guard<std::mutex> lock(s_playlistSizesMutex);
+            s_playlistSizes[librarySizesKey(rekordboxPath, enginePath)] = std::move(sizes);
+        }
         if (hasRekordbox && hasEngine) {
             result.importState = infrastructure::engine::readRekordboxImportState(enginePath.toStdString(),
                                                                                    rekordboxPath.toStdString());
@@ -603,6 +728,49 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
 }
 
 }  // namespace
+
+// What a unit of each stretch of the scan costs, in units of about 5 us,
+// so the one bar moves at the pace of the work: counted in units, the
+// cue reads (an analysis file or two per track) went by in a fifth of the
+// bar each and the stat a track checks took as long a piece, and with the
+// analysis switches on the second half crawled.
+//
+// A heuristic, fitted to one case: the committed fixture's catalogs (1501
+// rekordbox, 1564 Engine and 1644 OneLibrary rows, the stick it was
+// anonymized from) with real audio files at every path, on a fast local
+// disk, warm, Release build, the stick's metadata cache present, mean of
+// three runs. Per planned unit, which is what a stretch's share is made
+// of (it fills its planned span whatever it counts): "Scanning rekordbox
+// tracks" 22 us, "Reading rekordbox cues" 89 (0.133 s over the 1501 rows
+// planned; the pass reads the 1161 tracks), "Scanning Engine tracks" 79,
+// "Reading OneLibrary" 15, "Reading OneLibrary cues" 111, "Comparing
+// cues" 16 (0.050 s over the 3065 pairs planned), "Checking beat grids and
+// waveforms" 145 (0.218 s over the 1501 planned; 1153 tracks are
+// checked), and "Reading Engine cues", "Checking files" and "Checking
+// cover files" 0 to 10. Warm, because that is how the scan
+// usually meets a stick: its catalogs are read in the background when it
+// is plugged in, and a scan after a save reads what the save left in the
+// page cache.
+//
+// Weakest where a pass opens files the scan is the first to touch. Cold
+// on a real stick, rekordbox's cue read pays for opening every analysis
+// file (6 s on WHALESHARK2) and OneLibrary's cue read, which reads the
+// same files after it, is then nearly free; and "Scanning Engine tracks"
+// reads the start of every cued MP3 the stick's metadata cache does not
+// know yet. To measure them again on other hardware: run
+// sync_scan_progress_test DIR full with SEABASS_SYNC_SCAN_TIMES=1, where
+// DIR is laid out like tests/fixtures/anonymized_library plus a Contents
+// folder of audio at the paths its catalogs name (the fixture alone has
+// none). It prints each stretch's seconds and its share of the bar.
+const application::StretchWeights &SyncController::scanWeights()
+{
+    static const application::StretchWeights weights{
+        {"Scanning rekordbox tracks", 4},  {"Reading rekordbox cues", 18}, {"Scanning Engine tracks", 16},
+        {"Reading OneLibrary", 3},         {"Reading OneLibrary cues", 22}, {"Comparing cues", 3},
+        {"Checking beat grids and waveforms", 29},
+    };
+    return weights;
+}
 
 SyncController::SyncController(QObject *parent) : StagedCueEditController(parent)
 {

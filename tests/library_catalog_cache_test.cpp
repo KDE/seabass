@@ -21,15 +21,12 @@
 #include <filesystem>
 #include <fstream>
 
-#include <djinterop/djinterop.hpp>
-
+#include "application/phased_progress.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/library_catalog_cache.hpp"
-#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
-#include "infrastructure/onelibrary/onelibrary_key.hpp"
-#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "empty_library_fixture.hpp"
 #include "mp3_fixture.hpp"
 #include "scratch_path.hpp"
 
@@ -657,6 +654,54 @@ void stagedCases()
         std::cout << "stage 15 (plannedUnits counts the passes still to run) OK\n";
     }
 
+    // Stage 15c: planned with weights, each stretch takes its count times
+    // the weight of its label, and one with nothing to count still 1: the
+    // bar a page weighs with application::WeightedStretches. A label the
+    // weights do not list weighs 1.
+    {
+        FakeReader reader;
+        LibraryCatalogCache cache(reader.stageFn(), fixedMtime());
+        cache.setCountFnForTesting([](const std::string &format, const std::string &) -> std::optional<size_t> {
+            return format == "engine" ? 20 : 10;
+        });
+        const seabass::application::StretchWeights weights{
+            {"Scanning rekordbox tracks", 2}, {"Reading rekordbox cues", 30}, {"Scanning Engine tracks", 5},
+            {"Reading Engine cues", 7},       {"Reading OneLibrary", 3},       {"Reading OneLibrary cues", 11},
+            {"Checking files", 13},           {"Checking cover files", 17},
+        };
+        const auto planned = [&](const std::string &format, const std::string &path, Detail detail) {
+            seabass::application::BarPlan plan(weights);
+            const auto units = cache.plannedUnits(format, path, detail, CancellationToken::none(), &plan);
+            assert(units == plan.total() && "the plan holds every unit planned");
+            return units;
+        };
+        assert(planned("rekordbox", stick, Detail::Tracks) == 10 * 2);
+        assert(planned("rekordbox", stick, Detail::Cues) == 10 * 2 + 10 * 30);
+        // rekordbox's cover check has nothing to count: 1, not 17.
+        assert(planned("rekordbox", stick, Detail::Full) == 10 * 2 + 10 * 30 + 10 * 13 + 1);
+        assert(planned("engine", "/stick/Engine Library", Detail::Full) == 20 * 5 + 20 * 7 + 20 * 13 + 20 * 17);
+        assert(planned("onelibrary", stick, Detail::Full) == 10 * 3 + 10 * 11 + 10 * 13 + 10 * 17);
+        // Unweighted, the same plan as ever.
+        assert(cache.plannedUnits("rekordbox", stick, Detail::Full) == 31);
+        // Each stretch is in the plan, in the order the passes announce
+        // them: the plan hands out a label's spans first planned, first.
+        {
+            seabass::application::BarPlan plan(weights);
+            cache.plannedUnits("rekordbox", stick, Detail::Full, CancellationToken::none(), &plan);
+            cache.plannedUnits("engine", "/stick/Engine Library", Detail::Full, CancellationToken::none(), &plan);
+            assert(plan.take("Scanning rekordbox tracks") == 10 * 2);
+            assert(plan.take("Reading rekordbox cues") == 10 * 30);
+            assert(plan.take("Checking files") == 10 * 13 && "rekordbox's file check first");
+            assert(plan.take("Checking cover files") == 1);
+            assert(plan.take("Checking files") == 20 * 13 && "then Engine's");
+            assert(plan.take("Checking cover files") == 20 * 17);
+            assert(!plan.take("Checking files").has_value() && "and no more");
+        }
+        cache.tracksFor("rekordbox", stick, Detail::Cues);
+        assert(planned("rekordbox", stick, Detail::Full) == 10 * 13 + 1 && "only the checks are left, weighed");
+        std::cout << "stage 15c (a weighted plan weighs each stretch by its label) OK\n";
+    }
+
     // Stage 15b (#67): a pass another thread is in (the prefetch, say) is
     // planned like one still to run, and a caller that waits for it sees
     // its progress on its own bar as it goes: no stall at the start, no
@@ -943,58 +988,38 @@ void plannedUnitsMatchThePassesCases(const std::filesystem::path &fixture)
     fs::remove_all(root);
     const fs::path full = root / "full";
     const fs::path empty = root / "empty";
-    for (const fs::path &stick : {full, empty}) {
-        fs::create_directories(stick);
-        fs::copy(fixture / "rekordbox", stick / "PIONEER", fs::copy_options::recursive);
-    }
+    fs::create_directories(full);
+    fs::copy(fixture / "rekordbox", full / "PIONEER", fs::copy_options::recursive);
     fs::copy(fixture / "engine", full / "Engine Library", fs::copy_options::recursive);
-    djinterop::engine::create_database(seabass::pathToUtf8(empty / "Engine Library"));
-    {
-        // The table directory follows the 28-byte file header, 16 bytes
-        // a table: type, empty candidate, first page, last page. The
-        // tracks table (type 0) ending at its first page, which is the
-        // table's header page and holds no rows, is a table with none.
-        std::fstream pdb(empty / "PIONEER" / "rekordbox" / "export.pdb",
-                         std::ios::in | std::ios::out | std::ios::binary);
-        const auto u32At = [&](std::streamoff offset) {
-            unsigned char b[4] = {};
-            pdb.seekg(offset);
-            pdb.read(reinterpret_cast<char *>(b), 4);
-            return std::uint32_t(b[0]) | std::uint32_t(b[1]) << 8 | std::uint32_t(b[2]) << 16
-                   | std::uint32_t(b[3]) << 24;
-        };
-        const std::uint32_t tables = u32At(8);
-        bool cut = false;
-        for (std::uint32_t i = 0; i < tables; ++i) {
-            const std::streamoff entry = 28 + 16 * static_cast<std::streamoff>(i);
-            if (u32At(entry) != 0) {
-                continue;
-            }
-            const std::uint32_t first = u32At(entry + 8);
-            const unsigned char b[4] = {static_cast<unsigned char>(first), static_cast<unsigned char>(first >> 8),
-                                        static_cast<unsigned char>(first >> 16),
-                                        static_cast<unsigned char>(first >> 24)};
-            pdb.seekp(entry + 12);
-            pdb.write(reinterpret_cast<const char *>(b), 4);
-            cut = true;
-        }
-        assert(cut && pdb.good());
-    }
-    {
-        using namespace seabass::infrastructure::onelibrary;
-        SqlCipherLibrary lib;
-        SqlCipherDb db(lib, OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(empty / "PIONEER")), false);
-        db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
-        db.exec("DELETE FROM content;");
-    }
+    seabass::testing::makeEmptyLibrary(fixture, empty);
 
+    // Every label a pass announces, each with a weight of its own: a
+    // weighted plan that names a stretch other than the passes do, or
+    // misses one, comes out unlike the units the passes use.
+    const seabass::application::StretchWeights weights{
+        {"Scanning rekordbox tracks", 2}, {"Reading rekordbox cues", 30}, {"Scanning Engine tracks", 5},
+        {"Reading Engine cues", 7},       {"Reading OneLibrary", 3},       {"Reading OneLibrary cues", 11},
+        {"Checking files", 13},           {"Checking cover files", 17},
+    };
+    // Each stretch a pass announces takes the span the plan holds for it,
+    // in order: one with no span in the plan would be laid onto the bar
+    // by a guess.
     struct Units : seabass::application::ProgressReporter
     {
+        explicit Units(seabass::application::BarPlan p) : plan(std::move(p)) {}
+        seabass::application::BarPlan plan;
         size_t used = 0;
+        size_t weighed = 0;
+        bool everyLabelKnown = true;
+        bool everyStretchPlanned = true;
         std::vector<std::string> stretches;
         void start(const std::string &label, size_t total) override
         {
             used += std::max<size_t>(total, 1);
+            const auto span = plan.take(label);
+            everyStretchPlanned = everyStretchPlanned && span.has_value();
+            weighed += span.value_or(0);
+            everyLabelKnown = everyLabelKnown && plan.weights().weightOf(label) != 1;
             stretches.push_back(label + " " + std::to_string(total));
         }
         void tick(size_t) override {}
@@ -1013,20 +1038,83 @@ void plannedUnitsMatchThePassesCases(const std::filesystem::path &fixture)
             assert(rows.has_value() && (*rows == 0) == isEmpty);
             for (const Detail detail : {Detail::Tracks, Detail::Cues, Detail::Full}) {
                 const auto planned = cache.plannedUnits(format, path, detail);
-                assert(planned.has_value());
-                Units units;
+                seabass::application::BarPlan plan(weights);
+                const auto weighedPlan = cache.plannedUnits(format, path, detail, CancellationToken::none(), &plan);
+                assert(planned.has_value() && weighedPlan.has_value());
+                Units units(std::move(plan));
                 cache.tracksFor(format, path, detail, units);
                 std::cout << "  " << (isEmpty ? "empty " : "full ") << format << " stage "
                           << static_cast<int>(detail) << ": planned " << *planned << ", used " << units.used << " (";
                 for (size_t i = 0; i < units.stretches.size(); ++i) {
                     std::cout << (i ? ", " : "") << units.stretches[i];
                 }
-                std::cout << ")\n";
+                std::cout << "), weighed: planned " << *weighedPlan << ", used " << units.weighed << "\n";
                 agree = agree && (isEmpty ? units.used == *planned : units.used <= *planned);
+                // Every stretch takes its own span, so together they take
+                // the whole plan, whatever each counted.
+                agree = agree && units.everyLabelKnown && units.everyStretchPlanned && units.weighed == *weighedPlan;
             }
         }
     }
-    assert(agree && "an empty library uses its plan, and no stage runs past it");
+    assert(agree && "an empty library uses its plan, no stage runs past it, and every stretch takes its planned span");
+
+    // heldInScope(): a playlist's size from the tracks the cache holds,
+    // nothing before it holds any, and nothing once the catalog file has
+    // changed under them.
+    {
+        const std::string pioneer = seabass::pathToUtf8(full / "PIONEER");
+        LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(),
+                                  LibraryCatalogCache::realMtimeForTesting());
+        const auto tracks = cache.tracksFor("rekordbox", pioneer, Detail::Tracks);
+        std::string playlist;
+        for (const auto &track : tracks) {
+            if (!track.playlists.empty()) {
+                playlist = track.playlists.front().name;
+                break;
+            }
+        }
+        assert(!playlist.empty() && "the fixture's tracks are on playlists");
+        const auto scope = seabass::domain::TrackScope::playlist(playlist);
+        const size_t members = seabass::domain::filterByScope(tracks, scope).size();
+        assert(cache.heldInScope("rekordbox", pioneer, scope) == members && "counted from the tracks held");
+        LibraryCatalogCache cold(LibraryCatalogCache::realStageForTesting(),
+                                 LibraryCatalogCache::realMtimeForTesting());
+        assert(!cold.heldInScope("rekordbox", pioneer, scope).has_value() && "nothing held, nothing counted");
+        const fs::path pdb = full / "PIONEER" / "rekordbox" / "export.pdb";
+        fs::last_write_time(pdb, fs::last_write_time(pdb) + std::chrono::seconds(5));
+        assert(!cache.heldInScope("rekordbox", pioneer, scope).has_value() && "a catalog changed since is not taken");
+    }
+
+    // A pass another reader finishes between the plan and the read (the
+    // prefetch, say): the read then announces nothing, and its plan is
+    // paid when the read is settled, so the bar stands at the end of the
+    // read's share before the next one begins, not short of it until the
+    // end. Made certain here by finishing the read before it is asked for.
+    {
+        struct Ticks : seabass::application::ProgressReporter
+        {
+            std::vector<size_t> ticks;
+            void start(const std::string &, size_t) override {}
+            void tick(size_t current) override { ticks.push_back(current); }
+            void finish() override {}
+            void warn(const std::string &) override {}
+        };
+        const std::string pioneer = seabass::pathToUtf8(full / "PIONEER");
+        LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(),
+                                  LibraryCatalogCache::realMtimeForTesting());
+        seabass::application::BarPlan plan(weights);
+        const auto planned = cache.plannedUnits("rekordbox", pioneer, Detail::Full, CancellationToken::none(), &plan);
+        assert(planned.has_value() && *planned > 0);
+        cache.tracksFor("rekordbox", pioneer, Detail::Full);  // finished meanwhile
+        Ticks ticks;
+        seabass::application::PhasedProgress bar(ticks, "Reading", *planned + 1);
+        seabass::application::WeightedStretches read(bar, std::move(plan));
+        cache.tracksFor("rekordbox", pioneer, Detail::Full, read);
+        assert(ticks.ticks.empty() && "the finished read announces nothing");
+        read.settle();
+        assert(!ticks.ticks.empty() && ticks.ticks.back() == *planned
+               && "the read's whole plan is paid when it is settled, not at the end");
+    }
     fs::remove_all(root);
     std::cout << "stage 19 (plannedUnits() is what the passes use, for a library with tracks and one without) OK\n";
 }

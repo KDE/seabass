@@ -40,6 +40,11 @@ ColumnLayout {
     property double unitsDone: 0
     property double unitsTotal: 0
     property string unitName: ""       // "files", "tracks"; blank prints just the numbers
+    // "%" prints how far along the work is instead of the numbers: for a
+    // count of nothing a person counts, such as Sync Cue Points' scan,
+    // whose passes are weighed by what they cost. Rounded down, so 100%
+    // is the end and nothing before it.
+    readonly property bool showsShare: report.unitName === "%"
 
     // Byte-denominated work, when the operation moves data.
     property double bytesDone: 0
@@ -123,8 +128,10 @@ ColumnLayout {
             objectName: "unitsLabel"
             visible: report.hasUnits
             font.family: Theme.dataFamily
-            text: report.unitsDone + " / " + report.unitsTotal
-                + (report.unitName.length > 0 ? " " + report.unitName : "")
+            text: report.showsShare
+                ? Math.floor(100 * report.unitsDone / report.unitsTotal) + "%"
+                : report.unitsDone + " / " + report.unitsTotal
+                    + (report.unitName.length > 0 ? " " + report.unitName : "")
         }
         Label { visible: report.hasUnits && report.hasBytes; text: "·"; color: Theme.textMuted }
         Label {

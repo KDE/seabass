@@ -4321,6 +4321,39 @@ if(TARGET seabass_edit)
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
 
+    # Sync Cue Points' scan on its one weighed bar, through SyncController:
+    # each stretch its count times its weight, forward only, ending at its
+    # total, on the fixture, on catalogs with no track and on one format.
+    add_executable(sync_scan_progress_test
+        src/gui/rekordbox_export_sync_controller.hpp
+        src/gui/rekordbox_export_sync_controller.cpp
+        src/gui/rekordbox_export_sync_list_model.hpp
+        src/gui/rekordbox_export_sync_list_model.cpp
+        src/gui/staged_cue_edit_controller.hpp
+        src/gui/staged_cue_edit_controller.cpp
+        src/gui/sync_plan_list_model.hpp
+        src/gui/sync_plan_list_model.cpp
+        src/gui/cue_offset_list_model.hpp
+        src/gui/cue_offset_list_model.cpp
+        src/gui/sync_controller.hpp
+        src/gui/sync_controller.cpp
+        src/gui/engine_library_creation_task.hpp
+        src/gui/engine_library_creation_task.cpp
+        tests/sync_scan_progress_test.cpp
+    )
+    target_include_directories(sync_scan_progress_test PRIVATE src tests)
+    target_link_libraries(sync_scan_progress_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    if(TARGET seabass_taglib)
+        target_link_libraries(sync_scan_progress_test PRIVATE seabass_taglib)
+    endif()
+    foreach(_sync_scan_case full playlist empty rekordbox engine)
+        add_test(NAME sync_scan_progress_${_sync_scan_case}_test COMMAND sync_scan_progress_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${_sync_scan_case})
+        set_tests_properties(sync_scan_progress_${_sync_scan_case}_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+
     # The catalog cache's prefetch worker at the end of the process: a
     # pass running then is waited for like any read, and no other starts.
     add_executable(prefetch_at_exit_test tests/prefetch_at_exit_test.cpp)
