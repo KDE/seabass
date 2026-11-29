@@ -99,6 +99,28 @@ TestCase {
         compare(track.beatCount, beats);
     }
 
+    // A link dropped while a file is listened to: refused, and the words
+    // are there once the listening ends, beside the file's beats. Dropped
+    // again while the file plays, it does not stop the file.
+    function test_aLinkDroppedWhileListeningIsSaidSoWhenItEnds() {
+        const file = stickFixture.scratchDirectory() + "/metronome/a link while listening.wav";
+        verify(artworkFixture.writeBeatWav(file, 24, 120));
+        const metronome = createTemporaryObject(windowComponent, testCase, { firstFile: fileUrl(file) });
+        verify(metronome !== null);
+        const track = findChild(metronome, "metronomeTrack");
+        compare(track.busy, true);
+        metronome.dropped("https://example.org/song.mp3");
+        compare(track.busy, true, "the link leaves the listening be");
+        tryCompare(track, "busy", false, 60000);
+        compare(track.error, "Only a file on this computer can be played");
+        compare(findChild(metronome, "metronomeSummary").text, track.error);
+        verify(track.beatCount >= 44, "beats: " + track.beatCount);
+        tryCompare(metronome, "playing", true, 10000);
+        metronome.dropped("https://example.org/song.mp3");
+        compare(metronome.playing, true, "a refused link does not stop what plays");
+        compare(track.title, "a link while listening");
+    }
+
     // The whole of it on a file with a beat: found, summed up, timed,
     // and what the robot and the strips ask is answered.
     function test_aFileWithABeatIsAnalysedAndItsBeatsAreThere() {

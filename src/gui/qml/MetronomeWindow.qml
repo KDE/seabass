@@ -126,13 +126,22 @@ Window {
         }
     }
 
+    // Something dropped on the window. Only a file on this computer is
+    // loaded, so only then does the player stop; anything else is refused
+    // by track.load() and what plays goes on playing.
+    function dropped(url) {
+        if (url.toString().startsWith("file:")) {
+            player.stop()
+        }
+        track.load(url)
+    }
+
     DropArea {
         id: drop
         anchors.fill: parent
         onDropped: (event) => {
             if (event.hasUrls) {
-                player.stop()
-                track.load(event.urls[0])
+                root.dropped(event.urls[0])
             }
         }
     }

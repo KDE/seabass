@@ -178,7 +178,9 @@ void MetronomeTrack::take(const QUrl &file, const Result &result)
     m_source.clear();
     m_summary.clear();
     m_timing.clear();
-    m_error.clear();
+    // m_error is not cleared here: load() cleared it when this analysis
+    // began, so what it holds now is a link refused while it ran, which
+    // is shown now that the window shows words again.
     if (m_title.isEmpty()) {
         m_title = QFileInfo(file.toLocalFile()).completeBaseName();
     }
