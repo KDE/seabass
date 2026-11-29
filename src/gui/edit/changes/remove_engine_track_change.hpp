@@ -27,8 +27,8 @@ namespace seabass::gui
 // track alone; that rule is its own and not this change's.
 //
 // The row is named by its Engine id and confirmed by its file: at apply
-// time the id has to be one of the rows engineTrackIdsForFile finds for
-// the row's filePath, in the save's write root. No row for the file any
+// time the id has to be one of the rows the Engine reader lists for the
+// row's filePath (the save's EngineTrackFileIndex, in its write root). No row for the file any
 // more is a skip (gone since the scan). A file whose rows do not include
 // the id fails the change: the library changed under the page, and
 // removing whatever now names the file is not what was asked.

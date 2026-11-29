@@ -21,10 +21,11 @@ namespace seabass::gui
 // proposal's MembershipEdits for that playlist), removes first, then adds
 // in rekordbox's order.
 //
-// Tracks are found by their file at apply time
-// (infrastructure::engine::engineTrackIdsForFile, in the save's write
-// root), never by an id from the scan, so an add staged after an
-// AddEngineTrackChange of the same save finds the row that change made.
+// Tracks are found by their file at apply time, as the Engine reader
+// lists them (the save's EngineTrackFileIndex, sharedEngineTrackFiles(),
+// in its write root), never by an id from the scan, so an add staged
+// after an AddEngineTrackChange of the same save finds the row that
+// change made.
 //
 // An add goes right after its anchor, the member before it in rekordbox's
 // playlist that Engine holds (insertIntoEnginePlaylist), or first when it

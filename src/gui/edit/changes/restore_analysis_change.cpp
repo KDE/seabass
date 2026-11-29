@@ -593,7 +593,8 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             if (isFile(exportPdbUnder(pioneer))) {
                 rekordboxSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, m_itemCountHint, Label);
                 pdbRows.emplace(exportPdbUnder(rekordboxSession->writeRoot()));
-                pdbIds = pdbRows->trackIdsWithFilePath(m_stickPath);
+                // Every row the reader lists for the file, in any spelling.
+                pdbIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
                 const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
                 const auto source = infrastructure::rekordbox::anlzSourceForPioneerRoot(pioneer);
                 for (const std::uint32_t row : pdbIds) {
@@ -717,9 +718,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             infrastructure::engine::LibdjinteropEngineReader reader(engineSession->writeRoot());
             reader.setAudioRoot(engineSession->realRoot());
             std::string why;
-            for (const std::int64_t row :
-                 infrastructure::engine::engineTrackIdsForFile(engineSession->writeRoot(), engineSession->realRoot(),
-                                                               m_audioFile)) {
+            for (const std::int64_t row : sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile)) {
                 using Outcome = application::EngineAnalysisRestoreResult::Outcome;
                 engineRows.push_back({row, reader.readTrack(std::to_string(row)).value_or(domain::Track{}).cues});
                 if (!engineHere) {

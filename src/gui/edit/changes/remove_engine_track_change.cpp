@@ -95,8 +95,7 @@ ChangeOutcome RemoveEngineTrackChange::apply(SaveContext &ctx)
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, label);
         const std::string database = FormatWriteSession::databaseFileFor("engine", session.writeRoot());
-        const auto rows =
-            infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(), m_row.filePath);
+        const auto rows = sharedEngineTrackFiles(ctx, session).idsForFile(m_row.filePath);
         if (rows.empty()) {
             ctx.log().record(label + ": Engine has no row for " + m_row.filePath + " any more; nothing to remove");
             return ChangeOutcome::skip();

@@ -855,8 +855,7 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
     if (engineId.empty()) {
         // A row this save made: found by its file in the save's database,
         // and only when exactly one row names it.
-        const auto rows =
-            infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(), m_track.engineFilePath);
+        const auto rows = sharedEngineTrackFiles(ctx, session).idsForFile(m_track.engineFilePath);
         if (rows.size() != 1) {
             return leftAlone(rows.empty() ? QStringLiteral("Engine has no row for its file")
                                           : QStringLiteral("Engine has %1 rows for its file").arg(rows.size()));

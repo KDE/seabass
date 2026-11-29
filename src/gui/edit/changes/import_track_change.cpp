@@ -303,10 +303,8 @@ std::string ImportRehearsal::enter(const QString &pioneerRoot, const std::string
         return {};
     }
     try {
-        std::error_code ec;
-        const auto relative =
-            fs::relative(pathFromUtf8(file), pathFromUtf8(pioneerRoot.toStdString()).parent_path(), ec);
-        const auto ids = m_rows->writer.trackIdsWithFilePath(ec ? file : "/" + pathToGenericUtf8(relative));
+        // Found as AddToPlaylistChange finds it.
+        const auto ids = m_rows->writer.trackIdsForFile(pioneerRoot.toStdString(), file);
         if (ids.empty()) {
             return "export.pdb has no row for it";
         }
@@ -901,8 +899,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             if (m_engineId < 0) {
                 return ChangeOutcome::failure(QString::fromStdString(error));
             }
-            const auto rows =
-                infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(), destination);
+            const auto rows = sharedEngineTrackFiles(ctx, session).idsForFile(destination);
             if (rows != std::vector<std::int64_t>{m_engineId}) {
                 return ChangeOutcome::failure(
                     QStringLiteral("Engine has %1 rows for %2 after adding one.").arg(rows.size()).arg(subject()));

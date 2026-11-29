@@ -215,14 +215,6 @@ void requireOneOneLibraryPlaylist(infrastructure::onelibrary::OneLibraryCueWrite
     }
 }
 
-// "/Contents/..." as export.pdb spells a file on the stick.
-std::string pathOnStick(const std::string &pioneerRoot, const std::string &filePath)
-{
-    std::error_code ec;
-    const auto relative = std::filesystem::relative(pathFromUtf8(filePath), pathFromUtf8(pioneerRoot).parent_path(), ec);
-    return ec ? filePath : "/" + pathToGenericUtf8(relative);
-}
-
 QStringList touched(const QStringList &libraries)
 {
     return libraries;
@@ -371,13 +363,13 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             try {
                 if (library == QLatin1String("rekordbox")) {
                     has = !infrastructure::rekordbox::PdbRowWriter(exportPdbOf(pioneer))
-                               .trackIdsWithFilePath(pathOnStick(pioneer, filePath))
+                               .trackIdsForFile(pioneer, filePath)
                                .empty();
                 } else if (library == QLatin1String("onelibrary")) {
                     has = !infrastructure::onelibrary::OneLibraryCueWriter(pioneer).contentIdsForFile(filePath).empty();
                 } else if (library == QLatin1String("engine")) {
-                    has = !infrastructure::engine::engineTrackIdsForFile(engine, engine, filePath,
-                                                                         infrastructure::ReadFor::Reading)
+                    has = !infrastructure::engine::EngineTrackFileIndex(engine, engine, infrastructure::ReadFor::Reading)
+                               .idsForFile(filePath)
                                .empty();
                 }
             } catch (const std::exception &) {
@@ -802,7 +794,10 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, AddLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto playlist = pdbPlaylistId(rows, m_playlist);
-            const auto ids = rows.trackIdsWithFilePath(pathOnStick(pioneer, m_filePath));
+            // Every row the reader lists for the file, in any spelling, is
+            // the file: the entry goes to the first, as it went to the
+            // first of two rows of one spelling before.
+            const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
             if (playlist && folderAt(rows.playlistTree(), m_playlist)) {
                 leftAlone.push_back("rekordbox's \"" + m_playlist + "\" is a folder, not a playlist");
                 folders << QStringLiteral("rekordbox");
@@ -866,7 +861,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
             requireOneEnginePlaylist(session.writeRoot(), m_playlist);
-            const auto ids = infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(), m_filePath);
+            const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
             if (infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist) == 0) {
                 leftAlone.push_back("Engine has no such playlist");
             } else if (ids.size() != 1) {
@@ -987,7 +982,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RemoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto playlist = pdbPlaylistId(rows, m_playlist);
-            const auto ids = rows.trackIdsWithFilePath(pathOnStick(pioneer, m_filePath));
+            const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
             if (playlist && !ids.empty()) {
                 const size_t n = rows.removePlaylistEntries(*playlist, std::set<uint32_t>(ids.begin(), ids.end()));
                 if (n > 0) {
@@ -1012,8 +1007,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
             requireOneEnginePlaylist(session.writeRoot(), m_playlist);
             // Relative to the stick's library folder, not the write root:
             // a save may write Engine through a scratch copy elsewhere.
-            for (const std::int64_t id :
-                 infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(), m_filePath)) {
+            for (const std::int64_t id : sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath)) {
                 if (infrastructure::engine::removeFromEnginePlaylist(session.writeRoot(), m_playlist, id)) {
                     session.noteItemApplied();
                     ++removed;
@@ -1102,7 +1096,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, MoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto playlist = pdbPlaylistId(rows, m_playlist);
-            const auto ids = rows.trackIdsWithFilePath(pathOnStick(pioneer, m_filePath));
+            const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
             std::string why;
             if (!playlist) {
                 leftAlone.push_back("rekordbox has no such playlist");
@@ -1157,8 +1151,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
             if (infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist) == 0) {
                 leftAlone.push_back("Engine has no such playlist");
             } else {
-                const auto ids =
-                    infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(), m_filePath);
+                const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
                 const auto order = infrastructure::engine::engineTrackIdsInPlaylist(session.writeRoot(), m_playlist);
                 std::string why;
                 if (const auto wanted =
@@ -1285,7 +1278,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
             const auto playlist = pdbPlaylistId(rows, m_playlist);
             std::vector<uint32_t> run;
             for (const std::string &file : m_files) {
-                const auto ids = rows.trackIdsWithFilePath(pathOnStick(pioneer, file));
+                const auto ids = rows.trackIdsForFile(pioneer, file);
                 if (ids.size() == 1) {
                     run.push_back(ids.front());
                 }
@@ -1349,8 +1342,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
             } else {
                 std::vector<std::int64_t> run;
                 for (const std::string &file : m_files) {
-                    const auto ids =
-                        infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(), file);
+                    const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(file);
                     if (ids.size() == 1) {
                         run.push_back(ids.front());
                     }

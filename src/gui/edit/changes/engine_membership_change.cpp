@@ -95,7 +95,6 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, label);
         const std::string root = session.writeRoot();
-        const std::string &real = session.realRoot();
         const int playlists = infrastructure::engine::enginePlaylistCountAtPath(root, m_playlist);
         if (playlists == 0) {
             return ChangeOutcome::failure(
@@ -110,7 +109,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         // message when it has more.
         QString ambiguity;
         const auto onlyRow = [&](const std::string &file) -> std::optional<std::int64_t> {
-            const auto ids = infrastructure::engine::engineTrackIdsForFile(root, real, file);
+            const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(file);
             if (ids.size() > 1) {
                 ambiguity = QStringLiteral("Engine has %1 rows for %2; Clean Up can merge them first.")
                                 .arg(ids.size())
@@ -126,7 +125,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                 return ChangeOutcome::failure(QStringLiteral("\"%1\" is not an Engine track id.")
                                                   .arg(QString::fromStdString(r.engineSourceId)));
             }
-            const auto rows = infrastructure::engine::engineTrackIdsForFile(root, real, r.filePath);
+            const auto rows = sharedEngineTrackFiles(ctx, session).idsForFile(r.filePath);
             if (rows.empty()) {
                 ++m_alreadyDone;
                 ctx.log().record(label + ": \"" + r.title + "\" has no Engine row any more; nothing to take out of \""

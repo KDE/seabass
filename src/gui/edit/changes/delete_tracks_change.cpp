@@ -207,7 +207,9 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         // stored one, so a row is found here exactly when the plan would
         // have listed it for the file: a stored path with a doubled
         // separator, a "." or another letter case is the same file there
-        // as here.
+        // as here. export.pdb and Engine through the lookups every change
+        // finds a file's rows by (PdbRowWriter::trackIdsForFile(),
+        // EngineTrackFileIndex), OneLibrary by its rows' paths here.
         //
         // One rule for all three libraries, before anything is removed:
         // every row of the file's key is the file, however many spellings
@@ -219,34 +221,16 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         // fails the save.
         const std::string readersStickRoot =
             pioneer.empty() ? std::string() : infrastructure::paths::normalStickRootForCatalogPath(pioneer);
-        // export.pdb and OneLibrary's readers join a stored path the same way.
+        // OneLibrary's reader joins a stored path as export.pdb's does.
         const auto pioneerKeyOf = [&](const std::string &stored) {
             return stored.empty() ? std::string()
                                   : keyOf([&] { return infrastructure::rekordbox::trackFilePathOnStick(readersStickRoot, stored); });
         };
-        std::map<std::string, std::vector<uint32_t>> rekordboxByKey;
-        if (pdb) {
-            for (const auto &row : pdb->trackFilePaths()) {
-                if (const std::string key = pioneerKeyOf(row.second); !key.empty()) {
-                    rekordboxByKey[key].push_back(row.first);
-                }
-            }
-        }
         std::map<std::string, std::vector<std::int64_t>> oneLibraryByKey;
         if (oneLibrary) {
             for (const auto &row : oneLibrary->contentPaths()) {
                 if (const std::string key = pioneerKeyOf(row.second); !key.empty()) {
                     oneLibraryByKey[key].push_back(row.first);
-                }
-            }
-        }
-        std::map<std::string, std::vector<std::int64_t>> engineByKey;
-        if (engineSession) {
-            const std::filesystem::path library = pathFromUtf8(engineSession->realRoot());
-            for (const auto &row : infrastructure::engine::engineTrackPaths(engineSession->writeRoot())) {
-                if (const std::string key = keyOf([&] { return pathToUtf8((library / pathFromUtf8(row.second)).lexically_normal()); });
-                    !key.empty()) {
-                    engineByKey[key].push_back(row.first);
                 }
             }
         }
@@ -274,7 +258,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                 const bool standIn = std::find(e.standIns.begin(), e.standIns.end(), row.format) != e.standIns.end();
                 bool found = true;
                 if (row.format == "rekordbox" && pdb) {
-                    const auto ids = rowsOf(rekordboxByKey, key);
+                    const auto ids = pdb->trackIdsForFile(pioneer, row.filePath);
                     found = !ids.empty();
                     r.rekordboxIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "onelibrary" && oneLibrary) {
@@ -282,7 +266,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                     found = !ids.empty();
                     r.oneLibraryIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "engine" && engineSession) {
-                    const auto ids = rowsOf(engineByKey, key);
+                    const auto ids = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(row.filePath);
                     found = !ids.empty();
                     r.engineIds.insert(ids.begin(), ids.end());
                 }

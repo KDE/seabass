@@ -436,15 +436,16 @@ bool sameCueSet(const std::vector<domain::CuePoint> &a, const std::vector<domain
 
 // export.pdb's track rows by their file, read once for a save: which rows
 // a file has does not change while Analyse again writes tempos and keys.
+// export.pdb as it was when the save began, read once for the save's
+// look at each file's rows; found by trackIdsForFile(), the rule the
+// rows written are found by, so the rows looked at are the rows written.
 struct PdbRowsByFile
 {
     explicit PdbRowsByFile(const std::string &pdb)
+        : writer(pdb)
     {
-        for (const auto &row : infrastructure::rekordbox::PdbRowWriter(pdb).trackPathRows()) {
-            rows[application::normalizedPathKey(row.filePath)].push_back(row.id);
-        }
     }
-    std::map<std::string, std::vector<std::uint32_t>> rows;
+    infrastructure::rekordbox::PdbRowWriter writer;
 };
 
 bool engineTookGrid(const application::AnalysisImportResult &result)
@@ -819,9 +820,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 return fileRate > 0.0 ? std::optional<double>(fileRate) : std::nullopt;
             });
             const auto &ledger = saveBeatGridLedger(ctx, stickRoot);
-            for (const std::int64_t id :
-                 infrastructure::engine::engineTrackIdsForFile(engineSession->writeRoot(), engineSession->realRoot(),
-                                                               m_audioFile)) {
+            for (const std::int64_t id : sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile)) {
                 EngineRow row;
                 row.id = id;
                 row.track = reader.readTrack(std::to_string(id)).value_or(domain::Track{});
@@ -895,11 +894,11 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             const auto &byFile = ctx.sharedForWholeSave<PdbRowsByFile>(
                 "track-reanalysis:pdb-rows:" + application::normalizedPathKey(pioneer),
                 [&]() { return std::make_unique<PdbRowsByFile>(exportPdbUnder(pioneer)); });
-            const auto ids = byFile.rows.find(application::normalizedPathKey(m_stickPath));
-            if (ids != byFile.rows.end()) {
+            const std::vector<std::uint32_t> ids = byFile.writer.trackIdsForFile(pioneer, m_audioFile);
+            if (!ids.empty()) {
                 const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
                 const auto source = infrastructure::rekordbox::anlzSourceForPioneerRoot(pioneer);
-                for (const std::uint32_t id : ids->second) {
+                for (const std::uint32_t id : ids) {
                     const std::optional<std::string> analyzePath =
                         index ? index->pathFor(id) : infrastructure::rekordbox::findAnlzPathForTrackId(pioneer, id);
                     RowCues row{std::to_string(id), {}, false};
@@ -1277,7 +1276,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                     }
                 }
                 if (pdbRows) {
-                    for (const std::uint32_t row : pdbRows->trackIdsWithFilePath(m_stickPath)) {
+                    for (const std::uint32_t row : pdbRows->trackIdsForFile(pioneer, m_audioFile)) {
                         if (const auto values = pdbRows->trackTempoAndKeyId(row)) {
                             entry.rows.push_back({"rekordbox", row, values->tempo, values->keyId, values->keyName});
                         }
@@ -1335,7 +1334,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         if (toDeviceLibrary) {
             FormatWriteSession &session = *rekordboxSession;
             infrastructure::rekordbox::PdbRowWriter &rows = *pdbRows;
-            const std::vector<std::uint32_t> ids = rows.trackIdsWithFilePath(m_stickPath);
+            // Every row the reader lists for the file, in any spelling: the
+            // rows whose analysis files were looked at above.
+            const std::vector<std::uint32_t> ids = rows.trackIdsForFile(pioneer, m_audioFile);
             int keys = 0;
             for (const std::uint32_t row : ids) {
                 bool rowTookKey = false;

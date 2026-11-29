@@ -137,8 +137,7 @@ ChangeOutcome AddEngineTrackChange::apply(SaveContext &ctx)
         // What landed, read back: the file names exactly one row now, the
         // one just made. Anything else and the change fails, and the save
         // loop puts m.db back.
-        const auto rows = infrastructure::engine::engineTrackIdsForFile(session.writeRoot(), session.realRoot(),
-                                                                        m_track.filePath);
+        const auto rows = sharedEngineTrackFiles(ctx, session).idsForFile(m_track.filePath);
         if (rows != std::vector<std::int64_t>{id}) {
             return ChangeOutcome::failure(
                 QStringLiteral("Engine has %1 rows for %2 after adding one (id %3), not the one it was given.")
