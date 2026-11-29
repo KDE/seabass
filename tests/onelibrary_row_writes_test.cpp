@@ -630,6 +630,39 @@ void syncOntoTwinRows()
     check(sameCues(stick.device(), device), "DeviceLibrary's file is not touched");
 }
 
+// The twin rows above, but the rows sharing the analysis file cannot be
+// looked up (the content table's path column is renamed for the save, so
+// the query asking for them fails): Sync cannot tell which rows the cues
+// belong to, and leaves the track alone rather than write one row's table
+// and the file the other row names too.
+void syncOntoRowsThatCannotBeLookedUp()
+{
+    Stick stick = freshStick("sync_unread");
+    const auto first = testing::giveOneLibraryItsOwnAnalysis(stick.str(), "102", false);
+    if (!first) return ++failures, void();
+    const auto second = testing::addOneLibraryRowSharingItsFile(stick.str(), first->own);
+    if (!second) return ++failures, void();
+    const auto target = stick.oneLibraryRow(first->own);
+    if (!target) return ++failures, void();
+    const std::vector<CuePoint> device = stick.device();
+    const std::vector<CuePoint> before = stick.file(first->own);
+    const std::vector<CuePoint> firstTable = stick.table(first->own);
+    const std::vector<CuePoint> secondTable = stick.table(*second);
+    TwoRows t{stick, *second, first->own, device, before, {}, {}};
+    testing::execOnOneLibrary(stick.str(), "ALTER TABLE content RENAME COLUMN path TO pathElsewhere");
+    const auto result = save(stick, {syncOnto(t, *target, with(before, padEight()))});
+    testing::execOnOneLibrary(stick.str(), "ALTER TABLE content RENAME COLUMN pathElsewhere TO path");
+    check(result.error.isEmpty() && result.leftAloneIds.size() == 1 && result.skippedIds.size() == 1,
+          "the sync is left alone: error '" + result.error.toStdString() + "', left alone "
+              + std::to_string(result.leftAloneIds.size()));
+    check(!result.notes.isEmpty() && result.notes.front().contains(QStringLiteral("cannot tell")),
+          "and the summary says why: " + result.notes.join(QStringLiteral(" | ")).toStdString());
+    check(sameCues(stick.file(first->own), before), "the shared file as it was: " + describe(stick.file(first->own)));
+    check(tableHolds(stick.table(first->own), firstTable), "the first row's cue table as it was");
+    check(tableHolds(stick.table(*second), secondTable), "the second row's cue table as it was");
+    check(sameCues(stick.device(), device), "DeviceLibrary's file is not touched");
+}
+
 // ---- Align Cue Points' group, which the helper now builds -----------------
 
 // A listed row whose file path the reader could not give: the change
@@ -957,6 +990,7 @@ int main(int argc, char **argv)
         {"sync-own", syncOntoOwnRow},
         {"sync-twins", syncOntoTwinRows},
         {"sync-onelibrary-only", syncOntoOneLibraryOnlyFile},
+        {"sync-rows-unknown", syncOntoRowsThatCannotBeLookedUp},
         {"align-no-path", alignRowWithoutPath},
         {"align-spellings", alignTwinsInTwoSpellings},
         {"writer-entry", writerEntry},

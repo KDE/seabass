@@ -483,6 +483,8 @@ int main(int argc, char **argv)
                && "the change that met the damaged row and the rest of its unit are skipped");
         assert(saved.leftAloneIds.contains(sync->id()) && saved.leftAloneIds.contains(mate->id())
                && "both left alone as still to do");
+        assert(saved.damagedRowIds.contains(sync->id()) && saved.damagedRowIds.contains(mate->id())
+               && "both left alone for the damaged row, which the summary names as the reason");
         const auto recorded = testing::readBaseline(stick);
         assert(recorded);
         bool kept = true;

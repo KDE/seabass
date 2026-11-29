@@ -1859,7 +1859,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         const auto *target = targetOf(plan);
         if (target->format == "onelibrary") {
             std::vector<int64_t> namingOther;
-            oneLibrary.contentIdsWithAnalysisOf(std::stoll(target->sourceId), &namingOther);
+            try {
+                oneLibrary.contentIdsWithAnalysisOf(std::stoll(target->sourceId), &namingOther);
+            } catch (const std::exception &e) {
+                return std::string("its OneLibrary rows could not be read (") + e.what() + ")";
+            }
             return namingOther.empty() ? std::string()
                                        : "OneLibrary lists its file under another row with analysis files of its own";
         }

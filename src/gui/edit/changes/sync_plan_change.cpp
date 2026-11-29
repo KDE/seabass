@@ -193,15 +193,25 @@ bool stillHolds(const domain::Track &track, const std::vector<domain::CuePoint> 
 
 // Sync's rule where it cannot know: "\"<title>\" was left alone: ..." in
 // the summary and a line in the log, and nothing written for the track.
-ChangeOutcome leftAloneAsUnknown(SaveContext &ctx, const domain::Track &tgt, const std::string &why)
+// `rowsUnread`: the rows of the file could not be read at all, rather
+// than read and found to hold analysis files of their own.
+ChangeOutcome leftAloneAsUnknown(SaveContext &ctx, const domain::Track &tgt, const std::string &why,
+                                 bool rowsUnread = false)
 {
     const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
     // Named as the page and this change's other notes name the library
     // (formatLabel()). Nothing on the stick was changed for the track.
-    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2 lists its file under another row with analysis files "
-                                      "of its own, and Sync cannot tell whether these cue points belong there too. "
-                                      "Nothing of the track was changed.")
-                           .arg(title, formatLabel("onelibrary")));
+    if (rowsUnread) {
+        ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: the rows %2 lists its file under could not be read, "
+                                          "and Sync cannot tell which of them these cue points belong to. "
+                                          "Nothing of the track was changed.")
+                               .arg(title, formatLabel("onelibrary")));
+    } else {
+        ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2 lists its file under another row with analysis "
+                                          "files of its own, and Sync cannot tell whether these cue points belong "
+                                          "there too. Nothing of the track was changed.")
+                               .arg(title, formatLabel("onelibrary")));
+    }
     ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + tgt.format + " alone: " + why
                      + "; Sync cannot tell whether the cues belong there too");
     return ChangeOutcome::leaveAlone();
@@ -453,10 +463,15 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // The row planned (its sourceId is its content id) and the rows of
         // its file naming its analysis file. Another row of the file naming
         // other analysis files holds cues of its own: as above, Sync cannot
-        // know whether these belong there, and writes nothing.
+        // know whether these belong there, and writes nothing. Nor when the
+        // rows could not be looked up.
         std::vector<std::int64_t> namingOther;
-        const std::vector<std::int64_t> rows =
-            writer.oneLibrary->contentIdsWithAnalysisOf(std::stoll(tgt.sourceId), &namingOther);
+        std::vector<std::int64_t> rows;
+        try {
+            rows = writer.oneLibrary->contentIdsWithAnalysisOf(std::stoll(tgt.sourceId), &namingOther);
+        } catch (const infrastructure::onelibrary::OneLibraryRowsUnknown &e) {
+            return leftAloneAsUnknown(ctx, tgt, e.what(), /*rowsUnread=*/true);
+        }
         if (!namingOther.empty()) {
             return leftAloneAsUnknown(ctx, tgt, "OneLibrary lists its file under another row naming other analysis files");
         }

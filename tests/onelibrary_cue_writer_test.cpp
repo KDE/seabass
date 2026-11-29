@@ -723,6 +723,117 @@ int main()
         std::cout << "case: loops round-trip and a kept cue keeps its colour index OK\n";
     }
 
+    // Case: cues moved a few ms (as Align Cue Points moves them onto the
+    // beat) keep their colour indexes: the hot cue by its slot, the memory
+    // cues by order of position. A memory cue added beside two that stay
+    // where they are gets 0, and those two keep theirs.
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        createFixture(pioneerRoot);
+        const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+        std::string filePath = pathToUtf8(scratch / "Contents" / "Test Track.mp3");
+        const CuePoint hot{CuePoint::Kind::Hot, 3, 1000.0, "", ""};
+        const CuePoint early{CuePoint::Kind::Memory, 0, 5000.0, "", ""};
+        const CuePoint late{CuePoint::Kind::Memory, 0, 9000.0, "", ""};
+        {
+            OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+            writer.writeCuesForPath(filePath, {hot, early, late});
+        }
+        const auto colour = [&dbPath](const std::string &where) {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            SqlCipherStatement check(db, "SELECT colorTableIndex FROM cue WHERE " + where);
+            const bool found = check.step();
+            assert(found && "the cue is in the table");
+            const int64_t index = check.columnInt64(0);
+            assert(!check.step() && "and only once");
+            return index;
+        };
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("UPDATE cue SET colorTableIndex = 4 WHERE kind = 3;");
+            db.exec("UPDATE cue SET colorTableIndex = 6 WHERE kind = 0 AND inUsec = 5000000;");
+            db.exec("UPDATE cue SET colorTableIndex = 7 WHERE kind = 0 AND inUsec = 9000000;");
+        }
+        CuePoint hotMoved = hot;
+        hotMoved.positionMs += 3.0;
+        CuePoint earlyMoved = early;
+        earlyMoved.positionMs += 4.0;
+        CuePoint lateMoved = late;
+        lateMoved.positionMs -= 2.0;
+        {
+            OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+            writer.writeCuesForPath(filePath, {hotMoved, lateMoved, earlyMoved});
+        }
+        const int64_t hotColour = colour("kind = 3 AND inUsec = 1003000");
+        const int64_t earlyColour = colour("kind = 0 AND inUsec = 5004000");
+        const int64_t lateColour = colour("kind = 0 AND inUsec = 8998000");
+        if (hotColour != 4 || earlyColour != 6 || lateColour != 7) {
+            std::cerr << "moved cues' colour indexes: hot " << hotColour << " (4), memory " << earlyColour
+                      << " (6) and " << lateColour << " (7)\n";
+        }
+        assert(hotColour == 4 && earlyColour == 6 && lateColour == 7 && "moved cues keep their colour indexes");
+
+        const CuePoint added{CuePoint::Kind::Memory, 0, 7000.0, "", ""};
+        {
+            OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+            writer.writeCuesForPath(filePath, {hotMoved, earlyMoved, added, lateMoved});
+        }
+        assert(colour("kind = 3 AND inUsec = 1003000") == 4);
+        assert(colour("kind = 0 AND inUsec = 5004000") == 6 && colour("kind = 0 AND inUsec = 8998000") == 7
+               && "the memory cues that stay where they are keep their colours");
+        assert(colour("kind = 0 AND inUsec = 7000000") == 0 && "the added memory cue has no colour to carry");
+        std::cout << "case: moved cues keep their colour indexes, an added one gets 0 OK\n";
+    }
+
+    // Case: the rows sharing a row's analysis file. Without an
+    // analysisDataFilePath column no row names an analysis file, so the
+    // row alone is the answer. A lookup that fails (a content table the
+    // query cannot read: here, one without a path column) is no answer
+    // and throws OneLibraryRowsUnknown, so a caller does not write the
+    // row alone as though it knew.
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        createFixture(pioneerRoot);
+        {
+            OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+            std::vector<int64_t> namingOther{99};
+            const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(1, &namingOther);
+            assert(rows == std::vector<int64_t>{1} && namingOther.empty()
+                   && "no analysis column: the row alone, and certain");
+        }
+
+        fs::path brokenRoot = scratch / "broken" / "PIONEER";
+        fs::create_directories(brokenRoot / "rekordbox");
+        const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(brokenRoot));
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("CREATE TABLE content(content_id integer primary key, title varchar, analysisDataFilePath varchar);");
+            db.exec(
+                "CREATE TABLE cue(cue_id integer primary key, content_id integer, kind integer, "
+                "colorTableIndex integer, cueComment varchar, isActiveLoop integer, inUsec integer, "
+                "outUsec integer);");
+            db.exec("INSERT INTO content (content_id, title, analysisDataFilePath) "
+                    "VALUES (1, 'Test Track', '/PIONEER/USBANLZ/P000/00000001/ANLZ0000.DAT');");
+        }
+        OneLibraryCueWriter writer(pathToUtf8(brokenRoot));
+        bool unknown = false;
+        try {
+            writer.contentIdsWithAnalysisOf(1);
+        } catch (const OneLibraryRowsUnknown &) {
+            unknown = true;
+        }
+        assert(unknown && "a lookup that fails is not the row alone");
+        std::cout << "case: a failed lookup of the rows sharing an analysis file throws OneLibraryRowsUnknown OK\n";
+    }
+
     // Case: writePlayCountForPath sets djPlayCount, read back through an
     // independent connection rather than trusted from the write.
     {

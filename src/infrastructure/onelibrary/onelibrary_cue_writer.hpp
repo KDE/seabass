@@ -115,6 +115,15 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// The rows that share a row's analysis file could not be looked up (a
+// query that failed): which rows one cue list belongs to is not known,
+// so a caller writes nothing for the track rather than the row alone.
+class OneLibraryRowsUnknown : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // A content row's cue table as writeCuesForPath() writes it, in cue_id
 // order: kind 0 is a memory cue, 1 to 8 the hot cue slot, and a loop has
 // its out point past its in (or isActiveLoop set). Any other kind is kept
@@ -255,10 +264,12 @@ public:
     // own stored path, compared as normalizedPathKey compares paths, the
     // rule Align Cue Points lists such rows by. The rows of that file
     // naming another analysis file go into `namingOther` when given.
-    // Never throws for the lookup: when it cannot be made (no row, no
-    // stored path, no analysis file named, a query that fails) it is the
-    // row alone, and `namingOther` empty. Throws only when the database
-    // changed since this writer opened it, as every write does.
+    // When there is nothing to look up (a database whose content table has
+    // no analysisDataFilePath column, no row, no stored path, no analysis
+    // file named) it is the row alone, and `namingOther` empty. Throws
+    // OneLibraryRowsUnknown when the lookup itself fails, and throws when
+    // the database changed since this writer opened it, as every write
+    // does.
     std::vector<int64_t> contentIdsWithAnalysisOf(int64_t contentId, std::vector<int64_t> *namingOther = nullptr);
 
     // Library Health's #57 repair: removes these cue rows, each named by

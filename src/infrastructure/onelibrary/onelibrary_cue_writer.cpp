@@ -173,6 +173,89 @@ std::vector<std::string> analysisFilesOf(SqlCipherDb &db, const std::vector<int6
     return files;
 }
 
+// One cue table row as it was before a rewrite: its slot (0 for a memory
+// cue, otherwise the hot cue number), position and colour index.
+struct StoredCue
+{
+    int64_t kind = 0;
+    int64_t inUsec = 0;
+    int64_t colour = 0;
+};
+
+// The colour index each cue of `written` (slot, position) gets, from the
+// rows `before` held. In this order:
+// - a row with the same slot and position: its colour;
+// - a hot cue: the colour its slot had, when exactly one row held that
+//   slot;
+// - a memory cue, when there are as many memory cues as before: the
+//   memory cues matching no row by position, old and new, are paired in
+//   order of position, and each takes its pair's colour;
+// - otherwise 0.
+// Only slot and position pair cues here; a colour never decides it.
+std::vector<int64_t> carriedColours(const std::vector<StoredCue> &before,
+                                    const std::vector<std::pair<int64_t, int64_t>> &written)
+{
+    std::vector<int64_t> colours(written.size(), 0);
+    std::vector<bool> resolved(written.size(), false);
+    std::vector<bool> oldMatched(before.size(), false);
+    for (size_t i = 0; i < written.size(); ++i) {
+        for (size_t j = 0; j < before.size(); ++j) {
+            if (before[j].kind == written[i].first && before[j].inUsec == written[i].second) {
+                colours[i] = before[j].colour;
+                resolved[i] = true;
+                oldMatched[j] = true;
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < written.size(); ++i) {
+        if (resolved[i] || written[i].first == 0) {
+            continue;
+        }
+        const StoredCue *slot = nullptr;
+        size_t inSlot = 0;
+        for (const StoredCue &old : before) {
+            if (old.kind == written[i].first) {
+                slot = &old;
+                ++inSlot;
+            }
+        }
+        if (inSlot == 1) {
+            colours[i] = slot->colour;
+            resolved[i] = true;
+        }
+    }
+    const auto byPosition = [](std::vector<std::pair<int64_t, size_t>> &v) { std::stable_sort(v.begin(), v.end()); };
+    size_t memoryBefore = 0;
+    size_t memoryAfter = 0;
+    std::vector<std::pair<int64_t, size_t>> oldUnmatched;  // position, index into before
+    std::vector<std::pair<int64_t, size_t>> newUnmatched;  // position, index into written
+    for (size_t j = 0; j < before.size(); ++j) {
+        if (before[j].kind == 0) {
+            ++memoryBefore;
+            if (!oldMatched[j]) {
+                oldUnmatched.emplace_back(before[j].inUsec, j);
+            }
+        }
+    }
+    for (size_t i = 0; i < written.size(); ++i) {
+        if (written[i].first == 0) {
+            ++memoryAfter;
+            if (!resolved[i]) {
+                newUnmatched.emplace_back(written[i].second, i);
+            }
+        }
+    }
+    if (memoryBefore == memoryAfter && oldUnmatched.size() == newUnmatched.size()) {
+        byPosition(oldUnmatched);
+        byPosition(newUnmatched);
+        for (size_t k = 0; k < newUnmatched.size(); ++k) {
+            colours[newUnmatched[k].second] = before[oldUnmatched[k].second].colour;
+        }
+    }
+    return colours;
+}
+
 }  // namespace
 
 namespace
@@ -452,6 +535,9 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsSharingFiles(const std::stri
 std::vector<int64_t> OneLibraryCueWriter::contentIdsWithAnalysisOf(int64_t contentId, std::vector<int64_t> *namingOther)
 {
     checkNotStale();
+    if (namingOther) {
+        namingOther->clear();
+    }
     std::vector<int64_t> rows{contentId};
     std::vector<int64_t> other;
     try {
@@ -493,11 +579,11 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsWithAnalysisOf(int64_t conte
                 other.push_back(id);
             }
         }
-    } catch (const std::exception &) {
-        // The rows beside it could not be looked up: the row alone, which
-        // is the one the caller means.
-        rows = {contentId};
-        other.clear();
+    } catch (const std::exception &e) {
+        // The rows beside it could not be looked up, so which rows share
+        // its analysis file is not known.
+        throw OneLibraryRowsUnknown("onelibrary: the rows sharing content_id " + std::to_string(contentId)
+                                    + "'s analysis file could not be looked up: " + e.what());
     }
     if (namingOther) {
         *namingOther = std::move(other);
@@ -576,23 +662,35 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
 void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
                                        const std::vector<CuePoint> &cues)
 {
-    // The colour index of every cue each row has now, by slot and
-    // position: the domain model carries no OneLibrary colour, so a
-    // whole-set rewrite used to reset every cue to colour 0. A cue that
-    // keeps its slot and position keeps its colour.
-    std::map<int64_t, std::map<std::pair<int64_t, int64_t>, int64_t>> coloursByContentId;
+    // Each cue's slot (kind: 0 for a memory cue, otherwise the hot cue
+    // slot number) and position in whole microseconds, as written below.
+    std::vector<std::pair<int64_t, int64_t>> slotsAndPositions;
+    slotsAndPositions.reserve(cues.size());
+    for (const auto &cue : cues) {
+        slotsAndPositions.emplace_back(cue.kind == CuePoint::Kind::Hot ? cue.hotCueNumber : 0,
+                                       static_cast<int64_t>(cue.positionMs * 1000.0));
+    }
+    // The colour index each written cue gets in each row. The domain model
+    // carries no OneLibrary colour, so it comes from the row's cues as
+    // they are now (carriedColours()): a cue keeps the colour of the cue
+    // at its slot and position, else a hot cue the colour of its slot,
+    // else a moved memory cue the colour of the memory cue it pairs with
+    // by order of position, else 0.
+    std::map<int64_t, std::vector<int64_t>> coloursByContentId;
     for (int64_t contentId : contentIds) {
+        std::vector<StoredCue> before;
         SqlCipherStatement colours(db, "SELECT kind, inUsec, colorTableIndex FROM cue WHERE content_id = ?");
         colours.bindInt64(1, contentId);
         while (colours.step()) {
-            coloursByContentId[contentId][{colours.columnInt64(0), colours.columnInt64(1)}] = colours.columnInt64(2);
+            before.push_back({colours.columnInt64(0), colours.columnInt64(1), colours.columnInt64(2)});
         }
+        coloursByContentId[contentId] = carriedColours(before, slotsAndPositions);
     }
 
     db.exec("BEGIN IMMEDIATE;");
     try {
         for (int64_t contentId : contentIds) {
-            const auto &colorByKindAndPosition = coloursByContentId[contentId];
+            const std::vector<int64_t> &colourOf = coloursByContentId[contentId];
             {
                 // Must run before the DELETE FROM cue below. It looks
                 // up cue_ids by content_id via a subquery against the
@@ -609,7 +707,8 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                 del.bindInt64(1, contentId);
                 del.run();
             }
-            for (const auto &cue : cues) {
+            for (size_t index = 0; index < cues.size(); ++index) {
+                    const CuePoint &cue = cues[index];
                     // kind: 0 for a memory cue, otherwise the hot cue slot
                     // number, matching the DOCUMENTED convention of
                     // master.db's structurally-equivalent djmdCue.Kind
@@ -632,13 +731,12 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                                                "isActiveLoop, inUsec, outUsec) VALUES (?, ?, ?, ?, ?, ?, ?)");
                     insert.bindInt64(1, contentId);
                     insert.bindInt64(2, kind);
-                    // colorTableIndex: no verified RGB/hex -> index mapping
+                    // colorTableIndex: no verified RGB/hex to index mapping
                     // exists anywhere this was cross-checked against (see
-                    // docs/onelibrary-format.md), so a cue that was here
-                    // before keeps the index it had, and a new one gets 0 (a
-                    // defined, inert default) rather than a fabricated guess.
-                    auto knownColour = colorByKindAndPosition.find({static_cast<int64_t>(kind), inUsec});
-                    insert.bindInt64(3, knownColour == colorByKindAndPosition.end() ? 0 : knownColour->second);
+                    // docs/onelibrary-format.md), so a cue takes the index
+                    // carried over above, and one with nothing to carry
+                    // gets 0 (a defined, inert default) rather than a guess.
+                    insert.bindInt64(3, colourOf[index]);
                     // Never rekordbox's trailing NUL (#100), whatever the
                     // cue came through.
                     const std::string comment = domain::withoutTrailingNuls(cue.comment);

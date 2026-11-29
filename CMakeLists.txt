@@ -4646,7 +4646,8 @@ if(TARGET seabass_edit)
     add_dependencies(onelibrary_row_writes_test seabass-cli)
     set(_onelibrary_row_write_cases writer-entry align-no-path align-spellings remove-junk-mirror remove-junk-own
         add-cue-mirror add-cue-own repair-own adapter-own merge-cues-mirror repair-device restore-metadata-device
-        cleanup-survivor sync-device sync-own sync-twins sync-onelibrary-only)
+        cleanup-survivor sync-device sync-own sync-twins sync-onelibrary-only
+        sync-rows-unknown)
     if(NOT WIN32)
         # The cases run the command line through the shell.
         list(APPEND _onelibrary_row_write_cases cli-sync cli-scan)
