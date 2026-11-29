@@ -247,15 +247,21 @@ public:
     void writeCuesForContents(const std::vector<int64_t> &contentIds, const std::vector<domain::CuePoint> &cues,
                               const std::vector<rekordbox::MovedCue> &moved = {});
 
-    // The rows of `filePath` a DeviceLibrary row's cue write is mirrored
-    // into: those whose own analysis files on the stick (cueFilesForContent())
-    // are all among `written`, the files that write has just written. One
-    // cue list with that row. A row naming files of its own holds cues of
-    // its own and is not one of them (it goes into `ofTheirOwn` when
-    // given), nor is a row naming no file on the stick: what it holds is
-    // not known to be wrong. Empty when OneLibrary does not list the file;
-    // throws OneLibraryRowInTwoSpellings as contentIdsForFile() does. One
-    // staleness check for all the rows.
+    // The rows a DeviceLibrary row's cue write to the audio file
+    // `filePath` is mirrored into: those whose own analysis files on the
+    // stick (cueFilesForContent()) are all among `written`, found by the
+    // analysis file each row names and whatever path it stores (Align Cue
+    // Points hides a row naming DeviceLibrary's file by that file, so the
+    // mirror finds it by the same). `written` is every analysis file that
+    // write wrote, absolute under the stick's PIONEER folder, as
+    // rekordbox::rekordboxCueFilesFor() names them: the .EXT, and the .DAT
+    // when it is on the stick. A row is a candidate when the .EXT or the
+    // .DAT it names is among them. One cue list with that row. A row
+    // naming no file on the stick is not one of them: what it holds is not
+    // known to be wrong. With `ofTheirOwn`, the rows of `filePath` (by its
+    // path, in every spelling normalizedPathKey folds) naming files of
+    // their own go there: they hold cues of their own. One staleness
+    // check for all the rows.
     std::vector<int64_t> contentIdsSharingFiles(const std::string &filePath, const std::vector<std::string> &written,
                                                 std::vector<int64_t> *ofTheirOwn = nullptr);
     // The row `contentId` and the other rows of its audio file naming the

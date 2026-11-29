@@ -205,24 +205,19 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
         // declared.
         //
         // A file OneLibrary does not list is not a disagreement: there is
-        // no Device Library Plus copy to keep in step. Asked before the
-        // write, as AddCueChange asks it, rather than inferred from the
-        // exception -- 635 of 1118 tracks on a real stick are in that
-        // position and none of them is a failure.
+        // no Device Library Plus copy to keep in step, and the mirror
+        // finds no row to write rather than failing -- 635 of 1118 tracks
+        // on a real stick are in that position and none of them is a
+        // failure.
         //
         // Only into the OneLibrary rows naming the analysis files just
-        // written (mirrorIntoRowsSharingFiles()): a row of the same file
-        // naming files of its own holds cues of its own, which this list
-        // would go over.
+        // written, whatever path they store (mirrorIntoRowsSharingFiles()):
+        // a row of the same file naming files of its own holds cues of its
+        // own, which this list would go over.
         if (w.hasOneLibrary && !m_track.filePath.empty()) {
             try {
-                auto &oneLibrary = sharedOneLibraryWriter(ctx, root);
-                if (!oneLibrary.hasTrackAtPath(m_track.filePath)) {
-                    ctx.log().record("junk-cue: OneLibrary does not list this file; nothing to mirror");
-                } else {
-                    mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, remainingCues, {},
-                                               "junk-cue", "junk-cue-cleanup");
-                }
+                mirrorIntoRowsSharingFiles(ctx, sharedOneLibraryWriter(ctx, root), root, m_track.filePath, written,
+                                           remainingCues, {}, "junk-cue", "junk-cue-cleanup");
             } catch (const std::exception &e) {
                 ctx.log().record(std::string("junk-cue: OneLibrary cue mirror failed: ") + e.what());
                 return ChangeOutcome::failure(

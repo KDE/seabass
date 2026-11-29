@@ -5,6 +5,14 @@
 # (Seabass/backups/.save-in-progress), so a save a pulled stick leaves
 # unfinished can still be undone from a session opened afterwards. One
 # more durable write per save: every durableWritesPerSave gained exactly 1.
+# Changed 2026-11-29 for #155, deliberately: a DeviceLibrary cue change
+# now mirrors into the OneLibrary rows naming the analysis files it wrote,
+# found by those files rather than by the audio path. corpus_test staged
+# the stray-cue removals from the set before it was copied, whose paths
+# name no file on the copy, so nothing was mirrored; it now stages them
+# from the copy and checks the copy's OneLibrary cue tables hold the
+# files' cues. The save writes them and reads the write back, one
+# SQLCipher open more, still flat in the batch size: 1 -> 2.
 engine.cues 123
 engine.opensPerBatch 1
 engine.tracks 103
@@ -22,7 +30,7 @@ matrix.mergeCues.durableWritesPerSave 5
 matrix.repair.durableWritesPerSave 6
 matrix.repair.pdbParses 1
 matrix.strayCue.durableWritesPerSave 13
-matrix.strayCue.encryptedOpensPerSave 1
+matrix.strayCue.encryptedOpensPerSave 2
 matrix.strayCue.pdbParsesPerSave 1
 matrix.sync.durableWritesPerSave 3
 matrix.sync.engineOpens 1

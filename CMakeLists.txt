@@ -4677,13 +4677,14 @@ if(TARGET seabass_edit)
         target_link_libraries(onelibrary_row_writes_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_dependencies(onelibrary_row_writes_test seabass-cli)
-    set(_onelibrary_row_write_cases writer-entry align-no-path align-spellings remove-junk-mirror remove-junk-own
+    set(_onelibrary_row_write_cases writer-entry writer-sharing-files align-no-path align-spellings align-device-spellings
+        merge-cues-spellings remove-junk-mirror remove-junk-own
         add-cue-mirror add-cue-own repair-own adapter-own merge-cues-mirror repair-device restore-metadata-device
-        cleanup-survivor sync-device sync-own sync-twins sync-onelibrary-only
+        cleanup-survivor sync-device sync-device-spellings sync-own sync-twins sync-onelibrary-only
         sync-rows-unknown)
     if(NOT WIN32)
         # The cases run the command line through the shell.
-        list(APPEND _onelibrary_row_write_cases cli-sync cli-scan)
+        list(APPEND _onelibrary_row_write_cases cli-sync cli-scan cli-scan-spellings)
     endif()
     foreach(_case IN LISTS _onelibrary_row_write_cases)
         add_test(NAME onelibrary_row_writes_${_case} COMMAND onelibrary_row_writes_test ${_case})

@@ -288,11 +288,9 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
         try {
             auto &oneLibrary = sharedOneLibraryWriter(ctx, pioneerRoot);
-            if (!oneLibrary.hasTrackAtPath(track->filePath)) {
-                ctx.log().record("add-cue: OneLibrary does not list this file; nothing to mirror");
-            } else if (!mirrorIntoRowsSharingFiles(ctx, oneLibrary, pioneerRoot, track->filePath,
-                                                   deviceLibraryCueFiles(ctx, m_path, id), cues, {}, "add-cue", "add-cue")
-                            .empty()) {
+            if (!mirrorIntoRowsSharingFiles(ctx, oneLibrary, pioneerRoot, track->filePath,
+                                            deviceLibraryCueFiles(ctx, m_path, id), cues, {}, "add-cue", "add-cue")
+                     .empty()) {
                 // Only the rows naming the analysis files just written: a
                 // row with files of its own holds cues of its own.
                 recordCuesLeftOut(ctx, track->filePath, id, cues);

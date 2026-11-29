@@ -892,6 +892,48 @@ public:
         }
     }
 
+    // Sets the stored path ("/Contents/...") of a OneLibrary row on a
+    // stick copy, as another program might have spelt it. Whether it
+    // took.
+    Q_INVOKABLE bool setOneLibraryPath(const QString &stickRoot, const QString &contentId, const QString &path)
+    {
+        try {
+            namespace ol = seabass::infrastructure::onelibrary;
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor((stickRoot + "/PIONEER").toStdString());
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            ol::SqlCipherStatement set(conn, "UPDATE content SET path = ? WHERE content_id = ?");
+            set.bindText(1, path.toStdString());
+            set.bindInt64(2, contentId.toLongLong());
+            set.step();
+            ol::SqlCipherStatement read(conn, "SELECT path FROM content WHERE content_id = ?");
+            read.bindInt64(1, contentId.toLongLong());
+            return read.step() && read.columnText(0) == path.toStdString();
+        } catch (const std::exception &e) {
+            qWarning() << "setOneLibraryPath:" << e.what();
+            return false;
+        }
+    }
+
+    // A OneLibrary row's stored path, or empty.
+    Q_INVOKABLE QString oneLibraryPath(const QString &stickRoot, const QString &contentId)
+    {
+        try {
+            namespace ol = seabass::infrastructure::onelibrary;
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor((stickRoot + "/PIONEER").toStdString());
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/true);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            ol::SqlCipherStatement read(conn, "SELECT path FROM content WHERE content_id = ?");
+            read.bindInt64(1, contentId.toLongLong());
+            return read.step() ? QString::fromStdString(read.columnText(0)) : QString();
+        } catch (const std::exception &e) {
+            qWarning() << "oneLibraryPath:" << e.what();
+            return {};
+        }
+    }
+
     // A OneLibrary row's cue table (the database's, not its analysis
     // file's), read from the scratch copy through the writer's own
     // connection, each understood entry as {hot, number, positionMs, loop}

@@ -1790,7 +1790,41 @@ void caseStrayCueRemoval(const DataSet &set, const fs::path &scratch, const Cata
     // change removes both, correctly. The count has to come from the data
     // rather than from the assumption.
     std::map<std::string, size_t> straysBefore;
+    // Staged as the page would stage them, from the copy the save writes:
+    // its paths, its rows. Staged from the set read before it was copied,
+    // a track's path named no file on the copy, and the OneLibrary half of
+    // the save could not be told from no OneLibrary row at all.
+    const std::vector<domain::Track> onTheCopy = rescanRekordbox(root);
+    std::vector<const domain::Track *> staged;
     for (const auto *t : withJunk) {
+        if (const domain::Track *here = findTrack(onTheCopy, t->sourceId)) {
+            staged.push_back(here);
+        }
+    }
+    check(staged.size() == withJunk.size(), "every stray-cue track is on the copy");
+    // The copy's OneLibrary rows naming each staged track's analysis file:
+    // one cue list with its DeviceLibrary row, so the save's mirror writes
+    // their cue tables.
+    const std::string oneLibraryRoot = pathToUtf8(root);
+    const bool hasOneLibrary = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(oneLibraryRoot);
+    std::map<std::string, std::vector<std::int64_t>> rowsNamingFilesOf;
+    if (hasOneLibrary) {
+        std::map<std::string, std::string> trackOfFile;
+        for (const auto *t : staged) {
+            if (!t->analysisFile.empty()) {
+                trackOfFile[application::normalizedPathKey(t->analysisFile)] = t->sourceId;
+            }
+        }
+        infrastructure::onelibrary::OneLibraryReader reader(oneLibraryRoot);
+        for (const auto &row : reader.readAll()) {
+            const auto track = row.analysisFile.empty() ? trackOfFile.end()
+                                                        : trackOfFile.find(application::normalizedPathKey(row.analysisFile));
+            if (track != trackOfFile.end()) {
+                rowsNamingFilesOf[track->second].push_back(std::stoll(row.sourceId));
+            }
+        }
+    }
+    for (const auto *t : staged) {
         domain::Track copy = *t;
         cuesBefore[t->sourceId] = t->cues.size();
         straysBefore[t->sourceId] = static_cast<size_t>(std::count_if(t->cues.begin(), t->cues.end(), [](const auto &c) {
@@ -1826,6 +1860,32 @@ void caseStrayCueRemoval(const DataSet &set, const fs::path &scratch, const Cata
         check(reread->cues.size() == before - strays,
               "track " + id + " kept every other cue it had (had " + std::to_string(before) + " with "
                   + std::to_string(strays) + " stray, now " + std::to_string(reread->cues.size()) + ")");
+    }
+    // The Device Library Plus half, on the copy: every OneLibrary row
+    // naming a staged track's analysis file has in its cue table what that
+    // file holds now, no stray cue among them. The tables are written by
+    // the save's mirror, which is the second SQLCipher open counted above
+    // (the write read back).
+    if (hasOneLibrary) {
+        check(!rowsNamingFilesOf.empty(), "the copy's OneLibrary has rows naming the staged tracks' files");
+        infrastructure::onelibrary::OneLibraryCueWriter tables(oneLibraryRoot);
+        for (const auto &[id, rows] : rowsNamingFilesOf) {
+            const domain::Track *reread = findTrack(after, id);
+            for (const std::int64_t contentId : rows) {
+                size_t understood = 0;
+                bool stray = false;
+                for (const auto &entry : tables.cueTableOf(contentId)) {
+                    if (entry.understood()) {
+                        ++understood;
+                        stray = stray || domain::isJunkCue(entry.cue);
+                    }
+                }
+                check(reread != nullptr && understood == reread->cues.size() && !stray,
+                      "OneLibrary row " + std::to_string(contentId) + " of track " + id + " holds its file's "
+                          + std::to_string(reread ? reread->cues.size() : 0) + " cue(s) and no stray one (holds "
+                          + std::to_string(understood) + (stray ? ", a stray among them)" : ")"));
+            }
+        }
     }
     // The total for the whole save, not a per-item average: the point of
     // the index is that this stays flat as the batch grows, and a

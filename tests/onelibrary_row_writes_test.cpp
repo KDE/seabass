@@ -57,6 +57,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
@@ -564,6 +565,37 @@ void syncOntoDeviceLibrary()
     leftAloneBySync(*t, result, "Sync onto DeviceLibrary's row");
 }
 
+// The row of its own in another spelling of the path than the row naming
+// DeviceLibrary's files, either way round, and both in folded spellings
+// with none exact: the row of its own is found all the same, and Sync
+// still cannot tell.
+void syncOntoDeviceLibraryRowsInOtherSpellings()
+{
+    struct Spelling
+    {
+        const char *name;
+        std::string shared;
+        std::string own;
+    };
+    for (const Spelling &spelling : {Spelling{"own_in_capitals", "", "upper(path)"},
+                                     Spelling{"shared_in_capitals", "upper(path)", ""},
+                                     Spelling{"two_folded", "upper(path)", "lower(path)"}}) {
+        const std::string what = std::string("Sync onto DeviceLibrary's row, ") + spelling.name;
+        auto t = twoRows(std::string("sync_device_") + spelling.name);
+        if (!t) {
+            ++failures;
+            continue;
+        }
+        for (const auto &[id, path] : {std::pair{t->shared, spelling.shared}, std::pair{t->own, spelling.own}}) {
+            if (!path.empty()) {
+                testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = " + path + " WHERE content_id = " + id);
+            }
+        }
+        const auto result = save(t->stick, {syncOnto(*t, deviceRow(*t), with(t->device, padEight()))});
+        leftAloneBySync(*t, result, what);
+    }
+}
+
 void syncOntoOwnRow()
 {
     auto t = twoRows("sync_own");
@@ -703,6 +735,121 @@ void alignTwinsInTwoSpellings()
           "the other spelling's cue table too: " + describe(stick.table(*second)) + " against " + describe(aligned));
 }
 
+// ---- rows naming DeviceLibrary's file under another path ------------------
+
+// OneLibrary's row of 102 (naming DeviceLibrary's analysis file) and a
+// second row naming that file too, their stored paths as `spell` leaves
+// them: Align Cue Points hides both by the file they name, so a
+// DeviceLibrary change has to reach both by it, whatever the path says.
+struct RowsOfDeviceLibrarysFile
+{
+    Stick stick;
+    std::string first;
+    std::string second;
+};
+
+std::optional<RowsOfDeviceLibrarysFile> rowsOfDeviceLibrarysFile(const std::string &name,
+                                                                 const std::string &firstPath,
+                                                                 const std::string &secondPath)
+{
+    RowsOfDeviceLibrarysFile r{freshStick(name), {}, {}};
+    const Track device = *testing::deviceLibraryRowWithCues(r.stick.str(), "102");
+    infrastructure::onelibrary::OneLibraryReader reader(r.stick.pioneer(), infrastructure::ReadFor::Writing);
+    for (const Track &row : reader.readTracks()) {
+        if (application::normalizedPathKey(row.filePath) == application::normalizedPathKey(device.filePath)
+            && application::normalizedPathKey(row.analysisFile) == application::normalizedPathKey(device.analysisFile)) {
+            r.first = row.sourceId;
+        }
+    }
+    if (r.first.empty()) {
+        std::cerr << "OneLibrary has no row of 102 naming DeviceLibrary's file\n";
+        return std::nullopt;
+    }
+    const auto second = testing::addOneLibraryRowSharingItsFile(r.stick.str(), r.first);
+    if (!second) {
+        return std::nullopt;
+    }
+    r.second = *second;
+    // The stored path, "/Contents/..." as the column keeps it, rewritten
+    // in SQL so the spelling is exactly the one asked for.
+    for (const auto &[id, path] : {std::pair{r.first, firstPath}, std::pair{r.second, secondPath}}) {
+        if (!path.empty()) {
+            testing::execOnOneLibrary(r.stick.str(), "UPDATE content SET path = " + path + " WHERE content_id = " + id);
+        }
+    }
+    const auto a = r.stick.oneLibraryRow(r.first);
+    const auto b = r.stick.oneLibraryRow(r.second);
+    if (!a || !b || a->analysisFile != device.analysisFile || b->analysisFile != device.analysisFile
+        || !sameCues(a->cues, device.cues) || !tableHolds(r.stick.table(r.second), device.cues)) {
+        std::cerr << "the two rows do not both name DeviceLibrary's file with its cues\n";
+        return std::nullopt;
+    }
+    return r;
+}
+
+// Every spelling: the DeviceLibrary row aligned, and both rows' cue
+// tables hold what its file now holds.
+void alignDeviceLibraryRowsInOtherSpellings()
+{
+    struct Spelling
+    {
+        const char *name;
+        std::string first;
+        std::string second;
+    };
+    const std::vector<Spelling> spellings{
+        // The first row exact, the second in capitals: an exact spelling
+        // hid the folded one from a lookup by path.
+        {"beside_exact", "", "upper(path)"},
+        // Neither exact, both folded: a lookup by path answered "no row"
+        // and nothing was mirrored at all.
+        {"two_folded", "upper(path)", "lower(path)"},
+        // A path no fold makes the same, the analysis file DeviceLibrary's.
+        {"unmerged", "", "'/Contents/Elsewhere/' || fileName"},
+    };
+    for (const Spelling &spelling : spellings) {
+        const std::string what = std::string("align, ") + spelling.name;
+        auto r = rowsOfDeviceLibrarysFile(std::string("align_device_") + spelling.name, spelling.first, spelling.second);
+        if (!r) {
+            ++failures;
+            continue;
+        }
+        const Track device = *testing::deviceLibraryRowWithCues(r->stick.str(), "102");
+        std::vector<CuePoint> aligned = device.cues;
+        aligned.front().positionMs += 3.0;
+        const auto result =
+            save(r->stick, {std::make_shared<AlignCuesChange>(r->stick.pioneerQ(), device, aligned, 0.0, 1)});
+        check(result.error.isEmpty() && result.skippedIds.isEmpty(), what + ": the alignment saves");
+        check(sameCues(r->stick.device(), aligned), what + ": DeviceLibrary's file: " + describe(r->stick.device()));
+        check(tableHolds(r->stick.table(r->first), aligned),
+              what + ": the first row's cue table: " + describe(r->stick.table(r->first)) + " against " + describe(aligned));
+        check(tableHolds(r->stick.table(r->second), aligned),
+              what + ": the second row's cue table: " + describe(r->stick.table(r->second)) + " against "
+                  + describe(aligned));
+    }
+}
+
+// The same through the helper every other DeviceLibrary cue change
+// mirrors with (mirrorCuesToSharingRowsOrExplain()), Restore Cues here,
+// with no row in the exact spelling.
+void mergeCuesIntoRowsInOtherSpellings()
+{
+    auto r = rowsOfDeviceLibrarysFile("merge_cues_spellings", "upper(path)", "lower(path)");
+    if (!r) return ++failures, void();
+    domain::RestoreCandidate candidate;
+    candidate.stickTrack = *testing::deviceLibraryRowWithCues(r->stick.str(), "102");
+    candidate.localTrack = candidate.stickTrack;
+    candidate.mergedCues = with(candidate.stickTrack.cues, padEight());
+    const auto result =
+        save(r->stick, {std::make_shared<MergeCuesChange>(QStringLiteral("rekordbox"), r->stick.pioneerQ(), candidate)});
+    check(result.error.isEmpty(), "the restore saves");
+    check(sameCues(r->stick.device(), candidate.mergedCues), "DeviceLibrary's file: " + describe(r->stick.device()));
+    check(tableHolds(r->stick.table(r->first), candidate.mergedCues),
+          "the first row's cue table: " + describe(r->stick.table(r->first)));
+    check(tableHolds(r->stick.table(r->second), candidate.mergedCues),
+          "the second row's cue table: " + describe(r->stick.table(r->second)));
+}
+
 // ---- the writer's own entry, writeCuesForContents() -----------------------
 
 void writerEntry()
@@ -747,6 +894,61 @@ void writerEntry()
     }
     deviceAsItWas(*t, "an empty list");
     ownRowAsItWas(*t, "an empty list");
+}
+
+// contentIdsSharingFiles() with `written` as it may be: a row is found
+// when the .DAT it names is among the files written though it has no
+// .EXT on the stick, and when the files are in an analysis folder that is
+// not ASCII or not below the analysis root at all, which no LIKE can pick
+// for and every row is keyed for.
+void writerSharingFiles()
+{
+    namespace ol = infrastructure::onelibrary;
+    namespace rb = infrastructure::rekordbox;
+    struct Place
+    {
+        const char *name;
+        std::string dat;     // the analysis file the row is pointed at, as stored
+        bool withExt;        // whether its .EXT is on the stick too
+    };
+    for (const Place &place : {Place{"dat_only", "/PIONEER/USBANLZ/P0DT/00000102/ANLZ0000.DAT", false},
+                               Place{"not_ascii", "/PIONEER/USBANLZ/P0OW/0000\xc3\x96" "102/ANLZ0000.DAT", true},
+                               Place{"not_below", "/PIONEER/ANLZ0000.DAT", true}}) {
+        const std::string what = std::string("sharing files, ") + place.name;
+        Stick stick = freshStick(std::string("writer_sharing_") + place.name);
+        const Track device = *testing::deviceLibraryRowWithCues(stick.str(), "102");
+        std::string first;
+        for (const Track &row : ol::OneLibraryReader(stick.pioneer(), infrastructure::ReadFor::Writing).readTracks()) {
+            if (application::normalizedPathKey(row.filePath) == application::normalizedPathKey(device.filePath)) {
+                first = row.sourceId;
+            }
+        }
+        if (first.empty()) {
+            ++failures;
+            continue;
+        }
+        const fs::path from = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), device.analysisFile));
+        const fs::path to = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), place.dat));
+        fs::create_directories(to.parent_path());
+        fs::copy_file(from, to, fs::copy_options::overwrite_existing);
+        if (place.withExt) {
+            fs::copy_file(pathFromUtf8(rb::extAnlzPath(stick.pioneer(), device.analysisFile)),
+                          pathFromUtf8(rb::extAnlzPath(stick.pioneer(), place.dat)), fs::copy_options::overwrite_existing);
+        }
+        const std::string row = testing::copyOneLibraryRow(stick.str(), first);
+        testing::execOnOneLibrary(stick.str(), "UPDATE content SET analysisDataFilePath = '" + place.dat
+                                                   + "' WHERE content_id = " + row);
+        std::vector<std::string> written;
+        for (const std::string &file : rb::rekordboxCueFilesFor(stick.pioneer(), place.dat)) {
+            if (fs::exists(pathFromUtf8(file))) {
+                written.push_back(file);
+            }
+        }
+        ol::OneLibraryCueWriter writer(stick.pioneer());
+        const std::vector<std::int64_t> sharing = writer.contentIdsSharingFiles(device.filePath, written);
+        check(sharing == std::vector<std::int64_t>{std::stoll(row)},
+              what + ": the row naming the files written, and it alone: " + std::to_string(sharing.size()) + " row(s)");
+    }
 }
 
 // ---- the command line -----------------------------------------------------
@@ -942,16 +1144,24 @@ std::optional<DuplicateCopy> duplicatesOf102(const TwoRows &t)
     return d;
 }
 
-void cliScanConsolidation()
+// `folded`: the copy's two OneLibrary rows stored in two folded
+// spellings of its path, neither exact, which the lookup of the rows of
+// its own refused before it went by the key, skipping the mirror.
+void cliScanConsolidation(bool folded)
 {
-    auto t = twoRows("cli_scan");
+    auto t = twoRows(folded ? "cli_scan_folded" : "cli_scan");
     if (!t) return ++failures, void();
     const auto d = duplicatesOf102(*t);
     if (!d) return ++failures, void();
+    if (folded) {
+        testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = upper(path) WHERE content_id = " + d->sharedRow);
+        testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = lower(path) WHERE content_id = " + d->ownRow);
+    }
     const std::string cli = std::string("SEABASS_IGNORE_REMOVABLE_MEDIA=1 \"") + SEABASS_CLI + "\"";
     const std::string out = run(cli + " scan --auto --rekordbox \"" + t->stick.pioneer() + "\"",
                                 t->stick.root.parent_path() / "cli_scan.txt");
     check(out.find("also wrote them to the OneLibrary copy") != std::string::npos, "the copy's shared row is mirrored");
+    check(out.find("could not mirror into OneLibrary") == std::string::npos, "and the mirror does not fail");
     // The console line is what scan says; the copy's DeviceLibrary file is
     // what the players read, so it has to hold the cues copied. The shared
     // row names the same file, so the mirror writes it too: this catches a
@@ -988,14 +1198,19 @@ int main(int argc, char **argv)
         {"cleanup-survivor", cleanUpSurvivorMirror},
         {"sync-device", syncOntoDeviceLibrary},
         {"sync-own", syncOntoOwnRow},
+        {"sync-device-spellings", syncOntoDeviceLibraryRowsInOtherSpellings},
         {"sync-twins", syncOntoTwinRows},
         {"sync-onelibrary-only", syncOntoOneLibraryOnlyFile},
         {"sync-rows-unknown", syncOntoRowsThatCannotBeLookedUp},
         {"align-no-path", alignRowWithoutPath},
         {"align-spellings", alignTwinsInTwoSpellings},
+        {"align-device-spellings", alignDeviceLibraryRowsInOtherSpellings},
+        {"merge-cues-spellings", mergeCuesIntoRowsInOtherSpellings},
         {"writer-entry", writerEntry},
+        {"writer-sharing-files", writerSharingFiles},
         {"cli-sync", cliSync},
-        {"cli-scan", cliScanConsolidation},
+        {"cli-scan", [] { cliScanConsolidation(false); }},
+        {"cli-scan-spellings", [] { cliScanConsolidation(true); }},
     };
     if (argc != 2 || cases.count(argv[1]) == 0) {
         std::cerr << "usage: onelibrary_row_writes_test <case>\n";

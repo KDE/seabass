@@ -89,9 +89,10 @@ std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &
 // OneLibrary lists one audio file under several rows, which can name
 // different analysis files (an export does both):
 //
-// - A DeviceLibrary row's cues are mirrored into the OneLibrary rows of
-//   its file whose own analysis files are among the files just written
-//   (`written`), cue tables included, and into no other row
+// - A DeviceLibrary row's cues are mirrored into the OneLibrary rows
+//   whose own analysis files are among the files just written
+//   (`written`), whatever spelling of the path they store, cue tables
+//   included, and into no other row
 //   (OneLibraryCueWriter::contentIdsSharingFiles()). A row naming files
 //   of its own holds cues of its own, which may not be these.
 // - A OneLibrary row's own change writes that row and the rows of its file
@@ -100,8 +101,9 @@ std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &
 //
 // mirrorIntoRowsSharingFiles() is the first: the rows it wrote, in one
 // transaction, the exportLibrary.db under `pioneerRoot` backed up first
-// under `backupLabel` when that is not empty. None shares: nothing is written, and the log says so
-// under `logTag`. Throws what the writer throws.
+// under `backupLabel` when that is not empty. None shares (OneLibrary not
+// listing the file among the reasons): nothing is written, and the log
+// says so under `logTag`. Throws what the writer throws.
 std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
                                                      infrastructure::onelibrary::OneLibraryCueWriter &mirror,
                                                      const std::string &pioneerRoot, const std::string &filePath,

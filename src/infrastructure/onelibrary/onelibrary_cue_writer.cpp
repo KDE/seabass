@@ -131,6 +131,26 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
     return ids;
 }
 
+// Every content row whose stored path is `pathKey` by normalizedPathKey,
+// in whatever spelling the key folds, oldest first: none for an empty
+// key. Unlike contentIdsMatching() it neither prefers the exact spelling
+// nor refuses two, for a caller asking which rows are of one file rather
+// than which to write.
+std::vector<int64_t> contentIdsWithPathKey(SqlCipherDb &db, const std::string &pathKey)
+{
+    std::vector<int64_t> ids;
+    if (pathKey.empty()) {
+        return ids;
+    }
+    SqlCipherStatement scan(db, "SELECT content_id, path FROM content WHERE path IS NOT NULL ORDER BY content_id");
+    while (scan.step()) {
+        if (application::normalizedPathKey(scan.columnText(1)) == pathKey) {
+            ids.push_back(scan.columnInt64(0));
+        }
+    }
+    return ids;
+}
+
 // Every content row of the file at `contentPath`, oldest first; see
 // contentIdsMatching() for which rows those are. A real exportLibrary.db
 // can list one file under more than one row (193 files on RV2), and the
@@ -500,32 +520,65 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsSharingFiles(const std::stri
 {
     checkNotStale();
     SqlCipherDb &db = writeConnection();
-    std::vector<int64_t> ids;
-    try {
-        ids = contentIdsAt(db, toContentPath(m_stickRoot, filePath));
-    } catch (const OneLibraryRowInTwoSpellings &) {
-        throw;  // rows there, and nothing says which: not "no row"
-    } catch (const OneLibraryRowMissing &) {
-        return {};
-    }
     std::set<std::string> writtenKeys;
     for (const std::string &file : written) {
         writtenKeys.insert(application::normalizedPathKey(file));
     }
-    std::vector<int64_t> sharing;
-    for (const int64_t contentId : ids) {
+    // Whether the row's analysis files on the stick are all among those
+    // just written; nothing when it names none on the stick, which is not
+    // the same: such a row shares none, and what it holds is not known to
+    // be wrong.
+    const auto sharesWritten = [&](int64_t contentId) -> std::optional<bool> {
         const std::vector<std::string> files = cueFilesOfRows(db, {contentId});
-        // None is not the same: a row naming no file on the stick shares
-        // none, and what it holds is not known to be wrong.
         if (files.empty()) {
-            continue;
+            return std::nullopt;
         }
-        const bool shares = std::all_of(files.begin(), files.end(), [&writtenKeys](const std::string &file) {
+        return std::all_of(files.begin(), files.end(), [&writtenKeys](const std::string &file) {
             return writtenKeys.count(application::normalizedPathKey(file)) > 0;
         });
-        if (shares) {
-            sharing.push_back(contentId);
-        } else if (ofTheirOwn) {
+    };
+    // Found by the analysis file each row names, whatever its stored path
+    // says: the file just written is what the players read, and a row
+    // naming it is one cue list with the row written, which is the rule
+    // Align Cue Points hides such a row from its list by. Looked up by
+    // path, a row of another spelling was missed (an exact spelling hides
+    // the folded ones, two folded spellings answer "no row") and kept
+    // its old cues in its table, listed nowhere and written by nothing.
+    // The .EXT or the .DAT the row names, built from its name alone, picks
+    // the candidates before any file is looked at.
+    std::vector<int64_t> sharing;
+    if (!writtenKeys.empty() && hasAnalysisPathColumn(db)) {
+        std::vector<int64_t> candidates;
+        {
+            SqlCipherStatement scan(db, "SELECT content_id, analysisDataFilePath FROM content "
+                                        "WHERE analysisDataFilePath IS NOT NULL AND analysisDataFilePath <> '' "
+                                        "ORDER BY content_id");
+            while (scan.step()) {
+                const std::string named = scan.columnText(1);
+                if (writtenKeys.count(application::normalizedPathKey(rekordbox::extAnlzPath(m_anlzRoot, named))) > 0
+                    || writtenKeys.count(application::normalizedPathKey(rekordbox::datAnlzPath(m_anlzRoot, named))) > 0) {
+                    candidates.push_back(scan.columnInt64(0));
+                }
+            }
+        }
+        for (const int64_t contentId : candidates) {
+            if (sharesWritten(contentId).value_or(false)) {
+                sharing.push_back(contentId);
+            }
+        }
+    }
+    if (!ofTheirOwn) {
+        return sharing;
+    }
+    // The rows of the audio file naming files of their own: by its path,
+    // since that is what they have in common with the row written, in
+    // every spelling the key folds, as contentIdsWithAnalysisOf() finds a
+    // row's siblings. Through contentIdsAt() an exact spelling hid a row
+    // of its own in capitals, and Sync wrote where it could not tell.
+    for (const int64_t contentId :
+         contentIdsWithPathKey(db, application::normalizedPathKey(toContentPath(m_stickRoot, filePath)))) {
+        if (std::find(sharing.begin(), sharing.end(), contentId) == sharing.end()
+            && sharesWritten(contentId) == std::optional<bool>(false)) {
             ofTheirOwn->push_back(contentId);
         }
     }

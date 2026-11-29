@@ -171,9 +171,15 @@ std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
                                                      const std::vector<infrastructure::rekordbox::MovedCue> &moved,
                                                      const std::string &logTag, const std::string &backupLabel)
 {
+    // By the files, not the path: a row naming them under another
+    // spelling of the path is one cue list with this row all the same
+    // (OneLibraryCueWriter::contentIdsSharingFiles()), so whether
+    // OneLibrary lists the path is asked only to say why nothing was.
     const std::vector<std::int64_t> sharing = mirror.contentIdsSharingFiles(filePath, written);
     if (sharing.empty()) {
-        ctx.log().record(logTag + ": no OneLibrary row of this file names the analysis files just written; nothing mirrored");
+        ctx.log().record(mirror.hasTrackAtPath(filePath)
+                             ? logTag + ": no OneLibrary row of this file names the analysis files just written; nothing mirrored"
+                             : logTag + ": OneLibrary does not list this file; nothing to mirror");
         return sharing;
     }
     if (!backupLabel.empty()) {
@@ -198,10 +204,6 @@ QString mirrorCuesToSharingRowsOrExplain(infrastructure::onelibrary::OneLibraryC
                                          const std::string &logTag, const QString &what)
 {
     try {
-        if (!mirror.hasTrackAtPath(filePath)) {
-            ctx.log().record(logTag + ": OneLibrary does not list this file; nothing to mirror");
-            return {};
-        }
         if (!mirrorIntoRowsSharingFiles(ctx, mirror, {}, filePath, written, cues, {}, logTag, {}).empty()) {
             recordCuesLeftOut(ctx, filePath, {}, cues);
             ctx.log().record(logTag + ": also wrote into OneLibrary");

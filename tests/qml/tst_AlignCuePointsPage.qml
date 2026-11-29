@@ -582,6 +582,46 @@ TestCase {
                 "and its cue table");
     }
 
+    // A second OneLibrary row naming DeviceLibrary's analysis file, its
+    // path spelt another way (in capitals beside the exact spelling, or
+    // in a folder no fold makes the same): the page hides it by the file
+    // it names, as the first, so aligning DeviceLibrary's row has to
+    // reach its cue table by that file too, or nothing would.
+    function test_aRowNamingDeviceLibrarysFileUnderAnotherPathIsMirrored_data() {
+        return [{tag: "capitals", path: p => p.toUpperCase()},
+                {tag: "another folder", path: p => "/Contents/Elsewhere/" + p.split("/").pop()}];
+    }
+    function test_aRowNamingDeviceLibrarysFileUnderAnotherPathIsMirrored(data) {
+        const stick = freshStick();
+        const shared = stickFixture.oneLibraryRowsOf(stick, "102");
+        compare(shared.length, 1, "OneLibrary lists 102 once");
+        const twin = stickFixture.addOneLibraryRowSharingItsFile(stick, shared[0]);
+        verify(twin.length > 0, "a second row naming the same file");
+        const path = stickFixture.oneLibraryPath(stick, twin);
+        verify(path.length > 0 && stickFixture.setOneLibraryPath(stick, twin, data.path(path)), "its path spelt another way");
+        const deviceBefore = stickFixture.cuesOnStick(stick, "rekordbox", "102");
+
+        const o = openOn(stick);
+        o.c.toleranceMs = 100;
+        const listed = byKey(o.c);
+        verify(listed["rekordbox:102"] !== undefined && listed["onelibrary:" + shared[0]] === undefined
+               && listed["onelibrary:" + twin] === undefined, JSON.stringify(Object.keys(listed)));
+        const index = key => rows(o.c).findIndex(row => row.key === key);
+        o.c.setTicked(index("rekordbox:102"), true);
+        mouseClick(findChild(o.page, "stageButton"));
+        compare(o.c.stagedCount, 1);
+        const summary = saveAndWait(o);
+        compare(summary.written, 1, JSON.stringify(summary));
+
+        const device = stickFixture.cuesOnStick(stick, "rekordbox", "102");
+        verifyOnlyHotCueBMoved(deviceBefore, device, "DeviceLibrary's file");
+        for (const id of [shared[0], twin]) {
+            const table = stickFixture.oneLibraryCueTable(stick, id);
+            verify(tableHoldsHotCuesOf(table, device),
+                   id + "'s cue table has the aligned cues: " + JSON.stringify(table) + " against " + JSON.stringify(device));
+        }
+    }
+
     // Both staged in one save: each row's own file and table gets its own
     // list, DeviceLibrary's file never the other row's.
     function test_eachOneLibraryRowOfASongWritesOnlyItsOwnFile() {

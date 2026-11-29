@@ -272,17 +272,16 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         // aligned by its own change. Mirrored from here, DeviceLibrary's
         // list would go over whatever only that row's files hold. An
         // export can list one file under several rows, so this is decided
-        // row by row, never for the file.
+        // row by row, never for the file. The rows are found by the
+        // analysis files, as the page hides them, never by the path: a row
+        // naming these files under another spelling of it is hidden all
+        // the same, and nothing else would write its cue table.
         if (w.hasOneLibrary && !m_track.filePath.empty()) {
             try {
                 auto &oneLibrary = sharedOneLibraryWriter(ctx, root);
-                if (!oneLibrary.hasTrackAtPath(m_track.filePath)) {
-                    ctx.log().record(std::string(Label) + ": OneLibrary does not list this file; nothing to mirror");
-                } else {
-                    const std::vector<std::string> written =
-                        analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
-                    mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, m_aligned, moved, Label, Label);
-                }
+                const std::vector<std::string> written =
+                    analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
+                mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, m_aligned, moved, Label, Label);
             } catch (const std::exception &e) {
                 ctx.log().record(std::string(Label) + ": OneLibrary cue mirror failed: " + e.what());
                 return ChangeOutcome::failure(

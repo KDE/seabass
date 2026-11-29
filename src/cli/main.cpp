@@ -1871,14 +1871,14 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             return {};
         }
         try {
-            if (!oneLibrary.hasTrackAtPath(target->filePath)) {
-                return {};
-            }
             std::vector<std::string> written;
             if (auto analyzePath = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
                     *resolved.rekordboxPath, static_cast<uint32_t>(std::stoul(target->sourceId)))) {
                 written = seabass::infrastructure::rekordbox::rekordboxCueFilesFor(*resolved.rekordboxPath, *analyzePath);
             }
+            // The rows sharing the files are found by the files, whatever
+            // path they store; the rows of the file naming files of their
+            // own, by the path, in every spelling of it.
             std::vector<int64_t> ofTheirOwn;
             std::vector<int64_t> rows = oneLibrary.contentIdsSharingFiles(target->filePath, written, &ofTheirOwn);
             if (!ofTheirOwn.empty()) {

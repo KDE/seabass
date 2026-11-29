@@ -400,10 +400,9 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         if (!tgt.filePath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
             std::vector<std::int64_t> ofTheirOwn;
             try {
-                auto &oneLibrary = sharedOneLibraryWriter(ctx, catalogPath);
-                if (oneLibrary.hasTrackAtPath(tgt.filePath)) {
-                    oneLibrary.contentIdsSharingFiles(tgt.filePath, written, &ofTheirOwn);
-                }
+                // In every spelling of the path: a row of its own in
+                // another spelling is as unknown as one in this.
+                sharedOneLibraryWriter(ctx, catalogPath).contentIdsSharingFiles(tgt.filePath, written, &ofTheirOwn);
             } catch (const std::exception &) {
                 ofTheirOwn.clear();
             }
@@ -442,8 +441,9 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // tracks have no OneLibrary row, so this was not an edge case:
         // syncing any of them failed the whole save and undid itself.
         //
-        // mirrorCuesToSharingRowsOrExplain() asks hasTrackAtPath() first
-        // and treats "no row" as nothing to do, which is what it is. A write that
+        // mirrorCuesToSharingRowsOrExplain() finds the rows by the
+        // analysis files just written and treats "no row" as nothing to
+        // do, which is what it is. A write that
         // genuinely fails still fails the change, and the log now
         // separates the two -- "also wrote into OneLibrary" against
         // "does not list this file; nothing to mirror" -- so the line
