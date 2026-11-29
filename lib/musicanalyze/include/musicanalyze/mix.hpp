@@ -205,7 +205,9 @@ struct GrooveFit
     // swing less (minus) the low end's correlation: -2 to 2; -1 to 1,
     // the swing alone, where the low end was not compared.
     double score = 0.0;
-    // The mean correlation of the two upper bands' pictures.
+    // The mean correlation of the two upper bands' pictures, without the
+    // step before each beat, the beat and the one after (the kick's
+    // click).
     double swing = 0.0;
     // The lowest band's correlation away from the kicks, negated: 1 where
     // one's bass is exactly where the other's is not, 0 where they have

@@ -472,15 +472,18 @@ from day one.
   ms apart (a fast rise is read later the slower it dies), so kicks alike
   are kicks of a like shape. "Sort: Groove" orders the candidates by how
   their groove fits the picked track's: the same swing in the upper
-  bands, and the bass (30 to 70 Hz) where the picked track's is not
+  bands (away from the kick's click, which every four on the floor
+  pair shares), and the bass (30 to 70 Hz) where the picked track's is not
   (`musicanalyze::grooveFit`). Each track's own kick is left out of that
   bass comparison for as long as it rises in that band (measured per
   track, the first burst after the attack, never more than 150 ms; the
-  wider of the two tracks); a track with little bass away from its kicks
+  wider of the two tracks; only the beat itself where that band is led
+  by a bass note rather than the kick, half a beat where it could not
+  be measured); a track with little bass away from its kicks
   has none to compare, and the score is its swing alone. A three-step
   mark (weak, fair, strong) says the score, its tooltip in words what was
   found. The steps are the thirds of the score's spread between random
-  pairs of the lab's tracks within 6 % tempo (0.68 and 0.92):
+  pairs of the lab's tracks within 6 % tempo (0.52 and 0.78):
   a guess, like every threshold here. Tracks without a measure come after
   those with one, in the usual order. Known limits: bass above about 70
   Hz falls in a band the comparison does not look at; a sub ducked by

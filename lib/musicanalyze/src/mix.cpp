@@ -208,6 +208,25 @@ constexpr StepMask EveryStep = [] {
     return all;
 }();
 
+// Whether swing leaves out the step before each beat, the beat and the
+// one after, where a kick's click sits in the upper bands: every four on
+// the floor pair shares those spikes, so with them swing says more about
+// the kick than the hats. On the lab's 4,489 pairs (tempi within 6 %),
+// swing over all 96 steps ran 0.51/0.76/0.86/0.92/0.96 at 5/25/50/75/95 %,
+// without those steps 0.10/0.59/0.72/0.81/0.90; the two correlate 0.70,
+// and of a track's ten best partners by swing 7 change at the median (6
+// to 8 on half the tracks); those 3 steps of 24 hold a third of the upper
+// bands' rises (median 0.32 and 0.35). A switch, for a check on other
+// tracks.
+constexpr bool SwingLeavesTheClickOut = true;
+constexpr StepMask SwingSteps = [] {
+    StepMask kept{};
+    for (std::size_t s = 0; s < GrooveSteps; ++s) {
+        const std::size_t inBeat = s % StepsPerBeat;
+        kept[s] = !SwingLeavesTheClickOut || !(inBeat == 0 || inBeat == 1 || inBeat == StepsPerBeat - 1);
+    }
+    return kept;
+}();
 
 constexpr std::array<std::array<double, 2>, GrooveBands> GrooveBandsHz{
     {{30.0, 70.0}, {70.0, 150.0}, {150.0, 400.0}, {400.0, 1500.0}, {1500.0, 5000.0}}};
@@ -1270,7 +1289,7 @@ GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKick
     for (std::size_t turn = 0; turn < 4; ++turn) {
         const std::size_t steps = turn * StepsPerBeat;
         const double swing =
-            0.5 * (correlation(a[3], b[3], steps, EveryStep) + correlation(a[4], b[4], steps, EveryStep));
+            0.5 * (correlation(a[3], b[3], steps, SwingSteps) + correlation(a[4], b[4], steps, SwingSteps));
         const double low = best.lowCompared ? correlation(a[0], b[0], steps, away) : 0.0;
         const double score = swing - low;
         if (first || score > best.score) {

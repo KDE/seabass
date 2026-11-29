@@ -132,7 +132,7 @@ void grooveOrdersByFitThenTheRest()
     check(fit.rows[0].grooveWords == "Same swing. Bass sits between the picked track's kicks.",
           "words: " + fit.rows[0].grooveWords);
     check(fit.rows[1].grooveWords == "Same swing. Little bass between its kicks.", "words: " + fit.rows[1].grooveWords);
-    check(fit.rows[2].step == GrooveStep::Weak, "half the swing: weak");
+    check(fit.rows[2].step == GrooveStep::Fair, "half the swing, a bass apart: fair");
     check(fit.rows[2].grooveWords == "Similar swing. Bass sits between the picked track's kicks.",
           "words: " + fit.rows[2].grooveWords);
     check(fit.rows[3].step == GrooveStep::Weak, "bass on the anchor's: weak");

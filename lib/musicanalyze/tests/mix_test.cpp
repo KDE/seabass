@@ -826,6 +826,22 @@ void theOnsetIsBeforeThePeak()
     }
 }
 
+// Swing is the hats', not the kick's click: hats on another place in
+// the beat are another swing although the kicks, loud clicks, are the
+// same.
+void swingIsNotTheClick()
+{
+    Recipe recipe;
+    recipe.clickGain = 2.0;
+    const MixMeasures offBeat = measured(make(recipe));
+    recipe.hatAt = 0.25;
+    recipe.firstBeat = 0.4;
+    const MixMeasures sixteenth = measured(make(recipe));
+    const GrooveFit apart = grooveFit(offBeat, sixteenth);
+    check(apart.swing < 0.3, "the same kicks, hats apart: little swing in common (" + number(apart.swing) + ")");
+    check(grooveFit(offBeat, offBeat).swing > 0.95, "a track with itself: the same swing");
+}
+
 // A fit with a refused or silent result is no fit: flagged, and all 0.
 void aFitWithNothingSaysSo()
 {
@@ -1206,6 +1222,7 @@ int main(int argc, char **argv)
     theCutFollowsTheTempo();
     aDeepKickIsAKick();
     theOnsetIsBeforeThePeak();
+    swingIsNotTheClick();
     aFitWithNothingSaysSo();
     hugeValuesStayInRange();
     duckedSubsCollide();

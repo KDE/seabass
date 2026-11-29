@@ -28,13 +28,14 @@ inline constexpr double KickAlikeToleranceMs = 5.0;
 
 // The groove fit's steps at the thirds of its spread between random
 // pairs of those tracks within 6 % of each other's tempo (4,489 pairs;
-// the lowest band compared away from each track's own kick, the low term
-// left out for the 336 pairs where either has no bass there; the best of
-// four turns): 5 % 0.20, 25 % 0.59, 33 % 0.68, 50 % 0.80, 67 % 0.92,
-// 75 % 0.97, 95 % 1.21. A third of such pairs are weak, a third fair, a
-// third strong; whether strong sounds better is untested by ear.
-inline constexpr double GrooveFairFrom = 0.68;
-inline constexpr double GrooveStrongFrom = 0.92;
+// swing without the kick's click; the lowest band compared away from
+// each track's own kick, the low term left out for the 338 pairs where
+// either has no bass there; the best of four turns): 5 % -0.02,
+// 25 % 0.42, 33 % 0.52, 50 % 0.66, 67 % 0.78, 75 % 0.85, 95 % 1.10. A
+// third of such pairs are weak, a third fair, a third strong; whether
+// strong sounds better is untested by ear.
+inline constexpr double GrooveFairFrom = 0.52;
+inline constexpr double GrooveStrongFrom = 0.78;
 
 // What the words say (first guesses): a swing this alike is "the same";
 // low ends this correlated are "in the same place". Whether either track
