@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "infrastructure/paths/seabass_paths.hpp"
+
 namespace seabass::infrastructure::rekordbox
 {
 
@@ -577,10 +579,15 @@ public:
     // is found for the file, as the readers list it; more than one when
     // the file was imported twice or is stored in two spellings.
     //
-    // A row whose joined path is spelled otherwise than `file` is not the
-    // file's when the filesystem says the two are two files, both there
-    // (a case-sensitive stick can hold "A.mp3" beside "a.mp3"); when
-    // either is not there, or it cannot tell, the key decides.
+    // A row whose joined path is spelled otherwise than `file` (its
+    // separators aside) is not the file's when the stick's folders say
+    // the two are two files, both there (paths::sameFileOnStick(): a
+    // case-sensitive stick can hold "A.mp3" beside "a.mp3"); when either
+    // is not there, or the folders cannot tell, the key decides. So a
+    // file not there yet when it is looked up (an import before its copy)
+    // is answered by the key alone, which on a case-sensitive stick can
+    // take another file's row for its own: the change then finds rows it
+    // did not expect and refuses, the safe way round.
     //
     // With them, first, the rows trackIdsWithFilePath() finds for "/" and
     // `file` relative to the stick (std::filesystem::relative(), through
@@ -876,15 +883,14 @@ private:
         // first call for a stick root and kept up to date by
         // noteTrackRow() from then on. Compared only when both sides were
         // made for one stick root (indexMismatchForTesting() makes the
-        // fresh side's for the root this one has); `sameFile`, what the
-        // filesystem said of two spellings, is not compared.
+        // fresh side's for the root this one has); `folders`, the stick's
+        // folders as listed for paths::sameFileOnStick(), is not compared.
+        // Dropped with the index, so a removal reads the folders again.
         struct FileKeys
         {
             std::optional<std::string> stickRoot;
             std::map<std::string, std::vector<std::pair<uint32_t, std::string>>> rows;
-            // By (a row's joined path, the file asked for): whether they
-            // open one file, where the filesystem could tell.
-            std::map<std::pair<std::string, std::string>, bool> sameFile;
+            paths::FolderNames folders;
             bool operator==(const FileKeys &other) const
             {
                 return !stickRoot || !other.stickRoot || *stickRoot != *other.stickRoot || rows == other.rows;

@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 #include <system_error>
+#include <vector>
 #include <cstring>
 
 #if defined(_WIN32)
@@ -110,23 +111,111 @@ std::string normalStickRootForCatalogPath(const std::string &catalogPath)
     return normalStickRoot(pathToUtf8(pathFromUtf8(normalStickRoot(catalogPath)).parent_path()));
 }
 
-std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b)
+const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &folder)
+{
+    std::string key;
+    try {
+        key = pathToGenericUtf8(folder);
+    } catch (const std::exception &) {
+        static const std::optional<std::set<std::string>> none;
+        return none;
+    }
+    if (const auto known = m_names.find(key); known != m_names.end()) {
+        return known->second;
+    }
+    std::optional<std::set<std::string>> names;
+    try {
+        std::error_code ec;
+        DirectoryReader reader(folder, ec);
+        if (!ec) {
+            names.emplace();
+            fs::path child;
+            while (reader.next(child, ec)) {
+                try {
+                    names->insert(pathToUtf8(child.filename()));
+                } catch (const std::exception &) {
+                    // A name that is not UTF-8 is neither spelling.
+                }
+            }
+            if (ec) {
+                names.reset();
+            }
+        }
+    } catch (const std::exception &) {
+        names.reset();
+    }
+    return m_names.emplace(key, std::move(names)).first->second;
+}
+
+std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders)
 {
     try {
-        const fs::path first = longPathSafe(pathFromUtf8(a));
-        const fs::path second = longPathSafe(pathFromUtf8(b));
+        const fs::path first = pathFromUtf8(a).lexically_normal();
+        const fs::path second = pathFromUtf8(b).lexically_normal();
         std::error_code ec;
-        if (!fs::exists(first, ec) || ec || !fs::exists(second, ec) || ec) {
+        if (!fs::exists(longPathSafe(first), ec) || ec || !fs::exists(longPathSafe(second), ec) || ec) {
             return std::nullopt;
         }
-        const bool same = fs::equivalent(first, second, ec);
-        if (ec) {
+        if (pathToGenericUtf8(first.root_path()) != pathToGenericUtf8(second.root_path())) {
             return std::nullopt;
         }
-        return same;
+        std::vector<fs::path> ours;
+        std::vector<fs::path> theirs;
+        for (const fs::path &part : first.relative_path()) {
+            if (!part.empty()) {
+                ours.push_back(part);
+            }
+        }
+        for (const fs::path &part : second.relative_path()) {
+            if (!part.empty()) {
+                theirs.push_back(part);
+            }
+        }
+        if (ours.size() != theirs.size()) {
+            return std::nullopt;
+        }
+        // Down the folders both spellings lead through, as the folders
+        // list them.
+        fs::path folder = first.root_path();
+        for (std::size_t i = 0; i < ours.size(); ++i) {
+            const std::string one = pathToUtf8(ours[i]);
+            const std::string other = pathToUtf8(theirs[i]);
+            if (one == other) {
+                folder /= ours[i];
+                continue;
+            }
+            const auto &names = folders.of(folder);
+            if (!names) {
+                return std::nullopt;
+            }
+            const bool listsOne = names->count(one) > 0;
+            const bool listsOther = names->count(other) > 0;
+            if (listsOne && listsOther) {
+                // Two entries, and both paths there: two places.
+                return false;
+            }
+            if (!listsOne && !listsOther) {
+                return std::nullopt;
+            }
+            // One entry, which the other spelling, there as well, opens.
+            folder /= listsOne ? ours[i] : theirs[i];
+        }
+        return true;
     } catch (const std::exception &) {
         // A path that is not UTF-8, or no memory to spell it.
         return std::nullopt;
+    }
+}
+
+bool spelledAlike(const std::string &a, const std::string &b)
+{
+    if (a == b) {
+        return true;
+    }
+    try {
+        return pathToGenericUtf8(pathFromUtf8(a)) == pathToGenericUtf8(pathFromUtf8(b));
+    } catch (const std::exception &) {
+        return false;
     }
 }
 

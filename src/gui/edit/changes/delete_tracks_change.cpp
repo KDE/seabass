@@ -9,8 +9,10 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 #include "application/path_key.hpp"
 #include "domain/sync_planning.hpp"
@@ -209,11 +211,11 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         // separator, a "." or another letter case is the same file there
         // as here. export.pdb and Engine through the lookups every change
         // finds a file's rows by (PdbRowWriter::trackIdsForFile(),
-        // EngineTrackFileIndex), OneLibrary by its rows' paths here. Those
-        // two leave out a row in another spelling whose file the
-        // filesystem says is another one (a case-sensitive stick holding
-        // "A.mp3" beside "a.mp3"); OneLibrary's rows here go by the key
-        // alone.
+        // EngineTrackFileIndex), OneLibrary by its rows' paths here. All
+        // three leave out a row in another spelling whose file the stick's
+        // folders say is another one (a case-sensitive stick holding
+        // "A.mp3" beside "a.mp3", paths::sameFileOnStick()), so no library
+        // keeps a file's row that another removes.
         //
         // One rule for all three libraries, before anything is removed:
         // every row of the file's key is the file, however many spellings
@@ -225,19 +227,41 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         // fails the save.
         const std::string readersStickRoot =
             pioneer.empty() ? std::string() : infrastructure::paths::normalStickRootForCatalogPath(pioneer);
-        // OneLibrary's reader joins a stored path as export.pdb's does.
-        const auto pioneerKeyOf = [&](const std::string &stored) {
-            return stored.empty() ? std::string()
-                                  : keyOf([&] { return infrastructure::rekordbox::trackFilePathOnStick(readersStickRoot, stored); });
-        };
-        std::map<std::string, std::vector<std::int64_t>> oneLibraryByKey;
+        // OneLibrary's reader joins a stored path as export.pdb's does:
+        // each row by the key of that path, with the path.
+        std::map<std::string, std::vector<std::pair<std::int64_t, std::string>>> oneLibraryByKey;
         if (oneLibrary) {
             for (const auto &row : oneLibrary->contentPaths()) {
-                if (const std::string key = pioneerKeyOf(row.second); !key.empty()) {
-                    oneLibraryByKey[key].push_back(row.first);
+                if (row.second.empty()) {
+                    continue;
+                }
+                std::string joined;
+                const std::string key = keyOf([&] {
+                    joined = infrastructure::rekordbox::trackFilePathOnStick(readersStickRoot, row.second);
+                    return joined;
+                });
+                if (!key.empty()) {
+                    oneLibraryByKey[key].emplace_back(row.first, std::move(joined));
                 }
             }
         }
+        // OneLibrary's rows of a file: those of its key, but for one in
+        // another spelling the stick's folders say is another file, as the
+        // other two lookups leave it out.
+        infrastructure::paths::FolderNames folders;
+        const auto oneLibraryRowsOf = [&](const std::string &key, const std::string &file) {
+            std::vector<std::int64_t> ids;
+            for (const auto &[id, joined] : rowsOf(oneLibraryByKey, key)) {
+                if (!infrastructure::paths::spelledAlike(joined, file)) {
+                    const std::optional<bool> same = infrastructure::paths::sameFileOnStick(joined, file, folders);
+                    if (same && !*same) {
+                        continue;
+                    }
+                }
+                ids.push_back(id);
+            }
+            return ids;
+        };
         struct Resolved
         {
             const Entry *entry = nullptr;
@@ -266,7 +290,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                     found = !ids.empty();
                     r.rekordboxIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "onelibrary" && oneLibrary) {
-                    const auto ids = rowsOf(oneLibraryByKey, key);
+                    const auto ids = oneLibraryRowsOf(key, row.filePath);
                     found = !ids.empty();
                     r.oneLibraryIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "engine" && engineSession) {

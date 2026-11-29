@@ -392,21 +392,13 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
 
     std::set<std::int64_t> ids;
     const std::string wanted = keyOf(filePath);
-    // A row's spelling other than the file's whose file the filesystem
-    // says is another one, both there; asked once a pair where it could
-    // tell.
+    // A row's spelling other than the file's (its separators aside) whose
+    // file the stick's folders say is another one, both there.
     const auto twoFiles = [&](const std::string &joined, const std::string &file) {
-        if (joined == file) {
+        if (paths::spelledAlike(joined, file)) {
             return false;
         }
-        const std::pair<std::string, std::string> question{joined, file};
-        if (const auto known = m_sameFile.find(question); known != m_sameFile.end()) {
-            return !known->second;
-        }
-        const std::optional<bool> same = paths::sameFileOnStick(joined, file);
-        if (same) {
-            m_sameFile.emplace(question, *same);
-        }
+        const std::optional<bool> same = paths::sameFileOnStick(joined, file, m_folders);
         return same.has_value() && !*same;
     };
     if (!wanted.empty()) {

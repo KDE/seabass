@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "domain/engine_update_planning.hpp"
 
 namespace seabass::infrastructure::engine
@@ -135,10 +136,15 @@ std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot,
 // lexically as the reader joins it, has the file's
 // application::normalizedPathKey, so "../Contents//x.mp3", an absolute
 // path or another letter case is found for the file as the reader lists
-// it. A row whose joined path is spelled otherwise than the file is not
-// the file's when the filesystem says the two are two files, both there
-// (a case-sensitive stick can hold "A.mp3" beside "a.mp3"); when either
-// is not there, or it cannot tell, the key decides. With them the rows
+// it. A row whose joined path is spelled otherwise than the file (its
+// separators aside) is not the file's when the stick's folders say the
+// two are two files, both there (paths::sameFileOnStick(): a
+// case-sensitive stick can hold "A.mp3" beside "a.mp3"); when either is
+// not there, or the folders cannot tell, the key decides. So a file not
+// there yet when it is looked up (an import before its copy) is answered
+// by the key alone, which on a case-sensitive stick can take another
+// file's row for its own: the change then finds rows it did not expect
+// and refuses, the safe way round. With them the rows
 // engineTrackIdsForFile() finds, so no lookup finds fewer rows than that
 // one. Ascending by id. Reads every row's path once rather than once per
 // file.
@@ -177,9 +183,9 @@ private:
     std::optional<std::int64_t> m_sequence;
     bool m_read = false;
     std::map<std::string, std::vector<std::int64_t>> m_idsByKey;
-    // By (a row's joined path, the file asked for): whether they open one
-    // file, where the filesystem could tell.
-    std::map<std::pair<std::string, std::string>, bool> m_sameFile;
+    // The stick's folders as listed for paths::sameFileOnStick(), kept as
+    // long as this index (for a save, until a change goes back).
+    paths::FolderNames m_folders;
 };
 
 // Points every Track row for `filePath` at `newFilePath` instead (#103),

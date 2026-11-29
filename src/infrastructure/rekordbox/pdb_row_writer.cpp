@@ -4137,24 +4137,12 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
     }
     // A row found by its key, unless it is one of those already or the
     // filesystem says its spelling and the file's are two files.
-    const auto take = [&](uint32_t id, const std::string &joined, std::map<std::pair<std::string, std::string>, bool> *asked) {
+    const auto take = [&](uint32_t id, const std::string &joined, paths::FolderNames &folders) {
         if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
             return;
         }
-        if (joined != file) {
-            const std::pair<std::string, std::string> question{joined, file};
-            std::optional<bool> same;
-            if (asked) {
-                if (const auto known = asked->find(question); known != asked->end()) {
-                    same = known->second;
-                }
-            }
-            if (!same) {
-                same = paths::sameFileOnStick(joined, file);
-                if (asked && same) {
-                    asked->emplace(question, *same);
-                }
-            }
+        if (!paths::spelledAlike(joined, file)) {
+            const std::optional<bool> same = paths::sameFileOnStick(joined, file, folders);
             if (same && !*same) {
                 return;
             }
@@ -4172,14 +4160,15 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
         fileKeysFor(tracks, stickRoot);
         if (const auto found = tracks.byFileKey.rows.find(wanted); found != tracks.byFileKey.rows.end()) {
             for (const auto &[id, joined] : found->second) {
-                take(id, joined, &tracks.byFileKey.sameFile);
+                take(id, joined, tracks.byFileKey.folders);
             }
         }
         return ids;
     }
+    paths::FolderNames folders;
     for (const auto &[id, path] : trackFilePaths()) {
         if (const auto [joined, key] = readersFile(stickRoot, path); key == wanted) {
-            take(id, joined, nullptr);
+            take(id, joined, folders);
         }
     }
     return ids;

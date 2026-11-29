@@ -5,7 +5,9 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 // Every location Seabass writes to, in one place.
@@ -60,12 +62,42 @@ std::string normalStickRoot(const std::string &stickRoot);
 // "STICK/./PIONEER" is "STICK/.".
 std::string normalStickRootForCatalogPath(const std::string &catalogPath);
 
-// Whether two spellings of a path on the stick open one file, as the
-// filesystem says (#152): true or false when both are there and it can
-// tell, nullopt when either is not there or it cannot tell. On FAT32 and
-// exFAT "Contents/A.mp3" and "Contents/a.mp3" are one file; a
-// case-sensitive filesystem can hold them as two. Never throws.
-std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b);
+// The names folders on the stick list, each folder read once and kept
+// (#152): for sameFileOnStick(), by a lookup that asks it of many rows.
+// Kept as long as its owner is; a name made or removed since is not seen
+// (see sameFileOnStick() for why that cannot lead to "two files" wrongly).
+class FolderNames
+{
+public:
+    // The names `folder` lists, as the filesystem spells them; nullopt
+    // when it cannot be read. Never throws.
+    const std::optional<std::set<std::string>> &of(const fs::path &folder);
+
+private:
+    std::map<std::string, std::optional<std::set<std::string>>> m_names;
+};
+
+// Whether two spellings of a path on the stick open one file (#152), for
+// two spellings that share an application::normalizedPathKey: false when
+// both are there and a folder on the way lists the two spellings of one
+// of its names as two entries (a case-sensitive stick holding "A.mp3"
+// beside "a.mp3"), true when both are there and each folder lists only
+// one of the two spellings where they differ (FAT32 and exFAT, which fold
+// case, and macOS, which lists names decomposed). nullopt when either is
+// not there, a folder cannot be read, it lists neither spelling, or
+// anything else cannot be answered. Decided by what the folders list,
+// never by device and inode, which a FUSE mount may make up per name.
+//
+// `folders` keeps the listings; whether each path is there is asked every
+// time. A listing missing a name made since can only answer true where
+// the key alone would have; one holding a name removed since meets that
+// name's own check first. Two entries listed at once were two files, so
+// "two files" is never answered for one. Never throws.
+std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders);
+
+// Whether two paths are spelled alike once their separators are one
+// form ("/" and "\" on Windows). False when either cannot be read.
+bool spelledAlike(const std::string &a, const std::string &b);
 
 // <stick>/Seabass
 fs::path stickDir(const fs::path &stickRoot);
