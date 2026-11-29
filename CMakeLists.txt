@@ -4897,6 +4897,19 @@ if(TARGET seabass_edit)
     set_tests_properties(delete_tracks_spelling_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # #152: every staged change finds a file's export.pdb and Engine rows
+    # the way the readers list them, on a copy of a real stick.
+    add_executable(keyed_row_lookup_test tests/keyed_row_lookup_test.cpp)
+    target_include_directories(keyed_row_lookup_test PRIVATE src tests)
+    target_link_libraries(keyed_row_lookup_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(keyed_row_lookup_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME keyed_row_lookup_test COMMAND keyed_row_lookup_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(keyed_row_lookup_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     add_executable(level_cue_table_change_test tests/level_cue_table_change_test.cpp)
     target_include_directories(level_cue_table_change_test PRIVATE src tests)
     target_link_libraries(level_cue_table_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
