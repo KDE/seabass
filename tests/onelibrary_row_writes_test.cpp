@@ -29,6 +29,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -735,6 +736,56 @@ void alignTwinsInTwoSpellings()
           "the other spelling's cue table too: " + describe(stick.table(*second)) + " against " + describe(aligned));
 }
 
+// A row sharing the listed row's analysis file whose cue table is out of
+// step with that file before the save (a cue 4 s later, one gone): the
+// file is what the players read and what the change checked, the table a
+// copy of it no player reads, so the save brings that table in line with
+// the listed row's cues, and the summary claims the listed row's cue
+// moved and nothing else.
+void alignSiblingWithATableOutOfStep()
+{
+    Stick stick = freshStick("align_sibling_table");
+    const auto first = testing::giveOneLibraryItsOwnAnalysis(stick.str(), "102", false);
+    if (!first) return ++failures, void();
+    const auto second = testing::addOneLibraryRowSharingItsFile(stick.str(), first->own);
+    if (!second) return ++failures, void();
+    const std::string firstCue = "(SELECT min(cue_id) FROM cue WHERE content_id = " + *second + ")";
+    const std::string lastCue = "(SELECT max(cue_id) FROM cue WHERE content_id = " + *second + ")";
+    testing::execOnOneLibrary(stick.str(), "UPDATE cue SET inUsec = inUsec + 4000000, outUsec = outUsec + 4000000 "
+                                           "WHERE cue_id = " + firstCue);
+    testing::execOnOneLibrary(stick.str(), "DELETE FROM hotCueBankList_cue WHERE cue_id = " + lastCue);
+    testing::execOnOneLibrary(stick.str(), "DELETE FROM cue WHERE cue_id = " + lastCue);
+    const Track listed = *stick.oneLibraryRow(first->own);
+    const std::vector<CuePoint> device = stick.device();
+    if (tableHolds(stick.table(*second), listed.cues) || !tableHolds(stick.table(first->own), listed.cues)
+        || !sameCues(stick.file(*second), listed.cues)) {
+        std::cerr << "the second row's table is not out of step with the file the two rows share\n";
+        return ++failures, void();
+    }
+    std::vector<CuePoint> aligned = listed.cues;
+    aligned.front().positionMs += 3.0;
+    const auto change = std::make_shared<AlignCuesChange>(stick.pioneerQ(), listed, aligned, 0.0, 1);
+    std::ostringstream said;
+    std::streambuf *const cerrWas = std::cerr.rdbuf(said.rdbuf());
+    const auto result = save(stick, {change});
+    std::cerr.rdbuf(cerrWas);
+    std::cerr << said.str();
+    // The sibling's table was the listed row's less one cue: said, by id
+    // and count.
+    const std::string note = "note: onelibrary: content_id " + *second + "'s cue table held "
+        + std::to_string(listed.cues.size() - 1) + " cue row(s) differing from content_id " + first->own + "'s "
+        + std::to_string(listed.cues.size());
+    check(said.str().find(note) != std::string::npos, "the table brought in line is said: " + said.str());
+    check(result.error.isEmpty() && result.appliedIds.size() == 1 && result.skippedIds.isEmpty(), "the alignment saves");
+    check(result.notes.isEmpty(), "and the summary has nothing to add: " + result.notes.join(QStringLiteral(" | ")).toStdString());
+    check(change->unitsWritten() == 1, "the one cue moved is what it counts: " + std::to_string(change->unitsWritten()));
+    check(sameCues(stick.file(first->own), aligned), "the shared file: " + describe(stick.file(first->own)));
+    check(tableHolds(stick.table(first->own), aligned), "the listed row's cue table: " + describe(stick.table(first->own)));
+    check(tableHolds(stick.table(*second), aligned),
+          "the other row's cue table is brought in line: " + describe(stick.table(*second)) + " against " + describe(aligned));
+    check(sameCues(stick.device(), device), "DeviceLibrary's file is not touched");
+}
+
 // ---- rows naming DeviceLibrary's file under another path ------------------
 
 // OneLibrary's row of 102 (naming DeviceLibrary's analysis file) and a
@@ -1205,6 +1256,7 @@ int main(int argc, char **argv)
         {"align-no-path", alignRowWithoutPath},
         {"align-spellings", alignTwinsInTwoSpellings},
         {"align-device-spellings", alignDeviceLibraryRowsInOtherSpellings},
+        {"align-sibling-table", alignSiblingWithATableOutOfStep},
         {"merge-cues-spellings", mergeCuesIntoRowsInOtherSpellings},
         {"writer-entry", writerEntry},
         {"writer-sharing-files", writerSharingFiles},

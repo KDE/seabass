@@ -193,6 +193,16 @@ std::vector<std::int64_t> writeOneLibraryRow(infrastructure::onelibrary::OneLibr
                                              std::int64_t contentId, const std::vector<domain::CuePoint> &cues,
                                              const std::vector<infrastructure::rekordbox::MovedCue> &moved)
 {
+    // The rows beside it get this row's cue list in their cue tables
+    // without their tables being checked, by decision: they name the same
+    // analysis file, and the file is the truth. It is what the players
+    // read (the table is read by none) and what Seabass reads a row's cues
+    // from (OneLibraryReader), so a change checking this row's cues as
+    // read has checked theirs. A sibling's table that differs from the
+    // file is a stale copy, not cues of its own to be asked about: nothing
+    // shows them, and the write brings it in line. Each row keeps its own
+    // colour indices where its table had a cue at the slot
+    // (writeCueRows()). A row naming another file is never among these.
     const std::vector<std::int64_t> rows = writer.contentIdsWithAnalysisOf(contentId);
     writer.writeCuesForContents(rows, cues, moved);
     return rows;

@@ -111,7 +111,9 @@ std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
                                                      const std::vector<domain::CuePoint> &cues,
                                                      const std::vector<infrastructure::rekordbox::MovedCue> &moved,
                                                      const std::string &logTag, const std::string &backupLabel);
-// The second: the rows it wrote. Throws what the writer throws.
+// The second: the rows it wrote, their cue tables brought in line with
+// the analysis file they share (see its definition for why they are not
+// checked). Throws what the writer throws.
 std::vector<std::int64_t> writeOneLibraryRow(infrastructure::onelibrary::OneLibraryCueWriter &writer,
                                              std::int64_t contentId, const std::vector<domain::CuePoint> &cues,
                                              const std::vector<infrastructure::rekordbox::MovedCue> &moved = {});

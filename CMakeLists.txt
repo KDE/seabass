@@ -4678,7 +4678,7 @@ if(TARGET seabass_edit)
     endif()
     add_dependencies(onelibrary_row_writes_test seabass-cli)
     set(_onelibrary_row_write_cases writer-entry writer-sharing-files align-no-path align-spellings align-device-spellings
-        merge-cues-spellings remove-junk-mirror remove-junk-own
+        align-sibling-table merge-cues-spellings remove-junk-mirror remove-junk-own
         add-cue-mirror add-cue-own repair-own adapter-own merge-cues-mirror repair-device restore-metadata-device
         cleanup-survivor sync-device sync-device-spellings sync-own sync-twins sync-onelibrary-only
         sync-rows-unknown)

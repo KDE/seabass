@@ -730,6 +730,9 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     // else a moved memory cue the colour of the memory cue it pairs with
     // by order of position, else 0.
     std::map<int64_t, std::vector<int64_t>> coloursByContentId;
+    // Each row's table as it was, by slot and position: told apart below
+    // when the rows written as one held different tables.
+    std::map<int64_t, std::vector<std::pair<int64_t, int64_t>>> tableBefore;
     for (int64_t contentId : contentIds) {
         std::vector<StoredCue> before;
         SqlCipherStatement colours(db, "SELECT kind, inUsec, colorTableIndex FROM cue WHERE content_id = ?");
@@ -738,6 +741,11 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
             before.push_back({colours.columnInt64(0), colours.columnInt64(1), colours.columnInt64(2)});
         }
         coloursByContentId[contentId] = carriedColours(before, slotsAndPositions);
+        auto &table = tableBefore[contentId];
+        for (const StoredCue &cue : before) {
+            table.emplace_back(cue.kind, cue.inUsec);
+        }
+        std::sort(table.begin(), table.end());
     }
 
     db.exec("BEGIN IMMEDIATE;");
@@ -837,6 +845,21 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
             throw std::runtime_error("onelibrary: post-write verification failed, expected " +
                                       std::to_string(cues.size()) + " cue row(s), found " +
                                       std::to_string(actualCount));
+        }
+    }
+
+    // Rows written as one name one analysis file, and their tables are
+    // copies of it no player reads: one that held other cues than the
+    // first row's is brought in line, by decision (writeOneLibraryRow()).
+    // Said, so a table that disagreed is not changed in silence: ids and
+    // counts only.
+    for (int64_t contentId : contentIds) {
+        if (contentId != contentIds.front() && tableBefore[contentId] != tableBefore[contentIds.front()]) {
+            std::cerr << "note: onelibrary: content_id " << contentId << "'s cue table held "
+                      << tableBefore[contentId].size() << " cue row(s) differing from content_id "
+                      << contentIds.front() << "'s " << tableBefore[contentIds.front()].size()
+                      << " before this write; they name one analysis file, and each now holds its "
+                      << cues.size() << "\n";
         }
     }
 
