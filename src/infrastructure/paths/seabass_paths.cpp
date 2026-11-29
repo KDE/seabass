@@ -316,6 +316,11 @@ fs::path stickAlignmentCache(const fs::path &stickRoot)
     return stickCachesDir(stickRoot) / "alignment.jsonl";
 }
 
+fs::path stickMixCache(const fs::path &stickRoot)
+{
+    return stickCachesDir(stickRoot) / "mix.jsonl";
+}
+
 namespace
 {
 fs::path &localRootOverride()

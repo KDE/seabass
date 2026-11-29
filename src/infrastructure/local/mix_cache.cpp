@@ -1,0 +1,399 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "infrastructure/local/mix_cache.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <fstream>
+#include <locale>
+#include <sstream>
+#include <system_error>
+#include <vector>
+
+#include "application/path_key.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_clock.hpp"
+#include "infrastructure/local/flat_json.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+
+namespace seabass::infrastructure::local
+{
+
+namespace
+{
+
+std::string normalizeSeparators(std::string path)
+{
+    for (auto &c : path) {
+        if (c == '\\') {
+            c = '/';
+        }
+    }
+    return path;
+}
+
+// Fixed to `decimals`, then without trailing zeros: a groove holds many
+// small numbers and zeros, and this keeps a line near 2 kB rather than 4.
+std::string toText(double value, int decimals)
+{
+    std::ostringstream oss;
+    oss.imbue(std::locale::classic());
+    oss.precision(decimals);
+    oss << std::fixed << value;
+    std::string text = oss.str();
+    if (text.find('.') != std::string::npos) {
+        while (text.back() == '0') {
+            text.pop_back();
+        }
+        if (text.back() == '.') {
+            text.pop_back();
+        }
+    }
+    if (text == "-0") {
+        text = "0";
+    }
+    return text;
+}
+
+// Not std::stod: that follows the global C locale, which Qt sets from
+// the environment, and a comma locale would stop at the '.'.
+std::optional<double> parseDouble(const std::string &text)
+{
+    std::istringstream iss(text);
+    iss.imbue(std::locale::classic());
+    double value = 0.0;
+    iss >> value;
+    if (iss.fail() || !iss.eof() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<long long> parseLongLong(const std::string &text)
+{
+    long long value = 0;
+    const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (ec != std::errc{} || ptr != text.data() + text.size()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+struct FileStat
+{
+    long long sizeBytes = 0;
+    long long mtimeSeconds = 0;
+    bool ok = false;
+};
+
+FileStat statFile(const std::string &utf8Path)
+{
+    FileStat out;
+    std::filesystem::path path;
+    try {
+        path = pathFromUtf8(utf8Path);
+    } catch (const std::exception &) {
+        return out;
+    }
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        return out;
+    }
+    const auto mtime = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        return out;
+    }
+    out.sizeBytes = static_cast<long long>(size);
+    // As Unix time: each standard library counts file times from an epoch
+    // of its own, and a stick goes between machines.
+    out.mtimeSeconds = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::seconds>(toSystemClock(mtime).time_since_epoch()).count());
+    out.ok = true;
+    return out;
+}
+
+std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string, std::string> &fields)
+{
+    const auto text = [&fields](const char *key) -> std::optional<std::string> {
+        const auto found = fields.find(key);
+        return found == fields.end() ? std::nullopt : std::optional<std::string>(found->second);
+    };
+    musicanalyze::MixMeasures m;
+    const auto revision = text("revision");
+    const auto parsedRevision = revision ? parseLongLong(*revision) : std::nullopt;
+    if (!parsedRevision) {
+        return std::nullopt;
+    }
+    m.revision = static_cast<int>(*parsedRevision);
+    m.error = text("error").value_or("");
+    if (!m.error.empty()) {
+        return m;
+    }
+    const auto number = [&](const char *key) { return text(key) ? parseDouble(*text(key)) : std::nullopt; };
+    const auto withoutBody = number("nobody");
+    const auto offset = number("offset");
+    const auto beat = number("beat");
+    const auto steady = text("steady");
+    const auto bar = text("bar");
+    const auto groove = text("groove");
+    if (!withoutBody || !offset || !beat || !steady || !bar || !groove) {
+        return std::nullopt;
+    }
+    m.kickWithoutBodyShare = *withoutBody;
+    m.beatMs = *beat;
+    // Where the kick's rises in the lowest band end, where measured.
+    if (text("lowend") && !text("lowend")->empty()) {
+        m.kickLowEndMs = number("lowend");
+        if (!m.kickLowEndMs) {
+            return std::nullopt;
+        }
+    }
+    m.gridOffsetMs = *offset;
+    m.kickSteady = *steady == "1";
+    m.barKnown = *bar == "1";
+    if (text("lag") && !text("lag")->empty()) {
+        m.kickLagMs = number("lag");
+        m.kickSpreadMs = number("spread");
+        if (!m.kickLagMs || !m.kickSpreadMs) {
+            return std::nullopt;
+        }
+    }
+    if (m.kickSteady && !m.kickLagMs) {
+        return std::nullopt;
+    }
+    std::istringstream values(*groove);
+    values.imbue(std::locale::classic());
+    for (std::size_t band = 0; band < musicanalyze::GrooveBands; ++band) {
+        for (std::size_t step = 0; step < musicanalyze::GrooveSteps; ++step) {
+            double value = 0.0;
+            if (!(values >> value) || !std::isfinite(value)) {
+                return std::nullopt;
+            }
+            // A share of a band's rises: a hand-edited or damaged value
+            // outside 0 to 1 is brought back into it.
+            value = std::clamp(value, 0.0, 1.0);
+            m.groove[band][step] = static_cast<float>(value);
+            m.hasGroove = m.hasGroove || value > 0.0;
+        }
+    }
+    std::string rest;
+    if (values >> rest) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::vector<std::string> components(const std::string &path)
+{
+    std::vector<std::string> parts;
+    std::string part;
+    for (const char c : path) {
+        if (c == '/') {
+            if (!part.empty()) {
+                parts.push_back(std::move(part));
+                part.clear();
+            }
+        } else {
+            part += c;
+        }
+    }
+    if (!part.empty()) {
+        parts.push_back(std::move(part));
+    }
+    return parts;
+}
+
+// Larger than any cache of a real stick (2 kB a track): a file past it
+// is not this cache, and is not read.
+constexpr std::uintmax_t LargestReadBytes = 64ull * 1024 * 1024;
+
+}  // namespace
+
+// The root spelled as normalStickRoot() gives it, for the cache's path,
+// then without its last separator for relativeKey()'s prefix
+// arithmetic, as DurationCache does.
+MixCache::MixCache(std::string stickRoot) : m_stickRoot(normalizeSeparators(paths::normalStickRoot(stickRoot)))
+{
+    m_cachePath = paths::stickMixCache(pathFromUtf8(m_stickRoot));
+    while (!m_stickRoot.empty() && m_stickRoot.back() == '/') {
+        m_stickRoot.pop_back();
+    }
+    std::error_code sizeEc;
+    const std::uintmax_t bytes = std::filesystem::file_size(m_cachePath, sizeEc);
+    if (sizeEc || bytes > LargestReadBytes) {
+        return;
+    }
+    std::ifstream in(m_cachePath, std::ios::binary);
+    if (!in) {
+        return;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        const auto fields = parseFlatObject(line);
+        if (!fields) {
+            continue;  // a torn or hand-edited line costs one entry, not the cache
+        }
+        const auto path = fields->find("path");
+        const auto size = fields->find("size");
+        const auto mtime = fields->find("mtime");
+        if (path == fields->end() || size == fields->end() || mtime == fields->end()) {
+            continue;
+        }
+        const auto parsedSize = parseLongLong(size->second);
+        const auto parsedMtime = parseLongLong(mtime->second);
+        auto measures = measuresFrom(*fields);
+        // Measured by other code: the next save leaves it out.
+        if (!parsedSize || !parsedMtime || !measures || measures->revision != musicanalyze::MixRevision) {
+            m_dirty = true;
+            continue;
+        }
+        const std::string spelled = normalizeSeparators(path->second);
+        m_entries[application::normalizedPathKey(spelled)] = Entry{std::move(*measures), *parsedSize, *parsedMtime, spelled};
+    }
+}
+
+MixCache::Place MixCache::placeOf(const std::string &absoluteFilePath) const
+{
+    // Compared as path keys (application::normalizedPathKey): a drive
+    // letter or a folder spelled in another case, or another Unicode form,
+    // is the same place on the stick's filesystems.
+    const std::string path = normalizeSeparators(absoluteFilePath);
+    const std::string rootKey = application::normalizedPathKey(m_stickRoot);
+    const std::string pathKey = application::normalizedPathKey(path);
+    if (rootKey.empty() || pathKey.size() <= rootKey.size() + 1 || pathKey.compare(0, rootKey.size(), rootKey) != 0
+        || pathKey[rootKey.size()] != '/') {
+        return {};
+    }
+    // The path below the root as it is spelled, for finding the file again:
+    // the components past the root's.
+    const std::vector<std::string> rootParts = components(m_stickRoot);
+    const std::vector<std::string> parts = components(path);
+    if (parts.size() <= rootParts.size()) {
+        return {};
+    }
+    std::string spelled;
+    for (std::size_t i = rootParts.size(); i < parts.size(); ++i) {
+        spelled += (spelled.empty() ? "" : "/") + parts[i];
+    }
+    return Place{application::normalizedPathKey(spelled), spelled};
+}
+
+std::optional<musicanalyze::MixMeasures> MixCache::lookup(const std::string &absoluteFilePath) const
+{
+    const Place place = placeOf(absoluteFilePath);
+    if (place.key.empty()) {
+        return std::nullopt;
+    }
+    const auto found = m_entries.find(place.key);
+    if (found == m_entries.end()) {
+        return std::nullopt;
+    }
+    const FileStat current = statFile(absoluteFilePath);
+    if (!current.ok || current.sizeBytes != found->second.sizeBytes
+        || current.mtimeSeconds != found->second.mtimeSeconds) {
+        return std::nullopt;
+    }
+    return found->second.measures;
+}
+
+std::optional<MixCache::Stamp> MixCache::stampOf(const std::string &absoluteFilePath)
+{
+    const FileStat current = statFile(absoluteFilePath);
+    if (!current.ok) {
+        return std::nullopt;
+    }
+    return Stamp{current.sizeBytes, current.mtimeSeconds};
+}
+
+void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::MixMeasures &measures)
+{
+    if (const auto stamp = stampOf(absoluteFilePath)) {
+        store(absoluteFilePath, measures, *stamp);
+    }
+}
+
+void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::MixMeasures &measures, const Stamp &stamp)
+{
+    const Place place = placeOf(absoluteFilePath);
+    if (place.key.empty()) {
+        return;
+    }
+    m_entries[place.key] = Entry{measures, stamp.sizeBytes, stamp.mtimeSeconds, place.spelled};
+    m_dirty = true;
+}
+
+std::string MixCache::lineFor(const std::string &relativePath, long long sizeBytes, long long mtimeSeconds,
+                              const musicanalyze::MixMeasures &measures)
+{
+    std::map<std::string, std::string> fields{{"path", relativePath},
+                                              {"size", std::to_string(sizeBytes)},
+                                              {"mtime", std::to_string(mtimeSeconds)},
+                                              {"revision", std::to_string(measures.revision)},
+                                              {"error", measures.error}};
+    if (measures.error.empty()) {
+        fields["lag"] = measures.kickLagMs ? toText(*measures.kickLagMs, 3) : std::string();
+        fields["spread"] = measures.kickSpreadMs ? toText(*measures.kickSpreadMs, 3) : std::string();
+        fields["nobody"] = toText(measures.kickWithoutBodyShare, 4);
+        fields["beat"] = toText(measures.beatMs, 3);
+        fields["lowend"] = measures.kickLowEndMs ? toText(*measures.kickLowEndMs, 3) : std::string();
+        fields["steady"] = measures.kickSteady ? "1" : "0";
+        fields["offset"] = toText(measures.gridOffsetMs, 3);
+        fields["bar"] = measures.barKnown ? "1" : "0";
+        std::string groove;
+        for (const auto &band : measures.groove) {
+            for (const float value : band) {
+                if (!groove.empty()) {
+                    groove += ' ';
+                }
+                groove += toText(value, 5);
+            }
+        }
+        fields["groove"] = std::move(groove);
+    }
+    return writeFlatObject(fields);
+}
+
+bool MixCache::save()
+{
+    if (!m_dirty) {
+        return true;
+    }
+    // Entries whose file is gone are dropped on the way out: otherwise the
+    // file only grows with every rename and deletion. A stat that errors is
+    // not a missing file (a stick pulled mid-save would empty the cache):
+    // only a clean "no" drops a row.
+    for (auto it = m_entries.begin(); it != m_entries.end();) {
+        std::error_code existsEc;
+        const bool present = std::filesystem::exists(
+            pathFromUtf8(m_stickRoot) / pathFromUtf8(it->second.spelled), existsEc);
+        if (!existsEc && !present) {
+            it = m_entries.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::string out;
+    for (const auto &[key, entry] : m_entries) {
+        out += lineFor(entry.spelled, entry.sizeBytes, entry.mtimeSeconds, entry.measures);
+        out += "\n";
+    }
+    std::error_code dirEc;
+    std::filesystem::create_directories(m_cachePath.parent_path(), dirEc);
+    if (!writeFileDurablyAtomic(pathToUtf8(m_cachePath), out)) {
+        return false;
+    }
+    m_dirty = false;
+    return true;
+}
+
+}  // namespace seabass::infrastructure::local

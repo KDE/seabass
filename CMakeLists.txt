@@ -686,6 +686,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/duration_cache.cpp
     src/infrastructure/local/silence_cache.cpp
     src/infrastructure/local/alignment_cache.cpp
+    src/infrastructure/local/mix_cache.cpp
     src/infrastructure/local/metadata_cache.cpp
     src/infrastructure/local/metadata_store.cpp
 )
@@ -2148,6 +2149,13 @@ add_executable(alignment_cache_test tests/alignment_cache_test.cpp)
 target_include_directories(alignment_cache_test PRIVATE src)
 target_link_libraries(alignment_cache_test PRIVATE seabass_core)
 add_test(NAME alignment_cache_test COMMAND alignment_cache_test)
+
+# Matching's mix measures on the stick (mix.jsonl): a round trip, and
+# stale when the file's size, its mtime or the measure's revision changed.
+add_executable(mix_cache_test tests/mix_cache_test.cpp)
+target_include_directories(mix_cache_test PRIVATE src tests)
+target_link_libraries(mix_cache_test PRIVATE seabass_core)
+add_test(NAME mix_cache_test COMMAND mix_cache_test)
 
 add_executable(silence_cache_test tests/silence_cache_test.cpp)
 target_include_directories(silence_cache_test PRIVATE src)

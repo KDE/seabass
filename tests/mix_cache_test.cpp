@@ -1,0 +1,266 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The stick's mix cache (infrastructure/local/mix_cache.hpp): what goes
+// in comes out, trusted only while the file and the measure's revision
+// are as they were.
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+#include "infrastructure/file_clock.hpp"
+#include "infrastructure/local/mix_cache.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+using seabass::infrastructure::local::MixCache;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAIL: " << what << "\n";
+    }
+}
+
+std::string writeFile(const fs::path &p, const std::string &data)
+{
+    fs::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary);
+    out << data;
+    return seabass::pathToUtf8(p);
+}
+
+musicanalyze::MixMeasures sample()
+{
+    musicanalyze::MixMeasures m;
+    m.kickLagMs = 41.2698;
+    m.kickSpreadMs = 3.1746;
+    m.kickWithoutBodyShare = 0.0417;
+    m.beatMs = 468.75;
+    m.kickLowEndMs = 42.6;
+    m.kickSteady = true;
+    m.gridOffsetMs = -0.4535;
+    m.barKnown = true;
+    m.hasGroove = true;
+    for (std::size_t band = 0; band < musicanalyze::GrooveBands; ++band) {
+        for (std::size_t step = 0; step < musicanalyze::GrooveSteps; ++step) {
+            m.groove[band][step] = step % 24 == band ? 0.123456f : (step == 95 ? 0.000004f : 0.0f);
+        }
+    }
+    return m;
+}
+
+bool closeTo(double a, double b, double room)
+{
+    return std::abs(a - b) <= room;
+}
+
+}  // namespace
+
+int main()
+{
+    const fs::path root = seabass::testing::scratchRoot() / "seabass_mix_cache_test";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const std::string audio = writeFile(root / "Contents" / "a" / "track.mp3", "not really audio, but a real file");
+    const std::string other = writeFile(root / "Contents" / "b" / "short.mp3", "another file");
+    const std::string elsewhere = writeFile(seabass::testing::scratchRoot() / "seabass_mix_cache_elsewhere.mp3", "x");
+
+    // A round trip: the measures, rounded as written, and an error alone.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        check(!cache.lookup(audio).has_value(), "an empty cache knows nothing");
+        cache.store(audio, sample());
+        musicanalyze::MixMeasures refused;
+        refused.error = "too short";
+        cache.store(other, refused);
+        cache.store(elsewhere, sample());
+        check(cache.size() == 2, "a file off the stick is not kept");
+        check(cache.save(), "saved");
+        check(fs::exists(root / "Seabass" / "caches" / "mix.jsonl"), "at <stick>/Seabass/caches/mix.jsonl");
+
+        const MixCache reloaded(seabass::pathToUtf8(root));
+        const auto got = reloaded.lookup(audio);
+        check(got.has_value(), "read back");
+        if (got) {
+            check(got->kickLagMs && closeTo(*got->kickLagMs, 41.2698, 0.001), "the lag");
+            check(got->kickSpreadMs && closeTo(*got->kickSpreadMs, 3.1746, 0.001), "the spread");
+            check(closeTo(got->kickWithoutBodyShare, 0.0417, 1e-6), "the share without a body");
+            check(closeTo(got->beatMs, 468.75, 1e-6) && got->kickLowEndMs && closeTo(*got->kickLowEndMs, 42.6, 1e-6),
+                  "the beat and the kick's low end");
+            check(got->kickSteady && got->barKnown && got->hasGroove, "steady, bar known, a groove");
+            check(closeTo(got->gridOffsetMs, -0.4535, 0.001), "the offset");
+            check(closeTo(got->groove[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
+            check(got->groove[0][95] == 0.0f, "a value under the fifth decimal is 0");
+            check(got->revision == musicanalyze::MixRevision && got->error.empty(), "revision, no error");
+        }
+        const auto refusedBack = reloaded.lookup(other);
+        check(refusedBack && refusedBack->error == "too short" && !refusedBack->kickLagMs, "the error alone");
+    }
+
+    // No lag (fewer than 16 kicks): none read back.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        musicanalyze::MixMeasures m = sample();
+        m.kickLagMs.reset();
+        m.kickSpreadMs.reset();
+        m.kickSteady = false;
+        cache.store(other, m);
+        check(cache.save(), "saved again");
+        const MixCache reloaded(seabass::pathToUtf8(root));
+        const auto got = reloaded.lookup(other);
+        check(got && !got->kickLagMs && !got->kickSteady && got->hasGroove, "no lag, a groove");
+    }
+
+    // A file whose size changed is stale.
+    {
+        writeFile(root / "Contents" / "a" / "track.mp3", "not really audio, but a real file, now longer");
+        const MixCache reloaded(seabass::pathToUtf8(root));
+        check(!reloaded.lookup(audio).has_value(), "size changed: stale");
+    }
+
+    // A file whose mtime changed and size did not is stale.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(audio, sample());
+        check(cache.save(), "stored anew");
+        check(MixCache(seabass::pathToUtf8(root)).lookup(audio).has_value(), "trusted again");
+        const fs::path path = seabass::pathFromUtf8(audio);
+        fs::last_write_time(path, fs::last_write_time(path) + std::chrono::hours(3));
+        check(!MixCache(seabass::pathToUtf8(root)).lookup(audio).has_value(), "mtime changed: stale");
+    }
+
+    // An entry of another revision is not trusted, and the next save
+    // leaves it out.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(audio, sample());
+        check(cache.save(), "stored once more");
+        const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
+        std::ifstream in(file, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const std::string now = "\"revision\":\"" + std::to_string(musicanalyze::MixRevision) + "\"";
+        const std::string before = "\"revision\":\"" + std::to_string(musicanalyze::MixRevision - 1) + "\"";
+        for (std::size_t at = text.find(now); at != std::string::npos; at = text.find(now, at)) {
+            text.replace(at, now.size(), before);
+        }
+        writeFile(file, text);
+        MixCache older(seabass::pathToUtf8(root));
+        check(!older.lookup(audio).has_value() && !older.lookup(other).has_value(), "another revision: not trusted");
+        check(older.dirty() && older.save(), "dropped at the next save");
+        std::ifstream again(file, std::ios::binary);
+        const std::string left((std::istreambuf_iterator<char>(again)), std::istreambuf_iterator<char>());
+        check(left.empty(), "nothing of it is left: " + left);
+    }
+
+    // A torn line costs its own entry only.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(audio, sample());
+        check(cache.save(), "stored for the torn line");
+        const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
+        std::ofstream append(file, std::ios::binary | std::ios::app);
+        append << "{\"path\":\"Contents/b/short.mp3\",\"size\":\"1";
+        append.close();
+        check(MixCache(seabass::pathToUtf8(root)).lookup(audio).has_value(), "the whole line still read");
+    }
+
+    // The mtime is kept as Unix time, whatever the standard library's
+    // file clock counts from: a stick goes between machines.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(audio, sample());
+        check(cache.save(), "stored for the clock");
+        const fs::path path = seabass::pathFromUtf8(audio);
+        const auto unixNow = std::chrono::duration_cast<std::chrono::seconds>(
+                                 seabass::infrastructure::toSystemClock(fs::last_write_time(path)).time_since_epoch())
+                                 .count();
+        const std::string expected = "\"mtime\":\"" + std::to_string(unixNow) + "\"";
+        std::ifstream in(root / "Seabass" / "caches" / "mix.jsonl", std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        check(text.find(expected) != std::string::npos, "the mtime as Unix time: " + expected);
+    }
+
+    // Entries of files gone are dropped at the next save; those whose
+    // file is still there stay.
+    {
+        const std::string gone = writeFile(root / "Contents" / "c" / "gone.mp3", "soon gone");
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(gone, sample());
+        cache.store(audio, sample());
+        check(cache.save(), "stored the soon gone");
+        fs::remove(seabass::pathFromUtf8(gone));
+        MixCache again(seabass::pathToUtf8(root));
+        const std::size_t before = again.size();
+        again.store(audio, sample());
+        check(again.save(), "saved after the file went");
+        const MixCache after(seabass::pathToUtf8(root));
+        check(after.size() == before - 1, "the gone file's entry dropped: " + std::to_string(after.size()));
+        check(after.lookup(audio).has_value(), "the present one kept");
+    }
+
+    // A groove value outside 0 to 1 is brought back into it.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(audio, sample());
+        check(cache.save(), "stored for the damaged value");
+        const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
+        std::ifstream in(file, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const std::size_t at = text.find("0.12346");
+        check(at != std::string::npos, "the value to damage");
+        text.replace(at, 7, "7.5");
+        const std::size_t second = text.find("0.12346");
+        text.replace(second, 7, "-3");
+        writeFile(file, text);
+        const auto got = MixCache(seabass::pathToUtf8(root)).lookup(audio);
+        check(got.has_value(), "read with damaged values");
+        if (got) {
+            float highest = 0.0f;
+            float least = 1.0f;
+            for (const auto &band : got->groove) {
+                for (const float v : band) {
+                    highest = std::max(highest, v);
+                    least = std::min(least, v);
+                }
+            }
+            check(highest <= 1.0f && least >= 0.0f, "every value within 0 to 1");
+        }
+    }
+
+    // A cache file past 64 MB is not this cache, and is not read: made
+    // sparse here, so it costs no room.
+    {
+        const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(audio, sample());
+        check(cache.save(), "stored before it grows");
+        check(MixCache(seabass::pathToUtf8(root)).size() > 0, "read while small");
+        fs::resize_file(file, 65ull * 1024 * 1024);
+        check(MixCache(seabass::pathToUtf8(root)).size() == 0, "not read past 64 MB");
+    }
+
+    fs::remove_all(root);
+    fs::remove(seabass::pathFromUtf8(elsewhere));
+    if (failures != 0) {
+        std::cerr << failures << " failed\n";
+        return 1;
+    }
+    std::cout << "mix cache: all passed\n";
+    return 0;
+}

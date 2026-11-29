@@ -158,6 +158,9 @@ fs::path stickSilenceCache(const fs::path &stickRoot);
 // How far apart pairs of copies of one song are, once measured (local/
 // alignment_cache.hpp). A full decode of both files to fill.
 fs::path stickAlignmentCache(const fs::path &stickRoot);
+// Each file's mix measures (kick lag, groove), once listened to
+// (local/mix_cache.hpp). A full decode of the file to fill.
+fs::path stickMixCache(const fs::path &stickRoot);
 
 // ---- on this computer ---------------------------------------------
 // Where everything Seabass keeps on this computer lives.
