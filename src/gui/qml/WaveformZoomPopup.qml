@@ -74,8 +74,10 @@ SeabassDialog {
     // The track the player has, as it is, at the zoom last used.
     function openLoaded() {
         // A side switch left unfinished when it last closed is dropped:
-        // no seek or zoom of it reaches this opening.
+        // no seek or zoom of it reaches this opening. Each opening starts
+        // on what the library holds now, not on a side only viewed.
         root.pendingSideMs = -1;
+        root.viewedSide = -1;
         root.attached = true;
         root.spanBars = root.settings && root.settings.waveformZoomBars > 0
             ? root.settings.waveformZoomBars : root.localZoomBars;
@@ -457,41 +459,75 @@ SeabassDialog {
     // The lane's height, the same on every tile.
     readonly property real laneHeight: root.ticks.length > 0 ? Theme.beatRulerMaximumHeight : 0
 
-    // ---- The two sides of a track (#131) ----------------------------
+    // ---- The sides of a track (#131) --------------------------------
 
-    // The Beat Grids & Waveforms page hands over both copies of the
-    // track, rekordbox's first: [{label, available (there is something to
-    // show), track (as openFor() takes it), look (WaveformView's
-    // look), columns, msPerColumn, startMs, ticksAt(durationMs,
-    // widthPx)}], every one on the player's timeline; in Both the side the
+    // Two or more analyses of one track to choose from, each a side:
+    // [{label, available (there is something to show), track (as
+    // openFor() takes it), look (WaveformView's look), columns,
+    // msPerColumn, startMs, ticksAt(durationMs, widthPx), viewOnly,
+    // waveform (the overview, drawn where there are no columns)}],
+    // every one on the player's timeline. The Beat Grids & Waveforms page
+    // hands over both copies of the track, rekordbox's first, each a track
+    // of its own that choosing it loads into the player. The track details
+    // pane hands over what the library holds now and the original analysis
+    // kept of it (Experimental): that one is `viewOnly`, the same track
+    // with another analysis, so choosing it loads nothing and the player
+    // goes on as it was; only what is drawn changes. In Both the side the
     // player has loaded is drawn from the player's detail. Elsewhere it is
     // empty: the popup shows the track the player has, with no box.
     property var sides: []
-    // Both sides at once, one above the other, as the page's row
-    // waveform opens it: shown only while both have something to show.
+    // Every side at once, one above the other, as the page's row waveform
+    // opens it: shown only while every side has something to show.
     property bool wantBoth: false
-    readonly property bool hasSides: root.sides.length === 2
+    readonly property bool hasSides: root.sides.length >= 2
     readonly property bool bothAvailable: root.hasSides && root.sides.every((side) => side.available === true)
-    // Only while the player has one of the two copies: once it moves on
-    // to another track (the queue, a media key), the popup follows it as
-    // a single view, as it does anywhere else.
+    // Only while the player has one of the copies: once it moves on to
+    // another track (the queue, a media key), the popup follows it as a
+    // single view, as it does anywhere else.
     readonly property bool showingBoth: root.wantBoth && root.bothAvailable && root.loadedSide >= 0
-    // The side whose copy the player has, or -1.
+    // The side whose copy the player has, or -1. A view-only side is never
+    // the loaded one: its track is the loaded side's.
     readonly property int loadedSide: {
         const c = root.controller;
         if (!c || !root.hasSides) {
             return -1;
         }
         c.trackSerial;
-        return root.sides.findIndex((side) => !!side.track && side.track.format === c.currentFormat
-            && side.track.sourceId === c.currentSourceId && side.track.libraryPath === c.currentLibraryPath);
+        return root.sides.findIndex((side) => side.viewOnly !== true && !!side.track
+            && side.track.format === c.currentFormat && side.track.sourceId === c.currentSourceId
+            && side.track.libraryPath === c.currentLibraryPath);
     }
-    // The box's entries: each side, then both.
-    readonly property var sideChoices: root.hasSides
-        ? root.sides.map((side) => ({label: side.label, available: side.available === true}))
-            .concat([{label: "Both", available: root.bothAvailable}])
-        : []
-    readonly property int sideChoice: root.showingBoth ? root.sides.length : root.loadedSide
+    // The view-only side chosen, drawn in place of the player's own, or
+    // -1; only while the player has the track it is a view of.
+    property int viewedSide: -1
+    readonly property int viewingSide: root.viewedSide >= 0 && root.viewedSide < root.sides.length
+        && root.loadedSide >= 0 && root.sides[root.viewedSide].viewOnly === true
+        && root.sides[root.viewedSide].available === true ? root.viewedSide : -1
+    // The box's entries: each side, then both. The same list while the
+    // entries read the same: sides handed over afresh (a detail coming in,
+    // the original read again) do not give the box a new model, so its
+    // index and open list are never reset for nothing. (Basic and the
+    // desktop style, as tested, keep an open list open over a new model;
+    // this does not lean on that.)
+    property var choicesKept: ({value: []})
+    readonly property var sideChoices: {
+        const fresh = root.hasSides
+            ? root.sides.map((side) => ({label: side.label, available: side.available === true}))
+                .concat([{label: "Both", available: root.bothAvailable}])
+            : [];
+        const kept = root.choicesKept.value;
+        if (kept.length === fresh.length
+                && kept.every((choice, i) => choice.label === fresh[i].label && choice.available === fresh[i].available)) {
+            return kept;
+        }
+        root.choicesKept.value = fresh;
+        return fresh;
+    }
+    readonly property int sideChoice: root.showingBoth ? root.sides.length
+        : root.viewingSide >= 0 ? root.viewingSide : root.loadedSide
+    // What the box says it shows (for the tooltip): the page's two copies
+    // unless the page names its own sides.
+    property string sidesToolTip: "Show rekordbox's waveform and beat grid, Engine's, or both, one above the other"
     function chooseSide(index) {
         const choice = root.sideChoices[index];
         if (!choice || choice.available !== true) {
@@ -502,6 +538,13 @@ SeabassDialog {
             return;
         }
         root.wantBoth = false;
+        // Nothing is loaded for a view of the track the player has: the
+        // zoom, the place and the playhead stay exactly as they are.
+        if (root.sides[index].viewOnly === true) {
+            root.viewedSide = index;
+            return;
+        }
+        root.viewedSide = -1;
         root.showSide(index);
     }
     // Loads that side's copy of the track, keeping the zoom, the place
@@ -551,8 +594,24 @@ SeabassDialog {
         }
     }
 
-    // What each lane draws: the track the player has, or both sides.
+    // What each lane draws: the track the player has, a view of it, or
+    // every side.
     readonly property var lanes: {
+        if (!root.showingBoth && root.viewingSide >= 0) {
+            const viewed = root.sides[root.viewingSide];
+            const viewedWidthPx = root.durationMs * root.pxPerMs;
+            const viewedColumns = viewed.columns && viewed.columns.byteLength >= 3 ? viewed.columns : null;
+            return [{
+                look: viewed.look || "",
+                columns: viewedColumns,
+                columnMs: viewedColumns ? viewed.msPerColumn || 0 : 0,
+                startMs: viewed.startMs || 0,
+                waveform: [],
+                ticks: root.showing && viewedWidthPx > 0 && viewed.ticksAt
+                    ? viewed.ticksAt(root.durationMs, viewedWidthPx) : [],
+                cues: root.controller ? root.controller.cues : [],
+            }];
+        }
         if (!root.showingBoth) {
             return [{
                 look: root.look,
@@ -574,10 +633,15 @@ SeabassDialog {
             columns: own(i) ? root.detail.columns : side.columns && side.columns.byteLength >= 3 ? side.columns : null,
             columnMs: own(i) ? root.detail.msPerColumn || 0 : side.msPerColumn || 0,
             startMs: own(i) ? root.detail.startMs || 0 : side.startMs || 0,
-            waveform: [],
+            // A side with no columns (yet) draws its overview, where it
+            // hands one over, as the single view draws the player's.
+            waveform: own(i) || (side.columns && side.columns.byteLength >= 3) ? [] : side.waveform || [],
             ticks: own(i) ? root.ticks
                 : root.showing && widthPx > 0 && side.ticksAt ? side.ticksAt(root.durationMs, widthPx) : [],
-            cues: i === root.loadedSide && root.controller ? root.controller.cues : [],
+            // A view of the loaded track has its cues too: they are the
+            // track's, whatever grid is drawn under them.
+            cues: (i === root.loadedSide || (side.viewOnly === true && root.loadedSide >= 0)) && root.controller
+                ? root.controller.cues : [],
         }));
     }
 
@@ -614,7 +678,8 @@ SeabassDialog {
                 }
             }
             // Whose waveform and grid: rekordbox's, Engine's or both, on
-            // the page that has both (#131).
+            // the page that has both (#131); what the library holds now,
+            // the original kept, or both, from the track details.
             ComboBox {
                 id: sideBox
                 objectName: "zoomSideBox"
@@ -626,7 +691,7 @@ SeabassDialog {
                 Accessible.name: "Show"
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
-                ToolTip.text: "Show rekordbox's waveform and beat grid, Engine's, or both, one above the other"
+                ToolTip.text: root.sidesToolTip
                 delegate: ItemDelegate {
                     required property int index
                     required property var modelData

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -50,6 +51,21 @@ struct PreparedAnalysisRestore
     // kept that cannot be given it back, with the reason.
     int tracks = 0;
     std::vector<LeftOut> leftAlone;
+};
+
+// Whether a rekordbox grid (pqtzGridFingerprint()) is one Seabass wrote, as
+// the restore decides it before it stages: one of the track's own record's
+// seabassGrids, or one the stick records as Seabass's elsewhere (any
+// analysis ledger entry's, any kept record's), those read once per object
+// and only when the track's own record does not know the grid. Reads the
+// stick: not for the GUI thread.
+struct SeabassGridsOnStick
+{
+    std::optional<std::set<std::string>> grids;
+
+    bool knows(const std::filesystem::path &root, const std::string &grid);
+    bool isSeabass(const std::filesystem::path &root, const std::string &grid,
+                   const infrastructure::local::KeptRekordboxRecord &record);
 };
 
 // Reads the stick's libraries and its kept analyses, and stages nothing:

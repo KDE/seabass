@@ -2152,6 +2152,289 @@ TestCase {
         compare(lanesOf(popup).length, 2);
     }
 
+    // ---- The original analysis kept of a track ------------------------
+
+    // The track details hand over what the library holds now and the
+    // original analysis kept of the same track (Experimental): the
+    // original is a view of the loaded track, 30 ms later and in another
+    // look here, so it can be told from the player's own.
+    function originalSidesFor(originalAvailable) {
+        const track = {format: "rekordbox", libraryPath: "/fixture/PIONEER", sourceId: "7",
+                       filePath: "/fixture/Contents/major-tom.mp3", title: "Major Tom", artist: "DJ Amador"};
+        return [
+            {label: "Seabass", available: true, track: track},
+            {label: "Original (rekordbox)", viewOnly: true, available: originalAvailable, track: track,
+             look: "rekordbox-blue", columns: columnsOf(120, 90, 60).columns, msPerColumn: 1000 / 150, startMs: 0,
+             ticksAt: (durationMs, widthPx) => BeatGridTicks.layout(testCase.grid(30, durationMs), durationMs,
+                                                                     widthPx).ticks},
+        ];
+    }
+    function onOriginalGrid(ticks) {
+        return ticks.length > 0 && ticks.every((tick) => Math.abs(((tick.timeMs - 30) % 500 + 500) % 500) < 1e-6);
+    }
+
+    // Choosing the original loads nothing: the player goes on as it was,
+    // at the same zoom and place, and only what is drawn changes. Both
+    // stacks the two in step; the library's side again is the player's
+    // own.
+    function test_theOriginalIsAViewOfTheLoadedTrack() {
+        const player = makeFakePlayer({position: 60000});
+        const popup = makePopup(player);
+        popup.sides = originalSidesFor(true);
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        tryVerify(() => popup.pxPerMs > 0, 2000, "laid out");
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        compare(box.visible, true, "the original kept: the box is shown");
+        compare(box.count, 3, "now, the original, and Both");
+        compare(box.currentText, "Seabass", "on what the library holds now");
+        verify(popup.lanes[0].ticks.length > 0 && !onOriginalGrid(popup.lanes[0].ticks), "the player's own grid");
+
+        popup.zoomBy(2, popup.lineX);
+        const span = popup.shownSpanMs;
+        popup.scrollBy(400);
+        const at = popup.manualMs;
+        const calls = player.calls.length;
+
+        box.activated(1);
+        compare(box.currentText, "Original (rekordbox)");
+        compare(player.loads.length, 0, "nothing loaded");
+        compare(player.calls.length, calls, "the player is not touched: " + player.calls.join(","));
+        compare(player.position, 60000, "and stays where it was");
+        compare(popup.shownSpanMs, span, "at the same zoom");
+        compare(popup.attached, false, "still held where it was scrolled to");
+        compare(popup.manualMs, at, "at the same place");
+        compare(lanesOf(popup).length, 1, "one lane");
+        verify(onOriginalGrid(popup.lanes[0].ticks), "the original's grid");
+        compare(popup.lanes[0].look, "rekordbox-blue", "in the original's look");
+        compare(popup.lanes[0].cues.length, 1, "with the track's cues");
+        tryVerify(() => tilesOf(lanesOf(popup)[0]).length > 0
+                  && tilesOf(lanesOf(popup)[0]).every((t) => t.look === "rekordbox-blue" && t.byteColumns > 0),
+                  2000, "the original's columns drawn");
+
+        box.activated(2);
+        compare(popup.showingBoth, true, "Both");
+        compare(player.loads.length, 0, "still nothing loaded");
+        waitForPolish(testCase.Window.window);
+        tryVerify(() => lanesOf(popup).length === 2, 2000, "two lanes laid out");
+        const lanes = lanesOf(popup);
+        compare(lanes.length, 2, "two lanes");
+        verify(lanes[0].y + lanes[0].height <= lanes[1].y, "one above the other");
+        verify(popup.lanes[0].ticks.length > 0 && !onOriginalGrid(popup.lanes[0].ticks), "the library's grid above");
+        verify(onOriginalGrid(popup.lanes[1].ticks), "the original's below");
+        compare(findChild(lanes[0], "waveformStrip").x, findChild(lanes[1], "waveformStrip").x, "in step");
+        compare(popup.shownSpanMs, span);
+
+        box.activated(0);
+        compare(popup.showingBoth, false);
+        compare(box.currentText, "Seabass");
+        compare(player.loads.length, 0, "the library's side is the loaded track: nothing loaded");
+        verify(popup.lanes[0].ticks.length > 0 && !onOriginalGrid(popup.lanes[0].ticks), "the player's own grid again");
+        compare(popup.manualMs, at);
+    }
+
+    // An original not read yet (or not there) is in the box, switched off,
+    // and so is Both.
+    function test_anOriginalNotReadYetIsOff() {
+        const player = makeFakePlayer({position: 60000});
+        const popup = makePopup(player);
+        popup.sides = originalSidesFor(false);
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        box.activated(1);
+        compare(box.currentIndex, 0, "the box stays on the library's side");
+        verify(popup.lanes[0].ticks.length > 0 && !onOriginalGrid(popup.lanes[0].ticks));
+        box.activated(2);
+        compare(popup.showingBoth, false, "Both needs the original");
+        // Read now: offered, and the box is not moved by it.
+        popup.sides = originalSidesFor(true);
+        compare(box.currentIndex, 0);
+        box.activated(1);
+        verify(onOriginalGrid(popup.lanes[0].ticks));
+    }
+
+    // The track details pane offers the original as a side only with the
+    // Experimental switch on and an original kept for the track (asked
+    // of OriginalAnalysisView when the popup opens, off the GUI thread;
+    // a fake one here). The library's side is Seabass's only where the
+    // kept record says so, and the original names whose it is.
+    Component {
+        id: fakeOriginalView
+        QtObject {
+            property bool available: false
+            property string library: "rekordbox"
+            property bool nowIsSeabass: true
+            property string why: ""
+            property string note: ""
+            property var detail: ({columns: testCase.columnsOf(120, 90, 60).columns, msPerColumn: 1000 / 150,
+                                   look: "rekordbox-blue"})
+            property var requests: []
+            property int releases: 0
+            function request(format, libraryPath, sourceId, filePath) {
+                requests.push({format: format, libraryPath: libraryPath, sourceId: sourceId, filePath: filePath});
+            }
+            function release() { ++releases; }
+            function beatTicksAt(durationMs, widthPx, shiftMs) {
+                return BeatGridTicks.layout(testCase.grid(30 + shiftMs, durationMs), durationMs, widthPx).ticks;
+            }
+        }
+    }
+    Component {
+        id: fakeSettings
+        QtObject {
+            property bool experimentalFeaturesEnabled: false
+            property real waveformZoomBars: 0
+        }
+    }
+    function openPaneWithOriginal(experimental, view) {
+        const player = makeFakePlayer();
+        const settings = createTemporaryObject(fakeSettings, testCase, {experimentalFeaturesEnabled: experimental});
+        const panel = createTemporaryObject(panelComponent, testCase, {
+            addCueController: {statusMessage: "", errorMessage: "", busy: false},
+            playbackController: player,
+            appSettingsController: settings,
+            originalAnalysisView: view,
+            format: "rekordbox",
+            libraryPath: "/fixture/PIONEER",
+        });
+        verify(panel !== null);
+        player.waveformFor = function() { return []; };
+        player.beatTicksFor = function() { return []; };
+        panel.showFor({sourceId: "42", title: "Shown Track", artist: "Someone", cues: [], durationSeconds: 240,
+                       playlistNames: [], streamingSource: "", filePath: "/fixture/Contents/shown.mp3"});
+        waitForPolish(testCase.Window.window);
+        const waveform = findChild(panel, "trackDetailPanelWaveform");
+        mouseClick(waveform, waveform.width / 2, waveform.height / 2);
+        const popup = findChild(panel, "waveformZoomPopup");
+        tryCompare(popup, "opened", true);
+        return popup;
+    }
+    function test_theDetailsOfferTheOriginalOnlyWhenKept() {
+        const view = createTemporaryObject(fakeOriginalView, testCase);
+        const popup = openPaneWithOriginal(true, view);
+        compare(view.requests.length, 1, "asked once, as the popup opened");
+        compare(view.requests[0].format, "rekordbox");
+        compare(view.requests[0].libraryPath, "/fixture/PIONEER");
+        compare(view.requests[0].sourceId, "42");
+        compare(view.requests[0].filePath, "/fixture/Contents/shown.mp3");
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        compare(box.visible, false, "nothing kept (or not read yet): no box");
+
+        view.available = true;
+        tryCompare(box, "visible", true, 2000, "the original kept: offered");
+        compare(box.count, 3);
+        compare(box.currentText, "Seabass", "the library's analysis is Seabass's, as the record says");
+        compare(popup.sides[1].label, "Original (rekordbox)");
+        compare(popup.sides[1].viewOnly, true);
+        view.nowIsSeabass = false;
+        compare(popup.sides[0].label, "Now", "not known to be Seabass's: what the library has now");
+        view.library = "engine";
+        compare(popup.sides[1].label, "Original (Engine)");
+
+        box.activated(1);
+        verify(onOriginalGrid(popup.lanes[0].ticks), "the original's grid drawn");
+
+        // Shown, but Restore Engine's Analysis would leave the row: said.
+        view.note = "cannot go back: the player analysed it again since Seabass wrote it";
+        compare(popup.sides[1].label, "Original (Engine), cannot go back: the player analysed it again since Seabass wrote it");
+        compare(popup.sides[1].available, true, "still shown");
+        view.note = "not known whether it can go back";
+        compare(popup.sides[1].label, "Original (Engine), not known whether it can go back", "nothing claimed of it");
+        view.note = "";
+
+        // Sides handed over afresh with the same entries (the player's
+        // detail in, the original read again) keep the box's model as it
+        // is, and the open list open. (The list stays open over a new model
+        // too in the styles tested: the same model is what goes red.)
+        box.popup.open();
+        tryCompare(box.popup, "opened", true);
+        const choices = popup.sideChoices;
+        view.detail = ({columns: testCase.columnsOf(10, 20, 30).columns, msPerColumn: 1000 / 150, look: "rekordbox-blue"});
+        popup.controller.detailWaveform = Object.assign({look: "rekordbox-3band"}, popup.controller.detail);
+        verify(popup.sideChoices === choices, "the same entries: the same list");
+        compare(box.popup.opened, true, "the open list stays open");
+        box.popup.close();
+        tryCompare(box.popup, "visible", false);
+
+        // Kept but not to be shown: in the box, off, saying why.
+        view.available = false;
+        view.why = "kept for a row of another file";
+        compare(box.visible, true, "still offered");
+        compare(popup.sides[1].label, "Original (Engine): kept for a row of another file");
+        compare(popup.sides[1].available, false, "switched off");
+        compare(box.currentIndex, 0, "back on the library's side");
+        view.why = "";
+        compare(popup.sides.length, 0, "nothing kept: no box");
+        popup.close();
+        // Let go once it has closed, after a style's exit transition.
+        tryCompare(view, "releases", 1, 5000, "closed: let go");
+    }
+    // Both before the player's detail is in: the library's lane is drawn
+    // from what the pane hands over (the player's overview and grid), not
+    // left blank.
+    function test_bothBeforeThePlayersDetailDrawsTheLibrarysLane() {
+        const view = createTemporaryObject(fakeOriginalView, testCase, {available: true});
+        const player = makeFakePlayer({autoDetail: false});
+        player.waveform = [{low: 0.5, mid: 0.4, high: 0.3}, {low: 0.6, mid: 0.5, high: 0.4}];
+        const settings = createTemporaryObject(fakeSettings, testCase, {experimentalFeaturesEnabled: true});
+        const panel = createTemporaryObject(panelComponent, testCase, {
+            addCueController: {statusMessage: "", errorMessage: "", busy: false},
+            playbackController: player, appSettingsController: settings, originalAnalysisView: view,
+            format: "rekordbox", libraryPath: "/fixture/PIONEER"});
+        player.waveformFor = function() { return []; };
+        player.beatTicksFor = function() { return []; };
+        panel.showFor({sourceId: "42", title: "Shown Track", artist: "Someone", cues: [], durationSeconds: 240,
+                       playlistNames: [], streamingSource: "", filePath: "/fixture/Contents/shown.mp3"});
+        waitForPolish(testCase.Window.window);
+        const waveform = findChild(panel, "trackDetailPanelWaveform");
+        mouseClick(waveform, waveform.width / 2, waveform.height / 2);
+        const popup = findChild(panel, "waveformZoomPopup");
+        tryCompare(popup, "opened", true);
+        tryVerify(() => popup.pxPerMs > 0, 2000, "laid out");
+        compare(popup.hasDetail, false, "the player's detail is not in");
+        findChild(popup.contentItem, "zoomSideBox").activated(2);
+        compare(popup.showingBoth, true);
+        const top = popup.lanes[0];
+        compare(top.waveform.length, 2, "the library's lane draws the player's overview");
+        verify(top.ticks.length > 0 && !onOriginalGrid(top.ticks), "and the player's grid");
+        verify(onOriginalGrid(popup.lanes[1].ticks), "the original below");
+        popup.close();
+    }
+
+    function test_theOriginalSideIsExperimental() {
+        const view = createTemporaryObject(fakeOriginalView, testCase, {available: true});
+        const popup = openPaneWithOriginal(false, view);
+        compare(view.requests.length, 0, "Experimental off: not even asked");
+        compare(findChild(popup.contentItem, "zoomSideBox").visible, false, "no box");
+        compare(popup.sides.length, 0);
+    }
+
+    // The original is a view of its own track only: once the player moves
+    // on (the queue), the popup follows it as a single view, and the next
+    // opening starts on what the library holds now.
+    function test_theOriginalGoesWithItsTrack() {
+        const player = makeFakePlayer({position: 60000});
+        const popup = makePopup(player);
+        popup.sides = originalSidesFor(true);
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        box.activated(1);
+        verify(onOriginalGrid(popup.lanes[0].ticks));
+        player.load("rekordbox", "/fixture/PIONEER", "8", "/fixture/Contents/other.mp3", "Other", "", "", [], "", false);
+        compare(box.visible, false, "another track: no box");
+        compare(popup.viewingSide, -1);
+        verify(popup.lanes[0].ticks.length > 0 && !onOriginalGrid(popup.lanes[0].ticks), "the player's track as it is");
+        player.load("rekordbox", "/fixture/PIONEER", "7", "/fixture/Contents/major-tom.mp3", "Major Tom", "", "", [], "",
+                    false);
+        popup.close();
+        tryCompare(popup, "opened", false);
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        compare(box.currentText, "Seabass", "opened again: on what the library holds now");
+    }
+
     // In Both, the loaded side draws the player's own columns in the look
     // they came with, not the look of what the page read for the row: a
     // .2EX with PWV6 and no usable PWV7 has a 3Band overview but a Blue

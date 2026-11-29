@@ -37,6 +37,62 @@ Pane {
     property string keyNotation: "camelot"
     // For the zoomed waveform popup's kept zoom and time (#104). Optional.
     property var appSettingsController: null
+    // The original analysis kept of the track the zoomed waveform was
+    // opened for (Analyse again's, or the player's that Beat Grids &
+    // Waveforms kept), as a side of its own beside what the library holds
+    // now (Experimental, as Analyse again is). View only: choosing it
+    // draws the original's waveform and grid over the same audio, the
+    // player going on as it was. The library's side is called Seabass's
+    // only where the restore's rule says its grid is one Seabass wrote;
+    // otherwise it is what the library has now. An original that is kept
+    // and cannot be shown (of the file before it changed, of another row)
+    // is in the box, switched off, saying why. A property, so a test can
+    // hand in its own.
+    property var originalAnalysisView: OriginalAnalysisView {}
+    readonly property bool offersOriginal: panel.appSettingsController !== null
+        && panel.appSettingsController.experimentalFeaturesEnabled === true
+    // The track the zoomed waveform was last opened for, as openFor() took it.
+    property var zoomTrack: null
+    readonly property var zoomSides: {
+        const view = panel.originalAnalysisView;
+        if (!panel.offersOriginal || panel.zoomTrack === null || (!view.available && (view.why || "").length === 0)) {
+            return [];
+        }
+        const c = panel.playbackController;
+        const detail = c.detailWaveform || ({});
+        // The original is moved onto the player's timeline as the
+        // library's grid is (an MP3's lead-in).
+        const shift = detail.startMs || 0;
+        const engine = view.library === "engine";
+        const kept = view.detail;
+        const whose = engine ? "Original (Engine)" : "Original (rekordbox)";
+        return [{
+            label: view.nowIsSeabass ? "Seabass" : "Now",
+            available: true,
+            track: panel.zoomTrack,
+            // The player's own, for a lane drawn before its detail is in
+            // (or for a track without one): its overview and its grid.
+            look: detail.look || c.waveformLook || "",
+            columns: detail.columns,
+            msPerColumn: detail.msPerColumn || 0,
+            startMs: shift,
+            waveform: c.waveform || [],
+            ticksAt: (durationMs, widthPx) => typeof c.beatTicksAt === "function" ? c.beatTicksAt(durationMs, widthPx) : [],
+        }, {
+            label: !view.available ? whose + ": " + view.why
+                : (view.note || "").length > 0 ? whose + ", " + view.note : whose,
+            viewOnly: true,
+            available: view.available === true,
+            track: panel.zoomTrack,
+            // Engine's zoomed waveform is made from the audio, the same
+            // before and after: only the grid differs.
+            look: engine ? detail.look || "engine" : kept.look || "",
+            columns: engine ? detail.columns : kept.columns,
+            msPerColumn: engine ? detail.msPerColumn || 0 : kept.msPerColumn || 0,
+            startMs: shift,
+            ticksAt: (durationMs, widthPx) => view.beatTicksAt(durationMs, widthPx, shift),
+        }];
+    }
 
     // Rating and comment editing (#105): staged into the stick's edit
     // session by this controller, written by the page's Save. Optional:
@@ -744,11 +800,18 @@ Pane {
             gridStyle: "ruler"
             onPositionClicked: (ms) => {
                 if (waveformView.opensZoom) {
-                    zoomPopup.openFor({format: panel.trackFormat, libraryPath: panel.trackLibraryPath,
-                                       sourceId: panel.trackSourceId, filePath: panel.trackFilePath,
-                                       title: panel.trackTitle, artist: panel.trackArtist,
-                                       artworkPath: panel.trackArtworkPath, cues: panel.trackCues,
-                                       fallbackArtworkPath: panel.trackFallbackArtworkPath});
+                    const track = {format: panel.trackFormat, libraryPath: panel.trackLibraryPath,
+                                   sourceId: panel.trackSourceId, filePath: panel.trackFilePath,
+                                   title: panel.trackTitle, artist: panel.trackArtist,
+                                   artworkPath: panel.trackArtworkPath, cues: panel.trackCues,
+                                   fallbackArtworkPath: panel.trackFallbackArtworkPath};
+                    panel.zoomTrack = track;
+                    // Whether an original is kept for it, read off the GUI
+                    // thread: the box offers it once the answer is in.
+                    if (panel.offersOriginal) {
+                        panel.originalAnalysisView.request(track.format, track.libraryPath, track.sourceId, track.filePath);
+                    }
+                    zoomPopup.openFor(track);
                     return;
                 }
                 if (!panel.addCueEnabled || panel.trackStreamingSource.length > 0) {
@@ -773,6 +836,13 @@ Pane {
             id: zoomPopup
             playbackController: panel.playbackController
             settings: panel.appSettingsController
+            sides: panel.zoomSides
+            sidesToolTip: "Show the analysis the library holds now, the original one Seabass kept before it "
+                + "analysed the track again, or both, one above the other"
+            onClosed: {
+                panel.originalAnalysisView.release();
+                zoomPopup.wantBoth = false;
+            }
         }
 
         Label {

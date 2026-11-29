@@ -5,11 +5,17 @@
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 #include <djinterop/djinterop.hpp>
+#include <djinterop/engine/v3/beat_data_blob.hpp>
+#include <djinterop/engine/v3/track_data_blob.hpp>
 
 #include "infrastructure/engine/engine_blob_check.hpp"
 
@@ -18,6 +24,24 @@ namespace seabass::infrastructure::engine
 
 namespace
 {
+
+// The rate the markers and the tempo give away (see sampleRateOf()), or 0
+// when it is no rate audio files really have.
+double impliedSampleRate(double firstOffset, std::int64_t firstIndex, double lastOffset, std::int64_t lastIndex,
+                         std::optional<double> bpm)
+{
+    if (!bpm || *bpm <= 0.0 || lastIndex <= firstIndex) {
+        return 0.0;
+    }
+    const double samplesPerBeat = (lastOffset - firstOffset) / static_cast<double>(lastIndex - firstIndex);
+    const double implied = samplesPerBeat * *bpm / 60.0;
+    for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 22050.0, 32000.0, 176400.0, 192000.0}) {
+        if (std::abs(implied - rate) <= rate * 0.01) {
+            return rate;
+        }
+    }
+    return 0.0;
+}
 
 // The markers are in samples, so the grid is only as good as the sample
 // rate. Engine records it in the track's data blob -- but libdjinterop
@@ -40,20 +64,30 @@ double sampleRateOf(const djinterop::track &track, const std::vector<djinterop::
     } catch (const std::exception &) {
         // Fall through to working it out.
     }
-    const std::optional<double> bpm = track.bpm();
-    const auto &first = markers.front();
-    const auto &last = markers.back();
-    if (!bpm || *bpm <= 0.0 || last.index <= first.index) {
-        return 0.0;
+    return impliedSampleRate(markers.front().sample_offset, markers.front().index, markers.back().sample_offset,
+                             markers.back().index, track.bpm());
+}
+
+std::vector<std::byte> blobBytes(const std::string &text)
+{
+    std::vector<std::byte> bytes(text.size());
+    std::transform(text.begin(), text.end(), bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
+    return bytes;
+}
+
+// A stored blob through libdjinterop's decoder, nothing where it is not a
+// blob, is not safe to hand it (engineBlobDecodable) or does not decode.
+template <typename Blob>
+std::optional<Blob> decodedBlob(const application::EngineSqlValue &value, EngineBlob column)
+{
+    if (value.type != application::EngineSqlValue::Type::Blob || !internal::engineBlobDecodable(column, value.bytes)) {
+        return std::nullopt;
     }
-    const double samplesPerBeat = (last.sample_offset - first.sample_offset) / static_cast<double>(last.index - first.index);
-    const double implied = samplesPerBeat * *bpm / 60.0;
-    for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 22050.0, 32000.0, 176400.0, 192000.0}) {
-        if (std::abs(implied - rate) <= rate * 0.01) {
-            return rate;
-        }
+    try {
+        return Blob::from_blob(blobBytes(value.bytes));
+    } catch (const std::exception &) {
+        return std::nullopt;
     }
-    return 0.0;
 }
 
 }  // namespace
@@ -77,6 +111,53 @@ std::vector<domain::Beat> beatGridOf(const djinterop::track &track, bool readRec
         durationMs = static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(*duration).count());
     }
     return domain::beatsInOrder(domain::beatsFromMarkers(std::move(markers), durationMs));
+}
+
+BeatGridFromColumns beatGridOfColumns(const application::EngineAnalysisColumns &columns)
+{
+    BeatGridFromColumns out;
+    const auto beatData = decodedBlob<djinterop::engine::v3::beat_data_blob>(columns.beatData, EngineBlob::BeatData);
+    // The grid the player plays by, as track::beatgrid() reads it.
+    if (!beatData || beatData->adjusted_beat_grid.size() < 2) {
+        return out;
+    }
+    const auto &markers = beatData->adjusted_beat_grid;
+    // A beat number is stored in 64 bits and the grid counts in an int: one
+    // beyond it would wrap and pin the grid to a beat it does not name.
+    // (Numbers absurd but inside it are beatsFromMarkers()'s to refuse.)
+    for (const auto &marker : markers) {
+        if (marker.beat_number > std::numeric_limits<int>::max() || marker.beat_number < std::numeric_limits<int>::min()) {
+            return out;
+        }
+    }
+    const auto trackData = decodedBlob<djinterop::engine::v3::track_data_blob>(columns.trackData, EngineBlob::TrackData);
+    // The rate the row records: trackData's, else the one beatData holds
+    // beside its markers (libdjinterop writes the two together).
+    double sampleRate = trackData && trackData->sample_rate > 0.0 ? trackData->sample_rate
+                        : beatData->sample_rate > 0.0             ? beatData->sample_rate
+                                                                  : 0.0;
+    out.rateRecorded = sampleRate > 0.0;
+    if (sampleRate <= 0.0) {
+        std::optional<double> bpm;
+        if (columns.bpm.type == application::EngineSqlValue::Type::Real) {
+            bpm = columns.bpm.real;
+        } else if (columns.bpm.type == application::EngineSqlValue::Type::Integer) {
+            bpm = static_cast<double>(columns.bpm.integer);
+        }
+        sampleRate = impliedSampleRate(markers.front().sample_offset, markers.front().beat_number,
+                                       markers.back().sample_offset, markers.back().beat_number, bpm);
+    }
+    if (sampleRate <= 0.0) {
+        return out;
+    }
+    std::vector<domain::BeatGridMarker> inMs;
+    for (const auto &marker : markers) {
+        inMs.push_back({static_cast<int>(marker.beat_number), marker.sample_offset / sampleRate * 1000.0});
+    }
+    const double samples = trackData && trackData->samples > 0 ? static_cast<double>(trackData->samples) : beatData->samples;
+    const double durationMs = samples > 0.0 ? samples / sampleRate * 1000.0 : 0.0;
+    out.beats = domain::beatsInOrder(domain::beatsFromMarkers(std::move(inMs), durationMs));
+    return out;
 }
 
 std::vector<domain::Beat> readBeatGrid(const std::string &engineLibraryPath, const std::string &trackSourceId)

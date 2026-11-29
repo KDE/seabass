@@ -2280,20 +2280,17 @@ EngineAnalysisRestoreResult LibdjinteropEngineCueWriter::restoreEngineAnalysis(c
         return result;
     }
     // As Seabass left it, its own write or an earlier restore cut short
-    // included; or waiting for the player's analysis, which nothing was
-    // done to since.
+    // included: nothing more to note in the entry before the write.
     const bool asSeabassLeftIt = rowIsSeabassOrKept(kept, now.columns);
-    if (!asSeabassLeftIt && !waitingForAnalysis(now.columns)) {
-        // The player's new analysis is newer than what was kept and would
-        // be lost unkept: left alone, forced or not. Force reaches only a
-        // grid, key or tempo changed on the player.
-        const bool newerAnalysis = !analysisIsKnown(kept, now.columns);
-        if (newerAnalysis || !options.force) {
-            result.outcome = Outcome::ChangedSince;
-            result.reason = newerAnalysis ? "the player analysed it again since Seabass wrote it"
-                                          : "its beat grid, key or tempo was changed on the player since Seabass wrote it";
-            return result;
-        }
+    // The player's new analysis is newer than what was kept and would be
+    // lost unkept: left alone, forced or not. Force reaches only a grid,
+    // key or tempo changed on the player.
+    using Refusal = EngineRestoreRefusal::Kind;
+    if (const EngineRestoreRefusal refusal = keptEngineRestoreRefusal(kept, now.columns);
+        refusal.kind == Refusal::NewerAnalysis || (refusal.kind == Refusal::ChangedOnPlayer && !options.force)) {
+        result.outcome = Outcome::ChangedSince;
+        result.reason = refusal.reason;
+        return result;
     }
     const std::string &relative = kept.original.overviewFileRelativePath.empty() ? now.columns.overviewFileRelativePath
                                                                                  : kept.original.overviewFileRelativePath;
@@ -2418,6 +2415,32 @@ EngineAnalysisFacts LibdjinteropEngineCueWriter::engineAnalysisFacts(const std::
             : EngineAnalysisFacts::Kept::Stale;
     }
     return facts;
+}
+
+EngineRestoreRefusal keptEngineRestoreRefusal(const application::KeptEngineAnalysis &kept, const EngineAnalysisColumns &now)
+{
+    // As Seabass left it, its own write or an earlier restore cut short
+    // included; or waiting for the player's analysis, which nothing was
+    // done to since; or the kept analysis itself.
+    if (stateFingerprint(now) == stateFingerprint(kept.original) || rowIsSeabassOrKept(kept, now)
+        || waitingForAnalysis(now)) {
+        return {};
+    }
+    if (!analysisIsKnown(kept, now)) {
+        return {EngineRestoreRefusal::Kind::NewerAnalysis, "the player analysed it again since Seabass wrote it"};
+    }
+    return {EngineRestoreRefusal::Kind::ChangedOnPlayer,
+            "its beat grid, key or tempo was changed on the player since Seabass wrote it"};
+}
+
+std::optional<std::string> readEngineOverviewFile(const std::string &engineLibraryPath, const std::string &relative)
+{
+    return readFileBytes(pathFromUtf8(engineLibraryPath) / pathFromUtf8(relative));
+}
+
+std::string engineOverviewFileRelativePath(const std::string &libraryUuid, std::int64_t trackId)
+{
+    return overviewFileRelativePath(libraryUuid, trackId);
 }
 
 }  // namespace seabass::infrastructure::engine

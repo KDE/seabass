@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "application/ports/kept_engine_analysis.hpp"
 #include "domain/beat_grid.hpp"
 
 namespace djinterop
@@ -24,6 +25,25 @@ namespace seabass::infrastructure::engine
 // EngineBlobGuard), and the rate is worked out from the markers and the
 // tempo, as for a record libdjinterop cannot read.
 std::vector<domain::Beat> beatGridOf(const djinterop::track &track, bool readRecordedRate = true);
+
+// A beat grid from the row's stored columns alone, as a kept original
+// holds them (application::EngineAnalysisColumns: beatData's markers,
+// trackData's rate and length, the tempo): the beats beatGridOf() gives
+// for a row holding those columns, up to the length the record gives
+// (beatGridOf() takes the row's Track.length, which is not kept, so the
+// last beat can differ). The rate is trackData's, else beatData's own;
+// `rateRecorded` false where neither gives one and it was worked out from
+// the markers and the tempo, as
+// domain::TrackAnalysis::beatRateRecorded says it. Empty where beatData
+// is not a blob, would not decode, holds fewer than two markers or a beat
+// number beyond an int's range.
+// Nothing throws.
+struct BeatGridFromColumns
+{
+    std::vector<domain::Beat> beats;
+    bool rateRecorded = false;
+};
+BeatGridFromColumns beatGridOfColumns(const application::EngineAnalysisColumns &columns);
 
 // A track's beat grid from an Engine library. Engine stores markers, not
 // beats (see domain::BeatGridMarker), in samples; this gives the beats

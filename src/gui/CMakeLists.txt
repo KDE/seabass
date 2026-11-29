@@ -270,6 +270,8 @@ set(SEABASS_GUI_SOURCES
     edit/analysis_restore_prepare.cpp
     original_analysis_controller.hpp
     original_analysis_controller.cpp
+    original_analysis_view.hpp
+    original_analysis_view.cpp
     library_consistency_controller.hpp
     library_consistency_controller.cpp
     beat_grids_controller.hpp

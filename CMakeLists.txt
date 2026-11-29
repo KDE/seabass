@@ -4209,6 +4209,34 @@ if(TARGET seabass_edit)
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(original_analysis_restore_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        # The kept original read back for the zoomed waveform.
+        add_executable(original_analysis_track_restore_test
+            src/gui/track_import_controller.hpp
+            src/gui/track_import_controller.cpp
+            src/gui/track_import_analysis.cpp
+            src/gui/analysis_resources.cpp
+            src/gui/track_import_cover.cpp
+            src/gui/edit/track_import_prepare.cpp
+            src/gui/edit/track_reanalysis_prepare.cpp
+            src/gui/edit/analysis_restore_prepare.cpp
+            src/gui/original_analysis_controller.hpp
+            src/gui/original_analysis_controller.cpp
+            src/gui/original_analysis_view.hpp
+            src/gui/original_analysis_view.cpp
+            src/gui/beat_grid_display.cpp
+            src/gui/stick_catalogs.cpp
+            tests/original_analysis_track_restore_test.cpp
+        )
+        target_include_directories(original_analysis_track_restore_test PRIVATE src tests)
+        target_link_libraries(original_analysis_track_restore_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+        if(TARGET seabass_audio_qt)
+            target_link_libraries(original_analysis_track_restore_test PRIVATE seabass_audio_qt)
+        endif()
+        add_test(NAME original_analysis_track_restore_test COMMAND original_analysis_track_restore_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(original_analysis_track_restore_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
         # The rules around the kept original (sequences, renumbered rows and
         # keys, relink, sizes, room, the ledgers' order, Free Up Space).
         add_executable(kept_analysis_rules_test

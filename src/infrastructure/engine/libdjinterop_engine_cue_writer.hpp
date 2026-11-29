@@ -469,4 +469,31 @@ private:
     application::KeptEngineAnalysisStore *m_keptStore = nullptr;
 };
 
+// Why Restore Engine's Analysis would leave the row as it is rather than
+// put `kept` back: the one rule restoreEngineAnalysis() decides
+// ChangedSince by. NewerAnalysis: the player analysed the row again since
+// Seabass wrote it (never put back, forced or not); ChangedOnPlayer: its
+// grid, key or tempo was changed on the player since (put back only when
+// forced). None where it would go back, or the row holds the kept analysis
+// already. `now` is the row's columns with its overview file as the writer
+// reads them (readEngineOverviewFile() of
+// engineOverviewFileRelativePath() under the Engine Library folder).
+// Opens nothing: a view that reads the row read-only can ask it too. The
+// identity checks (row, file, library) are the caller's.
+struct EngineRestoreRefusal
+{
+    enum class Kind { None, NewerAnalysis, ChangedOnPlayer };
+    Kind kind = Kind::None;
+    std::string reason;
+};
+EngineRestoreRefusal keptEngineRestoreRefusal(const application::KeptEngineAnalysis &kept,
+                                              const application::EngineAnalysisColumns &now);
+// The overview file's place under the Engine Library folder for a row;
+// throws for a library uuid that cannot name a folder.
+std::string engineOverviewFileRelativePath(const std::string &libraryUuid, std::int64_t trackId);
+// An overview file read as the writer reads one: nullopt where there is
+// no file there, its bytes where there is; throws where one is there and
+// cannot be read.
+std::optional<std::string> readEngineOverviewFile(const std::string &engineLibraryPath, const std::string &relative);
+
 }  // namespace seabass::infrastructure::engine

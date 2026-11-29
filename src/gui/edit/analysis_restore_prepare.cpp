@@ -195,31 +195,6 @@ bool engineKeptFor(const PlaylistFile &file, const fs::path &root, const std::st
     return false;
 }
 
-// The grids the stick records as Seabass's beyond a track's own record
-// (every analysis ledger entry's, every kept record's), read once for a
-// prepare and only when a track's own record does not know its grid.
-struct SeabassGridsOnStick
-{
-    std::optional<std::set<std::string>> grids;
-
-    bool knows(const fs::path &root, const std::string &grid)
-    {
-        if (!grids) {
-            grids.emplace();
-            std::string error;
-            for (const auto &[key, entry] : infrastructure::local::readAnalysisLedger(root, &error)) {
-                if (!entry.rekordboxGrid.empty()) {
-                    grids->insert(entry.rekordboxGrid);
-                }
-            }
-            for (const std::string &one : infrastructure::local::keptRekordboxSeabassGrids(root, &error)) {
-                grids->insert(one);
-            }
-        }
-        return grids->count(grid) > 0;
-    }
-};
-
 // Why the track's analysis cannot go back because it was changed outside
 // Seabass since its original was kept: a kept .DAT whose grid on the
 // stick is neither that file's kept original's nor one Seabass wrote (as
@@ -248,8 +223,7 @@ std::string changedOutsideIn(const infrastructure::local::KeptRekordboxAnalysis 
         } catch (const std::exception &) {
             continue;
         }
-        if (now == original || std::find(record.seabassGrids.begin(), record.seabassGrids.end(), now) != record.seabassGrids.end()
-            || seabass.knows(root, now)) {
+        if (now == original || seabass.isSeabass(root, now, record)) {
             continue;
         }
         return "its beat grid in " + set.datPath
@@ -277,6 +251,31 @@ std::string otherAnalysisFileOf(const PlaylistFile &file, const infrastructure::
 }
 
 }  // namespace
+
+bool SeabassGridsOnStick::knows(const fs::path &root, const std::string &grid)
+{
+    if (!grids) {
+        grids.emplace();
+        std::string error;
+        for (const auto &[key, entry] : infrastructure::local::readAnalysisLedger(root, &error)) {
+            if (!entry.rekordboxGrid.empty()) {
+                grids->insert(entry.rekordboxGrid);
+            }
+        }
+        for (const std::string &one : infrastructure::local::keptRekordboxSeabassGrids(root, &error)) {
+            grids->insert(one);
+        }
+    }
+    return grids->count(grid) > 0;
+}
+
+bool SeabassGridsOnStick::isSeabass(const fs::path &root, const std::string &grid,
+                                    const infrastructure::local::KeptRekordboxRecord &record)
+{
+    return !grid.empty()
+           && (std::find(record.seabassGrids.begin(), record.seabassGrids.end(), grid) != record.seabassGrids.end()
+               || knows(root, grid));
+}
 
 PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &request,
                                                const application::CancellationToken &cancel)

@@ -206,6 +206,40 @@ from day one.
   ledger line, stay for Restore Engine's Analysis. `seabass-cli kept-analysis` counts what
   is kept on a stick.
 
+  **The original beside the analysis now** (added 2026-11-29), shown only
+  with Experimental on: the zoomed waveform opened from a track's details
+  has, for a track with an original kept, a box beside its controls:
+  "Seabass" (or "Now", where the stick does not record the grid in the
+  library as one Seabass wrote, by the rule Restore goes by: the kept
+  record, the analysis ledger, any other record; always for Engine),
+  "Original
+  (rekordbox)" or "Original (Engine)", and Both, the two stacked in step.
+  rekordbox's original is the kept set of the analysis file the shown
+  row names. An original that is kept but cannot be shown is in the box,
+  switched off, with the reason: of the audio file before it changed (its
+  size), of another Engine row, file or library (what Restore Engine's
+  Analysis checks too), cannot be read, or the row names another analysis
+  file than the one kept. An Engine original that Restore Engine's
+  Analysis would leave as it is (the player analysed the row again since,
+  or its grid, key or tempo was changed on the player; the same rule and
+  words as that restore's) is shown, its entry saying it cannot go back
+  and why; where that cannot be read, it says it is not known. One no
+  rekordbox record names (Copy Beat Grids', or Analyse again's with
+  nothing of rekordbox's kept) says it is not put back by Restore
+  original analysis. The entry is a moment's view: the restore asks
+  again. Device Library Plus rows have
+  no such side: a OneLibrary row plays with no analysis read (the player
+  reads rekordbox's and Engine's only), so there is nothing to set an
+  original beside.
+  The original is read on a worker from the kept bytes alone, through the
+  readers the library's own analysis goes through (`OriginalAnalysisView`:
+  rekordbox's kept .DAT, .EXT and .2EX served from memory, Engine's kept
+  beatData and trackData through libdjinterop's decoders), so it is drawn
+  as it was drawn before Analyse again; nothing is written. It is a view
+  of the same track: choosing it loads nothing, the player plays on, and
+  the zoom and place stay. Engine's zoomed waveform is made from the
+  audio file, so Engine's original differs in its grid alone.
+
   Free Up Space lists what is kept, with its size: per track about 235 kB
   for rekordbox's (measured on a rekordbox 7 collection, median; up to
   about 320 kB) and 2 to 8 kB for Engine's. Removing it deletes the grids
