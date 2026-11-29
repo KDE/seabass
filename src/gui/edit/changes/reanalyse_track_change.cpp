@@ -297,6 +297,11 @@ struct ReanalysisNotes
     // The tracks left alone whose rows name other analysis files than the
     // ones their original was kept from.
     std::map<QString, bool> filesMoved;
+    // The tracks left alone whose export.pdb rows a change earlier in the
+    // save added or took away, and those a row of which names an analysis
+    // file that was not the track's when it was analysed.
+    std::map<QString, bool> rowsChanged;
+    std::map<QString, bool> undeclaredFile;
 };
 
 ReanalysisNotes &saveNotesOf(SaveContext &ctx)
@@ -359,6 +364,26 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                                             "them), and Seabass leaves them alone. Removing the kept originals in Free "
                                             "Up Space lets Seabass analyse them again; that discards the originals "
                                             "Seabass kept.")
+                                 .arg(n));
+            }
+            if (const int n = skipped(notes->rowsChanged); n > 0) {
+                ctx.addSummaryNote(
+                    n == 1 ? QStringLiteral("One track was not analysed again: a change earlier in this save gave it "
+                                            "other rows in rekordbox, and Seabass left it as it was. Analyse it again "
+                                            "now that the save is done.")
+                           : QStringLiteral("%1 tracks were not analysed again: a change earlier in this save gave "
+                                            "them other rows in rekordbox, and Seabass left them as they were. "
+                                            "Analyse them again now that the save is done.")
+                                 .arg(n));
+            }
+            if (const int n = skipped(notes->undeclaredFile); n > 0) {
+                ctx.addSummaryNote(
+                    n == 1 ? QStringLiteral("One track was not analysed again: a row of it in rekordbox names an "
+                                            "analysis file it did not name when it was analysed, and Seabass left it "
+                                            "as it was. Analyse it again.")
+                           : QStringLiteral("%1 tracks were not analysed again: a row of each in rekordbox names an "
+                                            "analysis file it did not name when it was analysed, and Seabass left "
+                                            "them as they were. Analyse them again.")
                                  .arg(n));
             }
             if (const int n = skipped(notes->cannotTellRecord); n > 0) {
@@ -892,6 +917,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         const auto undeclared = [&](const std::string &file) {
             leftAlone("left as it is, nothing written: a row now names the analysis file " + file
                       + ", which was not one of the track's when it was analysed");
+            saveNotesOf(ctx).undeclaredFile[id()] = true;
             return ChangeOutcome::skip();
         };
         if (!pioneer.empty() && isFile(exportPdbUnder(pioneer))) {
@@ -1143,6 +1169,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 leftAlone("left as it is, nothing written: its rows in export.pdb changed in this save since they "
                           "were looked at (" + std::to_string(lookedAt.size()) + " then, "
                           + std::to_string(toWriteIds.size()) + " now)");
+                saveNotesOf(ctx).rowsChanged[id()] = true;
                 return ChangeOutcome::skip();
             }
         }
