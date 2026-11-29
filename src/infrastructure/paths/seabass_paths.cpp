@@ -4,8 +4,10 @@
 
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/long_paths.hpp"
 
 #include <cstdlib>
+#include <system_error>
 #include <cstring>
 
 #if defined(_WIN32)
@@ -106,6 +108,26 @@ std::string normalStickRoot(const std::string &stickRoot)
 std::string normalStickRootForCatalogPath(const std::string &catalogPath)
 {
     return normalStickRoot(pathToUtf8(pathFromUtf8(normalStickRoot(catalogPath)).parent_path()));
+}
+
+std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b)
+{
+    try {
+        const fs::path first = longPathSafe(pathFromUtf8(a));
+        const fs::path second = longPathSafe(pathFromUtf8(b));
+        std::error_code ec;
+        if (!fs::exists(first, ec) || ec || !fs::exists(second, ec) || ec) {
+            return std::nullopt;
+        }
+        const bool same = fs::equivalent(first, second, ec);
+        if (ec) {
+            return std::nullopt;
+        }
+        return same;
+    } catch (const std::exception &) {
+        // A path that is not UTF-8, or no memory to spell it.
+        return std::nullopt;
+    }
 }
 
 fs::path stickDir(const fs::path &stickRoot)

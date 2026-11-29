@@ -135,7 +135,10 @@ std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot,
 // lexically as the reader joins it, has the file's
 // application::normalizedPathKey, so "../Contents//x.mp3", an absolute
 // path or another letter case is found for the file as the reader lists
-// it. Every one of them is the file. With them the rows
+// it. A row whose joined path is spelled otherwise than the file is not
+// the file's when the filesystem says the two are two files, both there
+// (a case-sensitive stick can hold "A.mp3" beside "a.mp3"); when either
+// is not there, or it cannot tell, the key decides. With them the rows
 // engineTrackIdsForFile() finds, so no lookup finds fewer rows than that
 // one. Ascending by id. Reads every row's path once rather than once per
 // file.
@@ -174,6 +177,9 @@ private:
     std::optional<std::int64_t> m_sequence;
     bool m_read = false;
     std::map<std::string, std::vector<std::int64_t>> m_idsByKey;
+    // By (a row's joined path, the file asked for): whether they open one
+    // file, where the filesystem could tell.
+    std::map<std::pair<std::string, std::string>, bool> m_sameFile;
 };
 
 // Points every Track row for `filePath` at `newFilePath` instead (#103),

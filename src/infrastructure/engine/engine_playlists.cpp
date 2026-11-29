@@ -7,7 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <climits>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -255,17 +255,31 @@ std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot,
 namespace
 {
 
-// normalizedPathKey of the path the Engine reader makes of a row's
-// stored path: joined to the library folder and normalised lexically.
-// Empty when it cannot be made (bytes that are not UTF-8, which the
-// reader could not list either).
-std::string readersKey(const std::filesystem::path &library, const std::string &stored)
+// The path the Engine reader makes of a row's stored path: joined to the
+// library folder and normalised lexically. Empty when it cannot be made
+// (bytes that are not UTF-8, which the reader could not list either).
+std::string readersPath(const std::filesystem::path &library, const std::string &stored)
 {
     try {
-        return application::normalizedPathKey(pathToUtf8((library / pathFromUtf8(stored)).lexically_normal()));
+        return pathToUtf8((library / pathFromUtf8(stored)).lexically_normal());
     } catch (const std::exception &) {
         return {};
     }
+}
+
+// normalizedPathKey of `path`, empty when it cannot be made.
+std::string keyOf(const std::string &path)
+{
+    try {
+        return path.empty() ? std::string() : application::normalizedPathKey(path);
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+std::string readersKey(const std::filesystem::path &library, const std::string &stored)
+{
+    return keyOf(readersPath(library, stored));
 }
 
 // A read-only connection to one m.db, closed with this.
@@ -377,18 +391,32 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
     }
 
     std::set<std::int64_t> ids;
-    std::string wanted;
-    try {
-        wanted = application::normalizedPathKey(filePath);
-    } catch (const std::exception &) {
-    }
+    const std::string wanted = keyOf(filePath);
+    // A row's spelling other than the file's whose file the filesystem
+    // says is another one, both there; asked once a pair where it could
+    // tell.
+    const auto twoFiles = [&](const std::string &joined, const std::string &file) {
+        if (joined == file) {
+            return false;
+        }
+        const std::pair<std::string, std::string> question{joined, file};
+        if (const auto known = m_sameFile.find(question); known != m_sameFile.end()) {
+            return !known->second;
+        }
+        const std::optional<bool> same = paths::sameFileOnStick(joined, file);
+        if (same) {
+            m_sameFile.emplace(question, *same);
+        }
+        return same.has_value() && !*same;
+    };
     if (!wanted.empty()) {
         if (const auto kept = m_idsByKey.find(wanted); kept != m_idsByKey.end()) {
             for (const std::int64_t id : kept->second) {
                 db.each(
                     "SELECT path FROM Track WHERE id = ?1", [&](sqlite3_stmt *stmt) { sqlite3_bind_int64(stmt, 1, id); },
                     [&](sqlite3_stmt *stmt) {
-                        if (readersKey(library, columnText(stmt, 0)) == wanted) {
+                        const std::string joined = readersPath(library, columnText(stmt, 0));
+                        if (keyOf(joined) == wanted && !twoFiles(joined, filePath)) {
                             ids.insert(id);
                         }
                     });

@@ -209,7 +209,11 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         // separator, a "." or another letter case is the same file there
         // as here. export.pdb and Engine through the lookups every change
         // finds a file's rows by (PdbRowWriter::trackIdsForFile(),
-        // EngineTrackFileIndex), OneLibrary by its rows' paths here.
+        // EngineTrackFileIndex), OneLibrary by its rows' paths here. Those
+        // two leave out a row in another spelling whose file the
+        // filesystem says is another one (a case-sensitive stick holding
+        // "A.mp3" beside "a.mp3"); OneLibrary's rows here go by the key
+        // alone.
         //
         // One rule for all three libraries, before anything is removed:
         // every row of the file's key is the file, however many spellings

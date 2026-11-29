@@ -795,8 +795,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto playlist = pdbPlaylistId(rows, m_playlist);
             // Every row the reader lists for the file, in any spelling, is
-            // the file: the entry goes to the first, as it went to the
-            // first of two rows of one spelling before.
+            // the file: the entry goes to the first, which is a row in the
+            // file's exact spelling where there is one (trackIdsForFile()),
+            // the row OneLibrary's lookup takes too.
             const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
             if (playlist && folderAt(rows.playlistTree(), m_playlist)) {
                 leftAlone.push_back("rekordbox's \"" + m_playlist + "\" is a folder, not a playlist");

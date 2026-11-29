@@ -2907,29 +2907,31 @@ std::string trimmedPath(std::string path)
     return path;
 }
 
-// normalizedPathKey of `storedPath`, a row's file_path, joined to the
-// stick at `stickRoot` as the readers join it (trackFilePathOnStick()):
-// the key the readers list the row's file under. Empty when there is no
-// path, or it cannot be made (bytes that are not UTF-8, which the
-// readers could not list either).
-std::string readersFileKey(const std::string &stickRoot, const std::string &storedPath)
+// `storedPath`, a row's file_path, joined to the stick at `stickRoot` as
+// the readers join it (trackFilePathOnStick()), and the
+// normalizedPathKey the readers list the row's file under. Both empty
+// when there is no path, or it cannot be made (bytes that are not UTF-8,
+// which the readers could not list either).
+std::pair<std::string, std::string> readersFile(const std::string &stickRoot, const std::string &storedPath)
 {
     const std::string trimmed = trimmedPath(storedPath);
     if (trimmed.empty()) {
         return {};
     }
     try {
-        return application::normalizedPathKey(trackFilePathOnStick(stickRoot, trimmed));
+        std::string joined = trackFilePathOnStick(stickRoot, trimmed);
+        std::string key = application::normalizedPathKey(joined);
+        return {std::move(joined), std::move(key)};
     } catch (const std::exception &) {
         return {};
     }
 }
 
-void noteFileKey(std::map<std::string, std::vector<uint32_t>> &ids, const std::string &stickRoot, uint32_t id,
-                 const std::string &storedPath)
+void noteFileKey(std::map<std::string, std::vector<std::pair<uint32_t, std::string>>> &rows,
+                 const std::string &stickRoot, uint32_t id, const std::string &storedPath)
 {
-    if (const std::string key = readersFileKey(stickRoot, storedPath); !key.empty()) {
-        ids[key].push_back(id);
+    if (auto [joined, key] = readersFile(stickRoot, storedPath); !key.empty()) {
+        rows[key].emplace_back(id, std::move(joined));
     }
 }
 
@@ -2958,7 +2960,7 @@ void PdbRowWriter::noteTrackRow(TrackTableIndex &index, uint32_t id, const std::
     index.byPathKey[application::normalizedPathKey(path)].insert(order);
     index.idsByPath[trimmedPath(path)].push_back(id);
     if (index.byFileKey.stickRoot) {
-        noteFileKey(index.byFileKey.ids, *index.byFileKey.stickRoot, id, path);
+        noteFileKey(index.byFileKey.rows, *index.byFileKey.stickRoot, id, path);
     }
     try {
         index.byAnalysisKey[application::normalizedPathKey(analyzePath())].insert(order);
@@ -2997,6 +2999,18 @@ void PdbRowWriter::noteEntryRow(EntryTableIndex &index, uint32_t playlistId, uin
     EntryTableIndex::Playlist &playlist = index.byPlaylist[playlistId];
     playlist.highestEntryIndex = std::max(playlist.highestEntryIndex, entryIndex);
     playlist.trackIds.insert(trackId);
+}
+
+void PdbRowWriter::fileKeysFor(TrackTableIndex &index, const std::string &stickRoot)
+{
+    if (index.byFileKey.stickRoot == stickRoot) {
+        return;
+    }
+    index.byFileKey = {};
+    index.byFileKey.stickRoot = stickRoot;
+    for (const auto &[order, row] : index.rowsInOrder) {
+        noteFileKey(index.byFileKey.rows, stickRoot, row.first, row.second);
+    }
 }
 
 PdbRowWriter::TrackTableIndex &PdbRowWriter::trackIndex() const
@@ -3182,6 +3196,11 @@ std::string PdbRowWriter::indexMismatchForTesting() const
     PdbRowWriter fresh = *this;
     fresh.m_index = {};
     fresh.buildIndexForTesting();
+    // The rows by file for the stick root this index has them for, so
+    // the two are compared.
+    if (m_index.tracks && m_index.tracks->byFileKey.stickRoot && fresh.m_index.tracks) {
+        fileKeysFor(*fresh.m_index.tracks, *m_index.tracks->byFileKey.stickRoot);
+    }
     std::string mismatch;
     const auto differs = [&](const std::string &part) { mismatch += (mismatch.empty() ? "" : ", ") + part; };
     if (m_index.tracks && !(*m_index.tracks == *fresh.m_index.tracks)) {
@@ -4091,15 +4110,57 @@ std::vector<uint32_t> PdbRowWriter::trackIdsWithFilePath(const std::string &path
 
 std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const
 {
+    // The exact lookup the changes made before, first: "/" and the file
+    // relative to the PIONEER folder's parent, or the file as given when
+    // that cannot be made.
+    std::vector<uint32_t> ids;
+    std::string exact;
+    try {
+        std::error_code ec;
+        const auto relative = fs::relative(pathFromUtf8(file), pathFromUtf8(pioneerRoot).parent_path(), ec);
+        exact = ec ? file : "/" + pathToGenericUtf8(relative);
+    } catch (const std::exception &) {
+        // Bytes that are not UTF-8: no spelling to look up.
+    }
+    if (!exact.empty()) {
+        ids = trackIdsWithFilePath(exact);
+    }
+
     std::string wanted;
     try {
         wanted = application::normalizedPathKey(file);
     } catch (const std::exception &) {
-        return {};
+        return ids;
     }
     if (wanted.empty()) {
-        return {};
+        return ids;
     }
+    // A row found by its key, unless it is one of those already or the
+    // filesystem says its spelling and the file's are two files.
+    const auto take = [&](uint32_t id, const std::string &joined, std::map<std::pair<std::string, std::string>, bool> *asked) {
+        if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
+            return;
+        }
+        if (joined != file) {
+            const std::pair<std::string, std::string> question{joined, file};
+            std::optional<bool> same;
+            if (asked) {
+                if (const auto known = asked->find(question); known != asked->end()) {
+                    same = known->second;
+                }
+            }
+            if (!same) {
+                same = paths::sameFileOnStick(joined, file);
+                if (asked && same) {
+                    asked->emplace(question, *same);
+                }
+            }
+            if (same && !*same) {
+                return;
+            }
+        }
+        ids.push_back(id);
+    };
     // The readers' spelling of the stick root, so a row joins to the
     // same path here as there.
     const std::string stickRoot = paths::normalStickRootForCatalogPath(pioneerRoot);
@@ -4108,20 +4169,17 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
         if (!tracks.unreadablePath.empty()) {
             std::rethrow_exception(tracks.unreadablePath.begin()->second.error);
         }
-        if (tracks.byFileKey.stickRoot != stickRoot) {
-            tracks.byFileKey = {};
-            tracks.byFileKey.stickRoot = stickRoot;
-            for (const auto &[order, row] : tracks.rowsInOrder) {
-                noteFileKey(tracks.byFileKey.ids, stickRoot, row.first, row.second);
+        fileKeysFor(tracks, stickRoot);
+        if (const auto found = tracks.byFileKey.rows.find(wanted); found != tracks.byFileKey.rows.end()) {
+            for (const auto &[id, joined] : found->second) {
+                take(id, joined, &tracks.byFileKey.sameFile);
             }
         }
-        const auto found = tracks.byFileKey.ids.find(wanted);
-        return found == tracks.byFileKey.ids.end() ? std::vector<uint32_t>() : found->second;
+        return ids;
     }
-    std::vector<uint32_t> ids;
     for (const auto &[id, path] : trackFilePaths()) {
-        if (readersFileKey(stickRoot, path) == wanted) {
-            ids.push_back(id);
+        if (const auto [joined, key] = readersFile(stickRoot, path); key == wanted) {
+            take(id, joined, nullptr);
         }
     }
     return ids;

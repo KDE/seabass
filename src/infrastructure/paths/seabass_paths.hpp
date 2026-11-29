@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 
 // Every location Seabass writes to, in one place.
@@ -58,6 +59,13 @@ std::string normalStickRoot(const std::string &stickRoot);
 // parent_path() of "D:/PIONEER/" is the PIONEER folder itself, and of
 // "STICK/./PIONEER" is "STICK/.".
 std::string normalStickRootForCatalogPath(const std::string &catalogPath);
+
+// Whether two spellings of a path on the stick open one file, as the
+// filesystem says (#152): true or false when both are there and it can
+// tell, nullopt when either is not there or it cannot tell. On FAT32 and
+// exFAT "Contents/A.mp3" and "Contents/a.mp3" are one file; a
+// case-sensitive filesystem can hold them as two. Never throws.
+std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b);
 
 // <stick>/Seabass
 fs::path stickDir(const fs::path &stickRoot);

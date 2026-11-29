@@ -572,14 +572,27 @@ public:
     // the stick whose PIONEER folder is `pioneerRoot` (the real one, also
     // when this writer edits a scratch copy): every row whose file_path,
     // joined to the stick as the readers join it (trackFilePathOnStick()),
-    // has the file's application::normalizedPathKey, in table order. So a
-    // row stored as "//Contents/x.mp3", "/Contents/./x.mp3" or in another
-    // letter case is found for the file, as the readers list it. Every
-    // one of them is the file; more than one when the file was imported
-    // twice or is stored in two spellings. The first call for a stick
-    // reads every row's path once; the answer is kept and follows the
-    // rows this writer adds or removes after. Throws as
-    // trackIdsWithFilePath() does when a row's file_path cannot be read.
+    // has the file's application::normalizedPathKey. So a row stored as
+    // "//Contents/x.mp3", "/Contents/./x.mp3" or in another letter case
+    // is found for the file, as the readers list it; more than one when
+    // the file was imported twice or is stored in two spellings.
+    //
+    // A row whose joined path is spelled otherwise than `file` is not the
+    // file's when the filesystem says the two are two files, both there
+    // (a case-sensitive stick can hold "A.mp3" beside "a.mp3"); when
+    // either is not there, or it cannot tell, the key decides.
+    //
+    // With them, first, the rows trackIdsWithFilePath() finds for "/" and
+    // `file` relative to the stick (std::filesystem::relative(), through
+    // links), as the changes looked a file up before: no file has fewer
+    // rows here than there. Those rows first, then the others in table
+    // order, each once, so a caller taking one row takes the file's
+    // exact spelling where it has one, as OneLibrary's lookup does.
+    //
+    // The first call for a stick reads every row's path once; the answer
+    // is kept and follows the rows this writer adds or removes after.
+    // Throws as trackIdsWithFilePath() does when a row's file_path cannot
+    // be read.
     std::vector<uint32_t> trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const;
     // Every present track row's id and file_path as stored, space padding
     // trimmed, in table order: for a caller that matches rows to a file by
@@ -857,17 +870,25 @@ private:
         std::map<std::string, std::set<std::uint64_t>> byAnalysisKey;
         // Ids by file_path as stored, trailing blanks trimmed, in order.
         std::map<std::string, std::vector<uint32_t>> idsByPath;
-        // Ids by the file a row names, for trackIdsForFile(): by
-        // normalizedPathKey of file_path joined to `stickRoot` as the
-        // readers join it, in order. Made by the first call for a stick
-        // root and kept up to date by noteTrackRow() from then on. Made
-        // from rowsInOrder, which is compared, so it is not compared
-        // itself: an index built fresh has none until it is asked.
+        // The rows by the file they name, for trackIdsForFile(): each
+        // row's id and file_path joined to `stickRoot` as the readers join
+        // it, by that path's normalizedPathKey, in order. Made by the
+        // first call for a stick root and kept up to date by
+        // noteTrackRow() from then on. Compared only when both sides were
+        // made for one stick root (indexMismatchForTesting() makes the
+        // fresh side's for the root this one has); `sameFile`, what the
+        // filesystem said of two spellings, is not compared.
         struct FileKeys
         {
             std::optional<std::string> stickRoot;
-            std::map<std::string, std::vector<uint32_t>> ids;
-            bool operator==(const FileKeys &) const { return true; }
+            std::map<std::string, std::vector<std::pair<uint32_t, std::string>>> rows;
+            // By (a row's joined path, the file asked for): whether they
+            // open one file, where the filesystem could tell.
+            std::map<std::pair<std::string, std::string>, bool> sameFile;
+            bool operator==(const FileKeys &other) const
+            {
+                return !stickRoot || !other.stickRoot || *stickRoot != *other.stickRoot || rows == other.rows;
+            }
         };
         FileKeys byFileKey;
         // Places of the rows whose file_path, or (of a row whose file_path
@@ -908,6 +929,9 @@ private:
     static void noteNameRow(NameTableIndex &index, uint32_t id, const std::string &name, RowAt at);
     static void noteAlbumRow(AlbumTableIndex &index, uint32_t id, uint32_t artistId, const std::string &name, RowAt at);
     static void noteEntryRow(EntryTableIndex &index, uint32_t playlistId, uint32_t trackId, uint32_t entryIndex);
+    // The index's rows by file for the stick at `stickRoot`, made afresh
+    // from rowsInOrder when it was made for another root or none.
+    static void fileKeysFor(TrackTableIndex &index, const std::string &stickRoot);
     TrackTableIndex &trackIndex() const;
     NameTableIndex &nameIndex(uint32_t tableType) const;
     AlbumTableIndex &albumIndex() const;

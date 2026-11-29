@@ -28,10 +28,11 @@ namespace seabass::gui
 //
 // The row is named by its Engine id and confirmed by its file: at apply
 // time the id has to be one of the rows the Engine reader lists for the
-// row's filePath (the save's EngineTrackFileIndex, in its write root). No row for the file any
-// more is a skip (gone since the scan). A file whose rows do not include
-// the id fails the change: the library changed under the page, and
-// removing whatever now names the file is not what was asked.
+// row's filePath (the save's EngineTrackFileIndex, in its write root). No
+// row for the file any more is a skip (gone since the scan). A file whose
+// rows do not include the id fails the change: the library changed under
+// the page, and removing whatever now names the file is not what was
+// asked.
 //
 // Writes the save's one Engine write session, backs up m.db, refuses
 // Engine 1.x. After the removal no row of any table names the id, or the
