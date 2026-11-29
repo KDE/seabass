@@ -246,11 +246,17 @@ build_sqlcipher() {  # <arch> <prefix>, with that arch's OpenSSL already in <pre
 # and complains of it for every such track. PNG needs zlib, the system's,
 # and so do compressed tags. LGPL: nothing here asks for the GPL or the
 # non-free parts.
+#
+# The rare ones are in as well (MPEG Layer I and II under an .mp3 name,
+# ADPCM in WAV, IMA and MACE in AIFF-C, AC-3 in MP4): a distribution's
+# FFmpeg on Linux reads them, and a file that analyses there must not
+# fail on a Mac.
 ffmpeg_demuxers=(mp3 flac mov ogg wav aiff aac)
-ffmpeg_decoders=(mp3float mp3 flac aac alac vorbis opus mjpeg png
+ffmpeg_decoders=(mp3float mp3 mp2float mp2 mp1float mp1 flac aac alac vorbis opus ac3 eac3
+    adpcm_ms adpcm_ima_wav adpcm_ima_qt mace3 mace6 mjpeg png
     pcm_u8 pcm_s8 pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_s32be
     pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
-ffmpeg_parsers=(mpegaudio flac aac vorbis opus mjpeg png)
+ffmpeg_parsers=(mpegaudio flac aac vorbis opus ac3 mjpeg png)
 build_ffmpeg() {  # <arch> <prefix>
     local a="$1" p="$2" demuxers decoders parsers dir name upper
     demuxers="$(IFS=,; echo "${ffmpeg_demuxers[*]}")"
