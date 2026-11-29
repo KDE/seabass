@@ -68,18 +68,18 @@ SeabassDialog {
                     id: warnColumn
                     Layout.fillWidth: true
                     spacing: 4
-                    Label {
+                    SelectableText {
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
+                        wrapMode: TextEdit.WordWrap
                         color: Theme.dangerText
                         font.family: Theme.titleFamily
                         font.weight: Font.Bold
                         font.pointSize: Theme.fontMedium
                         text: dialog.warningTitle
                     }
-                    Label {
+                    SelectableText {
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
+                        wrapMode: TextEdit.WordWrap
                         color: Theme.dangerText
                         text: dialog.warningText
                     }
@@ -98,10 +98,10 @@ SeabassDialog {
             Layout.fillWidth: true
             driveName: dialog.driveName
         }
-        Label {
+        SelectableText {
             visible: dialog.needsTypedConfirmation
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.textMuted
             text: "Type " + dialog.confirmTarget + " to confirm"
         }

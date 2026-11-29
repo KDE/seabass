@@ -164,7 +164,6 @@ Item {
     SeabassDialog {
         id: cloneSourceDialog
         objectName: "cloneSourceDialog"
-        parent: Overlay.overlay
         severity: SeabassDialog.Question
         title: "Copy which stick onto " + (root.label.length > 0 ? root.label : "this stick") + "?"
         standardButtons: Dialog.Cancel

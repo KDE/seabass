@@ -158,9 +158,10 @@ HealthCheckPage {
         id: conflictResolvePopup
         modal: true
         focus: true
-        // Centred in the page body, which sits centred in the page.
-        x: Theme.snap((parent.width - width) / 2)
-        y: Theme.snap((parent.height - height) / 2)
+        // Centred on the window, like every dialog.
+        parent: Overlay.overlay
+        x: parent ? Theme.snap((parent.width - width) / 2) : 0
+        y: parent ? Theme.snap((parent.height - height) / 2) : 0
         width: 520
 
         property string trackALabel: ""

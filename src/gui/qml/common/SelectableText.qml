@@ -34,13 +34,35 @@ TextEdit {
     font.pointSize: Theme.fontNormal
     Layout.fillWidth: true
 
+    // Read out as text, not as a field to type in.
+    Accessible.role: Accessible.StaticText
+    Accessible.name: selectable.text
+    Accessible.readOnly: true
+
+    // What Ctrl+C with nothing selected and a right click copy: all of
+    // the text shown. A caller that shows only part of its text
+    // (SelectableLine, elided) hands in a function copying all of it.
+    property var copyWhole: function() {
+        selectable.selectAll();
+        selectable.copy();
+        selectable.deselect();
+    }
+
+    // True from a left press on the text to its release. A SeabassDialog
+    // watches it on the text that has the focus: a press and release that
+    // leaves nothing selected hands the keyboard back to where it was.
+    // Passive: the TextEdit still takes the press and selects by it.
+    readonly property bool held: heldWatch.active
+    PointHandler {
+        id: heldWatch
+        acceptedButtons: Qt.LeftButton
+    }
+
     // Ctrl+C without needing a selection first: a failure message is
     // read as one thing, so copying it should be one gesture.
     Keys.onPressed: function(event) {
         if (event.matches(StandardKey.Copy) && !selectable.selectedText) {
-            selectable.selectAll();
-            selectable.copy();
-            selectable.deselect();
+            selectable.copyWhole();
             event.accepted = true;
         }
     }
@@ -50,9 +72,7 @@ TextEdit {
         acceptedButtons: Qt.RightButton
         cursorShape: Qt.IBeamCursor
         onClicked: {
-            selectable.selectAll();
-            selectable.copy();
-            selectable.deselect();
+            selectable.copyWhole();
             copiedHint.show();
         }
     }

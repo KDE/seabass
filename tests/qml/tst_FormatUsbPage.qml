@@ -356,6 +356,39 @@ TestCase {
         compare(findChild(page, "formatAcceptButton").enabled, true);
     }
 
+    // With the drive's name typed and Format Drive enabled, Return on
+    // text selected in the dialog's body does not format: the default is
+    // Cancel, the last button.
+    function test_returnOnSelectedTextDoesNotFormat() {
+        const disk = makeDisk({label: "TESTSTICK", hasNoFilesystem: false});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: makeFakeController([disk])});
+        verify(page !== null);
+        page.applySelection(0);
+        const confirmDialog = findChild(page, "confirmDialog");
+        const confirmField = findChild(page, "confirmField");
+        const acceptButton = findChild(page, "formatAcceptButton");
+        confirmDialog.open();
+        tryVerify(function() { return confirmDialog.opened; });
+        confirmField.forceActiveFocus();
+        confirmField.text = "TESTSTICK";
+        compare(acceptButton.enabled, true, "the typed name enables Format Drive");
+        verify(confirmDialog.footerDefaultButton !== acceptButton, "Format Drive is not the default");
+
+        const label = findChild(page, "confirmDialogDoubleCheckLabel");
+        verify(waitForPolish(label.Window.window));
+        // Selected without the pointer: after a drag over this page the
+        // Breeze widget style crashes when the process exits (its exit
+        // handler stops an animation whose target is gone), under the
+        // desktop style on a Plasma session.
+        label.forceActiveFocus();
+        label.select(0, 4);
+        verify(label.selectedText.length > 0, "part of the statement is selected: " + label.selectedText);
+        verify(label.activeFocus, "and it has the focus");
+        keyClick(Qt.Key_Return);
+        compare(page.controller.lastFormatCall, null, "Return on the selected statement formats nothing");
+        tryCompare(confirmDialog, "visible", false, 5000, "Return pressed Cancel, which closes the dialog");
+    }
+
     // Going through the confirm flow calls the controller's format() with
     // exactly the expected (wholeDiskPath, filesystem, label) args --
     // proves the wiring without ever touching a real device. Uses

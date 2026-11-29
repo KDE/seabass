@@ -69,11 +69,59 @@ Item {
 
     onBusyChanged: {
         if (root.busy) {
+            root.movedByHand = false;
             root._startTimeMs = Date.now();
             root._nowMs = root._startTimeMs;
             etaTimer.restart();
+            root.focusBeforeText = root.Window.activeFocusItem;
+            root.textHoldsFocus = false;
         } else {
             etaTimer.stop();
+            root.giveFocusBack();
+        }
+    }
+
+    // --- The keyboard after the overlay ---
+    //
+    // The title and the report's texts take the focus when pressed, so
+    // Ctrl+C copies what is selected. When the overlay stops being busy
+    // with one of them holding the focus, the item that had it before is
+    // given it back. Followed only while busy: hiding the overlay moves
+    // the focus off its texts before or after onBusyChanged runs, and
+    // that move is not one to follow.
+    property Item focusBeforeText: null
+    property bool textHoldsFocus: false
+    function holdsInColumn(item) {
+        for (let at = item; at; at = at.parent) {
+            if (at === column) {
+                return true;
+            }
+        }
+        return false;
+    }
+    Connections {
+        target: root.Window
+        function onActiveFocusItemChanged() {
+            const item = root.Window.activeFocusItem;
+            if (!root.busy || !item) {
+                return;
+            }
+            if (root.holdsInColumn(item)) {
+                root.textHoldsFocus = item.readOnly === true;
+            } else {
+                root.focusBeforeText = item;
+                root.textHoldsFocus = false;
+            }
+        }
+    }
+    function giveFocusBack() {
+        if (!root.textHoldsFocus) {
+            return;
+        }
+        root.textHoldsFocus = false;
+        const item = root.focusBeforeText;
+        if (item && item.visible) {
+            item.forceActiveFocus();
         }
     }
 
@@ -92,13 +140,71 @@ Item {
         opacity: 0.72
     }
 
+    // --- Where the column sits ---
+    //
+    // On the window's centre, not this overlay's: on a page with a tall
+    // header the content area's centre is low in the window. Kept inside
+    // the overlay all the same. Dragging the scrim moves the column,
+    // inside the overlay, until the next time the overlay turns busy,
+    // which centres it again.
+    property bool movedByHand: false
+    property real movedX: 0
+    property real movedY: 0
+    // Where the window's centre is in this overlay's coordinates: the
+    // window's middle less this overlay's position in the window, summed
+    // over its ancestors so the binding follows the overlay as anything
+    // above it moves (a header growing, a page sliding in). Scale and
+    // rotation are not taken into account; no page applies either.
+    readonly property point windowCentre: {
+        const window = root.Window.window;
+        if (!window) {
+            return Qt.point(root.width / 2, root.height / 2);
+        }
+        let left = 0;
+        let top = 0;
+        for (let item = root; item; item = item.parent) {
+            left += item.x;
+            top += item.y;
+        }
+        return Qt.point(window.width / 2 - left, window.height / 2 - top);
+    }
+    function placeWithin(value, size, room) {
+        return Math.max(Math.min(0, room - size), Math.min(value, Math.max(0, room - size)));
+    }
+
     MouseArea {
         // Absorbs clicks/hover so nothing scrollable/clickable underneath
         // reacts while this is up, even for controls that don't otherwise
-        // bind their own `enabled` to busy.
+        // bind their own `enabled` to busy. A drag on it moves the column.
+        id: scrimArea
+        objectName: "busyOverlayScrim"
         anchors.fill: parent
         hoverEnabled: true
         preventStealing: true
+        property point pressedAt: Qt.point(0, 0)
+        property point columnAt: Qt.point(0, 0)
+        property bool dragging: false
+        onPressed: (mouse) => {
+            scrimArea.pressedAt = Qt.point(mouse.x, mouse.y);
+            scrimArea.columnAt = Qt.point(column.x, column.y);
+            scrimArea.dragging = false;
+        }
+        onPositionChanged: (mouse) => {
+            if (!scrimArea.pressed) {
+                return;
+            }
+            const dx = mouse.x - scrimArea.pressedAt.x;
+            const dy = mouse.y - scrimArea.pressedAt.y;
+            if (!scrimArea.dragging
+                    && Math.abs(dx) < Qt.styleHints.startDragDistance
+                    && Math.abs(dy) < Qt.styleHints.startDragDistance) {
+                return;
+            }
+            scrimArea.dragging = true;
+            root.movedX = scrimArea.columnAt.x + dx;
+            root.movedY = scrimArea.columnAt.y + dy;
+            root.movedByHand = true;
+        }
         onClicked: {}
     }
 
@@ -109,10 +215,16 @@ Item {
     // copies that had drifted into three slightly different bars.
     //
     // The overlay's own job is what is left: dimming the page, holding
-    // the label above the report, and keeping it centred.
+    // the label above the report, and placing it (see windowCentre).
     ColumnLayout {
         id: column
-        anchors.centerIn: parent
+        objectName: "busyOverlayColumn"
+        // `root` is null while a page tears the overlay down, and the
+        // column's size changes on the way out.
+        x: root ? Theme.snap(root.placeWithin(root.movedByHand ? root.movedX : root.windowCentre.x - column.width / 2,
+                                              column.width, root.width)) : 0
+        y: root ? Theme.snap(root.placeWithin(root.movedByHand ? root.movedY : root.windowCentre.y - column.height / 2,
+                                              column.height, root.height)) : 0
         // The whole column, title too, is what a toast keeps clear of
         // (#122); the report inside it adds itself as well.
         Component.onCompleted: ProgressAreas.add(column)
@@ -120,11 +232,12 @@ Item {
         spacing: 12
         width: Math.min(parent.width - 64, 420)
 
-        Label {
+        SelectableText {
+            objectName: "busyOverlayTitle"
             Layout.alignment: Qt.AlignHCenter
             Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
+            horizontalAlignment: TextEdit.AlignHCenter
+            wrapMode: TextEdit.WordWrap
             text: root.label
             color: Theme.text  // see PageTitle: not the style's palette
             font.bold: true

@@ -194,22 +194,22 @@ Page {
             root.controller.deleteSelected();
         }
 
-        Label {
+        SelectableText {
             objectName: "notKeptLabel"
             Layout.fillWidth: true
             visible: text.length > 0
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.danger
             font.bold: true
             text: confirmDeleteDialog.keepNotes.notKept.length === 0 ? ""
                 : qsTr("Not saved as FLAC, though you asked for it: %1.")
                     .arg(confirmDeleteDialog.keepNotes.notKept.join(", "))
         }
-        Label {
+        SelectableText {
             objectName: "keptGoneLabel"
             Layout.fillWidth: true
             visible: text.length > 0
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.danger
             font.bold: true
             text: (confirmDeleteDialog.keepNotes.keptGone ?? []).length === 0 ? ""
@@ -217,11 +217,11 @@ Page {
                     .arg(confirmDeleteDialog.keepNotes.keptGone
                         .map(k => qsTr("%1 as %2 in %3").arg(k.recording).arg(k.fileName).arg(k.folder)).join("; "))
         }
-        Label {
+        SelectableText {
             objectName: "keptNotesLabel"
             Layout.fillWidth: true
             visible: text.length > 0
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.textMuted
             text: confirmDeleteDialog.keepNotes.kept.length === 0 ? ""
                 : qsTr("Saved as FLAC on this computer: %1.").arg(confirmDeleteDialog.keepNotes.kept

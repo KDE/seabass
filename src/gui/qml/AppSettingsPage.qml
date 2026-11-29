@@ -26,7 +26,6 @@ Page {
     SeabassDialog {
         id: testingRevealedDialog
         objectName: "testingRevealedDialog"
-        anchors.centerIn: Overlay.overlay
         severity: SeabassDialog.Info
         title: "Alpha and beta versions"
         headline: "Seabass will now also tell you about alpha and beta versions."
@@ -120,7 +119,6 @@ Page {
     UnsavedChangesDialog {
         id: changedOnLeaveDialog
         objectName: "changedOnLeaveDialog"
-        anchors.centerIn: Overlay.overlay
         title: "Changed settings"
         saveText: "Keep Changes"
         discardText: "Reset Settings"

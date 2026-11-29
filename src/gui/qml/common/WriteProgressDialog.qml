@@ -59,15 +59,13 @@ SeabassDialog {
         // second line for a long title, and the whole dialog jumped up and
         // down as a save went from track to track. The preferred width of
         // 1 keeps a long title from widening the dialog instead: the
-        // layout gives the label the dialog's width and the text elides.
-        Label {
+        // layout gives the line the dialog's width and the text elides.
+        SelectableLine {
             objectName: "writeLabel"
             color: Theme.text
             Layout.fillWidth: true
             Layout.preferredWidth: 1
-            wrapMode: Text.NoWrap
             elide: Text.ElideRight
-            maximumLineCount: 1
             text: dialog.hasSession && dialog.session.writeLabel.length > 0 ? dialog.session.writeLabel : " "
         }
         ProgressBar {
@@ -107,7 +105,7 @@ SeabassDialog {
                 }
             }
         }
-        Label {
+        SelectableText {
             objectName: "countLabel"
             // Always there, empty during a phase with nothing to count, so
             // the dialog keeps its height when the count comes and goes.

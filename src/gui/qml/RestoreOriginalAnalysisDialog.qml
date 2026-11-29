@@ -114,11 +114,11 @@ SeabassDialog {
             : "")
     width: Math.min(parent ? parent.width - 2 * Theme.pageMargin : Theme.scaled(700), Theme.scaled(700))
 
-    Label {
+    SelectableText {
         objectName: "restoreLeftAloneLabel"
         visible: dialog.leftAlone.length > 0
         Layout.fillWidth: true
-        wrapMode: Text.WordWrap
+        wrapMode: TextEdit.WordWrap
         color: Theme.textMuted
         text: qsTr("Left as they are:") + "\n" + dialog.leftAlone.map(left => left.name + ": " + left.why).join("\n")
     }
@@ -127,9 +127,9 @@ SeabassDialog {
         visible: dialog.tracks.length > 0
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
-        Label {
+        SelectableText {
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             font.bold: true
             text: qsTr("Move cue points back onto the original grid?")
         }

@@ -513,10 +513,10 @@ Page {
             visible: importResultDialog.notImported.length > 0
             Layout.fillWidth: true
             spacing: Theme.rowSpacing
-            Label {
+            SelectableText {
                 objectName: "importNotImportedHeading"
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                wrapMode: TextEdit.WordWrap
                 text: qsTr("%n file(s) left out.", "", importResultDialog.notImported.length)
             }
             Button {
@@ -699,10 +699,10 @@ Page {
                          + "points move to the same beat of the new grid when you save. Nothing moves for a track whose "
                          + "switch is off.")
         width: Math.min(root.width - 2 * Theme.pageMargin, Theme.scaled(900))
-        Label {
+        SelectableText {
             objectName: "cueReviewLegend"
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.textMuted
             text: qsTr("In each picture: dashed grey lines are the old grid, solid lines the new grid. The open marker "
                        + "labelled old is where the cue is now, the filled marker labelled new where it would go.")
@@ -758,11 +758,11 @@ Page {
                 }
             }
         }
-        Label {
+        SelectableText {
             objectName: "cueReviewKeptByHand"
             visible: cueReviewDialog.keptByHand > 0
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.textMuted
             text: qsTr("%n track(s) kept the choice you made by hand.", "", cueReviewDialog.keptByHand)
         }
@@ -2836,7 +2836,6 @@ Page {
     SeabassDialog {
         id: scanErrorDialog
         objectName: "scanErrorDialog"
-        anchors.centerIn: Overlay.overlay
         severity: SeabassDialog.Error
         closePolicy: Popup.CloseOnEscape
         title: scanController.accessDenied ? "Not allowed to read this library" : "Cannot read this library"
@@ -3801,8 +3800,10 @@ Page {
                 id: mergePickerPopup
                 modal: true
                 focus: true
-                x: Theme.snap((root.width - width) / 2)
-                y: Theme.snap((root.height - height) / 2)
+                // Centred on the window, like every dialog.
+                parent: Overlay.overlay
+                x: parent ? Theme.snap((parent.width - width) / 2) : 0
+                y: parent ? Theme.snap((parent.height - height) / 2) : 0
                 width: 480
                 height: 420
 
@@ -3906,8 +3907,10 @@ Page {
                 id: mergeReviewPopup
                 modal: true
                 focus: true
-                x: Theme.snap((root.width - width) / 2)
-                y: Theme.snap((root.height - height) / 2)
+                // Centred on the window, like every dialog.
+                parent: Overlay.overlay
+                x: parent ? Theme.snap((parent.width - width) / 2) : 0
+                y: parent ? Theme.snap((parent.height - height) / 2) : 0
                 width: 520
 
                 property string trackALabel: ""

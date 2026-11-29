@@ -101,9 +101,10 @@ ColumnLayout {
                 border.color: current ? Theme.accent : "transparent"
                 implicitWidth: phaseText.implicitWidth + 16
                 implicitHeight: phaseText.implicitHeight + 6
-                Label {
+                SelectableText {
                     id: phaseText
                     anchors.centerIn: parent
+                    wrapMode: TextEdit.NoWrap
                     text: report.phaseLabel(parent.modelData)
                     color: parent.current ? Theme.accent : Theme.textMuted
                     font.bold: parent.current
@@ -124,8 +125,11 @@ ColumnLayout {
         spacing: 8
         visible: report.hasUnits || report.hasBytes || report.bytesPerSecond > 0 || report.etaSeconds >= 0
 
-        Label {
+        SelectableText {
             objectName: "unitsLabel"
+            Layout.fillWidth: false
+            color: Theme.text
+            wrapMode: TextEdit.NoWrap
             visible: report.hasUnits
             font.family: Theme.dataFamily
             text: report.showsShare
@@ -134,29 +138,37 @@ ColumnLayout {
                     + (report.unitName.length > 0 ? " " + report.unitName : "")
         }
         Label { visible: report.hasUnits && report.hasBytes; text: "·"; color: Theme.textMuted }
-        Label {
+        SelectableText {
             objectName: "bytesLabel"
+            Layout.fillWidth: false
+            color: Theme.text
+            wrapMode: TextEdit.NoWrap
             visible: report.hasBytes
             font.family: Theme.dataFamily
             text: Theme.humanBytes(report.bytesDone) + " of " + Theme.humanBytes(report.bytesTotal)
         }
         Label { visible: report.bytesPerSecond > 0; text: "·"; color: Theme.textMuted }
-        Label {
+        SelectableText {
             objectName: "rateLabel"
+            Layout.fillWidth: false
+            color: Theme.text
+            wrapMode: TextEdit.NoWrap
             visible: report.bytesPerSecond > 0
             font.family: Theme.dataFamily
             text: (report.bytesPerSecond / (1024 * 1024)).toFixed(1) + " MiB/s"
         }
         Item { Layout.fillWidth: true }
-        Label {
+        SelectableText {
             objectName: "etaLabel"
+            Layout.fillWidth: false
+            wrapMode: TextEdit.NoWrap
             visible: report.etaSeconds >= 0
             color: Theme.textMuted
             text: Theme.humanDuration(report.etaSeconds) + " remaining"
         }
     }
 
-    Label {
+    SelectableLine {
         objectName: "currentItemLabel"
         visible: report.currentItem.length > 0
         Layout.fillWidth: true
@@ -179,7 +191,7 @@ ColumnLayout {
         spacing: Theme.rowSpacing
         visible: report.cancellable || report.reserveRemainingLine || report.remainingText.length > 0
 
-        Label {
+        SelectableLine {
             id: remainingLabel
             objectName: "remainingLabel"
             Layout.fillWidth: true

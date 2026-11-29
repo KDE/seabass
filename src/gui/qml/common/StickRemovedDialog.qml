@@ -64,12 +64,12 @@ SeabassDialog {
     }
     onAccepted: dialog.understood()
 
-    // Live, and its colour changes with the answer, so it stays a real
-    // Label in the content slot rather than becoming detailText.
-    Label {
+    // Live, and its colour changes with the answer, so it stays its own
+    // line in the content slot rather than becoming detailText.
+    SelectableText {
         objectName: "presenceLabel"
         Layout.fillWidth: true
-        wrapMode: Text.WordWrap
+        wrapMode: TextEdit.WordWrap
         color: dialog.present ? Theme.good : Theme.textMuted
         font.pointSize: Theme.fontSmall
         text: {

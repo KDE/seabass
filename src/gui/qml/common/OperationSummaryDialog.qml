@@ -165,33 +165,33 @@ SeabassDialog {
     ColumnLayout {
         Layout.fillWidth: true
         spacing: 8
-        Label {
+        SelectableText {
             objectName: "headlineLabel"
             visible: text.length > 0
             color: Theme.text
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             font.family: Theme.titleFamily
             font.weight: Theme.cardTitleWeight
             font.pointSize: Theme.fontMedium
             text: dialog.headline
         }
-        Label {
+        SelectableText {
             id: guidanceLabel
             objectName: "guidanceLabel"
             visible: text.length > 0
             color: Theme.text
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             text: dialog.guidance
         }
         // The headline when there is none of its own; under one, the
         // count is detail and set as body text.
-        Label {
+        SelectableText {
             objectName: "countLabel"
             color: dialog.headline.length > 0 ? Theme.textMuted : Theme.text
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             font: dialog.headline.length > 0 ? guidanceLabel.font
                 : Qt.font({family: Theme.titleFamily, weight: Theme.cardTitleWeight, pointSize: Theme.fontMedium})
             text: dialog.countSentence

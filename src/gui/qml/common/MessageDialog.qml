@@ -71,9 +71,9 @@ SeabassDialog {
     }
     onDestructiveChanged: root.applyDefaultButton()
     Component.onCompleted: root.applyDefaultButton()
-    // Both, explicitly: a handler declared here REPLACES the one
-    // SeabassDialog declares for the same signal, so the base class's
-    // focus call has to be repeated rather than assumed.
+    // SeabassDialog's own onOpened runs as well as this one. The focus
+    // call is the same one it queues: Qt.callLater runs the two as one,
+    // after the default is assigned here.
     onOpened: {
         root.applyDefaultButton();
         Qt.callLater(root.focusDefaultFooterButton);

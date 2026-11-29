@@ -56,16 +56,16 @@ Page {
 
         ColumnLayout {
             spacing: 8
-            Label {
+            SelectableText {
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                wrapMode: TextEdit.WordWrap
                 text: "\"" + root.controller.nameCollidedWith + "\" already has a backup under this name. "
                       + "Replacing it deletes that backup from this computer and starts a fresh one for "
                       + root.stickLabel + "."
             }
-            Label {
+            SelectableText {
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                wrapMode: TextEdit.WordWrap
                 color: Theme.textMuted
                 // Said plainly because the alternative is already chosen
                 // and working: nobody has to do this.
@@ -411,9 +411,9 @@ Page {
                     + "removing the old one, so it needs room for both. Free some space and try again. The "
                     + "backup is complete and usable as it is."
             }
-            Label {
+            SelectableText {
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                wrapMode: TextEdit.WordWrap
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
                 text: "The current backup stays intact until the new one is complete. The stick isn't needed for this."

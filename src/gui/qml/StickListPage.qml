@@ -415,7 +415,6 @@ Page {
         id: openFolderError
         objectName: "openFolderError"
         property string text: ""
-        anchors.centerIn: Overlay.overlay
         severity: SeabassDialog.Error
         title: "Cannot open that folder"
         headline: openFolderError.text

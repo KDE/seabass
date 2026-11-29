@@ -116,6 +116,240 @@ TestCase {
         }
     }
 
+    // A page with a tall header over its content area, the overlay over
+    // the content area only, and something clickable under the overlay.
+    Component {
+        id: pageComponent
+        Item {
+            width: 600
+            height: 400
+            property alias overlay: overlayItem
+            property alias under: underArea
+            property alias keyTaker: keyTakerItem
+            Rectangle {
+                id: header
+                width: parent.width
+                height: 120
+                color: "transparent"
+                // Something on the page that holds the keyboard.
+                Item {
+                    id: keyTakerItem
+                    width: 40
+                    height: 20
+                }
+            }
+            Item {
+                anchors.top: header.bottom
+                anchors.bottom: parent.bottom
+                width: parent.width
+                MouseArea {
+                    id: underArea
+                    anchors.fill: parent
+                    property int clicks: 0
+                    onClicked: ++clicks
+                }
+                BusyOverlay {
+                    id: overlayItem
+                    anchors.fill: parent
+                    busy: true
+                    current: 3
+                    total: 10
+                    label: "Syncing with the rekordbox export..."
+                }
+            }
+        }
+    }
+
+    // The column the title and the report sit in.
+    function columnOf(overlay) {
+        return findChild(overlay, "progressReport").parent;
+    }
+
+    function columnRect(overlay) {
+        const column = columnOf(overlay);
+        return column.mapToItem(null, 0, 0, column.width, column.height);
+    }
+
+    // The area a toast keeps clear of for the column, in the window, as
+    // ConfirmationToast reads it: the ProgressAreas entry's own x, y and
+    // size mapped through its parents.
+    function reportedColumnArea(overlay) {
+        const column = columnOf(overlay);
+        const areas = ProgressAreas.items.filter((area) => area === column);
+        compare(areas.length, 1, "the column is one of the areas a toast keeps clear of");
+        const area = areas[0];
+        return area.mapToItem(null, 0, 0, area.width, area.height);
+    }
+
+    // Snapped geometry, equal to within a pixel.
+    function near(actual, expected, message) {
+        verify(Math.abs(actual - expected) <= 1, message + ": " + actual + ", expected " + expected);
+    }
+
+    // Centred on the window, not on the content area under a tall header,
+    // where it sat in the lower part of the window. Dragged by the scrim
+    // it moves, and ProgressAreas follows it there; busy again, it is
+    // centred again.
+    function test_theColumnIsCentredOnTheWindowAndMovable() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        const overlay = page.overlay;
+        verify(waitForPolish(testCase.Window.window));
+        waitForRendering(overlay);
+        const column = columnOf(overlay);
+        verify(column !== null);
+        let r = columnRect(overlay);
+        const windowHeight = testCase.Window.window.height;
+        verify(Math.abs(r.y + r.height / 2 - windowHeight / 2) <= 1,
+               "centred on the window's middle: " + (r.y + r.height / 2) + " of " + windowHeight);
+        verify(Math.abs(r.x + r.width / 2 - testCase.Window.window.width / 2) <= 1, "and across it");
+        verify(r.y >= overlay.mapToItem(null, 0, 0).y, "inside the overlay");
+
+        // A drag from the empty scrim moves the column by the distance,
+        // and the area a toast keeps clear of moves with it.
+        const start = r;
+        const startArea = reportedColumnArea(overlay);
+        mouseDrag(overlay, 20, overlay.height - 60, 60, 40);
+        verify(waitForPolish(testCase.Window.window));
+        r = columnRect(overlay);
+        near(r.x - start.x, 60, "dragged across the scrim, the column moves across");
+        near(r.y - start.y, 40, "and down");
+        const movedArea = reportedColumnArea(overlay);
+        near(movedArea.x, startArea.x + 60, "the area a toast keeps clear of is where the column was dragged to");
+        near(movedArea.y, startArea.y + 40, "down as well");
+        near(movedArea.width, startArea.width, "and as wide");
+
+        // Never out of the overlay: not over the header.
+        mouseDrag(overlay, 20, overlay.height - 20, 0, -1000);
+        verify(waitForPolish(testCase.Window.window));
+        near(columnRect(overlay).y, overlay.mapToItem(null, 0, 0).y, "it stops at the overlay's top");
+
+        // The next busy spell starts centred again.
+        overlay.busy = false;
+        overlay.busy = true;
+        verify(waitForPolish(testCase.Window.window));
+        r = columnRect(overlay);
+        verify(Math.abs(r.y + r.height / 2 - windowHeight / 2) <= 1, "busy again, centred again: " + r.y);
+        near(r.x, start.x, "and across");
+    }
+
+    // An overlay over the right part of the window only: the column is
+    // centred on the window's middle where that keeps it inside the
+    // overlay, and kept inside the overlay where it does not.
+    Component {
+        id: offsetPageComponent
+        Item {
+            width: 600
+            height: 400
+            property real overlayX: 0
+            property alias overlay: offsetOverlay
+            BusyOverlay {
+                id: offsetOverlay
+                x: parent.overlayX
+                width: parent.width - parent.overlayX
+                height: parent.height
+                busy: true
+                current: 3
+                total: 10
+                label: "Working..."
+            }
+        }
+    }
+
+    function test_theColumnIsCentredAcrossTheWindowInsideTheOverlay_data() {
+        return [
+            // A 420 wide column, centred at 300, is 90 to 510: inside 50 to 600.
+            {tag: "room to centre on the window", overlayX: 50, centred: true},
+            // A 236 wide column, centred at 300, would start at 182: left of 300.
+            {tag: "over the right half", overlayX: 300, centred: false},
+        ];
+    }
+
+    function test_theColumnIsCentredAcrossTheWindowInsideTheOverlay(row) {
+        const page = createTemporaryObject(offsetPageComponent, testCase, {overlayX: row.overlayX});
+        const overlay = page.overlay;
+        verify(waitForPolish(testCase.Window.window));
+        waitForRendering(overlay);
+        const r = columnRect(overlay);
+        const windowMiddle = testCase.Window.window.width / 2;
+        const overlayLeft = overlay.mapToItem(null, 0, 0).x;
+        const overlayRight = overlayLeft + overlay.width;
+        verify(r.x >= overlayLeft - 1 && r.x + r.width <= overlayRight + 1,
+               "inside the overlay: " + r.x + " to " + (r.x + r.width) + " in " + overlayLeft + " to " + overlayRight);
+        if (row.centred) {
+            near(r.x + r.width / 2, windowMiddle, "centred on the window's middle, not the overlay's");
+            verify(Math.abs(r.x + r.width / 2 - (overlayLeft + overlayRight) / 2) > 1,
+                   "which is not the overlay's middle");
+        } else {
+            near(r.x, overlayLeft, "as near the window's middle as the overlay allows: at its left edge");
+        }
+    }
+
+    // The scrim still swallows clicks for what is under it.
+    function test_theScrimSwallowsClicks() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        verify(waitForPolish(testCase.Window.window));
+        mouseClick(page.overlay, 20, page.overlay.height - 20);
+        compare(page.under.clicks, 0, "a click on the scrim does not reach what is under it");
+        page.overlay.busy = false;
+        mouseClick(page.under, 20, page.under.height - 20);
+        compare(page.under.clicks, 1, "with the overlay gone, the same click does");
+    }
+
+    // The title and the report's numbers can be selected.
+    function test_theTextsAreSelectable() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        verify(waitForPolish(testCase.Window.window));
+        const title = findChild(page.overlay, "busyOverlayTitle");
+        verify(title !== null);
+        compare(title.selectByMouse, true);
+        compare(findChild(page.overlay, "unitsLabel").selectByMouse, true);
+        compare(findChild(page.overlay, "currentItemLabel").selectByMouse, true);
+        compare(findChild(page.overlay, "remainingLabel").selectByMouse, true);
+        mouseDrag(title, 2, title.height / 2, title.width - 4, 0);
+        verify(title.selectedText.length > 0, "a drag across the title selects it");
+    }
+
+    // A press on the title gives it the focus, for Ctrl+C. When the
+    // overlay stops being busy, the item that had the focus before has it
+    // again, not the hidden title.
+    function test_theFocusComesBackWhenTheOverlayHides() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        verify(waitForPolish(testCase.Window.window));
+        page.overlay.busy = false;
+        page.keyTaker.forceActiveFocus();
+        verify(page.keyTaker.activeFocus, "the page's item has the focus");
+        page.overlay.busy = true;
+        verify(waitForPolish(testCase.Window.window));
+        waitForRendering(page.overlay);
+
+        const title = findChild(page.overlay, "busyOverlayTitle");
+        mouseDrag(title, 2, title.height / 2, title.width - 4, 0);
+        verify(title.selectedText.length > 0, "a drag across the title selects it");
+        verify(title.activeFocus, "and gives it the focus");
+
+        page.overlay.busy = false;
+        verify(page.keyTaker.activeFocus, "the page's item has the focus again once the overlay hides");
+    }
+
+    // A report that changes the counts but not the item it is on keeps a
+    // selection made in the item's line.
+    function test_aSelectionSurvivesAReportOnTheSameItem() {
+        const overlay = createTemporaryObject(overlayComponent, testCase,
+                                              {busy: true, current: 3, total: 10,
+                                               currentItem: "Kelp - Late Set.mp3"});
+        verify(waitForPolish(testCase.Window.window));
+        waitForRendering(overlay);
+        const line = findChild(overlay, "currentItemLabel");
+        verify(line !== null && line.visible);
+        mouseDrag(line, 2, line.height / 2, line.width / 2, 0);
+        const selected = line.selectedText;
+        verify(selected.length > 0, "a drag selects part of the line");
+        overlay.current = 4;
+        overlay.currentItem = "Kelp - Late Set.mp3";
+        compare(findChild(overlay, "unitsLabel").text, "4 / 10", "the counts moved on");
+        compare(line.selectedText, selected, "the selection in the item's line stays");
+    }
+
     function test_cancellableShowsTheButtonAndRequestsCancel() {
         var overlay = createTemporaryObject(overlayComponent, testCase,
                                             {busy: true, cancellable: true, current: 3, total: 10});

@@ -737,8 +737,10 @@ ColumnLayout {
         id: candidateInfoPopup
         modal: true
         focus: true
-        x: Theme.snap((root.width - width) / 2)
-        y: Theme.snap((root.height - height) / 2)
+        // Centred on the window, like every dialog.
+        parent: Overlay.overlay
+        x: parent ? Theme.snap((parent.width - width) / 2) : 0
+        y: parent ? Theme.snap((parent.height - height) / 2) : 0
         width: 340
 
         property string infoTitle: ""

@@ -176,10 +176,10 @@ Item {
             Layout.fillWidth: true
             visible: keepDialog.unfinished
             spacing: Theme.tightSpacing
-            Label {
+            SelectableText {
                 objectName: "keepUnfinishedLabel"
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                wrapMode: TextEdit.WordWrap
                 color: Theme.danger
                 readonly property string missing: RecordingSave.missingNote(keepDialog.declaredSeconds, keepDialog.heldSeconds,
                                                                    keepDialog.missingBytes)
@@ -289,10 +289,10 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing
-                    Label {
+                    SelectableText {
                         objectName: "keepCoverLabel"
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
+                        wrapMode: TextEdit.WordWrap
                         color: keepDialog.coverProblem.length > 0 ? Theme.danger : Theme.textMuted
                         font.pointSize: Theme.fontSmall
                         text: {
@@ -337,18 +337,18 @@ Item {
                 }
             }
         }
-        Label {
+        SelectableText {
             objectName: "keepFileNameLabel"
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.textMuted
             text: qsTr("Saved as %1").arg(keepDialog.fileName)
         }
-        Label {
+        SelectableText {
             objectName: "keepProblemsLabel"
             Layout.fillWidth: true
             visible: text.length > 0
-            wrapMode: Text.WordWrap
+            wrapMode: TextEdit.WordWrap
             color: Theme.danger
             text: {
                 const lines = keepDialog.problems.slice();

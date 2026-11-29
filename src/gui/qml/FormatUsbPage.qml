@@ -246,10 +246,10 @@ Page {
                         id: warnColumn
                         Layout.fillWidth: true
                         spacing: 4
-                        Label {
+                        SelectableText {
                             objectName: "confirmDialogHeadlineLabel"
                             Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
+                            wrapMode: TextEdit.WordWrap
                             color: root.nothingToLose ? Theme.warnText : Theme.dangerText
                             font.family: Theme.titleFamily
                             font.weight: Font.Bold
@@ -258,7 +258,7 @@ Page {
                                 ? "This drive is empty. Formatting will set it up fresh."
                                 : "This permanently erases everything on this drive."
                         }
-                        Label {
+                        SelectableText {
                             objectName: "confirmDialogDataLossLabel"
                             // Nothing on the drive, nothing to claim. The
                             // Contains row below already says so, and this
@@ -266,7 +266,7 @@ Page {
                             // warning easy to click past.
                             visible: !root.nothingToLose
                             Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
+                            wrapMode: TextEdit.WordWrap
                             color: Theme.dangerText
                             text: "All data on \"" + (root.selectedDisk ? root.selectedDisk.label : "") + "\" ("
                                 + (root.selectedDisk ? root.selectedDisk.wholeDiskPath : "") + ") will be lost "
@@ -277,10 +277,10 @@ Page {
                         // holds data, it is that this is not the drive
                         // the user thinks it is after a replug -- the
                         // near-miss rootEntries exists for.
-                        Label {
+                        SelectableText {
                             objectName: "confirmDialogDoubleCheckLabel"
                             Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
+                            wrapMode: TextEdit.WordWrap
                             color: root.nothingToLose ? Theme.warnText : Theme.dangerText
                             font.weight: Font.Bold
                             text: "Double-check that you've selected the correct storage device before "
@@ -296,17 +296,17 @@ Page {
                 columnSpacing: 12
                 rowSpacing: 4
                 Label { text: "Drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-                Label {
+                SelectableText {
                     Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
+                    wrapMode: TextEdit.WordWrap
                     font.family: Theme.dataFamily
                     text: root.selectedDisk ? (root.selectedDisk.wholeDiskPath + "  ·  "
                         + Math.round(root.selectedDisk.capacityBytes / (1000*1000*1000)) + " GB") : ""
                 }
                 Label { text: "Contains"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-                Label {
+                SelectableText {
                     Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
+                    wrapMode: TextEdit.WordWrap
                     font.family: Theme.dataFamily
                     text: {
                         if (!root.selectedDisk) return "";
@@ -333,9 +333,9 @@ Page {
                 driveName: root.selectedDisk ? root.selectedDisk.label : ""
             }
 
-            Label {
+            SelectableText {
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                wrapMode: TextEdit.WordWrap
                 color: Theme.textMuted
                 text: "Type " + confirmDialog.confirmTarget + " to confirm"
             }

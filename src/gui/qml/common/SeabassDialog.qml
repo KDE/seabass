@@ -90,10 +90,59 @@ Dialog {
         }
     }
 
-    anchors.centerIn: parent
     modal: true
     width: 520
     padding: Theme.cardPadding
+
+    // --- Where it sits ---
+    //
+    // On the window, whatever item declares it: a Popup is placed in its
+    // parent's coordinates, and the parent is the window's overlay, so a
+    // dialog declared in a page part low on the page is centred on the
+    // window all the same. It opens centred and stays centred as the
+    // window or the dialog changes size, until the person drags it by an
+    // empty part (the title, the padding); from there it stays where it
+    // was put, inside the window, until it closes. The next open is
+    // centred again.
+    parent: Overlay.overlay
+    // A style that centres its dialogs by anchoring them (the desktop
+    // style does) would keep the dialog from moving: x and y place it.
+    anchors.centerIn: undefined
+    property bool movedByHand: false
+    property real movedX: 0
+    property real movedY: 0
+    // Inside the room, and inside the style's margins, which the popup
+    // keeps to on its own as well, while it fits. Larger than the room,
+    // it can be moved as far as shows either edge.
+    function placeWithin(value, size, room) {
+        const margin = Math.max(0, root.margins);
+        const least = Math.min(margin, room - size - margin);
+        const most = Math.max(margin, room - size - margin);
+        return Math.max(least, Math.min(value, most));
+    }
+    x: {
+        const room = root.parent ? root.parent.width : 0;
+        return Theme.snap(root.movedByHand ? root.placeWithin(root.movedX, root.width, room)
+                                           : (room - root.width) / 2);
+    }
+    y: {
+        const room = root.parent ? root.parent.height : 0;
+        return Theme.snap(root.movedByHand ? root.placeWithin(root.movedY, root.height, room)
+                                           : (room - root.height) / 2);
+    }
+    function moveTo(newX, newY) {
+        const roomWidth = root.parent ? root.parent.width : 0;
+        const roomHeight = root.parent ? root.parent.height : 0;
+        root.movedX = root.placeWithin(newX, root.width, roomWidth);
+        root.movedY = root.placeWithin(newY, root.height, roomHeight);
+        root.movedByHand = true;
+    }
+    onAboutToShow: {
+        root.movedByHand = false;
+        root.resetFooterDefault();
+        root.keyboardItem = null;
+        root.heldText = null;
+    }
 
     // --- One palette for the whole dialog ---
     //
@@ -110,6 +159,40 @@ Dialog {
         border.color: Theme.border
         border.width: 1
         radius: Theme.scaled(6)
+
+        // The handle the dialog is moved by. Under everything else in the
+        // dialog: an item that takes a press (a button, a field, a list,
+        // selectable text) takes it before this sees it, so only the empty
+        // parts drag. A MouseArea rather than a DragHandler for that
+        // reason: a handler is offered a press an item above it took, and
+        // could take the drag over from it. The distance is the pointer's
+        // in the window, which the dialog moving under it does not change.
+        MouseArea {
+            id: moveArea
+            objectName: "seabassDialogMoveArea"
+            anchors.fill: parent
+            preventStealing: true
+            property point pressedAt: Qt.point(0, 0)
+            property point startedAt: Qt.point(0, 0)
+            property bool moving: false
+            onPressed: (mouse) => {
+                moveArea.pressedAt = moveArea.mapToItem(null, mouse.x, mouse.y);
+                moveArea.startedAt = Qt.point(root.x, root.y);
+                moveArea.moving = false;
+            }
+            onPositionChanged: (mouse) => {
+                const at = moveArea.mapToItem(null, mouse.x, mouse.y);
+                const dx = at.x - moveArea.pressedAt.x;
+                const dy = at.y - moveArea.pressedAt.y;
+                if (!moveArea.moving
+                        && Math.abs(dx) < Qt.styleHints.startDragDistance
+                        && Math.abs(dy) < Qt.styleHints.startDragDistance) {
+                    return;
+                }
+                moveArea.moving = true;
+                root.moveTo(moveArea.startedAt.x + dx, moveArea.startedAt.y + dy);
+            }
+        }
     }
     header: Label {
         text: root.title
@@ -214,18 +297,30 @@ Dialog {
     }
 
     function footerButtons() {
-        var box = root.footer;
+        const box = root.footer;
         if (!box || box.contentChildren === undefined) {
             return [];
         }
-        var out = [];
-        for (var i = 0; i < box.contentChildren.length; ++i) {
-            var b = box.contentChildren[i];
+        const out = [];
+        for (let i = 0; i < box.contentChildren.length; ++i) {
+            const b = box.contentChildren[i];
             if (b && b.visible && b.enabled !== false) {
                 out.push(b);
             }
         }
         return out;
+    }
+
+    // The button the keys act on: the one with the focus, or, while the
+    // focus is elsewhere in the dialog (selected text), the default. -1
+    // when neither is among the enabled, visible buttons.
+    function footerSelectionIndex(list) {
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i].activeFocus) {
+                return i;
+            }
+        }
+        return list.indexOf(root.footerDefaultButton);
     }
 
     // The footer's default: `target` highlighted, every other button not,
@@ -239,7 +334,14 @@ Dialog {
     // polish, out of a text field the dialog asks to be typed in.
     // Assigned, not bound: a binding on `highlighted` is discarded too.
     property Item footerDefaultButton: null
-    function markFooterDefault(target) {
+    // The default the dialog gave itself, declared or marked by its own
+    // code, as against one the arrows or the focus moved to. Every
+    // opening starts from it again (resetFooterDefault).
+    property Item footerOwnDefault: null
+    function markFooterDefault(target, movedByTheUser) {
+        if (movedByTheUser !== true) {
+            root.footerOwnDefault = target;
+        }
         root.footerDefaultButton = target;
         const box = root.footer;
         const buttons = box && box.contentChildren !== undefined ? box.contentChildren : [];
@@ -258,37 +360,52 @@ Dialog {
         }
     }
 
+    // Before an opening: the default is the dialog's own again, not the
+    // button the arrows were left on the last time. With no default of
+    // its own no button is highlighted, and focusDefaultFooterButton()
+    // takes the last one.
+    function resetFooterDefault() {
+        if (root.footerDefaultButton === root.footerOwnDefault) {
+            return;
+        }
+        if (root.footerOwnDefault !== null) {
+            root.markFooterDefault(root.footerOwnDefault);
+            return;
+        }
+        root.footerDefaultButton = null;
+        const box = root.footer;
+        const buttons = box && box.contentChildren !== undefined ? box.contentChildren : [];
+        for (let i = 0; i < buttons.length; ++i) {
+            if (buttons[i] && buttons[i].highlighted === true) {
+                buttons[i].highlighted = false;
+            }
+        }
+    }
+
     function selectFooterButton(target) {
-        root.markFooterDefault(target);
+        root.markFooterDefault(target, true);
         if (target) {
             target.forceActiveFocus();
         }
     }
 
     function moveFooterSelection(delta) {
-        var list = root.footerButtons();
+        const list = root.footerButtons();
         if (list.length < 2) {
             return;
         }
-        var index = 0;
-        for (var i = 0; i < list.length; ++i) {
-            if (list[i].activeFocus) {
-                index = i;
-            }
-        }
+        const index = Math.max(0, root.footerSelectionIndex(list));
         root.selectFooterButton(list[(index + delta + list.length) % list.length]);
     }
 
+    // Presses the focused button, or else the default if it can be
+    // pressed. Never another button in its place: with the default
+    // disabled (a form that cannot start yet) Return presses nothing.
     function activateFooterSelection() {
-        var list = root.footerButtons();
-        for (var i = 0; i < list.length; ++i) {
-            if (list[i].activeFocus) {
-                list[i].clicked();
-                return;
-            }
-        }
-        if (list.length > 0) {
-            list[0].clicked();
+        const list = root.footerButtons();
+        const index = root.footerSelectionIndex(list);
+        if (index >= 0) {
+            list[index].clicked();
         }
     }
 
@@ -296,8 +413,8 @@ Dialog {
     // expected thing the instant it opens without anyone having to click
     // into the dialog first.
     function focusDefaultFooterButton() {
-        var list = root.footerButtons();
-        for (var i = 0; i < list.length; ++i) {
+        const list = root.footerButtons();
+        for (let i = 0; i < list.length; ++i) {
             if (list[i].highlighted) {
                 list[i].forceActiveFocus();
                 return;
@@ -312,6 +429,9 @@ Dialog {
             root.selectFooterButton(list[list.length - 1]);
         }
     }
+    // A derived dialog that declares an onOpened (or an onAboutToShow) of
+    // its own runs it as well as this one: a handler in the deriving file
+    // does not replace the one here (tst_DialogPlacement checks both).
     onOpened: Qt.callLater(root.focusDefaultFooterButton)
 
     // See contentHeightFollowsContent: only a dialog that asks for it.
@@ -325,11 +445,146 @@ Dialog {
         restoreMode: Binding.RestoreBindingOrValue
     }
 
+    // --- Keyboard while text in the dialog has the focus ---
+    //
+    // Selectable text takes the focus when it is pressed. The dialog keeps
+    // the last item inside it that had the focus and is not read-only text
+    // (a button, a field, a check box, a list): keyboardItem. A press and
+    // release on text that leaves nothing selected gives the focus back to
+    // it, or, with none still shown and enabled, to the footer's default,
+    // so a click on the text above a field (Type X to confirm) leaves the
+    // typing where it was. A release that leaves text selected keeps the
+    // focus on the text, so Ctrl+C copies it; a later plain click that
+    // clears the selection hands the focus back as above.
+    //
+    // Both are read from the window's focus item, not from the texts
+    // themselves: whatever text a dialog shows, declared with it or made
+    // while it is open (a list's rows, a part that appears), is seen the
+    // moment it takes the focus, with nothing to connect per text.
+    //
+    // A key the focused text leaves unaccepted comes up to the content
+    // below. There Return and Enter press the footer's default if it can
+    // be pressed, and nothing otherwise; Left and Right move the footer's
+    // selection, as they do on the buttons. Keys with Ctrl, Alt or Meta,
+    // and Shift with the arrows, are left alone. Nothing typed is passed
+    // on: a click on the field types into it again. Keys a field leaves
+    // unaccepted (Return, Left at its start) are not taken here: the
+    // field is not read-only.
+    property Item keyboardItem: null
+    property Item heldText: null
+    function isReadOnlyText(item) {
+        return item !== null && item !== undefined && item.readOnly === true;
+    }
+    // Whether `item` is the footer or a part of it that is not inside
+    // one of its content children (its buttons).
+    function isFooterFrame(item) {
+        const box = root.footer;
+        if (!box || box.contentChildren === undefined) {
+            return false;
+        }
+        let inFooter = false;
+        for (let at = item; at && !inFooter; at = at.parent) {
+            inFooter = at === box;
+        }
+        if (!inFooter) {
+            return false;
+        }
+        for (let i = 0; i < box.contentChildren.length; ++i) {
+            for (let at = item; at && at !== box; at = at.parent) {
+                if (at === box.contentChildren[i]) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    function holdsInDialog(item) {
+        for (let at = item; at; at = at.parent) {
+            if (at === contentRow || (root.footer !== null && at === root.footer)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    Connections {
+        target: contentRow.Window
+        function onActiveFocusItemChanged() {
+            const item = contentRow.Window.activeFocusItem;
+            if (!item || !root.holdsInDialog(item)) {
+                return;
+            }
+            if (!root.isReadOnlyText(item)) {
+                // In the footer only a button is remembered: when a
+                // focused button is disabled or hidden the focus falls
+                // to a part of the box around the buttons, which no key
+                // acts on. The focus is left there until a click on
+                // text hands it on (settleTextFocus): taking it away at
+                // once would put Return on the default the moment a
+                // button the user was on went away under them.
+                if (!root.isFooterFrame(item)) {
+                    root.keyboardItem = item;
+                }
+            } else if (item.held !== undefined) {
+                root.heldText = item;
+            }
+        }
+    }
+    Connections {
+        target: root.heldText
+        function onHeldChanged() {
+            const text = root.heldText;
+            if (text && !text.held) {
+                root.settleTextFocus(text);
+            }
+        }
+    }
+    function settleTextFocus(text) {
+        if (!text.activeFocus || text.selectedText.length > 0) {
+            return;
+        }
+        const item = root.keyboardItem;
+        if (item && item.visible && item.enabled !== false && root.holdsInDialog(item)) {
+            item.forceActiveFocus();
+            return;
+        }
+        // The item that had the keyboard cannot take it (a footer
+        // button or a control in the body, disabled or hidden): the
+        // default takes it if it can be pressed. No other button is made the default in its place, so with the
+        // default disabled the text keeps the focus and Return presses
+        // nothing.
+        const fallback = root.footerDefaultButton;
+        if (fallback && root.footerButtons().indexOf(fallback) >= 0) {
+            fallback.forceActiveFocus();
+        }
+    }
+    function handleTextKey(event) {
+        if (!root.isReadOnlyText(contentRow.Window.activeFocusItem)
+                || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            return;
+        }
+        switch (event.key) {
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            root.activateFooterSelection();
+            event.accepted = true;
+            return;
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            if (event.modifiers & Qt.ShiftModifier) {
+                return;
+            }
+            root.moveFooterSelection(event.key === Qt.Key_Left ? -1 : 1);
+            event.accepted = true;
+            return;
+        }
+    }
+
     RowLayout {
         id: contentRow
         objectName: "seabassDialogContent"
         width: parent.width
         spacing: 14
+        Keys.onPressed: (event) => root.handleTextKey(event)
 
         Rectangle {
             objectName: "severityBadge"
@@ -355,17 +610,17 @@ Dialog {
             Layout.fillWidth: true
             spacing: 8
 
-            Label {
+            // Selectable, both: a message is often the string someone
+            // needs to quote back, and Label cannot be selected.
+            SelectableText {
                 objectName: root.messageObjectName
                 Layout.fillWidth: true
                 visible: root.headline.length > 0
                 text: root.headline
                 color: Theme.text
-                wrapMode: Text.WordWrap
+                wrapMode: TextEdit.WordWrap
             }
 
-            // Selectable: an Error dialog's detail is exactly the string
-            // someone needs to quote back, and Label cannot be selected.
             SelectableText {
                 objectName: root.detailObjectName
                 visible: root.detailText.length > 0

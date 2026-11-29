@@ -778,6 +778,62 @@ TestCase {
         dialog.close();
     }
 
+    // A form that cannot start: Return and Enter on its problems, selected
+    // with the mouse, press nothing in place of Save. The form stays open
+    // with what was typed in it.
+    function test_returnOnSelectedProblemsKeepsTheForm() {
+        const page = makePage(addRecordings);
+        const dialog = openForm(page, 0);
+        typeInto(field(page, "keepYearField"), "1850");
+        compare(field(page, "keepStartButton").enabled, false, "the form cannot start");
+        const problems = field(page, "keepProblemsLabel");
+        verify(problems.visible, "the form says what is wrong");
+        verify(waitForPolish(problems.Window.window));
+        mouseDrag(problems, 2, problems.height / 2, Math.min(150, problems.width - 4), 0);
+        verify(problems.selectedText.length > 0, "a drag selects the problems: " + problems.selectedText);
+        verify(problems.activeFocus, "and gives them the focus");
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Enter);
+        verify(dialog.opened, "the form stays open");
+        compare(page.keepController.calls.indexOf("keep"), -1, "nothing starts");
+        compare(field(page, "keepYearField").text, "1850", "and what was typed is still there");
+        dialog.close();
+    }
+
+    // The same form after No Cover was pressed: the button had the
+    // keyboard and disabled itself. A plain click on the problems does
+    // not make Cancel the default, so Return does not close the form.
+    function test_aClickAfterNoCoverDoesNotMakeCancelTheDefault() {
+        const page = makePage(addRecordings);
+        const dialog = openForm(page, 0);
+        page.keepController.pickCover("/home/dj/Pictures/cover.png");
+        const noCover = field(page, "keepNoCoverButton");
+        tryCompare(noCover, "enabled", true);
+        typeInto(field(page, "keepYearField"), "1850");
+        const save = field(page, "keepStartButton");
+        compare(save.enabled, false, "the form cannot start");
+        // Given the focus first, so that the button has it under every
+        // style, whether a click gives a button the focus or not.
+        noCover.forceActiveFocus();
+        compare(dialog.keyboardItem, noCover, "No Cover is where the keyboard is");
+        mouseClick(noCover);
+        tryCompare(noCover, "enabled", false, 5000, "No Cover took the cover away and disabled itself");
+        compare(dialog.keyboardItem, noCover, "and is still the item remembered");
+
+        const problems = field(page, "keepProblemsLabel");
+        verify(waitForPolish(problems.Window.window));
+        mouseClick(problems, 2, problems.height / 2);
+        compare(problems.selectedText, "", "a plain click selects nothing");
+        const cancel = field(page, "keepCancelButton");
+        compare(dialog.footerDefaultButton, save, "Save is still the default");
+        verify(!cancel.activeFocus, "Cancel did not take the focus");
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Enter);
+        verify(dialog.opened, "the form stays open");
+        compare(field(page, "keepYearField").text, "1850", "and what was typed is still there");
+        dialog.close();
+    }
+
     function busyKeep(keep) {
         keep.busy = true;
         keep.currentWavPath = "/media/u/TESTSTICK/Sessions/Milkshaken.wav";
