@@ -4081,6 +4081,8 @@ Page {
             anchorArtworkPath: root.anchorArtworkPath
             anchorFallbackArtworkPath: root.anchorFallbackArtworkPath
             anchorPlaylistNames: root.anchorPlaylistNames
+            experimentalFeaturesEnabled: root.appSettingsController.experimentalFeaturesEnabled === true
+            mixFitController: scanController.mixFit
             onCloseRequested: root.matchingPanelOpen = false
             onMenuRequested: (candidate, at) => root.openTrackMenu(candidate, at)
             trackDrag: root.trackDragCard

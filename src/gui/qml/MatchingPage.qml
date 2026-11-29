@@ -50,6 +50,34 @@ ColumnLayout {
     // Browse's drag card (TrackDragItem): a result is dragged to a
     // playlist as a Browse row is. Null, nothing drags.
     property var trackDrag: null
+    // The kick filter, the groove order and the listen pass behind them
+    // are Experimental (docs/experimental-features.md): measurable, never
+    // tested by ear. Off, the page asks and shows exactly what it did
+    // before them.
+    property bool experimentalFeaturesEnabled: false
+    // ScanController's mixFit (MixFitController); null, none of it shows.
+    property var mixFitController: null
+    readonly property bool mixFitShown: root.experimentalFeaturesEnabled && root.mixFitController !== null
+    // The stick's cache is read when the panel is first shown with
+    // Experimental on, not with every scan.
+    onMixFitShownChanged: root.activateMixFit()
+    onVisibleChanged: root.activateMixFit()
+    function activateMixFit() {
+        if (root.mixFitShown && root.visible && root.mixFitController.activate !== undefined) {
+            root.mixFitController.activate();
+        }
+    }
+    property bool kicksAlike: false
+    // What the last search could do of the kick filter and the groove
+    // order (ScanController::lastMixFitSummary()).
+    property var mixFitSummary: ({})
+    // "keyAndTempo" (the order the page always had) or "groove".
+    property string mixOrder: "keyAndTempo"
+    // What the listen pass found of the anchor; read again whenever
+    // measures arrive.
+    readonly property var anchorMix: root.mixFitShown && root.hasAnchor
+        ? (root.mixFitController.measuresRevision, root.scanController.mixMeasuresOf(root.anchorSourceId))
+        : ({ listened: false })
 
     spacing: 0
 
@@ -178,6 +206,67 @@ ColumnLayout {
         root.bpmStepIndex = 4;
         root.resultQuery = "";
         root.targetPlaylistIndex = 0;
+        root.kicksAlike = false;
+    }
+
+    function formatCount(n) {
+        return Number(n).toLocaleString(Qt.locale(), "f", 0);
+    }
+
+    // Said before listening starts: it takes the stick for its whole time.
+    function listenCostWords(minutes) {
+        return "Listening takes about " + root.formatCount(minutes) + (minutes === 1 ? " minute" : " minutes")
+            + " for these tracks, and the stick is taken for that time: no other stick task can run meanwhile.";
+    }
+
+    function grooveStepName(step) {
+        return ["", "weak", "fair", "strong"][step] ?? "";
+    }
+
+    // The tooltip of a row's kick mark: how its kick sits against the
+    // anchor's, in words.
+    function kickWords(diffMs) {
+        const ms = Math.round(Math.abs(diffMs));
+        if (ms === 0) {
+            return "Its kick lands with the picked track's.";
+        }
+        return "Its kick lands " + ms + " ms " + (diffMs > 0 ? "later" : "sooner") + " than the picked track's.";
+    }
+
+    // Why a track could not be measured, as a sentence; the library's
+    // reasons are short words.
+    function measureErrorWords(error) {
+        switch (error) {
+        case "too short":
+            return "it is too short to measure";
+        case "too long":
+            return "it is longer than half an hour";
+        case "unsupported sample rate":
+            return "its sample rate is not one that can be measured";
+        case "grid not usable":
+        case "grid does not fit":
+            return "its beat grid does not fit its audio";
+        default:
+            return "it could not be measured";
+        }
+    }
+
+    // The listened line: how many were listened to, and what could not be.
+    function listenedWords(fit) {
+        const total = fit.measuredCount + fit.unmeasuredCount + fit.noGridCount + fit.unreadableCount;
+        let words = root.formatCount(fit.measuredCount) + " of " + root.formatCount(total) + " tracks listened to.";
+        const cannot = fit.noGridCount + fit.unreadableCount;
+        if (cannot > 0) {
+            const parts = [];
+            if (fit.noGridCount > 0) {
+                parts.push(root.formatCount(fit.noGridCount) + (fit.noGridCount === 1 ? " has" : " have") + " no beat grid");
+            }
+            if (fit.unreadableCount > 0) {
+                parts.push(root.formatCount(fit.unreadableCount) + " could not be read");
+            }
+            words += " " + root.formatCount(cannot) + " could not be listened to: " + parts.join(", ") + ".";
+        }
+        return words;
     }
 
     // Recomputed whenever any filter input -- or the anchor/target
@@ -188,6 +277,8 @@ ColumnLayout {
     // doesn't re-run findCompatibleTracks() on every intermediate value.
     readonly property string refreshKeySignature: root.anchorSourceId + "|" + root.selectedKeyTiers.join(",")
         + "|" + root.minRating + "|" + root.bpmTolerancePct + "|" + root.resultQuery + "|" + root.targetPlaylistName
+        + (root.mixFitShown
+            ? "|" + root.kicksAlike + "|" + root.mixOrder + "|" + root.mixFitController.measuresRevision : "")
     onRefreshKeySignatureChanged: {
         // The wheel's hover-fade is only ever meant as an ephemeral cue
         // while actively pointing at the wheel -- clearing it here (not
@@ -200,6 +291,7 @@ ColumnLayout {
     }
     Component.onCompleted: {
         root.targetPlaylistIndex = root.browseSelectedPlaylistIndex;
+        root.activateMixFit();
         root.refresh();
     }
 
@@ -211,10 +303,17 @@ ColumnLayout {
     }
 
     function refresh() {
-        root.candidates = root.hasAnchor
-            ? root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers, root.minRating,
-                  root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName)
-            : [];
+        if (!root.hasAnchor) {
+            root.candidates = [];
+        } else if (root.mixFitShown) {
+            root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
+                root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName,
+                { kicksAlike: root.kicksAlike, order: root.mixOrder });
+            root.mixFitSummary = root.scanController.lastMixFitSummary();
+        } else {
+            root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
+                root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName);
+        }
     }
 
     // Contains every overflow risk this panel has (long playlist names,
@@ -553,6 +652,179 @@ ColumnLayout {
             }
         }
 
+        // Experimental: a kick filter, a groove order, and the listen pass
+        // that measures the tracks for both.
+        ColumnLayout {
+            objectName: "mixFitSection"
+            visible: root.mixFitShown
+            Layout.fillWidth: true
+            spacing: Theme.scaled(8)
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.rowSpacing
+                Label {
+                    text: "Kick:"
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
+                }
+                Button {
+                    objectName: "kicksAlikeButton"
+                    text: "Alike"
+                    checkable: true
+                    checked: root.kicksAlike
+                    onClicked: root.kicksAlike = checked
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Only tracks whose kick body comes as late after its attack as the picked track's, "
+                        + "within a few ms, so the two can be laid over each other"
+                }
+                Label {
+                    text: "Sort:"
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
+                }
+                ComboBox {
+                    id: mixOrderCombo
+                    objectName: "mixOrderCombo"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Theme.scaled(110)
+                    model: [
+                        { value: "keyAndTempo", label: "Key and tempo" },
+                        { value: "groove", label: "Groove" },
+                    ]
+                    textRole: "label"
+                    valueRole: "value"
+                    currentIndex: root.mixOrder === "groove" ? 1 : 0
+                    onActivated: index => root.mixOrder = mixOrderCombo.model[index].value
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Groove puts first the tracks whose rhythm fits the picked track's: "
+                        + "the same swing, the bass between its kicks"
+                }
+                ExperimentalBadge {}
+            }
+
+            // The match is measured, not heard: nobody has yet said these
+            // picks sound right (docs/experimental-features.md).
+            Label {
+                objectName: "untestedNote"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                text: "Untested: tell us whether the matches sound right."
+            }
+
+            Label {
+                objectName: "listenUnavailable"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                visible: root.mixFitController !== null && !root.mixFitController.available
+                text: root.mixFitController?.unavailableReason ?? ""
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.rowSpacing
+                visible: root.mixFitController !== null && root.mixFitController.available
+                Label {
+                    objectName: "listenedLabel"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
+                    text: root.mixFitController === null ? "" : root.listenedWords(root.mixFitController)
+                }
+                Button {
+                    objectName: "listenButton"
+                    visible: root.mixFitController !== null && root.mixFitController.unmeasuredCount > 0
+                    // Not before the stick's cache is read: what it holds
+                    // would be listened to again.
+                    enabled: root.mixFitController !== null && root.mixFitController.ready
+                        && !root.mixFitController.busy
+                    text: "Listen to the rest"
+                    onClicked: root.mixFitController.listen()
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Reads the audio of each track once to measure its kick and its groove. "
+                        + "What is done is kept on the stick."
+                }
+            }
+
+            // What listening costs, said before it starts.
+            Label {
+                objectName: "listenCostNote"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                visible: root.mixFitController !== null && root.mixFitController.available
+                    && root.mixFitController.unmeasuredCount > 0
+                text: root.mixFitController === null ? "" : root.listenCostWords(root.mixFitController.minutesToListen)
+            }
+
+            Label {
+                objectName: "listenProblem"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.warnText
+                font.pointSize: Theme.fontSmall
+                visible: text.length > 0
+                text: root.mixFitController?.problem ?? ""
+            }
+
+            Label {
+                objectName: "anchorMixNote"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                visible: root.hasAnchor && text.length > 0
+                text: {
+                    const m = root.anchorMix;
+                    if (!m.listened) {
+                        return "This track has not been listened to yet.";
+                    }
+                    if ((m.error ?? "").length > 0) {
+                        return "This track could not be measured: " + root.measureErrorWords(m.error) + ".";
+                    }
+                    if (root.kicksAlike && !m.steadyKick) {
+                        return "No steady kick was found in this track, so every kick is kept.";
+                    }
+                    if (root.mixOrder === "groove" && !m.hasGroove) {
+                        return "No groove was found in this track, so the order is by key and tempo.";
+                    }
+                    return "";
+                }
+            }
+
+            // What the filter and the order left aside for want of a
+            // measure, so a short list is not taken for all that fits.
+            Label {
+                objectName: "mixFitLeftOutNote"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                visible: root.hasAnchor && text.length > 0
+                text: {
+                    const summary = root.mixFitSummary;
+                    const parts = [];
+                    if (root.kicksAlike && summary.kickFilterApplied && summary.notListenedLeftOut > 0) {
+                        parts.push(root.formatCount(summary.notListenedLeftOut)
+                            + (summary.notListenedLeftOut === 1 ? " track that may fit was" : " tracks that may fit were")
+                            + " left out: not measured, for want of listening or of a beat grid.");
+                    }
+                    if (root.mixOrder === "groove" && summary.grooveOrderApplied && summary.withoutGrooveAfter > 0) {
+                        parts.push(root.formatCount(summary.withoutGrooveAfter)
+                            + (summary.withoutGrooveAfter === 1 ? " track without" : " tracks without")
+                            + " a groove come after the others.");
+                    }
+                    return parts.join(" ");
+                }
+            }
+        }
+
         TextField {
             Layout.fillWidth: true
             placeholderText: "Filter results by title or artist…"
@@ -679,6 +951,48 @@ ColumnLayout {
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
+                }
+                // Experimental: how far its kick is from the anchor's, while
+                // the kick filter is on.
+                Label {
+                    objectName: "kickMark"
+                    readonly property var diffMs: candidateDelegate.modelData.kickDiffMs
+                    visible: root.mixFitShown && root.kicksAlike && diffMs !== undefined && diffMs !== null
+                    text: visible ? Math.round(Math.abs(diffMs)) + " ms" : ""
+                    font.family: Theme.dataFamily
+                    font.pointSize: Theme.fontSmall
+                    color: Theme.textMuted
+                    ToolTip.visible: kickMarkHover.hovered
+                    ToolTip.text: visible ? root.kickWords(diffMs) : ""
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: visible ? root.kickWords(diffMs) : ""
+                    HoverHandler { id: kickMarkHover }
+                }
+                // Experimental: the groove fit in three steps, weak, fair,
+                // strong, while the list is ordered by it.
+                Row {
+                    objectName: "grooveMark"
+                    readonly property int step: candidateDelegate.modelData.grooveStep ?? 0
+                    readonly property string words: "Groove fit: " + root.grooveStepName(step) + ". "
+                        + (candidateDelegate.modelData.grooveWords ?? "")
+                    visible: root.mixFitShown && root.mixOrder === "groove" && step > 0
+                    spacing: Theme.chartSliceGap
+                    Repeater {
+                        model: 3
+                        delegate: Rectangle {
+                            required property int index
+                            width: Theme.scaled(4)
+                            height: Theme.scaled(6 + 3 * index)
+                            anchors.bottom: parent?.bottom
+                            radius: 1
+                            color: index < candidateDelegate.modelData.grooveStep ? Theme.accent : Theme.borderSubtle
+                        }
+                    }
+                    ToolTip.visible: grooveMarkHover.hovered
+                    ToolTip.text: words
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: words
+                    HoverHandler { id: grooveMarkHover }
                 }
                 Label {
                     text: root.formatBpm(candidateDelegate.modelData.bpm)
@@ -853,6 +1167,66 @@ ColumnLayout {
                 text: "Close"
                 Layout.alignment: Qt.AlignRight
                 onClicked: candidateInfoPopup.close()
+            }
+        }
+    }
+
+    // The listen pass takes the stick like any stick operation: shown over
+    // the page for as long as it runs, Cancel stopping it after the tracks
+    // in hand.
+    SeabassDialog {
+        id: listenDialog
+        objectName: "listenDialog"
+        readonly property bool listening: root.mixFitController !== null && root.mixFitController.busy === true
+        showBadge: false
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        title: "Listening to the tracks"
+        function sync() {
+            if (listenDialog.listening && !listenDialog.opened) {
+                listenDialog.open();
+            } else if (!listenDialog.listening && listenDialog.opened) {
+                listenDialog.close();
+            }
+        }
+        onListeningChanged: sync()
+        onOpenedChanged: sync()
+
+        footer: DialogButtonBox {
+            Button {
+                objectName: "listenCancelButton"
+                text: root.mixFitController !== null && root.mixFitController.stopping ? "Stopping" : "Cancel"
+                enabled: root.mixFitController !== null && !root.mixFitController.stopping
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: root.mixFitController.cancel()
+            }
+        }
+
+        ColumnLayout {
+            spacing: Theme.sectionSpacing
+            Label {
+                objectName: "listenProgressLabel"
+                Layout.fillWidth: true
+                text: root.mixFitController === null ? ""
+                    : root.mixFitController.stopping ? "Stopping after the tracks in hand"
+                    : root.mixFitController.readingGrids ? "Reading beat grids"
+                    : "Listening: " + root.formatCount(root.mixFitController.progressDone) + " of "
+                        + root.formatCount(root.mixFitController.progressTotal)
+            }
+            ProgressBar {
+                objectName: "listenProgress"
+                Layout.fillWidth: true
+                indeterminate: root.mixFitController === null || root.mixFitController.readingGrids
+                from: 0
+                to: Math.max(1, root.mixFitController?.progressTotal ?? 1)
+                value: root.mixFitController?.progressDone ?? 0
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                text: "The stick is taken while Seabass listens: no other stick task can run meanwhile."
             }
         }
     }

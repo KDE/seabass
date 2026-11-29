@@ -24,6 +24,7 @@
 #include <utility>
 
 #include "domain/camelot_key.hpp"
+#include "domain/mix_fit.hpp"
 #include "domain/track_matching.hpp"
 #include "domain/track_scope.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -38,6 +39,7 @@
 #include "gui/stick_path.hpp"
 #include "infrastructure/audio/exact_sample_count.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/paths/read_access.hpp"
 
 namespace seabass::gui
@@ -566,7 +568,7 @@ void ScanController::setCatalogCacheForTesting(LibraryCatalogCache *cache)
     s_catalogCacheForTesting = cache;
 }
 
-ScanController::ScanController(QObject *parent) : QObject(parent)
+ScanController::ScanController(QObject *parent) : QObject(parent), m_mixFit(new MixFitController(this))
 {
     connect(&m_watcher, &QFutureWatcher<ScanTaskResult>::finished, this, &ScanController::onScanFinished);
     connect(&m_recordingsWatcher, &QFutureWatcher<RecordingsListing>::finished, this,
@@ -629,6 +631,8 @@ void ScanController::scan(const QString &format, const QString &path, const QStr
     }
     LibraryCatalogCache *cache =
         s_catalogCacheForTesting != nullptr ? s_catalogCacheForTesting : &LibraryCatalogCache::instance();
+    m_scanFormat = format;
+    m_scanPath = path;
     m_scanCancel = application::CancellationToken();
     ++m_scanGeneration;
     // A read: its own thread, not the writes' pool (see runRead()).
@@ -765,6 +769,7 @@ void ScanController::publishTracks(ScanTaskResult &result)
     // track count for one notification cycle.
     m_allTracks = std::move(result.tracks);
     dropImportPathKeys();
+    offerTracksForListening();
     // The stick read again: what the last save wrote is in it (or is not
     // there to show), and its landed rows go.
     supersedeLandedRows();
@@ -1675,9 +1680,57 @@ void ScanController::applyFilters(bool inPlace)
     }
 }
 
+void ScanController::offerTracksForListening()
+{
+    // Every track Matching could offer and the pass could read: a file of
+    // the stick a library lists. Each file once.
+    std::vector<MixFitController::Candidate> candidates;
+    std::unordered_set<std::string> seen;
+    for (const domain::Track &track : m_allTracks) {
+        if (!track.streamingSource.empty() || track.isUnreferenced || track.filePath.empty()
+            || !seen.insert(track.filePath).second) {
+            continue;
+        }
+        candidates.push_back({track.filePath, track.sourceId, track.analysisFile, track.durationSeconds});
+    }
+    MixFitController::Library library;
+    library.format = m_scanFormat.toStdString();
+    library.libraryPath = m_scanPath.toStdString();
+    library.stickRoot = stickRootOf(m_scanPath).toStdString();
+    library.browsedBackup =
+        !library.stickRoot.empty() && infrastructure::local::isBrowsedBackupRoot(pathFromUtf8(library.stickRoot));
+
+    m_mixFit->setLibrary(std::move(library), std::move(candidates));
+}
+
+QVariantMap ScanController::mixMeasuresOf(const QString &sourceId) const
+{
+    QVariantMap out;
+    out["listened"] = false;
+    const std::string id = sourceId.toStdString();
+    const auto track = std::find_if(m_allTracks.begin(), m_allTracks.end(),
+                                    [&id](const domain::Track &t) { return t.sourceId == id; });
+    if (track == m_allTracks.end()) {
+        return out;
+    }
+    const musicanalyze::MixMeasures *m = m_mixFit->measuresFor(track->filePath);
+    if (m == nullptr) {
+        return out;
+    }
+    out["listened"] = true;
+    out["error"] = QString::fromStdString(m->error);
+    const bool steady = m->error.empty() && m->kickSteady && m->kickLagMs.has_value();
+    out["steadyKick"] = steady;
+    if (steady) {
+        out["kickLagMs"] = *m->kickLagMs;
+    }
+    out["hasGroove"] = m->error.empty() && m->hasGroove;
+    return out;
+}
+
 QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId, const QStringList &keyTiers,
                                                     int minRating, double bpmTolerancePct, const QString &textQuery,
-                                                    const QString &targetPlaylistName) const
+                                                    const QString &targetPlaylistName, const QVariantMap &mixFit) const
 {
     QVariantList result;
     std::string anchorId = anchorSourceId.toStdString();
@@ -1763,9 +1816,46 @@ QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId,
         return bpmDistanceA < bpmDistanceB;
     });
 
-    for (const auto &[relation, trackPtr] : ranked) {
+    // Matching's Experimental part: the same candidates filtered and
+    // ordered again, all of them before the cap.
+    std::vector<domain::MixFitRow> fitRows;
+    if (!mixFit.isEmpty()) {
+        std::vector<const musicanalyze::MixMeasures *> measures;
+        measures.reserve(ranked.size());
+        for (const auto &entry : ranked) {
+            measures.push_back(m_mixFit->measuresFor(entry.second->filePath));
+        }
+        const domain::MixOrder order = mixFit.value(QStringLiteral("order")).toString() == QLatin1String("groove")
+                                           ? domain::MixOrder::Groove
+                                           : domain::MixOrder::KeyAndTempo;
+        domain::MixFit fit = domain::fitForMixing(m_mixFit->measuresFor(anchor->filePath), measures,
+                                                  mixFit.value(QStringLiteral("kicksAlike")).toBool(), order);
+        fitRows = std::move(fit.rows);
+        m_lastMixFit = QVariantMap{{QStringLiteral("kickFilterApplied"), fit.kickFilterApplied},
+                                   {QStringLiteral("grooveOrderApplied"), fit.grooveOrderApplied},
+                                   {QStringLiteral("notListenedLeftOut"), fit.notListenedLeftOut},
+                                   {QStringLiteral("withoutGrooveAfter"), fit.withoutGrooveAfter}};
+    } else {
+        m_lastMixFit.clear();
+        fitRows.reserve(ranked.size());
+        for (std::size_t i = 0; i < ranked.size(); ++i) {
+            domain::MixFitRow row;
+            row.index = i;
+            fitRows.push_back(std::move(row));
+        }
+    }
+
+    for (const domain::MixFitRow &fitRow : fitRows) {
+        const auto &[relation, trackPtr] = ranked[fitRow.index];
         const domain::Track &track = *trackPtr;
         QVariantMap m;
+        if (!mixFit.isEmpty()) {
+            m["kickLagMs"] = fitRow.kickLagMs ? QVariant(*fitRow.kickLagMs) : QVariant();
+            m["kickDiffMs"] = fitRow.kickDiffMs ? QVariant(*fitRow.kickDiffMs) : QVariant();
+            m["grooveScore"] = fitRow.groove ? QVariant(fitRow.groove->score) : QVariant();
+            m["grooveStep"] = static_cast<int>(fitRow.step);
+            m["grooveWords"] = QString::fromStdString(fitRow.grooveWords);
+        }
         m["sourceId"] = QString::fromStdString(track.sourceId);
         m["title"] = QString::fromStdString(track.title);
         m["artist"] = QString::fromStdString(track.artist);

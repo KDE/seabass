@@ -547,6 +547,7 @@ add_library(seabass_core STATIC
     src/domain/sync_planning.cpp
     src/domain/cue_offset_repair.cpp
     src/domain/track_matching.cpp
+    src/domain/mix_fit.cpp
     src/domain/track_queries.cpp
     src/domain/track_scope.cpp
     src/domain/usb_filesystem.cpp
@@ -2156,6 +2157,13 @@ add_executable(mix_cache_test tests/mix_cache_test.cpp)
 target_include_directories(mix_cache_test PRIVATE src tests)
 target_link_libraries(mix_cache_test PRIVATE seabass_core)
 add_test(NAME mix_cache_test COMMAND mix_cache_test)
+
+# Matching's kick filter and groove order (domain/mix_fit.hpp), on
+# measures made up for the purpose.
+add_executable(mix_fit_test tests/mix_fit_test.cpp)
+target_include_directories(mix_fit_test PRIVATE src tests)
+target_link_libraries(mix_fit_test PRIVATE seabass_core)
+add_test(NAME mix_fit_test COMMAND mix_fit_test)
 
 add_executable(silence_cache_test tests/silence_cache_test.cpp)
 target_include_directories(silence_cache_test PRIVATE src)

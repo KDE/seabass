@@ -21,6 +21,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "domain/track.hpp"
+#include "gui/mix_fit_controller.hpp"
 #include "gui/recordings_controller.hpp"
 
 namespace seabass::gui
@@ -235,6 +236,8 @@ class ScanController : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(seabass::gui::TrackListModel *tracks READ tracksModel CONSTANT)
+    // Matching's listen pass over this scan's tracks (Experimental).
+    Q_PROPERTY(seabass::gui::MixFitController *mixFit READ mixFit CONSTANT)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     // True while a scan is running: it can be stopped at any time via
     // cancelScan(), after which scanCancelled() fires instead of the
@@ -310,6 +313,7 @@ public:
     static void setCatalogCacheForTesting(LibraryCatalogCache *cache);
 
     TrackListModel *tracksModel() { return &m_model; }
+    MixFitController *mixFit() const { return m_mixFit; }
     bool busy() const { return m_busy; }
     int scanCurrent() const { return m_scanCurrent; }
     int scanTotal() const { return m_scanTotal; }
@@ -478,9 +482,33 @@ public:
     // empty if either key didn't parse) -- shown regardless of keyTiers,
     // including when keyTiers is empty, where it's arguably most useful
     // since that's the one state that doesn't already filter by it.
+    //
+    // `mixFit` is Matching's Experimental part (domain/mix_fit.hpp), from
+    // the measures mixFit's listen pass took; empty, nothing of it is
+    // done and the results are as they always were. With {kicksAlike:
+    // true} only candidates whose kick is alike to the anchor's are kept
+    // (where the anchor has a steady kick); with {order: "groove"} the
+    // candidates are ordered by groove fit, best first, those without a
+    // picture after them. Either way, before the cap of 100, and each
+    // result then also carries kickLagMs and kickDiffMs (where its kick
+    // is steady), grooveScore, grooveStep (0 none, 1 weak, 2 fair, 3
+    // strong) and grooveWords.
     Q_INVOKABLE QVariantList findCompatibleTracks(const QString &anchorSourceId, const QStringList &keyTiers,
                                                    int minRating, double bpmTolerancePct, const QString &textQuery,
-                                                   const QString &targetPlaylistName) const;
+                                                   const QString &targetPlaylistName,
+                                                   const QVariantMap &mixFit = QVariantMap()) const;
+
+    // What the listen pass found of one scanned track, for Matching's
+    // anchor: {listened, error, steadyKick, kickLagMs, hasGroove}.
+    // listened false where it has not been listened to (yet).
+    Q_INVOKABLE QVariantMap mixMeasuresOf(const QString &sourceId) const;
+
+    // What the last findCompatibleTracks() with a `mixFit` could do:
+    // {kickFilterApplied, grooveOrderApplied, notListenedLeftOut (left
+    // out by the kick filter because never listened to),
+    // withoutGrooveAfter (put after the others for want of a picture)};
+    // empty after one without.
+    Q_INVOKABLE QVariantMap lastMixFitSummary() const { return m_lastMixFit; }
 
     // Thin QML-facing wrapper around domain::classifyKeyRelation() --
     // the track detail page's own prev/next transition panel uses this
@@ -654,6 +682,12 @@ private:
     void setRecordingsListing(bool listing);
     void setRecordingsListed(bool listed);
     QString m_currentSearchQuery;
+    // What the last scan() read, for the listen pass.
+    QString m_scanFormat;
+    QString m_scanPath;
+    MixFitController *m_mixFit = nullptr;
+    mutable QVariantMap m_lastMixFit;
+    void offerTracksForListening();
     QString m_sortField = "playlist";
     bool m_sortAscending = true;
     bool m_hideStreamingTracks = false;
