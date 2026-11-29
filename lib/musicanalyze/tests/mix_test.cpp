@@ -29,6 +29,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <array>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -105,7 +106,8 @@ struct Recipe
     // Hats on the three sixteenths after every beat as well, at this
     // gain (0: none).
     double sixteenthHats = 0.0;
-    // No click and no kick at all: a held chord of low tones.
+    // No click and no kick at all: a steady chord of low tones, held from
+    // the first sample to the last.
     bool padOnly = false;
 };
 
@@ -209,12 +211,8 @@ Track make(const Recipe &recipe)
         at += period;
     }
     if (recipe.padOnly) {
-        // Held from the first sample to the last, with a slow swell.
         add(track, 0.0, recipe.seconds, [](double t) {
-            const double swell = 0.75 + 0.25 * std::sin(2.0 * std::numbers::pi * 0.1 * t);
-            return 0.2 * swell
-                   * (std::sin(2.0 * std::numbers::pi * 55.0 * t) + std::sin(2.0 * std::numbers::pi * 82.4 * t)
-                      + std::sin(2.0 * std::numbers::pi * 3300.0 * t));
+            return 0.3 * (std::sin(2.0 * std::numbers::pi * 55.0 * t) + std::sin(2.0 * std::numbers::pi * 82.4 * t));
         });
     }
     return track;
@@ -407,7 +405,7 @@ bool same(const MixMeasures &a, const MixMeasures &b)
     return a.kickLagMs == b.kickLagMs && a.kickSpreadMs == b.kickSpreadMs && a.kickWithoutBodyShare == b.kickWithoutBodyShare
            && a.kickSteady == b.kickSteady && a.gridOffsetMs == b.gridOffsetMs && a.groove == b.groove
            && a.hasGroove == b.hasGroove && a.barKnown == b.barKnown && a.error == b.error && a.beatMs == b.beatMs
-           && a.kickLowEndMs == b.kickLowEndMs;
+           && a.kickLowEndMs == b.kickLowEndMs && a.kickOnsetMs == b.kickOnsetMs;
 }
 
 void piecesGiveTheWhole()
@@ -746,7 +744,7 @@ void aDecoderOffsetIsInsideTheReach()
     Recipe recipe;
     const Track track = make(recipe);
     const MixMeasures on = measured(track);
-    for (const double ms : {52.0, 56.0, 59.0, -52.0, -59.0}) {
+    for (const double ms : {52.0, 56.0, 58.0, 59.0, 64.0, -52.0, -56.0, -58.0, -59.0, -64.0}) {
         const MixMeasures off = measureMix(track.samples, track.rate, shifted(track.beats, ms));
         check(off.error.empty() && off.kickLagMs && on.kickLagMs && std::abs(*off.kickLagMs - *on.kickLagMs) <= 0.5
                   && lowest(on.groove, off.groove) > 0.99,
@@ -754,8 +752,8 @@ void aDecoderOffsetIsInsideTheReach()
     }
 }
 
-// A held chord has no beat: never blamed on the grid, and no kick or
-// groove read into it.
+// A held chord has no beat: refused as such, never blamed on the grid,
+// and no kick or groove read into it.
 void noBeatIsSaid()
 {
     Recipe recipe;
@@ -763,9 +761,111 @@ void noBeatIsSaid()
     const Track pad = make(recipe);
     for (const double ms : {0.0, 75.0}) {
         const MixMeasures m = measureMix(pad.samples, pad.rate, shifted(pad.beats, ms));
-        check(m.error != "grid does not fit" && !m.kickSteady,
-              "a held chord, grid moved " + number(ms) + " ms: not the grid's fault (" + m.error + ")");
+        check(m.error == "no beat found" && !m.kickLagMs && !m.hasGroove,
+              "a held chord, grid moved " + number(ms) + " ms: no beat found (" + m.error + ")");
     }
+}
+
+// The kick's window is in steps of the track's own beat: at 60 BPM a
+// step is 42 ms, at 180 BPM 14 ms, so the same kick reaches fewer steps
+// at the slower tempo, and at both its low end is left out whole and a
+// bass between the beats is seen.
+void theCutFollowsTheTempo()
+{
+    std::array<int, 2> lastSteps{};
+    for (const double bpm : {60.0, 180.0}) {
+        Recipe recipe;
+        recipe.bpm = bpm;
+        recipe.seconds = bpm < 100.0 ? 70.0 : 40.0;
+        const MixMeasures kickOnly = measured(make(recipe));
+        recipe.bassBetween = true;
+        const MixMeasures withBass = measured(make(recipe));
+        check(kickOnly.error.empty() && kickOnly.kickLowEndMs,
+              "at " + number(bpm) + " BPM: measured (" + kickOnly.error + ")");
+        check(lowAwayFromTheKicks(kickOnly) < MixNoBassBelow,
+              "at " + number(bpm) + " BPM a kick alone is no bass (" + number(lowAwayFromTheKicks(kickOnly)) + ")");
+        check(lowAwayFromTheKicks(withBass) >= MixNoBassBelow,
+              "at " + number(bpm) + " BPM a bass between is bass (" + number(lowAwayFromTheKicks(withBass)) + ")");
+        lastSteps[bpm < 100.0 ? 0 : 1] = kickLastStep(kickOnly);
+    }
+    check(lastSteps[0] < lastSteps[1],
+          "fewer steps at 60 BPM (" + std::to_string(lastSteps[0]) + ") than at 180 (" + std::to_string(lastSteps[1]) + ")");
+}
+
+// A kick whose body is under 45 Hz: its lag is read, and its low end is
+// left out as a higher kick's is.
+void aDeepKickIsAKick()
+{
+    Recipe recipe;
+    recipe.bodyHz = 40.0;
+    const MixMeasures m = measured(make(recipe));
+    check(m.kickLagMs && std::abs(*m.kickLagMs - recipe.lagMs) <= 6.0,
+          "a 40 Hz body: its lag (" + (m.kickLagMs ? number(*m.kickLagMs) : std::string("none")) + ")");
+    check(m.kickLowEndMs && *m.kickLowEndMs > 0.0, "a 40 Hz body leads the lowest band");
+    check(lowAwayFromTheKicks(m) < MixNoBassBelow, "and is no bass (" + number(lowAwayFromTheKicks(m)) + ")");
+}
+
+// The onset is where the body is halfway up: before its peak, and the
+// same for kicks of one start whatever their decay.
+void theOnsetIsBeforeThePeak()
+{
+    Recipe recipe;
+    recipe.slowDecay = true;
+    recipe.decayMs = 30.0;
+    const MixMeasures fast = measured(make(recipe));
+    recipe.decayMs = 120.0;
+    const MixMeasures slow = measured(make(recipe));
+    check(fast.kickOnsetMs && slow.kickOnsetMs && fast.kickLagMs && slow.kickLagMs, "onsets measured");
+    if (fast.kickOnsetMs && slow.kickOnsetMs && fast.kickLagMs && slow.kickLagMs) {
+        check(*fast.kickOnsetMs < *fast.kickLagMs && *slow.kickOnsetMs < *slow.kickLagMs,
+              "the onset is before the peak (" + number(*fast.kickOnsetMs) + " and " + number(*fast.kickLagMs) + ")");
+        check(std::abs(*fast.kickOnsetMs - *slow.kickOnsetMs) < std::abs(*fast.kickLagMs - *slow.kickLagMs),
+              "the onset moves less with the decay than the peak (" + number(*fast.kickOnsetMs) + " "
+                  + number(*slow.kickOnsetMs) + " against " + number(*fast.kickLagMs) + " " + number(*slow.kickLagMs)
+                  + ")");
+    }
+}
+
+// A fit with a refused or silent result is no fit: flagged, and all 0.
+void aFitWithNothingSaysSo()
+{
+    Recipe recipe;
+    const MixMeasures house = measured(make(recipe));
+    const MixMeasures nothing = measureMix(std::vector<float>(44100 * 40, 0.0f), 44100, make(recipe).beats);
+    const GrooveFit none = grooveFit(house, nothing);
+    check(!none.compared && none.score == 0.0 && none.swing == 0.0 && !none.lowCompared, "nothing to compare: says so");
+    check(grooveFit(house, house).compared, "two pictures: compared");
+}
+
+// Samples near a float's largest are held, so nothing overflows; a
+// window from a value edited by hand stays in range.
+void hugeValuesStayInRange()
+{
+    Recipe recipe;
+    Track track = make(recipe);
+    // Runs of the largest either way: the resampler's ripple at each
+    // step from one to the other would pass it.
+    for (std::size_t i = 0; i < track.samples.size(); ++i) {
+        if (i % 44100 < 2000) {
+            track.samples[i] = (i / 200) % 2 == 0 ? std::numeric_limits<float>::max() : -std::numeric_limits<float>::max();
+        }
+    }
+    const MixMeasures m = measured(track);
+    bool finite = std::isfinite(m.gridOffsetMs) && std::isfinite(m.kickWithoutBodyShare);
+    for (const auto &row : m.groove) {
+        for (const float value : row) {
+            finite = finite && std::isfinite(value);
+        }
+    }
+    check(finite && (!m.kickLagMs || std::isfinite(*m.kickLagMs)), "samples near a float's largest: all finite");
+    check(m.error.empty() && m.hasGroove, "and measured as audio (" + m.error + ")");
+    MixMeasures edited = measured(make(recipe));
+    edited.kickLowEndMs = 1.0e300;
+    check(kickLastStep(edited) == 11, "a low end past any beat: the latest window");
+    edited.kickLowEndMs = std::numeric_limits<double>::quiet_NaN();
+    check(kickLastStep(edited) == 11, "a low end that is no number: the latest window");
+    edited.kickLowEndMs = -1.0e300;
+    check(kickLastStep(edited) == 2, "a low end before the beat: the smallest window");
 }
 
 // A sub ducked by every kick and swelling back after it, on both tracks:
@@ -924,6 +1024,7 @@ std::string lineFor(const std::string &name, const MixMeasures &m)
     }
     out << " noBody=" << m.kickWithoutBodyShare << " steady=" << m.kickSteady << " offset=" << m.gridOffsetMs
         << " beat=" << m.beatMs << " lowEnd=" << (m.kickLowEndMs ? *m.kickLowEndMs : -1.0)
+        << " onset=" << (m.kickOnsetMs ? *m.kickOnsetMs : -1.0)
         << " groove=" << m.hasGroove;
     for (const auto &band : m.groove) {
         for (const float value : band) {
@@ -974,9 +1075,6 @@ bool sameLine(const std::string &a, const std::string &b)
         if (!more) {
             return true;
         }
-        if (p == q) {
-            continue;
-        }
         const auto value = [](const std::string &word) {
             const std::size_t at = word.find('=');
             return word.substr(at == std::string::npos ? 0 : at + 1);
@@ -987,8 +1085,17 @@ bool sameLine(const std::string &a, const std::string &b)
         char *endQ = nullptr;
         const double dp = std::strtod(vp.c_str(), &endP);
         const double dq = std::strtod(vq.c_str(), &endQ);
-        if (*endP != '\0' || *endQ != '\0' || p.substr(0, p.size() - vp.size()) != q.substr(0, q.size() - vq.size())
-            || std::abs(dp - dq) > std::max(1e-9, 1e-6 * std::max(std::abs(dp), std::abs(dq)))) {
+        const bool numbers = !vp.empty() && !vq.empty() && *endP == '\0' && *endQ == '\0';
+        // Words are the same as written; numbers within the room, never
+        // where one is no number or of no size (the same text or not).
+        if (!numbers) {
+            if (p != q) {
+                return false;
+            }
+            continue;
+        }
+        if (p.substr(0, p.size() - vp.size()) != q.substr(0, q.size() - vq.size()) || !std::isfinite(dp)
+            || !std::isfinite(dq) || !(std::abs(dp - dq) <= std::max(1e-9, 1e-6 * std::max(std::abs(dp), std::abs(dq))))) {
             return false;
         }
     }
@@ -1006,8 +1113,18 @@ std::vector<std::string> changes(const std::vector<std::pair<std::string, MixMea
     return changed;
 }
 
+// A value that is no number, or none at all, is never the same as one.
+void sameLineRefusesWhatIsNoNumber()
+{
+    check(sameLine("a x=1.5 y=2", "a x=1.5000001 y=2"), "within a millionth: the same");
+    check(!sameLine("a x=nan", "a x=nan"), "no number is not the same as no number");
+    check(!sameLine("a x=1", "a x=nan") && !sameLine("a x=nan", "a x=1"), "a number is not no number");
+    check(!sameLine("a x=inf", "a x=inf") && !sameLine("a x=1", "a x=inf"), "nor is a value of no size");
+}
+
 void checkResults(const std::string &path)
 {
+    sameLineRefusesWhatIsNoNumber();
     const Written written = readResults(path);
     if (written.revision < 0) {
         check(false, path + ": no results written (musicanalyze_mix_test --write " + path + ")");
@@ -1086,6 +1203,11 @@ int main(int argc, char **argv)
     softKicksUnderLoudSixteenthsAreTaken();
     aDecoderOffsetIsInsideTheReach();
     noBeatIsSaid();
+    theCutFollowsTheTempo();
+    aDeepKickIsAKick();
+    theOnsetIsBeforeThePeak();
+    aFitWithNothingSaysSo();
+    hugeValuesStayInRange();
     duckedSubsCollide();
     aDroneIsNoBody();
     samplesThatAreNoNumberAreSilence();

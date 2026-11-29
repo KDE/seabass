@@ -74,8 +74,9 @@ namespace musicanalyze
 // low end at its attack, is no body; a grid whose attacks are 60 ms or
 // more away, or that is half a beat out, is refused.
 // 3: where each kick's low end rises is measured and kept (kickLowEndMs,
-// beatMs); audio with no beat is said as such; the refusals sit further
-// from the lab's tracks.
+// beatMs), and where its body is halfway up (kickOnsetMs); audio with no
+// beat is refused as such; a grid is taken up to 65 ms off; the
+// refusals sit further from the lab's tracks.
 inline constexpr int MixRevision = 3;
 
 inline constexpr int MixRate = 22050;
@@ -116,10 +117,18 @@ struct MixMeasures
     // on), only falling from its start (a note from before), or not
     // rising above its level at the attack.
     double kickWithoutBodyShare = 0.0;
+    // Where the kicks' body is halfway up its rise, in ms after the attack
+    // (the bodies folded): beside the lag, which is the peak and so moves
+    // with the body's decay (one onset and one peak read 7.3 ms apart for
+    // falls of 30 and 120 ms), so that a listening test can tell which of
+    // the two says more. Kept, not yet used. Present where kickLagMs is,
+    // unless the folded body does not climb.
+    std::optional<double> kickOnsetMs;
     // A lag to go by: present, spread 8 ms or less, and a body found on
     // more than four kicks in five.
     bool kickSteady = false;
-    // Where the attacks sit against the grid's beats, found track-wide.
+    // Where the attacks sit against the grid's beats, found track-wide:
+    // positive where they come after them. Up to 65 ms either way.
     double gridOffsetMs = 0.0;
     // The grid's beat, the median of its intervals.
     double beatMs = 0.0;
@@ -190,7 +199,11 @@ inline constexpr double MixNoBassBelow = 0.15;
 
 struct GrooveFit
 {
-    // swing less (minus) the low end's correlation: -2 to 2.
+    // Whether there was anything to compare: false, and every value 0,
+    // where either picture is empty (a refused or silent result).
+    bool compared = false;
+    // swing less (minus) the low end's correlation: -2 to 2; -1 to 1,
+    // the swing alone, where the low end was not compared.
     double score = 0.0;
     // The mean correlation of the two upper bands' pictures.
     double swing = 0.0;

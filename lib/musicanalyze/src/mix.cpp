@@ -45,9 +45,11 @@ constexpr double BandTopOfRate = 0.45;
 // envelope made of its samples' sizes (lab).
 constexpr double AnalyticUpToHz = 400.0;
 //
-// How far the grid may sit from the attacks in the audio, either way
-// (lab). An offset found at the edge of this is no offset found.
-constexpr double OffsetReachSeconds = 0.06;
+// How far the grid may sit from the attacks in the audio, either way:
+// a decoder's offset (up to 52 ms measured) and a little room. An offset
+// found at the edge of this is no offset found, so an offset is taken up
+// to 65.3 ms.
+constexpr double OffsetReachSeconds = 0.066;
 // The attacks are also stacked this far either way as kicks (each rise
 // weighed by how far the low end climbs after it): where the best of
 // them within the reach is under this share of the best out there, the
@@ -58,13 +60,14 @@ constexpr double OffsetReachSeconds = 0.06;
 // case).
 constexpr double AttackLookoutSeconds = 0.15;
 constexpr double AttackWithinReachBelow = 0.25;
-// Where the grid is refused and the attacks stacked on it stand out of
-// their surroundings less than this (the best of the stack against its
-// mean), there is no beat to speak of (a pad, a drone), and that is said
-// rather than the grid blamed. Only the words of a refusal: on the lab's
-// tracks the lowest was 1.34 (1 % under 3.34), and none of them is
-// refused.
-constexpr double AttacksStandOutAtLeast = 4.0;
+// Where the attacks stacked on the grid stand out of their surroundings
+// less than this (the best of the stack, 150 ms either way, against its
+// mean), there is no beat to speak of (a held chord, a drone): refused as
+// "no beat found". On the lab's 751 tracks with their own grids the
+// lowest was 1.34 (0.1 % 1.36, 1 % 3.34, median 23); this sits 7 % under
+// it and refuses none of them. It is a weak test: a held chord with a
+// slow swell stands out 1.44 by it, noise 1.5, and those are measured.
+constexpr double AttacksStandOutAtLeast = 1.25;
 // How near the grid line, moved by that offset, a beat's attack is looked
 // for (lab).
 constexpr double AttackNearSeconds = 0.012;
@@ -73,6 +76,10 @@ constexpr double AttackNearSeconds = 0.012;
 constexpr double BodyWindowSeconds = 0.080;
 // Beats this near the end of the audio are not looked at (lab).
 constexpr double EndMarginSeconds = 0.2;
+// A finite sample is held within this either way when fed: far above any
+// level audio has, and far enough under a float's largest that no
+// filter's sum of it overflows.
+constexpr float SampleHeldWithin = 1.0e6f;
 // A peak this many envelope values (0.45 ms each) from either end of the
 // window is no body: at the end the low end is still rising, a bass note
 // going on (lab); at the start it only falls, a low note from before (a
@@ -200,6 +207,7 @@ constexpr StepMask EveryStep = [] {
     all.fill(true);
     return all;
 }();
+
 
 constexpr std::array<std::array<double, 2>, GrooveBands> GrooveBandsHz{
     {{30.0, 70.0}, {70.0, 150.0}, {150.0, 400.0}, {400.0, 1500.0}, {1500.0, 5000.0}}};
@@ -716,6 +724,34 @@ private:
 
 // ------------------------------------------------------------- measuring
 
+// Where the kicks' body reaches half its rise, in ms after the attacks:
+// the body's envelope folded from the attacks over `after` values, and
+// the first place it climbs halfway from its level at the attack to its
+// peak. None where it does not climb.
+std::optional<double> onsetAfter(const std::vector<double> &body, const std::vector<std::ptrdiff_t> &attacks,
+                                 std::ptrdiff_t after)
+{
+    std::vector<double> fold(static_cast<std::size_t>(after), 0.0);
+    for (const std::ptrdiff_t attack : attacks) {
+        if (attack < 0 || attack + after > static_cast<std::ptrdiff_t>(body.size())) {
+            continue;
+        }
+        for (std::ptrdiff_t i = 0; i < after; ++i) {
+            fold[static_cast<std::size_t>(i)] += body[static_cast<std::size_t>(attack + i)];
+        }
+    }
+    if (fold.empty()) {
+        return std::nullopt;
+    }
+    const auto peak = std::max_element(fold.begin(), fold.end());
+    if (!(*peak > fold.front())) {
+        return std::nullopt;
+    }
+    const double half = fold.front() + 0.5 * (*peak - fold.front());
+    const auto at = std::find_if(fold.begin(), peak + 1, [half](double v) { return v >= half; });
+    return static_cast<double>(at - fold.begin()) / EnvelopeRate * 1000.0;
+}
+
 // Where the kick's first burst of rises in the lowest band ends after
 // the attacks, in ms (see KickLowEndCeilingMs); none where no burst stands
 // above the fold's floor.
@@ -884,7 +920,9 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             for (const double value : wide) {
                 wideMean += value / static_cast<double>(wide.size());
             }
-            const bool aBeat = *std::max_element(wide.begin(), wide.end()) >= AttacksStandOutAtLeast * wideMean;
+            if (!(*std::max_element(wide.begin(), wide.end()) >= AttacksStandOutAtLeast * wideMean)) {
+                return refused("no beat found");
+            }
             double within = 0.0;
             for (std::ptrdiff_t d = -reach; d <= reach; ++d) {
                 within = std::max(within, kicks[static_cast<std::size_t>(d + lookout)]);
@@ -894,7 +932,7 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             // out, the attacks are further from the grid than it looks: the
             // grid is another track's, or wrong.
             if (offsetSteps <= -reach || offsetSteps >= reach || within < AttackWithinReachBelow * anywhere) {
-                return refused(aBeat ? "grid does not fit" : "no beat found");
+                return refused("grid does not fit");
             }
             offset = static_cast<double>(offsetSteps) / EnvelopeRate;
             result.gridOffsetMs = offset * 1000.0;
@@ -957,6 +995,7 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
                 if (used.size() >= FewestBodies) {
                     result.kickLagMs = quantile(used, 0.5);
                     result.kickSpreadMs = quantile(used, 0.75) - quantile(used, 0.25);
+                    result.kickOnsetMs = onsetAfter(body, bodyAttacks, after);
                 }
             }
         }
@@ -1062,6 +1101,20 @@ double correlation(const std::array<float, GrooveSteps> &a, const std::array<flo
     return d > 0.0 ? product / d : 0.0;
 }
 
+// Whether a picture holds anything: one of a refused or silent result
+// does not.
+bool hasAny(const GroovePicture &picture)
+{
+    for (const auto &row : picture) {
+        for (const float value : row) {
+            if (value > 0.0f) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // A row's share on the steps `counted` says.
 double shareOn(const std::array<float, GrooveSteps> &row, const StepMask &counted)
 {
@@ -1139,7 +1192,9 @@ void MixMeter::feed(std::span<const float> samples)
         const std::size_t count = std::min(Piece, samples.size() - from);
         for (std::size_t i = 0; i < count; ++i) {
             const float value = samples[from + i];
-            clean[i] = std::isfinite(value) ? value : 0.0f;
+            // A finite sample far out of range is held to SampleHeldWithin,
+            // so no filter's sum of it overflows a float.
+            clean[i] = std::isfinite(value) ? std::clamp(value, -SampleHeldWithin, SampleHeldWithin) : 0.0f;
         }
         s.resampler.feed(std::span<const float>(clean.data(), count), s.audio);
         if (static_cast<double>(s.resampler.received()) > s.longestSeconds * s.rate) {
@@ -1193,14 +1248,21 @@ int kickLastStep(const MixMeasures &m)
     if (!m.kickLowEndMs || !(m.beatMs > 0.0)) {
         return KickLatestLastStep;
     }
-    const double stepMs = m.beatMs / StepsPerBeat;
-    return std::clamp(static_cast<int>(std::ceil(*m.kickLowEndMs / stepMs)), KickSmallestLastStep, KickLatestLastStep);
+    // Held in range before it is a whole number, so a value from a file
+    // edited by hand cannot overflow the cast.
+    const double steps = std::ceil(*m.kickLowEndMs / (m.beatMs / StepsPerBeat));
+    return std::isfinite(steps) ? static_cast<int>(std::clamp<double>(steps, KickSmallestLastStep, KickLatestLastStep))
+                                : KickLatestLastStep;
 }
 
 GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKickStep)
 {
     const StepMask away = awayFromTheKicks(std::clamp(lastKickStep, 0, KickLatestLastStep));
     GrooveFit best;
+    if (!hasAny(a) || !hasAny(b)) {
+        return best;
+    }
+    best.compared = true;
     best.bassA = shareOn(a[0], away);
     best.bassB = shareOn(b[0], away);
     best.lowCompared = best.bassA >= MixNoBassBelow && best.bassB >= MixNoBassBelow;

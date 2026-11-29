@@ -13,7 +13,7 @@
 // its place in the bar (1 to 4, or 0 where not known; the column may be
 // left out). A line that does not read so is reported, and the run
 // ends with exit code 2. Prints one JSON line: error, lag, spread, without_body, steady,
-// offset, beat, low_end, bar, groove (5 bands of 96), and seconds (the time decoding
+// offset, beat, low_end, onset, bar, groove (5 bands of 96), and seconds (the time decoding
 // and measuring took). Exit code 1 when the file could not be decoded,
 // 2 on a wrong call.
 
@@ -107,9 +107,9 @@ int main(int argc, char **argv)
     }
     groove += "]";
     std::printf("{\"error\":\"%s\",\"lag\":%s,\"spread\":%s,\"without_body\":%.4f,\"steady\":%s,\"offset\":%.3f,"
-                "\"beat\":%.4f,\"low_end\":%s,\"bar\":%s,\"seconds\":%.3f,\"groove\":%s}\n",
+                "\"beat\":%.4f,\"low_end\":%s,\"onset\":%s,\"bar\":%s,\"seconds\":%.3f,\"groove\":%s}\n",
                 m->error.c_str(), number(m->kickLagMs).c_str(), number(m->kickSpreadMs).c_str(), m->kickWithoutBodyShare,
                 m->kickSteady ? "true" : "false", m->gridOffsetMs, m->beatMs, number(m->kickLowEndMs).c_str(),
-                m->barKnown ? "true" : "false", seconds, groove.c_str());
+                number(m->kickOnsetMs).c_str(), m->barKnown ? "true" : "false", seconds, groove.c_str());
     return 0;
 }
