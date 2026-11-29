@@ -378,12 +378,12 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
             }
             if (const int n = skipped(notes->undeclaredFile); n > 0) {
                 ctx.addSummaryNote(
-                    n == 1 ? QStringLiteral("One track was not analysed again: a row of it in rekordbox names an "
-                                            "analysis file it did not name when it was analysed, and Seabass left it "
-                                            "as it was. Analyse it again.")
-                           : QStringLiteral("%1 tracks were not analysed again: a row of each in rekordbox names an "
-                                            "analysis file it did not name when it was analysed, and Seabass left "
-                                            "them as they were. Analyse them again.")
+                    n == 1 ? QStringLiteral("One track was not analysed again: one of its rows in rekordbox now "
+                                            "names an analysis file that was not its own when it was analysed, and "
+                                            "Seabass left it as it was. Analyse it again.")
+                           : QStringLiteral("%1 tracks were not analysed again: one of the rows of each in rekordbox "
+                                            "now names an analysis file that was not its own when it was analysed, "
+                                            "and Seabass left them as they were. Analyse them again.")
                                  .arg(n));
             }
             if (const int n = skipped(notes->cannotTellRecord); n > 0) {
