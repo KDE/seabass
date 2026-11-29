@@ -84,6 +84,7 @@ void copyInto(const fs::path &from, const fs::path &to, Tally &tally)
 std::string nowStamp()
 {
     const auto now = std::chrono::system_clock::now();
+    // charconv-ok: built with the tests only (if(SEABASS_TESTS)), which the macOS package leaves out
     return std::format("{:%Y-%m-%d}", std::chrono::floor<std::chrono::days>(now));
 }
 

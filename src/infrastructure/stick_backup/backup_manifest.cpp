@@ -5,6 +5,7 @@
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 
 #include <charconv>
+#include <concepts>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,7 @@ std::vector<std::string_view> splitTabs(std::string_view line)
     }
 }
 
-template <typename T>
+template <std::integral T>
 bool parseNumber(std::string_view text, T &out)
 {
     if (text.empty()) {

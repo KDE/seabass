@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <concepts>
 #include <fstream>
 #include <limits>
 #include <locale>
@@ -68,7 +69,7 @@ std::vector<std::string_view> splitTabs(std::string_view line)
     }
 }
 
-template<typename T>
+template<std::integral T>
 bool parseInteger(std::string_view text, T &out)
 {
     if (text.empty()) {

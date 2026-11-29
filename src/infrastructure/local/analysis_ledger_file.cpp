@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <concepts>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -60,7 +61,7 @@ std::vector<std::string_view> splitTabs(std::string_view line)
 
 // Plain decimal only: no sign where none is allowed, no spaces, nothing
 // after the digits.
-template<typename T>
+template<std::integral T>
 bool parseInteger(std::string_view text, T &out)
 {
     if (text.empty() || text.front() == '+') {

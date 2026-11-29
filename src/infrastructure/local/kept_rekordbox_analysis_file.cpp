@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <concepts>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -16,6 +17,7 @@
 #include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/exact_double_text.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
@@ -74,7 +76,7 @@ std::string numberOrNull(const std::optional<std::int64_t> &value)
     return value ? std::to_string(*value) : std::string("null");
 }
 
-template <typename T>
+template <std::integral T>
 bool parseNumber(std::string_view text, T &into)
 {
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), into);
@@ -95,18 +97,16 @@ bool parseNumberOrNull(std::string_view text, std::optional<std::int64_t> &into)
     return true;
 }
 
-// The shortest decimal that reads back as the same double.
+// The shortest decimal that reads back as the same double, and its
+// reading: exact_double_text.hpp, which also says why not std::to_chars.
 std::string exactMs(double value)
 {
-    char buffer[64];
-    const auto [end, ec] = std::to_chars(buffer, buffer + sizeof buffer, value);
-    return ec == std::errc() ? std::string(buffer, end) : std::string("0");
+    return infrastructure::exactDoubleText(value);
 }
 
 bool parseMs(std::string_view text, double &into)
 {
-    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), into);
-    return !text.empty() && ec == std::errc() && end == text.data() + text.size() && std::isfinite(into);
+    return infrastructure::parseExactDouble(text, into);
 }
 
 std::vector<std::string_view> splitTabs(std::string_view line)

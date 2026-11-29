@@ -393,6 +393,7 @@ KeptEngineAnalysisLookup parseKeptEngineAnalysis(const std::string &text)
         } else if (wanted == "trackFile") {
             ok = text(e.trackFile);
         } else if (wanted == "trackId") {
+            // charconv-ok: trackId is a std::int64_t (no_float_charconv_test cannot see a member's type)
             const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), e.trackId);
             ok = ec == std::errc() && end == value.data() + value.size() && !value.empty();
         } else if (wanted == "library") {

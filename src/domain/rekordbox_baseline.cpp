@@ -5,6 +5,7 @@
 #include "domain/rekordbox_baseline.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstdio>
 #include <charconv>
 #include <cmath>
@@ -18,7 +19,7 @@ namespace
 {
 
 // The whole of `text` as a number, or nothing: "12x" and "" are not 12.
-template<typename Number>
+template<std::integral Number>
 std::optional<Number> wholeNumber(std::string_view text)
 {
     Number value{};

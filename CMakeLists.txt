@@ -2255,6 +2255,20 @@ add_executable(no_narrow_path_conversions_test tests/no_narrow_path_conversions_
 target_compile_definitions(no_narrow_path_conversions_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_narrow_path_conversions_test COMMAND no_narrow_path_conversions_test)
 
+# Source guard: no double goes through std::to_chars, std::from_chars or
+# std::format in src/ and lib/. Apple's libc++ has them for a double only
+# from macOS 13.3 and 26, and the macOS package is built for macOS 12:
+# silent on Linux and Windows, a package that does not compile on macOS.
+add_executable(no_float_charconv_test tests/no_float_charconv_test.cpp)
+target_compile_definitions(no_float_charconv_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_float_charconv_test COMMAND no_float_charconv_test)
+
+# What takes their place for a double in a file of Seabass's own
+# (infrastructure/exact_double_text.hpp): to the bit, whatever the locale.
+add_executable(exact_double_text_test tests/exact_double_text_test.cpp)
+target_include_directories(exact_double_text_test PRIVATE src)
+add_test(NAME exact_double_text_test COMMAND exact_double_text_test)
+
 # Runs the real .githooks scripts, so it needs a POSIX shell and a git.
 # Both are a given on the platforms that build this; on Windows they come
 # with Git for Windows, which is already required to clone the submodules.
