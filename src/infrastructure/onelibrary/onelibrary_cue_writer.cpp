@@ -77,6 +77,85 @@ std::string toContentPath(const std::string &stickRoot, const std::string &track
 namespace
 {
 
+// A LIKE pattern (escaped with '\') meeting every stored path whose
+// normalizedPathKey has `part` as one of its parts, for a part in ASCII;
+// nothing for an empty part or one that is not ASCII, whose other
+// spellings LIKE cannot fold. For a lookup that compares keys and would
+// otherwise take the key of every row in the table, once per change of
+// a save: a key costs tens of microseconds, a real stick has thousands
+// of rows, and a save a thousand changes.
+//
+// Why it meets them all: normalizedPathKey trims the end, turns '\'
+// into '/', drops "." and ".." parts, composes combining marks and
+// lowercases. None of that makes a part that was not in the path: a part
+// of the key stands in the stored path as it is, but for letter case. In
+// ASCII that is the case LIKE does not tell apart, and neither composing
+// nor lowercasing makes ASCII of what was not. So the rows it leaves out
+// are rows the key would refuse, and the key still decides for the rest.
+//
+// It rests on two things about SQLite. LIKE folds ASCII case, and only
+// while PRAGMA case_sensitive_like is off: nothing in Seabass sets it, and
+// a connection is the writer's own. And LIKE reads text: a value stored
+// as a BLOB would match nothing on a build with
+// SQLITE_LIKE_DOESNT_MATCH_BLOBS. Seabass writes these columns as text,
+// and nothing says rekordbox does not, but nothing says it does either,
+// so the queries match on the column cast to text (PathLike,
+// AnalysisPathLike), which a BLOB holding a path reads as the path.
+std::optional<std::string> likeAnyPathWithPart(const std::string &part)
+{
+    if (part.empty() || std::any_of(part.begin(), part.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+        return std::nullopt;
+    }
+    std::string pattern = "%";
+    for (const char c : part) {
+        if (c == '%' || c == '_' || c == '\\') {
+            pattern += '\\';
+        }
+        pattern += c;
+    }
+    return pattern + "%";
+}
+
+// The WHERE clauses matching a pattern of likeAnyPathWithPart(), bound as
+// the statement's first parameter. NULL matches neither.
+constexpr const char *PathLike = "CAST(path AS TEXT) LIKE ? ESCAPE '\\'";
+constexpr const char *AnalysisPathLike = "CAST(analysisDataFilePath AS TEXT) LIKE ? ESCAPE '\\'";
+
+// The last part of a key (normalizedPathKey), and the one before it.
+std::string lastPartOf(const std::string &key)
+{
+    const size_t slash = key.rfind('/');
+    return slash == std::string::npos ? key : key.substr(slash + 1);
+}
+
+std::string parentPartOf(const std::string &key)
+{
+    const size_t slash = key.rfind('/');
+    return slash == std::string::npos ? std::string() : lastPartOf(key.substr(0, slash));
+}
+
+// Every content row whose stored path is `pathKey` by normalizedPathKey,
+// in whatever spelling the key folds, oldest first: none for an empty
+// key. Unlike contentIdsMatching() it neither prefers the exact spelling
+// nor refuses two, for a caller asking which rows are of one file rather
+// than which to write.
+std::vector<int64_t> contentIdsWithPathKey(SqlCipherDb &db, const std::string &pathKey)
+{
+    std::vector<int64_t> ids;
+    if (pathKey.empty()) {
+        return ids;
+    }
+    SqlCipherStatement scan(db, "SELECT content_id, path FROM content WHERE " + std::string(PathLike)
+                                    + " ORDER BY content_id");
+    scan.bindText(1, likeAnyPathWithPart(lastPartOf(pathKey)).value_or("%"));
+    while (scan.step()) {
+        if (application::normalizedPathKey(scan.columnText(1)) == pathKey) {
+            ids.push_back(scan.columnInt64(0));
+        }
+    }
+    return ids;
+}
+
 // The content rows whose path names `contentPath` the way the stick's
 // filesystem does, oldest first; empty when none does.
 //
@@ -89,8 +168,11 @@ namespace
 // fold is the app's own rather than SQLite's NOCASE, which folds ASCII
 // only, while exFAT folds "Ö" as well as "O".
 //
-// The fallback reads every path in the table, which is a few thousand
-// rows, and only for a file the exact lookup missed.
+// The fallback keys only the rows whose path holds the file's name
+// (likeAnyPathWithPart()), and only for a file the exact lookup missed:
+// a mirror asks for every file OneLibrary does not list (635 of 1118 on
+// one real stick), and keying the whole table each time is a few
+// thousand keys a file.
 //
 // Rows in two or more other spellings are not chosen between: nothing
 // says which of them the player reads, so this answers "none", as it did
@@ -113,7 +195,9 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
         return ids;
     }
     std::optional<std::string> spelling;
-    SqlCipherStatement scan(db, "SELECT content_id, path FROM content WHERE path IS NOT NULL ORDER BY content_id");
+    SqlCipherStatement scan(db, "SELECT content_id, path FROM content WHERE " + std::string(PathLike)
+                                    + " ORDER BY content_id");
+    scan.bindText(1, likeAnyPathWithPart(lastPartOf(wanted)).value_or("%"));
     while (scan.step()) {
         std::string path = scan.columnText(1);
         if (application::normalizedPathKey(path) != wanted) {
@@ -127,26 +211,6 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
         }
         spelling = std::move(path);
         ids.push_back(scan.columnInt64(0));
-    }
-    return ids;
-}
-
-// Every content row whose stored path is `pathKey` by normalizedPathKey,
-// in whatever spelling the key folds, oldest first: none for an empty
-// key. Unlike contentIdsMatching() it neither prefers the exact spelling
-// nor refuses two, for a caller asking which rows are of one file rather
-// than which to write.
-std::vector<int64_t> contentIdsWithPathKey(SqlCipherDb &db, const std::string &pathKey)
-{
-    std::vector<int64_t> ids;
-    if (pathKey.empty()) {
-        return ids;
-    }
-    SqlCipherStatement scan(db, "SELECT content_id, path FROM content WHERE path IS NOT NULL ORDER BY content_id");
-    while (scan.step()) {
-        if (application::normalizedPathKey(scan.columnText(1)) == pathKey) {
-            ids.push_back(scan.columnInt64(0));
-        }
     }
     return ids;
 }
@@ -545,19 +609,38 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsSharingFiles(const std::stri
     // the folded ones, two folded spellings answer "no row") and kept
     // its old cues in its table, listed nowhere and written by nothing.
     // The .EXT or the .DAT the row names, built from its name alone, picks
-    // the candidates before any file is looked at.
+    // the candidates before any file is looked at; the folder the files just
+    // written are in picks the rows worth building it for
+    // (likeAnyPathWithPart()). That folder is a part of the row's own
+    // path only when it lies below the analysis root, which the row's
+    // path is joined to; otherwise every row is a candidate.
     std::vector<int64_t> sharing;
     if (!writtenKeys.empty() && hasAnalysisPathColumn(db)) {
-        std::vector<int64_t> candidates;
-        {
-            SqlCipherStatement scan(db, "SELECT content_id, analysisDataFilePath FROM content "
-                                        "WHERE analysisDataFilePath IS NOT NULL AND analysisDataFilePath <> '' "
-                                        "ORDER BY content_id");
+        const std::string rootKey = application::normalizedPathKey(m_anlzRoot) + "/";
+        std::set<std::string> patterns;
+        bool everyRow = false;
+        for (const std::string &key : writtenKeys) {
+            const bool below = key.compare(0, rootKey.size(), rootKey) == 0
+                && key.find('/', rootKey.size()) != std::string::npos;
+            const std::optional<std::string> pattern = below ? likeAnyPathWithPart(parentPartOf(key)) : std::nullopt;
+            everyRow = everyRow || !pattern;
+            if (pattern) {
+                patterns.insert(*pattern);
+            }
+        }
+        if (everyRow) {
+            patterns = {"%"};
+        }
+        std::set<int64_t> candidates;
+        for (const std::string &pattern : patterns) {
+            SqlCipherStatement scan(db, "SELECT content_id, analysisDataFilePath FROM content WHERE "
+                                            + std::string(AnalysisPathLike) + " AND analysisDataFilePath <> ''");
+            scan.bindText(1, pattern);
             while (scan.step()) {
                 const std::string named = scan.columnText(1);
                 if (writtenKeys.count(application::normalizedPathKey(rekordbox::extAnlzPath(m_anlzRoot, named))) > 0
                     || writtenKeys.count(application::normalizedPathKey(rekordbox::datAnlzPath(m_anlzRoot, named))) > 0) {
-                    candidates.push_back(scan.columnInt64(0));
+                    candidates.insert(scan.columnInt64(0));
                 }
             }
         }
@@ -616,9 +699,14 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsWithAnalysisOf(int64_t conte
         const std::string analysisKey = application::normalizedPathKey(analysis);
         // The row's own stored path, spelt as the page compares paths
         // (normalizedPathKey: FAT32 and exFAT do not tell case apart), so
-        // the save writes the rows the page listed as one.
-        SqlCipherStatement scan(db, "SELECT content_id, path, analysisDataFilePath FROM content "
-                                    "WHERE path IS NOT NULL ORDER BY content_id");
+        // the save writes the rows the page listed as one. Only the rows
+        // whose path has the file's name in it can be of the file, so
+        // only they are keyed (likeAnyPathWithPart()); a name LIKE cannot
+        // fold has every row keyed.
+        const std::string pattern = likeAnyPathWithPart(lastPartOf(pathKey)).value_or("%");
+        SqlCipherStatement scan(db, "SELECT content_id, path, analysisDataFilePath FROM content WHERE "
+                                        + std::string(PathLike) + " ORDER BY content_id");
+        scan.bindText(1, pattern);
         while (scan.step()) {
             const int64_t id = scan.columnInt64(0);
             if (id == contentId || application::normalizedPathKey(scan.columnText(1)) != pathKey) {

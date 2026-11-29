@@ -4677,7 +4677,8 @@ if(TARGET seabass_edit)
         target_link_libraries(onelibrary_row_writes_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_dependencies(onelibrary_row_writes_test seabass-cli)
-    set(_onelibrary_row_write_cases writer-entry writer-sharing-files align-no-path align-spellings align-device-spellings
+    set(_onelibrary_row_write_cases writer-entry writer-lookups writer-sharing-files
+        writer-other-spelling align-no-path align-spellings align-device-spellings
         align-sibling-table merge-cues-spellings remove-junk-mirror remove-junk-own
         add-cue-mirror add-cue-own repair-own adapter-own merge-cues-mirror repair-device restore-metadata-device
         cleanup-survivor sync-device sync-device-spellings sync-own sync-twins sync-onelibrary-only

@@ -947,6 +947,155 @@ void writerEntry()
     ownRowAsItWas(*t, "an empty list");
 }
 
+// ---- the writer's lookups, keyed only where the key can agree -------------
+
+// contentIdsWithAnalysisOf() and contentIdsSharingFiles() key only the
+// rows a LIKE on a part of the path can find. Their answers are checked
+// here against the rows the key itself picks out of the whole table,
+// over spellings the key folds (case, '\', a trailing space, "." parts,
+// combining marks), a name holding LIKE's own wildcards, and rows whose
+// path holds the name without being the file.
+void writerLookups()
+{
+    namespace ol = infrastructure::onelibrary;
+    using application::normalizedPathKey;
+    struct Family
+    {
+        const char *name;
+        std::string rename;  // SQL for the first row's path, empty to keep it
+        std::vector<std::string> spellings;
+    };
+    const std::vector<Family> families{
+        {"ascii", "", {"upper(path)", "replace(path, '/', '\\')", "path || ' '", "replace(path, '/Contents/', '/Contents/./')",
+                       "path || '.bak'", "replace(path, 'beats-', 'beatsX-')"}},
+        {"wildcards", "replace(path, 'beats-', 'be_ts%-')", {"upper(path)", "replace(path, 'be_ts%-', 'beXts%-')",
+                                                             "replace(path, 'be_ts%-', 'be_tsX-')"}},
+        {"marks", "replace(path, 'beats-', 'Ärger-')",
+         {"replace(path, 'Ärger-', 'ärger-')", "replace(path, 'Ärger-', 'A' || char(776) || 'rger-')",
+          "replace(path, 'Ärger-', 'Arger-')"}},
+    };
+    for (const Family &family : families) {
+        const std::string what = std::string("lookups, ") + family.name;
+        Stick stick = freshStick(std::string("writer_lookups_") + family.name);
+        const Track device = *testing::deviceLibraryRowWithCues(stick.str(), "102");
+        std::string first;
+        for (const Track &row : ol::OneLibraryReader(stick.pioneer(), infrastructure::ReadFor::Writing).readTracks()) {
+            if (normalizedPathKey(row.filePath) == normalizedPathKey(device.filePath)) {
+                first = row.sourceId;
+            }
+        }
+        if (first.empty()) {
+            ++failures;
+            continue;
+        }
+        if (!family.rename.empty()) {
+            testing::execOnOneLibrary(stick.str(), "UPDATE content SET path = " + family.rename + " WHERE content_id = " + first);
+        }
+        for (const std::string &spelling : family.spellings) {
+            const std::string copy = testing::copyOneLibraryRow(stick.str(), first);
+            testing::execOnOneLibrary(stick.str(), "UPDATE content SET path = " + spelling + " WHERE content_id = " + copy);
+        }
+        // A row of the file naming its analysis file in another spelling,
+        // and one naming another file.
+        const std::string otherSpelling = testing::copyOneLibraryRow(stick.str(), first);
+        testing::execOnOneLibrary(stick.str(), "UPDATE content SET analysisDataFilePath = replace(analysisDataFilePath, "
+                                               "'/USBANLZ/', '/USBANLZ/./') WHERE content_id = " + otherSpelling);
+        const std::string otherFile = testing::copyOneLibraryRow(stick.str(), first);
+        testing::execOnOneLibrary(stick.str(), "UPDATE content SET analysisDataFilePath = "
+                                               "'/PIONEER/USBANLZ/P0OW/00000001/ANLZ0000.DAT' WHERE content_id = " + otherFile);
+
+        // What the key says, over every row of the table.
+        std::vector<std::int64_t> sameFile;
+        std::vector<std::int64_t> namingOther;
+        std::vector<std::int64_t> namingDevices;
+        {
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor(stick.pioneer());
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/true);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            std::string pathKey;
+            std::string analysisKey;
+            {
+                ol::SqlCipherStatement own(conn, "SELECT path, analysisDataFilePath FROM content WHERE content_id = " + first);
+                own.step();
+                pathKey = normalizedPathKey(own.columnText(0));
+                analysisKey = normalizedPathKey(own.columnText(1));
+            }
+            ol::SqlCipherStatement all(conn, "SELECT content_id, path, analysisDataFilePath FROM content ORDER BY content_id");
+            while (all.step()) {
+                const std::int64_t id = all.columnInt64(0);
+                const std::string analysis = all.columnIsNull(2) ? std::string() : normalizedPathKey(all.columnText(2));
+                if (analysis == normalizedPathKey(device.analysisFile)) {
+                    namingDevices.push_back(id);
+                }
+                if (std::to_string(id) == first || all.columnIsNull(1) || normalizedPathKey(all.columnText(1)) != pathKey) {
+                    continue;
+                }
+                (analysis == analysisKey ? sameFile : namingOther).push_back(id);
+            }
+            sameFile.insert(sameFile.begin(), std::stoll(first));
+        }
+        // Every case has rows the key folds together and rows it keeps
+        // apart, or it shows nothing.
+        check(sameFile.size() >= family.spellings.size() - 1, what + ": the family has rows of one file: "
+                                                                  + std::to_string(sameFile.size()));
+        ol::OneLibraryCueWriter writer(stick.pioneer());
+        std::vector<std::int64_t> other;
+        const std::vector<std::int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(first), &other);
+        check(rows == sameFile, what + ": the rows naming its analysis file are the key's: " + std::to_string(rows.size())
+                                    + " against " + std::to_string(sameFile.size()));
+        check(other == namingOther, what + ": and the rows naming another: " + std::to_string(other.size()) + " against "
+                                        + std::to_string(namingOther.size()));
+        const std::vector<std::string> written =
+            infrastructure::rekordbox::rekordboxCueFilesFor(stick.pioneer(), device.analysisFile);
+        std::vector<std::int64_t> sharing = writer.contentIdsSharingFiles(device.filePath, written);
+        std::sort(sharing.begin(), sharing.end());
+        check(sharing == namingDevices, what + ": the rows sharing DeviceLibrary's files are those naming them: "
+                                            + std::to_string(sharing.size()) + " against "
+                                            + std::to_string(namingDevices.size()));
+    }
+}
+
+// hasTrackAtPath() for a spelling of a file no row stores exactly, its
+// one row in another: found through the keyed rows LIKE picks, a name
+// holding LIKE's wildcards and one that is not ASCII among them.
+void writerFindsAFileInAnotherSpelling()
+{
+    namespace ol = infrastructure::onelibrary;
+    struct Name
+    {
+        const char *name;
+        std::string stored;  // SQL for the row's path
+        std::string asked;   // the same replacement on the path asked for
+    };
+    for (const Name &n : {Name{"capitals", "path", "CONTENTS"}, Name{"wildcards", "replace(path, 'beats-', 'be_ts%-')", "BE_TS%-"},
+                          Name{"marks", "replace(path, 'beats-', '\xc3\x84rger-')", "a\xcc\x88rger-"}}) {
+        const std::string what = std::string("a file in another spelling, ") + n.name;
+        Stick stick = freshStick(std::string("writer_spelling_") + n.name);
+        const Track device = *testing::deviceLibraryRowWithCues(stick.str(), "102");
+        std::string first;
+        for (const Track &row : ol::OneLibraryReader(stick.pioneer(), infrastructure::ReadFor::Writing).readTracks()) {
+            if (application::normalizedPathKey(row.filePath) == application::normalizedPathKey(device.filePath)) {
+                first = row.sourceId;
+            }
+        }
+        if (first.empty()) {
+            ++failures;
+            continue;
+        }
+        testing::execOnOneLibrary(stick.str(), "UPDATE content SET path = " + n.stored + " WHERE content_id = " + first);
+        std::string asked = device.filePath;
+        if (std::string(n.name) == "capitals") {
+            asked.replace(asked.find("Contents"), 8, n.asked);
+        } else {
+            asked.replace(asked.find("beats-"), 6, n.asked);
+        }
+        ol::OneLibraryCueWriter writer(stick.pioneer());
+        check(writer.hasTrackAtPath(asked), what + ": " + asked + " is listed");
+        check(writer.contentIdsForFile(asked) == std::vector<std::int64_t>{std::stoll(first)}, what + ": as its one row");
+    }
+}
+
 // contentIdsSharingFiles() with `written` as it may be: a row is found
 // when the .DAT it names is among the files written though it has no
 // .EXT on the stick, and when the files are in an analysis folder that is
@@ -1259,7 +1408,9 @@ int main(int argc, char **argv)
         {"align-sibling-table", alignSiblingWithATableOutOfStep},
         {"merge-cues-spellings", mergeCuesIntoRowsInOtherSpellings},
         {"writer-entry", writerEntry},
+        {"writer-lookups", writerLookups},
         {"writer-sharing-files", writerSharingFiles},
+        {"writer-other-spelling", writerFindsAFileInAnotherSpelling},
         {"cli-sync", cliSync},
         {"cli-scan", [] { cliScanConsolidation(false); }},
         {"cli-scan-spellings", [] { cliScanConsolidation(true); }},
