@@ -1164,10 +1164,14 @@ over real audio:
 
     analysis_benchmark audio <stick root> --analyser all --jobs 3 \
         --scratch ~/scratch --tsv ~/scratch/baseline.tsv \
-        [--half tuning|heldback|all] [--limit N] [--audio-root DIR]
+        [--half tuning|heldback|all] [--limit N] [--audio-root DIR] \
+        [--decoder analysis|qt]
 
-Every rekordbox track with a grid and its audio file is decoded through
-`QtMultimediaPcmSource` and analysed; rekordbox's grid is put on
+Every rekordbox track with a grid and its audio file is decoded as an
+import decodes it (`openAnalysisPcmSource()`: FFmpeg's libraries where
+the build has them, Qt Multimedia otherwise; `--decoder qt` asks for Qt
+Multimedia in any build, and each TSV row names the decoder it was read
+through) and analysed; rekordbox's grid is put on
 Engine's timeline as the `libraries` mode puts it, and the summary is
 per analyser, for all tracks and for the "agreed subset" (Engine and
 rekordbox agree by the `libraries` rule), by format and by tempo band,

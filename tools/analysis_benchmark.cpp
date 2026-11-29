@@ -46,7 +46,7 @@
 //
 //   analysis_benchmark audio <stick root> --analyser NAME[,NAME]|all [--audio-root DIR] [--limit N]
 //                      [--half tuning|heldback|all] [--tsv out.tsv] [--jobs N] [--scratch DIR]
-//                      [--beats DIR]
+//                      [--beats DIR] [--decoder analysis|qt]
 //
 // --beats DIR, in both: every grid that was compared is written there as
 // <track>.<analyser>.tsv, and the one it was compared against as
@@ -56,9 +56,13 @@
 //
 // Built with the baseline where Qt Multimedia is there. Every rekordbox
 // track with a grid whose audio file is under --audio-root (the stick
-// root by default) is decoded (QtMultimediaPcmSource, Engine's timeline)
-// and analysed, and each grid is compared with rekordbox's, put on
-// Engine's timeline as the libraries mode puts it. The catalogs are read
+// root by default) is decoded as an import decodes it
+// (openAnalysisPcmSource(), Engine's timeline) and analysed, and each
+// grid is compared with rekordbox's, put on Engine's timeline as the
+// libraries mode puts it. --decoder qt decodes through Qt Multimedia
+// whatever the build has, for holding one decoder against the other:
+// they give the same samples of a file that is not damaged. The run
+// names its decoder at the start and in each TSV row. The catalogs are read
 // from a scratch copy, as there. A track whose Engine row has a grid is
 // in the "agreed subset" when Engine and rekordbox agree by the libraries
 // mode's rule. Key analysers are compared with rekordbox's and Engine's
@@ -150,6 +154,7 @@
 #include <numeric>
 
 #include "application/use_cases/plan_engine_update.hpp"
+#include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
 #endif
 
@@ -172,6 +177,7 @@ int usage()
                  "       analysis_benchmark audio <stick root|track list.tsv> --analyser NAME[,NAME]|all [--audio-root DIR]\n"
                  "                          [--limit N] [--half tuning|heldback|all] [--tsv out.tsv] [--jobs N]\n"
                  "                          [--scratch DIR] [--beats DIR] [--tempo-range LOW-HIGH]\n"
+                 "                          [--decoder analysis|qt]\n"
                  "       analysis_benchmark grids <dir> <name> <reference dir> --tsv out.tsv [--reference NAME]\n"
 #endif
                  );
@@ -1138,6 +1144,9 @@ struct AudioResult
     // ahead of the second best). Under 0: nothing said.
     double confidence = -1.0;
     double keyMargin = -1.0;
+    // What the audio was decoded through (decoderName()); empty where
+    // nothing was decoded.
+    std::string decoder;
 };
 
 double msSince(std::chrono::steady_clock::time_point start)
@@ -1145,23 +1154,48 @@ double msSince(std::chrono::steady_clock::time_point start)
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
+// What the audio mode reads a file through: the decoder an import's
+// analysis reads through (FFmpeg's libraries where this build has them),
+// or Qt Multimedia's whatever the build has.
+enum class Decoder { Analysis, QtMultimedia };
+
+std::unique_ptr<domain::PcmSource> openDecoder(Decoder decoder, const std::string &file)
+{
+    if (decoder == Decoder::QtMultimedia) {
+        return std::make_unique<infrastructure::audio::QtMultimediaPcmSource>(file);
+    }
+    return infrastructure::audio::openAnalysisPcmSource(file);
+}
+
+// The decoder's name, for the start of a run and for each TSV row:
+// FFmpeg's libraries by their version, as the application names them
+// with what it measures through them ("ffmpeg lavc 60.31.102"), and Qt
+// Multimedia by the Qt that is running.
+std::string decoderName(Decoder decoder)
+{
+    if (decoder == Decoder::Analysis && infrastructure::audio::ownDecoderInUse()) {
+        return "ffmpeg " + infrastructure::audio::ownDecoderVersion();
+    }
+    return std::string("qt-multimedia ") + qVersion();
+}
+
 // Decodes one track and runs every analyser on it. The decoded samples
 // are held once per track and each analyser reads its own copy, so the
 // decode is not repeated and no analyser sees what another consumed.
 std::vector<AudioResult> analyseJob(const AudioJob &job, const std::vector<std::string> &analyserNames,
-                                    const fs::path &beatsDir)
+                                    const fs::path &beatsDir, Decoder through)
 {
     std::vector<AudioResult> results;
     writeBeats(beatsDir, job.rekordboxId, "reference", job.reference);
     const auto decodeStart = std::chrono::steady_clock::now();
-    infrastructure::audio::QtMultimediaPcmSource decoder(pathToUtf8(job.audio));
-    const int rate = decoder.sampleRate();
+    const std::unique_ptr<domain::PcmSource> decoder = openDecoder(through, pathToUtf8(job.audio));
+    const int rate = decoder->sampleRate();
     std::vector<float> samples;
     if (rate > 0) {
-        samples = domain::readAllSamples(decoder);
+        samples = domain::readAllSamples(*decoder);
     }
     const double decodeMs = msSince(decodeStart);
-    std::string decodeError = decoder.error();
+    std::string decodeError = decoder->error();
     if (decodeError.empty() && samples.empty()) {
         decodeError = "no samples";
     }
@@ -1171,6 +1205,7 @@ std::vector<AudioResult> analyseJob(const AudioJob &job, const std::vector<std::
         result.analyser = name;
         result.key = isKeyAnalyser(name);
         result.decodeMs = decodeMs;
+        result.decoder = decoderName(through);
         result.sampleRate = rate;
         result.durationS = rate > 0 ? static_cast<double>(samples.size()) / rate : 0.0;
         if (!decodeError.empty()) {
@@ -1281,12 +1316,13 @@ void writeAudioTsvHeader(std::ofstream &out)
            "max_abs_ms\thit_1ms\thit_3ms\thit_8ms\thit_20ms\ttempo\ttempo_ratio\tcover\trekordbox_shape\t"
            "rekordbox_bpm\tcandidate_shape\tcandidate_bpm\tcandidate_runs\tdrift_ms\tdrift_start_ms\t"
            "drift_end_ms\tagreed_subset\tkey_found\tkey_rekordbox\tkey_engine\tkey_vs_rekordbox\tkey_vs_engine\t"
-           "confidence\tkey_margin\tfile\n";
+           "confidence\tkey_margin\tfile\tdecoder\n";
 }
 
 // The lines of one track, one per analyser. drift_ms and its two ends
 // are "-" where the drift is not known (another tempo, too few beats),
-// confidence and key_margin where the analyser gave none.
+// confidence and key_margin where the analyser gave none, decoder where
+// no audio was decoded.
 void writeAudioTsvRows(std::ofstream &out, const std::vector<AudioResult> &results)
 {
     char line[2048];
@@ -1336,7 +1372,7 @@ void writeAudioTsvRows(std::ofstream &out, const std::vector<AudioResult> &resul
                 out << "-\t";
             }
         }
-        out << job.file << "\n";
+        out << job.file << "\t" << (r.decoder.empty() ? "-" : r.decoder) << "\n";
     }
     out.flush();
 }
@@ -1369,6 +1405,7 @@ int audioMode(int argc, char **argv)
     fs::path beatsDir;
     long limit = -1;
     int jobs = 1;
+    Decoder decoder = Decoder::Analysis;
     for (int i = 3; i < argc; ++i) {
         const std::string arg = argv[i];
         if (i + 1 >= argc) {
@@ -1379,6 +1416,8 @@ int audioMode(int argc, char **argv)
             tsvPath = value;
         } else if (arg == "--analyser") {
             analyserList = value;
+        } else if (arg == "--decoder" && (value == "analysis" || value == "qt")) {
+            decoder = value == "qt" ? Decoder::QtMultimedia : Decoder::Analysis;
         } else if (arg == "--audio-root") {
             audioRoot = pathFromUtf8(value);
         } else if (arg == "--tempo-range") {
@@ -1425,10 +1464,14 @@ int audioMode(int argc, char **argv)
         std::fprintf(stderr, "%s holds no rekordbox export\n", argv[2]);
         return 1;
     }
-    if (!infrastructure::audio::QtMultimediaPcmSource::decodingAvailable()) {
+    const bool canDecode = decoder == Decoder::QtMultimedia
+                               ? infrastructure::audio::QtMultimediaPcmSource::decodingAvailable()
+                               : infrastructure::audio::analysisDecodingAvailable();
+    if (!canDecode) {
         std::fprintf(stderr, "this build has no working audio decoder\n");
         return 1;
     }
+    std::printf("decoder: %s\n", decoderName(decoder).c_str());
 
     std::vector<AudioJob> allJobs;
     int rekordboxTracks = 0, noGrid = 0, noAudio = 0, otherHalf = 0;
@@ -1571,8 +1614,8 @@ int audioMode(int argc, char **argv)
     std::printf("analysing with %d job(s)\n", jobs);
     std::fflush(stdout);
 
-    // Each worker is a QThread, so the decoder's nested event loop has an
-    // event dispatcher in its thread.
+    // Each worker is a QThread, so the nested event loop of Qt
+    // Multimedia's decoder has an event dispatcher in its thread.
     std::ofstream tsv;
     std::mutex tsvMutex;
     if (!tsvPath.empty()) {
@@ -1596,7 +1639,7 @@ int audioMode(int argc, char **argv)
                 if (index >= allJobs.size()) {
                     return;
                 }
-                perJob[index] = analyseJob(allJobs[index], *analyserNames, beatsDir);
+                perJob[index] = analyseJob(allJobs[index], *analyserNames, beatsDir, decoder);
                 if (tsv.is_open()) {
                     const std::lock_guard<std::mutex> lock(tsvMutex);
                     writeAudioTsvRows(tsv, perJob[index]);
