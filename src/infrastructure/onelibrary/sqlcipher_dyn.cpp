@@ -34,6 +34,7 @@ using ColumnTextFn = const unsigned char *(*)(sqlite3_stmt *, int);
 using ColumnTypeFn = int (*)(sqlite3_stmt *, int);
 using ErrmsgFn = const char *(*)(sqlite3 *);
 using ExtendedErrcodeFn = int (*)(sqlite3 *);
+using BusyTimeoutFn = int (*)(sqlite3 *, int);
 
 // SQLite's own convention for "the string is only valid for the duration
 // of this call -- make your own copy" (as opposed to SQLITE_STATIC).
@@ -169,6 +170,7 @@ struct SqlCipherLibrary::Fns
     ColumnTypeFn columnType;
     ErrmsgFn errmsg;
     ExtendedErrcodeFn extendedErrcode;
+    BusyTimeoutFn busyTimeout;
 };
 
 SqlCipherLibrary::SqlCipherLibrary()
@@ -201,6 +203,7 @@ SqlCipherLibrary::SqlCipherLibrary()
                 resolve<ColumnTypeFn>(mod, "sqlite3_column_type"),
                 resolve<ErrmsgFn>(mod, "sqlite3_errmsg"),
                 resolve<ExtendedErrcodeFn>(mod, "sqlite3_extended_errcode"),
+                resolve<BusyTimeoutFn>(mod, "sqlite3_busy_timeout"),
             };
         } catch (const std::exception &e) {
             missingSymbol = e.what();
@@ -326,6 +329,10 @@ int SqlCipherLibrary::extendedErrcode(sqlite3 *db) const
 {
     return m_fns->extendedErrcode(db);
 }
+int SqlCipherLibrary::busyTimeout(sqlite3 *db, int milliseconds) const
+{
+    return m_fns->busyTimeout(db, milliseconds);
+}
 
 SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, bool readOnly) : m_lib(lib)
 {
@@ -340,6 +347,18 @@ SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, b
             lib.close(m_db);
         }
         throw std::runtime_error("onelibrary: failed to open " + path + ": " + message);
+    }
+    if (readOnly) {
+        // A read waits for a lock, it does not fail on it. Reads share one
+        // read copy (database_read_copy.hpp), a WAL-mode database: the
+        // first connection to a fresh copy recovers its write-ahead log
+        // under a lock, and a connection that closes takes the file for
+        // itself for a moment. A second read opening in either moment was
+        // refused at once with "database is locked", so two reads after a
+        // save could fail one of them. The call touches no page, so it is
+        // safe before the key is given. A write connection is left as it
+        // was: OneLibraryCueWriter sets a wait where it folds the log.
+        (void)lib.busyTimeout(m_db, ReadBusyTimeoutMs);
     }
 }
 

@@ -71,6 +71,7 @@ public:
     int columnType(sqlite3_stmt *stmt, int index) const;
     std::string errmsg(sqlite3 *db) const;
     int extendedErrcode(sqlite3 *db) const;
+    int busyTimeout(sqlite3 *db, int milliseconds) const;
 
 private:
     // Empty when the loaded library reports at least this SQLCipher major
@@ -101,6 +102,10 @@ public:
     const SqlCipherLibrary &lib() const { return m_lib; }
 
     void exec(const std::string &sql) const;
+
+    // How long a read-only connection waits for a lock before it gives up
+    // with "database is locked"; the Engine reads wait as long.
+    static constexpr int ReadBusyTimeoutMs = 5000;
 
 private:
     const SqlCipherLibrary &m_lib;
