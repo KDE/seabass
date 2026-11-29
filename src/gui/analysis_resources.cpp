@@ -201,13 +201,14 @@ std::uint64_t analysisBytesFor(double seconds, int sampleRateHz)
            + (sampleRateHz >= AnalysisHighRateHz ? AnalysisHighRateBytes : 0);
 }
 
-bool analysisMayStart(std::optional<std::uint64_t> availableBytes, std::uint64_t stillToTakeBytes, int inHand)
+bool analysisMayStart(std::optional<std::uint64_t> availableBytes, std::uint64_t stillToTakeBytes, int inHand,
+                      std::uint64_t newTrackBytes)
 {
     if (inHand <= 0) {
         return true;
     }
     const std::uint64_t available = availableBytes.value_or(AnalysisMemoryWhenUnknown);
-    const std::uint64_t needed = stillToTakeBytes + AnalysisTypicalBytes + AnalysisMemoryMargin;
+    const std::uint64_t needed = stillToTakeBytes + newTrackBytes + AnalysisMemoryMargin;
     return available >= needed;
 }
 
@@ -241,12 +242,25 @@ std::optional<std::uint64_t> AnalysisMemoryGate::readAvailable(std::unique_lock<
 int AnalysisMemoryGate::enter(const application::CancellationToken &cancel)
 {
     std::unique_lock<std::mutex> lock(m_mutex);
+    return enterLocked(lock, cancel, AnalysisTypicalBytes);
+}
+
+int AnalysisMemoryGate::enter(const application::CancellationToken &cancel, std::uint64_t peakBytes)
+{
+    std::unique_lock<std::mutex> lock(m_mutex);
+    return enterLocked(lock, cancel, peakBytes);
+}
+
+int AnalysisMemoryGate::enterLocked(std::unique_lock<std::mutex> &lock, const application::CancellationToken &cancel,
+                                    std::uint64_t peakBytes)
+{
     for (;;) {
         cancel.throwIfCancelled();
         const std::optional<std::uint64_t> available = readAvailable(lock);
-        if (analysisMayStart(available, stillToTakeLocked(), static_cast<int>(m_tracks.size()))) {
+        if (analysisMayStart(available, stillToTakeLocked(), static_cast<int>(m_tracks.size()), peakBytes)) {
             const int ticket = m_nextTicket++;
             m_tracks[ticket] = Track{};
+            m_tracks[ticket].peakBytes = peakBytes;
             return ticket;
         }
         // Woken when a track leaves; looked at again a few times a second
@@ -266,6 +280,25 @@ void AnalysisMemoryGate::noteRead(int ticket, double seconds, int sampleRateHz,
     track->second.heldBytes = analysisBytesFor(seconds, sampleRateHz);
     // The typical share at the track's own rate, now that the rate is known.
     track->second.peakBytes = std::max(analysisBytesFor(AnalysisTypicalSeconds, sampleRateHz), track->second.heldBytes);
+    waitWhileShort(lock, ticket, cancel);
+}
+
+void AnalysisMemoryGate::noteHeld(int ticket, std::uint64_t heldBytes, std::uint64_t peakBytes,
+                                  const application::CancellationToken &cancel)
+{
+    std::unique_lock<std::mutex> lock(m_mutex);
+    const auto track = m_tracks.find(ticket);
+    if (track == m_tracks.end()) {
+        return;
+    }
+    track->second.heldBytes = heldBytes;
+    track->second.peakBytes = std::max(peakBytes, heldBytes);
+    waitWhileShort(lock, ticket, cancel);
+}
+
+void AnalysisMemoryGate::waitWhileShort(std::unique_lock<std::mutex> &lock, int ticket,
+                                        const application::CancellationToken &cancel)
+{
     bool waited = false;
     for (;;) {
         cancel.throwIfCancelled();

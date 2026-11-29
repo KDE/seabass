@@ -370,6 +370,35 @@ int main()
         std::cout << "case 6 (free memory read once a second at most, at every look while a track waits, and "
                      "never under the lock) OK\n";
     }
+    {
+        // Work that states its own cost (Matching's listen pass): let in
+        // only when that fits, held back for from its start, and what it
+        // holds told as it goes.
+        constexpr std::uint64_t MB = 1024 * 1024;
+        std::atomic<std::uint64_t> free{AnalysisTypicalBytes + AnalysisMemoryMargin};
+        AnalysisMemoryGate gate([&]() { return std::optional<std::uint64_t>(free.load()); });
+        const application::CancellationToken cancel;
+        const int first = gate.enter(cancel, 300 * MB);
+        assert(gate.stillToTake() == 300 * MB);
+        gate.noteHeld(first, 100 * MB, 300 * MB, cancel);
+        assert(gate.stillToTake() == 200 * MB);
+        // A second of 400 MB does not fit beside the first's 200 still to
+        // come with the margin: it waits until the first leaves.
+        free = 500 * MB + AnalysisMemoryMargin;
+        std::atomic<int> second{0};
+        std::thread waiting([&]() { second = gate.enter(cancel, 400 * MB); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        assert(second == 0);
+        gate.leave(first);
+        waiting.join();
+        assert(second != 0 && gate.stillToTake() == 400 * MB);
+        gate.leave(second);
+        // An analysis's own figures are as they were.
+        const int analysis = gate.enter(cancel);
+        assert(gate.stillToTake() == AnalysisTypicalBytes);
+        gate.leave(analysis);
+        std::cout << "case 7 (work that states its own cost) OK\n";
+    }
     std::cout << "analysis_resources_test: all cases passed\n";
     return 0;
 }

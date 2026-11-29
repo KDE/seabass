@@ -76,7 +76,10 @@ constexpr std::uint64_t AnalysisMemoryWhenUnknown = 4ull * 1024 * 1024 * 1024;
 // never stands still, a track too large for the computer is slow, not
 // refused), otherwise when what is free now, less what the tracks in hand
 // are still going to take, has room for a typical track and the margin.
-bool analysisMayStart(std::optional<std::uint64_t> availableBytes, std::uint64_t stillToTakeBytes, int inHand);
+// `newTrackBytes`: what the track about to start will take at its most,
+// a typical analysis unless its caller knows better.
+bool analysisMayStart(std::optional<std::uint64_t> availableBytes, std::uint64_t stillToTakeBytes, int inHand,
+                      std::uint64_t newTrackBytes = AnalysisTypicalBytes);
 
 // Asked before each track is started, not once for an import: what else
 // the computer does during a long import is seen at the next track.
@@ -114,6 +117,12 @@ public:
     // Blocks until a track may start; asks `cancel` while it waits and
     // throws application::OperationCancelled. Returns the track's ticket.
     int enter(const application::CancellationToken &cancel);
+    // The same for work that is not an analysis and knows its own cost
+    // (Matching's listen pass): the track is let in only when `peakBytes`,
+    // what it will take at its most, fits, and that much is held back for
+    // it from the start. It then says what it holds with noteHeld() rather
+    // than noteRead().
+    int enter(const application::CancellationToken &cancel, std::uint64_t peakBytes);
     // The track of `ticket` has read `seconds` of audio at that rate. Then
     // waits while free memory is short and the track is not the oldest in
     // hand (above), looking again a few times a second and when a track
@@ -121,6 +130,10 @@ public:
     // application::OperationCancelled. Free memory that cannot be read
     // never makes a track wait.
     void noteRead(int ticket, double seconds, int sampleRateHz, const application::CancellationToken &cancel);
+    // noteRead() for a track that knows its own cost: it holds `heldBytes`
+    // now and will take `peakBytes` at its most. Waits as noteRead() does.
+    void noteHeld(int ticket, std::uint64_t heldBytes, std::uint64_t peakBytes,
+                  const application::CancellationToken &cancel);
     void leave(int ticket);
 
     int inHand() const;
@@ -140,6 +153,10 @@ private:
     // or on return (`lock` is let go for the read); remembered as the
     // gate's last reading.
     std::optional<std::uint64_t> readAvailable(std::unique_lock<std::mutex> &lock);
+    int enterLocked(std::unique_lock<std::mutex> &lock, const application::CancellationToken &cancel,
+                    std::uint64_t peakBytes);
+    // While free memory is short and `ticket` is not the oldest in hand.
+    void waitWhileShort(std::unique_lock<std::mutex> &lock, int ticket, const application::CancellationToken &cancel);
 
     Reader m_available;
     Clock m_clock;

@@ -193,7 +193,7 @@ std::vector<domain::Beat> readBeatGrid(const std::string &engineLibraryPath, con
 
 std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string &engineLibraryPath,
                                                               const std::vector<std::string> &trackSourceIds,
-                                                              const std::function<bool()> &stop)
+                                                              const std::function<bool()> &stop, std::string *error)
 {
     std::map<std::string, std::vector<domain::Beat>> grids;
     try {
@@ -228,7 +228,10 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
                 // This track's grid cannot be read: it has none here.
             }
         }
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        if (error) {
+            *error = e.what();
+        }
     }
     return grids;
 }

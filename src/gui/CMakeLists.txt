@@ -240,6 +240,10 @@ set(SEABASS_GUI_SOURCES
     metronome_arguments.cpp
     scan_controller.hpp
     scan_controller.cpp
+    mix_fit_controller.hpp
+    mix_fit_controller.cpp
+    mix_fit_listen.hpp
+    mix_fit_listen.cpp
     duplicates_controller.hpp
     duplicates_controller.cpp
     cleanup_controller.hpp

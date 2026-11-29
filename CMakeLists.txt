@@ -4450,6 +4450,38 @@ if(TARGET seabass_edit)
     target_link_libraries(async_request_test PRIVATE seabass_gui_stick_events_testing seabass_core Qt6::Core Qt6::Concurrent)
     add_test(NAME async_request_test COMMAND async_request_test)
 
+    # Matching's listen pass on a scratch stick, its grids and measures
+    # made up: only when asked, counted, written as it goes, kept on a
+    # cancel, found again by the next scan.
+    add_executable(mix_fit_controller_test
+        tests/mix_fit_controller_test.cpp
+        src/gui/mix_fit_controller.cpp
+        src/gui/mix_fit_listen.cpp
+        src/gui/analysis_resources.cpp
+    )
+    target_include_directories(mix_fit_controller_test PRIVATE src tests)
+    target_link_libraries(mix_fit_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Concurrent Qt6::Qml)
+    add_test(NAME mix_fit_controller_test COMMAND mix_fit_controller_test)
+    set_tests_properties(mix_fit_controller_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+    # The pass on what it really reads: the grids of a fixture stick in
+    # all three formats, and the real decoder over audio made from them.
+    if(TARGET seabass_audio_qt)
+        add_executable(mix_fit_real_sources_test
+            tests/mix_fit_real_sources_test.cpp
+            src/gui/mix_fit_controller.cpp
+            src/gui/mix_fit_listen.cpp
+            src/gui/analysis_resources.cpp
+        )
+        target_include_directories(mix_fit_real_sources_test PRIVATE src tests)
+        target_link_libraries(mix_fit_real_sources_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_audio_qt Qt6::Core Qt6::Concurrent Qt6::Qml)
+        add_test(NAME mix_fit_real_sources_test COMMAND mix_fit_real_sources_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library/engine)
+        set_tests_properties(mix_fit_real_sources_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # A GUI-thread QObject a worker drops last is destroyed on the GUI thread.
     add_executable(main_thread_shared_test
         src/gui/qt_progress_reporter.hpp
@@ -6074,6 +6106,19 @@ add_executable(key_from_audio_test tests/key_from_audio_test.cpp)
 target_include_directories(key_from_audio_test PRIVATE src tools)
 target_link_libraries(key_from_audio_test PRIVATE seabass_core seabass_synth_track)
 add_test(NAME key_from_audio_test COMMAND key_from_audio_test)
+
+# Matching's mix measures of one file, as its listen pass takes them
+# (tools/mix_measure.cpp says how).
+if(TARGET seabass_audio_qt)
+    add_executable(mix_measure tools/mix_measure.cpp src/gui/mix_fit_listen.cpp src/gui/analysis_resources.cpp)
+    target_include_directories(mix_measure PRIVATE src)
+    target_link_libraries(mix_measure PRIVATE seabass_core seabass_audio_qt Qt6::Core Threads::Threads)
+    # A grid line that is not a beat is said, never read as a beat at 0 ms.
+    add_test(NAME mix_measure_refuses_a_bad_grid COMMAND mix_measure no-such-audio.wav
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/mix/bad_grid.tsv)
+    set_tests_properties(mix_measure_refuses_a_bad_grid PROPERTIES PASS_REGULAR_EXPRESSION "bad_grid.tsv:2: not a beat"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 # Phase 1's benchmark: rekordbox's grids against Engine's on a stick, and
 # every registered analyser against synthetic tracks. Reads only. The
