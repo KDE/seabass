@@ -64,8 +64,9 @@ SeabassDialog {
         : staged === 1 && track.length > 0 ? qsTr("\"%1\" will get back the analysis rekordbox or the player made.").arg(track)
         : staged > 0 ? qsTr("%n track(s) will get back the analysis rekordbox or the player made.", "", staged)
         : alreadyStaged > 0 && track.length > 0 ? qsTr("The original analysis of \"%1\" already waits to be saved.").arg(track)
-        : alreadyStaged > 0 ? qsTr("The original analysis of %n track(s) of \"%1\" already waits to be saved.", "",
-                                   alreadyStaged).arg(playlist)
+        : alreadyStaged === 1 ? qsTr("The original analysis of 1 track of \"%1\" already waits to be saved.").arg(playlist)
+        : alreadyStaged > 1 ? qsTr("The original analysis of %1 tracks of \"%2\" already waits to be saved.")
+                                  .arg(alreadyStaged).arg(playlist)
         : track.length > 0 ? qsTr("\"%1\" cannot get its original analysis back.").arg(track)
         : qsTr("No track of \"%1\" can get its original analysis back.").arg(playlist)
     detailText: (staged === 1 ? qsTr("Its beat grid, waveforms and tempo go back to what they were before Seabass "
@@ -75,7 +76,8 @@ SeabassDialog {
                             + "analysed them again. Cue points you set since stay. Nothing is written until "
                             + "you save.") : "")
         + (staged > 0 && alreadyStaged > 0
-            ? "\n\n" + qsTr("%n track(s) already wait to be saved and stay as they are.", "", alreadyStaged)
+            ? "\n\n" + (alreadyStaged === 1 ? qsTr("1 track already waits to be saved and stays as it is.")
+                          : qsTr("%1 tracks already wait to be saved and stay as they are.").arg(alreadyStaged))
             : "")
         // How to restore a waiting one another way (with other cue points,
         // say): this dialog leaves it as it was staged.

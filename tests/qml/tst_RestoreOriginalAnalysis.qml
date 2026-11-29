@@ -322,18 +322,25 @@ TestCase {
         fake.lastRestore = {playlist: "Warm Up", track: "", staged: 0, alreadyStaged: 2, tracks: 2, leftAlone: []};
         fake.restoreReady();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "The original analysis of 2 track(s) of \"Warm Up\" already waits to be saved.");
+        compare(dialog.headline, "The original analysis of 2 tracks of \"Warm Up\" already waits to be saved.");
         verify(dialog.detailText.startsWith("To restore them another way"), dialog.detailText);
         mouseClick(findChild(dialog, "restoreOkButton"));
         tryCompare(dialog, "opened", false);
         fake.lastRestore = {playlist: "Warm Up", track: "", staged: 1, alreadyStaged: 1, tracks: 2, leftAlone: []};
         fake.restoreReady();
         tryCompare(dialog, "opened", true);
-        verify(dialog.detailText.indexOf("1 track(s) already wait to be saved and stay as they are. To restore it "
+        verify(dialog.detailText.indexOf("1 track already waits to be saved and stays as it is. To restore it "
                                          + "another way, discard the staged changes with Cancel beside Save") >= 0,
                dialog.detailText);
         const takeBack = findChild(dialog, "restoreTakeBackButton");
         compare(takeBack.visible, true, "Take back for the one this restore staged");
+        // The plural forms.
+        fake.lastRestore = {playlist: "Warm Up", track: "", staged: 1, alreadyStaged: 3, tracks: 4, leftAlone: []};
+        verify(dialog.detailText.indexOf("3 tracks already wait to be saved and stay as they are. To restore them "
+                                         + "another way") >= 0, dialog.detailText);
+        fake.lastRestore = {playlist: "Warm Up", track: "", staged: 0, alreadyStaged: 1, tracks: 1, leftAlone: []};
+        compare(dialog.headline, "The original analysis of 1 track of \"Warm Up\" already waits to be saved.");
+        fake.lastRestore = {playlist: "Warm Up", track: "", staged: 1, alreadyStaged: 1, tracks: 2, leftAlone: []};
         mouseClick(takeBack);
         verify(calledWith(fake, "drop"));
     }

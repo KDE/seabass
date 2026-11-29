@@ -310,7 +310,9 @@ const std::vector<Masked> &engineMasked()
     // The player's analysis as Restore puts it back (application::
     // EngineAnalysisColumns): 2.x keeps the blobs in Track, 3.x in
     // PerformanceData. And the row's lastEditTime, which Engine's schema
-    // stamps on every update of a Track row (trigger_after_update_Track).
+    // stamps on every update of a Track row and of its PerformanceData
+    // (trigger_after_update_only_Track_timestamp,
+    // trigger_PerformanceData_after_update_Track_timestamp).
     static const std::vector<Masked> masked{
         {"Track", "id", {"isAnalyzed", "isBeatGridLocked", "bpm", "bpmAnalyzed", "key", "trackData",
                          "overviewWaveFormData", "beatData", "lastEditTime"}},
@@ -1125,6 +1127,8 @@ int main(int argc, char **argv)
     }
     const std::vector<std::int64_t> oneTempoKeysNow = tempoAndKeys("t one.wav");
     const std::vector<std::string> otherRowsBefore = othersOf("t one.wav");
+    const std::uint64_t sequenceBeforeRestore =
+        infrastructure::engine::readRekordboxImportState(stick.engineUtf8(), pathToUtf8(stick.pioneer)).librarySequence;
     const std::string seabassEngineGrid = engineGrid("t one.wav");
     const std::string fourEngineGrid = engineGrid("t four.wav");
     {
@@ -1177,6 +1181,10 @@ int main(int argc, char **argv)
             const auto import = infrastructure::engine::readRekordboxImportState(stick.engineUtf8(), pathToUtf8(stick.pioneer));
             require(import.error.empty() && import.engineCounter == import.librarySequence && !import.playerWillOfferImport(),
                     "4: Engine's import counter level with export.pdb's sequence");
+            // And export.pdb's sequence moved on by the restore's rewrite of
+            // it: a write that left it would leave a player on its old copy.
+            require(import.librarySequence != sequenceBeforeRestore,
+                    "4: export.pdb's sequence moved on: " + std::to_string(import.librarySequence));
         }
         for (const std::string name : {"t two.wav", "t three.wav"}) {
             std::vector<std::optional<std::string>> now;
