@@ -5,6 +5,8 @@
 #include "infrastructure/audio/ffmpeg_pcm_source.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <string>
 #include <vector>
 
 #include "infrastructure/audio/ffmpeg_audio_reader.hpp"
@@ -14,9 +16,35 @@ namespace seabass::infrastructure::audio
 
 struct FfmpegPcmSource::State
 {
-    explicit State(const std::string &file)
-        : reader(file)
+    State(const std::string &file, int stallTimeoutMs)
+        : stallTimeout(stallTimeoutMs)
+        , callStarted(std::chrono::steady_clock::now())
+        , reader(file, [this] { return stalledNow(); })
     {
+    }
+
+    // How long one call into the reader (the opening, or one next()) may
+    // read before it is interrupted. Declared before the reader, which
+    // asks stalledNow() while it is being constructed.
+    std::chrono::milliseconds stallTimeout;
+    std::chrono::steady_clock::time_point callStarted;
+    bool stalled = false;
+
+    bool stalledNow()
+    {
+        if (std::chrono::steady_clock::now() - callStarted >= stallTimeout) {
+            stalled = true;
+        }
+        return stalled;
+    }
+
+    // The reader's error, or the stall's where the stall ended the read.
+    std::string readerError() const
+    {
+        if (stalled) {
+            return "reading the file gave nothing for " + std::to_string(stallTimeout.count()) + " ms";
+        }
+        return reader.error();
     }
 
     FfmpegAudioReader reader;
@@ -34,9 +62,10 @@ struct FfmpegPcmSource::State
         samples.clear();
         position = 0;
         while (samples.empty() && !finished && error.empty()) {
+            callStarted = std::chrono::steady_clock::now();
             const std::optional<FfmpegAudioReader::Chunk> chunk = reader.next();
             if (!chunk) {
-                error = reader.error();
+                error = readerError();
                 finished = true;
                 return;
             }
@@ -59,10 +88,10 @@ struct FfmpegPcmSource::State
     }
 };
 
-FfmpegPcmSource::FfmpegPcmSource(const std::string &absoluteFilePath)
-    : d(std::make_unique<State>(absoluteFilePath))
+FfmpegPcmSource::FfmpegPcmSource(const std::string &absoluteFilePath, int stallTimeoutMs)
+    : d(std::make_unique<State>(absoluteFilePath, stallTimeoutMs))
 {
-    d->error = d->reader.error();
+    d->error = d->readerError();
     if (!d->error.empty()) {
         return;
     }

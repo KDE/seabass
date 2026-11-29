@@ -15,6 +15,9 @@
 #include <QDir>
 
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -22,10 +25,14 @@
 #include <vector>
 
 #include "infrastructure/audio/analysis_pcm_source.hpp"
+#include "infrastructure/audio/ffmpeg_audio_reader.hpp"
+#include "infrastructure/audio/ffmpeg_pcm_source.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/audio/qt_multimedia_alignment_probe.hpp"
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_silence_probe.hpp"
+#include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::audio;
 
@@ -105,6 +112,60 @@ void compare(const std::string &path, const std::string &label)
               << (kept ? kept->total : 0) << ", detail " << mono.samples.size() << " samples\n";
 }
 
+// A 16-bit stereo WAV of `seconds` of a ramp, written by the test: some
+// megabytes, far more than libavformat reads into its buffer at once, so
+// that the file is read in many pieces while it is decoded.
+bool writeLongWav(const std::filesystem::path &file, std::uint32_t seconds)
+{
+    const std::uint32_t frames = 44100 * seconds;
+    const std::uint32_t frameBytes = 4;
+    std::ofstream out(file, std::ios::binary);
+    const auto put = [&out](std::uint32_t value, int count) {
+        for (int i = 0; i < count; ++i) {
+            out.put(static_cast<char>((value >> (8 * i)) & 0xFF));
+        }
+    };
+    out.write("RIFF", 4);
+    put(36 + frames * frameBytes, 4);
+    out.write("WAVEfmt ", 8);
+    put(16, 4);
+    put(1, 2);
+    put(2, 2);
+    put(44100, 4);
+    put(44100 * frameBytes, 4);
+    put(frameBytes, 2);
+    put(16, 2);
+    out.write("data", 4);
+    put(frames * frameBytes, 4);
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        put(i & 0x7FFF, 2);
+        put((i * 3) & 0x7FFF, 2);
+    }
+    return static_cast<bool>(out);
+}
+
+// The file read to its end through FfmpegAudioReader, with an
+// `interrupted` that says true from the `interruptAfter`th chunk on
+// (never where it is 0): the chunks and frames handed out, and the error.
+struct ReadOutcome
+{
+    int chunks = 0;
+    std::size_t frames = 0;
+    std::string error;
+};
+
+ReadOutcome readInterrupted(const std::string &path, int interruptAfter)
+{
+    ReadOutcome outcome;
+    FfmpegAudioReader reader(path, [&outcome, interruptAfter] { return interruptAfter > 0 && outcome.chunks >= interruptAfter; });
+    while (const std::optional<FfmpegAudioReader::Chunk> chunk = reader.next()) {
+        ++outcome.chunks;
+        outcome.frames += chunk->frames;
+    }
+    outcome.error = reader.error();
+    return outcome;
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -169,6 +230,34 @@ int main(int argc, char **argv)
                   + " at the cancel");
     }
     setOwnDecoderInUseForTesting(true);
+
+    // A read interrupted part of the way through the file is a failure,
+    // never a clean end of a shorter file: a long WAV, read in many
+    // pieces, and the FLAC fixture, each interrupted after a few chunks.
+    const std::filesystem::path scratch = seabass::testing::scratchRoot() / "ffmpeg-decoders";
+    std::filesystem::create_directories(scratch);
+    const std::string longWav = seabass::pathToUtf8(scratch / "long-ramp.wav");
+    check(writeLongWav(scratch / "long-ramp.wav", 60), "the long WAV is written");
+    for (const std::string &path : {longWav, longFile}) {
+        const ReadOutcome whole = readInterrupted(path, 0);
+        check(whole.error.empty() && whole.chunks > 20, path + ": read whole, " + std::to_string(whole.chunks) + " chunks, error '"
+                                                            + whole.error + "'");
+        const ReadOutcome cut = readInterrupted(path, 3);
+        check(!cut.error.empty(), path + ": an interrupted read is an error, not a clean end after " + std::to_string(cut.frames)
+                                      + " of " + std::to_string(whole.frames) + " frames");
+        check(cut.frames < whole.frames, path + ": and it stopped part of the way: " + std::to_string(cut.frames) + " of "
+                                             + std::to_string(whole.frames) + " frames");
+        std::cout << path << ": interrupted after " << cut.chunks << " chunks, " << cut.frames << " of " << whole.frames
+                  << " frames: " << cut.error << "\n";
+    }
+    // The analysis decoder bounds each read: with no time at all, the
+    // opening is interrupted and says it stalled.
+    const FfmpegPcmSource stalled(longWav, 0);
+    check(stalled.error().find("gave nothing for 0 ms") != std::string::npos,
+          "the analysis decoder reports a stalled read: '" + stalled.error() + "'");
+    const FfmpegPcmSource unstalled(longWav);
+    check(unstalled.error().empty() && unstalled.sampleRate() == 44100,
+          "and reads the same file with its own timeout: '" + unstalled.error() + "'");
 
     if (failures > 0) {
         std::cerr << failures << " check(s) FAILED over " << compared << " files\n";

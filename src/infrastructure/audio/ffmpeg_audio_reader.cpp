@@ -92,6 +92,9 @@ struct FfmpegAudioReader::State
     // No more packets: the decoder is being emptied.
     bool draining = false;
     bool finished = false;
+    // The interrupt callback has said stop: what libavformat reports
+    // after that is not the file's end, even where it says end of file.
+    bool wasInterrupted = false;
 
     ~State()
     {
@@ -135,6 +138,17 @@ struct FfmpegAudioReader::State
         return true;
     }
 
+    // The audio has ended: cleanly, unless a read was interrupted on the
+    // way, which some demuxers report as the end of the file.
+    std::optional<Chunk> end()
+    {
+        finished = true;
+        if (wasInterrupted && error.empty()) {
+            error = "reading the file failed: the read was interrupted";
+        }
+        return std::nullopt;
+    }
+
     // Decodes until a frame has come, the file has ended, or an error
     // is set.
     std::optional<Chunk> decodeNext()
@@ -151,7 +165,11 @@ struct FfmpegAudioReader::State
                 continue;
             }
             if (received == AVERROR_EOF) {
-                finished = true;
+                return end();
+            }
+            // Out of memory is not damage in the file: the decode ends.
+            if (received == AVERROR(ENOMEM)) {
+                error = ffmpegError("decoding failed", received);
                 return std::nullopt;
             }
             if (received != AVERROR(EAGAIN)) {
@@ -169,8 +187,7 @@ struct FfmpegAudioReader::State
             // stream, or the word that there is none.
             if (draining) {
                 // Emptied and still asking: nothing more will come.
-                finished = true;
-                return std::nullopt;
+                return end();
             }
             const int read = av_read_frame(format, packet);
             if (read < 0) {
@@ -188,6 +205,8 @@ struct FfmpegAudioReader::State
                     // Cannot be: the decoder has just asked for a packet.
                     // Said rather than lost, should the loop ever change.
                     error = "the decoder took no packet after asking for one";
+                } else if (sent == AVERROR(ENOMEM)) {
+                    error = ffmpegError("decoding failed", sent);
                 } else if (sent < 0 && sent != AVERROR_EOF) {
                     // A damaged packet: left out, and the decode goes on,
                     // as a player's does. What comes after it is then
@@ -235,8 +254,12 @@ FfmpegAudioReader::FfmpegAudioReader(const std::string &absoluteFilePath, std::f
         return;
     }
     d->format->interrupt_callback.callback = [](void *state) -> int {
-        const State *self = static_cast<const State *>(state);
-        return self->interrupted && self->interrupted() ? 1 : 0;
+        State *self = static_cast<State *>(state);
+        if (self->interrupted && self->interrupted()) {
+            self->wasInterrupted = true;
+            return 1;
+        }
+        return 0;
     };
     d->format->interrupt_callback.opaque = d.get();
     int result = avformat_open_input(&d->format, absoluteFilePath.c_str(), nullptr, &options);

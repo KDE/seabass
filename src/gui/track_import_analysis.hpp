@@ -25,18 +25,20 @@ class AnalysisMemoryGate;
 int importAnalysisJobs();
 
 // Seabass's own analysis of an audio file for the track import: the file
-// is decoded once (QtMultimediaPcmSource) and given to
-// domain::analyseAudio piece by piece as it is decoded, which makes
-// grid, tempo, key and waveform. The track is never held whole, so a
+// is decoded once (openAnalysisPcmSource: FfmpegPcmSource where this
+// build has FFmpeg's libraries, QtMultimediaPcmSource otherwise) and
+// given to domain::analyseAudio piece by piece as it is decoded, which
+// makes grid, tempo, key and waveform. The track is never held whole, so a
 // recorded mix of some hours is analysed like any track: 50 MB and
 // 3.5 MB a minute (analysis_resources.hpp). Null when the file cannot be
 // decoded, was cut short by a decode error, or this build has no
 // decoder, or went on decoding past ImportAnalysisMaxSeconds. A grid the
 // analyser could not make leaves the waveform alone in the result.
 //
-// Needs a QCoreApplication; runs a nested event loop in the calling
-// thread. Throws application::OperationCancelled on a cancel, which is
-// asked at every piece read.
+// Needs a QCoreApplication; through QtMultimediaPcmSource it runs a
+// nested event loop in the calling thread. Throws
+// application::OperationCancelled on a cancel, which is asked at every
+// piece read.
 //
 // `range`: the tempos a grid may have (domain::TempoRange). The import
 // passes the one Preferences sets (storedAnalysisTempoRange()).
@@ -52,7 +54,7 @@ inline constexpr double ImportAnalysisMaxSeconds = 24.0 * 3600.0;
 // opens the file's decoder (after the gate let the track in, and after the
 // file was measured), `gate` is the memory gate, and a source read past
 // `maxSeconds` is given up. The gate's ticket is given back however the
-// call ends. analyseForImport() is this with QtMultimediaPcmSource, the
+// call ends. analyseForImport() is this with openAnalysisPcmSource(), the
 // shared gate and ImportAnalysisMaxSeconds; a test passes its own.
 std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     const std::string &audioFile, const std::function<std::unique_ptr<domain::PcmSource>()> &open,

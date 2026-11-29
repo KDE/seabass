@@ -55,7 +55,16 @@ class FfmpegPcmSource : public domain::PcmSource
 public:
     // Opens the file and decodes up to its first frame, so that
     // sampleRate() is known when this returns, or error() says why not.
-    explicit FfmpegPcmSource(const std::string &absoluteFilePath);
+    //
+    // `stallTimeoutMs` bounds the opening and the decode of each frame:
+    // one that has taken longer than that is interrupted and error()
+    // says so. Not the whole file, which takes longer than that to
+    // decode when it is long. libavformat asks whether to stop between
+    // its reads of the file, not during one, so this ends a file that
+    // reads slowly or keeps being read again, and not a read the system
+    // itself never comes back from (a stick that stopped answering):
+    // that one waits as long as the system does.
+    explicit FfmpegPcmSource(const std::string &absoluteFilePath, int stallTimeoutMs = 10000);
     ~FfmpegPcmSource() override;
     FfmpegPcmSource(const FfmpegPcmSource &) = delete;
     FfmpegPcmSource &operator=(const FfmpegPcmSource &) = delete;

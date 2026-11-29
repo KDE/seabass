@@ -65,9 +65,4 @@ bool analysisDecodingAvailable()
     return ownDecoderInUse() || QtMultimediaPcmSource::decodingAvailable();
 }
 
-const char *analysisDecoderName()
-{
-    return ownDecoderInUse() ? "FFmpeg" : "Qt Multimedia";
-}
-
 }  // namespace seabass::infrastructure::audio

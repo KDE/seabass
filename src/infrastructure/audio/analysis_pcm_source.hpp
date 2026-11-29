@@ -22,9 +22,6 @@ std::unique_ptr<domain::PcmSource> openAnalysisPcmSource(const std::string &abso
 // Whether this build can decode at all.
 bool analysisDecodingAvailable();
 
-// "FFmpeg" or "Qt Multimedia": for a log line and for the tests.
-const char *analysisDecoderName();
-
 // Whether the decoder on FFmpeg's libraries is the one in use: true
 // where this build has it, unless a test said otherwise. The classes
 // that decode for something other than analysis ask it too (the silence
