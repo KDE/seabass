@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "application/ports/cancellation_token.hpp"
 #include "domain/beat_grid.hpp"
@@ -115,6 +116,9 @@ public:
     // order, as PlaceInPlaylistChange does once for the batch. Empty when
     // the copy took it (or there is nothing to move); otherwise why not.
     std::string place(int toIndex);
+
+    // The rows whose entries add() and enter() made, in order.
+    std::vector<std::uint32_t> enteredForTesting() const;
 
 private:
     struct Rows;

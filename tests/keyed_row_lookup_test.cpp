@@ -22,16 +22,36 @@
 // 5. Move in a playlist: export.pdb and Engine.
 // 6. Place a run in a playlist: export.pdb and Engine.
 // 7. Sync after Rekordbox Export's Engine membership: an add and a remove.
-// 8. Removing an Engine track named by an id of such a row.
-// 9. Import's rehearsal of an entry for a file on the stick already.
+// 8. Removing an Engine track named by an id of such a row: that row
+//    alone goes, every other row of both libraries stays.
+// 9. Import's rehearsal of an entry for a file on the stick already: the
+//    entry is the planted row's.
+// 10. export.pdb: a row in the file's exact spelling comes first, before
+//     one in another spelling earlier in the table, and is the row Add to
+//     a playlist and Import's rehearsal take; a row the exact lookup finds
+//     through a link to the stick (the stick root given by another path)
+//     is found as it was before #152.
+// 11. Two files that differ only in letter case, on a filesystem that can
+//     hold them (the scratch folder here, when it is case-sensitive): each
+//     file's rows are its own in both libraries, a row of a third spelling
+//     that names nothing on the stick is both files', and Remove from a
+//     playlist takes out the one file's entries. Where the filesystem
+//     folds case (one file), every row is the file's, and the entries of
+//     all of them go.
+// 12. The save's Engine lookup is one for every change of the save, and a
+//     change rolled back (a damaged row, the save going on) takes it
+//     along: a row it added is not found after, nor is the id it had
+//     given again to a row stored in a third spelling.
 //
-// Analyse again, Restore original analysis and Copy Analysis call the same
-// two lookups with the absolute file (trackIdsForFile(pioneer, file),
-// sharedEngineTrackFiles().idsForFile(file)), covered by 1, 2 and the
-// changes above. Adding an Engine track, and Import's Engine row, read the
-// new row back by the same lookup; createEngineTrack() refuses a second
-// row of a file by its key before that, so the read-back cannot be made to
-// differ from here.
+// Analyse again and Restore original analysis at Save are in
+// original_analysis_restore_test (case 12). Copy Analysis calls the Engine
+// lookup only for a row its save made, which createEngineTrack() stores in
+// the reader's own spelling. Adding an Engine track, and Import's Engine
+// row, read the new row back by the same lookup. createEngineTrack()
+// refuses a second row of a file whose relative path has the same key
+// before that; a row stored by an absolute path or another join is not
+// caught there, and the read-back then finds two rows and fails the change,
+// which the save puts back.
 
 #include <QString>
 #include <QStringList>
@@ -40,6 +60,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -51,12 +72,14 @@
 
 #include "application/path_key.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/engine_membership_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/remove_engine_track_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -258,6 +281,77 @@ std::int64_t anyEngineTrack(const Stick &stick)
     return tracks.front().id();
 }
 
+std::set<std::int64_t> engineTrackIds(const Stick &stick)
+{
+    std::set<std::int64_t> ids;
+    for (const auto &t : djinterop::engine::load_database(stick.at.engineUtf8()).tracks()) {
+        ids.insert(t.id());
+    }
+    return ids;
+}
+
+std::set<uint32_t> pdbTrackIds(const Stick &stick)
+{
+    std::set<uint32_t> ids;
+    for (const auto &row : PdbRowWriter(stick.pdbFile).trackFilePaths()) {
+        ids.insert(row.first);
+    }
+    return ids;
+}
+
+// A change that looks a file up through the save's shared Engine lookup,
+// having first added a row stored as `stored` when that is not empty, and
+// then lands, or fails as a damaged Engine row does: the save puts back
+// what it wrote and goes on (#107).
+class EngineLookupProbe : public PendingChange
+{
+public:
+    EngineLookupProbe(QString engine, std::string name, std::string file, std::string stored, bool fails)
+        : m_engine(std::move(engine)), m_name(std::move(name)), m_file(std::move(file)), m_stored(std::move(stored)),
+          m_fails(fails)
+    {
+    }
+    QString id() const override { return QStringLiteral("test:engine-lookup:") + QString::fromStdString(m_name); }
+    QString description() const override { return QString::fromStdString(m_name); }
+    QString unit() const override { return QStringLiteral("probes"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        return {{FormatWriteSession::databaseFileFor("engine", m_engine.toStdString()), "probe"}};
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_engine.toStdString(), 0, "probe");
+        index = &sharedEngineTrackFiles(ctx, session);
+        if (!m_stored.empty()) {
+            {
+                auto db = djinterop::engine::load_database(session.writeRoot());
+                djinterop::track_snapshot s;
+                s.relative_path = "../Contents/Placeholder/probe-" + m_name + ".mp3";
+                row = db.create_track(s).id();
+            }
+            sql(FormatWriteSession::databaseFileFor("engine", session.writeRoot()),
+                "UPDATE Track SET path = " + ::quoted(m_stored) + " WHERE id = " + std::to_string(row));
+        }
+        found = index->idsForFile(m_file);
+        if (m_fails) {
+            throw infrastructure::engine::DamagedEngineRowError("the probe meets a damaged row");
+        }
+        return ChangeOutcome::success();
+    }
+
+    infrastructure::engine::EngineTrackFileIndex *index = nullptr;
+    std::int64_t row = 0;
+    std::vector<std::int64_t> found;
+
+private:
+    QString m_engine;
+    std::string m_name;
+    std::string m_file;
+    std::string m_stored;
+    bool m_fails = false;
+};
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -408,9 +502,14 @@ int main(int argc, char **argv)
         row.sourceId = std::to_string(p.engineId);
         row.filePath = p.file;
         row.title = "engine remove";
+        std::set<std::int64_t> engineBefore = engineTrackIds(stick);
+        const std::set<uint32_t> pdbBefore = pdbTrackIds(stick);
         requireLanded(save(stick, {std::make_shared<RemoveEngineTrackChange>(stick.engine(), row, 1)}), "8");
         require(!djinterop::engine::load_database(stick.at.engineUtf8()).track_by_id(p.engineId).has_value(),
                 "8: the row is gone");
+        engineBefore.erase(p.engineId);
+        require(engineTrackIds(stick) == engineBefore, "8: every other Engine row stays");
+        require(pdbTrackIds(stick) == pdbBefore, "8: export.pdb's rows stay, the planted one with them");
     }
 
     // 9. Import's rehearsal of an entry for a file on the stick already.
@@ -420,6 +519,133 @@ int main(int argc, char **argv)
         require(rehearsal.usePlaylist("Keyed Rehearsal", true).empty(), "9: the rehearsal has its playlist");
         const std::string why = rehearsal.enter(stick.pioneer(), p.file);
         require(why.empty(), "9: the entry is rehearsed, not refused: " + why);
+        require(rehearsal.enteredForTesting() == std::vector<uint32_t>{p.pdbId}, "9: the entry is the planted row's");
+    }
+
+    // 10. export.pdb: the exact spelling first; a link to the stick.
+    if (run(10)) {
+        const std::string file = stick.file("Contents/Order/o.mp3");
+        const uint32_t odd = plantPdbRow(stick, "//Contents/Order/o.mp3");
+        const uint32_t exact = plantPdbRow(stick, "/Contents/Order/o.mp3");
+        for (const bool indexed : {true, false}) {
+            PdbRowWriter rows(stick.pdbFile);
+            rows.setIndexedForTesting(indexed);
+            const auto ids = rows.trackIdsForFile(stick.pioneerUtf8(), file);
+            require(ids == std::vector<uint32_t>({exact, odd}),
+                    std::string("10: the exact spelling first, then the other") + (indexed ? " (indexed)" : " (walked)"));
+        }
+        pdbPlaylist(stick, "Keyed Order", {});
+        requireLanded(save(stick, {std::make_shared<AddToPlaylistChange>(stick.pioneer(), stick.engine(), "Keyed Order", file,
+                                                                         QStringLiteral("order"),
+                                                                         QStringList{QStringLiteral("rekordbox")})}),
+                      "10");
+        require(pdbEntries(stick, "Keyed Order") == std::vector<uint32_t>{exact}, "10: the entry is the exact row's");
+        ImportRehearsal rehearsal(stick.pioneer());
+        require(rehearsal.usePlaylist("Keyed Order Rehearsal", true).empty(), "10: the rehearsal has its playlist");
+        require(rehearsal.enter(stick.pioneer(), file).empty(), "10: the entry is rehearsed");
+        require(rehearsal.enteredForTesting() == std::vector<uint32_t>{exact}, "10: the rehearsed entry is the exact row's");
+
+        // The stick root given through a link: the key of the row joined
+        // there is not the file's, the exact lookup still finds it.
+        const uint32_t linked = plantPdbRow(stick, "/Contents/Order/linked.mp3");
+        const fs::path link = testing::scratchRoot() / "keyed_row_lookup_link";
+        fs::remove(link);
+        fs::create_directory_symlink(stick.at.root, link);
+        const std::string throughLink = pathToUtf8(link / "PIONEER");
+        for (const bool indexed : {true, false}) {
+            PdbRowWriter rows(stick.pdbFile);
+            rows.setIndexedForTesting(indexed);
+            require(rows.trackIdsForFile(throughLink, stick.file("Contents/Order/linked.mp3")) == std::vector<uint32_t>{linked},
+                    std::string("10: the row is found with the stick root given through a link")
+                        + (indexed ? " (indexed)" : " (walked)"));
+        }
+        fs::remove(link);
+    }
+
+    // 11. Two files that differ only in letter case.
+    if (run(11)) {
+        const fs::path folder = stick.at.root / "Contents" / "CaseSpelled";
+        fs::create_directories(folder);
+        std::ofstream(folder / "A.mp3", std::ios::binary) << "the upper case file";
+        std::ofstream(folder / "a.mp3", std::ios::binary) << "the lower case file";
+        // What the filesystem holds: two files, or one under both names.
+        const bool twoFiles = !fs::equivalent(folder / "A.mp3", folder / "a.mp3");
+        std::cout << "keyed_row_lookup_test: 11: the scratch folder "
+                  << (twoFiles ? "holds two files that differ only in case" : "folds case: one file") << "\n";
+        const std::string upperFile = stick.file("Contents/CaseSpelled/A.mp3");
+        const std::string lowerFile = stick.file("Contents/CaseSpelled/a.mp3");
+        const uint32_t upper = plantPdbRow(stick, "/Contents/CaseSpelled/A.mp3");
+        const uint32_t lower = plantPdbRow(stick, "/Contents/CaseSpelled/a.mp3");
+        // A spelling that names nothing on a case-sensitive stick: the key
+        // decides, and it is both files'.
+        const uint32_t third = plantPdbRow(stick, "/CONTENTS/CaseSpelled/A.mp3");
+        const std::int64_t upperE = plantEngineRow(stick, "../Contents/CaseSpelled/A.mp3");
+        const std::int64_t lowerE = plantEngineRow(stick, "../Contents/CaseSpelled/a.mp3");
+        const std::int64_t thirdE = plantEngineRow(stick, "../CONTENTS/CaseSpelled/A.mp3");
+        const std::string how = twoFiles ? " (two files)" : " (one file)";
+        for (const bool indexed : {true, false}) {
+            PdbRowWriter rows(stick.pdbFile);
+            rows.setIndexedForTesting(indexed);
+            const std::string walked = indexed ? " indexed" : " walked";
+            require(rows.trackIdsForFile(stick.pioneerUtf8(), upperFile)
+                        == (twoFiles ? std::vector<uint32_t>({upper, third}) : std::vector<uint32_t>({upper, lower, third})),
+                    "11: export.pdb's rows of A.mp3" + how + walked);
+            require(rows.trackIdsForFile(stick.pioneerUtf8(), lowerFile)
+                        == (twoFiles ? std::vector<uint32_t>({lower, third}) : std::vector<uint32_t>({lower, upper, third})),
+                    "11: export.pdb's rows of a.mp3" + how + walked);
+        }
+        infrastructure::engine::EngineTrackFileIndex index(stick.at.engineUtf8(), stick.at.engineUtf8());
+        const auto engineSorted = [](std::vector<std::int64_t> ids) {
+            std::sort(ids.begin(), ids.end());
+            return ids;
+        };
+        require(index.idsForFile(upperFile)
+                    == engineSorted(twoFiles ? std::vector<std::int64_t>{upperE, thirdE}
+                                             : std::vector<std::int64_t>{upperE, lowerE, thirdE}),
+                "11: Engine's rows of A.mp3" + how + ", not " + listed(index.idsForFile(upperFile)));
+        require(index.idsForFile(lowerFile)
+                    == engineSorted(twoFiles ? std::vector<std::int64_t>{lowerE, thirdE}
+                                             : std::vector<std::int64_t>{upperE, lowerE, thirdE}),
+                "11: Engine's rows of a.mp3" + how + ", not " + listed(index.idsForFile(lowerFile)));
+
+        // At Save: a.mp3 taken out of a playlist holding both files.
+        pdbPlaylist(stick, "Keyed Case", {otherPdb, upper, lower});
+        enginePlaylist(stick, "Keyed Case", {otherEngine, upperE, lowerE});
+        requireLanded(save(stick, {std::make_shared<RemoveFromPlaylistChange>(stick.pioneer(), stick.engine(), "Keyed Case",
+                                                                              lowerFile, QStringLiteral("a"), Both)}),
+                      "11");
+        require(pdbEntries(stick, "Keyed Case")
+                    == (twoFiles ? std::vector<uint32_t>({otherPdb, upper}) : std::vector<uint32_t>{otherPdb}),
+                "11: export.pdb's entries of a.mp3 taken out" + how);
+        require(engineEntries(stick, "Keyed Case")
+                    == (twoFiles ? std::vector<std::int64_t>({otherEngine, upperE}) : std::vector<std::int64_t>{otherEngine}),
+                "11: Engine's entries of a.mp3 taken out" + how + ", not " + listed(engineEntries(stick, "Keyed Case")));
+    }
+
+    // 12. The save's Engine lookup: shared, and gone with a rolled-back change.
+    if (run(12)) {
+        const std::string rolled = stick.file("Contents/Keyed/rolled.mp3");
+        const std::string other = stick.file("Contents/Keyed/other.mp3");
+        auto first = std::make_shared<EngineLookupProbe>(stick.engine(), "first", other, "", false);
+        auto second = std::make_shared<EngineLookupProbe>(stick.engine(), "second", other, "", false);
+        auto back = std::make_shared<EngineLookupProbe>(stick.engine(), "back", rolled, "../Contents/Keyed/rolled.mp3", true);
+        auto after = std::make_shared<EngineLookupProbe>(stick.engine(), "after", other, "../Contents//Keyed/./other.mp3", false);
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneer(), stick.engine());
+        const SaveLoopResult result = runSaveLoop({first, second, back, after}, ctx);
+        if (!result.error.isEmpty()) {
+            fail("12: the save failed: " + result.error.toStdString());
+        }
+        require(result.damagedRowIds == QStringList{back->id()}, "12: the change met a damaged row and was put back");
+        require(first->index != nullptr && first->index == second->index, "12: two changes ask one lookup");
+        require(back->found == std::vector<std::int64_t>{back->row}, "12: the rolled-back change found its own row");
+        require(after->row == back->row, "12: the id the rolled-back row had is given again");
+        require(after->found == std::vector<std::int64_t>{after->row},
+                "12: a row stored in a third spelling under that id is found after the rollback, not "
+                    + listed(after->found));
+        require(infrastructure::engine::EngineTrackFileIndex(stick.at.engineUtf8(), stick.at.engineUtf8()).idsForFile(rolled).empty(),
+                "12: the rolled-back row is not there");
+        sql(stick.at.db, "DELETE FROM Track WHERE id = " + std::to_string(after->row));
     }
 
     std::cout << "keyed_row_lookup_test: all checks passed\n";

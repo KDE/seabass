@@ -40,8 +40,9 @@
 //    rows were). Each refused alike with and without the index, and the
 //    file in the end the bytes of a run without those tracks.
 // 3. The index after every mutating call is the one built afresh from
-//    the buffer, and a writer that makes every kind of edit between its
-//    tracks ends with the bytes of one without the index.
+//    the buffer, the rows by file trackIdsForFile() keeps among its parts
+//    (in 1 and 2 as well), and a writer that makes every kind of edit
+//    between its tracks ends with the bytes of one without the index.
 // 4. The work per track does not grow with the library: no table walked
 //    once the index is built, and no more than a few pages copied aside,
 //    on the T73 file and on one 1,500 tracks larger. Without the index the
@@ -88,6 +89,7 @@
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
+using seabass::pathFromUtf8;
 using seabass::pathToUtf8;
 using namespace seabass::infrastructure::rekordbox;
 using Pdb = rekordbox_pdb_t;
@@ -303,6 +305,14 @@ Outcome addAll(const fs::path &pdb, const std::vector<PdbRowWriter::NewTrack> &t
                     assert(w.appendPlaylistEntries(playlist, {id}) == 0 && "a track already in it is not added twice");
                 }
                 assert(w.trackIdsWithFilePath(t.pathOnStick) == std::vector<std::uint32_t>{id});
+                if (run.checkIndex) {
+                    // The rows by file too (trackIdsForFile()), made by the
+                    // first call and followed by every add after it, so
+                    // the check below compares them with ones made afresh.
+                    const fs::path pioneer = pdb.parent_path().parent_path();
+                    const fs::path file = pioneer.parent_path() / pathFromUtf8(t.pathOnStick.substr(1));
+                    assert(w.trackIdsForFile(pathToUtf8(pioneer), pathToUtf8(file)) == std::vector<std::uint32_t>{id});
+                }
             } catch (const std::exception &e) {
                 if (!refused[next]) {
                     std::cerr << "unexpected refusal of " << t.pathOnStick << ": " << e.what() << "\n";
@@ -654,6 +664,10 @@ int main(int argc, char **argv)
                 }
                 assert(mismatch.empty());
                 w.buildIndexForTesting();
+                // The rows by file as well (trackIdsForFile()), so the next
+                // edit is checked against them too.
+                (void)w.trackIdsForFile(pathToUtf8(file.parent_path().parent_path()),
+                                        pathToUtf8(file.parent_path().parent_path().parent_path() / "Contents" / "x.mp3"));
             };
             if (indexed) {
                 w.buildIndexForTesting();

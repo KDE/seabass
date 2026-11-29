@@ -43,10 +43,20 @@
 //    unticked (those of a track gone too), removes them, and the restore
 //    is no longer offered for those tracks.
 // 10. A five-minute track: what is kept of it, for the size it takes.
+// 12. A track whose export.pdb row spells its file "//Contents/..." (#152),
+//     made rekordbox's as "k three" is: Analyse again gives that row the
+//     new tempo, rewrites the analysis files the row names and keeps the
+//     row's tempo; the restore puts the files and the row's tempo back.
+// 13. Analyse again in a save where a change before it gave the file a
+//     second export.pdb row (in a scratch copy of export.pdb, so the look
+//     at the stick's rows does not see it): the track is left alone,
+//     nothing written, saying why, rather than the new tempo going onto a
+//     row whose analysis files nobody looked at.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -57,10 +67,13 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "application/path_key.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -227,6 +240,62 @@ bool isCueList(std::uint32_t f)
 }
 
 }  // namespace
+
+// A change that adds a second export.pdb row for a file, stored as
+// `stored` exactly and naming no analysis file, in the save's export.pdb,
+// which it makes a scratch copy (a hint of many items) so the stick's own
+// export.pdb does not have the row until the save commits.
+class PdbRowPlanter : public PendingChange
+{
+public:
+    // What it did, kept past the save, which lets the change go.
+    struct Planted
+    {
+        bool usedScratch = false;
+        std::uint32_t row = 0;
+    };
+
+    PdbRowPlanter(QString pioneer, std::string stored, std::shared_ptr<Planted> planted)
+        : m_pioneer(std::move(pioneer)), m_stored(std::move(stored)), m_planted(std::move(planted))
+    {
+    }
+    // Of Analyse again's owner, so the session takes the two together.
+    QString id() const override { return QStringLiteral("addcue:test-pdb-row-planter"); }
+    QString description() const override { return QStringLiteral("a second row"); }
+    QString unit() const override { return QStringLiteral("rows"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("rekordbox")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        return {{FormatWriteSession::databaseFileFor("rekordbox", m_pioneer.toStdString()), "planter"}};
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        ctx.landHeldWrites();
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", m_pioneer.toStdString(), 100000, "planter");
+        m_planted->usedScratch = session.usesScratch();
+        infrastructure::rekordbox::PdbRowWriter rows(
+            FormatWriteSession::databaseFileFor("rekordbox", session.writeRoot()));
+        const std::string filename = m_stored.substr(m_stored.find_last_of('/') + 1);
+        const std::string head = "/Contents/Planted";
+        infrastructure::rekordbox::PdbRowWriter::NewTrack track;
+        track.pathOnStick = head + std::string(m_stored.size() - head.size() - 1 - filename.size(), 'x') + "/" + filename;
+        track.title = "planted";
+        track.date = "2026-11-29";
+        const std::uint32_t row = rows.addTrack(track);
+        m_planted->row = row;
+        std::string refusal;
+        if (!rows.setTrackFilePath(row, filename, m_stored, &refusal) || !rows.commit()) {
+            return ChangeOutcome::failure(QString::fromStdString("the row could not be planted: " + refusal));
+        }
+        session.noteItemApplied();
+        return ChangeOutcome::success();
+    }
+
+private:
+    QString m_pioneer;
+    std::string m_stored;
+    std::shared_ptr<Planted> m_planted;
+};
 
 int main(int argc, char **argv)
 {
@@ -850,6 +919,130 @@ int main(int argc, char **argv)
                   << " bytes" << std::endl;
         require(kept > 0 && kept < files, "10: the kept entry is smaller than the files, deflated");
         std::cout << "case 10 (what is kept of a five-minute track) OK\n";
+    }
+
+    // 12. A row that spells its file "//Contents/...".
+    const std::string spelled = "k spelled.wav";
+    const std::string spelledStored = "//Contents/UnknownArtist/UnknownAlbum/" + spelled;
+    std::map<std::string, std::string> spelledOriginal;
+    {
+        writeBeatWav(computer / spelled, 40, 120.0);
+        require(importer.importFiles(pioneer, engine, QVariantList{pathToQString(computer / spelled)},
+                                     QStringLiteral("Spelled"), true),
+                "12: the import starts");
+        require(waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); }), "12: import");
+        require(saveNow().value("error").toString().isEmpty(), "12: imported");
+        // Made rekordbox's, as k three is above.
+        writeBeatWav(onStick / spelled, 40, 120.0, 0.28);
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            AnlzFile file = AnlzFile::readRaw(pathToUtf8(anlzOf(spelled, extension)));
+            touchWaveforms(file);
+            file.writeRaw(pathToUtf8(anlzOf(spelled, extension)));
+            spelledOriginal[extension] = bytesOf(anlzOf(spelled, extension));
+        }
+        infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+            .setTempoAndKeyForPath(pathToUtf8(onStick / spelled), 119.5, "");
+        local::AnalysisLedger without = ledger();
+        without.erase(keyOf(spelled));
+        std::string error;
+        require(local::writeAnalysisLedger(stick.root, without, [](const std::string &) {}, &error), error);
+        local::BeatGridLedger lines = gridLedger();
+        lines.erase(keyOf(spelled));
+        require(local::writeBeatGridLedger(stick.root, lines, &error), error);
+        // The row replaced by one that spells the file "//Contents/...",
+        // naming the same analysis files, in the playlist in its place.
+        const domain::Track imported = pdbRow(spelled);
+        const auto oldId = static_cast<std::uint32_t>(std::stoul(imported.sourceId));
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            // First, as no two rows may name one analysis file.
+            require(rows.removeTrack(oldId), "12: the imported row taken away");
+            const std::string head = "/Contents/Respelled";
+            infrastructure::rekordbox::PdbRowWriter::NewTrack track;
+            track.pathOnStick =
+                head + std::string(spelledStored.size() - head.size() - 1 - spelled.size(), 'x') + "/" + spelled;
+            track.title = imported.title.empty() ? std::string("k spelled") : imported.title;
+            track.analyzePath = imported.analysisFile;
+            track.bpm = 119.5;
+            track.durationSeconds = 40;
+            track.sampleRateHz = 44100;
+            track.fileSizeBytes = fs::file_size(onStick / spelled);
+            track.date = "2026-11-29";
+            const std::uint32_t newId = rows.addTrack(track);
+            std::string refusal;
+            require(rows.setTrackFilePath(newId, spelled, spelledStored, &refusal), "12: the row respelled: " + refusal);
+            std::optional<std::uint32_t> playlist;
+            for (const auto &node : rows.playlistTree()) {
+                if (node.name == "Spelled" && node.parentId == 0) {
+                    playlist = node.id;
+                }
+            }
+            require(playlist && rows.repointPlaylistEntry(*playlist, oldId, newId), "12: the playlist names the new row");
+            require(rows.commit(), "12: export.pdb written");
+        }
+        invalidate();
+        const auto storedPaths = infrastructure::rekordbox::PdbRowWriter(pdbFile).trackFilePaths();
+        require(std::count_if(storedPaths.begin(), storedPaths.end(), [&](const auto &row) { return row.second == spelledStored; })
+                    == 1,
+                "12: export.pdb has the file as \"//Contents/...\" alone");
+        require(pdbTempoKey(spelled).tempo == 11950, "12: rekordbox's tempo in the respelled row");
+
+        analyseAgain(QStringLiteral("Spelled"), false);
+        require(saveNow().value("error").toString().isEmpty(), "12: analysed again");
+        require(pdbTempoKey(spelled).tempo != 11950, "12: the respelled row has Seabass's tempo");
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            require(bytesOf(anlzOf(spelled, extension)) != spelledOriginal[extension],
+                    std::string("12: the row's .") + extension + " is rewritten");
+        }
+        const auto kept = local::StickKeptRekordboxAnalysisStore(stick.root).find(keyOf(spelled));
+        require(kept.status == local::KeptRekordboxAnalysisLookup::Status::Found && kept.entry.files.size() == 1
+                    && kept.entry.files[0].dat && *kept.entry.files[0].dat == spelledOriginal["DAT"],
+                "12: the row's analysis files kept as they were");
+        int keptPdbRows = 0;
+        for (const auto &row : kept.entry.rows) {
+            if (row.library == "rekordbox") {
+                ++keptPdbRows;
+                require(std::to_string(row.rowId) == pdbRow(spelled).sourceId && row.tempo && *row.tempo == 11950,
+                        "12: the respelled row's tempo kept");
+            }
+        }
+        require(keptPdbRows == 1, "12: one export.pdb row kept");
+
+        restore(QStringLiteral("Spelled"));
+        require(saveNow().value("error").toString().isEmpty(), "12: restored");
+        require(pdbTempoKey(spelled).tempo == 11950, "12: rekordbox's tempo back in the respelled row");
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            require(bytesOf(anlzOf(spelled, extension)) == spelledOriginal[extension],
+                    std::string("12: the row's .") + extension + " is the original again");
+        }
+        std::cout << "case 12 (a row that spells its file \"//Contents/...\": Analyse again and the restore write it "
+                     "and its analysis files) OK\n";
+    }
+
+    // 13. A second row given to the file earlier in the save.
+    {
+        const auto planted = std::make_shared<PdbRowPlanter::Planted>();
+        require(session->stage(std::make_unique<PdbRowPlanter>(pioneer, "/Contents/UnknownArtist/UnknownAlbum/./" + spelled,
+                                                               planted)),
+                "13: the second row is staged");
+        analyseAgain(QStringLiteral("Spelled"), false);
+        const std::size_t logBefore = logText().size();
+        require(saveNow().value("error").toString().isEmpty(), "13: the save lands");
+        require(planted->usedScratch && planted->row != 0, "13: the row went into a scratch copy of export.pdb");
+        require(logText().substr(logBefore).find("its rows in export.pdb changed in this save since they were looked at")
+                    != std::string::npos,
+                "13: Analyse again leaves the track alone, saying why");
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            require(bytesOf(anlzOf(spelled, extension)) == spelledOriginal[extension],
+                    std::string("13: the .") + extension + " is not written");
+        }
+        const auto tempos = infrastructure::rekordbox::PdbRowWriter(pdbFile);
+        require(tempos.trackTempoAndKeyId(planted->row).value().tempo == 0, "13: the planted row has no tempo");
+        require(pdbTempoKey(spelled).tempo == 11950, "13: the respelled row keeps rekordbox's tempo");
+        undoNow();
+        invalidate();
+        require(!infrastructure::rekordbox::PdbRowWriter(pdbFile).trackExists(planted->row), "13: Undo takes the row away");
+        std::cout << "case 13 (a row given to the file earlier in the save: Analyse again writes nothing) OK\n";
     }
 
     // 11. A stick that goes takes its counts along, told by the

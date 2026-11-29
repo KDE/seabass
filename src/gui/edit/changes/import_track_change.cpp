@@ -316,6 +316,11 @@ std::string ImportRehearsal::enter(const QString &pioneerRoot, const std::string
     return {};
 }
 
+std::vector<std::uint32_t> ImportRehearsal::enteredForTesting() const
+{
+    return m_rows ? m_rows->entered : std::vector<std::uint32_t>();
+}
+
 std::string ImportRehearsal::usePlaylist(const std::string &path, bool create)
 {
     if (!m_rows) {

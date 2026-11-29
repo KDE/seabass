@@ -17,8 +17,9 @@
 //    changed.
 // 2. Undo: m.db byte for byte.
 // 3. Refused, nothing written: a path two playlists spell, a playlist
-//    Engine does not have, an added file with no Engine row. (An added
-//    file with two rows cannot be planted: Track.path is UNIQUE here.)
+//    Engine does not have, an added file with no Engine row, and an added
+//    file with two rows (the second in another spelling, since Track.path
+//    is UNIQUE here).
 
 #include <cassert>
 #include <filesystem>
@@ -27,6 +28,7 @@
 #include <set>
 
 #include <djinterop/djinterop.hpp>
+#include <sqlite3.h>
 
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_engine_track_change.hpp"
@@ -213,13 +215,44 @@ int main(int argc, char **argv)
         refusedWith("Playlist 404", {one}, QStringLiteral("Engine has no playlist \"Playlist 404\""));
         refusedWith("Playlist 004", {{newTrack.filePath, std::nullopt, "never added"}},
                     QStringLiteral("Engine has no row for ") + QString::fromStdString(newTrack.filePath));
-        // Two rows for one file cannot be planted here: this schema's Track
-        // has UNIQUE(path), and engineTrackIdsForFile matches the path
-        // exactly, so the change's two-row refusal is unreachable on it
-        // (a library with two spellings of one file is the planner's
-        // DuplicateEngineRows, which stages nothing).
-        std::cout << "case 3 (an ambiguous path, a missing playlist, a file with no row: refused, nothing written) "
-                     "OK\n";
+        // Two rows for one file: this schema's Track has UNIQUE(path), so
+        // the second is stored in another spelling ("./" before the path),
+        // which the change finds for the file as the reader lists it
+        // (#152). (Sync's planner stages nothing for such a library,
+        // DuplicateEngineRows; this is the change's own refusal behind it.)
+        {
+            const std::int64_t twin = [&] {
+                auto db = djinterop::engine::load_database(library);
+                djinterop::track_snapshot s;
+                s.relative_path = "../Contents/Placeholder/twin.mp3";
+                return db.create_track(s).id();
+            }();
+            sqlite3 *db = nullptr;
+            const int opened = sqlite3_open_v2(stick.db.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr);
+            sqlite3_stmt *stmt = nullptr;
+            const int prepared =
+                opened == SQLITE_OK
+                    ? sqlite3_prepare_v2(db,
+                                         "UPDATE Track SET path = (SELECT './' || path FROM Track WHERE id = ?1) "
+                                         "WHERE id = ?2",
+                                         -1, &stmt, nullptr)
+                    : opened;
+            int stepped = prepared;
+            if (prepared == SQLITE_OK) {
+                sqlite3_bind_int64(stmt, 1, outsiders[0]);
+                sqlite3_bind_int64(stmt, 2, twin);
+                stepped = sqlite3_step(stmt);
+            }
+            sqlite3_finalize(stmt);
+            const int changed = stepped == SQLITE_DONE ? sqlite3_changes(db) : 0;
+            sqlite3_close(db);
+            assert(changed == 1 && "the second row names the file in another spelling");
+            (void)changed;
+            refusedWith("Playlist 004", {one},
+                        QStringLiteral("Engine has 2 rows for ") + QString::fromStdString(fileOf(outsiders[0])));
+        }
+        std::cout << "case 3 (an ambiguous path, a missing playlist, a file with no row, a file with two rows: "
+                     "refused, nothing written) OK\n";
     }
 
     std::cout << "engine_membership_change_test: all cases passed\n";
