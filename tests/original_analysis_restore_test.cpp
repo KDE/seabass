@@ -50,8 +50,9 @@
 // 13. Analyse again in a save where a change before it gave the file a
 //     second export.pdb row (in a scratch copy of export.pdb, so the look
 //     at the stick's rows does not see it): the track is left alone,
-//     nothing written, saying why, rather than the new tempo going onto a
-//     row whose analysis files nobody looked at.
+//     nothing written, saying why in the log and the save's summary,
+//     rather than the new tempo going onto a row whose analysis files
+//     nobody looked at.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -1027,7 +1028,12 @@ int main(int argc, char **argv)
                 "13: the second row is staged");
         analyseAgain(QStringLiteral("Spelled"), false);
         const std::size_t logBefore = logText().size();
-        require(saveNow().value("error").toString().isEmpty(), "13: the save lands");
+        const QVariantMap summary = saveNow();
+        require(summary.value("error").toString().isEmpty(), "13: the save lands");
+        require(summary.value("notes").toString().contains(
+                    QStringLiteral("One track was not analysed again: a change earlier in this save gave it other "
+                                   "rows in rekordbox")),
+                "13: the summary says why: " + summary.value("notes").toString().toStdString());
         require(planted->usedScratch && planted->row != 0, "13: the row went into a scratch copy of export.pdb");
         require(logText().substr(logBefore).find("its rows in export.pdb changed in this save since they were looked at")
                     != std::string::npos,

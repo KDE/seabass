@@ -32,7 +32,8 @@
 //     through a link to the stick (the stick root given by another path)
 //     is found as it was before #152.
 // 11. Two files that differ only in letter case, on a filesystem that can
-//     hold them (the scratch folder here, when it is case-sensitive): each
+//     hold them (the scratch folder here, when it is case-sensitive, which
+//     the test finds out by writing, listing and reading back): each
 //     file's rows are its own in both libraries, a row of a third spelling
 //     that names nothing on the stick is both files', and Remove from a
 //     playlist takes out the one file's entries. Where the filesystem
@@ -42,6 +43,9 @@
 //     change rolled back (a damaged row, the save going on) takes it
 //     along: a row it added is not found after, nor is the id it had
 //     given again to a row stored in a third spelling.
+// 13. Delete Tracks of a.mp3 beside A.mp3, with a row of each in every
+//     library: where they are two files, only a.mp3's rows go, in all
+//     three alike; where the filesystem folds case, every row goes.
 //
 // Analyse again and Restore original analysis at Save are in
 // original_analysis_restore_test (case 12). Copy Analysis calls the Engine
@@ -62,6 +66,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
@@ -73,6 +78,7 @@
 #include "application/path_key.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/engine_membership_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -81,7 +87,10 @@
 #include "gui/edit/save_loop.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "engine_change_fixture.hpp"
 #include "scratch_path.hpp"
@@ -297,6 +306,35 @@ std::set<uint32_t> pdbTrackIds(const Stick &stick)
         ids.insert(row.first);
     }
     return ids;
+}
+
+// Whether `folder` (made here) holds "A.mp3" and "a.mp3" as two files:
+// both written with their own bytes, then the folder listed and both read
+// back. Two names listed and each file its own bytes is two files; one name
+// listed and both reading the second's bytes is one file under both names
+// (a filesystem that folds case). Anything else fails the test.
+bool holdsTwoFiles(const fs::path &folder, const std::string &section)
+{
+    fs::create_directories(folder);
+    std::ofstream(folder / "A.mp3", std::ios::binary) << "the upper case file";
+    std::ofstream(folder / "a.mp3", std::ios::binary) << "the lower case file";
+    std::set<std::string> listed;
+    for (const auto &entry : fs::directory_iterator(folder)) {
+        listed.insert(pathToUtf8(entry.path().filename()));
+    }
+    const auto bytesOf = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const std::string upper = bytesOf(folder / "A.mp3");
+    const std::string lower = bytesOf(folder / "a.mp3");
+    const bool two = listed.count("A.mp3") && listed.count("a.mp3") && upper == "the upper case file"
+                     && lower == "the lower case file";
+    const bool one = listed.size() == 1 && upper == "the lower case file" && lower == "the lower case file";
+    require(two || one, section + ": the scratch folder holds two files or one, nothing in between");
+    std::cout << "keyed_row_lookup_test: " << section << ": the scratch folder "
+              << (two ? "holds two files that differ only in case" : "folds case: one file") << "\n";
+    return two;
 }
 
 // A change that looks a file up through the save's shared Engine lookup,
@@ -545,8 +583,10 @@ int main(int argc, char **argv)
         require(rehearsal.enter(stick.pioneer(), file).empty(), "10: the entry is rehearsed");
         require(rehearsal.enteredForTesting() == std::vector<uint32_t>{exact}, "10: the rehearsed entry is the exact row's");
 
+#if !defined(_WIN32)
         // The stick root given through a link: the key of the row joined
         // there is not the file's, the exact lookup still finds it.
+        // (Windows makes no symlink without rights a test cannot count on.)
         const uint32_t linked = plantPdbRow(stick, "/Contents/Order/linked.mp3");
         const fs::path link = testing::scratchRoot() / "keyed_row_lookup_link";
         fs::remove(link);
@@ -560,18 +600,13 @@ int main(int argc, char **argv)
                         + (indexed ? " (indexed)" : " (walked)"));
         }
         fs::remove(link);
+#endif
     }
 
     // 11. Two files that differ only in letter case.
     if (run(11)) {
         const fs::path folder = stick.at.root / "Contents" / "CaseSpelled";
-        fs::create_directories(folder);
-        std::ofstream(folder / "A.mp3", std::ios::binary) << "the upper case file";
-        std::ofstream(folder / "a.mp3", std::ios::binary) << "the lower case file";
-        // What the filesystem holds: two files, or one under both names.
-        const bool twoFiles = !fs::equivalent(folder / "A.mp3", folder / "a.mp3");
-        std::cout << "keyed_row_lookup_test: 11: the scratch folder "
-                  << (twoFiles ? "holds two files that differ only in case" : "folds case: one file") << "\n";
+        const bool twoFiles = holdsTwoFiles(folder, "11");
         const std::string upperFile = stick.file("Contents/CaseSpelled/A.mp3");
         const std::string lowerFile = stick.file("Contents/CaseSpelled/a.mp3");
         const uint32_t upper = plantPdbRow(stick, "/Contents/CaseSpelled/A.mp3");
@@ -607,6 +642,15 @@ int main(int argc, char **argv)
                     == engineSorted(twoFiles ? std::vector<std::int64_t>{lowerE, thirdE}
                                              : std::vector<std::int64_t>{upperE, lowerE, thirdE}),
                 "11: Engine's rows of a.mp3" + how + ", not " + listed(index.idsForFile(lowerFile)));
+
+        // The folders' answer itself, and in two separator forms.
+        infrastructure::paths::FolderNames folders;
+        require(infrastructure::paths::sameFileOnStick(upperFile, lowerFile, folders) == std::optional<bool>(!twoFiles),
+                "11: the folders say " + std::string(twoFiles ? "two files" : "one file"));
+        require(!infrastructure::paths::sameFileOnStick(upperFile, stick.file("Contents/CaseSpelled/b.mp3"), folders),
+                "11: a spelling that names nothing cannot be answered");
+        require(infrastructure::paths::spelledAlike(upperFile, pathToUtf8(pathFromUtf8(upperFile).make_preferred())),
+                "11: one path in either separator form is one spelling");
 
         // At Save: a.mp3 taken out of a playlist holding both files.
         pdbPlaylist(stick, "Keyed Case", {otherPdb, upper, lower});
@@ -646,6 +690,66 @@ int main(int argc, char **argv)
         require(infrastructure::engine::EngineTrackFileIndex(stick.at.engineUtf8(), stick.at.engineUtf8()).idsForFile(rolled).empty(),
                 "12: the rolled-back row is not there");
         sql(stick.at.db, "DELETE FROM Track WHERE id = " + std::to_string(after->row));
+    }
+
+    // 13. Delete Tracks of a.mp3 beside A.mp3: every library alike.
+    if (run(13)) {
+        const fs::path folder = stick.at.root / "Contents" / "CaseDeleted";
+        const bool twoFiles = holdsTwoFiles(folder, "13");
+        const std::string upperFile = stick.file("Contents/CaseDeleted/A.mp3");
+        const std::string lowerFile = stick.file("Contents/CaseDeleted/a.mp3");
+        const uint32_t upper = plantPdbRow(stick, "/Contents/CaseDeleted/A.mp3");
+        const uint32_t lower = plantPdbRow(stick, "/Contents/CaseDeleted/a.mp3");
+        const std::int64_t upperE = plantEngineRow(stick, "../Contents/CaseDeleted/A.mp3");
+        const std::int64_t lowerE = plantEngineRow(stick, "../Contents/CaseDeleted/a.mp3");
+        // Two OneLibrary rows in no playlist, pointed at the two files.
+        std::vector<std::int64_t> oneLibraryRows;
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter writer(stick.pioneerUtf8());
+            const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(stick.pioneerUtf8());
+            std::set<std::string> seen;
+            std::vector<std::pair<std::int64_t, std::string>> free;
+            for (const auto &[id, stored] : writer.contentPaths()) {
+                const std::string file = infrastructure::rekordbox::trackFilePathOnStick(stickRoot, stored);
+                if (free.size() < 2 && !stored.empty() && seen.insert(application::normalizedPathKey(file)).second
+                    && !writer.isAnyInPlaylist({id})) {
+                    free.emplace_back(id, file);
+                }
+            }
+            require(free.size() == 2, "13: two OneLibrary rows in no playlist");
+            require(writer.setTrackPath(free[0].second, upperFile) == 1, "13: a OneLibrary row for A.mp3");
+            require(writer.setTrackPath(free[1].second, lowerFile) == 1, "13: a OneLibrary row for a.mp3");
+            oneLibraryRows = {free[0].first, free[1].first};
+        }
+        const auto oneLibraryIds = [&] {
+            std::set<std::int64_t> ids;
+            for (const auto &[id, stored] : infrastructure::onelibrary::OneLibraryCueWriter(stick.pioneerUtf8()).contentPaths()) {
+                ids.insert(id);
+            }
+            return ids;
+        };
+        const auto row = [&](const std::string &format, const std::string &id) {
+            domain::Track t;
+            t.format = format;
+            t.sourceId = id;
+            t.filePath = lowerFile;
+            t.title = "a";
+            return t;
+        };
+        DeleteTracksChange::Entry entry{lowerFile, "a", "", {row("rekordbox", std::to_string(lower)),
+                                                            row("onelibrary", std::to_string(oneLibraryRows[1])),
+                                                            row("engine", std::to_string(lowerE))}};
+        const auto saved = save(stick, {std::make_shared<DeleteTracksChange>(stick.pioneer(), stick.engine(),
+                                                                             std::vector<DeleteTracksChange::Entry>{entry})});
+        requireLanded(saved, "13");
+        const std::string how = twoFiles ? " (two files)" : " (one file)";
+        const std::set<uint32_t> pdbLeft = pdbTrackIds(stick);
+        const std::set<std::int64_t> engineLeft = engineTrackIds(stick);
+        const std::set<std::int64_t> oneLibraryLeft = oneLibraryIds();
+        require(!pdbLeft.count(lower) && pdbLeft.count(upper) == (twoFiles ? 1u : 0u), "13: export.pdb's rows" + how);
+        require(!engineLeft.count(lowerE) && engineLeft.count(upperE) == (twoFiles ? 1u : 0u), "13: Engine's rows" + how);
+        require(!oneLibraryLeft.count(oneLibraryRows[1]) && oneLibraryLeft.count(oneLibraryRows[0]) == (twoFiles ? 1u : 0u),
+                "13: OneLibrary's rows" + how);
     }
 
     std::cout << "keyed_row_lookup_test: all checks passed\n";
