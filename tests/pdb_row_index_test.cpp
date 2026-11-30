@@ -42,7 +42,12 @@
 // 3. The index after every mutating call is the one built afresh from
 //    the buffer, the rows by file trackIdsForFile() keeps among its parts
 //    (in 1 and 2 as well), and a writer that makes every kind of edit
-//    between its tracks ends with the bytes of one without the index.
+//    between its tracks ends with the bytes of one without the index. The
+//    rows naming an analysis file (trackIdsNamingAnalysisFile()) are
+//    answered alike with and without the index after every edit.
+// 3b. The rows naming an analysis file, each answer known: by the .DAT,
+//    its .EXT and .2EX and in other letters; two rows of two files naming
+//    one; after a removal, an add and a row moved by its comment.
 // 4. The work per track does not grow with the library: no table walked
 //    once the index is built, and no more than a few pages copied aside,
 //    on the T73 file and on one 1,500 tracks larger. Without the index the
@@ -50,7 +55,8 @@
 // 5. An append over a slot past num_row_offsets whose present bit is set:
 //    the index forgets the row the slot held.
 // 6. A track row whose analyze_path, or file_path, the parser cannot read:
-//    every call answers as the walks did, thrown or not, in their words.
+//    every call answers as the walks did, thrown or not, in their words;
+//    the rows naming an analysis file are refused either way.
 // 7. Album rows of one name with ids 3, 0 and 5 in every order: the album
 //    a new track takes is the one the walk took.
 // 8. commit() refuses a row its table's pages do not reach and a table
@@ -412,6 +418,34 @@ std::vector<std::string> namesIn(const std::string &pdb, rekordbox_pdb_t::page_t
     return names;
 }
 
+// The analysis file `dat` names with another extension (.EXT, .2EX).
+std::string siblingOf(const std::string &dat, const std::string &extension)
+{
+    return dat.substr(0, dat.size() - 3) + extension;
+}
+
+// What trackIdsNamingAnalysisFile() answers for some of the set's analysis
+// files, each by its .DAT and by its .EXT: for holding the index's answers
+// against the walk's after every edit.
+std::string namingAnswers(const PdbRowWriter &w)
+{
+    std::string out;
+    for (const int i : {0, 2, 4, 6, 10, 20, 40, 60, 62, 68, 70, 80, 98, 100, 104}) {
+        const std::string dat = trackNumber(i).analyzePath;
+        for (const std::string &path : {dat, siblingOf(dat, "EXT")}) {
+            out += outcomeOf([&] {
+                std::string ids;
+                for (const std::uint32_t id : w.trackIdsNamingAnalysisFile(path)) {
+                    ids += std::to_string(id) + " ";
+                }
+                return ids;
+            });
+            out += "; ";
+        }
+    }
+    return out;
+}
+
 template <typename Exception, typename Call>
 std::string refusalOf(Call &&call)
 {
@@ -655,6 +689,9 @@ int main(int argc, char **argv)
             std::vector<std::string> said;
             const auto check = [&](const std::string &what) {
                 said.push_back(what);
+                // The rows by analysis file (#162), indexed or walked: the
+                // same answers after every edit.
+                said.push_back("rows naming analysis files: " + namingAnswers(w));
                 if (!indexed) {
                     return;
                 }
@@ -826,6 +863,86 @@ int main(int argc, char **argv)
         }
         std::cout << "case 3 (every kind of edit between tracks: the index the buffer's after each, and the same "
                      "bytes as without it) OK\n";
+    }
+
+    // 3b. The rows by analysis file (#162), each answer known: a file and
+    //     its siblings in any letters, a second row of another file pointed
+    //     at it (as a library in a wrong state holds it; addTrack() refuses
+    //     to make one), then that row's neighbours removed, a row added and
+    //     the row moved by a longer comment, the index the buffer's after
+    //     each and the walk's answer the index's.
+    {
+        const fs::path file = copyOfBase("naming.pdb");
+        const std::string x = trackNumber(2).analyzePath;
+        const std::string y = trackNumber(4).analyzePath;
+        const std::string z = trackNumber(6).analyzePath;
+        assert(x.size() == z.size() && x != z);
+        std::uint32_t a = 0;
+        std::uint32_t c = 0;
+        {
+            PdbRowWriter w(pathToUtf8(file));
+            w.buildIndexForTesting();
+            a = w.addTrack(trackNumber(2));
+            const std::uint32_t b = w.addTrack(trackNumber(4));
+            c = w.addTrack(trackNumber(6));
+            using Ids = std::vector<std::uint32_t>;
+            assert(w.trackIdsNamingAnalysisFile(x) == Ids{a});
+            assert(w.trackIdsNamingAnalysisFile(siblingOf(x, "EXT")) == Ids{a});
+            assert(w.trackIdsNamingAnalysisFile(siblingOf(x, "2EX")) == Ids{a});
+            std::string lower = x;
+            for (char &ch : lower) {
+                ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+            }
+            assert(w.trackIdsNamingAnalysisFile(lower) == Ids{a} && "a file in other letters is the same file");
+            assert(w.trackIdsNamingAnalysisFile(y) == Ids{b});
+            assert(w.trackIdsNamingAnalysisFile("/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT").empty());
+            assert(w.trackIdsNamingAnalysisFile("/PIONEER/USBANLZ/P002/AB000002/ANLZ0000.TXT").empty()
+                   && "another extension is another file");
+            assert(w.indexMismatchForTesting().empty());
+            assert(w.commit());
+        }
+        // c's analyze_path made x, in its bytes: the same length.
+        {
+            std::string bytes = readFile(file);
+            const size_t at = bytes.find(z);
+            assert(at != std::string::npos && bytes.find(z, at + 1) == std::string::npos);
+            bytes.replace(at, z.size(), x);
+            writeFile(file, bytes);
+        }
+        using Ids = std::vector<std::uint32_t>;
+        for (const bool indexed : {true, false}) {
+            // On copies, so both ways start from the same bytes.
+            const fs::path copy = scratch / (indexed ? "naming-indexed.pdb" : "naming-walked.pdb");
+            writeFile(copy, readFile(file));
+            PdbRowWriter w(pathToUtf8(copy));
+            w.setIndexedForTesting(indexed);
+            const auto inStep = [&](const std::string &after) {
+                if (indexed) {
+                    const std::string mismatch = w.indexMismatchForTesting();
+                    if (!mismatch.empty()) {
+                        std::cerr << "3b: after " << after << " the index differs from the buffer in: " << mismatch << "\n";
+                    }
+                    assert(mismatch.empty());
+                }
+            };
+            assert(w.trackIdsNamingAnalysisFile(x) == (Ids{a, c}) && "both rows naming x, in table order");
+            assert(w.trackIdsNamingAnalysisFile(siblingOf(z, "EXT")).empty() && "no row names z now");
+            inStep("opening");
+            assert(w.removeTrack(a));
+            assert(w.trackIdsNamingAnalysisFile(x) == Ids{c} && "a removed row names nothing");
+            inStep("a removal");
+            const std::uint32_t d = w.addTrack(trackNumber(8));
+            assert(w.trackIdsNamingAnalysisFile(trackNumber(8).analyzePath) == Ids{d} && "an added row is found");
+            assert(w.trackIdsNamingAnalysisFile(x) == Ids{c});
+            inStep("an add");
+            std::string refusal;
+            assert(w.setTrackComment(c, std::string(600, 'm'), &refusal) && refusal.empty());
+            assert(w.trackIdsNamingAnalysisFile(x) == Ids{c} && "a row moved by its comment names its file still");
+            inStep("a row moved");
+            assert(w.commit());
+        }
+        std::cout << "case 3b (the rows naming an analysis file and its siblings, kept in step with removals, adds and "
+                     "a moved row, with the index and without) OK\n";
     }
 
     // 4. The work per track, after the first, on T73's file and on one
@@ -1040,6 +1157,11 @@ int main(int argc, char **argv)
                 ask("the rows of a file", [&](PdbRowWriter &w) {
                     return std::to_string(w.trackIdsWithFilePath(lastPath).size());
                 });
+                // #162: a row whose strings cannot be read may name the
+                // analysis file, so no answer is given without it.
+                ask("the rows naming an analysis file", [&](PdbRowWriter &w) {
+                    return std::to_string(w.trackIdsNamingAnalysisFile("/PIONEER/USBANLZ/P0FF/0000FFFF/ANLZ0000.DAT").size());
+                });
                 return said;
             };
             const auto now = runAll(true);
@@ -1057,6 +1179,8 @@ int main(int argc, char **argv)
                 assert(now[4].find("the rows of a file: ok") == std::string::npos);
             }
             assert(now[1].find(": ok") == std::string::npos && now[3].find(": ok") == std::string::npos);
+            assert(now[5].find(": ok") == std::string::npos
+                   && "the rows naming an analysis file: refused, indexed and walked, as one row cannot be read");
         }
         std::cout << "case 6 (an analyze_path, then a file_path, the parser cannot read: every call answers as the walks "
                      "did, thrown or not, in the same words) OK\n";
