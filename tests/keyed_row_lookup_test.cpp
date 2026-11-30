@@ -29,8 +29,10 @@
 // 10. export.pdb: a row in the file's exact spelling comes first, before
 //     one in another spelling earlier in the table, and is the row Add to
 //     a playlist and Import's rehearsal take; a row the exact lookup finds
-//     through a link to the stick (the stick root given by another path)
-//     is found as it was before #152.
+//     through a link to the stick (the stick root given by another path,
+//     a directory junction on Windows) is found as it was before #152,
+//     except in a MinGW build, whose std::filesystem does not resolve a
+//     junction and finds no row there.
 // 11. Two files that differ only in letter case, on a filesystem that can
 //     hold them (the scratch folder here, when it is case-sensitive, which
 //     the test finds out by writing, listing and reading back): each
@@ -102,6 +104,21 @@
 #include "scratch_path.hpp"
 
 #include <sqlite3.h>
+
+// Last, so its macros meet none of the headers above.
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <winioctl.h>
+
+#include <cstddef>
+#include <cstring>
+#endif
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -341,6 +358,119 @@ bool holdsTwoFiles(const fs::path &folder, const std::string &section)
     std::cout << "keyed_row_lookup_test: " << section << ": the scratch folder "
               << (two ? "holds two files that differ only in case" : "folds case: one file") << "\n";
     return two;
+}
+
+#if defined(_WIN32)
+// `code` taken from GetLastError() before anything else is called, which
+// could change it.
+std::string windowsError(const std::string &what, DWORD code)
+{
+    return what + " failed, Windows error " + std::to_string(code);
+}
+
+// The head of a mount-point REPARSE_DATA_BUFFER, as documented for
+// FSCTL_SET_REPARSE_POINT. The SDK's own struct is in the driver kit's
+// ntifs.h, which a MinGW or MSVC user-mode build cannot count on. The two
+// names follow it in PathBuffer, each ended by a NUL the lengths leave out.
+struct MountPointHead
+{
+    DWORD reparseTag;
+    WORD reparseDataLength;
+    WORD reserved;
+    WORD substituteNameOffset;
+    WORD substituteNameLength;
+    WORD printNameOffset;
+    WORD printNameLength;
+};
+static_assert(sizeof(MountPointHead) == 16 && offsetof(MountPointHead, substituteNameOffset) == 8,
+              "the documented mount-point layout");
+// The part of the head reparseDataLength does not count.
+constexpr std::size_t ReparseHeaderBytes = 8;
+#endif
+
+// Makes `link` a link to the folder `target`: a symbolic link where the
+// system lets anyone make one, a directory junction on Windows, which
+// makes a symbolic link only for a user with a right CI cannot count on
+// and a junction for anyone. Returns why it could not, or nothing.
+std::string linkFolder(const fs::path &target, const fs::path &link)
+{
+#if defined(_WIN32)
+    // The target as the system names it: absolute, backslashes, no
+    // "\\?\" (the "\??\" below takes its place) and no trailing separator
+    // unless it is a drive's root, which needs it.
+    std::wstring plain = fs::absolute(target).make_preferred().wstring();
+    if (plain.rfind(L"\\\\?\\", 0) == 0) {
+        plain.erase(0, 4);
+    }
+    while (plain.size() > 3 && plain.back() == L'\\') {
+        plain.pop_back();
+    }
+    const std::wstring substitute = L"\\??\\" + plain;
+    const std::size_t substituteBytes = substitute.size() * sizeof(wchar_t);
+    const std::size_t printBytes = plain.size() * sizeof(wchar_t);
+    // Both names and their NULs after the four offset and length fields.
+    const std::size_t dataBytes = 4 * sizeof(WORD) + substituteBytes + sizeof(wchar_t) + printBytes + sizeof(wchar_t);
+    if (ReparseHeaderBytes + dataBytes > MAXIMUM_REPARSE_DATA_BUFFER_SIZE) {
+        return "the junction's target is too long for its reparse data";
+    }
+    MountPointHead head{};
+    head.reparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+    head.reparseDataLength = static_cast<WORD>(dataBytes);
+    head.substituteNameOffset = 0;
+    head.substituteNameLength = static_cast<WORD>(substituteBytes);
+    head.printNameOffset = static_cast<WORD>(substituteBytes + sizeof(wchar_t));
+    head.printNameLength = static_cast<WORD>(printBytes);
+    std::vector<unsigned char> buffer(ReparseHeaderBytes + dataBytes, 0);
+    std::memcpy(buffer.data(), &head, sizeof head);
+    std::memcpy(buffer.data() + sizeof head, substitute.c_str(), substituteBytes);
+    std::memcpy(buffer.data() + sizeof head + head.printNameOffset, plain.c_str(), printBytes);
+
+    std::error_code ec;
+    if (!fs::create_directory(link, ec) || ec) {
+        return "making the junction's folder " + pathToUtf8(link) + ": " + (ec ? ec.message() : "it is there already");
+    }
+    const HANDLE folder = ::CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (folder == INVALID_HANDLE_VALUE) {
+        const DWORD code = ::GetLastError();
+        const std::string why = windowsError("opening the junction's folder", code);
+        ::RemoveDirectoryW(link.c_str());
+        return why;
+    }
+    DWORD returned = 0;
+    const BOOL set = ::DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, buffer.data(), static_cast<DWORD>(buffer.size()),
+                                       nullptr, 0, &returned, nullptr);
+    const DWORD code = set ? 0 : ::GetLastError();
+    const std::string why = set ? std::string() : windowsError("FSCTL_SET_REPARSE_POINT", code);
+    ::CloseHandle(folder);
+    if (!set) {
+        ::RemoveDirectoryW(link.c_str());
+    }
+    return why;
+#else
+    std::error_code ec;
+    fs::create_directory_symlink(target, link, ec);
+    return ec ? "making the link " + pathToUtf8(link) + ": " + ec.message() : std::string();
+#endif
+}
+
+// Takes away the link itself, never what it points at. A junction is
+// removed as the empty folder it is to RemoveDirectoryW; std::filesystem
+// is not asked, because libstdc++ on Windows does not know a junction for
+// a link and a recursive remove would go through it into the stick.
+std::string unlinkFolder(const fs::path &link)
+{
+#if defined(_WIN32)
+    if (::RemoveDirectoryW(link.c_str())) {
+        return {};
+    }
+    const DWORD code = ::GetLastError();
+    return windowsError("removing the junction " + pathToUtf8(link), code);
+#else
+    std::error_code ec;
+    fs::remove(link, ec);
+    return ec ? "removing the link " + pathToUtf8(link) + ": " + ec.message() : std::string();
+#endif
 }
 
 // A change that looks a file up through the save's shared Engine lookup,
@@ -589,27 +719,48 @@ int main(int argc, char **argv)
         require(rehearsal.enter(stick.pioneer(), file).empty(), "10: the entry is rehearsed");
         require(rehearsal.enteredForTesting() == std::vector<uint32_t>{exact}, "10: the rehearsed entry is the exact row's");
 
-#if !defined(_WIN32)
-        // The stick root given through a link: the key of the row joined
-        // there is not the file's, the exact lookup still finds it.
-        // (Windows makes no symlink without rights a test cannot count on.)
+        // The stick root given through a link (a junction on Windows): the
+        // key of the row joined there is not the file's, and only the exact
+        // lookup can find it, through fs::relative(), whose weakly_canonical()
+        // resolves the link.
         const uint32_t linked = plantPdbRow(stick, "/Contents/Order/linked.mp3");
         const fs::path link = testing::scratchRoot() / "keyed_row_lookup_link";
-        fs::remove(link);
-        fs::create_directory_symlink(stick.at.root, link);
+        unlinkFolder(link);  // One left by an earlier process of this pid, if any.
+        const std::string notLinked = linkFolder(stick.at.root, link);
+        require(notLinked.empty(), "10: a link to the stick root: " + notLinked);
+        std::error_code resolvedEc;
+        const std::string resolved = pathToUtf8(fs::weakly_canonical(link, resolvedEc));
         const std::string throughLink = pathToUtf8(link / "PIONEER");
+        std::vector<std::vector<uint32_t>> found;
         for (const bool indexed : {true, false}) {
             PdbRowWriter rows(stick.pdbFile);
             rows.setIndexedForTesting(indexed);
-            require(rows.trackIdsForFile(throughLink, stick.file("Contents/Order/linked.mp3")) == std::vector<uint32_t>{linked},
-                    std::string("10: the row is found with the stick root given through a link")
-                        + (indexed ? " (indexed)" : " (walked)"));
+            found.push_back(rows.trackIdsForFile(throughLink, stick.file("Contents/Order/linked.mp3")));
         }
-        fs::remove(link);
+        // The link goes before any check can fail, so the scratch tree's
+        // removal at exit never meets it.
+        const std::string notUnlinked = unlinkFolder(link);
+        require(notUnlinked.empty(), "10: " + notUnlinked);
+#if defined(_WIN32) && defined(__GLIBCXX__)
+        // libstdc++ on Windows (a MinGW build) takes no junction for a link
+        // (newer releases know a symbolic link's reparse tag alone, older
+        // ones no link at all): canonical() walks through a junction as a
+        // plain folder, the relative path climbs out of the link, and the
+        // row is not found. A limit of the product built so, asserted to see
+        // the day it changes. MSVC's and libc++'s canonical() ask Windows
+        // for the final path, which resolves the junction.
+        const std::vector<uint32_t> expected;
 #else
-        std::cout << "keyed_row_lookup_test: 10: the stick root given through a link is not checked on Windows, "
-                     "which makes no symlink without rights a test cannot count on\n";
+        const std::vector<uint32_t> expected{linked};
 #endif
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            const std::vector<std::int64_t> ids(found[i].begin(), found[i].end());
+            require(found[i] == expected, std::string("10: with the stick root given through a link, ")
+                                              + (expected.empty() ? "no row" : "the row") + " is found"
+                                              + (i == 0 ? " (indexed)" : " (walked)") + ", not " + listed(ids)
+                                              + "; the link resolves to "
+                                              + (resolvedEc ? resolvedEc.message() : resolved));
+        }
     }
 
     // 11. Two files that differ only in letter case.
