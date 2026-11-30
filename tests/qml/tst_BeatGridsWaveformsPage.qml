@@ -1397,12 +1397,18 @@ TestCase {
             tryVerify(() => !list.moving, 2000, "the wheel step settles");
         }
         tryVerify(() => !details.visible, 2000, "scrolling folds the intro away");
-        compare(label.height, 0, "the note folds with it");
+        // The fold's end is a binding, the heights are the layout's: it
+        // gives the note its folded height at its next pass, which under
+        // load came after the check (#169, 0.17 px read for 0). Waited
+        // for by the value, as above, not by an idle layout.
+        tryCompare(label, "height", 0, 2000, "the note folds with it");
         compare(label.opacity, 0);
         compare(findChild(o.page.header, "leftAloneLabel").visible, false);
         verify(restore.visible, "the actions stay");
-        const top = restore.mapToItem(o.page, 0, 0).y;
-        verify(top >= 0 && top + restore.height <= o.page.header.height + 0.5, "inside the folded header");
+        tryVerify(() => {
+            const top = restore.mapToItem(o.page, 0, 0).y;
+            return top >= 0 && top + restore.height <= o.page.header.height + 0.5;
+        }, 2000, "inside the folded header");
 
         list.positionViewAtBeginning();
         tryVerify(() => details.visible && label.height > 0 && label.opacity === 1, 2000, "the note unfolds at the top");
