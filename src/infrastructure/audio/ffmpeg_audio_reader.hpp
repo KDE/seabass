@@ -74,13 +74,20 @@ public:
 
     // The next decoded frame as the decoder's integers, never by way of
     // a float: for a check that compares every bit (a FLAC against the
-    // recording it was encoded from). The decoder hands 16 bit integers
-    // for up to 16 bits and 32 bit ones above, a smaller sample shifted
-    // up to the top; the shift is undone by the stream's bit depth as the
-    // decoder states it. A frame that is not 16 or 32 bit integers, a
-    // decoder that does not state its bit depth, or a sample with bits set
-    // below that depth is an error, never converted. Otherwise as next(),
-    // with the same file position: a caller uses one of the two.
+    // recording it was encoded from). FLAC's decoder and signed PCM's
+    // hand 16 bit integers for up to 16 bits and 32 bit ones above, a
+    // smaller sample shifted up to the top (read in their sources, and
+    // FLAC's measured); the shift is undone by the stream's bit depth as
+    // the decoder states it. Other decoders are not known to do the
+    // same, and one that kept a smaller sample at the bottom would give
+    // wrong values without an error, so this reads FLAC and signed PCM
+    // (16, 24, 32 bit) only: any other decoder is an error. So is a frame
+    // that is not 16 or 32 bit integers, a decoder that does not state
+    // its bit depth, or a sample with bits set below that depth: never
+    // converted. PCM's decoder states its depth for 24 and 32 bit only,
+    // so a 16 bit WAV is refused for that today; nothing here reads one.
+    // Otherwise as next(), with the same file position: a caller uses
+    // one of the two.
     std::optional<IntegerChunk> nextIntegers();
 
     std::string error() const;

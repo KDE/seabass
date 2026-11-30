@@ -81,6 +81,8 @@
 //     libavcodec 60 on (FFmpeg 6), the library loaded at run time; below
 //     it to exact integers, an error or a damaged packet, never wrong
 //     samples without one. The output says which;
+//   - a decoder other than FLAC's or signed PCM's (a mu-law WAV) is
+//     refused by nextIntegers();
 //   - a 32 bit FLAC in the place of a 24 bit recording's is refused by
 //     the STREAMINFO check, before any decoding; one whose STREAMINFO says
 //     the recording's 24 bit and whose frames say 16 bit gets past that
@@ -1867,6 +1869,35 @@ void readerIntegers(const std::string &dir)
         check(back.error.empty() && back.damaged == 0 && back.bits == bits && back.steady,
               label + ": read at " + std::to_string(bits) + " bit without an error (" + back.error + ")");
         check(firstMismatch(back.samples, want) < 0, label + ": the signal, every sample");
+    }
+    // A decoder whose integers are not known to sit at the top of their
+    // sample: refused for what it is, not read. A mu-law WAV (decoded to
+    // 16 bit integers), written by hand.
+    {
+        const std::string path = dir + "/mu-law.wav";
+        {
+            std::ofstream out(pathFromUtf8(path), std::ios::binary | std::ios::trunc);
+            const std::uint32_t dataBytes = 8000;
+            out.write("RIFF", 4);
+            recording_test::put32(out, 4 + 8 + 16 + 8 + dataBytes);
+            out.write("WAVEfmt ", 8);
+            recording_test::put32(out, 16);
+            recording_test::put16(out, 7);  // mu-law
+            recording_test::put16(out, 1);
+            recording_test::put32(out, 8000);
+            recording_test::put32(out, 8000);
+            recording_test::put16(out, 1);
+            recording_test::put16(out, 8);
+            out.write("data", 4);
+            recording_test::put32(out, dataBytes);
+            for (std::uint32_t i = 0; i < dataBytes; ++i) {
+                out.put(static_cast<char>(i * 37 % 256));
+            }
+        }
+        const ReadBack back = readIntegers(path);
+        check(back.samples.empty() && back.error.find("is not one whose integers this reads") != std::string::npos,
+              "a mu-law WAV: nextIntegers() refuses its decoder (" + back.error + ", "
+                  + std::to_string(back.samples.size()) + " samples)");
     }
     // A hand-made FLAC put in the place of what the encoder wrote for a
     // 24 bit stereo recording at 44.1 kHz of the FLAC's length. Each case

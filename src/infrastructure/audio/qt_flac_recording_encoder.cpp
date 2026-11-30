@@ -943,14 +943,22 @@ private:
             std::uint64_t &verified = check.verified;
             std::vector<std::byte> wavBytes;
             const int channels = layout.channels;
-            try {
+            // Each failure said for what failed: the decoding of the FLAC,
+            // or the reading of the WAV. Anything else goes to run().
+            {
                 for (;;) {
                     if (cancel.cancelled()) {
                         check.cancelled = true;
                         break;
                     }
                     callStarted = Clock::now();
-                    const std::optional<FfmpegAudioReader::IntegerChunk> chunk = reader.nextIntegers();
+                    std::optional<FfmpegAudioReader::IntegerChunk> chunk;
+                    try {
+                        chunk = reader.nextIntegers();
+                    } catch (const std::exception &e) {
+                        check.error = std::string("the encoded file could not be decoded: ") + e.what();
+                        break;
+                    }
                     if (check.cancelled || check.stalled) {
                         break;
                     }
@@ -969,6 +977,12 @@ private:
                         check.error = "the encoded file decodes to another sample rate or channel count";
                         break;
                     }
+                    // A defence: FFmpeg's FLAC decoder hands out every frame
+                    // at the stream's depth, which STREAMINFO has said is
+                    // the recording's, and refuses a frame that declares
+                    // another ("switching bps mid-stream is not supported"),
+                    // which comes here as a damaged packet. Not reached
+                    // through it (recording_encoder_test, depth-in-frames).
                     if (chunk->bitsPerSample != layout.bitsPerSample) {
                         check.error = "the encoded file decodes to " + std::to_string(chunk->bitsPerSample)
                             + " bit samples, not the recording's " + std::to_string(layout.bitsPerSample) + " bit";
@@ -980,10 +994,18 @@ private:
                         break;
                     }
                     wavBytes.resize(static_cast<std::size_t>(frames) * static_cast<std::size_t>(layout.blockAlign));
-                    m_wav->readFrames(verified, wavBytes);
+                    try {
+                        m_wav->readFrames(verified, wavBytes);
+                    } catch (const std::exception &e) {
+                        check.error = std::string("the WAV could not be read again: ") + e.what();
+                        break;
+                    }
                     const auto samples = static_cast<qsizetype>(frames) * channels;
                     const std::optional<qsizetype> differs
                         = firstIntegerDifference(chunk->samples, wavBytes.data(), samples, layout.bitsPerSample);
+                    // A defence too: the recording is 16 or 24 bit (the WAV
+                    // reader refuses others) and the depth was compared just
+                    // above, so this is not reached.
                     if (!differs) {
                         check.error = "the encoded file decodes to samples that cannot be compared at full precision";
                         break;
@@ -1002,8 +1024,6 @@ private:
                                         + (1.0 - EncodingShare) * static_cast<double>(verified)
                                             / static_cast<double>(layout.frames)));
                 }
-            } catch (const std::exception &e) {
-                check.error = std::string("the WAV could not be read again: ") + e.what();
             }
             // A cancel is a cancel, whatever else came with it.
             if (check.cancelled) {

@@ -152,6 +152,24 @@ struct FfmpegAudioReader::State
         if (channels <= 0 || decoded->nb_samples <= 0) {
             return false;
         }
+        // Only the decoders whose integers are known to sit at the top of
+        // their sample, the low bits zero (FLAC's, and plain signed PCM's):
+        // one that kept a 24 bit sample at the bottom of a 32 bit one
+        // would give wrong values here without an error.
+        switch (codec->codec_id) {
+        case AV_CODEC_ID_FLAC:
+        case AV_CODEC_ID_PCM_S16LE:
+        case AV_CODEC_ID_PCM_S16BE:
+        case AV_CODEC_ID_PCM_S24LE:
+        case AV_CODEC_ID_PCM_S24BE:
+        case AV_CODEC_ID_PCM_S32LE:
+        case AV_CODEC_ID_PCM_S32BE:
+            break;
+        default:
+            error = std::string("the decoder ") + avcodec_get_name(codec->codec_id)
+                + " is not one whose integers this reads";
+            return false;
+        }
         const AVSampleFormat sampleFormat = static_cast<AVSampleFormat>(decoded->format);
         const AVSampleFormat packed = av_get_packed_sample_fmt(sampleFormat);
         int width = 0;
@@ -173,10 +191,15 @@ struct FfmpegAudioReader::State
             return false;
         }
         const int shift = width - bits;
+        // A defence: FLAC's and PCM's decoders leave the bits below the
+        // depth zero, so this refuses nothing they give.
         const std::uint32_t below = shift == 0 ? 0U : (std::uint32_t{1} << shift) - 1U;
         const bool planar = av_sample_fmt_is_planar(sampleFormat) != 0;
         const std::size_t count = static_cast<std::size_t>(decoded->nb_samples);
         integers.resize(count * static_cast<std::size_t>(channels));
+        // Planar frames are read as well as packed, though FLAC's decoder
+        // and PCM's give packed ones: the planar way is not run by any
+        // test.
         for (std::size_t i = 0; i < count; ++i) {
             for (int channel = 0; channel < channels; ++channel) {
                 const std::uint8_t *plane = planar ? decoded->extended_data[channel] : decoded->extended_data[0];
