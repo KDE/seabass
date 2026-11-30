@@ -52,7 +52,12 @@ namespace musicanalyze
 // further off than that, or half a beat out (the low end rising far more
 // between the beats than on them), is refused; so is audio on which no
 // attack stands out from its surroundings on the grid (no beat). That is
-// a weak test: a held chord with a slow swell is still measured.
+// a weak test: a held chord with a slow swell is still measured. The half
+// beat rule is weak too, a known limit: of 96 tracks with one grid known
+// to be wrong, the wrong grid was refused on 10 (the others are measured
+// without notice, a wrong lag and a turned picture). Its threshold was
+// set on grids that sit on the click, and is to be set again on tracks
+// with a grid known to be wrong (#177).
 //
 // All filtering is done forward and backward (zero phase), so nothing is
 // moved in time: a lag is a time, and a filter that delayed one band

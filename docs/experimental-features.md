@@ -484,7 +484,12 @@ from day one.
   mark (weak, fair, strong) says the score, its tooltip in words what was
   found. The steps are the thirds of the score's spread between random
   pairs of the lab's tracks within 6 % tempo (0.51 and 0.78):
-  a guess, like every threshold here. Tracks without a measure come after
+  a guess, like every threshold here. The order is decided mostly by the
+  "low end apart" term: on 714 held back tracks, of a track's ten best
+  partners by score one is among its ten best by swing alone, and nobody
+  has yet listened to whether that mixes better. The thirds are those of
+  one collection of one kind of music: on mixed music 83 to 87 % of
+  pairs read weak. Tracks without a measure come after
   those with one, in the usual order; so does a track with too little
   above its kick and bass to compare a swing (or against an anchor with
   too little), whose row says so instead of a mark. Known limits: bass
@@ -495,9 +500,13 @@ from day one.
   out before it (1.5 steps, 20 ms or more up to 187 BPM); a kick whose
   burst in the lowest band tops later than 105 ms is taken for a bass
   note (none of 51 trap, hip-hop and halftime tracks did); the test for
-  audio with no beat is weak (a held chord that swells is measured); and
-  the check that the stick is the one read runs as a pass starts, not
-  before each save.
+  audio with no beat is weak (a held chord that swells is measured);
+  music without drums is measured, not refused, and does not come out as
+  a steady kick; a beat grid half a beat out is measured without notice
+  about nine times in ten (a wrong lag, a turned picture; #177); swing
+  among tracks of one kind keeps a floor of about 0.7 after the click is
+  left out; and the check that the stick is the one read runs as a pass
+  starts, not before each save.
 
   Both read measures the panel's "Listen to the rest" button takes: a
   pass (`MixFitController`) that reads the tracks' beat grids from their
@@ -529,6 +538,8 @@ from day one.
   read (its grid or its audio). Some 20 MB a minute of audio for each
   track in hand at its peak is held back from the shared memory gate
   before the track starts, for 30 minutes where its length is unknown.
+  Measured on a 16 thread machine at 8 jobs: 17.3 minutes for 2,832
+  tracks, and 45 MB and 18.1 MB a minute of audio for each track.
   Nothing is read of the cache until the panel is shown with
   Experimental on. A browsed backup is not listened to. With
   Experimental off the panel asks and shows exactly what it did before.
