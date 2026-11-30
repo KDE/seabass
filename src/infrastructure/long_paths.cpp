@@ -165,6 +165,11 @@ bool isRealFolder(const fs::path &path, std::error_code &ec) noexcept
     return folderKind(path, ec) == FolderKind::RealFolder;
 }
 
+bool isLink(const fs::path &path, std::error_code &ec) noexcept
+{
+    return folderKind(path, ec) == FolderKind::Link;
+}
+
 std::uintmax_t removeTreeDeepestFirst(const fs::path &path)
 {
     std::error_code ec;

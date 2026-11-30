@@ -244,6 +244,11 @@ int main()
         assert(!isRealFolder(root / "to-folder", ec) && !ec);
         assert(folderKind(root / "to-file", ec) == FolderKind::Link && !ec);
         assert(folderKind(root / "dangling", ec) == FolderKind::Link && !ec);
+        assert(isLink(root / "to-folder", ec) && !ec);
+        assert(isLink(root / "dangling", ec) && !ec);
+        assert(!isLink(root / "file.txt", ec) && !ec);
+        assert(!isLink(root / "real", ec) && !ec);
+        assert(!isLink(root / "missing", ec) && !ec);
         assert(folderKind(root / "file.txt", ec) == FolderKind::Other && !ec);
         assert(folderKind(root / "missing", ec) == FolderKind::Other && !ec);
         assert(!isRealFolder(root / "missing", ec) && !ec);
@@ -263,6 +268,17 @@ int main()
         // through longPathSafe() like every other.
         const fs::path deep = makeDeepTree(root / "deep");
         assert(folderKind(deep, ec) == FolderKind::RealFolder && !ec);
+
+        // A symbolic link to a file, as linkFile() makes it on every
+        // toolchain: a link, though MinGW's library calls it a regular file.
+        const std::string notLinkedFile = seabass::testing::linkFile(root / "file.txt", root / "file-link.txt");
+        if (!notLinkedFile.empty()) {
+            std::cerr << "long_paths_test: " << notLinkedFile << "\n";
+        }
+        assert(notLinkedFile.empty());
+        assert(isLink(root / "file-link.txt", ec) && !ec);
+        assert(folderKind(root / "file-link.txt", ec) == FolderKind::Link && !ec);
+        fs::remove(root / "file-link.txt");
 
         for (const char *name : {"to-folder", "to-file", "dangling"}) {
             const std::string why = seabass::testing::unlinkFolder(root / name);

@@ -134,6 +134,16 @@ AudioFileWalkResult walkAudioFiles(const std::string &root, const application::C
             if (!fs::is_regular_file(status)) {
                 continue;
             }
+            // Asked again of the system: MinGW's library calls a file
+            // symlink on Windows a regular file, and a file reached through
+            // a link is not the stick's to offer.
+            std::error_code linkEc;
+            if (isLink(child, linkEc) || linkEc) {
+                if (linkEc) {
+                    result.incomplete = true;
+                }
+                continue;
+            }
 
             const std::string path = pathToGenericUtf8(child);
             if (!isAudioExtension(path)) {
