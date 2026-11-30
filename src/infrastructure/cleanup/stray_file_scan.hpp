@@ -109,6 +109,18 @@ inline StrayFileScanResult scanStrayFiles(const std::string &stickRoot, const ap
 
     const std::filesystem::path root = pathFromUtf8(stickRoot);
     auto walk = walkAudioFiles(pathToUtf8(root / "Contents"), cancel);
+    // A library on an NTFS, ext4, APFS or HFS+ drive can have Contents as
+    // a link to the music folder on the computer. Its files are then the
+    // user's originals, and a "stray copy" deleted from there is gone
+    // from the computer (#179). Refused rather than reported as an empty
+    // or incomplete walk: the page shows a refusal in place of a count,
+    // and a stick with nothing found would otherwise read as clean.
+    if (walk.rootIsLink) {
+        result.refusal = "The Contents folder on this stick is a link to a folder somewhere else, so the music in it "
+                         "may not be on the stick at all, and deleting a file there would delete the original. "
+                         "Files no catalog references are not listed.";
+        return result;
+    }
     auto scan = application::findUnreferencedFiles(walk.files, catalogs);
     if (!scan.usable) {
         result.refusal = "No catalog on this stick could be read, so nothing can be called unreferenced.";

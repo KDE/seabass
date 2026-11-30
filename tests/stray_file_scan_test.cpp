@@ -16,7 +16,9 @@
 // presented as a complete one.
 #include <cassert>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -30,8 +32,13 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "mp3_fixture.hpp"
 
+#include "infrastructure/cleanup/pending_deletion_applier.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "folder_link.hpp"
 
 using namespace seabass;
 using namespace seabass::test_fixture::mp3;
@@ -81,6 +88,12 @@ const domain::Track *findStray(const std::vector<domain::Track> &tracks, const s
         }
     }
     return nullptr;
+}
+
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
 }  // namespace
@@ -272,6 +285,77 @@ int main()
         assert(unreadable.alreadyListedForDeletion == 0);
         fs::remove_all(manifestPath);
         std::cout << "case 8 (an unreadable pending-deletion list is reported, not taken as empty) OK\n";
+    }
+
+    // A stick whose Contents folder is a link to the music folder on the
+    // computer (#179): a library on an NTFS, ext4, APFS or HFS+ drive can
+    // have one. Behind it the user keeps a song twice, once named by a
+    // library row and once named by none. Followed, the walk named the
+    // second as a stray copy on the stick, Clean Up offered it, and
+    // deleting it deleted the original. The scan refuses instead, says
+    // why, and offers nothing; and a deletion scheduled through that
+    // spelling anyway (a walk that regressed) is refused by the applier.
+    // Both files behind the link keep every byte.
+    {
+        const fs::path stick = seabass::testing::scratchRoot() / "seabass_stray_file_scan_test_linked";
+        const fs::path music = seabass::testing::scratchRoot() / "seabass_stray_file_scan_test_music";
+        fs::create_directories(stick);
+        fs::create_directories(music);
+        // writeTrackFile writes under <root>/Contents: here the music
+        // folder's own, which the stick's Contents then links to.
+        const fs::path keptOutside = writeTrackFile(music, "named.mp3", "Aurora", "Monolink", Frames, true);
+        const fs::path copyOutside = writeTrackFile(music, "named_copy.mp3", "Aurora", "Monolink", Frames, true);
+        const std::string keptBytes = bytesOf(keptOutside);
+        const std::string copyBytes = bytesOf(copyOutside);
+        assert(!keptBytes.empty() && !copyBytes.empty());
+
+        const std::string notLinked = seabass::testing::linkFolder(music / "Contents", stick / "Contents");
+        if (!notLinked.empty()) {
+            std::cerr << notLinked << "\n";
+        }
+        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
+
+        const fs::path keptOnStick = stick / "Contents" / "named.mp3";
+        const fs::path copyOnStick = stick / "Contents" / "named_copy.mp3";
+        application::CatalogTracks linked;
+        linked.rekordbox = std::vector<domain::Track>{
+            catalogRow("rekordbox", "1", keptOnStick, "Aurora", "Monolink", Seconds, 128)};
+
+        auto refused = infrastructure::cleanup::scanStrayFiles(seabass::pathToUtf8(stick), linked, {},
+                                                                application::CancellationToken::none());
+        assert(!refused.usable && "a linked Contents is not reported as a stick with nothing stray on it");
+        assert(refused.refusal.find("link") != std::string::npos && "the page says why");
+        assert(refused.tracks.empty() && refused.filesFound == 0 && "nothing from behind the link is offered");
+
+        // What the page would run, with whatever the scan offered.
+        std::vector<domain::Track> all = *linked.rekordbox;
+        all.insert(all.end(), refused.tracks.begin(), refused.tracks.end());
+        for (const auto &group : domain::DuplicateTrackFinder::find(all)) {
+            assert(domain::DuplicateCleanupPlanner::plan(group).unreferencedFilesToDelete.empty());
+        }
+
+        // And the copy scheduled by its spelling on the stick regardless.
+        const fs::path manifestPath = infrastructure::paths::stickPendingDeletions(stick);
+        infrastructure::cleanup::PendingDeletionManifest manifest(seabass::pathToUtf8(manifestPath));
+        infrastructure::cleanup::PendingDeletion scheduled;
+        scheduled.format = "rekordbox";
+        scheduled.filePath = seabass::pathToUtf8(copyOnStick);
+        scheduled.title = "Aurora";
+        manifest.append(scheduled);
+        const auto outcomes =
+            infrastructure::cleanup::applyPendingDeletions(manifest.list(), seabass::pathToUtf8(stick), manifest);
+        assert(outcomes.size() == 1);
+        assert(outcomes[0].status == infrastructure::cleanup::PendingDeletionOutcome::Status::Failed);
+
+        assert(bytesOf(keptOutside) == keptBytes);
+        assert(bytesOf(copyOutside) == copyBytes);
+        const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents");
+        assert(notUnlinked.empty());
+        assert(bytesOf(keptOutside) == keptBytes);
+        assert(bytesOf(copyOutside) == copyBytes);
+        infrastructure::removeTreeDeepestFirst(stick);
+        infrastructure::removeTreeDeepestFirst(music);
+        std::cout << "case 9 (a Contents folder linked elsewhere is refused, nothing behind it offered or deleted) OK\n";
     }
 
     fs::remove_all(root);

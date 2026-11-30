@@ -36,7 +36,10 @@ bool isAudioExtension(const std::string &path);
 //
 // Symlinks are neither followed nor reported: a link's target can sit
 // outside the tree, and nothing here should ever offer to delete
-// something it reached by leaving the stick.
+// something it reached by leaving the stick. That holds for `root`
+// itself too unless the caller passes LinkedRoot::Follow: a root that
+// is a link (or on Windows a junction) is not walked, and the result
+// says so in `rootIsLink` (#179).
 //
 // Unreadable entries are skipped rather than aborting the walk -- one
 // bad directory on a real stick should not lose the other 2000 files --
@@ -58,9 +61,24 @@ struct AudioFileWalkResult
     // omission. Surface it; do not refuse to act on it.
     bool incomplete = false;
 
+    // The root is a link to a folder somewhere else and was not walked
+    // (LinkedRoot::Refuse). Set together with `incomplete`, kept apart
+    // so a caller can say why.
+    bool rootIsLink = false;
+
     std::size_t directoriesVisited = 0;
 };
 
-AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel);
+// Refuse for anything whose results may be deleted. Follow only for a
+// walk that reads, such as the folders a user offers for import: a link
+// there is the user's own choice of where the music is.
+enum class LinkedRoot
+{
+    Refuse,
+    Follow,
+};
+
+AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel,
+                                   LinkedRoot linkedRoot = LinkedRoot::Refuse);
 
 }  // namespace seabass::infrastructure::cleanup
