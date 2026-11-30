@@ -101,6 +101,36 @@ public:
     // after the first of them is not where it is in the file.
     int damagedPackets() const;
 
+    // What the decode met on its way, for a caller that says so to the
+    // person (analysis_pcm_source.hpp, DecodeDamage): counted and read
+    // only, never a reason to decode anything differently. Frames are
+    // sample frames (one sample of every channel) of the decoded audio,
+    // the frames handed out by next() or nextIntegers() so far.
+    struct Damage
+    {
+        // damagedPackets().
+        int packets = 0;
+        // How many frames had been handed out when the first and the last
+        // damaged packet was left out: where each sits in the decoded
+        // audio. 0 while packets is 0.
+        std::uint64_t firstAtFrame = 0;
+        std::uint64_t lastAtFrame = 0;
+        // Every frame handed out so far.
+        std::uint64_t framesGiven = 0;
+        // The audio stream's length as the container states it, in frames
+        // at the stream's sample rate; 0 where it states none.
+        std::uint64_t statedFrames = 0;
+        // That statement is the stream's own count (libavformat took the
+        // length from the stream, AVFMT_DURATION_FROM_STREAM: FLAC's
+        // STREAMINFO total, a WAV's data size, an MP3's length header)
+        // and not an estimate from the bit rate (an MP3 without a length
+        // header).
+        bool statedExact = false;
+        // The stream's sample rate as the container states it; 0 unknown.
+        int sampleRate = 0;
+    };
+    Damage damage() const;
+
 private:
     struct State;
     std::unique_ptr<State> d;

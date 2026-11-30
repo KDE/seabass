@@ -6,10 +6,12 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
 #include "domain/pcm_source.hpp"
+#include "infrastructure/audio/analysis_pcm_source.hpp"
 
 namespace seabass::infrastructure::audio
 {
@@ -46,11 +48,12 @@ namespace seabass::infrastructure::audio
 // 124,416 every time, as `ffmpeg -threads 1` does). A packet the decoder
 // refuses is left out and the decode goes on, as a player's does, so
 // what follows is earlier by what the packet held; damagedPackets() says
-// that this happened. What an analysis should do with such a file
+// that this happened, and decodeDamage() where it happened and whether
+// the audio came to its end. What an analysis should do with such a file
 // (take it, warn, refuse) is not decided here.
 //
 // Needs no QCoreApplication and no event loop.
-class FfmpegPcmSource : public domain::PcmSource
+class FfmpegPcmSource : public domain::PcmSource, public DecodeDamageReporting
 {
 public:
     // Opens the file and decodes up to its first frame, so that
@@ -77,6 +80,11 @@ public:
     // decode goes on after one, as a player's does). Not 0: the audio
     // after the first of them is not where it is in the file.
     int damagedPackets() const;
+
+    // What the decode met (DecodeDamage), once the last read() has
+    // returned 0; std::nullopt before. Read from the reader's counts,
+    // never part of the decode.
+    std::optional<DecodeDamage> decodeDamage() const override;
 
 private:
     struct State;

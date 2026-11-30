@@ -140,4 +140,30 @@ int FfmpegPcmSource::damagedPackets() const
     return d->reader.damagedPackets();
 }
 
+std::optional<DecodeDamage> FfmpegPcmSource::decodeDamage() const
+{
+    // Until the decode has ended the counts are part of the way through:
+    // no answer rather than a wrong one.
+    const bool ended = d->finished || !d->error.empty();
+    if (!ended || d->position < d->samples.size()) {
+        return std::nullopt;
+    }
+    const FfmpegAudioReader::Damage met = d->reader.damage();
+    DecodeDamage damage;
+    damage.sampleRate = d->sampleRate > 0 ? d->sampleRate : met.sampleRate;
+    damage.damagedPackets = met.packets;
+    damage.firstDamageAtFrame = met.firstAtFrame;
+    damage.lastDamageAtFrame = met.lastAtFrame;
+    damage.decodedFrames = met.framesGiven;
+    // Stated at the container's rate, which is the decoder's for every
+    // format this reads; a stream that says another is left unstated
+    // rather than compared at the wrong rate.
+    if (met.sampleRate == damage.sampleRate) {
+        damage.statedFrames = met.statedFrames;
+        damage.statedExact = met.statedExact;
+    }
+    damage.stoppedOnError = !d->error.empty();
+    return damage;
+}
+
 }  // namespace seabass::infrastructure::audio

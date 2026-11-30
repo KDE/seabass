@@ -88,6 +88,14 @@ struct FfmpegAudioReader::State
     std::function<bool()> interrupted;
     int stream = -1;
     int damaged = 0;
+    // Where the damage sat and how much came out (Damage): counted
+    // beside the decode, never read by it.
+    std::uint64_t firstDamageAt = 0;
+    std::uint64_t lastDamageAt = 0;
+    std::uint64_t framesGiven = 0;
+    std::uint64_t statedFrames = 0;
+    bool statedExact = false;
+    int statedRate = 0;
     std::string error;
     // The frame last handed out, converted.
     std::vector<float> samples;
@@ -222,6 +230,17 @@ struct FfmpegAudioReader::State
         return true;
     }
 
+    // One more damaged packet left out, at the place the decoded audio
+    // has reached. True while the decode may go on.
+    bool countDamage()
+    {
+        if (damaged == 0) {
+            firstDamageAt = framesGiven;
+        }
+        lastDamageAt = framesGiven;
+        return ++damaged <= MostDamagedPackets;
+    }
+
     // The audio has ended: cleanly, unless a read was interrupted on the
     // way, which some demuxers report as the end of the file.
     void end()
@@ -245,6 +264,7 @@ struct FfmpegAudioReader::State
                 const bool given = taken(frame, chunk);
                 av_frame_unref(frame);
                 if (given) {
+                    framesGiven += chunk.frames;
                     return chunk;
                 }
                 continue;
@@ -263,7 +283,7 @@ struct FfmpegAudioReader::State
                 // given: damaged audio. Left out, as a packet it refuses
                 // is below, and the decode goes on; a decoder that
                 // refuses everything ends it.
-                if (++damaged > MostDamagedPackets) {
+                if (!countDamage()) {
                     error = ffmpegError("decoding failed", received);
                     return std::nullopt;
                 }
@@ -299,7 +319,7 @@ struct FfmpegAudioReader::State
                     // as a player's does. What comes after it is then
                     // earlier by what the packet held: damagedPackets()
                     // says that this happened.
-                    if (++damaged > MostDamagedPackets) {
+                    if (!countDamage()) {
                         error = ffmpegError("decoding failed", sent);
                     }
                 }
@@ -378,6 +398,19 @@ FfmpegAudioReader::FfmpegAudioReader(const std::string &absoluteFilePath, std::f
         d->error = ffmpegError("the decoder could not be set up", result);
         return;
     }
+    // The stream's length as the container states it, kept for damage():
+    // only read here, nothing below depends on it.
+    {
+        const AVStream *audio = d->format->streams[d->stream];
+        const int rate = audio->codecpar->sample_rate;
+        d->statedRate = rate > 0 ? rate : 0;
+        if (rate > 0 && audio->duration != AV_NOPTS_VALUE && audio->duration > 0) {
+            d->statedFrames = static_cast<std::uint64_t>(av_rescale_q(audio->duration, audio->time_base, AVRational{1, rate}));
+            d->statedExact = d->format->duration_estimation_method == AVFMT_DURATION_FROM_STREAM;
+        } else if (rate > 0 && d->format->duration > 0) {
+            d->statedFrames = static_cast<std::uint64_t>(av_rescale(d->format->duration, rate, AV_TIME_BASE));
+        }
+    }
     // The stream's time base, so that the decoder can drop an encoder's
     // delay by the packets' own word (an MP3's, an AAC's).
     d->codec->pkt_timebase = d->format->streams[d->stream]->time_base;
@@ -426,6 +459,19 @@ long long FfmpegAudioReader::durationMs() const
 int FfmpegAudioReader::damagedPackets() const
 {
     return d->damaged;
+}
+
+FfmpegAudioReader::Damage FfmpegAudioReader::damage() const
+{
+    Damage damage;
+    damage.packets = d->damaged;
+    damage.firstAtFrame = d->firstDamageAt;
+    damage.lastAtFrame = d->lastDamageAt;
+    damage.framesGiven = d->framesGiven;
+    damage.statedFrames = d->statedFrames;
+    damage.statedExact = d->statedExact;
+    damage.sampleRate = d->statedRate;
+    return damage;
 }
 
 }  // namespace seabass::infrastructure::audio
