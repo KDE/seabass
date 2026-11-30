@@ -33,6 +33,16 @@ Page {
     readonly property bool hasNext: root.trackIndex < root.scanController.trackCount() - 1
     property var prevTrack: root.hasPrev ? root.scanController.trackAt(root.trackIndex - 1) : null
     property var nextTrack: root.hasNext ? root.scanController.trackAt(root.trackIndex + 1) : null
+    // What Seabass said of the track's damaged audio when it analysed it
+    // (the stick's analysis ledger), asked again for each track shown. A
+    // property, so a test can hand in its own.
+    property var damagedAudioView: DamagedAudioView {}
+    function askDamagedAudio() {
+        const file = root.track && root.track.filePath ? root.track.filePath : "";
+        root.damagedAudioView.request(root.libraryPath, file);
+    }
+    onTrackChanged: root.askDamagedAudio()
+    Component.onCompleted: root.askDamagedAudio()
 
     // Mirrors ScanPage.qml's own formatDuration()/formatBpm() --
     // established convention in this codebase (LibraryConsistencyPage
@@ -174,6 +184,15 @@ Page {
                         text: root.track ? root.formatDuration(root.track.durationSeconds) : ""
                         color: Theme.textMuted
                     }
+                }
+                Label {
+                    objectName: "trackPageDamagedAudioNote"
+                    visible: text.length > 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: root.damagedAudioView.remark || ""
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
                 }
             }
 

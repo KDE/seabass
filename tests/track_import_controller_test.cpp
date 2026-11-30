@@ -49,6 +49,7 @@
 
 #include "gui/analysis_settings.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
+#include "gui/damaged_audio_view.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -3827,7 +3828,59 @@ int main(int argc, char **argv)
         assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
         assert(session->lastSummary().value("error").toString().isEmpty());
         assert(controller.stagedCount() == 0 && session->pendingCount() == 0);
-        std::cout << "case 30a (a FLAC with a broken frame imported: analysed, named with where, counted) OK\n";
+        // Kept with the analysis in the stick's ledger, and read back for
+        // the track's details: the place in whole ms (1000 frames of 1024
+        // at 44.1 kHz: 23,219.95 ms, cut), nothing for the intact one.
+        const fs::path landedIn = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+        const std::string middleOnStick = pathToUtf8(landedIn / "d middle.flac");
+        const std::string intactOnStick = pathToUtf8(landedIn / "d intact.flac");
+        const std::string middleKey = analysisLedgerKeyOf(middleOnStick, pathToUtf8(stick.root));
+        const std::string intactKey = analysisLedgerKeyOf(intactOnStick, pathToUtf8(stick.root));
+        const auto ledgerNow = [&]() {
+            std::string error;
+            const infrastructure::local::AnalysisLedger read = infrastructure::local::readAnalysisLedger(stick.root, &error);
+            assert(error.empty());
+            return read;
+        };
+        // Where the build decodes through Qt Multimedia only, the analysis
+        // of a damaged file may not be made at all: the ledger part is the
+        // app's own decoder's.
+        if (tells) {
+            const infrastructure::local::AnalysisLedger recorded = ledgerNow();
+            assert(recorded.count(middleKey) == 1 && recorded.count(intactKey) == 1);
+            std::cerr << "  ledger: " << recorded.at(middleKey).damagedAudio << " / " << recorded.at(intactKey).damagedAudio
+                      << std::endl;
+            assert(recorded.at(middleKey).damagedAudio == "d23219");
+            assert(recorded.at(intactKey).damagedAudio == "-");
+            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), middleOnStick)
+                   == "Audio damaged at 0:23: the beat grid after it may be off.");
+            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick).empty());
+        } else {
+            // Qt Multimedia's decoder cannot tell: whatever was recorded
+            // says "unknown", and the details say nothing.
+            const infrastructure::local::AnalysisLedger recorded = ledgerNow();
+            for (const std::string *key : {&middleKey, &intactKey}) {
+                assert(recorded.count(*key) == 0 || recorded.at(*key).damagedAudio == "?");
+            }
+            std::cerr << "  ledger entries: " << recorded.count(middleKey) + recorded.count(intactKey) << ", unknown"
+                      << std::endl;
+            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), middleOnStick).empty());
+            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick).empty());
+        }
+        std::cout << "case 30a (a FLAC with a broken frame imported: analysed, named with where, counted, kept for "
+                     "its details) OK\n";
+
+        // Analyse again writes the field anew: the two swapped by hand
+        // first, so only a rewrite puts them back.
+        if (tells) {
+            infrastructure::local::AnalysisLedger swapped = ledgerNow();
+            swapped.at(middleKey).damagedAudio = "-";
+            swapped.at(intactKey).damagedAudio = "d1000";
+            std::string error;
+            assert(infrastructure::local::writeAnalysisLedger(stick.root, swapped, [](const std::string &) {}, &error));
+            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick)
+                   == "Audio damaged at 0:01: the beat grid after it may be off.");
+        }
 
         QSignalSpy reanalysed(&controller, &TrackImportController::reanalysisReady);
         assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Damaged")));
@@ -3855,10 +3908,18 @@ int main(int argc, char **argv)
             std::cerr << "  notes: " << summary.value("notes").toString().toStdString() << std::endl;
             assert(summary.value("error").toString().isEmpty());
             assert(summary.value("notes").toString().contains(note) == tells);
+            if (tells) {
+                const infrastructure::local::AnalysisLedger rewritten = ledgerNow();
+                assert(rewritten.at(middleKey).damagedAudio == "d23219");
+                assert(rewritten.at(intactKey).damagedAudio == "-");
+                assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick).empty()
+                       && "the details say nothing of the intact track again");
+            }
         } else {
             assert(!tells && "with the app's own decoder both tracks wait to be saved");
         }
-        std::cout << "case 30b (Analyse again of it: named with where, counted in the result and in the save) OK\n";
+        std::cout << "case 30b (Analyse again of it: named with where, counted in the result and in the save, the "
+                     "ledger's field written anew) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

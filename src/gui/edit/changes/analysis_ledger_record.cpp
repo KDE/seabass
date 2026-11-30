@@ -103,6 +103,7 @@ AnalysisLedgerEntry analysisLedgerEntry(const std::string &pathKey, const Import
     entry.gridConfidence = provenance.gridConfidence;
     entry.gridFollowsTempo = provenance.gridFollowsTempo;
     entry.keyMargin = provenance.keyMargin;
+    entry.damagedAudio = provenance.damagedAudio;
     return entry;
 }
 

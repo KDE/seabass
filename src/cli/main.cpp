@@ -1274,6 +1274,10 @@ int runAnalysisLedgerCommand(bool wantRekordbox, bool wantEngine, const std::opt
                              : entry.gridConfidence
                                    + (entry.gridFollowsTempo == "1" ? ", follows a moving tempo" : ", one tempo")));
         Console::info("    key margin:      " + (entry.keyMargin.empty() ? std::string("not recorded") : entry.keyMargin));
+        Console::info("    damaged audio:   "
+                      + (entry.damagedAudio == "?"   ? std::string("not known")
+                         : entry.damagedAudio == "-" ? std::string("none")
+                                                     : entry.damagedAudio + " (d: damaged at, u: unreadable from, ms)"));
     }
     Console::info("");
     Console::info(std::to_string(ledger.size()) + " track(s) analysed by Seabass; " + std::to_string(older)

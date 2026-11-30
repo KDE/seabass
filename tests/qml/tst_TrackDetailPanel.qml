@@ -43,6 +43,51 @@ TestCase {
         return panel;
     }
 
+    // Stands in for DamagedAudioView: what the stick's analysis ledger
+    // says of each file, by its path.
+    Component {
+        id: fakeDamagedAudioView
+        QtObject {
+            property string remark: ""
+            property var said: ({})
+            property var asked: []
+            function request(libraryPath, filePath) {
+                asked.push(libraryPath + "|" + filePath);
+                remark = said[filePath] || "";
+            }
+            function release() { remark = ""; }
+        }
+    }
+
+    // What Seabass said of the track's damaged audio when it analysed it:
+    // one quiet line for a damaged track, asked for the track shown;
+    // nothing for an intact one or one nobody knows about.
+    function test_theDamagedAudioRemarkIsShownForTheTrackItIsAbout() {
+        const panel = makePanel();
+        const view = createTemporaryObject(fakeDamagedAudioView, testCase, {
+            said: {"/media/MAIN/Contents/damaged.flac": "Audio damaged at 1:42: the beat grid after it may be off."}});
+        panel.damagedAudioView = view;
+        const note = findChild(panel, "trackDamagedAudioNote");
+        const damaged = makeDelegate();
+        damaged.filePath = "/media/MAIN/Contents/damaged.flac";
+        panel.showFor(damaged);
+        compare(view.asked[view.asked.length - 1], "/media/MAIN/Engine Library|/media/MAIN/Contents/damaged.flac");
+        compare(note.visible, true);
+        compare(note.text, "Audio damaged at 1:42: the beat grid after it may be off.");
+
+        const intact = makeDelegate();
+        intact.sourceId = "43";
+        intact.filePath = "/media/MAIN/Contents/intact.flac";
+        panel.showFor(intact);
+        compare(note.visible, false, "nothing for an intact track");
+
+        const unknown = makeDelegate();
+        unknown.sourceId = "44";
+        unknown.filePath = "";
+        panel.showFor(unknown);
+        compare(note.visible, false, "nothing for a track nothing is known of");
+    }
+
     function makeDelegate() {
         return {sourceId: "42", title: "Major Tom (Reworked 2024)", artist: "DJ Amador",
                 cues: [{kind: "hot", hotCueNumber: 1, positionMs: 32000, isLoop: false, loopEndMs: 0, color: "#ffcc00", comment: ""}],

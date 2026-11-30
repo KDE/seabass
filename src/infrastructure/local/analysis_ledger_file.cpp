@@ -38,7 +38,7 @@ using stick_backup::unescapeManifestField;
 
 constexpr std::string_view Magic = "seabass-analysis";
 constexpr std::string_view TrailerPrefix = "#sha256\t";
-constexpr std::size_t TrackFieldCount = 19;
+constexpr std::size_t TrackFieldCount = 20;
 
 // A ledger of ten thousand tracks is a few megabytes of text; this only
 // stops a damaged file from taking the machine's memory with it.
@@ -155,6 +155,23 @@ bool isKeyMarginText(std::string_view text)
     return isDecimalText(text, 2);
 }
 
+// A time in ms as damagedAudio writes it: digits, no sign, no leading
+// zero but for "0" itself.
+std::optional<std::int64_t> parseMs(std::string_view text)
+{
+    std::int64_t ms = 0;
+    if (!parseInteger(text, ms) || ms < 0 || (text.size() > 1 && text.front() == '0')) {
+        return std::nullopt;
+    }
+    return ms;
+}
+
+// "?", or what formatLedgerDamagedAudio() writes.
+bool isDamagedAudioText(std::string_view text)
+{
+    return text == "?" || parseLedgerDamagedAudio(text).has_value();
+}
+
 // "-" or 64 lowercase hex digits; "-" reads as empty.
 bool parseFingerprint(std::string_view text, std::string &out)
 {
@@ -206,6 +223,9 @@ std::string unwritable(const std::string &key, const AnalysisLedgerEntry &entry)
     }
     if (!entry.keyMargin.empty() && !isKeyMarginText(entry.keyMargin)) {
         return "the entry for " + key + " has a key margin not written as formatKeyMargin() writes one";
+    }
+    if (!isDamagedAudioText(entry.damagedAudio)) {
+        return "the entry for " + key + " says of its audio what formatLedgerDamagedAudio() does not write";
     }
     return {};
 }
@@ -330,6 +350,10 @@ std::optional<AnalysisLedger> parseText(std::string_view text, std::string *prob
         if (!parseOptionalText(f[18], isKeyMarginText, e.keyMargin)) {
             return fail("the key margin is neither \"-\" nor a number with two decimals");
         }
+        if (!isDamagedAudioText(f[19])) {
+            return fail("damagedAudio is none of \"?\", \"-\", d<ms>, u<ms> or d<ms>,u<ms>");
+        }
+        e.damagedAudio = std::string(f[19]);
         if (previousKey && !(*previousKey < *key)) {
             return fail(*previousKey == *key ? "a key listed twice" : "keys out of order");
         }
@@ -385,6 +409,51 @@ std::string formatKeyMargin(double margin)
     // Far above any score difference the key detector gives; it only
     // keeps the integer the text is built from in range.
     return formatDecimal(margin, 2, 1e12);
+}
+
+std::string formatLedgerDamagedAudio(const LedgerDamagedAudio &damage)
+{
+    std::string text;
+    if (damage.damagedAtMs) {
+        text = "d" + std::to_string(std::max<std::int64_t>(*damage.damagedAtMs, 0));
+    }
+    if (damage.unreadableFromMs) {
+        text += (text.empty() ? "u" : ",u") + std::to_string(std::max<std::int64_t>(*damage.unreadableFromMs, 0));
+    }
+    return text.empty() ? std::string("-") : text;
+}
+
+std::optional<LedgerDamagedAudio> parseLedgerDamagedAudio(std::string_view text)
+{
+    if (text == "-") {
+        return LedgerDamagedAudio{};
+    }
+    LedgerDamagedAudio damage;
+    std::string_view rest = text;
+    if (!rest.empty() && rest.front() == 'd') {
+        const std::size_t comma = rest.find(',');
+        damage.damagedAtMs = parseMs(rest.substr(1, comma == std::string_view::npos ? std::string_view::npos : comma - 1));
+        if (!damage.damagedAtMs) {
+            return std::nullopt;
+        }
+        rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
+        if (comma != std::string_view::npos && rest.empty()) {
+            return std::nullopt;
+        }
+    }
+    if (!rest.empty()) {
+        if (rest.front() != 'u') {
+            return std::nullopt;
+        }
+        damage.unreadableFromMs = parseMs(rest.substr(1));
+        if (!damage.unreadableFromMs) {
+            return std::nullopt;
+        }
+    }
+    if (!damage.damagedAtMs && !damage.unreadableFromMs) {
+        return std::nullopt;
+    }
+    return damage;
 }
 
 std::string analysisLedgerEntryProblem(const std::string &key, const AnalysisLedgerEntry &entry)
@@ -444,6 +513,7 @@ std::optional<std::string> serializeAnalysisLedger(const AnalysisLedger &ledger,
         out += '\t' + (e.gridConfidence.empty() ? std::string("-") : e.gridConfidence);
         out += '\t' + (e.gridFollowsTempo.empty() ? std::string("-") : e.gridFollowsTempo);
         out += '\t' + (e.keyMargin.empty() ? std::string("-") : e.keyMargin);
+        out += '\t' + e.damagedAudio;
         out += '\n';
     }
     const std::string digest = hashing::toHex(hashing::Sha256::of(out));

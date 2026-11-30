@@ -201,6 +201,10 @@ struct ImportAnalysis
         std::string gridConfidence;
         std::string gridFollowsTempo;
         std::string keyMargin;
+        // What was said of the audio, as the ledger writes it
+        // (damagedAudioLedgerField()): "?" where the decoder could not
+        // tell, "-" where there was nothing to say.
+        std::string damagedAudio = "?";
     };
     // Set by analyseForImport() for a file decoded whole that did not
     // change while it was read. An analysis without it is written to the

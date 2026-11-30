@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The analyses Seabass wrote to the stick, on the stick:
@@ -24,11 +25,14 @@
 // hand or on a player, which is never to be analysed over
 // (analysis_ledger_status.hpp).
 //
-// Format version 1: gzip (so `zcat` reads it) around tab-separated text:
+// Format version 2: gzip (so `zcat` reads it) around tab-separated text:
 //
-//   seabass-analysis<TAB>1[<TAB>incomplete-since<TAB>UTC time]
-//   t<TAB>pathKey<TAB>fileSize<TAB>fileMtimeUnix<TAB>inputRev<TAB>gridRev<TAB>keyRev<TAB>waveformRev<TAB>libraryVersion<TAB>tempoMin<TAB>tempoMax<TAB>rekordboxGrid|-<TAB>engineGrid|-<TAB>key|-<TAB>keyWritten(0|1)<TAB>analysedAtUnix<TAB>gridConfidence|-<TAB>gridFollowsTempo(0|1)|-<TAB>keyMargin|-
+//   seabass-analysis<TAB>2[<TAB>incomplete-since<TAB>UTC time]
+//   t<TAB>pathKey<TAB>fileSize<TAB>fileMtimeUnix<TAB>inputRev<TAB>gridRev<TAB>keyRev<TAB>waveformRev<TAB>libraryVersion<TAB>tempoMin<TAB>tempoMax<TAB>rekordboxGrid|-<TAB>engineGrid|-<TAB>key|-<TAB>keyWritten(0|1)<TAB>analysedAtUnix<TAB>gridConfidence|-<TAB>gridFollowsTempo(0|1)|-<TAB>keyMargin|-<TAB>damagedAudio
 //   #sha256<TAB>hex-of-everything-above
+//
+// Format version 1 (development builds only, never released) lacked the
+// last field. It is another version like any other: refused, as below.
 //
 // - incomplete-since: written into a ledger started after an earlier one
 //   was moved aside (damaged, or reset from the command line), with the
@@ -72,6 +76,16 @@
 //   These three are stored only: nothing reads a threshold or a class
 //   from them. Each is built from an integer, so no locale changes the
 //   text, and is kept as the text, never read back as a number.
+// - damagedAudio: what Seabass said of the audio file the analysis was
+//   made from (gui/edit/damaged_audio.hpp), shown with the track's
+//   details: "?" not known (the decoder could not tell, or a format 1
+//   line), "-" nothing to say, "d<ms>" damaged at that place in the
+//   decoded audio with sound after it (the grid after it may be off),
+//   "u<ms>" unreadable from there (analysed up to there), "d<ms>,u<ms>"
+//   both. ms as a plain decimal integer, no sign and no leading zero.
+//   It is the verdict of the rule when the analysis was made, not the
+//   decoder's counts. Restore original analysis sets "?": the remark is
+//   about Seabass's analysis, which the track no longer holds.
 //
 // Text fields (the key, libraryVersion, the pathKey) escape tab, newline
 // and backslash as \t \n \\, BackupManifest's rule and helpers. Every
@@ -81,7 +95,7 @@
 namespace seabass::infrastructure::local
 {
 
-inline constexpr int AnalysisLedgerFormatVersion = 1;
+inline constexpr int AnalysisLedgerFormatVersion = 2;
 
 struct AnalysisLedgerEntry
 {
@@ -108,9 +122,31 @@ struct AnalysisLedgerEntry
     std::string gridConfidence;
     std::string gridFollowsTempo;
     std::string keyMargin;
+    // As written (formatLedgerDamagedAudio(), "-", or "?" for unknown).
+    // Unknown unless the analysis said: an entry made elsewhere claims
+    // nothing.
+    std::string damagedAudio = "?";
 
     bool operator==(const AnalysisLedgerEntry &other) const = default;
 };
+
+// What an entry's damagedAudio says, in ms of the decoded audio; neither
+// set for "-".
+struct LedgerDamagedAudio
+{
+    std::optional<std::int64_t> damagedAtMs;
+    std::optional<std::int64_t> unreadableFromMs;
+
+    bool operator==(const LedgerDamagedAudio &other) const = default;
+};
+
+// The field for `damage` as the ledger writes it: "-" for neither, else
+// "d<ms>", "u<ms>" or "d<ms>,u<ms>". A negative time is written as 0.
+std::string formatLedgerDamagedAudio(const LedgerDamagedAudio &damage);
+
+// The field read back: nullopt for "?" (unknown) and for text that is not
+// one formatLedgerDamagedAudio() writes.
+std::optional<LedgerDamagedAudio> parseLedgerDamagedAudio(std::string_view text);
 
 // pathKey to its entry; each entry's pathKey is its key here.
 using AnalysisLedger = std::map<std::string, AnalysisLedgerEntry>;

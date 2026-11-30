@@ -300,6 +300,13 @@ from day one.
   was changed since by hand or on a player, which it leaves alone. A save
   that goes back, and Undo Last Save, leave the ledger as it was.
 
+  Since format 2 (2026-11-30) it also keeps what Seabass said of a track
+  whose audio file was damaged (analysed from the part that could be
+  read), which the track's details show. A ledger of format 1, written by
+  development builds only, is treated as damaged like any other format:
+  the next save that records an analysis moves it aside and starts a new
+  one, so the tracks it listed are no longer known as Seabass's.
+
   Verified with this app's own readers and, for export.pdb's rows, byte
   for byte against rekordbox's (`pdb_row_encoding_test`,
   `import_track_change_test`, `track_import_controller_test`); no player

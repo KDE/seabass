@@ -4,10 +4,13 @@
 
 #include "gui/edit/damaged_audio.hpp"
 
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 #include "infrastructure/audio/analysis_pcm_source.hpp"
+#include "infrastructure/local/analysis_ledger_file.hpp"
 
 namespace seabass::gui
 {
@@ -83,6 +86,46 @@ std::string damagedAudioWords(const DamagedAudio &damaged)
                  + damagedAudioClock(*damaged.unreadableFromSeconds) + ": analysed up to there";
     }
     return words;
+}
+
+std::string damagedAudioLedgerField(const std::optional<DamagedAudio> &damaged)
+{
+    infrastructure::local::LedgerDamagedAudio field;
+    const auto ms = [](double seconds) { return static_cast<std::int64_t>(std::floor(seconds * 1000.0)); };
+    if (damaged && damaged->damagedAtSeconds) {
+        field.damagedAtMs = ms(*damaged->damagedAtSeconds);
+    }
+    if (damaged && damaged->unreadableFromSeconds) {
+        field.unreadableFromMs = ms(*damaged->unreadableFromSeconds);
+    }
+    return infrastructure::local::formatLedgerDamagedAudio(field);
+}
+
+std::optional<DamagedAudio> damagedAudioFromLedgerField(std::string_view field)
+{
+    const std::optional<infrastructure::local::LedgerDamagedAudio> read =
+        infrastructure::local::parseLedgerDamagedAudio(field);
+    if (!read || (!read->damagedAtMs && !read->unreadableFromMs)) {
+        return std::nullopt;
+    }
+    DamagedAudio damaged;
+    if (read->damagedAtMs) {
+        damaged.damagedAtSeconds = static_cast<double>(*read->damagedAtMs) / 1000.0;
+    }
+    if (read->unreadableFromMs) {
+        damaged.unreadableFromSeconds = static_cast<double>(*read->unreadableFromMs) / 1000.0;
+    }
+    return damaged;
+}
+
+std::string damagedAudioSentence(const DamagedAudio &damaged)
+{
+    std::string words = damagedAudioWords(damaged);
+    if (words.empty()) {
+        return words;
+    }
+    words.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(words.front())));
+    return words + ".";
 }
 
 std::string damagedAudioNote(int tracks)

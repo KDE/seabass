@@ -140,9 +140,13 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     // analysed from its readable part as always, and the person is told
     // (damaged_audio.hpp). The decoder itself, not the watch around it,
     // knows; one that cannot tell (Qt Multimedia's) says nothing.
+    // Kept with the analysis in the stick's ledger too, for the track's
+    // details: "?" where the decoder cannot tell.
+    std::string damagedAudioField = "?";
     if (const std::optional<infrastructure::audio::DecodeDamage> damage =
             infrastructure::audio::decodeDamageOf(*decoder)) {
         analysis->damagedAudio = damagedAudioFrom(*damage);
+        damagedAudioField = damagedAudioLedgerField(analysis->damagedAudio);
     }
     if (const auto after = measure(); before && after == before) {
         const domain::TempoRange used = musicanalyze::usableTempoRange(range);
@@ -168,6 +172,7 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
         if (!analysis->key.empty()) {
             provenance.keyMargin = infrastructure::local::formatKeyMargin(analysis->keyMargin);
         }
+        provenance.damagedAudio = damagedAudioField;
         analysis->provenance = std::move(provenance);
     }
     return analysis;

@@ -96,6 +96,40 @@ TestCase {
         TrackDetailPage {}
     }
 
+    Component {
+        id: fakeDamagedAudioView
+        QtObject {
+            property string remark: ""
+            property var said: ({})
+            function request(libraryPath, filePath) { remark = said[filePath] || ""; }
+            function release() { remark = ""; }
+        }
+    }
+
+    // The damaged-audio remark of the track shown, and none for the next
+    // one, which has nothing said of it.
+    function test_theDamagedAudioRemarkFollowsTheTrack() {
+        const view = createTemporaryObject(fakeDamagedAudioView, testCase, {
+            said: {"/tmp/a.mp3": "Audio unreadable from 4:13: analysed up to there."}});
+        const page = createTemporaryObject(pageComponent, testCase, {
+            scanController: testCase.makeFakeScanController(testCase.fakeTracks),
+            trackIndex: 0,
+            format: "rekordbox",
+            libraryPath: "/tmp/library",
+            playbackController: testCase.fakePlaybackController,
+            appSettingsController: testCase.fakeAppSettingsController,
+            damagedAudioView: view,
+        });
+        verify(page !== null);
+        // This TestCase has no window of its own to be shown in, so the
+        // line's text is what is checked (it is shown exactly when it has
+        // one); tst_TrackDetailPanel checks the panel's line shown.
+        const note = findChild(page, "trackPageDamagedAudioNote");
+        compare(note.text, "Audio unreadable from 4:13: analysed up to there.");
+        page.trackIndex = 1;
+        tryCompare(note, "text", "");
+    }
+
     function test_instantiatesMiddleTrackWithBothNeighbors() {
         var page = createTemporaryObject(pageComponent, testCase, {
             scanController: testCase.makeFakeScanController(testCase.fakeTracks),

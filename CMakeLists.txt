@@ -4101,6 +4101,19 @@ if(TARGET seabass_edit)
     target_link_libraries(stored_track_file_test PRIVATE seabass_edit Qt6::Core Qt6::Test)
     add_test(NAME stored_track_file_test COMMAND stored_track_file_test)
 
+    # What the track's details say of damaged audio, read from the stick's
+    # analysis ledger once per stick and kept until the file changes.
+    add_executable(damaged_audio_view_test
+        src/gui/damaged_audio_view.hpp
+        src/gui/damaged_audio_view.cpp
+        tests/damaged_audio_view_test.cpp
+    )
+    target_include_directories(damaged_audio_view_test PRIVATE src tests)
+    target_link_libraries(damaged_audio_view_test PRIVATE seabass_gui_stick_events_testing seabass_edit Qt6::Core
+        Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME damaged_audio_view_test COMMAND damaged_audio_view_test)
+    set_tests_properties(damaged_audio_view_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(playlist_diff_controller_test
         src/gui/playlist_diff_controller.cpp
         tests/playlist_diff_controller_test.cpp
@@ -4219,6 +4232,8 @@ if(TARGET seabass_edit)
             src/gui/edit/track_import_prepare.cpp
             src/gui/edit/track_reanalysis_prepare.cpp
             src/gui/stick_catalogs.cpp
+            src/gui/damaged_audio_view.hpp
+            src/gui/damaged_audio_view.cpp
             tests/track_import_controller_test.cpp
         )
         target_include_directories(track_import_controller_test PRIVATE src tests)

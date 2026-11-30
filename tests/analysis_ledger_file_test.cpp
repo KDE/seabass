@@ -11,6 +11,11 @@
 //   backslash among them; the file is gzip around the documented text,
 //   sorted by key, with a #sha256 line over everything above it;
 // - a missing file is an empty ledger and no error;
+// - a ledger of another format version, the one before (1, development
+//   builds only, without damagedAudio) and a later one (3), is refused as
+//   damaged, as any other version always was;
+// - damagedAudio's forms ("?", "-", d<ms>, u<ms>, d<ms>,u<ms>) are written
+//   and read back as they are, and nothing else is either;
 // - every way the file can be wrong (not gzip, gzip cut short, bytes
 //   after the gzip, inflating past 64 MiB, no #sha256 line, a hash that
 //   does not match, another magic word or version, an unknown line kind,
@@ -46,7 +51,9 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <optional>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "infrastructure/hashing/sha256.hpp"
@@ -149,8 +156,8 @@ AnalysisLedgerEntry entry(const std::string &key, char grid)
     return e;
 }
 
-const std::string Header = "seabass-analysis\t1\n";
-const std::string GoodLine = "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n";
+const std::string Header = "seabass-analysis\t2\n";
+const std::string GoodLine = "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n";
 // GoodLine up to its time, for a line whose last three fields a case sets.
 const std::string LineToTime = "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30";
 
@@ -175,6 +182,7 @@ int main()
         odd.gridConfidence.clear();
         odd.gridFollowsTempo.clear();
         odd.keyMargin.clear();
+        odd.damagedAudio = "-";
         ledger[odd.pathKey] = odd;
         AnalysisLedgerEntry keyless = entry("contents/c.wav", 'c');
         keyless.key.clear();
@@ -182,7 +190,13 @@ int main()
         keyless.keyMargin.clear();
         keyless.gridConfidence = "1.000";
         keyless.gridFollowsTempo = "1";
+        // What was said of the audio, each way it is written: unknown (a
+        // and b, by default), nothing to say (odd), unreadable from, both.
+        keyless.damagedAudio = "u253000";
         ledger[keyless.pathKey] = keyless;
+        AnalysisLedgerEntry both = entry("contents/d.wav", 'd');
+        both.damagedAudio = "d102000,u253000";
+        ledger[both.pathKey] = both;
 
         std::vector<std::string> hooked;
         std::string error;
@@ -199,13 +213,15 @@ int main()
         const std::string body =
             Header
             + "t\tcontents/a/track.mp3\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'a')
-            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\n"
+            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\t?\n"
             + "t\tcontents/b/track.mp3\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'b')
-            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\n"
+            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\t?\n"
             + "t\tcontents/c.wav\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'c') + "\t"
-            + std::string(64, 'e') + "\t-\t0\t1764163600\t1.000\t1\t-\n"
+            + std::string(64, 'e') + "\t-\t0\t1764163600\t1.000\t1\t-\tu253000\n"
+            + "t\tcontents/d.wav\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'd')
+            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\td102000,u253000\n"
             + "t\tcontents/odd\\tname\\nwith\\\\slash.mp3\t1234567\t-5\t1\t2\t1\t1\t0.3.0\\tlocal\t70.00\t180.00\t-\t-\t"
-              "A\\tm\\\\\t0\t1764163600\t-\t-\t-\n";
+              "A\\tm\\\\\t0\t1764163600\t-\t-\t-\t-\n";
         const std::string want = sealed(body);
         const std::string bytes = readBytes(infrastructure::paths::stickAnalysisLedger(stick));
         check(bytes.size() > 2 && static_cast<unsigned char>(bytes[0]) == 0x1f
@@ -242,7 +258,7 @@ int main()
                   "the control file every damaged one is made from reads: " + error);
         }
         const auto line = [](const std::string &key) {
-            return "t\t" + key + "\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n";
+            return "t\t" + key + "\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n";
         };
         const std::vector<std::tuple<std::string, std::string, std::string>> bad = {
             {"empty", "", "it is empty"},
@@ -261,39 +277,49 @@ int main()
              }() + "\n"), "#sha256 line is malformed"},
             {"no-final-newline", gzip(good.substr(0, good.size() - 1)), "does not end with a newline"},
             {"other-magic", gzip(sealed("seabass-analyses\t1\n" + GoodLine)), "not a Seabass analysis ledger"},
-            {"other-version", gzip(sealed("seabass-analysis\t2\n" + GoodLine)), "format version 2"},
-            {"header-extra-field", gzip(sealed("seabass-analysis\t1\tx\n" + GoodLine)), "its header has 3 fields"},
+            // Another version is refused as it always was: the format before this
+            // one (development builds only), whose lines lack damagedAudio, and
+            // one from a later Seabass.
+            {"format-1", gzip(sealed("seabass-analysis\t1\n" + LineToTime + "\t-\t-\t-\n")), "format version 1, this Seabass reads version 2 only"},
+            {"format-3", gzip(sealed("seabass-analysis\t3\n" + GoodLine)), "format version 3, this Seabass reads version 2 only"},
+            {"header-extra-field", gzip(sealed("seabass-analysis\t2\tx\n" + GoodLine)), "its header has 3 fields"},
             {"unknown-kind", gzip(sealed(Header + GoodLine + "x\tcontents/b.wav\n")), "unknown line kind \"x\""},
-            {"field-too-few", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\n")), "a track line of 18 fields"},
-            {"field-too-many", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t9\n")), "a track line of 20 fields"},
+            {"field-too-few", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n")), "a track line of 19 fields"},
+            {"field-too-many", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t9\n")), "a track line of 21 fields"},
             {"empty-key", gzip(sealed(Header + line(""))), "no key, or a key with a bad escape"},
             {"bad-escape", gzip(sealed(Header + line("contents/b\\x.wav"))), "no key, or a key with a bad escape"},
-            {"negative-size", gzip(sealed(Header + "t\tcontents/a.wav\t-10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n")), "size or time is not a decimal number"},
-            {"revision-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\tx\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n")), "a revision is not a decimal number"},
-            {"negative-revision", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t-1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n")), "a revision is not a decimal number"},
-            {"tempo-one-decimal", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.0\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n")), "tempo range is not two numbers"},
-            {"tempo-exponent", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t7e1.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n")), "tempo range is not two numbers"},
-            {"short-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(63, 'a') + "\t-\t-\t0\t30\t-\t-\t-\n")), "grid fingerprint is neither"},
-            {"uppercase-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t" + std::string(64, 'A') + "\t-\t0\t30\t-\t-\t-\n")), "grid fingerprint is neither"},
-            {"empty-key-name", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t\t0\t30\t-\t-\t-\n")), "the key is empty or has a bad escape"},
-            {"key-written-without-key", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t1\t30\t-\t-\t-\n")), "keyWritten is not 0 or 1"},
-            {"key-written-not-a-bool", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\tAm\t2\t30\t-\t-\t-\n")), "keyWritten is not 0 or 1"},
-            {"time-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\tsoon\t-\t-\t-\n")), "time of the analysis is not a decimal number"},
+            {"negative-size", gzip(sealed(Header + "t\tcontents/a.wav\t-10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "size or time is not a decimal number"},
+            {"revision-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\tx\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "a revision is not a decimal number"},
+            {"negative-revision", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t-1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "a revision is not a decimal number"},
+            {"tempo-one-decimal", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.0\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "tempo range is not two numbers"},
+            {"tempo-exponent", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t7e1.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "tempo range is not two numbers"},
+            {"short-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(63, 'a') + "\t-\t-\t0\t30\t-\t-\t-\t?\n")), "grid fingerprint is neither"},
+            {"uppercase-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t" + std::string(64, 'A') + "\t-\t0\t30\t-\t-\t-\t?\n")), "grid fingerprint is neither"},
+            {"empty-key-name", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t\t0\t30\t-\t-\t-\t?\n")), "the key is empty or has a bad escape"},
+            {"key-written-without-key", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t1\t30\t-\t-\t-\t?\n")), "keyWritten is not 0 or 1"},
+            {"key-written-not-a-bool", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\tAm\t2\t30\t-\t-\t-\t?\n")), "keyWritten is not 0 or 1"},
+            {"time-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\tsoon\t-\t-\t-\t?\n")), "time of the analysis is not a decimal number"},
             {"repeated-key", gzip(sealed(Header + line("contents/a.wav") + line("contents/a.wav"))), "a key listed twice"},
             {"out-of-order", gzip(sealed(Header + line("contents/z.wav") + line("contents/a.wav"))), "keys out of order"},
             {"blank-line", gzip(sealed(Header + GoodLine + "\n")), "unknown line kind \"\""},
             {"no-header", gzip(sealed(GoodLine)), "not a Seabass analysis ledger"},
-            {"confidence-two-decimals", gzip(sealed(Header + LineToTime + "\t0.87\t0\t-\n")), "grid's confidence is neither"},
-            {"confidence-over-one", gzip(sealed(Header + LineToTime + "\t1.001\t0\t-\n")), "grid's confidence is neither"},
-            {"confidence-two-digits", gzip(sealed(Header + LineToTime + "\t10.000\t0\t-\n")), "grid's confidence is neither"},
-            {"confidence-signed", gzip(sealed(Header + LineToTime + "\t+0.500\t0\t-\n")), "grid's confidence is neither"},
-            {"confidence-comma", gzip(sealed(Header + LineToTime + "\t0,500\t0\t-\n")), "grid's confidence is neither"},
-            {"follows-not-a-bool", gzip(sealed(Header + LineToTime + "\t0.500\t2\t-\n")), "gridFollowsTempo is neither"},
-            {"follows-without-confidence", gzip(sealed(Header + LineToTime + "\t-\t1\t-\n")), "are not both"},
-            {"confidence-without-follows", gzip(sealed(Header + LineToTime + "\t0.500\t-\t-\n")), "are not both"},
-            {"margin-three-decimals", gzip(sealed(Header + LineToTime + "\t-\t-\t4.200\n")), "key margin is neither"},
-            {"margin-negative", gzip(sealed(Header + LineToTime + "\t-\t-\t-4.20\n")), "key margin is neither"},
-            {"margin-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t\n")), "key margin is neither"},
+            {"confidence-two-decimals", gzip(sealed(Header + LineToTime + "\t0.87\t0\t-\t?\n")), "grid's confidence is neither"},
+            {"confidence-over-one", gzip(sealed(Header + LineToTime + "\t1.001\t0\t-\t?\n")), "grid's confidence is neither"},
+            {"confidence-two-digits", gzip(sealed(Header + LineToTime + "\t10.000\t0\t-\t?\n")), "grid's confidence is neither"},
+            {"confidence-signed", gzip(sealed(Header + LineToTime + "\t+0.500\t0\t-\t?\n")), "grid's confidence is neither"},
+            {"confidence-comma", gzip(sealed(Header + LineToTime + "\t0,500\t0\t-\t?\n")), "grid's confidence is neither"},
+            {"follows-not-a-bool", gzip(sealed(Header + LineToTime + "\t0.500\t2\t-\t?\n")), "gridFollowsTempo is neither"},
+            {"follows-without-confidence", gzip(sealed(Header + LineToTime + "\t-\t1\t-\t?\n")), "are not both"},
+            {"confidence-without-follows", gzip(sealed(Header + LineToTime + "\t0.500\t-\t-\t?\n")), "are not both"},
+            {"margin-three-decimals", gzip(sealed(Header + LineToTime + "\t-\t-\t4.200\t?\n")), "key margin is neither"},
+            {"margin-negative", gzip(sealed(Header + LineToTime + "\t-\t-\t-4.20\t?\n")), "key margin is neither"},
+            {"margin-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t\t?\n")), "key margin is neither"},
+            {"damaged-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t-\t\n")), "damagedAudio is none of"},
+            {"damaged-leading-zero", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td0102\n")), "damagedAudio is none of"},
+            {"damaged-signed", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td-5\n")), "damagedAudio is none of"},
+            {"damaged-wrong-order", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tu5,d3\n")), "damagedAudio is none of"},
+            {"damaged-trailing-comma", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td5,\n")), "damagedAudio is none of"},
+            {"damaged-letter", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tx5\n")), "damagedAudio is none of"},
         };
         for (const auto &[name, bytes, reason] : bad) {
             const fs::path stick = freshStick("bad-" + name);
@@ -619,7 +645,7 @@ int main()
               "an incomplete ledger reads back with its time, got \"" + since + "\"");
         std::string problem;
         const auto text = serializeAnalysisLedger(ledger, &problem, "20261127T101500Z");
-        check(text && text->rfind("seabass-analysis\t1\tincomplete-since\t20261127T101500Z\n", 0) == 0,
+        check(text && text->rfind("seabass-analysis\t2\tincomplete-since\t20261127T101500Z\n", 0) == 0,
               "the header holds the field");
         check(writeAnalysisLedger(stick, ledger, NoHook, &error), "written whole: " + error);
         readAnalysisLedger(stick, &error, nullptr, &since);
@@ -633,6 +659,49 @@ int main()
         check(since.empty(), "none and nothing moved aside: an empty ledger that is whole");
         check(!serializeAnalysisLedger(ledger, &problem, "bad\ttime"), "a time with a tab is refused");
         std::cout << "case 10 (a ledger incomplete since one was moved aside) done\n";
+    }
+
+    // 11. The damaged-audio field's encodings, each way round.
+    {
+        const auto both = [](std::optional<std::int64_t> d, std::optional<std::int64_t> u) {
+            LedgerDamagedAudio damage;
+            damage.damagedAtMs = d;
+            damage.unreadableFromMs = u;
+            return damage;
+        };
+        const std::vector<std::pair<LedgerDamagedAudio, std::string>> forms = {
+            {both(std::nullopt, std::nullopt), "-"},
+            {both(102000, std::nullopt), "d102000"},
+            {both(std::nullopt, 253000), "u253000"},
+            {both(0, 0), "d0,u0"},
+            {both(102000, 253000), "d102000,u253000"},
+        };
+        for (const auto &[damage, text] : forms) {
+            check(formatLedgerDamagedAudio(damage) == text, "written as \"" + text + "\", got \""
+                                                                + formatLedgerDamagedAudio(damage) + "\"");
+            check(parseLedgerDamagedAudio(text) == damage, "\"" + text + "\" reads back as written");
+        }
+        check(formatLedgerDamagedAudio(both(-5, std::nullopt)) == "d0", "a negative time is written as 0");
+        for (const std::string bad : {"?", "", "d", "u", "d01", "d+1", "d-1", "d1,", "u1,d1", "d1,d2", "x1", "d1u2",
+                                      " d1"}) {
+            check(!parseLedgerDamagedAudio(bad), "\"" + bad + "\" is unknown or not the form");
+        }
+        // Through the file: each form in an entry, and an entry with text
+        // the writer does not write left out.
+        const fs::path stick = freshStick("damaged-audio-forms");
+        AnalysisLedger ledger;
+        for (const std::string form : {"?", "-", "d1", "u2", "d1,u2"}) {
+            AnalysisLedgerEntry e = entry("contents/" + form + ".wav", 'a');
+            e.damagedAudio = form;
+            ledger[e.pathKey] = e;
+        }
+        std::string error;
+        check(writeAnalysisLedger(stick, ledger, NoHook, &error) && readAnalysisLedger(stick, &error) == ledger,
+              "every form round-trips through the file: " + error);
+        AnalysisLedgerEntry wrong = entry("contents/wrong.wav", 'a');
+        wrong.damagedAudio = "d01";
+        check(!analysisLedgerEntryProblem(wrong.pathKey, wrong).empty(), "text the writer does not write is refused");
+        std::cout << "case 11 (the damaged-audio field's forms) done\n";
     }
 
     if (failures > 0) {

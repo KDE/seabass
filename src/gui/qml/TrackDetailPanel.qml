@@ -49,6 +49,11 @@ Pane {
     // is in the box, switched off, saying why. A property, so a test can
     // hand in its own.
     property var originalAnalysisView: OriginalAnalysisView {}
+    // What Seabass said of the track's damaged audio when it analysed it,
+    // kept in the stick's analysis ledger: one quiet line above the
+    // waveform; nothing for an intact track, and nothing where it is not
+    // known. A property, so a test can hand in its own.
+    property var damagedAudioView: DamagedAudioView {}
     readonly property bool offersOriginal: panel.appSettingsController !== null
         && panel.appSettingsController.experimentalFeaturesEnabled === true
     // The track the zoomed waveform was last opened for, as openFor() took it.
@@ -234,6 +239,7 @@ Pane {
         panel.trackComment = value("comment", "");
         panel.trackAlbum = value("album", "");
         panel.trackPlayCount = value("playCount", 0);
+        panel.damagedAudioView.request(panel.trackLibraryPath, panel.trackFilePath);
         if (panel.trackEditController !== null && panel.trackFilePath.length > 0) {
             panel.trackEditController.lookUpTrack(panel.rekordboxPath, panel.enginePath, panel.trackFilePath);
         } else if (panel.trackEditController !== null) {
@@ -765,6 +771,16 @@ Pane {
             text: "Streaming source: " + panel.trackStreamingSource
                 + " - no local file; playback, merging, and adding cues aren't available for this track."
             color: Theme.textMuted
+        }
+
+        Label {
+            objectName: "trackDamagedAudioNote"
+            visible: text.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: panel.damagedAudioView.remark || ""
+            color: Theme.textMuted
+            font.pointSize: Theme.fontSmall
         }
 
         WaveformView {

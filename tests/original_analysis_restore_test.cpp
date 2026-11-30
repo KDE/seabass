@@ -53,6 +53,8 @@
 //     nothing written, saying why in the log and the save's summary,
 //     rather than the new tempo going onto a row whose analysis files
 //     nobody looked at.
+// 15. Restore of a track whose Engine row keeps Seabass's grid: the entry
+//     stays for Engine, what was said of its audio cleared.
 // 14. Analyse again of a track one of whose rows names, since it was
 //     staged, an analysis file that was not the track's: nothing written,
 //     and the save's summary says why.
@@ -1102,6 +1104,71 @@ int main(int argc, char **argv)
         invalidate();
         std::cout << "case 14 (a row naming an analysis file that was not the track's: Analyse again writes nothing, "
                      "and the summary says why) OK\n";
+    }
+
+    // 15. Restore of a track whose Engine row keeps Seabass's grid (nothing
+    //     of the player's analysis kept for it): rekordbox's analysis back,
+    //     the ledger entry kept for Engine, and what was said of its audio
+    //     no longer said: the remark is about Seabass's analysis, which the
+    //     track no longer holds in rekordbox.
+    {
+        writeBeatWav(computer / "k five.wav", 40, 120.0);
+        require(importer.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "k five.wav")},
+                                     QStringLiteral("Partial"), true),
+                "15: the import starts");
+        require(waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); }),
+                "15: the import ends");
+        require(saveNow().value("error").toString().isEmpty(), "15: the import is saved");
+        // Made rekordbox's, as k one is above.
+        const std::string name = "k five.wav";
+        writeBeatWav(onStick / name, 40, 120.0, 0.28);
+        for (const char *extension : {"DAT", "EXT"}) {
+            AnlzFile file = AnlzFile::readRaw(pathToUtf8(anlzOf(name, extension)));
+            touchWaveforms(file);
+            file.writeRaw(pathToUtf8(anlzOf(name, extension)));
+        }
+        fs::remove(anlzOf(name, "2EX"));
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            rows.setTrackTempoAndKey(static_cast<std::uint32_t>(std::stoul(pdbRow(name).sourceId)), 119.5, "");
+            require(rows.commit(), "15: export.pdb takes rekordbox's tempo");
+        }
+        infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+            .setTempoAndKeyForPath(pathToUtf8(onStick / name), 119.5, "");
+        {
+            local::AnalysisLedger without = ledger();
+            without.erase(keyOf(name));
+            std::string error;
+            require(local::writeAnalysisLedger(stick.root, without, [](const std::string &) {}, &error), error);
+            local::BeatGridLedger lines = gridLedger();
+            lines.erase(keyOf(name));
+            require(local::writeBeatGridLedger(stick.root, lines, &error), error);
+        }
+        invalidate();
+        require(analyseAgain(QStringLiteral("Partial"), false).value("analysed").toInt() == 1, "15: analysed again");
+        require(saveNow().value("error").toString().isEmpty(), "15: Analyse again is saved");
+        require(fs::exists(keptFile(name)) && fs::exists(keptEngineFile(name)), "15: both originals kept");
+        // Nothing of the player's kept: Engine keeps Seabass's grid. And
+        // something said of the audio, as a damaged file's analysis would.
+        fs::remove(keptEngineFile(name));
+        {
+            local::AnalysisLedger said = ledger();
+            require(said.count(keyOf(name)) == 1 && !said.at(keyOf(name)).engineGrid.empty(),
+                    "15: the ledger has the track, Engine's grid Seabass's");
+            said.at(keyOf(name)).damagedAudio = "d1000";
+            std::string error;
+            require(local::writeAnalysisLedger(stick.root, said, [](const std::string &) {}, &error), error);
+        }
+        restore(QStringLiteral("Partial"));
+        require(saveNow().value("error").toString().isEmpty(), "15: the restore is saved");
+        const local::AnalysisLedger after = ledger();
+        require(after.count(keyOf(name)) == 1, "15: the entry stays, for Engine's grid");
+        const local::AnalysisLedgerEntry &entry = after.at(keyOf(name));
+        require(entry.rekordboxGrid.empty() && !entry.engineGrid.empty(),
+                "15: rekordbox's grid no longer Seabass's, Engine's still");
+        require(entry.damagedAudio == "?", "15: nothing said of the audio any more, got " + entry.damagedAudio);
+        std::cout << "case 15 (a restore that leaves Engine Seabass's grid: the entry stays, the remark on the "
+                     "audio cleared) OK\n";
     }
 
     // 11. A stick that goes takes its counts along, told by the

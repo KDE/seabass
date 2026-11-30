@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace seabass::infrastructure::audio
 {
@@ -84,6 +85,18 @@ std::string damagedAudioWords(const DamagedAudio &damaged);
 // The counted note of one operation: "One track has damaged audio;
 // analysed from the readable part." Empty for 0.
 std::string damagedAudioNote(int tracks);
+
+// What is said of a track as the analysis ledger keeps it with its
+// analysis (analysis_ledger_file.hpp, damagedAudio), for the track's
+// details: the field for a decode that could tell (`damaged` none: "-"),
+// in whole ms, cut and not rounded as the words are.
+std::string damagedAudioLedgerField(const std::optional<DamagedAudio> &damaged);
+// The field read back; none for "-", "?" (unknown) and anything else.
+std::optional<DamagedAudio> damagedAudioFromLedgerField(std::string_view field);
+
+// The per-track words as a sentence of their own, for the track's
+// details: "Audio damaged at 1:42: the beat grid after it may be off."
+std::string damagedAudioSentence(const DamagedAudio &damaged);
 
 // One track the note counts, by its file, with damagedAudioWords().
 struct DamagedTrack
