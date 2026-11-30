@@ -22,14 +22,17 @@ namespace seabass::infrastructure::local
 //
 //   {"bar":"0","beat":"468.75","error":"","groove":"0.00118 0.002 ...",
 //    "lag":"41.27","lowend":"52.6","mtime":"1710000000",
-//    "nobody":"0.04","offset":"-0.5","onset":"24.1","path":"Contents/a/b.mp3",
-//    "revision":"3","size":"22545278","spread":"3.4","steady":"1"}
+//    "nobody":"0.04","offset":"-0.5","onbeat":"2.13","onset":"24.1",
+//    "path":"Contents/a/b.mp3","revision":"5","size":"22545278",
+//    "spread":"3.4","steady":"1"}
 //
 // The groove is the five bands' 96 steps one after the other, each
-// rounded to 5 decimals. A file that could not be measured ("too short",
-// "too long") keeps its error and nothing else, so it is not decoded
-// again and again; a file that could not be decoded at all is not
-// written (that is about the moment, not the file).
+// rounded to 5 decimals; onbeat (the grid's on-beat ratio) to every digit
+// a double holds. A file that could not be measured keeps its error and
+// nothing else ("too short", "too long"), or its error and the on-beat
+// ratio ("grid does not fit"), so it is not decoded again and again; a
+// file that could not be decoded at all is not written (that is about
+// the moment, not the file).
 //
 // Paths are relative to the stick root, so a cache written on Linux
 // under /media/me/STICK still reads on Windows under H:\, and are

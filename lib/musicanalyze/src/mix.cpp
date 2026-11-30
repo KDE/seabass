@@ -114,6 +114,9 @@ constexpr double GrooveSmoothHz = 60.0;
 // those half a beat later. On the lab's 751 tracks with their own grids
 // the share was 0.474 at the lowest and 0.713 at the 1st percentile; the
 // threshold sits well under them, and refuses none of those tracks.
+// Beside the on-beat ratio it still refuses 17 of those 719 grids moved
+// half a beat that the ratio does not (with the lookout above), and no
+// grid of theirs unmoved.
 constexpr double LowOnTheBeatBelow = 0.3;
 // Judged only where those two places hold at least half of the 30 to
 // 150 Hz rises (the two bands' pictures sum to 2): a track with no low
@@ -126,6 +129,19 @@ constexpr double LowInBothPlacesAtLeast = 1.0;
 // there); its 0.474 and 0.713 were measured with these.
 constexpr int CheckStepsBefore = 1;
 constexpr int CheckStepsAfter = 4;
+// The on-beat ratio (MixMeasures::gridOnBeatRatio, judged against
+// MixOnBeatRatioBelow): each band's rises in the picture within this many
+// steps of the beats against those within as many of the half beats,
+// over the bands from PictureFirstBand to PictureLastBand (70 to 1500
+// Hz), the geometric mean of those that have rises in both places, where
+// PictureFewestBands do. Left out: 30 to 70 Hz, where an off-beat bass
+// rises on right grids more often than not (alone, 40 errors in 60
+// grids of 30 heard recordings), and 1500 to 5000 Hz, the hats (12 in
+// 60); the three bands chosen made none on those.
+constexpr int PictureStepsAround = 2;
+constexpr std::size_t PictureFirstBand = 1;
+constexpr std::size_t PictureLastBand = 3;
+constexpr int PictureFewestBands = 2;
 // Where a kick's rises in the lowest groove band (30 to 70 Hz) end,
 // measured on what the picture holds: that band's rises, folded from
 // KickFoldBeforeMs before each kick's attack over a beat. The kick is the
@@ -850,10 +866,11 @@ std::vector<double> climbAfter(const std::vector<double> &level, std::ptrdiff_t 
     return climb;
 }
 
-MixMeasures refused(const char *why)
+MixMeasures refused(const char *why, const MixGridFit &fit = {})
 {
     MixMeasures result;
     result.error = why;
+    result.gridFit = fit;
     return result;
 }
 
@@ -871,6 +888,10 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
         }
     }
     MixMeasures result;
+    // What the grid-fit rules measured, and which of them refuse the grid:
+    // decided at the end, so every rule's value is kept on a refused
+    // result too.
+    MixGridFit fit;
     std::vector<double> beats;
     beats.reserve(grid.size());
     result.barKnown = true;
@@ -977,9 +998,31 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             // At the edge of the reach, or the kicks far stronger further
             // out than anywhere within it, the attacks are further from the
             // grid than it looks: the grid is another track's, or wrong.
-            if (offsetSteps <= -reach || offsetSteps >= reach || within < AttackWithinReachBelow * anywhere) {
-                return refused("grid does not fit");
+            fit.kicksWithinReach = anywhere > 0.0 ? std::optional<double>(within / anywhere) : std::nullopt;
+            fit.refusedAtTheReachsEdge = offsetSteps <= -reach || offsetSteps >= reach;
+            fit.refusedByTheLookout = within < AttackWithinReachBelow * anywhere;
+            // The same kicks stacked halfway between each beat and the
+            // next, within the same reach: kept for MixGridFit, not judged.
+            // As a rule it fails both ways: an off-beat hat with a sub
+            // note under it reads as a kick, and it refused right grids whose
+            // kick's body sits in 70 to 150 Hz.
+            std::vector<double> halfway(stack.size(), 0.0);
+            for (std::size_t j = 0; j + 1 < placed.size(); ++j) {
+                const std::size_t k = placed[j].beat;
+                if (placed[j + 1].beat != k + 1) {
+                    continue;
+                }
+                const std::ptrdiff_t mid = nearest(0.5 * (beats[k] + beats[k + 1]) * EnvelopeRate);
+                if (mid - reach < 0 || mid + reach >= length) {
+                    continue;
+                }
+                for (std::ptrdiff_t d = -reach; d <= reach; ++d) {
+                    const auto i = static_cast<std::size_t>(mid + d);
+                    halfway[static_cast<std::size_t>(d + reach)] += rise[i] * (i < climb.size() ? climb[i] : 0.0);
+                }
             }
+            const double halfwayBest = *std::max_element(halfway.begin(), halfway.end());
+            fit.kicksOnTheBeat = halfwayBest > 0.0 ? std::optional<double>(within / halfwayBest) : std::nullopt;
             offset = static_cast<double>(offsetSteps) / EnvelopeRate;
             result.gridOffsetMs = offset * 1000.0;
 
@@ -1094,6 +1137,37 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
         }
     }
 
+    // The picture's rises near the beats against those near the half
+    // beats, in the bands from 70 to 1500 Hz: on the beat the kick's body,
+    // the snare and the chords' attacks; half a beat away the hats and an
+    // off-beat bass, whose rises sit in the lowest band and the highest.
+    if (result.hasGroove) {
+        double logs = 0.0;
+        int bands = 0;
+        for (std::size_t band = 0; band < GrooveBands; ++band) {
+            double near = 0.0;
+            double half = 0.0;
+            for (std::size_t s = 0; s < GrooveSteps; ++s) {
+                const int inBeat = static_cast<int>(s % StepsPerBeat);
+                const int fromBeat = std::min(inBeat, StepsPerBeat - inBeat);
+                near += fromBeat <= PictureStepsAround ? result.groove[band][s] : 0.0f;
+                half += std::abs(inBeat - StepsPerBeat / 2) <= PictureStepsAround ? result.groove[band][s] : 0.0f;
+            }
+            if (!(near > 0.0) || !(half > 0.0)) {
+                continue;
+            }
+            fit.bandOnTheBeat[band] = near / half;
+            if (band >= PictureFirstBand && band <= PictureLastBand) {
+                logs += std::log(near / half);
+                ++bands;
+            }
+        }
+        if (bands >= PictureFewestBands) {
+            result.gridOnBeatRatio = std::exp(logs / bands);
+        }
+        fit.refusedByTheOnBeatRatio = gridOffTheBeat(result);
+    }
+
     // The kick's body belongs on the beat. Where the low end rises far
     // more half a beat away, the grid is half a beat out, and the picture
     // would be turned by it.
@@ -1105,10 +1179,16 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             onTheBeat += nearAKick(s) ? low : 0.0;
             halfAway += halfABeatAway(s) ? low : 0.0;
         }
-        if (onTheBeat + halfAway >= LowInBothPlacesAtLeast && onTheBeat < LowOnTheBeatBelow * halfAway) {
-            return refused("grid does not fit");
-        }
+        fit.lowOnTheBeat = halfAway > 0.0 ? std::optional<double>(onTheBeat / halfAway) : std::nullopt;
+        fit.lowInBothPlaces = onTheBeat + halfAway;
+        fit.refusedByTheLowEnd = onTheBeat + halfAway >= LowInBothPlacesAtLeast && onTheBeat < LowOnTheBeatBelow * halfAway;
     }
+    if (fit.refusedAtTheReachsEdge || fit.refusedByTheLookout || fit.refusedByTheLowEnd || fit.refusedByTheOnBeatRatio) {
+        MixMeasures out = refused("grid does not fit", fit);
+        out.gridOnBeatRatio = result.gridOnBeatRatio;
+        return out;
+    }
+    result.gridFit = fit;
     return result;
 }
 
@@ -1287,6 +1367,11 @@ MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::sp
     MixMeter meter(sampleRateHz);
     meter.feed(samples);
     return meter.finish(beats);
+}
+
+bool gridOffTheBeat(const MixMeasures &m)
+{
+    return m.gridOnBeatRatio && *m.gridOnBeatRatio < MixOnBeatRatioBelow;
 }
 
 int kickLastStep(const MixMeasures &m)

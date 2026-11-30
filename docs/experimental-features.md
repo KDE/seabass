@@ -502,8 +502,19 @@ from day one.
   note (none of 51 trap, hip-hop and halftime tracks did); the test for
   audio with no beat is weak (a held chord that swells is measured);
   music without drums is measured, not refused, and does not come out as
-  a steady kick; a beat grid half a beat out is measured without notice
-  about nine times in ten (a wrong lag, a turned picture; #177); swing
+  a steady kick; a beat grid half a beat out is refused ("its beat grid
+  does not fit its audio") where its on-beat ratio reads under 0.8 (the
+  rises from 70 to 1500 Hz near the beats against near the half beats;
+  kept with every measure either way, #177). On tracks the measure was
+  not tuned on, no grid two analysers agree on read under 0.8 (1,024
+  tracks of five sets), of a collection's 714 tracks held back only the
+  22 whose two grids lie half a beat apart did, and of 126 grids heard
+  as right on hard, varied music 3 did; still, about 1 in 10 grids half
+  a beat out of this kind reads over the cut and is measured without
+  notice (a wrong lag, a turned picture), a kick with nothing between 70
+  and 1500 Hz under hats with a partial there can read off the beat on
+  its own grid, and grids that move or have another tempo were not
+  tried; swing
   among tracks of one kind keeps a floor of about 0.7 after the click is
   left out; and the check that the stick is the one read runs as a pass
   starts, not before each save.

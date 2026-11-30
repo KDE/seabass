@@ -7,15 +7,20 @@
 // musicanalyze::MixMeter), on a grid from a file. For holding the
 // measure to a reference made elsewhere, and for timing it.
 //
-//   mix_measure <audio file> <grid file>
+//   mix_measure [--stats] <audio file> <grid file>
 //
 // The grid file: one beat a line, its time in ms first, then a tab and
 // its place in the bar (1 to 4, or 0 where not known; the column may be
 // left out). A line that does not read so is reported, and the run
 // ends with exit code 2. Prints one JSON line: error, lag, spread, without_body, steady,
-// offset, beat, low_end, onset, bar, groove (5 bands of 96), and seconds (the time decoding
-// and measuring took). Exit code 1 when the file could not be decoded,
-// 2 on a wrong call.
+// offset, beat, low_end, onset, bar, on_beat, groove (5 bands of 96), and seconds (the time decoding
+// and measuring took). With --stats, also what the rules that refuse a
+// grid as "grid does not fit" measured (MixGridFit), on a refused result
+// too, so refusals can be counted at another threshold: kicks_within_reach,
+// kicks_on_the_beat, low_on_the_beat, low_in_both_places,
+// band_on_the_beat (5 bands; null where not reached) and refused_by (the
+// rules that refused the grid: reach, lookout, low_end, on_beat). Exit
+// code 1 when the file could not be decoded, 2 on a wrong call.
 
 #include <QCoreApplication>
 
@@ -47,20 +52,33 @@ std::string number(const std::optional<double> &value)
     return text;
 }
 
+// A share to six significant digits: a ratio can be far under 0.0001.
+std::string share(const std::optional<double> &value)
+{
+    if (!value) {
+        return "null";
+    }
+    char text[64];
+    std::snprintf(text, sizeof text, "%.6g", *value);
+    return text;
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     std::setlocale(LC_NUMERIC, "C");
-    if (argc != 3) {
-        std::fprintf(stderr, "usage: mix_measure <audio file> <grid file>\n");
+    const bool stats = argc == 4 && std::string(argv[1]) == "--stats";
+    if (argc != 3 && !stats) {
+        std::fprintf(stderr, "usage: mix_measure [--stats] <audio file> <grid file>\n");
         return 2;
     }
-    const std::string audio = argv[1];
-    std::ifstream gridFile(seabass::pathFromUtf8(argv[2]));
+    const std::string audio = argv[stats ? 2 : 1];
+    const char *gridPath = argv[stats ? 3 : 2];
+    std::ifstream gridFile(seabass::pathFromUtf8(gridPath));
     if (!gridFile) {
-        std::fprintf(stderr, "cannot read %s\n", argv[2]);
+        std::fprintf(stderr, "cannot read %s\n", gridPath);
         return 2;
     }
     std::vector<seabass::domain::Beat> beats;
@@ -78,7 +96,7 @@ int main(int argc, char **argv)
         const bool time = static_cast<bool>(fields >> beat.timeMs);
         const bool place = time && static_cast<bool>(fields >> beat.beatInBar);
         if (!time || (!place && !fields.eof()) || (place && (fields >> rest))) {
-            std::fprintf(stderr, "%s:%d: not a beat (time in ms, then its place in the bar): %s\n", argv[2], lineNumber,
+            std::fprintf(stderr, "%s:%d: not a beat (time in ms, then its place in the bar): %s\n", gridPath, lineNumber,
                          line.c_str());
             return 2;
         }
@@ -106,10 +124,30 @@ int main(int argc, char **argv)
         groove += "]";
     }
     groove += "]";
+    std::string fit;
+    if (stats) {
+        const musicanalyze::MixGridFit &f = m->gridFit;
+        fit = ",\"kicks_within_reach\":" + share(f.kicksWithinReach) + ",\"kicks_on_the_beat\":"
+              + share(f.kicksOnTheBeat) + ",\"low_on_the_beat\":" + share(f.lowOnTheBeat)
+              + ",\"low_in_both_places\":" + share(f.lowInBothPlaces) + ",\"band_on_the_beat\":[";
+        for (std::size_t band = 0; band < f.bandOnTheBeat.size(); ++band) {
+            fit += (band == 0 ? "" : ",") + share(f.bandOnTheBeat[band]);
+        }
+        fit += "],\"refused_by\":[";
+        std::string by;
+        for (const auto &[refused, name] : {std::pair{f.refusedAtTheReachsEdge, "reach"}, std::pair{f.refusedByTheLookout, "lookout"},
+                                            std::pair{f.refusedByTheLowEnd, "low_end"},
+                                            std::pair{f.refusedByTheOnBeatRatio, "on_beat"}}) {
+            if (refused) {
+                by += std::string(by.empty() ? "" : ",") + "\"" + name + "\"";
+            }
+        }
+        fit += by + "]";
+    }
     std::printf("{\"error\":\"%s\",\"lag\":%s,\"spread\":%s,\"without_body\":%.4f,\"steady\":%s,\"offset\":%.3f,"
-                "\"beat\":%.4f,\"low_end\":%s,\"onset\":%s,\"bar\":%s,\"seconds\":%.3f,\"groove\":%s}\n",
+                "\"beat\":%.4f,\"low_end\":%s,\"onset\":%s,\"bar\":%s,\"on_beat\":%s%s,\"seconds\":%.3f,\"groove\":%s}\n",
                 m->error.c_str(), number(m->kickLagMs).c_str(), number(m->kickSpreadMs).c_str(), m->kickWithoutBodyShare,
                 m->kickSteady ? "true" : "false", m->gridOffsetMs, m->beatMs, number(m->kickLowEndMs).c_str(),
-                number(m->kickOnsetMs).c_str(), m->barKnown ? "true" : "false", seconds, groove.c_str());
+                number(m->kickOnsetMs).c_str(), m->barKnown ? "true" : "false", share(m->gridOnBeatRatio).c_str(), fit.c_str(), seconds, groove.c_str());
     return 0;
 }

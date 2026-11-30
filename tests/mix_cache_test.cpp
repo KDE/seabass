@@ -57,6 +57,7 @@ musicanalyze::MixMeasures sample()
     m.kickSteady = true;
     m.gridOffsetMs = -0.4535;
     m.barKnown = true;
+    m.gridOnBeatRatio = 2.5;
     m.hasGroove = true;
     for (std::size_t band = 0; band < musicanalyze::GrooveBands; ++band) {
         for (std::size_t step = 0; step < musicanalyze::GrooveSteps; ++step) {
@@ -90,8 +91,26 @@ int main()
         musicanalyze::MixMeasures refused;
         refused.error = "too short";
         cache.store(other, refused);
+        const std::string offBeat = writeFile(root / "Contents" / "c" / "off.mp3", "a third file");
+        musicanalyze::MixMeasures notFitting;
+        notFitting.error = "grid does not fit";
+        notFitting.gridOnBeatRatio = 0.0000123456;
+        cache.store(offBeat, notFitting);
+        // A ratio a hair under the cut, refused: it reads back under it,
+        // not rounded up onto it.
+        const std::string nearTheCut = writeFile(root / "Contents" / "c" / "near.mp3", "a fourth file");
+        musicanalyze::MixMeasures justUnder;
+        justUnder.error = "grid does not fit";
+        justUnder.gridOnBeatRatio = musicanalyze::MixOnBeatRatioBelow - 3.0e-7;
+        cache.store(nearTheCut, justUnder);
+        // Another refusal keeps its error alone, a ratio beside it or not.
+        const std::string tooShort = writeFile(root / "Contents" / "c" / "short.mp3", "a fifth file");
+        musicanalyze::MixMeasures shortWithRatio;
+        shortWithRatio.error = "too short";
+        shortWithRatio.gridOnBeatRatio = 1.5;
+        cache.store(tooShort, shortWithRatio);
         cache.store(elsewhere, sample());
-        check(cache.size() == 2, "a file off the stick is not kept");
+        check(cache.size() == 5, "a file off the stick is not kept");
         check(cache.save(), "saved");
         check(fs::exists(root / "Seabass" / "caches" / "mix.jsonl"), "at <stick>/Seabass/caches/mix.jsonl");
 
@@ -107,12 +126,26 @@ int main()
             check(got->kickSteady && got->barKnown && got->hasGroove, "steady, bar known, a groove");
             check(closeTo(got->gridOffsetMs, -0.4535, 0.001), "the offset");
             check(got->kickOnsetMs && closeTo(*got->kickOnsetMs, 24.1, 1e-6), "the onset");
+            check(got->gridOnBeatRatio && *got->gridOnBeatRatio == 2.5, "the on-beat ratio");
             check(closeTo(got->groove[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
             check(got->groove[0][95] == 0.0f, "a value under the fifth decimal is 0");
             check(got->revision == musicanalyze::MixRevision && got->error.empty(), "revision, no error");
         }
         const auto refusedBack = reloaded.lookup(other);
-        check(refusedBack && refusedBack->error == "too short" && !refusedBack->kickLagMs, "the error alone");
+        check(refusedBack && refusedBack->error == "too short" && !refusedBack->kickLagMs && !refusedBack->gridOnBeatRatio,
+              "the error alone");
+        const auto notFittingBack = reloaded.lookup(offBeat);
+        check(notFittingBack && notFittingBack->error == "grid does not fit" && notFittingBack->gridOnBeatRatio
+                  && closeTo(*notFittingBack->gridOnBeatRatio, 0.0000123456, 1e-12),
+              "a grid that does not fit keeps its on-beat ratio");
+        const auto justUnderBack = reloaded.lookup(nearTheCut);
+        check(justUnderBack && justUnderBack->gridOnBeatRatio
+                  && *justUnderBack->gridOnBeatRatio == musicanalyze::MixOnBeatRatioBelow - 3.0e-7
+                  && musicanalyze::gridOffTheBeat(*justUnderBack),
+              "a ratio a hair under the cut reads back exactly, still under it");
+        const auto tooShortBack = reloaded.lookup(tooShort);
+        check(tooShortBack && tooShortBack->error == "too short" && !tooShortBack->gridOnBeatRatio,
+              "another refusal keeps its error alone");
     }
 
     // No lag (fewer than 16 kicks): none read back.
@@ -251,9 +284,10 @@ int main()
     // untrusted: the file is listened to again.
     for (const auto &[field, value] : std::vector<std::pair<std::string, std::string>>{
              {"lag", "41.27"}, {"spread", "3.175"}, {"offset", "-0.454"}, {"beat", "468.75"}, {"lowend", "42.6"},
-             {"onset", "24.1"}, {"nobody", "0.0417"}}) {
-        for (const std::string &wrong : field == "beat" ? std::vector<std::string>{"-500", "1e9", "0"}
-                                                        : std::vector<std::string>{"-500", "1e9"}) {
+             {"onset", "24.1"}, {"nobody", "0.0417"}, {"onbeat", "2.5"}}) {
+        for (const std::string &wrong : field == "beat"     ? std::vector<std::string>{"-500", "1e9", "0"}
+                                         : field == "onbeat" ? std::vector<std::string>{"-500", "0", "nan"}
+                                                             : std::vector<std::string>{"-500", "1e9"}) {
             MixCache cache(seabass::pathToUtf8(root));
             cache.store(audio, sample());
             check(cache.save(), "stored for the " + field);

@@ -81,8 +81,10 @@ struct Recipe
     // The body's pitch: 55 Hz lies in the lowest groove band, 100 Hz in
     // the next.
     double bodyHz = 55.0;
-    // A bass note of 45 Hz halfway between the beats.
+    // A bass note of 45 Hz halfway between the beats, at this gain (the
+    // kick's body has 0.8).
     bool bassBetween = false;
+    double bassGain = 0.8;
     // A hat on every off-beat, or on the second sixteenth.
     bool hats = true;
     double hatAt = 0.5;
@@ -119,6 +121,13 @@ struct Recipe
     // With padOnly, a noise of this gain instead of the chord (0: none),
     // the same on every run.
     double padNoise = 0.0;
+    // The kick's knock: tones of 300 and 900 Hz with the click, dying in
+    // a few ms, at this gain (0: none). A real kick has its beater's knock
+    // and its body's sweep between 70 and 1500 Hz, where the picture tells
+    // the beat from the off-beat; a pure low tone and a click above 2 kHz
+    // have nothing there, and under these hats (a partial at 1.1 kHz) such
+    // a kick reads 0.78 on its own grid, just under MixOnBeatRatioBelow.
+    double knockGain = 0.3;
     // An 808-like kick instead of the body: a long tone whose pitch falls
     // from 110 Hz towards 45 Hz, crossing 70 Hz (into the lowest groove
     // band) 60 ms after the click and settling there by about 120 ms.
@@ -187,6 +196,16 @@ void addEightOhEight(Track &track, double at)
     });
 }
 
+// The knock of a kick's beater: 300 and 900 Hz, gone in about 20 ms.
+void addKnock(Track &track, double at, double gain)
+{
+    add(track, at, at + 0.03, [at, gain](double t) {
+        const double since = t - at;
+        return gain * std::exp(-since / 0.005)
+               * (std::sin(2.0 * std::numbers::pi * 300.0 * since) + std::sin(2.0 * std::numbers::pi * 900.0 * since));
+    });
+}
+
 void addHat(Track &track, double at, double gain = 0.3)
 {
     add(track, at, at + 0.06, [at, gain](double t) {
@@ -218,6 +237,9 @@ Track make(const Recipe &recipe)
             continue;
         }
         addClick(track, at, recipe.clickGain);
+        if (recipe.knockGain > 0.0) {
+            addKnock(track, at, recipe.knockGain);
+        }
         if (recipe.eightOhEight) {
             addEightOhEight(track, at);
         } else if (recipe.body && recipe.slowDecay) {
@@ -232,7 +254,7 @@ Track make(const Recipe &recipe)
             addHat(track, at + recipe.hatAt * period, recipe.hatGain);
         }
         if (recipe.bassBetween) {
-            addBody(track, at + recipe.bassAt * period + 0.03, 45.0, 0.8);
+            addBody(track, at + recipe.bassAt * period + 0.03, 45.0, recipe.bassGain);
         }
         if (recipe.sixteenthHats > 0.0) {
             for (const double sixteenth : {0.25, 0.5, 0.75}) {
@@ -428,6 +450,77 @@ void aGridThatDoesNotFitIsRefused()
     const double half = 30000.0 / recipe.bpm;
     const MixMeasures m = measureMix(track.samples, track.rate, shifted(track.beats, half));
     check(m.error == "grid does not fit", "a grid half a beat out: refused (" + m.error + ")");
+}
+
+// Whether the on-beat ratio refused a grid and the older rules did not:
+// the reach's edge, the lookout (kicks stronger out to 150 ms) and the
+// low end half a beat away, each judged by the meter on its own cut; and
+// the statistics those judged by kept on the result.
+bool refusedByTheRatioAlone(const MixMeasures &m)
+{
+    const MixGridFit &f = m.gridFit;
+    return m.error == "grid does not fit" && gridOffTheBeat(m) && f.refusedByTheOnBeatRatio && !f.refusedAtTheReachsEdge
+           && !f.refusedByTheLookout && !f.refusedByTheLowEnd && f.kicksWithinReach && f.lowOnTheBeat && f.lowInBothPlaces;
+}
+
+std::string gridFitText(const MixMeasures &m)
+{
+    const MixGridFit &f = m.gridFit;
+    return "ratio " + number(m.gridOnBeatRatio.value_or(-1.0)) + ", lookout " + number(f.kicksWithinReach.value_or(-1.0))
+           + ", low end " + number(f.lowOnTheBeat.value_or(-1.0)) + " of " + number(f.lowInBothPlaces.value_or(-1.0))
+           + ", refused by edge/lookout/low/ratio " + std::to_string(f.refusedAtTheReachsEdge)
+           + std::to_string(f.refusedByTheLookout) + std::to_string(f.refusedByTheLowEnd)
+           + std::to_string(f.refusedByTheOnBeatRatio) + "; " + m.error;
+}
+
+// Four on the floor with a hat AND a bass note on every off-beat, the
+// bass as loud as the kick's body: half a beat out, the grid's beats fall
+// on the hats with the bass's rise behind them, so the low end rises as
+// much on the beat as half a beat away and that alone does not tell, nor
+// do the kicks (attacks with the low end climbing after them: 0.59 of
+// those halfway). The picture does: from 70 to 1500 Hz the kick's knock
+// is on the beat and the hat's lower partial off it. Measured on its
+// grid, refused half a beat out either way, at every tempo tried.
+void aGridHalfABeatOutOnOffBeatBassIsRefused()
+{
+    for (const double bpm : {122.0, 128.0, 140.0}) {
+        Recipe recipe;
+        recipe.bpm = bpm;
+        recipe.bassBetween = true;
+        const Track track = make(recipe);
+        const MixMeasures on = measured(track);
+        check(on.error.empty() && on.kickSteady && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
+              number(bpm) + " BPM, off-beat hats and bass, on its grid: measured, on the beat ("
+                  + number(on.gridOnBeatRatio.value_or(-1.0)) + "; " + on.error + ")");
+        const double half = 30000.0 / bpm;
+        for (const double ms : {half, -half}) {
+            const MixMeasures out = measureMix(track.samples, track.rate, shifted(track.beats, ms));
+            check(refusedByTheRatioAlone(out) && !out.kickLagMs && !out.hasGroove,
+                  number(bpm) + " BPM, off-beat hats and bass, grid " + number(ms)
+                      + " ms out: refused by the on-beat ratio alone, its ratio kept (" + gridFitText(out) + ")");
+        }
+    }
+}
+
+// A thin kick whose body is in 70 to 150 Hz (100 Hz) on the beat, and a
+// clean sub note (45 Hz) on every off-beat under the off-beat hat: the
+// attack with the sub's climb behind it is what the kicks' stack takes
+// for the kick, half a beat from it. The picture's 70 to 1500 Hz say the
+// beat is where the kick is: measured on its grid, refused half a beat
+// out.
+void aSubUnderTheOffBeatHatIsNoKick()
+{
+    Recipe recipe;
+    recipe.bodyHz = 100.0;
+    recipe.bassBetween = true;
+    const Track track = make(recipe);
+    const MixMeasures on = measured(track);
+    check(on.error.empty() && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
+          "a thin kick and an off-beat sub, on its grid: measured (" + number(on.gridOnBeatRatio.value_or(-1.0)) + "; "
+              + on.error + ")");
+    const MixMeasures out = measureMix(track.samples, track.rate, shifted(track.beats, 240.0));
+    check(refusedByTheRatioAlone(out),
+          "a thin kick and an off-beat sub, half a beat out: refused by the on-beat ratio alone (" + gridFitText(out) + ")");
 }
 
 void aGridThatIsNoGridIsRefused()
@@ -1158,6 +1251,11 @@ std::vector<std::pair<std::string, MixMeasures>> resultsNow()
     const Track house = make(recipe);
     now.emplace_back("refused-grid-75ms", measureMix(house.samples, house.rate, shifted(house.beats, 75.0)));
     now.emplace_back("refused-half-beat", measureMix(house.samples, house.rate, shifted(house.beats, 240.0)));
+    recipe.bassBetween = true;
+    const Track offBeatBass = make(recipe);
+    now.emplace_back("refused-half-beat-off-beat-bass",
+                     measureMix(offBeatBass.samples, offBeatBass.rate, shifted(offBeatBass.beats, 240.0)));
+    recipe = Recipe{};
     recipe.padOnly = true;
     now.emplace_back("refused-no-beat", measured(make(recipe)));
     // Measured though it has no beat: the no-beat test's known weakness.
@@ -1192,7 +1290,7 @@ std::string lineFor(const std::string &name, const MixMeasures &m)
     out << " noBody=" << m.kickWithoutBodyShare << " steady=" << m.kickSteady << " offset=" << m.gridOffsetMs
         << " beat=" << m.beatMs << " lowEnd=" << (m.kickLowEndMs ? *m.kickLowEndMs : -1.0)
         << " onset=" << (m.kickOnsetMs ? *m.kickOnsetMs : -1.0)
-        << " groove=" << m.hasGroove;
+        << " onBeat=" << (m.gridOnBeatRatio ? *m.gridOnBeatRatio : -1.0) << " groove=" << m.hasGroove;
     for (const auto &band : m.groove) {
         for (const float value : band) {
             out << ' ' << value;
@@ -1353,6 +1451,8 @@ int main(int argc, char **argv)
     aChangingTempoIsFollowed();
     theGridMayBeOffTheAttacks();
     aGridThatDoesNotFitIsRefused();
+    aGridHalfABeatOutOnOffBeatBassIsRefused();
+    aSubUnderTheOffBeatHatIsNoKick();
     aGridThatIsNoGridIsRefused();
     piecesGiveTheWhole();
     everyRateGivesTheLag();

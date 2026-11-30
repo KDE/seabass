@@ -49,15 +49,19 @@ namespace musicanalyze
 // in the audio (a grid made on another decoder, say): the measure finds
 // that offset itself, from where the kicks rise most near the beats, so
 // two grids of one track a few ms apart give the same result. A grid
-// further off than that, or half a beat out (the low end rising far more
-// between the beats than on them), is refused; so is audio on which no
-// attack stands out from its surroundings on the grid (no beat). That is
-// a weak test: a held chord with a slow swell is still measured. The half
-// beat rule is weak too, a known limit: of 96 tracks with one grid known
-// to be wrong, the wrong grid was refused on 10 (the others are measured
-// without notice, a wrong lag and a turned picture). Its threshold was
-// set on grids that sit on the click, and is to be set again on tracks
-// with a grid known to be wrong (#177).
+// further off than that is refused; so is one half a beat out, where the
+// picture's bands from 70 to 1500 Hz rise less near its beats than near
+// the half beats (gridOnBeatRatio under MixOnBeatRatioBelow), or the low
+// end rises far more half a beat away; and so is audio on which no attack
+// stands out from its surroundings on the grid (no beat). That is a weak
+// test: a held chord with a slow swell is still measured. A known limit:
+// about 1 in 10 grids half a beat out still reads over the cut and is
+// measured without notice (a wrong lag and a turned picture), and 3 of
+// 126 grids heard as right on hard, varied music read under it and are
+// refused (MixOnBeatRatioBelow says what was measured); a kick with
+// nothing between 70 and 1500 Hz under hats with a partial there can read
+// off the beat on its own grid; grids that move, and grids of another
+// tempo, were not tried.
 //
 // All filtering is done forward and backward (zero phase), so nothing is
 // moved in time: a lag is a time, and a filter that delayed one band
@@ -86,7 +90,9 @@ namespace musicanalyze
 // kick's body is halfway up is kept (kickOnsetMs); audio on which no
 // attack stands out is refused; a grid is taken up to 65.3 ms off (59.4
 // before), and its offset is the kicks' where loud hats sit near them.
-inline constexpr int MixRevision = 4;
+// 5: the on-beat ratio is measured and kept (gridOnBeatRatio), and a grid
+// whose ratio reads half a beat out is refused.
+inline constexpr int MixRevision = 5;
 
 inline constexpr int MixRate = 22050;
 // The rates taken. Below 22050 Hz the attack band (2 to 8 kHz) is not
@@ -109,6 +115,40 @@ inline constexpr std::size_t MixPeakBytesPerMinute = std::size_t{20} * 1024 * 10
 inline constexpr int GrooveBands = 5;
 inline constexpr int GrooveSteps = 96;
 using GroovePicture = std::array<std::array<float, GrooveSteps>, GrooveBands>;
+
+// What the rules that refuse a grid as "grid does not fit" measured: kept
+// on a measured result and on one refused so, so that refusals can be
+// counted at another threshold. None where a rule was not reached (audio
+// refused before it, or nothing to divide by).
+struct MixGridFit
+{
+    // The kicks (attack rises weighed by the low end's climb after them)
+    // at their best within 65 ms of the beats, against their best within
+    // 150 ms: refused under 0.25.
+    std::optional<double> kicksWithinReach;
+    // The same best against the kicks' best within 65 ms of the places
+    // halfway between the beats. Not judged (it takes an off-beat hat
+    // over a sub note for a kick); kept to compare.
+    std::optional<double> kicksOnTheBeat;
+    // Each band's rises in the picture within two steps of the beats,
+    // against those within two steps of the half beats; none where either
+    // is empty.
+    std::array<std::optional<double>, GrooveBands> bandOnTheBeat{};
+    // The 30 to 150 Hz rises in the picture's steps at the beats (one
+    // before to four after) against those half a beat away: refused under
+    // 0.3, where the two places hold 1 or more of the two bands' 2
+    // (lowInBothPlaces). Only where there is a picture.
+    std::optional<double> lowOnTheBeat;
+    std::optional<double> lowInBothPlaces;
+    // Which rules refused the grid (any of them; none where measured):
+    // the attacks' offset at the edge of its 65 ms reach, the kicks
+    // stronger out to 150 ms (kicksWithinReach), the low end half a beat
+    // away (lowOnTheBeat), the on-beat ratio (MixMeasures::gridOnBeatRatio).
+    bool refusedAtTheReachsEdge = false;
+    bool refusedByTheLookout = false;
+    bool refusedByTheLowEnd = false;
+    bool refusedByTheOnBeatRatio = false;
+};
 
 struct MixMeasures
 {
@@ -166,11 +206,56 @@ struct MixMeasures
     // usable" (a time that is no number, out of reach, or before the one
     // before it), "no beat found" (no attack stands out on the grid; a
     // held chord with a slow swell is still measured),
-    // "grid does not fit" (the attacks far from it, or it half a beat
-    // out), "finished" (finish() asked twice, or of a meter moved from).
+    // "grid does not fit" (the attacks far from it, or it half a beat out
+    // by its on-beat ratio or the low end), "finished" (finish() asked
+    // twice, or of a meter moved from).
     std::string error;
+    // Whether the grid is on the beat or half a beat out, from the
+    // picture: the geometric mean of MixGridFit::bandOnTheBeat over the
+    // bands 70-150, 150-400 and 400-1500 Hz (those of them there, two at
+    // least; none where fewer). Over 1, on the beat; under
+    // MixOnBeatRatioBelow, half a beat out (gridOffTheBeat()). Kept where
+    // measured, and where refused as "grid does not fit".
+    std::optional<double> gridOnBeatRatio;
+    // Set where measured, and where refused as "grid does not fit".
+    MixGridFit gridFit;
     int revision = MixRevision;
 };
+
+// A grid whose on-beat ratio is under this is half a beat out, and is
+// refused as "grid does not fit"; the ratio is kept either way, so a
+// caller may judge it otherwise. Measured on pictures of revision 4 on
+// tracks the bands were not chosen on, by another analysis: on 1,024
+// tracks of five sets (a collection's 573 held back, 240 CD rips, three
+// playlists of 211) whose grids two analysers agree on within 3 ms, none
+// under 0.8, four under 0.9, eleven under 1.0; of the collection's 714
+// held back, the 22 under 0.8 were all tracks whose two analysers' grids
+// lie half a beat apart, and nothing else; on kinds without a kick on
+// every beat (hip-hop, breakbeat, drum and bass, reggae, 2-step, dubstep
+// and EDM halftime, shuffle, jazz swing, trap, footwork: 138 tracks)
+// three under 0.9, two of them with the other grid half a beat away;
+// on the hardest tracks outside the collection (tempo disputes), of 126
+// grids heard as right 3 read under 0.8 (5 under 0.9), of 12 heard as
+// wrong 4. Heard in the collection: every wrong grid (31 recordings, the
+// two cuts of one counted as two) reads 0.83 or lower, every right one
+// (35) 0.95 or higher; among them a grid two analysers agree on that was
+// heard half a beat out (0.83), and three that the kicks' stack would have
+// refused, heard on the beat. So 0.9 would catch every wrong grid heard
+// there, but on other music it would refuse more right ones: the cut
+// stays at 0.8, and the ratio is kept for a later decision. This
+// library's own lab (751 tracks of the collection, their grids taken as
+// right and moved half a beat as wrong; the 32 heard ones apart): none of
+// 719 own grids under 0.8 (0.832 the lowest, the one heard out), 624 of
+// 719 moved caught; of 29 heard recordings, no right grid refused and 27
+// of 29 wrong caught (the bands were chosen on those). Known limits:
+// about 1 in 10 grids half a beat out of this kind still reads 0.8 or
+// more and is measured; grids that move, and grids of another tempo
+// (twice, two thirds), were not tried.
+inline constexpr double MixOnBeatRatioBelow = 0.8;
+
+// Whether a result's grid reads half a beat out (gridOnBeatRatio under
+// MixOnBeatRatioBelow); false where there is no ratio.
+bool gridOffTheBeat(const MixMeasures &m);
 
 // Whether audio at this rate is measured (a caller can ask before it
 // decodes a whole file for "unsupported sample rate").

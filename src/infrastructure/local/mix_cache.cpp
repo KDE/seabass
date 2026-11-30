@@ -10,6 +10,7 @@
 #include <cmath>
 #include <exception>
 #include <fstream>
+#include <limits>
 #include <locale>
 #include <sstream>
 #include <system_error>
@@ -69,6 +70,8 @@ constexpr double MostLagMs = 100.0;
 constexpr double MostOffsetMs = 100.0;
 constexpr double MostLowEndMs = 200.0;
 constexpr double MostBeatMs = 5000.0;
+// The refusal that keeps the grid's on-beat ratio beside its error.
+constexpr const char *NotFitting = "grid does not fit";
 
 // Not std::stod: that follows the global C locale, which Qt sets from
 // the environment, and a comma locale would stop at the '.'.
@@ -142,6 +145,17 @@ std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string
     }
     m.revision = static_cast<int>(*parsedRevision);
     m.error = text("error").value_or("");
+    // The grid's on-beat ratio, kept on a grid refused as not fitting too
+    // (and on no other refusal): a ratio of rises, above 0 and of any size
+    // (audio with nothing near the half beats reads as high as a float
+    // holds).
+    if ((m.error.empty() || m.error == NotFitting) && text("onbeat") && !text("onbeat")->empty()) {
+        const auto ratio = parseDouble(*text("onbeat"));
+        if (!ratio || !(*ratio > 0.0)) {
+            return std::nullopt;
+        }
+        m.gridOnBeatRatio = ratio;
+    }
     if (!m.error.empty()) {
         return m;
     }
@@ -367,6 +381,16 @@ std::string MixCache::lineFor(const std::string &relativePath, long long sizeByt
                                               {"mtime", std::to_string(mtimeSeconds)},
                                               {"revision", std::to_string(measures.revision)},
                                               {"error", measures.error}};
+    // The on-beat ratio where measured or refused as not fitting, to every
+    // digit a double holds, so it reads back the same: one a hair under
+    // MixOnBeatRatioBelow is not read back on it.
+    if (measures.gridOnBeatRatio && (measures.error.empty() || measures.error == NotFitting)) {
+        std::ostringstream oss;
+        oss.imbue(std::locale::classic());
+        oss.precision(std::numeric_limits<double>::max_digits10);
+        oss << *measures.gridOnBeatRatio;
+        fields["onbeat"] = oss.str();
+    }
     if (measures.error.empty()) {
         fields["lag"] = measures.kickLagMs ? toText(*measures.kickLagMs, 3) : std::string();
         fields["spread"] = measures.kickSpreadMs ? toText(*measures.kickSpreadMs, 3) : std::string();

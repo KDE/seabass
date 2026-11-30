@@ -6128,6 +6128,15 @@ if(TARGET seabass_audio_qt)
         ${CMAKE_SOURCE_DIR}/tests/fixtures/mix/bad_grid.tsv)
     set_tests_properties(mix_measure_refuses_a_bad_grid PROPERTIES PASS_REGULAR_EXPRESSION "bad_grid.tsv:2: not a beat"
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # --stats keeps what the grid-fit rules measured on a refused grid, and
+    # which refused it, the on-beat ratio among them: a click track (a
+    # click every 500 ms from 1 s) on a grid half a beat out of it.
+    add_test(NAME mix_measure_stats_on_a_refused_grid COMMAND mix_measure --stats
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick/Contents/UnknownArtist/UnknownAlbum/beats-A-notag-44100.mp3
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/mix/clicks_half_beat_out.tsv)
+    set_tests_properties(mix_measure_stats_on_a_refused_grid PROPERTIES PASS_REGULAR_EXPRESSION
+        "\"error\":\"grid does not fit\".*\"on_beat\":[0-9][^,]*,\"kicks_within_reach\":[0-9][^,]*,\"kicks_on_the_beat\":[0-9][^,]*,\"low_on_the_beat\":[0-9][^,]*,\"low_in_both_places\":[0-9][^,]*,\"band_on_the_beat\":\\[[^]]*\\],\"refused_by\":\\[[^]]*\"on_beat\""
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 # Phase 1's benchmark: rekordbox's grids against Engine's on a stick, and
