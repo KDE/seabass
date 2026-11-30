@@ -25,6 +25,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 
 namespace seabass::gui
 {
@@ -49,6 +50,23 @@ struct PlaylistFile
     std::vector<std::string> analysisFiles;
 };
 
+// A row of rekordbox's libraries naming an analysis file, as the reverse
+// index below keeps it: the audio file it names and how it is shown.
+struct NamingRow
+{
+    std::string filePath;
+    std::string title;
+    std::string artist;
+};
+
+// The key of an analysis file's set, the same for its .DAT, .EXT and .2EX
+// (rekordbox::analysisFileSetKeys(), export.pdb's lookup's own rule).
+std::string analysisSetKey(const std::string &analysisFile)
+{
+    const std::vector<std::string> keys = infrastructure::rekordbox::analysisFileSetKeys(analysisFile);
+    return keys.empty() ? std::string() : keys.front();
+}
+
 struct StickPlaylist
 {
     std::string refusal;
@@ -56,6 +74,11 @@ struct StickPlaylist
     QString pioneerRoot;
     QString enginePath;
     std::vector<PlaylistFile> files;
+    // At full detail: every row of export.pdb and exportLibrary.db that
+    // names an analysis file, by analysisSetKey(), whatever audio file it
+    // names (none included). Made once per read, so a playlist of hundreds
+    // asks it per track without reading the catalogs again.
+    std::map<std::string, std::vector<NamingRow>> rowsByAnalysisFile;
 };
 
 std::atomic<int> &catalogReads()
@@ -163,6 +186,19 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
     for (const std::string &key : order) {
         out.files.push_back(files.at(key));
     }
+    if (full) {
+        for (const auto *catalog : {&read.catalogs.rekordbox, &read.catalogs.oneLibrary}) {
+            if (!*catalog) {
+                continue;
+            }
+            for (const domain::Track &row : **catalog) {
+                if (!row.analysisFile.empty()) {
+                    out.rowsByAnalysisFile[analysisSetKey(row.analysisFile)].push_back(
+                        {row.filePath, row.title, row.artist});
+                }
+            }
+        }
+    }
     return out;
 }
 
@@ -261,6 +297,73 @@ std::string otherAnalysisFileOf(const PlaylistFile &file, const infrastructure::
     return {};
 }
 
+// Whether a row naming `rowFile` is a row of the audio file `file`, by
+// the rule PdbRowWriter::trackIdsForFile() finds a file's rows by (#152):
+// the same normalizedPathKey, unless the stick's folders say the two
+// spellings are two files. A row naming no audio file is another's: what
+// it shows is not known to be this track's.
+bool rowOfFile(const std::string &rowFile, const std::string &file, infrastructure::paths::FolderNames &folders)
+{
+    if (rowFile.empty() || file.empty()
+        || application::normalizedPathKey(rowFile) != application::normalizedPathKey(file)) {
+        return false;
+    }
+    if (infrastructure::paths::spelledAlike(rowFile, file)) {
+        return true;
+    }
+    const std::optional<bool> same = infrastructure::paths::sameFileOnStick(rowFile, file, folders);
+    return !same || *same;
+}
+
+// A track as the page names one: "\"Title, Artist\"", the file's name
+// where the row has no title.
+std::string trackWords(const NamingRow &row)
+{
+    if (row.filePath.empty() && row.title.empty()) {
+        return "a row that names no audio file";
+    }
+    const std::string title = row.title.empty() ? pathToUtf8(pathFromUtf8(row.filePath).filename()) : row.title;
+    return "\"" + (row.artist.empty() ? title : title + ", " + row.artist) + "\"";
+}
+
+// Why the track cannot get its kept analysis files back because a row of
+// another audio file names one of them (#162), naming that track; empty
+// on an ordinary stick. Its grid and waveform would change with this
+// track's, its tempo and key would not, and the save would name this
+// track alone: unsure means conflict, so the track is left as it is
+// (RestoreAnalysisChange refuses it at the save too).
+std::string sharedWithAnotherTrack(const PlaylistFile &file, const infrastructure::local::KeptRekordboxAnalysis &kept,
+                                   const StickPlaylist &stick, infrastructure::paths::FolderNames &folders)
+{
+    for (const auto &set : kept.files) {
+        const auto naming = stick.rowsByAnalysisFile.find(analysisSetKey(set.datPath));
+        if (naming == stick.rowsByAnalysisFile.end()) {
+            continue;
+        }
+        std::vector<const NamingRow *> others;
+        std::set<std::string> seen;
+        for (const NamingRow &row : naming->second) {
+            if (!rowOfFile(row.filePath, file.filePath, folders)
+                && seen.insert(row.filePath.empty() ? std::string() : application::normalizedPathKey(row.filePath)).second) {
+                others.push_back(&row);
+            }
+        }
+        if (others.empty()) {
+            continue;
+        }
+        if (others.size() == 1) {
+            return "its analysis file " + set.datPath + " is also the analysis file of " + trackWords(*others.front())
+                   + ", so restoring it would change that track's beat grid and waveform too; Seabass leaves both as "
+                     "they are";
+        }
+        return "its analysis file " + set.datPath + " is also the analysis file of " + trackWords(*others.front())
+               + " and " + std::to_string(others.size() - 1) + (others.size() == 2 ? " more track" : " more tracks")
+               + ", so restoring it would change their beat grids and waveforms too; Seabass leaves them all as they "
+                 "are";
+    }
+    return {};
+}
+
 }  // namespace
 
 bool SeabassGridsOnStick::knows(const fs::path &root, const std::string &grid)
@@ -300,6 +403,9 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
     prepared.tracks = static_cast<int>(stick.files.size());
     infrastructure::local::StickKeptRekordboxAnalysisStore rekordboxKept(stick.root);
     SeabassGridsOnStick seabassGrids;
+    // The stick's folders as listed, for telling two spellings of a path
+    // apart (#152), read once for the whole request.
+    infrastructure::paths::FolderNames folders;
     std::vector<std::shared_ptr<RestoreAnalysisChange>> changes;
     for (const PlaylistFile &file : stick.files) {
         cancel.throwIfCancelled();
@@ -349,6 +455,11 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
                 {file.filePath, "its rows name other analysis files (" + other
                                     + ") than the ones its original was kept from, so the kept original cannot be "
                                       "put back; it can only be removed in Free Up Space"});
+            continue;
+        }
+        // Rows of other audio files naming a file to be put back.
+        if (const std::string shared = sharedWithAnotherTrack(file, found.entry, stick, folders); !shared.empty()) {
+            prepared.leftAlone.push_back({file.filePath, shared});
             continue;
         }
         std::string engineDamaged;

@@ -208,6 +208,90 @@ std::vector<std::int64_t> writeOneLibraryRow(infrastructure::onelibrary::OneLibr
     return rows;
 }
 
+std::optional<RowOfAnotherFile> rowOfAnotherFileNaming(const std::vector<std::string> &datPaths,
+                                                       const std::string &pioneerRoot, const std::string &audioFile,
+                                                       const infrastructure::rekordbox::PdbRowWriter *pdb,
+                                                       const std::vector<std::uint32_t> &ownPdbIds,
+                                                       infrastructure::onelibrary::OneLibraryCueWriter *oneLibrary,
+                                                       const std::vector<std::int64_t> &ownContentIds)
+{
+    if (pdb) {
+        for (const std::string &dat : datPaths) {
+            for (const std::uint32_t id : pdb->trackIdsNamingAnalysisFile(dat)) {
+                if (std::find(ownPdbIds.begin(), ownPdbIds.end(), id) != ownPdbIds.end()) {
+                    continue;
+                }
+                // Only now, for the words: the stored path of that row.
+                RowOfAnotherFile row{"rekordbox", dat, {}};
+                for (const auto &[rowId, path] : pdb->trackFilePaths()) {
+                    if (rowId == id) {
+                        row.audioFile = path;
+                        break;
+                    }
+                }
+                return row;
+            }
+        }
+    }
+    if (oneLibrary) {
+        // A row the keyed lookup left out may still be the track's own in
+        // another spelling: contentIdsForFile() takes the exact spelling
+        // alone where there is one, so a row storing "/Contents/x/track.mp3"
+        // beside "/Contents/X/Track.mp3" is not among `ownContentIds`. It
+        // is the track's own by the rule export.pdb's rows are found by
+        // (PdbRowWriter::trackIdsForFile(), and the restore's prepare): the
+        // stored path joined as the readers join it has the audio file's
+        // normalizedPathKey, and the stick's folders do not say two files.
+        const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(pioneerRoot);
+        infrastructure::paths::FolderNames folders;
+        const auto ofTheFile = [&](const std::optional<std::string> &stored) {
+            if (!stored) {
+                return false;
+            }
+            std::string joined;
+            try {
+                joined = infrastructure::rekordbox::trackFilePathOnStick(stickRoot, *stored);
+                if (application::normalizedPathKey(joined) != application::normalizedPathKey(audioFile)) {
+                    return false;
+                }
+            } catch (const std::exception &) {
+                return false;
+            }
+            if (infrastructure::paths::spelledAlike(joined, audioFile)) {
+                return true;
+            }
+            const std::optional<bool> same = infrastructure::paths::sameFileOnStick(joined, audioFile, folders);
+            return !same || *same;
+        };
+        for (const std::string &dat : datPaths) {
+            // The files of the set as a cue write names them (the .EXT, and
+            // the .DAT when it is on the stick), which is how the writer
+            // tells a row naming them, by its .EXT or its .DAT.
+            const std::vector<std::string> files = infrastructure::rekordbox::rekordboxCueFilesFor(pioneerRoot, dat);
+            for (const std::int64_t id : oneLibrary->contentIdsSharingFiles(audioFile, files)) {
+                if (std::find(ownContentIds.begin(), ownContentIds.end(), id) != ownContentIds.end()) {
+                    continue;
+                }
+                const std::optional<std::string> stored = oneLibrary->storedPathOf(id);
+                if (!ofTheFile(stored)) {
+                    return RowOfAnotherFile{"onelibrary", dat, stored.value_or(std::string())};
+                }
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+QString rowOfAnotherFileWords(const RowOfAnotherFile &row)
+{
+    if (row.audioFile.empty()) {
+        return QStringLiteral("a row that names no audio file");
+    }
+    const std::size_t slash = row.audioFile.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? row.audioFile : row.audioFile.substr(slash + 1);
+    return QStringLiteral("\"%1\"").arg(QString::fromStdString(name.empty() ? row.audioFile : name));
+}
+
 QString mirrorCuesToSharingRowsOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mirror,
                                          const std::string &filePath, const std::vector<std::string> &written,
                                          const std::vector<domain::CuePoint> &cues, SaveContext &ctx,

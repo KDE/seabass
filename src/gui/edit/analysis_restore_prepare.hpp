@@ -84,7 +84,11 @@ struct SeabassGridsOnStick
 // playlist has anything of Analyse again's kept. A track whose grid was
 // changed outside Seabass since its original was kept, or whose rows name
 // other analysis files than the ones its original was kept from, is left
-// out, with that reason, and never staged. Where rekordbox's libraries
+// out, with that reason, and never staged; so is a track one of whose kept
+// analysis files a row of another audio file names in either rekordbox
+// library (#162), the reason naming that track: restoring it would change
+// that track's grid and waveform too. The rows naming each analysis file
+// are indexed once per request from the catalogs read. Where rekordbox's libraries
 // hold different cue points for a track, its review says why its cue
 // points cannot go back (CueReview::cuesCannotMove) and its switch stays
 // off. Reads the stick and writes nothing: not for

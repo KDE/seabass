@@ -58,6 +58,13 @@ namespace seabass::gui
 //   other analysis files now (prepareAnalysisRestore() leaves such a
 //   track out before it is staged), or the .DAT names another audio file
 //   than the kept one did (an export reused the folder);
+// - a row of another audio file, in export.pdb or exportLibrary.db, names
+//   one of the analysis files to be put back (rowOfAnotherFileNaming():
+//   another file by the keyed lookups that find the track's own rows):
+//   that track's grid and waveform would change with this one's and its
+//   tempo and key would not. The summary names both tracks
+//   (prepareAnalysisRestore() leaves such a track out before it is staged;
+//   this is the same check at the save, which a row added since meets);
 // - the kept entry's record is missing or cannot be read: Seabass cannot
 //   tell its own grids from one changed since;
 // - the grid in any of the track's kept .DAT files is neither one Seabass

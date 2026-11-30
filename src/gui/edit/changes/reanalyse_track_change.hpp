@@ -110,7 +110,10 @@ namespace seabass::gui
 // moves anywhere, the grid part still applies, and the log and the
 // save's summary say why. A track whose rows name an analysis file that
 // was not the track's when it was analysed (so not declared for backup)
-// is left alone whole.
+// is left alone whole; so is one an analysis file of which a row of
+// another audio file names (#162, rowOfAnotherFileNaming()), as that
+// track's grid and waveform would change with it, and the summary names
+// both tracks.
 //
 // Every grid of every library is written before any cue. An Engine row
 // the plan moved cues on that does not take the new grid when it is

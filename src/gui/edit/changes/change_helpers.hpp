@@ -119,6 +119,51 @@ std::vector<std::int64_t> writeOneLibraryRow(infrastructure::onelibrary::OneLibr
                                              std::int64_t contentId, const std::vector<domain::CuePoint> &cues,
                                              const std::vector<infrastructure::rekordbox::MovedCue> &moved = {});
 
+// A row of another audio file naming an analysis file a change is about
+// to write (#162): its beat grid and waveform would change with the
+// track's, its tempo and key would not, and the save would name only the
+// track. The rule "unsure means conflict" leaves such a track as it is.
+struct RowOfAnotherFile
+{
+    // "rekordbox" (export.pdb) or "onelibrary" (exportLibrary.db).
+    std::string library;
+    // The analysis file it names, as the change spells it ("/PIONEER/...").
+    std::string datPath;
+    // The audio file the row stores, as stored; empty when it stores none.
+    std::string audioFile;
+};
+// The first row naming one of `datPaths` or a sibling of one (.EXT, .2EX)
+// that is not one of the track's own: in export.pdb through `pdb` (the
+// save's writer, its row index read once for every track:
+// PdbRowWriter::trackIdsNamingAnalysisFile()), any row not among
+// `ownPdbIds`; in OneLibrary through `oneLibrary`, found by the analysis
+// file each row names whatever path it stores
+// (OneLibraryCueWriter::contentIdsSharingFiles()), any row not among
+// `ownContentIds` whose stored path is not the audio file's either. The
+// own rows are the ones the change found for its audio file by the keyed
+// lookups (#152: trackIdsForFile(), contentIdsForFile()); a OneLibrary
+// row they leave out (contentIdsForFile() takes the exact spelling alone
+// where there is one) is still the track's own when its path, joined as
+// the readers join it, has the file's normalizedPathKey and the stick's
+// folders do not say two files: trackIdsForFile()'s rule, and the
+// restore's prepare's. Such a row shows the grid written, and its tempo
+// and key are not written by the changes, as before #162. A row storing
+// no audio path, or one these rules call another file, is another
+// file's. Either writer may be
+// null (that library is not on the stick). Engine keeps a track's
+// analysis in its own row, never in a file other rows name, and has
+// nothing to look at here. nullopt on an ordinary stick. Throws what the
+// writers throw when the rows cannot be read: the caller cannot tell then.
+std::optional<RowOfAnotherFile> rowOfAnotherFileNaming(const std::vector<std::string> &datPaths,
+                                                       const std::string &pioneerRoot, const std::string &audioFile,
+                                                       const infrastructure::rekordbox::PdbRowWriter *pdb,
+                                                       const std::vector<std::uint32_t> &ownPdbIds,
+                                                       infrastructure::onelibrary::OneLibraryCueWriter *oneLibrary,
+                                                       const std::vector<std::int64_t> &ownContentIds);
+// The other track as the summary names it: "\"t seven.wav\"" by the file
+// name the row stores, or "a row that names no audio file".
+QString rowOfAnotherFileWords(const RowOfAnotherFile &row);
+
 // mirrorCuesOrExplain() for a change to one DeviceLibrary row's cues: the
 // same answers, the cues going only into the rows sharing `written`
 // (mirrorIntoRowsSharingFiles()).

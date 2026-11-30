@@ -124,6 +124,10 @@ struct RestoreNotes
     // something to say about it: the sentences after "On one restored
     // track, ", the same words for each track with the same outcome.
     std::map<QString, QString> restored;
+    // The tracks refused because a row of another audio file names one of
+    // their analysis files, or because whether one does cannot be read:
+    // the summary's whole note, naming the track (and the other).
+    std::map<QString, QString> shared;
 };
 
 RestoreNotes &saveNotesOf(SaveContext &ctx)
@@ -151,6 +155,13 @@ RestoreNotes &saveNotesOf(SaveContext &ctx)
                         : QStringLiteral("%1 tracks kept the analysis they have: they changed since Seabass analysed "
                                          "them, or what was kept no longer belongs to them (the log says why).")
                               .arg(refused));
+            }
+            // One note per track: each names the other track it would
+            // have changed.
+            for (const auto &[id, text] : notes->shared) {
+                if (after.skippedIds.contains(id)) {
+                    ctx.addSummaryNote(text);
+                }
             }
             // One note per reason, with the number of tracks.
             std::map<std::string, int> cuesRefused;
@@ -674,6 +685,53 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                                   + " is neither the original nor one Seabass wrote: it was changed outside Seabass "
                                     "since the original was kept, and Seabass does not write over that");
                 }
+            }
+            // No row of another audio file may name a file about to be put
+            // back (#162): its grid and waveform would change with this
+            // track's, its tempo and key would stay, and the summary would
+            // name this track alone. The rows at the save are what counts,
+            // so a row added since the restore was staged is found here too
+            // (prepareAnalysisRestore() says it before staging).
+            std::vector<std::int64_t> ownContentIds;
+            for (const RowCues &row : oneLibraryRows) {
+                ownContentIds.push_back(std::stoll(row.sourceId));
+            }
+            std::optional<RowOfAnotherFile> another;
+            try {
+                another = rowOfAnotherFileNaming(
+                    m_keptDatPaths, pioneer, m_audioFile, pdbRows ? &*pdbRows : nullptr, pdbIds,
+                    infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer) ? &sharedOneLibraryWriter(ctx, pioneer)
+                                                                                         : nullptr,
+                    ownContentIds);
+            } catch (const std::exception &e) {
+                // Said in its own words: the summary line of refuse() would
+                // say the track changed, which it did not.
+                ctx.log().record(std::string(Label) + ": " + name
+                                 + ": the original analysis not restored, nothing written: Seabass cannot tell whether a "
+                                   "row of another audio file names its analysis files, as the rows cannot be read ("
+                                 + e.what() + ")");
+                saveNotesOf(ctx).shared[id()] =
+                    QStringLiteral("\"%1\" kept the analysis it has: Seabass cannot tell whether another track names "
+                                   "its analysis files, as the rows of rekordbox's libraries cannot be read.")
+                        .arg(subject());
+                return ChangeOutcome::skip();
+            }
+            if (another) {
+                const std::string library = another->library == "rekordbox" ? "export.pdb" : "exportLibrary.db";
+                ctx.log().record(std::string(Label) + ": " + name
+                                 + ": the original analysis not restored, nothing written: a row in " + library
+                                 + " of another audio file ("
+                                 + (another->audioFile.empty() ? std::string("it names none") : another->audioFile)
+                                 + ") names its analysis file " + another->datPath
+                                 + ", and that track's beat grid and waveform would change with it");
+                saveNotesOf(ctx).shared[id()] =
+                    QStringLiteral("\"%1\" kept the analysis it has: another track, %2, names the same analysis file "
+                                   "in %3, and restoring \"%1\" would change that track's beat grid and waveform too. "
+                                   "Seabass left both as they are.")
+                        .arg(subject(), rowOfAnotherFileWords(*another),
+                             another->library == "rekordbox" ? QStringLiteral("DeviceLibrary")
+                                                             : QStringLiteral("Device Library Plus"));
+                return ChangeOutcome::skip();
             }
         }
 

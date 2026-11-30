@@ -302,6 +302,10 @@ struct ReanalysisNotes
     // file that was not the track's when it was analysed.
     std::map<QString, bool> rowsChanged;
     std::map<QString, bool> undeclaredFile;
+    // The tracks left alone because a row of another audio file names one
+    // of the analysis files to be written (#162): the summary's whole note,
+    // naming both tracks.
+    std::map<QString, QString> sharedFile;
 };
 
 ReanalysisNotes &saveNotesOf(SaveContext &ctx)
@@ -385,6 +389,11 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                                             "now names an analysis file that was not its own when it was analysed, "
                                             "and Seabass left them as they were. Analyse them again.")
                                  .arg(n));
+            }
+            for (const auto &[id, text] : notes->sharedFile) {
+                if (after.skippedIds.contains(id)) {
+                    ctx.addSummaryNote(text);
+                }
             }
             if (const int n = skipped(notes->cannotTellRecord); n > 0) {
                 ctx.addSummaryNote(
@@ -1170,6 +1179,68 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                           "were looked at (" + std::to_string(lookedAt.size()) + " then, "
                           + std::to_string(toWriteIds.size()) + " now)");
                 saveNotesOf(ctx).rowsChanged[id()] = true;
+                return ChangeOutcome::skip();
+            }
+        }
+        // No row of another audio file may name a file about to be written
+        // (#162), as Restore original analysis refuses it: that track's
+        // grid and waveform would change with this one's, its tempo and
+        // key would not, and the summary would name this track alone. The
+        // track's own rows are the ones looked at above; export.pdb is the
+        // save's own where rekordbox's rows are written, else as the first
+        // Analyse again of the save found it. That copy is enough today: a
+        // row that names an analysis file other rows name can only be one
+        // the stick came with, as no change of Seabass points a row at an
+        // existing analysis file (PdbRowWriter::addTrack() refuses one, and
+        // no change rewrites an analyze_path), so a change earlier in the
+        // save cannot have made one.
+        if (!toWrite.empty() && !pioneer.empty()) {
+            std::vector<std::string> datPaths;
+            for (const MergedFiles &m : toWrite) {
+                datPaths.push_back(m.datPath);
+            }
+            std::vector<std::int64_t> ownContentIds;
+            for (const RowCues &row : oneLibraryRows) {
+                ownContentIds.push_back(std::stoll(row.sourceId));
+            }
+            const infrastructure::rekordbox::PdbRowWriter *pdb = pdbRows ? &*pdbRows : nullptr;
+            if (!pdb && isFile(exportPdbUnder(pioneer))) {
+                pdb = &ctx.sharedForWholeSave<PdbRowsByFile>(
+                              "track-reanalysis:pdb-rows:" + application::normalizedPathKey(pioneer),
+                              [&]() { return std::make_unique<PdbRowsByFile>(exportPdbUnder(pioneer)); })
+                           .writer;
+            }
+            std::optional<RowOfAnotherFile> another;
+            try {
+                another = rowOfAnotherFileNaming(
+                    datPaths, pioneer, m_audioFile, pdb, pdbIdsLookedAt,
+                    infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer) ? &sharedOneLibraryWriter(ctx, pioneer)
+                                                                                         : nullptr,
+                    ownContentIds);
+            } catch (const std::exception &e) {
+                leftAlone(std::string("left as it is, nothing written: Seabass cannot tell whether a row of another "
+                                      "audio file names its analysis files, as the rows cannot be read (")
+                          + e.what() + ")");
+                saveNotesOf(ctx).sharedFile[id()] =
+                    QStringLiteral("\"%1\" was not analysed again: Seabass cannot tell whether another track names "
+                                   "its analysis files, as the rows of rekordbox's libraries cannot be read.")
+                        .arg(subject());
+                return ChangeOutcome::skip();
+            }
+            if (another) {
+                leftAlone("left as it is, nothing written: a row in "
+                          + std::string(another->library == "rekordbox" ? "export.pdb" : "exportLibrary.db")
+                          + " of another audio file ("
+                          + (another->audioFile.empty() ? std::string("it names none") : another->audioFile)
+                          + ") names its analysis file " + another->datPath
+                          + ", and that track's beat grid and waveform would change with it");
+                saveNotesOf(ctx).sharedFile[id()] =
+                    QStringLiteral("\"%1\" was not analysed again: another track, %2, names the same analysis file in "
+                                   "%3, and analysing \"%1\" again would change that track's beat grid and waveform "
+                                   "too. Seabass left both as they are.")
+                        .arg(subject(), rowOfAnotherFileWords(*another),
+                             another->library == "rekordbox" ? QStringLiteral("DeviceLibrary")
+                                                             : QStringLiteral("Device Library Plus"));
                 return ChangeOutcome::skip();
             }
         }
