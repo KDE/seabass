@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -137,8 +139,9 @@ struct RowOfAnotherFile
 // save's writer, its row index read once for every track:
 // PdbRowWriter::trackIdsNamingAnalysisFile()), any row not among
 // `ownPdbIds`; in OneLibrary through `oneLibrary`, found by the analysis
-// file each row names whatever path it stores
-// (OneLibraryCueWriter::contentIdsSharingFiles()), any row not among
+// file each row names whatever path it stores, in any letters and by any
+// of the set's three files (OneLibraryCueWriter::
+// contentIdsNamingAnalysisSet()), any row not among
 // `ownContentIds` whose stored path is not the audio file's either. The
 // own rows are the ones the change found for its audio file by the keyed
 // lookups (#152: trackIdsForFile(), contentIdsForFile()); a OneLibrary
@@ -163,6 +166,37 @@ std::optional<RowOfAnotherFile> rowOfAnotherFileNaming(const std::vector<std::st
 // The other track as the summary names it: "\"t seven.wav\"" by the file
 // name the row stores, or "a row that names no audio file".
 QString rowOfAnotherFileWords(const RowOfAnotherFile &row);
+
+// The same rule before staging, for the prepares of Restore original
+// analysis and Analyse again (#162, #176), from the catalogs they read:
+// every row of export.pdb and exportLibrary.db naming an analysis file,
+// by rekordbox::analysisFileSetKeys() (the .DAT's key for all three files
+// of a set), whatever audio file it names (none included), with how the
+// page names its track. Made once per request from rows the catalogs
+// already hold, so a playlist of hundreds asks it per track without a
+// table read.
+struct AnalysisNamingRow
+{
+    std::string filePath;
+    std::string title;
+    std::string artist;
+};
+using RowsByAnalysisFile = std::map<std::string, std::vector<AnalysisNamingRow>>;
+RowsByAnalysisFile rowsByAnalysisFile(const std::optional<std::vector<domain::Track>> &deviceLibrary,
+                                      const std::optional<std::vector<domain::Track>> &oneLibrary);
+// Why a track whose audio file is `filePath` (as the catalogs give it)
+// must not get any of `datPaths` written, because a row of another audio
+// file in `rows` names one of them; empty on an ordinary stick. The other
+// track is named as the page names a track ("\"Title, Artist\"", its file
+// name where it has no title). "Another audio file" is the rule
+// PdbRowWriter::trackIdsForFile() finds a file's rows by: another
+// normalizedPathKey, or the same where the stick's folders (`folders`,
+// kept for the request) say two files; a row naming no audio file is
+// another's. `doing` says what would change that track ("restoring it",
+// "analysing it again").
+std::string sharedWithAnotherTrack(const std::vector<std::string> &datPaths, const std::string &filePath,
+                                   const RowsByAnalysisFile &rows, infrastructure::paths::FolderNames &folders,
+                                   const std::string &doing);
 
 // mirrorCuesOrExplain() for a change to one DeviceLibrary row's cues: the
 // same answers, the cues going only into the rows sharing `written`

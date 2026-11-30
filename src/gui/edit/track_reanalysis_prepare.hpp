@@ -54,7 +54,10 @@ struct PreparedReanalysis
 // its rows record (not the file they describe), cannot be decoded, has
 // no grid in the analysis, is an MP3
 // whose lead-in cannot be read (its grid has no known place on rekordbox's
-// timeline), or has no analysis in any library to replace. The analyser's
+// timeline), or has no analysis in any library to replace; and, before its
+// audio is analysed, when a row of another audio file in either rekordbox
+// library names one of its analysis files (#176, sharedWithAnotherTrack():
+// the reason names that track), as the save would leave it alone. The analyser's
 // key goes with the change, for the rows that name no key, and so does
 // the plan for its cues on the old grid, switched on when it follows on
 // its own under the request's threshold.

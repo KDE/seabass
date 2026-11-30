@@ -125,9 +125,12 @@ struct RestoreNotes
     // track, ", the same words for each track with the same outcome.
     std::map<QString, QString> restored;
     // The tracks refused because a row of another audio file names one of
-    // their analysis files, or because whether one does cannot be read:
-    // the summary's whole note, naming the track (and the other).
+    // their analysis files: the summary's whole note, naming both tracks.
     std::map<QString, QString> shared;
+    // The tracks refused because a row of rekordbox's libraries cannot be
+    // read, so whether another track names their analysis files is not
+    // known (#176): counted, as every restore of such a save meets it.
+    std::map<QString, bool> cannotTell;
 };
 
 RestoreNotes &saveNotesOf(SaveContext &ctx)
@@ -155,6 +158,24 @@ RestoreNotes &saveNotesOf(SaveContext &ctx)
                         : QStringLiteral("%1 tracks kept the analysis they have: they changed since Seabass analysed "
                                          "them, or what was kept no longer belongs to them (the log says why).")
                               .arg(refused));
+            }
+            int cannotTell = 0;
+            for (const auto &[id, unused] : notes->cannotTell) {
+                (void)unused;
+                cannotTell += after.skippedIds.contains(id) ? 1 : 0;
+            }
+            if (cannotTell > 0) {
+                ctx.addSummaryNote(
+                    cannotTell == 1
+                        ? QStringLiteral("One track kept the analysis it has: a row of rekordbox's libraries on the "
+                                         "stick cannot be read, so Seabass cannot tell whether another track shares its "
+                                         "analysis files. Check the stick for errors on a computer or export it from "
+                                         "rekordbox again, then restore the track.")
+                        : QStringLiteral("%1 tracks kept the analysis they have: a row of rekordbox's libraries on the "
+                                         "stick cannot be read, so Seabass cannot tell whether other tracks share their "
+                                         "analysis files. Check the stick for errors on a computer or export it from "
+                                         "rekordbox again, then restore the tracks.")
+                              .arg(cannotTell));
             }
             // One note per track: each names the other track it would
             // have changed.
@@ -545,6 +566,19 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         saveNotesOf(ctx).cuesRefused[id()] = why;
         return ChangeOutcome::skip();
     };
+    // A row of export.pdb whose file_path or analyze_path cannot be read:
+    // which rows are the track's, or which name its analysis files, is not
+    // known (#176). Said in its own words, as refuse()'s summary line would
+    // say the track changed, which it did not; nothing is written, and
+    // the rest of the save goes on.
+    const auto cannotTell = [&](const std::string &what) {
+        ctx.log().record(std::string(Label) + ": " + name
+                         + ": the original analysis not restored, nothing written: Seabass cannot tell which rows are "
+                           "its own or name its analysis files, as a row of rekordbox's libraries cannot be read ("
+                         + what + ")");
+        saveNotesOf(ctx).cannotTell[id()] = true;
+        return ChangeOutcome::skip();
+    };
     if (key.empty()) {
         return refuse("the file has no place under the stick's root");
     }
@@ -605,7 +639,15 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 rekordboxSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, m_itemCountHint, Label);
                 pdbRows.emplace(exportPdbUnder(rekordboxSession->writeRoot()));
                 // Every row the reader lists for the file, in any spelling.
-                pdbIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
+                try {
+                    pdbIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
+                    // A row whose analyze_path cannot be read, the track's own
+                    // included: asked here, through the writer's index, before
+                    // the paths are looked up one row at a time (#176).
+                    pdbRows->checkTrackStringsReadable();
+                } catch (const std::exception &e) {
+                    return cannotTell(e.what());
+                }
                 const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
                 const auto source = infrastructure::rekordbox::anlzSourceForPioneerRoot(pioneer);
                 for (const std::uint32_t row : pdbIds) {
@@ -704,17 +746,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                                                                                          : nullptr,
                     ownContentIds);
             } catch (const std::exception &e) {
-                // Said in its own words: the summary line of refuse() would
-                // say the track changed, which it did not.
-                ctx.log().record(std::string(Label) + ": " + name
-                                 + ": the original analysis not restored, nothing written: Seabass cannot tell whether a "
-                                   "row of another audio file names its analysis files, as the rows cannot be read ("
-                                 + e.what() + ")");
-                saveNotesOf(ctx).shared[id()] =
-                    QStringLiteral("\"%1\" kept the analysis it has: Seabass cannot tell whether another track names "
-                                   "its analysis files, as the rows of rekordbox's libraries cannot be read.")
-                        .arg(subject());
-                return ChangeOutcome::skip();
+                return cannotTell(e.what());
             }
             if (another) {
                 const std::string library = another->library == "rekordbox" ? "export.pdb" : "exportLibrary.db";

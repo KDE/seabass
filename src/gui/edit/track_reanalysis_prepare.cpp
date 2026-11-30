@@ -13,12 +13,14 @@
 #include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/mp3_lead_in.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
@@ -181,6 +183,12 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         }
     }
 
+    // Every row of rekordbox's libraries by the analysis file it names, once
+    // for the request from the rows read (#176), and the stick's folders as
+    // listed, for telling two spellings of a path apart.
+    const RowsByAnalysisFile rowsByFile = rowsByAnalysisFile(read.catalogs.rekordbox, read.catalogs.oneLibrary);
+    infrastructure::paths::FolderNames folders;
+
     // The ones whose audio is there, as the libraries describe it.
     std::vector<std::string> toAnalyse;
     std::vector<const PlaylistFile *> analysing;
@@ -217,6 +225,38 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         if (!anyDat && !file.inEngine) {
             prepared.leftAlone.push_back({file.filePath, "has no analysis in any library on the stick to replace"});
             continue;
+        }
+        // A row of another audio file naming one of its analysis files: that
+        // track's grid and waveform would change with this one's, and the
+        // save leaves such a track alone (ReanalyseTrackChange, #162). Said
+        // here, before its audio is analysed, so nobody waits for an
+        // analysis the save refuses; the save asks again, for a row made
+        // since.
+        {
+            // Only the sets the save will write, by its own rule
+            // (ReanalyseTrackChange::apply()): a library one of whose .DAT
+            // files is not there keeps all its files as they are, so a set
+            // of it is never written and no other track's row on it counts.
+            std::map<QString, bool> libraryTakesIt;
+            for (const auto &analysisFile : file.analysisFiles) {
+                auto taken = libraryTakesIt.emplace(analysisFile.library, true).first;
+                taken->second = taken->second
+                                && fs::is_regular_file(infrastructure::longPathSafe(
+                                                           root / pathFromUtf8(analysisFile.datPath.substr(1))),
+                                                       ec);
+            }
+            std::vector<std::string> datPaths;
+            for (const auto &analysisFile : file.analysisFiles) {
+                if (libraryTakesIt[analysisFile.library]) {
+                    datPaths.push_back(analysisFile.datPath);
+                }
+            }
+            if (const std::string shared =
+                    sharedWithAnotherTrack(datPaths, file.filePath, rowsByFile, folders, "analysing it again");
+                !shared.empty()) {
+                prepared.leftAlone.push_back({file.filePath, shared});
+                continue;
+            }
         }
         toAnalyse.push_back(file.filePath);
         analysing.push_back(&file);

@@ -578,7 +578,8 @@ Page {
     }
 
     // What Analyse again came to: how many tracks wait for Save with a new
-    // analysis, and how many were left as they are (counted, not named).
+    // analysis, and how many were left as they are (counted, and named with
+    // their reasons on request, as the import's dialog names its files).
     // Cue points that will move are said in counts, apart: those that
     // follow the new grid on their own (every move of their track under
     // the threshold) and those that wait for the person's choice, so a
@@ -602,8 +603,11 @@ Page {
         title: qsTr("Analyse again")
         headline: analysed > 0 ? qsTr("%n track(s) analysed again.", "", analysed)
             : qsTr("No track of \"%1\" could be analysed again.").arg(playlist)
-        detailText: (leftAlone > 0 ? qsTr("%n track(s) left as they are.", "", leftAlone) : "")
-            + (analysed > 0 ? (leftAlone > 0 ? " " : "") + qsTr("Nothing is written until you save.") : "")
+        // The count of tracks left as they are goes beside their list where
+        // the reasons came along, as the import's dialog has it.
+        readonly property bool leftAloneCounted: leftAlone > 0 && leftAloneTracks.length === 0
+        detailText: (leftAloneCounted ? qsTr("%n track(s) left as they are.", "", leftAlone) : "")
+            + (analysed > 0 ? (leftAloneCounted ? " " : "") + qsTr("Nothing is written until you save.") : "")
             + (autoCues > 0
                 ? "\n\n" + qsTr("%n cue point(s) or loop(s) will follow the new grid on their own when you save, "
                                  + "as they move by less than %1 ms (tracks: %2).", "", autoCues)
@@ -621,6 +625,46 @@ Page {
             + (gridChangedTooMuch > 0
                 ? "\n\n" + qsTr("On %n track(s) the grid changed too much to carry cue points; they stay where they are.",
                                  "", gridChangedTooMuch) : "")
+        // The tracks left as they are, with why, on request.
+        readonly property var leftAloneTracks: outcome.leftAloneTracks ?? []
+        property bool showLeftAlone: false
+        onAboutToShow: showLeftAlone = false
+        RowLayout {
+            visible: reanalysisResultDialog.leftAloneTracks.length > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            SelectableText {
+                objectName: "reanalysisLeftAloneHeading"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WordWrap
+                text: qsTr("%n track(s) left as they are.", "", reanalysisResultDialog.leftAloneTracks.length)
+            }
+            Button {
+                objectName: "reanalysisLeftAloneToggle"
+                flat: true
+                text: reanalysisResultDialog.showLeftAlone ? qsTr("Hide them") : qsTr("Show them")
+                onClicked: reanalysisResultDialog.showLeftAlone = !reanalysisResultDialog.showLeftAlone
+            }
+        }
+        ScrollView {
+            objectName: "reanalysisLeftAloneScroll"
+            visible: reanalysisResultDialog.leftAloneTracks.length > 0 && reanalysisResultDialog.showLeftAlone
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(reanalysisLeftAloneList.contentHeight, 200)
+            clip: true
+            ListView {
+                id: reanalysisLeftAloneList
+                objectName: "reanalysisLeftAloneList"
+                model: reanalysisResultDialog.leftAloneTracks
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    text: modelData.name + ": " + modelData.why
+                }
+            }
+        }
         footer: DialogButtonBox {
             Button {
                 objectName: "reanalysisReviewCuesButton"

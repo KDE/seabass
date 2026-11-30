@@ -306,6 +306,10 @@ struct ReanalysisNotes
     // of the analysis files to be written (#162): the summary's whole note,
     // naming both tracks.
     std::map<QString, QString> sharedFile;
+    // The tracks left alone because a row of rekordbox's libraries cannot
+    // be read, so whether another track names their analysis files is not
+    // known (#176): counted, as every Analyse again of such a save meets it.
+    std::map<QString, bool> cannotTellRows;
 };
 
 ReanalysisNotes &saveNotesOf(SaveContext &ctx)
@@ -394,6 +398,18 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                 if (after.skippedIds.contains(id)) {
                     ctx.addSummaryNote(text);
                 }
+            }
+            if (const int n = skipped(notes->cannotTellRows); n > 0) {
+                ctx.addSummaryNote(
+                    n == 1 ? QStringLiteral("One track was not analysed again: a row of rekordbox's libraries on the "
+                                            "stick cannot be read, so Seabass cannot tell whether another track shares "
+                                            "its analysis files. Check the stick for errors on a computer or export it "
+                                            "from rekordbox again, then analyse the track again.")
+                           : QStringLiteral("%1 tracks were not analysed again: a row of rekordbox's libraries on the "
+                                            "stick cannot be read, so Seabass cannot tell whether other tracks share "
+                                            "their analysis files. Check the stick for errors on a computer or export "
+                                            "it from rekordbox again, then analyse the tracks again.")
+                                 .arg(n));
             }
             if (const int n = skipped(notes->cannotTellRecord); n > 0) {
                 ctx.addSummaryNote(
@@ -923,6 +939,16 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 declaredFiles.insert(application::normalizedPathKey(file));
             }
         }
+        // A row of export.pdb whose file_path or analyze_path cannot be
+        // read: which rows are the track's, or which name its analysis
+        // files, is not known (#176). The track is left alone, nothing
+        // written, and the rest of the save goes on.
+        const auto cannotTell = [&](const std::string &what) {
+            leftAlone("left as it is, nothing written: Seabass cannot tell which rows are its own or name its "
+                      "analysis files, as a row of rekordbox's libraries cannot be read (" + what + ")");
+            saveNotesOf(ctx).cannotTellRows[id()] = true;
+            return ChangeOutcome::skip();
+        };
         const auto undeclared = [&](const std::string &file) {
             leftAlone("left as it is, nothing written: a row now names the analysis file " + file
                       + ", which was not one of the track's when it was analysed");
@@ -933,7 +959,16 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             const auto &byFile = ctx.sharedForWholeSave<PdbRowsByFile>(
                 "track-reanalysis:pdb-rows:" + application::normalizedPathKey(pioneer),
                 [&]() { return std::make_unique<PdbRowsByFile>(exportPdbUnder(pioneer)); });
-            const std::vector<std::uint32_t> ids = byFile.writer.trackIdsForFile(pioneer, m_audioFile);
+            std::vector<std::uint32_t> ids;
+            try {
+                ids = byFile.writer.trackIdsForFile(pioneer, m_audioFile);
+                // A row whose analyze_path cannot be read, the track's own
+                // included: asked here, through the writer's index, before
+                // the paths are looked up one row at a time (#176).
+                byFile.writer.checkTrackStringsReadable();
+            } catch (const std::exception &e) {
+                return cannotTell(e.what());
+            }
             pdbIdsLookedAt = ids;
             if (!ids.empty()) {
                 const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
@@ -1170,7 +1205,12 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             // tempo over a grid in analysis files nobody looked at, and a
             // row gone would leave the files written for a row that is not
             // there.
-            std::vector<std::uint32_t> toWriteIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
+            std::vector<std::uint32_t> toWriteIds;
+            try {
+                toWriteIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
+            } catch (const std::exception &e) {
+                return cannotTell(e.what());
+            }
             std::vector<std::uint32_t> lookedAt = pdbIdsLookedAt;
             std::sort(toWriteIds.begin(), toWriteIds.end());
             std::sort(lookedAt.begin(), lookedAt.end());
@@ -1218,14 +1258,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                                                                                          : nullptr,
                     ownContentIds);
             } catch (const std::exception &e) {
-                leftAlone(std::string("left as it is, nothing written: Seabass cannot tell whether a row of another "
-                                      "audio file names its analysis files, as the rows cannot be read (")
-                          + e.what() + ")");
-                saveNotesOf(ctx).sharedFile[id()] =
-                    QStringLiteral("\"%1\" was not analysed again: Seabass cannot tell whether another track names "
-                                   "its analysis files, as the rows of rekordbox's libraries cannot be read.")
-                        .arg(subject());
-                return ChangeOutcome::skip();
+                return cannotTell(e.what());
             }
             if (another) {
                 leftAlone("left as it is, nothing written: a row in "

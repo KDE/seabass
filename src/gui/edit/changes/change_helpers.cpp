@@ -264,11 +264,10 @@ std::optional<RowOfAnotherFile> rowOfAnotherFileNaming(const std::vector<std::st
             return !same || *same;
         };
         for (const std::string &dat : datPaths) {
-            // The files of the set as a cue write names them (the .EXT, and
-            // the .DAT when it is on the stick), which is how the writer
-            // tells a row naming them, by its .EXT or its .DAT.
-            const std::vector<std::string> files = infrastructure::rekordbox::rekordboxCueFilesFor(pioneerRoot, dat);
-            for (const std::int64_t id : oneLibrary->contentIdsSharingFiles(audioFile, files)) {
+            // By the set's keys, as export.pdb's rows are found: a row
+            // storing the path in other letters, or naming the .2EX, names
+            // the set all the same (#176).
+            for (const std::int64_t id : oneLibrary->contentIdsNamingAnalysisSet(dat)) {
                 if (std::find(ownContentIds.begin(), ownContentIds.end(), id) != ownContentIds.end()) {
                     continue;
                 }
@@ -290,6 +289,93 @@ QString rowOfAnotherFileWords(const RowOfAnotherFile &row)
     const std::size_t slash = row.audioFile.find_last_of("/\\");
     const std::string name = slash == std::string::npos ? row.audioFile : row.audioFile.substr(slash + 1);
     return QStringLiteral("\"%1\"").arg(QString::fromStdString(name.empty() ? row.audioFile : name));
+}
+
+RowsByAnalysisFile rowsByAnalysisFile(const std::optional<std::vector<domain::Track>> &deviceLibrary,
+                                      const std::optional<std::vector<domain::Track>> &oneLibrary)
+{
+    RowsByAnalysisFile rows;
+    for (const auto *catalog : {&deviceLibrary, &oneLibrary}) {
+        if (!*catalog) {
+            continue;
+        }
+        for (const domain::Track &row : **catalog) {
+            if (row.analysisFile.empty()) {
+                continue;
+            }
+            const std::vector<std::string> keys = infrastructure::rekordbox::analysisFileSetKeys(row.analysisFile);
+            if (!keys.empty()) {
+                rows[keys.front()].push_back({row.filePath, row.title, row.artist});
+            }
+        }
+    }
+    return rows;
+}
+
+namespace
+{
+
+// Whether a row naming `rowFile` is a row of the audio file `file`, by the
+// rule PdbRowWriter::trackIdsForFile() finds a file's rows by (#152): the
+// same normalizedPathKey, unless the stick's folders say the two spellings
+// are two files. A row naming no audio file is another's: what it shows
+// is not known to be this track's.
+bool rowOfFile(const std::string &rowFile, const std::string &file, infrastructure::paths::FolderNames &folders)
+{
+    if (rowFile.empty() || file.empty()
+        || application::normalizedPathKey(rowFile) != application::normalizedPathKey(file)) {
+        return false;
+    }
+    if (infrastructure::paths::spelledAlike(rowFile, file)) {
+        return true;
+    }
+    const std::optional<bool> same = infrastructure::paths::sameFileOnStick(rowFile, file, folders);
+    return !same || *same;
+}
+
+// A track as the page names one: "\"Title, Artist\"", the file's name
+// where the row has no title.
+std::string trackWords(const AnalysisNamingRow &row)
+{
+    if (row.filePath.empty() && row.title.empty()) {
+        return "a row that names no audio file";
+    }
+    const std::string title = row.title.empty() ? pathToUtf8(pathFromUtf8(row.filePath).filename()) : row.title;
+    return "\"" + (row.artist.empty() ? title : title + ", " + row.artist) + "\"";
+}
+
+}  // namespace
+
+std::string sharedWithAnotherTrack(const std::vector<std::string> &datPaths, const std::string &filePath,
+                                   const RowsByAnalysisFile &rows, infrastructure::paths::FolderNames &folders,
+                                   const std::string &doing)
+{
+    for (const std::string &dat : datPaths) {
+        const std::vector<std::string> keys = infrastructure::rekordbox::analysisFileSetKeys(dat);
+        const auto naming = keys.empty() ? rows.end() : rows.find(keys.front());
+        if (naming == rows.end()) {
+            continue;
+        }
+        std::vector<const AnalysisNamingRow *> others;
+        std::set<std::string> seen;
+        for (const AnalysisNamingRow &row : naming->second) {
+            if (!rowOfFile(row.filePath, filePath, folders)
+                && seen.insert(row.filePath.empty() ? std::string() : application::normalizedPathKey(row.filePath)).second) {
+                others.push_back(&row);
+            }
+        }
+        if (others.empty()) {
+            continue;
+        }
+        if (others.size() == 1) {
+            return "its analysis file " + dat + " is also the analysis file of " + trackWords(*others.front()) + ", so "
+                   + doing + " would change that track's beat grid and waveform too; Seabass leaves both as they are";
+        }
+        return "its analysis file " + dat + " is also the analysis file of " + trackWords(*others.front()) + " and "
+               + std::to_string(others.size() - 1) + (others.size() == 2 ? " more track" : " more tracks") + ", so "
+               + doing + " would change their beat grids and waveforms too; Seabass leaves them all as they are";
+    }
+    return {};
 }
 
 QString mirrorCuesToSharingRowsOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mirror,
