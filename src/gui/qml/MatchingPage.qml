@@ -1000,6 +1000,22 @@ ColumnLayout {
                     Accessible.name: words
                     HoverHandler { id: grooveMarkHover }
                 }
+                // No groove score, and why (too little above the kick and
+                // bass to compare): said in place of the mark.
+                Label {
+                    objectName: "grooveNoneMark"
+                    readonly property string words: candidateDelegate.modelData.grooveWords ?? ""
+                    visible: root.mixFitShown && root.mixOrder === "groove"
+                        && (candidateDelegate.modelData.grooveStep ?? 0) === 0 && words.length > 0
+                    text: "No groove"
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
+                    ToolTip.visible: grooveNoneHover.hovered
+                    ToolTip.text: words
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: "No groove fit. " + words
+                    HoverHandler { id: grooveNoneHover }
+                }
                 Label {
                     text: root.formatBpm(candidateDelegate.modelData.bpm)
                     font.family: Theme.dataFamily

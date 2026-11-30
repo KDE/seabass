@@ -252,7 +252,8 @@ int main()
     for (const auto &[field, value] : std::vector<std::pair<std::string, std::string>>{
              {"lag", "41.27"}, {"spread", "3.175"}, {"offset", "-0.454"}, {"beat", "468.75"}, {"lowend", "42.6"},
              {"onset", "24.1"}, {"nobody", "0.0417"}}) {
-        for (const std::string &wrong : {std::string("-500"), std::string("1e9")}) {
+        for (const std::string &wrong : field == "beat" ? std::vector<std::string>{"-500", "1e9", "0"}
+                                                        : std::vector<std::string>{"-500", "1e9"}) {
             MixCache cache(seabass::pathToUtf8(root));
             cache.store(audio, sample());
             check(cache.save(), "stored for the " + field);

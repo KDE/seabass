@@ -6,24 +6,33 @@ import QtQuick
 import QtQuick.Controls
 import SeabassGui
 
-// Closing the window while Matching listens to a stick's tracks: asks
-// whether to cancel listening (Cancel listening / Keep listening) instead
-// of the silent refusal every other running write gets. Cancel listening
-// stops the pass after the tracks in hand and asks the window to close
-// once it has ended (closeRequested).
+// Closing the window while Matching listens to a stick's tracks, and
+// nothing else writes: asks whether to cancel listening (Cancel listening
+// / Keep listening) instead of the silent refusal every other running
+// write gets. Cancel listening stops the pass after the tracks in hand and
+// asks the window to close once it has ended (closeRequested); Keep
+// listening forgets that. A pass already stopping is not asked about
+// again: the window closes when it has ended.
 MessageDialog {
     id: guard
     objectName: "listenCloseDialog"
     // The passes running (ListenPasses); a test hands in its own.
     property var passes: ListenPasses
+    // Another write runs beside the passes: the window cannot promise to
+    // close when they end, and keeps quiet as for any write.
+    property bool otherWritesRunning: false
     property bool closeWhenEnded: false
     signal closeRequested()
 
     // Asked by the window's close handling while a write runs: true when
     // the write is a listen pass and the question is shown.
     function askIfListening() {
-        if (guard.passes === null || !guard.passes.running) {
+        if (guard.passes === null || !guard.passes.running || guard.otherWritesRunning) {
             return false;
+        }
+        if (guard.passes.stopping) {
+            guard.closeWhenEnded = true;
+            return true;
         }
         if (!guard.opened) {
             guard.open();
@@ -39,6 +48,7 @@ MessageDialog {
     acceptObjectName: "cancelListeningButton"
     rejectText: "Keep listening"
     rejectObjectName: "keepListeningButton"
+    onRejected: guard.closeWhenEnded = false
     onAccepted: {
         guard.closeWhenEnded = true;
         guard.passes.cancelAll();
@@ -48,13 +58,13 @@ MessageDialog {
         }
     }
 
-    Connections {
-        target: guard.passes
-        function onRunningChanged() {
-            if (guard.closeWhenEnded && !guard.passes.running) {
-                guard.closeWhenEnded = false;
-                guard.closeRequested();
-            }
+    // Bound rather than connected: the passes' change signal has another
+    // name in C++ than a test's stand-in has.
+    readonly property bool passesRunning: guard.passes !== null && guard.passes.running
+    onPassesRunningChanged: {
+        if (guard.closeWhenEnded && !guard.passesRunning && !guard.otherWritesRunning) {
+            guard.closeWhenEnded = false;
+            guard.closeRequested();
         }
     }
 }

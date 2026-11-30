@@ -42,10 +42,12 @@ namespace seabass::gui
 namespace
 {
 
-// How long the end of a pass waits for another writer outside this
-// process (the command line, say) to let go of the stick before it gives
-// up keeping what it measured; inside the process the hold keeps every
-// other writer off.
+// How long the end of a pass waits for another writer to let go of the
+// stick write lock before it gives up keeping what it measured: one
+// outside this process (the command line, say), which the edit lock the
+// pass holds does not keep off the stick write lock, or one inside it,
+// which only the page's modal dialog keeps from starting (see the
+// header).
 constexpr std::chrono::seconds FinalSaveWaitsFor{10};
 constexpr std::chrono::milliseconds FinalSaveLooksEvery{250};
 
@@ -336,6 +338,12 @@ MixFitController::MixFitController(QObject *parent)
 {
     connect(&StickEvents::instance(), &StickEvents::stickGone, this, &MixFitController::onStickGone);
     connect(&m_passWatcher, &QFutureWatcher<Ended>::finished, this, &MixFitController::passEnded);
+    // The window learns when a pass is stopping.
+    connect(this, &MixFitController::busyChanged, this, [this]() {
+        if (m_passKey != 0) {
+            ListenPasses::instance()->setStopping(m_passKey, m_stopping);
+        }
+    });
 }
 
 MixFitController::~MixFitController()
@@ -346,9 +354,14 @@ MixFitController::~MixFitController()
         m_shared->abandoned = true;
         m_shared->cancel.cancel();
         disconnect(&m_passWatcher, nullptr, this, nullptr);
-        finishWriteDetached(m_passWatcher.future(), m_hold.handOver());
+        // Still a pass to the window until its hold is given back, with
+        // nothing to cancel: it is stopping already.
+        const int key = m_passKey;
+        ListenPasses::instance()->forgetCancel(key);
+        ListenPasses::instance()->setStopping(key, true);
+        finishWriteDetached(m_passWatcher.future(), m_hold.handOver(),
+                            [key]() { ListenPasses::instance()->remove(key); });
     }
-    ListenPasses::instance()->setRunning(this, false);
 }
 
 void MixFitController::setSourcesForTesting(GridReader grids, Listener listener, int jobs)
@@ -422,6 +435,11 @@ void MixFitController::identify(Library &library) const
 
 void MixFitController::setLibrary(Library library, std::vector<Candidate> candidates)
 {
+    // Asked now, as the scan hands its tracks over: the stick they are of.
+    if (library.scannedStrongId.isEmpty() && !library.stickRoot.empty()) {
+        library.scannedStrongId =
+            EditSessionRegistry::instance()->strongStickIdentityAt(QString::fromStdString(library.stickRoot));
+    }
     identify(library);
     const bool sameStick = library.stickRoot == m_library.stickRoot && library.stickIdentity == m_library.stickIdentity;
     if (!sameStick) {
@@ -602,7 +620,8 @@ void MixFitController::passEnded()
     const bool stickGone = m_shared && m_shared->stickGone;
     m_hold.release();
     m_running = false;
-    ListenPasses::instance()->setRunning(this, false);
+    ListenPasses::instance()->remove(m_passKey);
+    m_passKey = 0;
     m_stopping = false;
     m_readingGrids = false;
     const bool current = m_passGeneration == m_generation;
@@ -726,7 +745,7 @@ void MixFitController::listen()
     };
     PassInput input{m_library, std::move(toDo), m_grids, m_listener, m_saver, m_saveInterval, m_jobs};
     m_running = true;
-    ListenPasses::instance()->setRunning(this, true);
+    m_passKey = ListenPasses::instance()->add([this]() { cancel(); });
     m_passWatcher.setFuture(QtConcurrent::run([input = std::move(input), shared = m_shared, tell, tellPhase]() {
         return runPass(input, shared, tell, tellPhase);
     }));

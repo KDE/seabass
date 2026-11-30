@@ -165,7 +165,8 @@ std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string
     const auto steady = text("steady");
     const auto bar = text("bar");
     const auto groove = text("groove");
-    if (!withoutBody || !offset || !beat || !steady || !bar || !groove) {
+    // A beat of no length is none: 12 BPM (5000 ms) or faster, and some.
+    if (!withoutBody || !offset || !beat || !(*beat > 0.0) || !steady || !bar || !groove) {
         return std::nullopt;
     }
     m.kickWithoutBodyShare = *withoutBody;

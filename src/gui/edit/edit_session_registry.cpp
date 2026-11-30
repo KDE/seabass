@@ -9,6 +9,7 @@
 
 #include <QUuid>
 
+#include <algorithm>
 #include <filesystem>
 
 #include "gui/media_controller.hpp"
@@ -107,6 +108,18 @@ bool EditSessionRegistry::anyWriting() const
         }
     }
     return false;
+}
+
+int EditSessionRegistry::writesRunning() const
+{
+    int running = 0;
+    for (const auto &[id, session] : m_sessions) {
+        running += session->writing() ? 1 : 0;
+    }
+    for (const auto &[id, count] : m_directWrites) {
+        running += std::max(count, 0);
+    }
+    return running;
 }
 
 bool EditSessionRegistry::anyDirty() const

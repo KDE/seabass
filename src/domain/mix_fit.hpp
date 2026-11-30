@@ -28,13 +28,14 @@ inline constexpr double KickAlikeToleranceMs = 5.0;
 
 // The groove fit's steps at the thirds of its spread between random
 // pairs of those tracks within 6 % of each other's tempo (4,489 pairs;
-// swing without the kick's click; the lowest band compared away from
-// each track's own kick, the low term left out for the 338 pairs where
-// either has no bass there; the best of four turns): 5 % -0.02,
-// 25 % 0.42, 33 % 0.52, 50 % 0.66, 67 % 0.78, 75 % 0.85, 95 % 1.10. A
-// third of such pairs are weak, a third fair, a third strong; whether
-// strong sounds better is untested by ear.
-inline constexpr double GrooveFairFrom = 0.52;
+// swing without the kick's click, the offset taken from the kicks (rev
+// 4; no pair without swing of its own to compare); the lowest band
+// compared away from each track's own kick, the low term left out for
+// the 328 pairs where either has no bass there; the best of four turns):
+// 5 % -0.01, 25 % 0.41, 33 % 0.51, 50 % 0.66, 67 % 0.78, 75 % 0.85,
+// 95 % 1.11. A third of such pairs are weak, a third fair, a third
+// strong; whether strong sounds better is untested by ear.
+inline constexpr double GrooveFairFrom = 0.51;
 inline constexpr double GrooveStrongFrom = 0.78;
 
 // What the words say (first guesses): a swing this alike is "the same";
@@ -89,7 +90,9 @@ struct MixFit
 // filtered and ordered as asked. Kicks alike: only candidates whose kick
 // is alike to the anchor's (KickAlikeToleranceMs) are kept. Groove:
 // candidates with a picture by their fit to the anchor's, best first,
-// those without after them in today's order. Every candidate with a
+// those without (or with too little above the kick and bass, theirs or
+// the anchor's, to compare a swing: no score, only words saying so)
+// after them in today's order. Every candidate with a
 // score carries it, its step and its words whatever the order.
 MixFit fitForMixing(const musicanalyze::MixMeasures *anchor,
                     const std::vector<const musicanalyze::MixMeasures *> &candidates, bool kicksAlike,

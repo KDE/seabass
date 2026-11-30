@@ -81,9 +81,16 @@ MixFit fitForMixing(const musicanalyze::MixMeasures *anchor,
         }
         if (anchorGroove && measured(m) && m->hasGroove) {
             const musicanalyze::GrooveFit groove = musicanalyze::grooveFit(*anchor, *m);
+            // Too little in the upper bands of either to compare a swing:
+            // no score, put after the scored ones, and the words say why.
+            if (groove.compared && !groove.swingCompared) {
+                row.grooveWords = groove.upperB < musicanalyze::MixNoSwingBelow
+                                      ? "Too little above its kick and bass to compare a groove."
+                                      : "The picked track has too little above its kick and bass to compare a groove.";
+            }
             // A picture read back damaged gives no number: no score
             // rather than one that cannot be ordered.
-            if (std::isfinite(groove.score)) {
+            else if (groove.compared && std::isfinite(groove.score)) {
                 row.groove = groove;
                 row.step = grooveStepFor(groove.score);
                 row.grooveWords = grooveWordsFor(groove);

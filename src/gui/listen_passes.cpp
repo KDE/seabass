@@ -4,9 +4,8 @@
 
 #include "gui/listen_passes.hpp"
 
-#include <algorithm>
-
-#include "gui/mix_fit_controller.hpp"
+#include <utility>
+#include <vector>
 
 namespace seabass::gui
 {
@@ -24,26 +23,62 @@ ListenPasses *ListenPasses::create(QQmlEngine *, QJSEngine *)
     return passes;
 }
 
+bool ListenPasses::stopping() const
+{
+    if (m_passes.empty()) {
+        return false;
+    }
+    for (const auto &[key, pass] : m_passes) {
+        if (!pass.stopping) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void ListenPasses::cancelAll()
 {
-    // A copy: a cancel may end a pass, and with it its entry, at once.
-    const std::vector<MixFitController *> running = m_running;
-    for (MixFitController *controller : running) {
-        controller->cancel();
+    // Copies: a cancel may change the passes at once.
+    std::vector<std::function<void()>> cancels;
+    for (const auto &[key, pass] : m_passes) {
+        if (pass.cancel) {
+            cancels.push_back(pass.cancel);
+        }
+    }
+    for (const auto &cancel : cancels) {
+        cancel();
     }
 }
 
-void ListenPasses::setRunning(MixFitController *controller, bool running)
+int ListenPasses::add(std::function<void()> cancel)
 {
-    const bool was = this->running();
-    const auto at = std::find(m_running.begin(), m_running.end(), controller);
-    if (running && at == m_running.end()) {
-        m_running.push_back(controller);
-    } else if (!running && at != m_running.end()) {
-        m_running.erase(at);
+    const int key = m_next++;
+    m_passes[key] = Pass{std::move(cancel), false};
+    emit changed();
+    return key;
+}
+
+void ListenPasses::setStopping(int key, bool stopping)
+{
+    const auto found = m_passes.find(key);
+    if (found != m_passes.end() && found->second.stopping != stopping) {
+        found->second.stopping = stopping;
+        emit changed();
     }
-    if (was != this->running()) {
-        emit runningChanged();
+}
+
+void ListenPasses::forgetCancel(int key)
+{
+    const auto found = m_passes.find(key);
+    if (found != m_passes.end()) {
+        found->second.cancel = {};
+    }
+}
+
+void ListenPasses::remove(int key)
+{
+    if (m_passes.erase(key) > 0) {
+        emit changed();
     }
 }
 

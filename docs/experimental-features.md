@@ -483,12 +483,21 @@ from day one.
   has none to compare, and the score is its swing alone. A three-step
   mark (weak, fair, strong) says the score, its tooltip in words what was
   found. The steps are the thirds of the score's spread between random
-  pairs of the lab's tracks within 6 % tempo (0.52 and 0.78):
+  pairs of the lab's tracks within 6 % tempo (0.51 and 0.78):
   a guess, like every threshold here. Tracks without a measure come after
-  those with one, in the usual order. Known limits: bass above about 70
-  Hz falls in a band the comparison does not look at; a sub ducked by
-  every kick in both tracks reads as bass in the same place (which it
-  is).
+  those with one, in the usual order; so does a track with too little
+  above its kick and bass to compare a swing (or against an anchor with
+  too little), whose row says so instead of a mark. Known limits: bass
+  above about 70 Hz falls in a band the comparison does not look at; a
+  sub ducked by every kick in both tracks reads as bass in the same place
+  (which it is); each track's bass share counts its kick too, so a loud
+  kick hides quiet bass; the step before the beat is all that is left
+  out before it (1.5 steps, 20 ms or more up to 187 BPM); a kick whose
+  burst in the lowest band tops later than 105 ms is taken for a bass
+  note (none of 51 trap, hip-hop and halftime tracks did); the test for
+  audio with no beat is weak (a held chord that swells is measured); and
+  the check that the stick is the one read runs as a pass starts, not
+  before each save.
 
   Both read measures the panel's "Listen to the rest" button takes: a
   pass (`MixFitController`) that reads the tracks' beat grids from their
@@ -502,7 +511,8 @@ from day one.
   that with rekordbox or Engine DJ running a second warning appears,
   which can be ignored for a listen pass. It is a stick operation like a
   restore: it does not start beside another write to a stick, nor on a
-  stick other than the one read; it holds the stick's direct-write hold
+  stick known to be another than the one read (where either has no
+  strong id, that check gives way); it holds the stick's direct-write hold
   for its whole run, which keeps other processes off the stick (a second
   Seabass, the command line) through the edit lock. Inside Seabass that
   hold lets other direct writes in, and a Save does not ask for it: what
@@ -518,8 +528,9 @@ from day one.
   measured, and is counted and said as such, as is one that could not be
   read (its grid or its audio). Some 20 MB a minute of audio for each
   track in hand at its peak is held back from the shared memory gate
-  before the track starts, for 30 minutes where its length is unknown. Nothing is read of the cache until the panel is shown
-  with Experimental on. A browsed backup is not listened to. With
+  before the track starts, for 30 minutes where its length is unknown.
+  Nothing is read of the cache until the panel is shown with
+  Experimental on. A browsed backup is not listened to. With
   Experimental off the panel asks and shows exactly what it did before.
 
   Measured, not listened to: on 751 tracks of a private collection the

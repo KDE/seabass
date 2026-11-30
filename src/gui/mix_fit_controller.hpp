@@ -43,7 +43,8 @@ namespace seabass::gui
 //
 // A stick operation like a restore or a clone. It does not start while
 // any write to a stick runs in this process (anyWriting), nor on a stick
-// other than the one scanned. For its whole run it holds the stick's
+// known to be another than the one scanned (both strong ids known and
+// different; where either has none, the check gives way). For its whole run it holds the stick's
 // direct-write hold (EditSessionRegistry): through the edit lock that
 // keeps other processes off the stick (a second Seabass, the command
 // line's writers). Inside this process the hold is no barrier (a further
@@ -130,9 +131,10 @@ public:
         QString libraryId;
         QString stickIdentity;
         // The strong id of the stick when it was scanned
-        // (EditSessionRegistry::strongStickIdentityAt; empty where it had
-        // none): a pass refuses to start on another stick mounted there
-        // since, whose tracks the scan's ids and grids would not be.
+        // (EditSessionRegistry::strongStickIdentityAt, asked by
+        // setLibrary() where the scan gave none; empty where it had none):
+        // a pass refuses to start on a stick known to be another, mounted
+        // there since, whose tracks the scan's ids and grids would not be.
         QString scannedStrongId;
         // A stick backup being browsed: its audio is not there to listen
         // to, and nothing is written into it.
@@ -210,6 +212,9 @@ public:
     // For tests: the grids, the audio and the saves from somewhere else,
     // how many files at once, and how often a pass saves.
     void setSourcesForTesting(GridReader grids, Listener listener, int jobs);
+    // The jobs a pass runs (ListenJobsAtMost at most, unless a test set
+    // its own).
+    int jobs() const { return m_jobs; }
     void setSaverForTesting(Saver saver);
     void setSaveIntervalForTesting(std::chrono::milliseconds interval);
 
@@ -286,6 +291,8 @@ private:
     std::uint64_t m_passGeneration = 0;
     bool m_running = false;
     bool m_stopping = false;
+    // The running pass's key in ListenPasses, 0 where none runs.
+    int m_passKey = 0;
     bool m_readingGrids = false;
 };
 

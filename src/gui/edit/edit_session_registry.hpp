@@ -42,6 +42,11 @@ class EditSessionRegistry : public QObject
     QML_SINGLETON
     Q_PROPERTY(bool anyEditing READ anyEditing NOTIFY stateChanged)
     Q_PROPERTY(bool anyWriting READ anyWriting NOTIFY stateChanged)
+    // How many writes run: each session saving, and each direct write held
+    // (a hold nested on one library counted as often as it was taken).
+    // Read only; the window asks it to tell a listen pass running alone
+    // from one running beside another write.
+    Q_PROPERTY(int writesRunning READ writesRunning NOTIFY stateChanged)
     Q_PROPERTY(bool anyDirty READ anyDirty NOTIFY stateChanged)
     Q_PROPERTY(QStringList lockedByOther READ lockedByOther NOTIFY locksChanged)
     Q_PROPERTY(QObject *mediaController READ mediaController WRITE setMediaController NOTIFY mediaControllerChanged)
@@ -61,6 +66,7 @@ public:
 
     bool anyEditing() const;
     bool anyWriting() const;
+    int writesRunning() const;
     bool anyDirty() const;
     QStringList lockedByOther() const { return m_lockedByOther; }
     QObject *mediaController() const;

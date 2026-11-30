@@ -166,6 +166,7 @@ ApplicationWindow {
     // ever).
     ListenCloseGuard {
         id: listenCloseGuard
+        otherWritesRunning: EditSessionRegistry.writesRunning > ListenPasses.count
         onCloseRequested: window.close()
     }
 

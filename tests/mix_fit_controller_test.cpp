@@ -37,6 +37,7 @@
 #include "gui/stick_events.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/mix_cache.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -162,6 +163,9 @@ struct Holding
     int quick = 1;
     int lingerMs = 300;
     bool failAfterCancel = false;
+    // Where false, the track in hand does not return after the cancel
+    // until the test lets it go.
+    std::atomic<bool> letGo{true};
     MixFitController::Listener listener()
     {
         return [this](const Candidate &, const Beats &, const Token &cancel) -> MaybeMeasures {
@@ -172,6 +176,9 @@ struct Holding
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(lingerMs));
+            while (!letGo) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
             returned = true;
             if (failAfterCancel) {
                 return std::nullopt;
@@ -461,17 +468,22 @@ void aControllerGoingAwayDoesNotWait(Fixture &f)
     const Stick stick = makeStick("seabass_mix_fit_controller_gone");
     Holding holding;
     holding.quick = 0;
-    holding.lingerMs = 600;
+    holding.lingerMs = 0;
+    holding.letGo = false;
     auto controller = f.controller(stick, holding.listener());
     controller->listen();
     check(waitFor([&] { return holding.started >= 1; }), "a track in hand");
+    // The track in hand does not return until let go: a controller that
+    // waited for its pass would never get past reset().
     controller.reset();
-    // The track in hand lingers 600 ms after the cancel: a controller that
-    // waited for its pass would have seen it return.
     check(!holding.returned.load(), "the controller went before its pass ended");
+    check(seabass::gui::ListenPasses::instance()->running() && seabass::gui::ListenPasses::instance()->stopping(),
+          "the window still knows a pass runs while its hold is held, stopping");
+    holding.letGo = true;
     check(waitFor([&] { return holding.returned.load() && !f.registry->anyWriting(); }),
           "the pass ended on its own and let the stick go");
     check(!fs::exists(stick.cacheFile()), "with no final save");
+    check(!seabass::gui::ListenPasses::instance()->running(), "and the window knows it ended");
     fs::remove_all(stick.root);
 }
 
@@ -568,12 +580,16 @@ void noLibraryIdIsRefused(Fixture &f)
 void anotherStickThanTheScannedOneIsRefused(Fixture &f)
 {
     Stick stick = makeStick("seabass_mix_fit_controller_not_the_stick");
-    stick.library.scannedStrongId = QStringLiteral("uuid-scanned");
     const QString root = QString::fromStdString(stick.library.stickRoot);
+    // The stick there as the scan hands its tracks over: its id is taken.
+    EditSessionRegistry::setStickIdentityProbeForTesting([root](const QString &at) {
+        return EditSessionRegistry::ProbedIdentity{at == root ? QStringLiteral("uuid-scanned") : QString(), at == root};
+    });
+    auto controller = f.controller(stick, always(40.0));
+    // Another one mounted there since.
     EditSessionRegistry::setStickIdentityProbeForTesting([root](const QString &at) {
         return EditSessionRegistry::ProbedIdentity{at == root ? QStringLiteral("uuid-another") : QString(), at == root};
     });
-    auto controller = f.controller(stick, always(40.0));
     controller->listen();
     check(!controller->busy() && controller->problem().contains(QStringLiteral("not the one that was read")),
           "refused on another stick: " + controller->problem().toStdString());
@@ -651,6 +667,11 @@ void anEngineLibraryWithoutItsDatabaseIsUnreadable()
         threw = true;
     }
     check(threw, "no database: the library cannot be read");
+    // The reader itself says so.
+    std::string error;
+    std::vector<std::string> unreadable;
+    const auto read = seabass::infrastructure::engine::readBeatGrids(library.libraryPath, {"1"}, {}, &error, &unreadable);
+    check(read.empty() && !error.empty() && unreadable.empty(), "the reader: no database is an error (" + error + ")");
     fs::remove_all(root);
 }
 
@@ -664,6 +685,10 @@ void theWindowKnowsAPassRuns(Fixture &f)
     auto controller = f.controller(stick, holding.listener(), 8);
     // 100 tracks, 2.6 s each, twice as fast with three jobs: 130 s.
     check(controller->minutesToListen() == 3, "the time at three jobs: " + std::to_string(controller->minutesToListen()));
+    // As built, not as a test sets it: three jobs at most, one at least.
+    const MixFitController asBuilt;
+    check(asBuilt.jobs() >= 1 && asBuilt.jobs() <= MixFitController::ListenJobsAtMost,
+          "a pass runs three jobs at most: " + std::to_string(asBuilt.jobs()));
     auto *passes = seabass::gui::ListenPasses::instance();
     check(!passes->running(), "no pass yet");
     controller->listen();

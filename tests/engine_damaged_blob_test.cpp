@@ -485,6 +485,32 @@ void checkLibrary(const std::string &name, const fs::path &pristine, const fs::p
                });
     }
 
+    // Many grids at once (Matching's listen pass): every row whose beat
+    // data is damaged is named as one that could not be read, and given
+    // no grid.
+    {
+        std::vector<std::string> ids;
+        std::set<std::string> beatDamaged;
+        for (const Damaged &d : damaged) {
+            ids.push_back(std::to_string(d.id));
+            if (d.column == "beatData") {
+                beatDamaged.insert(std::to_string(d.id));
+            }
+        }
+        std::string error;
+        std::vector<std::string> unreadable;
+        std::map<std::string, std::vector<domain::Beat>> grids;
+        within(name + ": the beat grids of every damaged row at once", 60s, [&] {
+            grids = infrastructure::engine::readBeatGrids(pathToUtf8(library), ids, {}, &error, &unreadable);
+        });
+        check(error.empty(), name + ": the library read for many grids (" + error + ")");
+        const std::set<std::string> named(unreadable.begin(), unreadable.end());
+        for (const std::string &id : beatDamaged) {
+            check(named.contains(id) && !grids.contains(id),
+                  name + ": row " + id + " with damaged beat data is not named as unreadable");
+        }
+    }
+
     if (withSampleRateAudit) {
         Warnings auditWarnings;
         infrastructure::engine::SampleRateAudit audit;

@@ -110,6 +110,34 @@ void anAnchorWithoutAKickFiltersNothing()
     }
 }
 
+// A candidate with nothing above its kick and bass has no swing to
+// compare: no score, after the scored ones, and words that say why.
+void noSwingIsNoScore()
+{
+    const MixMeasures anchor = groove({0, 12}, 12);
+    MixMeasures bare = groove({0, 18}, 12);
+    for (const std::size_t band : {std::size_t{3}, std::size_t{4}}) {
+        bare.groove[band].fill(0.0f);
+        // The click's smear around the beat, which is left out of swing.
+        for (const std::size_t at : {std::size_t{0}, std::size_t{24}, std::size_t{48}, std::size_t{72}}) {
+            bare.groove[band][at] = 0.25f;
+        }
+    }
+    const MixMeasures scored = groove({0, 18}, 12);
+    const std::vector<const MixMeasures *> candidates{&bare, &scored};
+    const MixFit fit = fitForMixing(&anchor, candidates, false, MixOrder::Groove);
+    check(order(fit) == std::vector<std::size_t>({1, 0}), "the scored one first");
+    check(!fit.rows[1].groove && fit.rows[1].step == GrooveStep::None, "no score, no mark");
+    check(fit.rows[1].grooveWords == "Too little above its kick and bass to compare a groove.",
+          "words: " + fit.rows[1].grooveWords);
+    check(fit.withoutGrooveAfter == 1, "counted with those put after");
+    const MixFit other = fitForMixing(&bare, {&scored}, false, MixOrder::Groove);
+    check(!other.rows[0].groove
+              && other.rows[0].grooveWords
+                     == "The picked track has too little above its kick and bass to compare a groove.",
+          "the anchor's want said as its own: " + other.rows[0].grooveWords);
+}
+
 void grooveOrdersByFitThenTheRest()
 {
     // The anchor: a kick on the beat, a bass on the off-beat.
@@ -198,6 +226,7 @@ int main()
     kicksAlikeKeepsOnlyThoseWithinTheTolerance();
     anAnchorWithoutAKickFiltersNothing();
     grooveOrdersByFitThenTheRest();
+    noSwingIsNoScore();
     anAnchorWithoutAGrooveKeepsTodaysOrder();
     bothTogether();
     theStepsAreTheThresholds();

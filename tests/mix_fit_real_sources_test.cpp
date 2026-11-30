@@ -16,6 +16,7 @@
 #include <QElapsedTimer>
 #include <QThread>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -29,6 +30,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/mix_fit_controller.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/mix_cache.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
@@ -196,6 +198,31 @@ int main(int argc, char **argv)
     const auto engineTracks = candidatesOf(engineReader.readTracks());
     // 353 of its rows carry beat data, 257 a grid Seabass reads (as
     // readBeatGrids() gives it to every other caller).
+    // The reader itself: a track whose grid cannot be read is named as
+    // such, never also given a grid, and every one named is a track asked.
+    {
+        std::vector<std::string> ids;
+        for (const auto &c : engineTracks) {
+            ids.push_back(c.sourceId);
+        }
+        std::string error;
+        std::vector<std::string> unreadable;
+        const auto read = seabass::infrastructure::engine::readBeatGrids(engine, ids, {}, &error, &unreadable);
+        std::cout << "engine reader: " << read.size() << " grids, " << unreadable.size() << " unreadable\n";
+        check(error.empty(), "engine reader: the library read (" + error + ")");
+        bool apart = true;
+        for (const std::string &id : unreadable) {
+            apart = apart && read.count(id) == 0 && std::find(ids.begin(), ids.end(), id) != ids.end();
+        }
+        check(apart, "engine reader: the unreadable are tracks asked, and have no grid");
+        const auto viaPass = MixFitController::libraryGrids(libraryOf("engine", engine, seabass::pathToUtf8(other)),
+                                                            engineTracks, cancel);
+        std::size_t empty = 0;
+        for (const auto &entry : viaPass) {
+            empty += entry.second.empty() ? 1 : 0;
+        }
+        check(empty == unreadable.size(), "the pass counts each of them as could not be read");
+    }
     checkGrids("engine",
                MixFitController::libraryGrids(libraryOf("engine", engine, seabass::pathToUtf8(other)), engineTracks, cancel),
                engineTracks.size(), 257);

@@ -398,6 +398,65 @@ TestCase {
         return c;
     }
 
+    // What keeps every other write out while a pass runs in this process
+    // is the dialog being modal (the hold lets a further direct write in):
+    // with it open, Save's shortcut and the page's own buttons do nothing.
+    Component {
+        id: saveSessionComponent
+        QtObject {
+            property bool dirty: true
+            property int pendingCount: 1
+            property string state: "idle"
+            property var changes: []
+            property int saves: 0
+            function save() { ++saves; }
+        }
+    }
+    Component {
+        id: saveButtonComponent
+        SaveOverlayButton {
+            x: 500
+            y: 20
+        }
+    }
+
+    // A row with no groove score says so where its mark would be.
+    function test_noGrooveIsSaid() {
+        const words = "Too little above its kick and bass to compare a groove.";
+        const t = mixPage(true, {answer: [mixCandidate("2", 2, "Same swing.", 0), mixCandidate("3", 0, words, 0)]});
+        const list = findChild(t.page, "candidatesList");
+        tryVerify(() => list.count === 2, 2000, "two candidates");
+        findChild(t.page, "mixOrderCombo").activated(1);
+        const first = findChild(list.itemAtIndex(0), "grooveNoneMark");
+        const second = findChild(list.itemAtIndex(1), "grooveNoneMark");
+        verify(!first.visible, "a scored row has its mark, not this");
+        verify(second.visible, "a row with no score says so");
+        compare(second.Accessible.name, "No groove fit. " + words);
+        verify(!findChild(list.itemAtIndex(1), "grooveMark").visible, "and has no mark");
+    }
+
+    function test_theDialogKeepsOtherWritesOut() {
+        const t = mixPage(true, {}, {measuredCount: 2, unmeasuredCount: 3});
+        const session = createTemporaryObject(saveSessionComponent, testCase);
+        const save = createTemporaryObject(saveButtonComponent, testCase, {session: session});
+        verify(save.visible && save.canSave, "a Save to be had");
+        keySequence(StandardKey.Save);
+        compare(session.saves, 1, "Ctrl+S saves while nothing listens");
+        t.fit.busy = true;
+        const dialog = findChild(t.page, "listenDialog");
+        tryVerify(() => dialog.opened, 3000, "the dialog while it runs");
+        verify(dialog.modal, "modal");
+        keySequence(StandardKey.Save);
+        compare(session.saves, 1, "Ctrl+S does nothing while it runs");
+        mouseClick(findChild(save, "saveButton"));
+        compare(session.saves, 1, "nor does Save's button");
+        const listen = findChild(t.page, "listenButton");
+        mouseClick(listen);
+        compare(t.fit.listenCalls, 0, "nor the page's own buttons");
+        t.fit.busy = false;
+        tryVerify(() => !dialog.opened, 3000);
+    }
+
     function test_mixFitIsExperimental() {
         const off = mixPage(false);
         compare(findChild(off.page, "mixFitSection").visible, false, "not shown by default");

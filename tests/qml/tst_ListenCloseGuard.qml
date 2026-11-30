@@ -8,9 +8,11 @@ import QtTest
 import SeabassGui
 
 // Closing the window while Matching listens (Main.qml's close handling):
-// driven by a fake set of passes, the guard asks only while one runs,
-// Keep listening changes nothing, and Cancel listening cancels and asks
-// the window to close once the pass has ended, not before.
+// driven by a fake set of passes, the guard asks only while one runs and
+// nothing else writes, Keep listening changes nothing (and forgets an
+// earlier Cancel listening), Cancel listening cancels and asks the window
+// to close once the pass has ended, not before, and a pass already
+// stopping is not asked about again.
 TestCase {
     id: testCase
     name: "ListenCloseGuard"
@@ -23,6 +25,7 @@ TestCase {
         id: passesComponent
         QtObject {
             property bool running: false
+            property bool stopping: false
             property int cancelCalls: 0
             function cancelAll() { ++cancelCalls; }
         }
@@ -80,6 +83,46 @@ TestCase {
         t.passes.running = false;
         wait(50);
         compare(t.spy.count, 0, "the window stays");
+    }
+
+    function test_besideAnotherWriteNothingIsPromised() {
+        const t = made();
+        t.passes.running = true;
+        t.guard.otherWritesRunning = true;
+        verify(!t.guard.askIfListening(), "another write runs: the window keeps quiet");
+        wait(50);
+        verify(!t.guard.opened, "no question");
+    }
+
+    function test_keepListeningForgetsAnEarlierCancel() {
+        const t = made();
+        t.passes.running = true;
+        t.guard.askIfListening();
+        tryCompare(t.guard, "opened", true);
+        mouseClick(findByObjectName(t.guard, "cancelListeningButton"));
+        compare(t.passes.cancelCalls, 1);
+        tryCompare(t.guard, "opened", false);
+        // The pass not stopping (a cancel that did not take): asked again,
+        // and this time kept.
+        t.guard.askIfListening();
+        tryCompare(t.guard, "opened", true);
+        mouseClick(findByObjectName(t.guard, "keepListeningButton"));
+        tryCompare(t.guard, "opened", false);
+        t.passes.running = false;
+        wait(50);
+        compare(t.spy.count, 0, "Keep listening: the window stays when the pass ends");
+    }
+
+    function test_aStoppingPassIsNotAskedAboutAgain() {
+        const t = made();
+        t.passes.running = true;
+        t.passes.stopping = true;
+        verify(t.guard.askIfListening(), "this guard's to answer");
+        wait(50);
+        verify(!t.guard.opened, "no question about a pass already stopping");
+        compare(t.passes.cancelCalls, 0);
+        t.passes.running = false;
+        tryCompare(t.spy, "count", 1);
     }
 
     function test_cancelListeningClosesOnceEnded() {
