@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <optional>
@@ -30,6 +31,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+#include "infrastructure/audio/analysis_pcm_source.hpp"
+#include "infrastructure/audio/ffmpeg_audio_reader.hpp"
+#endif
 #include "infrastructure/audio/flac_stream_info.hpp"
 #include "infrastructure/audio/qt_decoder_start.hpp"
 #include "infrastructure/audio/recording_file_steps.hpp"
@@ -151,6 +156,31 @@ std::optional<qsizetype> firstDifference(const QAudioBuffer &buffer, const std::
     }
     return std::nullopt;
 }
+
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+// The first of `samples` decoded integers (FfmpegAudioReader's, at the
+// recording's bit depth) that is not the WAV's at the same place, as an
+// index into both; -1 when all are equal; nullopt for a bit depth this
+// does not compare. The WAV's sample is brought down to its own width,
+// which loses nothing, and the decoded one is compared as it is: a value
+// out of the width's range never equals one in it.
+std::optional<qsizetype> firstIntegerDifference(const std::int32_t *decoded, const std::byte *wav, qsizetype samples,
+                                                int bits)
+{
+    if (bits != 16 && bits != 24) {
+        return std::nullopt;
+    }
+    const int bytesPerSample = bits / 8;
+    const int shift = 32 - bits;
+    for (qsizetype i = 0; i < samples; ++i) {
+        // An arithmetic shift: the sign stays.
+        if (decoded[i] != (wavSample32(wav + i * bytesPerSample, bits) >> shift)) {
+            return i;
+        }
+    }
+    return -1;
+}
+#endif
 
 // Gives the proven file at `temp` the name `target`: flushed without being
 // created, its size and STREAMINFO block compared with what was proven,
@@ -851,11 +881,150 @@ private:
             return check;
         };
 
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+        // The check through the decoder on FFmpeg's libraries
+        // (ffmpeg_audio_reader.hpp), where this build has it: it reads in
+        // this thread, so there is no start to race with and nothing to
+        // start again (ticket 154), and it hands over the decoder's own
+        // integers, so every bit is compared and no float is in the way.
+        //
+        // No event loop either: the cancel and the stall timeout are
+        // asked by the reader while it reads (its `interrupted`), and the
+        // cancel again between frames. The stall timeout bounds the
+        // opening and each frame, as the Qt path's timer bounds the wait
+        // for each buffer. libavformat asks between its reads of the file,
+        // not during one: a read the system itself never comes back from
+        // waits as long as the system does (ffmpeg_pcm_source.hpp).
+        const auto checkThroughReader = [&]() {
+            using Clock = std::chrono::steady_clock;
+            Check check;
+            const application::CancellationToken cancel = m_options.cancel;
+            const auto stallTimeout = std::chrono::milliseconds(m_stallTimeoutMs);
+            Clock::time_point callStarted = Clock::now();
+            // Once it has said stop, it says stop to every read after.
+            const auto interrupted = [&]() {
+                if (m_hooks.duringCheckRead) {
+                    m_hooks.duringCheckRead();
+                }
+                if (!check.cancelled && cancel.cancelled()) {
+                    check.cancelled = true;
+                }
+                if (!check.cancelled && !check.stalled && Clock::now() - callStarted >= stallTimeout) {
+                    check.stalled = true;
+                }
+                return check.cancelled || check.stalled;
+            };
+            // What the reader said when it gave nothing: a cancel or a
+            // stall is that, and not its error, which then only says that
+            // the read was interrupted.
+            const auto readerEnded = [&](const FfmpegAudioReader &reader) {
+                if (check.cancelled || check.stalled) {
+                    return;
+                }
+                if (!reader.error().empty()) {
+                    check.error = "the encoded file could not be decoded: " + reader.error();
+                }
+            };
+            const auto damaged = [&](const FfmpegAudioReader &reader) {
+                const int packets = reader.damagedPackets();
+                if (packets <= 0) {
+                    return false;
+                }
+                check.error = "the encoded file is damaged: the decoder left out " + std::to_string(packets)
+                    + (packets == 1 ? " packet" : " packets") + " it could not decode";
+                return true;
+            };
+
+            FfmpegAudioReader reader(pathToUtf8(m_temp), interrupted);
+            if (!reader.error().empty()) {
+                readerEnded(reader);
+                return check;
+            }
+            std::uint64_t &verified = check.verified;
+            std::vector<std::byte> wavBytes;
+            const int channels = layout.channels;
+            try {
+                for (;;) {
+                    if (cancel.cancelled()) {
+                        check.cancelled = true;
+                        break;
+                    }
+                    callStarted = Clock::now();
+                    const std::optional<FfmpegAudioReader::IntegerChunk> chunk = reader.nextIntegers();
+                    if (check.cancelled || check.stalled) {
+                        break;
+                    }
+                    // Before anything else: after a packet that was left
+                    // out, the audio is not where it is in the file, and
+                    // that is what is wrong with it.
+                    if (damaged(reader)) {
+                        break;
+                    }
+                    if (!chunk) {
+                        readerEnded(reader);
+                        check.finished = check.error.empty() && !check.cancelled && !check.stalled;
+                        break;
+                    }
+                    if (chunk->sampleRate != layout.sampleRate || chunk->channels != channels) {
+                        check.error = "the encoded file decodes to another sample rate or channel count";
+                        break;
+                    }
+                    if (chunk->bitsPerSample != layout.bitsPerSample) {
+                        check.error = "the encoded file decodes to " + std::to_string(chunk->bitsPerSample)
+                            + " bit samples, not the recording's " + std::to_string(layout.bitsPerSample) + " bit";
+                        break;
+                    }
+                    const auto frames = static_cast<std::uint64_t>(chunk->frames);
+                    if (verified + frames > layout.frames) {
+                        check.error = "the encoded file holds more audio than the recording";
+                        break;
+                    }
+                    wavBytes.resize(static_cast<std::size_t>(frames) * static_cast<std::size_t>(layout.blockAlign));
+                    m_wav->readFrames(verified, wavBytes);
+                    const auto samples = static_cast<qsizetype>(frames) * channels;
+                    const std::optional<qsizetype> differs
+                        = firstIntegerDifference(chunk->samples, wavBytes.data(), samples, layout.bitsPerSample);
+                    if (!differs) {
+                        check.error = "the encoded file decodes to samples that cannot be compared at full precision";
+                        break;
+                    }
+                    if (*differs >= 0) {
+                        const std::uint64_t frame = verified + static_cast<std::uint64_t>(*differs / channels);
+                        check.error = "the encoded file differs from the recording at frame " + std::to_string(frame)
+                            + ", channel " + std::to_string(*differs % channels + 1);
+                        break;
+                    }
+                    verified += frames;
+                    // Short of 1 until the FLAC has its name: 1 is the end
+                    // of the whole job.
+                    report(std::min(LastCheckProgress,
+                                    EncodingShare
+                                        + (1.0 - EncodingShare) * static_cast<double>(verified)
+                                            / static_cast<double>(layout.frames)));
+                }
+            } catch (const std::exception &e) {
+                check.error = std::string("the WAV could not be read again: ") + e.what();
+            }
+            // A cancel is a cancel, whatever else came with it.
+            if (check.cancelled) {
+                check.error.clear();
+            }
+            return check;
+        };
+#endif
+
         Check check;
-        decoder_start::run(pathToUtf8(m_temp), [&](const decoder_start::Attempt &attempt) {
-            check = checkOnce(attempt);
-            return check.gaveNothing;
-        });
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+        if (ownDecoderInUse()) {
+            check = checkThroughReader();
+        } else
+#endif
+        {
+            decoder_start::run(pathToUtf8(m_temp), [&](const decoder_start::Attempt &attempt) {
+                check = checkOnce(attempt);
+                return check.gaveNothing;
+            });
+        }
         const std::uint64_t verified = check.verified;
         m_result.framesVerified = verified;
 

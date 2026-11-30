@@ -25,8 +25,13 @@ namespace seabass::infrastructure::audio
 
 // RecordingEncoder through Qt Multimedia: the WAV's samples go into a
 // QMediaRecorder through a QAudioBufferInput (the FFmpeg backend's FLAC
-// encoder, no other library), and come back out of a QAudioDecoder for
-// the check.
+// encoder, no other library), and come back out of a decoder for the
+// check: FfmpegAudioReader's integers where the build has it and
+// ownDecoderInUse() says so (one thread, the caller's, so none of
+// QAudioDecoder's start race, ticket 154), a QAudioDecoder otherwise.
+// Either way every bit of every sample is compared, and a decoder that
+// cannot hand the samples over at full precision fails the check. Through
+// FfmpegAudioReader a packet it left out as damaged fails it too.
 //
 // Piece by piece both ways: the WAV is read a piece at a time as the
 // recorder takes it, and the check decodes the FLAC a buffer at a time and
@@ -35,7 +40,9 @@ namespace seabass::infrastructure::audio
 //
 // Needs a QCoreApplication; runs a nested QEventLoop in the calling
 // thread, which should be a worker thread (QtMultimediaPcmSource does the
-// same). No GUI.
+// same). No GUI. The check through FfmpegAudioReader runs no event loop:
+// it reads and compares in the calling thread until it is done, asking
+// the cancellation token and the stall timeout as it reads.
 //
 // The recorder's own word is not taken for anything: it did not stop by
 // itself at the end of the audio, it holds back the last encoder block
@@ -75,7 +82,8 @@ public:
 
     // For tests: called with the path of the temporary file at three
     // points, to change the world there and see the encoder refuse: the
-    // first in encode(), the last two in placeVerified().
+    // first in encode(), the last two in placeVerified(). And one inside
+    // the check's reads.
     struct TestHooks
     {
         // Before the check: to damage the file.
@@ -84,6 +92,10 @@ public:
         std::function<void(const std::string &)> beforePlace;
         // After the last look at the target, right before the rename.
         std::function<void(const std::string &)> beforeRename;
+        // Through FfmpegAudioReader only: called each time the reader asks
+        // whether to stop while it reads the encoded file for the check,
+        // to make a read slow or to cancel in the middle of one.
+        std::function<void()> duringCheckRead;
     };
     void setBeforeCheckForTests(std::function<void(const std::string &)> hook) { m_hooks.beforeCheck = std::move(hook); }
     void setBeforePlaceForTests(std::function<void(const std::string &)> hook) { m_hooks.beforePlace = std::move(hook); }
@@ -91,6 +103,7 @@ public:
     {
         m_hooks.beforeRename = std::move(hook);
     }
+    void setDuringCheckReadForTests(std::function<void()> hook) { m_hooks.duringCheckRead = std::move(hook); }
 
 private:
     int m_stallTimeoutMs;

@@ -1176,6 +1176,15 @@ if(TARGET Qt6::Multimedia AND TARGET Qt6::Gui AND TARGET seabass_taglib)
     # Whoever links it can keep a recording (KeepRecordingController);
     # without it the page does not offer to.
     target_compile_definitions(seabass_recording_qt PUBLIC SEABASS_HAVE_RECORDING_ENCODER)
+    # The check of the written FLAC decodes it through the decoder on
+    # FFmpeg's libraries where this build has it (ticket 154), and asks
+    # ownDecoderInUse() of seabass_audio_qt, which links that decoder and
+    # carries SEABASS_HAVE_FFMPEG_DECODER. PRIVATE: whoever links this
+    # gets the libraries on its link line, not SEABASS_HAVE_QT_AUDIO.
+    # Neither library links this one back.
+    if(TARGET seabass_audio_ffmpeg)
+        target_link_libraries(seabass_recording_qt PRIVATE seabass_audio_qt seabass_audio_ffmpeg)
+    endif()
 endif()
 
 # Diagnostic, not a test, so built with tests off too: what the audio
@@ -6120,6 +6129,11 @@ if(TARGET seabass_recording_qt)
     add_executable(recording_encoder_test tests/recording_encoder_test.cpp)
     target_include_directories(recording_encoder_test PRIVATE src)
     target_link_libraries(recording_encoder_test PRIVATE seabass_recording_qt Qt6::Core)
+    # Both checks in one binary (setOwnDecoderInUseForTesting), and the
+    # reader's integers on their own.
+    if(TARGET seabass_audio_ffmpeg)
+        target_link_libraries(recording_encoder_test PRIVATE seabass_audio_qt seabass_audio_ffmpeg)
+    endif()
     add_test(NAME recording_encoder_test COMMAND recording_encoder_test ${CMAKE_BINARY_DIR}/test-scratch)
     add_test(NAME recording_encoder_long_test COMMAND recording_encoder_test ${CMAKE_BINARY_DIR}/test-scratch --long)
     set_tests_properties(recording_encoder_test recording_encoder_long_test PROPERTIES
