@@ -6,6 +6,8 @@
 #include "infrastructure/work_counters.hpp"
 
 #include <cstdlib>
+#include <mutex>
+#include <string>
 #include <vector>
 
 #ifdef _WIN32
@@ -35,6 +37,7 @@ using ColumnTypeFn = int (*)(sqlite3_stmt *, int);
 using ErrmsgFn = const char *(*)(sqlite3 *);
 using ExtendedErrcodeFn = int (*)(sqlite3 *);
 using BusyTimeoutFn = int (*)(sqlite3 *, int);
+using InitializeFn = int (*)();
 
 // SQLite's own convention for "the string is only valid for the duration
 // of this call -- make your own copy" (as opposed to SQLITE_STATIC).
@@ -171,10 +174,39 @@ struct SqlCipherLibrary::Fns
     ErrmsgFn errmsg;
     ExtendedErrcodeFn extendedErrcode;
     BusyTimeoutFn busyTimeout;
+    InitializeFn initialize;
 };
+
+namespace
+{
+// One at a time through loading the library, starting it and unloading it.
+//
+// SQLCipher sets itself up (its mutexes, its heap, its crypto provider) in
+// a hook that SQLite's sqlite3_initialize() runs AFTER it has marked
+// itself initialised and let go of its own lock. A second thread arriving
+// in that moment is told the library is ready, opens a database, gives its
+// key and is refused ("An error occurred with PRAGMA key or rekey"),
+// because SQLCipher is not done. And it happens again and again, not once
+// a process: every read loads the library for itself and unloads it when
+// done, the last one out shuts SQLCipher down, and the next two reads to
+// start together meet a library that has to start again. Seen as one read
+// of eight refused in onelibrary_reads_together_test on SQLCipher 4.19;
+// SQLCipher 4.5, which starts inside the key call under its own lock, has
+// no such moment.
+//
+// So nothing leaves the constructor before sqlite3_initialize() has
+// returned in it, hook and all, and no unload runs beside another
+// thread's start.
+std::mutex &libraryStartLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+}  // namespace
 
 SqlCipherLibrary::SqlCipherLibrary()
 {
+    const std::lock_guard<std::mutex> oneAtATime(libraryStartLock());
     // The first candidate that loads, has every symbol and is SQLCipher 4
     // or newer. One that falls short is closed and the next tried, so an
     // old copy earlier on the list cannot hide a good one after it; when
@@ -204,6 +236,7 @@ SqlCipherLibrary::SqlCipherLibrary()
                 resolve<ErrmsgFn>(mod, "sqlite3_errmsg"),
                 resolve<ExtendedErrcodeFn>(mod, "sqlite3_extended_errcode"),
                 resolve<BusyTimeoutFn>(mod, "sqlite3_busy_timeout"),
+                resolve<InitializeFn>(mod, "sqlite3_initialize"),
             };
         } catch (const std::exception &e) {
             missingSymbol = e.what();
@@ -211,7 +244,16 @@ SqlCipherLibrary::SqlCipherLibrary()
             m_module = nullptr;
             continue;
         }
-        const std::string versionProblem = cipherVersionProblem(4);
+        // Started here, by name, and not left to the first connection:
+        // see libraryStartLock(). A library that is started already
+        // answers at once.
+        std::string versionProblem;
+        if (const int started = m_fns->initialize(); started != SQLITE_OK) {
+            versionProblem = "the SQLCipher library found could not be started (sqlite3_initialize: "
+                             + std::to_string(started) + ")";
+        } else {
+            versionProblem = cipherVersionProblem(4);
+        }
         if (versionProblem.empty()) {
             return;
         }
@@ -264,6 +306,9 @@ std::string SqlCipherLibrary::cipherVersionProblem(int major) const
 
 SqlCipherLibrary::~SqlCipherLibrary()
 {
+    // The last one out unloads the library, which shuts SQLCipher down:
+    // not while another thread is starting it (libraryStartLock()).
+    const std::lock_guard<std::mutex> oneAtATime(libraryStartLock());
     delete m_fns;
     if (m_module) {
         unloadLibrary(m_module);
