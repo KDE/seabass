@@ -157,6 +157,7 @@ extern "C" {
 #include "infrastructure/audio/recording_file_steps.hpp"
 #include "infrastructure/audio/wav_pcm_file.hpp"
 #include "infrastructure/no_replace_rename.hpp"
+#include "hand_flac.hpp"
 #include "recording_test_support.hpp"
 
 #if !defined(_WIN32)
@@ -1458,85 +1459,11 @@ void longRecording(const std::string &dir, int minutes)
 }
 
 
-// The FLAC frames of a file, found the way a decoder finds them: a sync
-// code and a header whose CRC-8 is right. Used to damage a file at a place
-// the test knows.
-std::uint8_t flacCrc8(const std::uint8_t *p, std::size_t n)
-{
-    std::uint8_t crc = 0;
-    for (std::size_t i = 0; i < n; ++i) {
-        crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = static_cast<std::uint8_t>((crc & 0x80) != 0 ? (crc << 1) ^ 0x07 : crc << 1);
-        }
-    }
-    return crc;
-}
-
-struct FrameHeader
-{
-    std::size_t offset = 0;
-    std::size_t length = 0;
-};
-
-// The first frame header at or after `from`.
-std::optional<FrameHeader> frameHeaderFrom(const std::string &bytes, std::size_t from)
-{
-    const auto *b = reinterpret_cast<const std::uint8_t *>(bytes.data());
-    for (std::size_t i = from; i + 6 < bytes.size(); ++i) {
-        if (b[i] != 0xFF || (b[i + 1] & 0xFE) != 0xF8) {
-            continue;
-        }
-        const int sizeCode = b[i + 2] >> 4;
-        const int rateCode = b[i + 2] & 0x0F;
-        const int channelCode = b[i + 3] >> 4;
-        const int depthCode = (b[i + 3] >> 1) & 0x07;
-        if (sizeCode == 0 || rateCode == 15 || channelCode > 10 || depthCode == 3 || (b[i + 3] & 1) != 0) {
-            continue;
-        }
-        std::size_t pos = i + 4;
-        const std::uint8_t lead = b[pos];
-        const std::size_t numberBytes = lead < 0x80 ? 1
-            : (lead & 0xE0) == 0xC0                 ? 2
-            : (lead & 0xF0) == 0xE0                 ? 3
-            : (lead & 0xF8) == 0xF0                 ? 4
-            : (lead & 0xFC) == 0xF8                 ? 5
-            : (lead & 0xFE) == 0xFC                 ? 6
-            : lead == 0xFE                          ? 7
-                                                    : 0;
-        if (numberBytes == 0) {
-            continue;
-        }
-        pos += numberBytes;
-        pos += sizeCode == 6 ? 1 : sizeCode == 7 ? 2 : 0;
-        pos += rateCode == 12 ? 1 : (rateCode == 13 || rateCode == 14) ? 2 : 0;
-        if (pos >= bytes.size() || flacCrc8(b + i, pos - i) != b[pos]) {
-            continue;
-        }
-        return FrameHeader{i, pos + 1 - i};
-    }
-    return std::nullopt;
-}
-
-// Where the frames start: after "fLaC" and the metadata blocks.
-std::optional<std::size_t> firstFrameOffset(const std::string &bytes)
-{
-    if (bytes.size() < 8 || bytes.compare(0, 4, "fLaC") != 0) {
-        return std::nullopt;
-    }
-    std::size_t pos = 4;
-    for (;;) {
-        if (pos + 4 > bytes.size()) {
-            return std::nullopt;
-        }
-        const auto *b = reinterpret_cast<const std::uint8_t *>(bytes.data()) + pos;
-        const std::size_t length = (std::size_t{b[1]} << 16) | (std::size_t{b[2]} << 8) | b[3];
-        pos += 4 + length;
-        if ((b[0] & 0x80) != 0) {
-            return pos;
-        }
-    }
-}
+// The FLAC frames of a file and the hand-made FLAC are hand_flac.hpp's,
+// shared with decode_damage_test.
+using hand_flac::firstFrameOffset;
+using hand_flac::FrameHeader;
+using hand_flac::frameHeaderFrom;
 
 void writeAll(const std::string &path, const std::string &bytes)
 {
@@ -1619,19 +1546,6 @@ void damagedAtKnownPlaces(const std::string &dir, bool throughReader)
 #ifdef SEABASS_HAVE_FFMPEG_DECODER
 using infrastructure::audio::FfmpegAudioReader;
 
-// A FLAC frame's CRC-16, over the whole frame before it.
-std::uint16_t flacCrc16(const std::uint8_t *p, std::size_t n)
-{
-    std::uint16_t crc = 0;
-    for (std::size_t i = 0; i < n; ++i) {
-        crc ^= static_cast<std::uint16_t>(p[i] << 8);
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = static_cast<std::uint16_t>((crc & 0x8000) != 0 ? (crc << 1) ^ 0x8005 : crc << 1);
-        }
-    }
-    return crc;
-}
-
 // The check through one decoder or the other until the end of the scope,
 // whichever way the scope ends.
 class CheckThrough
@@ -1677,67 +1591,7 @@ std::vector<std::int32_t> handSamples(int bits, int channels, std::uint64_t fram
     return out;
 }
 
-// A FLAC of `samples` written byte by byte, so that what a decoder must
-// give is known without any encoder: STREAMINFO without an MD5, then
-// frames of 1024 samples (the last one shorter) whose subframes are
-// VERBATIM, every channel on its own, at 44.1 kHz. STREAMINFO says `bits`;
-// the frames say `frameBits` and hold samples of that width, which is
-// `bits` unless a test wants the two to disagree.
-bool writeHandFlac(const std::string &path, int bits, int channels, const std::vector<std::int32_t> &samples,
-                   int frameBits = 0)
-{
-    if (frameBits == 0) {
-        frameBits = bits;
-    }
-    constexpr std::uint64_t Rate = 44100;
-    constexpr std::uint64_t Block = 1024;
-    const std::uint64_t frames = samples.size() / static_cast<std::size_t>(channels);
-    if (frames == 0 || (frames + Block - 1) / Block > 127) {
-        return false;
-    }
-    std::vector<std::uint8_t> out = {'f', 'L', 'a', 'C', 0x80, 0, 0, 34};
-    const auto put = [&out](std::uint64_t value, int bytes) {
-        for (int b = bytes - 1; b >= 0; --b) {
-            out.push_back(static_cast<std::uint8_t>((value >> (8 * b)) & 0xFF));
-        }
-    };
-    put(Block, 2);
-    put(Block, 2);
-    put(0, 3);
-    put(0, 3);
-    put((Rate << 44) | (static_cast<std::uint64_t>(channels - 1) << 41) | (static_cast<std::uint64_t>(bits - 1) << 36)
-            | frames,
-        8);
-    put(0, 8);
-    put(0, 8);
-    // The sample size from its code for 16 and 24 bit; for 32 bit "as
-    // STREAMINFO says": the frame's own code for 32 bit is newer than
-    // some decoders.
-    const int depthCode = frameBits == 16 ? 4 : frameBits == 24 ? 6 : 0;
-    std::uint64_t number = 0;
-    for (std::uint64_t first = 0; first < frames; first += Block, ++number) {
-        const std::uint64_t count = std::min(Block, frames - first);
-        const std::size_t start = out.size();
-        out.push_back(0xFF);
-        out.push_back(0xF8);
-        out.push_back(0x79);  // the block size at the end of the header (7), 44.1 kHz (9)
-        out.push_back(static_cast<std::uint8_t>(((channels - 1) << 4) | (depthCode << 1)));
-        out.push_back(static_cast<std::uint8_t>(number));  // under 128: one byte of UTF-8
-        put(count - 1, 2);
-        out.push_back(flacCrc8(out.data() + start, out.size() - start));
-        for (int c = 0; c < channels; ++c) {
-            out.push_back(0x02);  // VERBATIM, no wasted bits
-            for (std::uint64_t f = first; f < first + count; ++f) {
-                put(static_cast<std::uint32_t>(samples[f * static_cast<std::uint64_t>(channels) + static_cast<std::uint64_t>(c)]),
-                    frameBits / 8);
-            }
-        }
-        put(flacCrc16(out.data() + start, out.size() - start), 2);
-    }
-    std::ofstream file(pathFromUtf8(path), std::ios::binary | std::ios::trunc);
-    file.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
-    return static_cast<bool>(file);
-}
+using hand_flac::writeHandFlac;
 
 struct ReadBack
 {

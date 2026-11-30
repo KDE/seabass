@@ -4182,6 +4182,22 @@ if(TARGET seabass_edit)
     target_link_libraries(track_import_analysis_test PRIVATE seabass_edit Qt6::Core)
     add_test(NAME track_import_analysis_test COMMAND track_import_analysis_test)
 
+    # What Seabass says of damaged audio: the rule and its words, what the
+    # app's own decoder counts of FLACs damaged at known places (made in
+    # the test, hand_flac.hpp), and the analysis of one file carrying it.
+    # Where the build has that decoder; the Qt one cannot tell.
+    if(TARGET seabass_audio_ffmpeg AND TARGET seabass_audio_qt)
+        add_executable(decode_damage_test
+            src/gui/track_import_analysis.cpp
+            src/gui/analysis_resources.cpp
+            tests/decode_damage_test.cpp
+        )
+        target_include_directories(decode_damage_test PRIVATE src tests)
+        target_link_libraries(decode_damage_test PRIVATE seabass_edit seabass_audio_qt seabass_audio_ffmpeg Qt6::Core)
+        add_test(NAME decode_damage_test COMMAND decode_damage_test)
+        set_tests_properties(decode_damage_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # rekordbox's kept analysis and its record on the stick, the restore
     # rule and the keep decision. Needs no TagLib, so it runs wherever the
     # edit library is built.
@@ -4229,9 +4245,10 @@ if(TARGET seabass_edit)
         # Three parts side by side, each on a stick of its own (the cases
         # are minutes of real saves): 1, the import, its ledger and its
         # rows; 2, Analyse again and its first cue cases (to 16k); 3, the rest of
-        # the cue cases. 900 s each: each part takes under 200 s alone on
+        # the cue cases; 4, a FLAC with damaged audio imported and analysed
+        # again. 900 s each: each part takes under 200 s alone on
         # a fast Linux Debug build, and under load several times that.
-        foreach(part 1 2 3)
+        foreach(part 1 2 3 4)
             add_test(NAME track_import_controller_test_${part} COMMAND track_import_controller_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${part})
             set_tests_properties(track_import_controller_test_${part} PROPERTIES LABELS "integration"

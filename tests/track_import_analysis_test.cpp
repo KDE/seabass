@@ -11,6 +11,9 @@
 // 3. A decode error part of the way: no analysis, the ticket back.
 // 4. A source that goes on past the longest a file may be: no analysis,
 //    the reading stopped there, the ticket back.
+// 5. A source that says its decode met damage: the analysis is made all
+//    the same and carries what is said (ImportAnalysis::damagedAudio); one
+//    that cannot tell (case 1's) carries nothing.
 
 #include <algorithm>
 #include <cassert>
@@ -26,6 +29,7 @@
 #include "domain/pcm_source.hpp"
 #include "gui/analysis_resources.hpp"
 #include "gui/track_import_analysis.hpp"
+#include "infrastructure/audio/analysis_pcm_source.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -115,6 +119,8 @@ int main()
         assert(whole.samplesGiven == static_cast<std::size_t>(20.0 * Rate));
         // No file to measure: no provenance.
         assert(!analysis->provenance);
+        // A source that cannot tell what its decode met: nothing said.
+        assert(!analysis->damagedAudio);
         assert(gate.inHand() == 0);
         std::cout << "case 1 (a whole source: an analysis, the ticket back) OK\n";
     }
@@ -152,6 +158,41 @@ int main()
         assert(gate.inHand() == 0);
         assert(ImportAnalysisMaxSeconds == 24.0 * 3600.0);
         std::cout << "case 4 (a source past the longest a file may be: given up) OK\n";
+    }
+    {
+        // Twenty seconds whose decoder left a packet out at 10 s: said, with
+        // the place, and the analysis made as from any source.
+        ToneSource whole(20.0, 0, ToneSource::Then::Nothing);
+        infrastructure::audio::DecodeDamage met;
+        met.sampleRate = Rate;
+        met.damagedPackets = 1;
+        met.firstDamageAtFrame = met.lastDamageAtFrame = 10 * Rate;
+        met.decodedFrames = 20 * Rate;
+        met.statedFrames = 20 * Rate;
+        met.statedExact = true;
+        const application::CancellationToken cancel;
+        const auto analysis = analyseSourceForImport(
+            noFile,
+            [&whole, met]() {
+                struct Reporting : domain::PcmSource, infrastructure::audio::DecodeDamageReporting
+                {
+                    ToneSource *source;
+                    infrastructure::audio::DecodeDamage met;
+                    Reporting(ToneSource *s, infrastructure::audio::DecodeDamage m) : source(s), met(m) {}
+                    int sampleRate() const override { return source->sampleRate(); }
+                    std::size_t read(std::span<float> out) override { return source->read(out); }
+                    std::string error() const override { return source->error(); }
+                    std::optional<infrastructure::audio::DecodeDamage> decodeDamage() const override { return met; }
+                };
+                return std::unique_ptr<domain::PcmSource>(std::make_unique<Reporting>(&whole, met));
+            },
+            cancel, {}, gate, ImportAnalysisMaxSeconds);
+        assert(analysis && !analysis->waveform.entries.empty() && "a damaged file is analysed all the same");
+        assert(analysis->damagedAudio && analysis->damagedAudio->damagedAtSeconds);
+        assert(std::abs(*analysis->damagedAudio->damagedAtSeconds - 10.0) < 1e-9);
+        assert(!analysis->damagedAudio->unreadableFromSeconds);
+        assert(gate.inHand() == 0);
+        std::cout << "case 5 (a source that met damage: analysed, and the damage carried with the place) OK\n";
     }
     std::cout << "track_import_analysis_test: all cases passed\n";
     return 0;

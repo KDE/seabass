@@ -15,7 +15,8 @@
 //    the rows, the covers and the bar;
 // 2. case 15 and 16 up to 16k: Analyse again, and the first of the cue
 //    cases;
-// 3. 16 with 16l to 16t: the rest of the cue cases.
+// 3. 16 with 16l to 16t: the rest of the cue cases;
+// 4. case 30: a FLAC with damaged audio, imported and analysed again.
 // Case 16's opening (16a, 16b) runs in parts 2 and 3, as both build on it.
 //
 // The audio is made here: PCM WAV files of silence with one differing
@@ -64,6 +65,9 @@
 #include "gui/track_import_controller.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+#include "infrastructure/audio/analysis_pcm_source.hpp"
+#endif
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -83,6 +87,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "musicanalyze/version.hpp"
+#include "hand_flac.hpp"
 
 #include <djinterop/engine/v3/track_data_blob.hpp>
 
@@ -335,7 +340,7 @@ int main(int argc, char **argv)
     // import, its ledger and its rows; 2: Analyse again and its first
     // cue cases; 3: the rest of the cue cases); all without one.
     const int part = argc > 2 ? std::atoi(argv[2]) : 0;
-    if (part < 0 || part > 3) {
+    if (part < 0 || part > 4) {
         std::cerr << "track_import_controller_test: no part " << part << "\n";
         return 2;
     }
@@ -3771,6 +3776,89 @@ int main(int argc, char **argv)
         }
         assert(covering.back() < 1.0 && moves.back().fraction == 1.0);
         std::cout << "case 29 (one bar: busy until planned, moved by the covers read after the check) OK\n";
+    }
+
+    if (runs(4)) {
+        // 30. A FLAC whose frame at 23.2 s is broken, sound after it, and
+        //     an intact one (hand_flac.hpp, made here): both imported and
+        //     analysed as before, the broken one named in the result with
+        //     where, and counted in its note; Analyse again of their
+        //     playlist the same, and its save's summary counts it. Where
+        //     the build decodes through Qt Multimedia only, nothing can be
+        //     told and nothing is said.
+        const fs::path damagedDir = computer / "Damaged";
+        fs::create_directories(damagedDir);
+        const std::vector<std::int32_t> kicks = hand_flac::kickTrain(40.0, 120.0);
+        const std::string middle = pathToUtf8(damagedDir / "d middle.flac");
+        const std::string intact = pathToUtf8(damagedDir / "d intact.flac");
+        assert(hand_flac::writeHandFlac(middle, 16, 1, kicks) && hand_flac::breakFrame(middle, 1000));
+        assert(hand_flac::writeHandFlac(intact, 16, 1, kicks));
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+        const bool tells = infrastructure::audio::ownDecoderInUse();
+        assert(tells && "a build with the app's own decoder decodes through it");
+#else
+        const bool tells = false;
+#endif
+        const QString saidOfMiddle = QStringLiteral("audio damaged at 0:23: the beat grid after it may be off");
+        const QString note = QStringLiteral("One track has damaged audio; analysed from the readable part.");
+        const auto damagedOf = [](const QVariantMap &outcome) {
+            QStringList lines;
+            for (const QVariant &line : outcome.value("damagedTracks").toList()) {
+                lines << line.toMap().value("name").toString() + QStringLiteral(": ") + line.toMap().value("why").toString();
+            }
+            return lines;
+        };
+
+        const QVariantList both{pathToQString(damagedDir / "d intact.flac"), pathToQString(damagedDir / "d middle.flac")};
+        assert(offer(both, QStringLiteral("Damaged"), true));
+        const QVariantMap result = controller.lastResult();
+        std::cerr << "  import: " << damagedOf(result).join(QStringLiteral(" | ")).toStdString() << std::endl;
+        assert(result.value("staged").toInt() == 2);
+        if (tells) {
+            assert(result.value("analysed").toInt() == 2 && result.value("withGrid").toInt() == 2
+                   && "the damaged track is analysed all the same");
+            assert(damagedOf(result) == QStringList{QStringLiteral("d middle.flac: ") + saidOfMiddle});
+            assert(result.value("damagedNote").toString() == note);
+        } else {
+            assert(damagedOf(result).isEmpty() && result.value("damagedNote").toString().isEmpty());
+        }
+        finished.clear();
+        session->save();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        assert(session->lastSummary().value("error").toString().isEmpty());
+        assert(controller.stagedCount() == 0 && session->pendingCount() == 0);
+        std::cout << "case 30a (a FLAC with a broken frame imported: analysed, named with where, counted) OK\n";
+
+        QSignalSpy reanalysed(&controller, &TrackImportController::reanalysisReady);
+        assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Damaged")));
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        if (!controller.errorMessage().isEmpty()) {
+            std::cerr << controller.errorMessage().toStdString() << "\n";
+        }
+        assert(reanalysed.count() == 1);
+        const QVariantMap again = controller.lastReanalysis();
+        std::cerr << "  again: " << damagedOf(again).join(QStringLiteral(" | ")).toStdString() << std::endl;
+        if (tells) {
+            assert(again.value("analysed").toInt() == 2 && again.value("leftAlone").toInt() == 0);
+            assert(damagedOf(again) == QStringList{QStringLiteral("d middle.flac: ") + saidOfMiddle});
+            assert(again.value("damagedNote").toString() == note);
+        } else {
+            assert(damagedOf(again).isEmpty() && again.value("damagedNote").toString().isEmpty());
+        }
+        // Saved where something waits (always with the app's own decoder,
+        // which analysed both): the summary counts the damaged track.
+        if (session->pendingCount() > 0) {
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            const QVariantMap summary = session->lastSummary();
+            std::cerr << "  notes: " << summary.value("notes").toString().toStdString() << std::endl;
+            assert(summary.value("error").toString().isEmpty());
+            assert(summary.value("notes").toString().contains(note) == tells);
+        } else {
+            assert(!tells && "with the app's own decoder both tracks wait to be saved");
+        }
+        std::cout << "case 30b (Analyse again of it: named with where, counted in the result and in the save) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

@@ -874,6 +874,90 @@ TestCase {
         tryCompare(dialog, "visible", false);
     }
 
+    // The tracks analysed from the readable part of damaged audio, in both
+    // results: the controller's counted note beside a toggle, each track
+    // named with where on request, hidden again; none, no note and no list.
+    function checkDamagedList(page, dialog, prefix, open) {
+        const heading = findChild(page, prefix + "DamagedHeading");
+        const toggle = findChild(page, prefix + "DamagedToggle");
+        const scroll = findChild(page, prefix + "DamagedScroll");
+        const lines = findChild(page, prefix + "DamagedList");
+        compare(toggle.visible, true);
+        compare(heading.text, "2 tracks have damaged audio; analysed from the readable part.");
+        compare(scroll.visible, false);
+        tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
+        waitForRendering(page);
+        mouseClick(toggle);
+        tryCompare(scroll, "visible", true);
+        compare(lines.count, 2);
+        const texts = [];
+        for (let i = 0; i < lines.count; ++i) {
+            lines.currentIndex = i;
+            texts.push(lines.currentItem.text);
+        }
+        compare(texts, ["a.flac: audio damaged at 1:42: the beat grid after it may be off",
+                        "b.flac: audio unreadable from 4:13: analysed up to there"]);
+        mouseClick(toggle);
+        tryCompare(scroll, "visible", false);
+        // Shown again and closed so: opened again, the list starts hidden.
+        mouseClick(toggle);
+        tryCompare(scroll, "visible", true);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        open();
+        tryCompare(dialog, "opened", true);
+        compare(scroll.visible, false);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
+    readonly property var damagedTracks: [
+        {name: "a.flac", why: "audio damaged at 1:42: the beat grid after it may be off"},
+        {name: "b.flac", why: "audio unreadable from 4:13: analysed up to there"}]
+    readonly property string damagedNote: "2 tracks have damaged audio; analysed from the readable part."
+
+    function test_theImportResultNamesTheDamagedTracks() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "importResultDialog");
+        fake.lastResult = {staged: 2, analysed: 2, withGrid: 2, megabytes: 20, playlist: "", note: "", notImported: []};
+        fake.stagedCount = 2;
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        compare(findChild(page, "importDamagedToggle").visible, false);
+        compare(findChild(page, "importDamagedScroll").visible, false);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+
+        fake.lastResult = {staged: 2, analysed: 2, withGrid: 2, megabytes: 20, playlist: "", note: "", notImported: [],
+                           damagedTracks: testCase.damagedTracks, damagedNote: testCase.damagedNote};
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        checkDamagedList(page, dialog, "import", () => fake.resultReady());
+    }
+
+    function test_theAnalyseAgainResultNamesTheDamagedTracks() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "reanalysisResultDialog");
+        fake.lastReanalysis = {playlist: "Peak", analysed: 2, leftAlone: 0, leftAloneTracks: []};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(findChild(page, "reanalysisDamagedToggle").visible, false);
+        compare(findChild(page, "reanalysisDamagedScroll").visible, false);
+        compare(dialog.detailText, "Nothing is written until you save.");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+
+        fake.lastReanalysis = {playlist: "Peak", analysed: 2, leftAlone: 0, leftAloneTracks: [],
+                               damagedTracks: testCase.damagedTracks, damagedNote: testCase.damagedNote};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        // Beside the left-alone list, not in the text above it.
+        compare(dialog.detailText, "Nothing is written until you save.");
+        checkDamagedList(page, dialog, "reanalysis", () => fake.reanalysisReady());
+    }
+
     // The cues on the old grid: the result counts them and offers the
     // review; the review lists the track, its cue with both times, a strip
     // with both grids and both places, and the switches reach the
