@@ -29,6 +29,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -62,14 +63,22 @@ std::string toContentPath(const std::string &stickRoot, const std::string &track
         filePath.pop_back();
     }
 
-    std::error_code ec;
-    fs::path rel = fs::relative(pathFromUtf8(filePath), pathFromUtf8(stickRoot), ec);
-    std::string relStr = ec ? filePath : pathToGenericUtf8(rel);
-    std::replace(relStr.begin(), relStr.end(), '\\', '/');
-    if (relStr.empty() || relStr[0] != '/') {
-        relStr = "/" + relStr;
+    // The file's own spelling below the root, from the strings alone, as
+    // export.pdb's lookup makes it (#180): through the filesystem it was
+    // the disk's letter case on Windows under MSVC, and the exact rows
+    // contentIdsMatching() takes, alone, were then the rows in the disk's
+    // spelling rather than those the caller named; and a path stored by
+    // addTrack() or setTrackPath() took the disk's letters there and the
+    // caller's elsewhere.
+    if (const std::optional<std::string> below = paths::spellingBelowStickRoot(stickRoot, filePath)) {
+        return *below;
     }
-    return relStr;
+    // Not below the stick root as spelled (beside the stick, on another
+    // drive, or the stick given through a link): a path no row holds,
+    // which addTrack() refuses by its "/../".
+    std::string spelled = pathToGenericUtf8(pathFromUtf8(filePath));
+    std::replace(spelled.begin(), spelled.end(), '\\', '/');
+    return "/.." + std::string(spelled.empty() || spelled.front() != '/' ? "/" : "") + spelled;
 }
 
 }  // namespace

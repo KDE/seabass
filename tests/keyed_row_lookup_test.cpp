@@ -28,11 +28,10 @@
 //    entry is the planted row's.
 // 10. export.pdb: a row in the file's exact spelling comes first, before
 //     one in another spelling earlier in the table, and is the row Add to
-//     a playlist and Import's rehearsal take; a row the exact lookup finds
-//     through a link to the stick (the stick root given by another path,
-//     a directory junction on Windows) is found as it was before #152,
-//     except in a MinGW build, whose std::filesystem does not resolve a
-//     junction and finds no row there.
+//     a playlist and Import's rehearsal take; with the stick root given
+//     through a link (a directory junction on Windows) and the file
+//     through its target, no row is found on any platform: the exact
+//     spelling is made from the strings, not the filesystem (#180).
 // 11. Two files that differ only in letter case, on a filesystem that can
 //     hold them (the scratch folder here, when it is case-sensitive, which
 //     the test finds out by writing, listing and reading back): each
@@ -54,6 +53,14 @@
 //     is one place where the filesystem folds case and cannot be answered
 //     where it does not; neither spelling listed, and relative paths,
 //     cannot be answered.
+// 15. The exact spelling is the caller's, never the filesystem's (#180):
+//     a file asked for through a link to a folder on the stick has the row
+//     in that spelling, alone, and not the row in its target's spelling
+//     first, in export.pdb and in OneLibrary, and a OneLibrary row pointed
+//     at it stores that spelling. Through std::filesystem::relative() the
+//     target's spelling came first, as on Windows under MSVC the disk's
+//     letter case did in section 11 (a.mp3 asked for, A.mp3 on disk); a
+//     link shows the same on every platform.
 //
 // Analyse again and Restore original analysis at Save are in
 // original_analysis_restore_test (case 12). Copy Analysis calls the Engine
@@ -719,10 +726,16 @@ int main(int argc, char **argv)
         require(rehearsal.enter(stick.pioneer(), file).empty(), "10: the entry is rehearsed");
         require(rehearsal.enteredForTesting() == std::vector<uint32_t>{exact}, "10: the rehearsed entry is the exact row's");
 
-        // The stick root given through a link (a junction on Windows): the
-        // key of the row joined there is not the file's, and only the exact
-        // lookup can find it, through fs::relative(), whose weakly_canonical()
-        // resolves the link.
+        // The stick root given through a link (a junction on Windows), the
+        // file through its target: the file is not below the root as the two
+        // are spelled, so it has no exact spelling, and the key of the row
+        // joined to the link is not the file's. No row, on every platform
+        // (#180). The exact spelling went through fs::relative() before,
+        // whose weakly_canonical() resolved the link under MSVC and on POSIX
+        // and found the row, and did not under MinGW, whose libstdc++ takes
+        // a junction for a plain folder; it also gave MSVC the disk's letter
+        // case (section 11). No caller hands over a root and a file spelled
+        // through two links: both come from one stick root.
         const uint32_t linked = plantPdbRow(stick, "/Contents/Order/linked.mp3");
         const fs::path link = testing::scratchRoot() / "keyed_row_lookup_link";
         unlinkFolder(link);  // One left by an earlier process of this pid, if any.
@@ -741,25 +754,12 @@ int main(int argc, char **argv)
         // removal at exit never meets it.
         const std::string notUnlinked = unlinkFolder(link);
         require(notUnlinked.empty(), "10: " + notUnlinked);
-#if defined(_WIN32) && defined(__GLIBCXX__)
-        // libstdc++ on Windows (a MinGW build) takes no junction for a link
-        // (newer releases know a symbolic link's reparse tag alone, older
-        // ones no link at all): canonical() walks through a junction as a
-        // plain folder, the relative path climbs out of the link, and the
-        // row is not found. A limit of the product built so, asserted to see
-        // the day it changes. MSVC's and libc++'s canonical() ask Windows
-        // for the final path, which resolves the junction.
-        const std::vector<uint32_t> expected;
-#else
-        const std::vector<uint32_t> expected{linked};
-#endif
         for (std::size_t i = 0; i < found.size(); ++i) {
             const std::vector<std::int64_t> ids(found[i].begin(), found[i].end());
-            require(found[i] == expected, std::string("10: with the stick root given through a link, ")
-                                              + (expected.empty() ? "no row" : "the row") + " is found"
-                                              + (i == 0 ? " (indexed)" : " (walked)") + ", not " + listed(ids)
-                                              + "; the link resolves to "
-                                              + (resolvedEc ? resolvedEc.message() : resolved));
+            require(found[i].empty(), std::string("10: with the stick root given through a link, no row is found")
+                                          + (i == 0 ? " (indexed)" : " (walked)") + ", not " + listed(ids)
+                                          + " (row " + std::to_string(linked) + " is the target's); the link resolves to "
+                                          + (resolvedEc ? resolvedEc.message() : resolved));
         }
     }
 
@@ -977,6 +977,100 @@ int main(int argc, char **argv)
             fs::current_path(before);
             require(!relative.has_value(), "14: relative paths cannot be answered");
         }
+    }
+
+    // 15. The exact spelling is the caller's, never the filesystem's.
+    if (run(15)) {
+        // A folder on the stick, and a link to it beside it (a junction on
+        // Windows): the file asked for through the link is spelled
+        // "SpelledLink", which std::filesystem::relative() made "Spelled",
+        // the target's spelling, as on Windows under MSVC it made a.mp3
+        // the disk's A.mp3.
+        const fs::path real = stick.at.root / "Contents" / "Spelled";
+        const fs::path seen = stick.at.root / "Contents" / "SpelledLink";
+        fs::create_directories(real);
+        std::ofstream(real / "s.mp3", std::ios::binary) << "the file";
+        const std::string realFile = pathToUtf8(real / "s.mp3");
+        const std::string seenFile = pathToUtf8(seen / "s.mp3");
+        // The target's row first in the table, as section 11's A.mp3 is.
+        const uint32_t realRow = plantPdbRow(stick, "/Contents/Spelled/s.mp3");
+        const uint32_t seenRow = plantPdbRow(stick, "/Contents/SpelledLink/s.mp3");
+        // Two OneLibrary rows in no playlist: one pointed at the target's
+        // spelling now, the other, at `otherRowFile`, through the link below.
+        std::vector<std::int64_t> oneLibraryRows;
+        std::string otherRowFile;
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter writer(stick.pioneerUtf8());
+            const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(stick.pioneerUtf8());
+            std::set<std::string> seenKeys;
+            std::vector<std::pair<std::int64_t, std::string>> free;
+            for (const auto &[id, stored] : writer.contentPaths()) {
+                const std::string file = infrastructure::rekordbox::trackFilePathOnStick(stickRoot, stored);
+                if (free.size() < 2 && !stored.empty() && seenKeys.insert(application::normalizedPathKey(file)).second
+                    && !writer.isAnyInPlaylist({id})) {
+                    free.emplace_back(id, file);
+                }
+            }
+            require(free.size() == 2, "15: two OneLibrary rows in no playlist");
+            require(writer.setTrackPath(free[0].second, realFile) == 1, "15: a OneLibrary row for the target's spelling");
+            oneLibraryRows = {free[0].first, free[1].first};
+            otherRowFile = free[1].second;
+        }
+
+        unlinkFolder(seen);  // One left by an earlier process of this pid, if any.
+        const std::string notLinked = linkFolder(real, seen);
+        require(notLinked.empty(), "15: a link to a folder on the stick: " + notLinked);
+        std::error_code resolvedEc;
+        const std::string resolved = pathToGenericUtf8(fs::relative(seen / "s.mp3", stick.at.root, resolvedEc));
+        const std::optional<std::string> spelled =
+            infrastructure::paths::spellingBelowStickRoot(pathToUtf8(stick.at.root), seenFile);
+        std::vector<std::vector<uint32_t>> found;
+        for (const bool indexed : {true, false}) {
+            PdbRowWriter rows(stick.pdbFile);
+            rows.setIndexedForTesting(indexed);
+            found.push_back(rows.trackIdsForFile(stick.pioneerUtf8(), seenFile));
+        }
+        // OneLibrary: a row pointed at the file through the link, then the
+        // rows of that spelling. Errors kept for after the link is gone.
+        std::string oneLibraryError;
+        std::string storedSeen;
+        std::vector<std::int64_t> oneLibrarySeen;
+        try {
+            infrastructure::onelibrary::OneLibraryCueWriter writer(stick.pioneerUtf8());
+            if (writer.setTrackPath(otherRowFile, seenFile) != 1) {
+                oneLibraryError = "the row was not pointed at the file through the link";
+            }
+            for (const auto &[id, stored] : writer.contentPaths()) {
+                if (id == oneLibraryRows[1]) {
+                    storedSeen = stored;
+                }
+            }
+            oneLibrarySeen = writer.contentIdsForFile(seenFile);
+        } catch (const std::exception &e) {
+            oneLibraryError = e.what();
+        }
+        // The link goes before any check can fail, so the scratch tree's
+        // removal at exit never meets it.
+        const std::string notUnlinked = unlinkFolder(seen);
+        require(notUnlinked.empty(), "15: " + notUnlinked);
+        const std::string disk = "; the filesystem spells it " + (resolvedEc ? resolvedEc.message() : resolved);
+
+        require(spelled == std::optional<std::string>("/Contents/SpelledLink/s.mp3"),
+                "15: the spelling below the root is the one asked for, not " + spelled.value_or("none") + disk);
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            const std::vector<std::int64_t> ids(found[i].begin(), found[i].end());
+            require(found[i] == std::vector<uint32_t>{seenRow},
+                    std::string("15: export.pdb's rows of the file through the link") + (i == 0 ? " (indexed)" : " (walked)")
+                        + " are its own spelling's, row " + std::to_string(seenRow) + " (the target's is "
+                        + std::to_string(realRow) + "), not " + listed(ids) + disk);
+        }
+        require(oneLibraryError.empty(), "15: OneLibrary: " + oneLibraryError);
+        require(storedSeen == "/Contents/SpelledLink/s.mp3",
+                "15: OneLibrary stores the spelling asked for, not \"" + storedSeen + "\"" + disk);
+        require(oneLibrarySeen == std::vector<std::int64_t>{oneLibraryRows[1]},
+                "15: OneLibrary's rows of the file through the link are its own spelling's, row "
+                    + std::to_string(oneLibraryRows[1]) + " (the target's is " + std::to_string(oneLibraryRows[0])
+                    + "), not " + listed(oneLibrarySeen) + disk);
     }
 
     std::cout << "keyed_row_lookup_test: all checks passed\n";

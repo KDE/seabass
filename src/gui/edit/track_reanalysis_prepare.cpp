@@ -290,13 +290,16 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             prepared.leftAlone.push_back({file.filePath, "its MP3 lead-in could not be read"});
             continue;
         }
-        std::error_code ec;
-        const fs::path relative = fs::relative(pathFromUtf8(file.filePath), root, ec);
-        const std::string stickPath = "/" + pathToGenericUtf8(relative);
-        if (ec || relative.empty() || stickPath.rfind("/..", 0) == 0) {
+        // The file's own spelling below the stick, which PPTH in the
+        // analysis files written for it takes: from the strings, as the
+        // row spells it, not the disk's letters (#180).
+        const std::optional<std::string> below = infrastructure::paths::spellingBelowStickRoot(pathToUtf8(root),
+                                                                                                 file.filePath);
+        if (!below) {
             prepared.leftAlone.push_back({file.filePath, "is not under the stick's root"});
             continue;
         }
+        const std::string &stickPath = *below;
         const QString title = QString::fromStdString(file.title);
         auto change = std::make_shared<ReanalyseTrackChange>(
             file.filePath, stickPath, pathToQString(root), pioneerRoot, enginePath, file.analysisFiles, made[i],

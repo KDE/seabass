@@ -4110,20 +4110,21 @@ std::vector<uint32_t> PdbRowWriter::trackIdsWithFilePath(const std::string &path
 
 std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const
 {
-    // The exact lookup the changes made before, first: "/" and the file
-    // relative to the PIONEER folder's parent, or the file as given when
-    // that cannot be made.
+    // The readers' spelling of the stick root, so a row joins to the
+    // same path here as there.
+    const std::string stickRoot = paths::normalStickRootForCatalogPath(pioneerRoot);
+    // The exact lookup first: the file's own spelling below the stick
+    // root, made from the strings alone (#180). Through the filesystem
+    // (std::filesystem::relative()) it was the disk's letter case on
+    // Windows under MSVC, and a link's target on every platform that
+    // follows one, so where a file has rows in two spellings the row in
+    // the disk's spelling came first rather than the one the caller named,
+    // and which one depended on the toolchain. A file not below the root
+    // as spelled (given through a link to it) has no exact spelling; the
+    // key lookup below does not follow links either.
     std::vector<uint32_t> ids;
-    std::string exact;
-    try {
-        std::error_code ec;
-        const auto relative = fs::relative(pathFromUtf8(file), pathFromUtf8(pioneerRoot).parent_path(), ec);
-        exact = ec ? file : "/" + pathToGenericUtf8(relative);
-    } catch (const std::exception &) {
-        // Bytes that are not UTF-8: no spelling to look up.
-    }
-    if (!exact.empty()) {
-        ids = trackIdsWithFilePath(exact);
+    if (const std::optional<std::string> exact = paths::spellingBelowStickRoot(stickRoot, file)) {
+        ids = trackIdsWithFilePath(*exact);
     }
 
     std::string wanted;
@@ -4149,9 +4150,6 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
         }
         ids.push_back(id);
     };
-    // The readers' spelling of the stick root, so a row joins to the
-    // same path here as there.
-    const std::string stickRoot = paths::normalStickRootForCatalogPath(pioneerRoot);
     if (m_indexed && m_format == Format::Export) {
         TrackTableIndex &tracks = trackIndex();
         if (!tracks.unreadablePath.empty()) {

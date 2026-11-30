@@ -590,12 +590,13 @@ public:
     // one row (Import's read-back of the row it made) refuses then, any
     // other acts on the rows the key gives, as it did before #152.
     //
-    // With them, first, the rows trackIdsWithFilePath() finds for "/" and
-    // `file` relative to the stick (std::filesystem::relative(), through
-    // links), as the changes looked a file up before: no file has fewer
-    // rows here than there. Those rows first, then the others in table
-    // order, each once, so a caller taking one row takes the file's
-    // exact spelling where it has one, as OneLibrary's lookup does.
+    // With them, first, the rows trackIdsWithFilePath() finds for `file`'s
+    // own spelling below the stick root (paths::spellingBelowStickRoot():
+    // from the strings, never the filesystem, so the caller's letters on
+    // every platform and a link not followed, #180). Those rows first,
+    // then the others in table order, each once, so a caller taking one
+    // row takes the row in the spelling it named where there is one, as
+    // OneLibrary's lookup does.
     //
     // The first call for a stick reads every row's path once; the answer
     // is kept and follows the rows this writer adds or removes after.

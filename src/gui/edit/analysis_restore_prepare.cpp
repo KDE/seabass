@@ -180,12 +180,11 @@ std::string keyOf(const std::string &file, const fs::path &root)
     return relative.empty() ? std::string() : application::normalizedPathKey(relative);
 }
 
+// The file's own spelling below the stick, as Analyse again makes it (in
+// track_reanalysis_prepare.cpp); empty when it is not below the root.
 std::string stickPathOf(const std::string &file, const fs::path &root)
 {
-    std::error_code ec;
-    const fs::path relative = fs::relative(pathFromUtf8(file), root, ec);
-    const std::string stickPath = "/" + pathToGenericUtf8(relative);
-    return ec || relative.empty() || stickPath.rfind("/..", 0) == 0 ? std::string() : stickPath;
+    return infrastructure::paths::spellingBelowStickRoot(pathToUtf8(root), file).value_or(std::string());
 }
 
 // Whether the player's analysis of one of the file's Engine rows is kept
