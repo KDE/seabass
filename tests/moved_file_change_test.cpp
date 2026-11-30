@@ -60,6 +60,9 @@
 #include "engine_change_fixture.hpp"
 #include "fixture_copy.hpp"
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "folder_link.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -695,7 +698,11 @@ int main(int argc, char **argv)
         for (const std::string &other : {oneLibrarySpelling, engineSpelling}) {
             const fs::path otherFolder = pathFromUtf8(other).parent_path();
             if (!fs::exists(otherFolder)) {
-                fs::create_directory_symlink(folder.filename(), otherFolder);
+                const std::string notLinked = seabass::testing::linkFolder(folder, otherFolder);
+                if (!notLinked.empty()) {
+                    std::cerr << notLinked << "\n";
+                }
+                assert(notLinked.empty());
             }
             assert(fs::equivalent(otherFolder, folder) && "every spelling of the folder finds it");
         }
@@ -1130,7 +1137,11 @@ int main(int argc, char **argv)
         const fs::path other = f.stick / "Contents" / "Abba";
         fs::create_directories(disk);
         if (!fs::exists(other)) {
-            fs::create_directory_symlink("ABBA", other);
+            const std::string notLinked = seabass::testing::linkFolder(disk, other);
+            if (!notLinked.empty()) {
+                std::cerr << notLinked << "\n";
+            }
+            assert(notLinked.empty());
         }
         assert(fs::equivalent(disk, other));
         write(disk / "added.mp3", "audio bytes");
@@ -1190,6 +1201,66 @@ int main(int argc, char **argv)
                                                + " AND path = '../Contents/ABBA/twice.mp3';")
                == 1 && "the other row is left alone");
         std::cout << "case 15 (an Engine row is found by its own spelling first, then by the disk's) OK\n";
+    }
+
+    // 16. Moving back renames and may make a folder. In a library whose
+    //     Contents is a link to the music folder on the computer both
+    //     would happen in the user's own folder (#179): refused, with the
+    //     reason, and nothing behind the link moves or appears. The same
+    //     when only the folder the file goes into is a link.
+    if (runs(16)) {
+        const fs::path music = seabass::testing::scratchRoot() / "seabass_moved_file_music";
+        const fs::path elsewhere = seabass::testing::scratchRoot() / "seabass_moved_file_elsewhere";
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_moved_file_linked");
+        const fs::path &stick = scratch.path;
+        const fs::path pioneer = stick / "PIONEER";
+        write(pioneer / "rekordbox" / "export.pdb", "pdb");
+        write(music / "New" / "Track.mp3", "the user's own file");
+        fs::create_directories(elsewhere);
+
+        const auto moveBack = [&](const fs::path &expected, const fs::path &moved) {
+            domain::MovedFileFinding finding;
+            finding.expectedPath = pathToUtf8(expected);
+            finding.rows = {row("rekordbox", "7", pathToUtf8(expected), "Track")};
+            finding.candidates.push_back({fileAt(moved), domain::MovedFileCandidate::Confidence::High, "the same"});
+            return save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file)},
+                        pathToQString(pioneer), {});
+        };
+
+        // The whole of Contents is the link.
+        const std::string notLinked = seabass::testing::linkFolder(music, stick / "Contents");
+        if (!notLinked.empty()) {
+            std::cerr << notLinked << "\n";
+        }
+        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
+        auto result = moveBack(stick / "Contents" / "Old" / "Track.mp3", stick / "Contents" / "New" / "Track.mp3");
+        assert(!result.error.isEmpty() && result.error.contains("not moved back") && result.error.contains("link"));
+        assert(read(music / "New" / "Track.mp3") == "the user's own file");
+        assert(!fs::exists(music / "Old") && "no folder made behind the link");
+        const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents");
+        assert(notUnlinked.empty());
+
+        // Only the folder it would go into is a link: the file is the
+        // stick's own and stays where it is.
+        write(stick / "Contents" / "New" / "Track.mp3", "on the stick");
+        const std::string notLinkedOld = seabass::testing::linkFolder(elsewhere, stick / "Contents" / "Old");
+        assert(notLinkedOld.empty());
+        result = moveBack(stick / "Contents" / "Old" / "Sub" / "Track.mp3", stick / "Contents" / "New" / "Track.mp3");
+        assert(!result.error.isEmpty() && result.error.contains("Nothing is moved back") && result.error.contains("link"));
+        assert(read(stick / "Contents" / "New" / "Track.mp3") == "on the stick");
+        assert(fs::is_empty(elsewhere) && "nothing made or moved behind the link");
+        const std::string notUnlinkedOld = seabass::testing::unlinkFolder(stick / "Contents" / "Old");
+        assert(notUnlinkedOld.empty());
+
+        // With no link anywhere, the same move lands as case 1's does.
+        result = moveBack(stick / "Contents" / "Old" / "Sub" / "Track.mp3", stick / "Contents" / "New" / "Track.mp3");
+        assert(result.error.isEmpty());
+        assert(read(stick / "Contents" / "Old" / "Sub" / "Track.mp3") == "on the stick");
+        assert(read(music / "New" / "Track.mp3") == "the user's own file");
+        std::error_code ec;
+        fs::remove_all(music, ec);
+        fs::remove_all(elsewhere, ec);
+        std::cout << "case 16 (moving back through a link to a folder elsewhere is refused, nothing there moves) OK\n";
     }
 
     std::cout << "moved_file_change_test: all cases OK\n";

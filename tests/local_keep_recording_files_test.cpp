@@ -30,6 +30,10 @@
 #include <string>
 #include <vector>
 
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "folder_link.hpp"
+
 namespace fs = std::filesystem;
 using seabass::infrastructure::LocalKeepRecordingFiles;
 
@@ -94,9 +98,8 @@ void sweep(const fs::path &root)
         writeFile(p, "bytes", old);
     }
     writeFile(youngEncode, "bytes", young);
-    std::error_code ec;
-    fs::create_symlink(pointedTo, link, ec);
-    check(!ec, "the test made its link (" + ec.message() + ")");
+    const std::string notLinked = seabass::testing::linkFile(pointedTo, link);
+    check(notLinked.empty(), "the test made its link (" + notLinked + ")");
     fs::create_directory(folderNamed);
     fs::last_write_time(folderNamed, fs::file_time_type::clock::now() - old);
 

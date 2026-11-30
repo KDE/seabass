@@ -136,6 +136,35 @@ inline std::string linkFolder(const std::filesystem::path &target, const std::fi
 #endif
 }
 
+// Makes `link` a symbolic link to the file `target` (absolute, or
+// relative to the link's folder, as the system reads a link). A junction
+// names only a folder, so on Windows this is a real symbolic link, made by
+// CreateSymbolicLinkW itself on every toolchain: MinGW's libstdc++ does
+// not make symlinks on Windows at all (std::filesystem::create_symlink
+// answers ENOSYS there). Windows makes one for a user in Developer Mode,
+// or with the symbolic link right; anywhere else anyone can. Returns why
+// it could not, or nothing: a failure is a failed check, not a skip.
+inline std::string linkFile(const std::filesystem::path &target, const std::filesystem::path &link)
+{
+#if defined(_WIN32)
+#ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+#define SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 0x2
+#endif
+    const std::wstring to = std::filesystem::path(target).make_preferred().wstring();
+    if (::CreateSymbolicLinkW(link.c_str(), to.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        return {};
+    }
+    const DWORD code = ::GetLastError();
+    return folder_link_detail::windowsError("CreateSymbolicLinkW for " + pathToUtf8(link)
+                                                + " (Developer Mode or the symbolic link right is needed)",
+                                            code);
+#else
+    std::error_code ec;
+    std::filesystem::create_symlink(target, link, ec);
+    return ec ? "making the link " + pathToUtf8(link) + ": " + ec.message() : std::string();
+#endif
+}
+
 // Takes away the link itself, never what it points at. A junction is
 // removed as the empty folder it is to RemoveDirectoryW; std::filesystem
 // is not asked, because libstdc++ on Windows does not know a junction for

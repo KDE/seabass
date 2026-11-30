@@ -85,11 +85,7 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
             // is still cleared; failed like a path off the stick, it stays
             // in the manifest and is refused again on every pass.
             outcome.status = PendingDeletionOutcome::Status::Failed;
-            outcome.failureReason = way == FoldersOnTheWay::ThroughLink
-                                        ? "the file is reached through a link to a folder elsewhere, so it may not be "
-                                          "on the stick at all; nothing deleted"
-                                        : "could not tell whether the file is reached through a link to a folder "
-                                          "elsewhere; nothing deleted";
+            outcome.failureReason = whyNotTheSticksOwn(way) + "; nothing deleted";
         } else if (removeEntry(entry.filePath, failure)) {
             // removeEntry, not fs::remove: on macOS a track whose name
             // carries an accent comes back from a directory read

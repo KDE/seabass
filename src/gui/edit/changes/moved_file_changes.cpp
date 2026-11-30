@@ -23,7 +23,9 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/cleanup/stick_containment.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -257,6 +259,47 @@ ChangeOutcome RelocateMovedFileChange::apply(SaveContext &ctx)
                                           .arg(QString::fromStdString(m_file.filePath))
                                           .arg(static_cast<qulonglong>(size))
                                           .arg(static_cast<qulonglong>(m_file.fileSizeBytes)));
+    }
+    // Moving back renames inside the stick and may make the folder the
+    // catalogs expect. In a library whose Contents is a link to the music
+    // folder on the computer, both would happen in the user's own folder
+    // (#179). So the file and the folder it goes into must be the stick's
+    // own, by the rule Free Up Space deletes by.
+    {
+        using infrastructure::cleanup::FoldersOnTheWay;
+        const std::string root = ctx.stickRoot();
+        const FoldersOnTheWay fromWay = infrastructure::cleanup::foldersOnTheWay(m_file.filePath, root);
+        if (fromWay != FoldersOnTheWay::SticksOwn) {
+            return ChangeOutcome::failure(
+                QStringLiteral("%1 is not moved back, because %2.")
+                    .arg(QString::fromStdString(m_file.filePath),
+                         QString::fromStdString(infrastructure::cleanup::whyNotTheSticksOwn(fromWay))));
+        }
+        // The folder it goes into may not be there yet: the deepest one on
+        // the way that is there is checked, and what is made goes in it.
+        fs::path there = to.parent_path();
+        for (;;) {
+            std::error_code kindEc;
+            if (infrastructure::folderKind(there, kindEc) != infrastructure::FolderKind::Other || kindEc) {
+                break;
+            }
+            std::error_code existsEc;
+            if (fs::exists(infrastructure::longPathSafe(there), existsEc) || existsEc) {
+                break;  // a file where a folder should be: checked, and refused below
+            }
+            const fs::path up = there.parent_path();
+            if (there.empty() || up == there) {
+                break;
+            }
+            there = up;
+        }
+        const FoldersOnTheWay toWay = infrastructure::cleanup::foldersOnTheWay(pathToUtf8(there / "x"), root);
+        if (toWay != FoldersOnTheWay::SticksOwn) {
+            return ChangeOutcome::failure(
+                QStringLiteral("Nothing is moved back to %1, because %2.")
+                    .arg(QString::fromStdString(m_finding.expectedPath),
+                         QString::fromStdString(infrastructure::cleanup::whyNotTheSticksOwn(toWay))));
+        }
     }
     // The folder the catalogs expect may be the thing that was renamed.
     // Making it again is part of putting the file back; Undo leaves it

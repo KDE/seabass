@@ -895,12 +895,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     const std::string stickRoot =
                         infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
                     progress.start("Looking for the files of missing tracks", 1);
-                    // Follow: the files found here are only read, and a
-                    // missing track's row is pointed at one; nothing is
-                    // deleted. In a library whose Contents is a link
-                    // every row already names its file through it, so
-                    // refusing the link would only find nothing. Any
-                    // deletion later goes through the pending-deletion
+                    // Follow: in a library whose Contents is a link every
+                    // row already names its file through it, so refusing
+                    // the link would only find nothing. What is found is
+                    // offered two ways: pointing the rows at the file
+                    // (a catalog write, nothing on disk moves), and
+                    // moving the file back where the rows expect it.
+                    // Moving back renames and may make a folder, so it
+                    // refuses a file or folder that is not the stick's
+                    // own (RelocateMovedFileChange). Nothing here deletes;
+                    // a deletion goes through the pending-deletion
                     // applier, which refuses a file reached through a link.
                     const auto walk = infrastructure::cleanup::walkAudioFiles(
                         pathToUtf8(pathFromUtf8(stickRoot) / "Contents"), cancel,

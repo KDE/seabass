@@ -51,6 +51,9 @@
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
 #include "engine_change_fixture.hpp"
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "folder_link.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -391,7 +394,11 @@ int main(int argc, char **argv)
         domain::Track row = rekordboxRow(stick, "Spelled", false);
         const fs::path other = stick.root / "music";
         if (!fs::exists(other)) {
-            fs::create_directory_symlink("Music", other);
+            const std::string notLinked = testing::linkFolder(stick.root / "Music", other);
+            if (!notLinked.empty()) {
+                std::cerr << notLinked << "\n";
+            }
+            assert(notLinked.empty());
         }
         assert(fs::equivalent(other, stick.root / "Music"));
         row.filePath = pathToUtf8(other / "Spelled.wav");
