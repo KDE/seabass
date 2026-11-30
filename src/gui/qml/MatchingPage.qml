@@ -73,6 +73,15 @@ ColumnLayout {
     property var mixFitSummary: ({})
     // "keyAndTempo" (the order the page always had) or "groove".
     property string mixOrder: "keyAndTempo"
+    // The order by groove fit is built and tested but not offered: on ten
+    // pairs listened to, the mix it called apart was the cleaner one as often
+    // as the one it called together (4 and 4, 2 alike), so it does not yet
+    // order by anything heard (docs/experimental-features.md). The one switch
+    // to offer it once listening shows a winner; tests set it to test it.
+    property bool grooveOrderOffered: false
+    // The order actually asked for and shown: key and tempo while the groove
+    // order is not offered, whatever mixOrder holds.
+    readonly property string shownMixOrder: root.grooveOrderOffered ? root.mixOrder : "keyAndTempo"
     // What the listen pass found of the anchor; read again whenever
     // measures arrive.
     readonly property var anchorMix: root.mixFitShown && root.hasAnchor
@@ -284,7 +293,7 @@ ColumnLayout {
     readonly property string refreshKeySignature: root.anchorSourceId + "|" + root.selectedKeyTiers.join(",")
         + "|" + root.minRating + "|" + root.bpmTolerancePct + "|" + root.resultQuery + "|" + root.targetPlaylistName
         + (root.mixFitShown
-            ? "|" + root.kicksAlike + "|" + root.mixOrder + "|" + root.mixFitController.measuresRevision : "")
+            ? "|" + root.kicksAlike + "|" + root.shownMixOrder + "|" + root.mixFitController.measuresRevision : "")
     onRefreshKeySignatureChanged: {
         // The wheel's hover-fade is only ever meant as an ephemeral cue
         // while actively pointing at the wheel -- clearing it here (not
@@ -314,7 +323,7 @@ ColumnLayout {
         } else if (root.mixFitShown) {
             root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
                 root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName,
-                { kicksAlike: root.kicksAlike, order: root.mixOrder });
+                { kicksAlike: root.kicksAlike, order: root.shownMixOrder });
             root.mixFitSummary = root.scanController.lastMixFitSummary();
         } else {
             root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
@@ -685,6 +694,7 @@ ColumnLayout {
                         + "within a few ms, so the two can be laid over each other"
                 }
                 Label {
+                    visible: root.grooveOrderOffered
                     text: "Sort:"
                     color: Theme.textMuted
                     font.pointSize: Theme.fontSmall
@@ -692,6 +702,7 @@ ColumnLayout {
                 ComboBox {
                     id: mixOrderCombo
                     objectName: "mixOrderCombo"
+                    visible: root.grooveOrderOffered
                     Layout.fillWidth: true
                     Layout.minimumWidth: Theme.scaled(110)
                     model: [
@@ -705,6 +716,13 @@ ColumnLayout {
                     ToolTip.visible: hovered
                     ToolTip.text: "Groove puts first the tracks whose rhythm fits the picked track's: "
                         + "the same swing, the bass between its kicks"
+                }
+                // Takes the room the combo fills while it is hidden, so the
+                // badge stays at the row's right edge.
+                Item {
+                    objectName: "mixFitRowFiller"
+                    visible: !root.grooveOrderOffered
+                    Layout.fillWidth: true
                 }
                 ExperimentalBadge {}
             }
@@ -752,7 +770,9 @@ ColumnLayout {
                     text: "Listen to the rest"
                     onClicked: root.mixFitController.listen()
                     ToolTip.visible: hovered
-                    ToolTip.text: "Reads the audio of each track once to measure its kick and its groove. "
+                    ToolTip.text: (root.grooveOrderOffered
+                        ? "Reads the audio of each track once to measure its kick and its groove. "
+                        : "Reads the audio of each track once to measure its kick. ")
                         + "What is done is kept on the stick."
                 }
             }
@@ -797,7 +817,7 @@ ColumnLayout {
                     if (root.kicksAlike && !m.steadyKick) {
                         return "No steady kick was found in this track, so every kick is kept.";
                     }
-                    if (root.mixOrder === "groove" && !m.hasGroove) {
+                    if (root.shownMixOrder === "groove" && !m.hasGroove) {
                         return "No groove was found in this track, so the order is by key and tempo.";
                     }
                     return "";
@@ -821,7 +841,7 @@ ColumnLayout {
                             + (summary.notListenedLeftOut === 1 ? " track that may fit was" : " tracks that may fit were")
                             + " left out: not measured, for want of listening or of a beat grid.");
                     }
-                    if (root.mixOrder === "groove" && summary.grooveOrderApplied && summary.withoutGrooveAfter > 0) {
+                    if (root.shownMixOrder === "groove" && summary.grooveOrderApplied && summary.withoutGrooveAfter > 0) {
                         parts.push(root.formatCount(summary.withoutGrooveAfter)
                             + (summary.withoutGrooveAfter === 1 ? " track without" : " tracks without")
                             + " a groove come after the others.");
@@ -981,7 +1001,7 @@ ColumnLayout {
                     readonly property int step: candidateDelegate.modelData.grooveStep ?? 0
                     readonly property string words: "Groove fit: " + root.grooveStepName(step) + ". "
                         + (candidateDelegate.modelData.grooveWords ?? "")
-                    visible: root.mixFitShown && root.mixOrder === "groove" && step > 0
+                    visible: root.mixFitShown && root.shownMixOrder === "groove" && step > 0
                     spacing: Theme.chartSliceGap
                     Repeater {
                         model: 3
@@ -997,7 +1017,8 @@ ColumnLayout {
                     ToolTip.visible: grooveMarkHover.hovered
                     ToolTip.text: words
                     Accessible.role: Accessible.StaticText
-                    Accessible.name: words
+                    // Hidden, nothing of the groove is read out either.
+                    Accessible.name: visible ? words : ""
                     HoverHandler { id: grooveMarkHover }
                 }
                 // No groove score, and why (too little above the kick and
@@ -1005,7 +1026,7 @@ ColumnLayout {
                 Label {
                     objectName: "grooveNoneMark"
                     readonly property string words: candidateDelegate.modelData.grooveWords ?? ""
-                    visible: root.mixFitShown && root.mixOrder === "groove"
+                    visible: root.mixFitShown && root.shownMixOrder === "groove"
                         && (candidateDelegate.modelData.grooveStep ?? 0) === 0 && words.length > 0
                     text: "No groove"
                     color: Theme.textMuted
@@ -1013,7 +1034,7 @@ ColumnLayout {
                     ToolTip.visible: grooveNoneHover.hovered
                     ToolTip.text: words
                     Accessible.role: Accessible.StaticText
-                    Accessible.name: "No groove fit. " + words
+                    Accessible.name: visible ? "No groove fit. " + words : ""
                     HoverHandler { id: grooveNoneHover }
                 }
                 Label {

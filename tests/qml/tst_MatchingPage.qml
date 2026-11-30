@@ -373,14 +373,21 @@ TestCase {
         }
     }
 
-    function mixPage(experimental, scanProperties, fitProperties) {
+    // offerGrooveOrder: the groove order is switched off as shipped; its
+    // tests turn it on, so turning it on later is an already tested change.
+    // Left out, the page keeps its own default, which the shipped state
+    // tests check.
+    function mixPage(experimental, scanProperties, fitProperties, offerGrooveOrder) {
         const scan = createTemporaryObject(mixScanComponent, testCase, scanProperties || {});
         const fit = createTemporaryObject(mixFitComponent, testCase, fitProperties || {});
-        const page = createTemporaryObject(fakeScanPageComponent, testCase,
-                                           {scanController: scan, mixFitController: fit,
-                                            experimentalFeaturesEnabled: experimental,
-                                            // Room for the section's lines and a few rows below them.
-                                            height: 900});
+        const properties = {scanController: scan, mixFitController: fit,
+                            experimentalFeaturesEnabled: experimental,
+                            // Room for the section's lines and a few rows below them.
+                            height: 900};
+        if (offerGrooveOrder === true) {
+            properties.grooveOrderOffered = true;
+        }
+        const page = createTemporaryObject(fakeScanPageComponent, testCase, properties);
         waitForRendering(page);
         return {page: page, scan: scan, fit: fit};
     }
@@ -423,7 +430,8 @@ TestCase {
     // A row with no groove score says so where its mark would be.
     function test_noGrooveIsSaid() {
         const words = "Too little above its kick and bass to compare a groove.";
-        const t = mixPage(true, {answer: [mixCandidate("2", 2, "Same swing.", 0), mixCandidate("3", 0, words, 0)]});
+        const t = mixPage(true, {answer: [mixCandidate("2", 2, "Same swing.", 0), mixCandidate("3", 0, words, 0)]},
+                          {}, true);
         const list = findChild(t.page, "candidatesList");
         tryVerify(() => list.count === 2, 2000, "two candidates");
         findChild(t.page, "mixOrderCombo").activated(1);
@@ -471,15 +479,54 @@ TestCase {
         verify(section.visible, "shown with Experimental on");
         verify(findChild(section, "experimentalBadge").visible, "and says it is experimental");
         verify(findChild(on.page, "kicksAlikeButton").visible);
-        verify(findChild(on.page, "mixOrderCombo").visible);
+        verify(!findChild(on.page, "mixOrderCombo").visible, "the groove order is not offered as shipped");
         const asked = lastCall(on.scan);
         compare(asked.length, 7, "the mix fit is asked for");
         compare(asked[6].kicksAlike, false, "the kick filter off by default");
         compare(asked[6].order, "keyAndTempo", "and today's order");
+
+        const offered = mixPage(true, {}, {}, true);
+        verify(findChild(offered.page, "mixOrderCombo").visible, "offered once switched on");
+    }
+
+    // As shipped the order by groove fit is switched off (ten pairs listened
+    // to gave no clear winner): no Sort choice, no marks on rows that have a
+    // score, and the controller is only ever asked for key and tempo, even
+    // with mixOrder left at "groove".
+    function test_theGrooveOrderIsSwitchedOff() {
+        const words = "Too little above its kick and bass to compare a groove.";
+        const t = mixPage(true, {answer: [mixCandidate("2", 3, "Same swing.", 0), mixCandidate("3", 0, words, 0)],
+                                 summary: {grooveOrderApplied: true, withoutGrooveAfter: 1},
+                                 anchorMeasures: { listened: true, error: "", steadyKick: true, hasGroove: false }});
+        const list = findChild(t.page, "candidatesList");
+        tryVerify(() => list.count === 2, 2000, "two candidates");
+        verify(!findChild(t.page, "mixOrderCombo").visible, "no Sort choice");
+        t.page.mixOrder = "groove";
+        tryVerify(() => t.scan.calls.length > 0 && lastCall(t.scan)[6].order === "keyAndTempo", 2000);
+        wait(300);
+        verify(t.scan.calls.every(c => c[6].order === "keyAndTempo"), "never asked for the groove order");
+        const mark = findChild(list.itemAtIndex(0), "grooveMark");
+        const none = findChild(list.itemAtIndex(1), "grooveNoneMark");
+        verify(!mark.visible, "no mark on a row with a score");
+        verify(!none.visible, "nor the no groove words");
+        compare(mark.Accessible.name, "", "nothing of the groove read out");
+        compare(none.Accessible.name, "", "nor of its absence");
+        compare(findChild(t.page, "listenButton").ToolTip.text,
+                "Reads the audio of each track once to measure its kick. What is done is kept on the stick.");
+        // The hidden combo leaves the badge at the row's right edge.
+        const section = findChild(t.page, "mixFitSection");
+        const badge = findChild(section, "experimentalBadge");
+        waitForPolish(badge.parent);
+        compare(Math.round(badge.mapToItem(section, 0, 0).x + badge.width), Math.round(section.width),
+                "the badge at the right edge");
+        compare(findChild(t.page, "anchorMixNote").text, "", "nothing said of the anchor's groove");
+        compare(findChild(t.page, "mixFitLeftOutNote").text, "", "nor of tracks without one");
+        verify(findChild(t.page, "kicksAlikeButton").visible, "the kick filter stays");
+        compare(t.page.grooveOrderOffered, false, "switched off as shipped");
     }
 
     function test_theKickFilterAndTheGrooveOrderReachTheController() {
-        const t = mixPage(true);
+        const t = mixPage(true, {}, {}, true);
         const button = findChild(t.page, "kicksAlikeButton");
         mouseClick(button);
         verify(t.page.kicksAlike, "the button turns the filter on");
@@ -607,7 +654,8 @@ TestCase {
 
     function test_aRowShowsItsGrooveAndItsKick() {
         const words = "Same swing. Bass sits between the picked track's kicks.";
-        const t = mixPage(true, {answer: [mixCandidate("2", 3, words, 3.2), mixCandidate("3", 1, "Another swing.", -2)]});
+        const t = mixPage(true, {answer: [mixCandidate("2", 3, words, 3.2), mixCandidate("3", 1, "Another swing.", -2)]},
+                          {}, true);
         const list = findChild(t.page, "candidatesList");
         tryVerify(() => list.count === 2, 2000, "two candidates");
         const marks = () => {
@@ -678,7 +726,7 @@ TestCase {
 
     function test_whatTheFilterLeftOutIsSaid() {
         const t = mixPage(true, {summary: {kickFilterApplied: true, grooveOrderApplied: true, notListenedLeftOut: 37,
-                                           withoutGrooveAfter: 1}});
+                                           withoutGrooveAfter: 1}}, {}, true);
         const note = findChild(t.page, "mixFitLeftOutNote");
         verify(!note.visible, "nothing said while neither is asked for");
         mouseClick(findChild(t.page, "kicksAlikeButton"));

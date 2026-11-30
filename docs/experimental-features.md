@@ -568,6 +568,17 @@ from day one.
   strong against pairs drawn at random from the same key and tempo,
   judged without knowing which is which.
 
+  The order by groove fit is built and tested but switched off: the
+  panel offers no "Sort:" choice, rows carry no groove mark, and the list
+  is always in key and tempo order (the listen pass still measures and
+  keeps the groove pictures). On ten pairs listened to for which mix is
+  cleaner in the low end, the one the groove fit calls "apart" was chosen
+  4 times, the one it calls "together" 4 times, and 2 had no difference:
+  no clear winner. That is on top of the held back finding above that
+  the order rests mostly on the low term. More listening that shows a
+  winner turns it on, with the one switch `grooveOrderOffered` in
+  MatchingPage.qml; its tests already run with it on.
+
 ## Graduated to stable
 
 - **Create Engine Library** (added 2026-08-30, graduated 2026-11-19, on
