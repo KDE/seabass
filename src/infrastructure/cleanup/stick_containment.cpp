@@ -49,7 +49,7 @@ FoldersOnTheWay foldersOnTheWay(const std::string &filePath, const std::string &
     namespace fs = std::filesystem;
     try {
         if (!isUnderStickRoot(filePath, stickRoot)) {
-            return FoldersOnTheWay::CannotTell;
+            return FoldersOnTheWay::NotTheStick;
         }
         // Counted, not found by key. Every element of the file's path is
         // a name the system steps through when it resolves the path,
@@ -71,7 +71,7 @@ FoldersOnTheWay foldersOnTheWay(const std::string &filePath, const std::string &
             rootParts.pop_back();
         }
         if (rootParts.empty() || parts.size() <= rootParts.size()) {
-            return FoldersOnTheWay::CannotTell;
+            return FoldersOnTheWay::NotTheStick;
         }
         fs::path rootSpelled;
         for (const fs::path &part : rootParts) {
@@ -87,7 +87,22 @@ FoldersOnTheWay foldersOnTheWay(const std::string &filePath, const std::string &
         // the key can make two different folders one.
         if (application::normalizedPathKey(pathToUtf8(at / "x"))
             != application::normalizedPathKey(pathToUtf8(rootSpelled / "x"))) {
-            return FoldersOnTheWay::CannotTell;
+            return FoldersOnTheWay::NotTheStick;
+        }
+        // The key folds case and composes accents, which is right for
+        // FAT and exFAT and wrong on a case-sensitive filesystem, where
+        // "STICK" next to "Stick" is another folder that nothing below
+        // would ever look at. So the file's leading names, as it spells
+        // them, must be the root's own folder.
+        {
+            std::error_code sameEc;
+            const bool same = fs::equivalent(longPathSafe(at), longPathSafe(rootSpelled), sameEc);
+            if (sameEc) {
+                return FoldersOnTheWay::CannotTell;
+            }
+            if (!same) {
+                return FoldersOnTheWay::NotTheStick;
+            }
         }
         for (std::size_t i = rootParts.size(); i < parts.size(); ++i) {
             const std::string name = pathToUtf8(parts[i]);
@@ -105,7 +120,7 @@ FoldersOnTheWay foldersOnTheWay(const std::string &filePath, const std::string &
             // two different folders. A colon names a stream, not a folder.
             if (i + 1 < parts.size()
                 && (name.back() == '.' || name.back() == ' ' || name.find(':') != std::string::npos)) {
-                return FoldersOnTheWay::CannotTell;
+                return FoldersOnTheWay::NameWindowsAlters;
             }
 #endif
         }
@@ -129,6 +144,24 @@ FoldersOnTheWay foldersOnTheWay(const std::string &filePath, const std::string &
     } catch (...) {
         return FoldersOnTheWay::CannotTell;
     }
+}
+
+std::string whyNotTheSticksOwn(FoldersOnTheWay way)
+{
+    switch (way) {
+        case FoldersOnTheWay::SticksOwn:
+            return {};
+        case FoldersOnTheWay::ThroughLink:
+            return "it is reached through a link to a folder elsewhere, so it may not be on the stick at all";
+        case FoldersOnTheWay::NotTheStick:
+            return "its path leads to another folder than this stick's, though it is spelled like it";
+        case FoldersOnTheWay::NameWindowsAlters:
+            return "a folder on the way to it has a name Windows cannot open as written (it ends in a dot or a "
+                   "space, or holds a colon)";
+        case FoldersOnTheWay::CannotTell:
+            break;
+    }
+    return "not every folder on the way to it could be checked";
 }
 
 }  // namespace seabass::infrastructure::cleanup

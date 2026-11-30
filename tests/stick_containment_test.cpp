@@ -140,8 +140,8 @@ int main()
         // path off the stick: none is known to be the stick's own.
         assert(foldersOnTheWay(pathToUtf8(stick / "notes.txt" / "x.mp3"), root) == FoldersOnTheWay::CannotTell);
         assert(foldersOnTheWay(pathToUtf8(stick / "Missing" / "x.mp3"), root) == FoldersOnTheWay::CannotTell);
-        assert(foldersOnTheWay(pathToUtf8(music / "original.mp3"), root) == FoldersOnTheWay::CannotTell);
-        assert(foldersOnTheWay(pathToUtf8(stick / "top.mp3"), "") == FoldersOnTheWay::CannotTell);
+        assert(foldersOnTheWay(pathToUtf8(music / "original.mp3"), root) == FoldersOnTheWay::NotTheStick);
+        assert(foldersOnTheWay(pathToUtf8(stick / "top.mp3"), "") == FoldersOnTheWay::NotTheStick);
 
         // Every folder between the root and the file is checked, however
         // the root is spelled and whatever the folders are called. The
@@ -151,11 +151,17 @@ int main()
         const std::string upperRoot = pathToUtf8(stick.parent_path() / "SEABASS_STICK_CONTAINMENT_TEST");
         const fs::path linkedFile = stick / "Contents" / "Linked" / "original.mp3";
         const fs::path ownFile = stick / "Contents" / "Real" / "own.mp3";
-        // The root in another letter case: the same stick to the spelling
-        // check, and the folders checked are the file's, which are the
-        // ones the removal goes through.
-        assert(foldersOnTheWay(pathToUtf8(linkedFile), upperRoot) == FoldersOnTheWay::ThroughLink);
-        assert(foldersOnTheWay(pathToUtf8(ownFile), upperRoot) == FoldersOnTheWay::SticksOwn);
+        // The root in another letter case. Where the filesystem folds case
+        // it is the same folder, and the folders checked are the file's,
+        // the ones the removal goes through. Where it does not, it is
+        // another folder (here, none at all), and the file is not on it.
+        const bool foldsCase = fs::exists(seabass::pathFromUtf8(upperRoot));
+        std::cout << "stick_containment_test: the scratch folder " << (foldsCase ? "folds case" : "keeps case")
+                  << "\n";
+        const FoldersOnTheWay elsewhereUpper = foldsCase ? FoldersOnTheWay::ThroughLink : FoldersOnTheWay::CannotTell;
+        assert(foldersOnTheWay(pathToUtf8(linkedFile), upperRoot) == elsewhereUpper);
+        assert(foldersOnTheWay(pathToUtf8(ownFile), upperRoot)
+               == (foldsCase ? FoldersOnTheWay::SticksOwn : FoldersOnTheWay::CannotTell));
         assert(foldersOnTheWay(pathToUtf8(linkedFile), root + "/") == FoldersOnTheWay::ThroughLink);
         assert(foldersOnTheWay(pathToUtf8(linkedFile), root + "//") == FoldersOnTheWay::ThroughLink);
         // A root whose name ends in a space keys as the same root (the key
@@ -163,7 +169,7 @@ int main()
         // under it; but on POSIX it is another folder, and the file is not
         // on it. The names are counted alike, so only spelling tells.
         assert(isUnderStickRoot(pathToUtf8(ownFile), root + " "));
-        assert(foldersOnTheWay(pathToUtf8(ownFile), root + " ") == FoldersOnTheWay::CannotTell);
+        assert(foldersOnTheWay(pathToUtf8(ownFile), root + " ") == FoldersOnTheWay::NotTheStick);
 #if defined(_WIN32)
         // Either separator on either side.
         std::string backslashed = root;
@@ -175,13 +181,22 @@ int main()
         // Windows drops a trailing dot or space from a folder's name unless
         // the path carries the \\?\ prefix, which longPathSafe() adds by
         // length: the folder checked and the folder removed through could
-        // then be two. Such a name is refused outright.
-        for (const char *name : {" ", "  ", "Linked.", "Linked "}) {
-            assert(foldersOnTheWay(pathToUtf8(stick / name / "x.mp3"), root) == FoldersOnTheWay::CannotTell);
-            assert(foldersOnTheWay(pathToUtf8(stick / "Contents" / name / "x.mp3"), root)
-                   == FoldersOnTheWay::CannotTell);
+        // then be two. Such a name is refused outright. Each one below
+        // resolves, as written, to a real folder of the stick (" " to the
+        // root, "Contents." to Contents, "Real " to Real), so without the
+        // refusal the answer would be SticksOwn.
+        for (const char *name : {" ", "  ", "Contents.", "Contents "}) {
+            assert(foldersOnTheWay(pathToUtf8(stick / name / "x.mp3"), root) == FoldersOnTheWay::NameWindowsAlters);
         }
-        assert(foldersOnTheWay(pathToUtf8(stick / "Contents:stream" / "x.mp3"), root) == FoldersOnTheWay::CannotTell);
+        for (const char *name : {" ", "Real.", "Real "}) {
+            assert(foldersOnTheWay(pathToUtf8(stick / "Contents" / name / "own.mp3"), root)
+                   == FoldersOnTheWay::NameWindowsAlters);
+        }
+        // A colon names a stream of the folder before it. This one only
+        // pins the answer: no stream is made, so without the refusal it
+        // would be CannotTell rather than SticksOwn, and cannot go red.
+        assert(foldersOnTheWay(pathToUtf8(stick / "Contents:stream" / "x.mp3"), root)
+               == FoldersOnTheWay::NameWindowsAlters);
 #else
         // Names the system keeps as they are: each one a folder of its own,
         // checked like any other.
@@ -193,7 +208,7 @@ int main()
             const std::string notLinkedNested = seabass::testing::linkFolder(music, nested);
             assert(notLinkedTop.empty() && notLinkedNested.empty());
             assert(foldersOnTheWay(pathToUtf8(top / "original.mp3"), root) == FoldersOnTheWay::ThroughLink);
-            assert(foldersOnTheWay(pathToUtf8(top / "original.mp3"), upperRoot) == FoldersOnTheWay::ThroughLink);
+            assert(foldersOnTheWay(pathToUtf8(top / "original.mp3"), upperRoot) == elsewhereUpper);
             assert(foldersOnTheWay(pathToUtf8(top / "original.mp3"), root + "/") == FoldersOnTheWay::ThroughLink);
             assert(foldersOnTheWay(pathToUtf8(nested / "original.mp3"), root) == FoldersOnTheWay::ThroughLink);
             const std::string notUnlinkedTop = seabass::testing::unlinkFolder(top);
@@ -218,7 +233,7 @@ int main()
         // name is not the root's.
         const std::string beside = pathToUtf8(stick) + "\\Contents\\Linked\\original.mp3";
         assert(isUnderStickRoot(beside, root));
-        assert(foldersOnTheWay(beside, root) == FoldersOnTheWay::CannotTell);
+        assert(foldersOnTheWay(beside, root) == FoldersOnTheWay::NotTheStick);
 #endif
 
         const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents" / "Linked");
@@ -229,6 +244,39 @@ int main()
         assert(bytes == "the user's own file");
         seabass::infrastructure::removeTreeDeepestFirst(stick);
         seabass::infrastructure::removeTreeDeepestFirst(music);
+    }
+
+    // The file's leading names must be the root's own folder, not only a
+    // spelling that folds to the same key. On a case-sensitive filesystem
+    // "STICK" beside "Stick" is another folder, which nothing below the
+    // root would ever look at; given "Stick" as the root, a file spelled
+    // under "STICK" is not on it. Where the filesystem folds case the two
+    // spellings are one folder, and the file is.
+    {
+        namespace fs = std::filesystem;
+        using seabass::pathToUtf8;
+        const fs::path base = seabass::testing::scratchRoot() / "seabass_stick_containment_case";
+        seabass::infrastructure::removeTreeDeepestFirst(base);
+        fs::create_directories(base / "Stick" / "Contents");
+        const bool foldsCase = fs::exists(base / "STICK");
+        fs::create_directories(base / "STICK" / "Contents");
+        std::ofstream(base / "STICK" / "Contents" / "x.mp3") << "in STICK";
+        std::cout << "stick_containment_test: Stick and STICK are " << (foldsCase ? "one folder" : "two folders")
+                  << "\n";
+        assert(isUnderStickRoot(pathToUtf8(base / "STICK" / "Contents" / "x.mp3"), pathToUtf8(base / "Stick")));
+        assert(foldersOnTheWay(pathToUtf8(base / "STICK" / "Contents" / "x.mp3"), pathToUtf8(base / "Stick"))
+               == (foldsCase ? FoldersOnTheWay::SticksOwn : FoldersOnTheWay::NotTheStick));
+        seabass::infrastructure::removeTreeDeepestFirst(base);
+    }
+
+    // Each answer has its own reason, said plainly.
+    {
+        using seabass::infrastructure::cleanup::whyNotTheSticksOwn;
+        assert(whyNotTheSticksOwn(FoldersOnTheWay::SticksOwn).empty());
+        assert(whyNotTheSticksOwn(FoldersOnTheWay::ThroughLink).find("link") != std::string::npos);
+        assert(whyNotTheSticksOwn(FoldersOnTheWay::NotTheStick).find("another folder") != std::string::npos);
+        assert(whyNotTheSticksOwn(FoldersOnTheWay::NameWindowsAlters).find("dot or a space") != std::string::npos);
+        assert(whyNotTheSticksOwn(FoldersOnTheWay::CannotTell).find("could be checked") != std::string::npos);
     }
 
     std::cout << "stick_containment_test passed\n";

@@ -105,34 +105,28 @@ int main()
     // file it reached by leaving.
     //
     // The folder link is made by linkFolder(), a junction on Windows,
-    // which any user may make, so that half runs everywhere. A link to a
-    // file cannot be a junction (a junction only names a folder), and
-    // Windows makes a file symlink only for a user with the symbolic link
-    // right or in developer mode. There, without it, the output says so
-    // and the folder half still stands; anywhere else a file link that
-    // cannot be made fails the test.
+    // which any user may make. A junction names only a folder, so the file
+    // link is a symbolic link made by linkFile(), which on Windows calls
+    // CreateSymbolicLinkW itself (MinGW's std::filesystem makes none) and
+    // needs Developer Mode or the symbolic link right there. Either link
+    // that cannot be made fails the test.
     {
         fs::path outside = root / "outside";
         writeFile(outside / "elsewhere.mp3", "0123456789");
         const std::string notLinked = seabass::testing::linkFolder(outside, root / "Contents" / "linked-dir");
-        if (!notLinked.empty()) {
-            std::cerr << notLinked << "\n";
+        const std::string notLinkedFile =
+            seabass::testing::linkFile(outside / "elsewhere.mp3", root / "Contents" / "linked.mp3");
+        for (const std::string &why : {notLinked, notLinkedFile}) {
+            if (!why.empty()) {
+                std::cerr << why << "\n";
+            }
         }
-        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
-        std::error_code fileLinkEc;
-        fs::create_symlink(outside / "elsewhere.mp3", root / "Contents" / "linked.mp3", fileLinkEc);
-#if !defined(_WIN32)
-        assert(!fileLinkEc && "a file symlink can be made by anyone here");
-#endif
+        assert(notLinked.empty() && notLinkedFile.empty() && "a check that cannot make its link has checked nothing");
 
         auto result = walkAudioFiles(seabass::pathToGenericUtf8(root / "Contents"), CancellationToken());
         assert(!found(result, root / "Contents" / "linked-dir" / "elsewhere.mp3"));
         assert(!found(result, root / "Contents" / "linked.mp3"));
         assert(result.files.size() == 3);  // the same three as case 2
-        if (fileLinkEc) {
-            std::cout << "case 4: a file symlink needs a right this Windows user does not have ("
-                      << fileLinkEc.message() << "); the folder link was checked, the file link was not made\n";
-        }
         const std::string notUnlinked = seabass::testing::unlinkFolder(root / "Contents" / "linked-dir");
         assert(notUnlinked.empty());
         std::cout << "case 4 (links neither followed nor reported) OK\n";
