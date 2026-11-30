@@ -13,6 +13,11 @@
 // could lose. Seen as track_edit_controller_test aborting once in a full
 // suite run.
 //
+// The same rounds found a second fault, on a newer SQLCipher: each read
+// loads the library for itself, and two that start it together could
+// have one refused its key before the library was ready
+// (sqlcipher_dyn.cpp, libraryStartLock).
+//
 // So, on a copy of the anonymized fixture: forget the read copy, let
 // eight threads read the content rows from the same starting line, and
 // ask that each returns what one read alone returns. Many rounds and
@@ -29,6 +34,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -87,7 +93,11 @@ int main(int argc, char **argv)
     constexpr int Rounds = 60;
     constexpr int Readers = 8;
     int failedRounds = 0;
-    std::string firstError;
+    // Every kind of refusal with how often it came: "database is locked"
+    // is the read copy's fault this was written for, a refused PRAGMA key
+    // is SQLCipher started by two threads at once (sqlcipher_dyn.cpp), and
+    // the two must not be taken for each other from a CI log.
+    std::map<std::string, int> errors;
     for (int round = 0; round < Rounds; ++round) {
         // The next read makes a fresh copy, as the first read after a save does.
         StickReadSnapshots::instance().forget();
@@ -116,9 +126,7 @@ int main(int argc, char **argv)
         for (const Answer &answer : answers) {
             if (!answer.error.empty()) {
                 failed = true;
-                if (firstError.empty()) {
-                    firstError = answer.error;
-                }
+                ++errors[answer.error];
             } else {
                 assert(sameRows(answer.rows, alone) && "a read beside another returns what a read alone returns");
             }
@@ -128,8 +136,10 @@ int main(int argc, char **argv)
     StickReadSnapshots::instance().forget();
     fs::remove_all(scratch, ec);
     if (failedRounds != 0) {
-        std::cerr << failedRounds << " of " << Rounds << " rounds had a read fail beside another: " << firstError
-                  << "\n";
+        std::cerr << failedRounds << " of " << Rounds << " rounds had a read fail beside another:\n";
+        for (const auto &[error, count] : errors) {
+            std::cerr << "  " << count << " x " << error << "\n";
+        }
         return 1;
     }
     std::cout << Readers << " reads of OneLibrary at once, " << Rounds << " fresh copies: all answered every time OK\n";
