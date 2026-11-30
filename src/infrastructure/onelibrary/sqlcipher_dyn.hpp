@@ -46,9 +46,15 @@ constexpr int SQLITE_NULL = 5;
 // (libsqlcipher-0.dll/libsqlcipher.dll, libsqlcipher.0.dylib,
 // libsqlcipher.so.*) and resolves the handful of C-API entry points this
 // module needs. Throws std::runtime_error when none loads, has every
-// symbol and is new enough. One process-wide instance is enough;
-// SqlCipherDb below takes a reference to it rather than loading the
-// library itself.
+// symbol and is new enough. SqlCipherDb below takes a reference to it
+// rather than loading the library itself.
+//
+// Each read makes one of its own, so the library is loaded and unloaded
+// many times in a run, and it is started anew each time it was gone:
+// construction and destruction go one at a time for that
+// (sqlcipher_dyn.cpp, libraryStartLock). One instance kept for the life
+// of the process would end the reloading; it is not what the callers do
+// today, and the lock is what makes either way correct.
 class SqlCipherLibrary
 {
 public:

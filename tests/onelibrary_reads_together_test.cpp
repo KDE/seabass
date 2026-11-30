@@ -16,7 +16,11 @@
 // The same rounds found a second fault, on a newer SQLCipher: each read
 // loads the library for itself, and two that start it together could
 // have one refused its key before the library was ready
-// (sqlcipher_dyn.cpp, libraryStartLock).
+// (sqlcipher_dyn.cpp, libraryStartLock). That fault can only show on a
+// SQLCipher that starts itself in SQLite's extra-init hook (4.19 does,
+// 4.5 does not), and then in about one run in ten: of the CI lanes only
+// openSUSE's has such a library, so a green run elsewhere says nothing
+// about it.
 //
 // So, on a copy of the anonymized fixture: forget the read copy, let
 // eight threads read the content rows from the same starting line, and
