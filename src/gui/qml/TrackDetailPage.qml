@@ -39,7 +39,7 @@ Page {
     property var damagedAudioView: DamagedAudioView {}
     function askDamagedAudio() {
         const file = root.track && root.track.filePath ? root.track.filePath : "";
-        root.damagedAudioView.request(root.libraryPath, file);
+        root.damagedAudioView.request(root.format, root.libraryPath, file);
     }
     onTrackChanged: root.askDamagedAudio()
     Component.onCompleted: root.askDamagedAudio()

@@ -28,9 +28,16 @@ namespace seabass::gui
 //
 // The sentence (damagedAudioSentence()), or empty: nothing said, nothing
 // known (a ledger that cannot be read, a track it has no entry for, an
-// analysis whose decoder could not tell). Reads the stick: not for the
-// GUI thread. Nothing throws.
-std::string damagedAudioRemarkOf(const std::string &libraryPath, const std::string &filePath);
+// analysis whose decoder could not tell), or said of a grid the library
+// shown does not hold. `format` is the library the details show
+// ("rekordbox", "onelibrary", "engine"): the remark is about the grid
+// made from that decode, so it is shown only where the ledger records
+// that library still holds Seabass's grid (its rekordboxGrid, which
+// rekordbox's two libraries share, or its engineGrid), and not after
+// Restore original analysis gave that library its own back. Reads the
+// stick: not for the GUI thread. Nothing throws.
+std::string damagedAudioRemarkOf(const std::string &format, const std::string &libraryPath,
+                                 const std::string &filePath);
 
 // For QML: damagedAudioRemarkOf() of the track shown, off the GUI
 // thread. request() starts a read (a new track supersedes the one
@@ -46,7 +53,7 @@ public:
 
     QString remark() const { return m_remark; }
 
-    Q_INVOKABLE void request(const QString &libraryPath, const QString &filePath);
+    Q_INVOKABLE void request(const QString &format, const QString &libraryPath, const QString &filePath);
     Q_INVOKABLE void release();
 
 signals:

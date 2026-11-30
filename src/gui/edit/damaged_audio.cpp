@@ -128,6 +128,12 @@ std::string damagedAudioSentence(const DamagedAudio &damaged)
     return words + ".";
 }
 
+std::string damagedAudioLeftAsItWas(const DamagedAudio &damaged)
+{
+    return "audio unreadable from " + damagedAudioClock(damaged.unreadableFromSeconds.value_or(0.0))
+           + ": left as it was, so its analysis still covers the whole track";
+}
+
 std::string damagedAudioNote(int tracks)
 {
     if (tracks <= 0) {

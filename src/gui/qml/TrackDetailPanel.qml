@@ -239,7 +239,7 @@ Pane {
         panel.trackComment = value("comment", "");
         panel.trackAlbum = value("album", "");
         panel.trackPlayCount = value("playCount", 0);
-        panel.damagedAudioView.request(panel.trackLibraryPath, panel.trackFilePath);
+        panel.damagedAudioView.request(panel.trackFormat, panel.trackLibraryPath, panel.trackFilePath);
         if (panel.trackEditController !== null && panel.trackFilePath.length > 0) {
             panel.trackEditController.lookUpTrack(panel.rekordboxPath, panel.enginePath, panel.trackFilePath);
         } else if (panel.trackEditController !== null) {

@@ -32,7 +32,7 @@ int importAnalysisJobs();
 // recorded mix of some hours is analysed like any track: 50 MB and
 // 3.5 MB a minute (analysis_resources.hpp). Null when the file cannot be
 // decoded, was cut short by an error that is not the audio's own damage
-// (or by damage before ImportAnalysisShortestReadSeconds), or this build
+// (or by damage before ImportAnalysisShortestReadSeconds of clean audio), or this build
 // has no decoder, or went on decoding past ImportAnalysisMaxSeconds. A
 // grid the analyser could not make leaves the waveform alone in the
 // result. A file whose decoder left damage out, ended early without an
@@ -62,10 +62,11 @@ inline constexpr double ImportAnalysisMaxSeconds = 24.0 * 3600.0;
 // this ended for its damage, and is analysed from what was read.
 inline constexpr int ImportAnalysisMostDamagedPackets = 1000;
 
-// Less audio than this read before such a stop is not analysed: a grid,
-// a tempo and a key need some bars to go by (the analyser gives a grid
-// from about this much), and a file that is damaged from its first
-// seconds is not a track with a damaged part.
+// Less clean audio than this before the first damage, in a decode that
+// stopped for its damage, is not analysed: a grid, a tempo and a key need
+// some bars to go by (the analyser gives a grid from about this much),
+// and a file that is damaged from its first seconds is not a track with
+// a damaged part.
 inline constexpr double ImportAnalysisShortestReadSeconds = 10.0;
 
 // analyseForImport() with what it takes from the computer given: `open`

@@ -51,8 +51,10 @@ struct PreparedReanalysis
 // of them, and analyses each one whose audio is on the stick (analyseFiles(),
 // so the import's progress reports and cancel hold). A track is left as it
 // is, with its reason, when its file is missing, is of another size than
-// its rows record (not the file they describe), cannot be decoded, has
-// no grid in the analysis, is an MP3
+// its rows record (not the file they describe), cannot be decoded, cannot
+// be read to its end (damaged_audio.hpp: an analysis of part of it would
+// take the place of one of the whole track), has no grid in the
+// analysis, is an MP3
 // whose lead-in cannot be read (its grid has no known place on rekordbox's
 // timeline), or has no analysis in any library to replace; and, before its
 // audio is analysed, when a row of another audio file in either rekordbox

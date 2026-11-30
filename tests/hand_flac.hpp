@@ -268,6 +268,20 @@ inline bool breakFrames(const std::string &path, std::size_t from, std::size_t t
     return writeAllBytes(path, bytes);
 }
 
+// Every byte from frame `index` on made zero, the file as long as before:
+// what a stick's broken sectors leave, with STREAMINFO still stating the
+// whole length. The decoder finds no frame in the zeros and ends there.
+inline bool zeroFromFrame(const std::string &path, std::size_t index)
+{
+    std::string bytes = readAllBytes(path);
+    const std::vector<FrameHeader> headers = frameHeaders(bytes);
+    if (index >= headers.size()) {
+        return false;
+    }
+    std::fill(bytes.begin() + static_cast<std::ptrdiff_t>(headers[index].offset), bytes.end(), '\0');
+    return writeAllBytes(path, bytes);
+}
+
 // The file cut right before frame `index`: whole frames only, fewer of
 // them, while STREAMINFO still states the whole length.
 inline bool cutBeforeFrame(const std::string &path, std::size_t index)

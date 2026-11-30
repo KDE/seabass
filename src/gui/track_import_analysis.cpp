@@ -134,9 +134,12 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     // file gone), a file that could not be opened, a decoder out of memory.
     // A cancel never gets here (it throws), and a file past a day of audio
     // is broken.
+    // The floor is on the clean audio before the first damage, not on all
+    // that was read: a file damaged from its first seconds on is gapped
+    // audio throughout, however much of it came through.
     const bool stoppedOnDamage = !decodeError.empty() && damage && damage->stoppedOnError
-                                 && damage->damagedPackets > ImportAnalysisMostDamagedPackets
-                                 && static_cast<double>(watched.samplesRead()) / watched.sampleRate()
+                                 && damage->damagedPackets > ImportAnalysisMostDamagedPackets && damage->sampleRate > 0
+                                 && static_cast<double>(damage->firstDamageAtFrame) / damage->sampleRate
                                         >= ImportAnalysisShortestReadSeconds;
     if ((!decodeError.empty() && !stoppedOnDamage) || watched.samplesRead() == 0 || watched.tooLong()) {
         return nullptr;

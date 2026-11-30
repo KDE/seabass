@@ -15,6 +15,8 @@
 //    kept of the one before.
 // 4. Through DamagedAudioView, off the GUI thread: the sentence arrives;
 //    another track's look-up clears it at once.
+// 5. Said only for a library that still holds Seabass's grid of that
+//    decode (after a restore of rekordbox's alone, Engine's only).
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -59,6 +61,9 @@ AnalysisLedgerEntry entry(const std::string &relative, const std::string &damage
     e.tempoMin = "70.00";
     e.tempoMax = "180.00";
     e.analysedAtUnix = 1764163600;
+    // Seabass's grid in both libraries, as an import leaves it.
+    e.rekordboxGrid = std::string(64, 'a');
+    e.engineGrid = std::string(64, 'e');
     e.damagedAudio = damagedAudio;
     return e;
 }
@@ -100,27 +105,27 @@ int main(int argc, char **argv)
     const auto file = [&](const std::string &name) { return pathToUtf8(root / "Contents" / name); };
 
     // 2.
-    check(gui::damagedAudioRemarkOf(pioneer, file("a.flac")).empty(), "no ledger on the stick: nothing");
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("a.flac")).empty(), "no ledger on the stick: nothing");
     AnalysisLedger ledger;
     for (const AnalysisLedgerEntry &e : {entry("Contents/a.flac", "d102000"), entry("Contents/b.flac", "u253000"),
                                          entry("Contents/c.flac", "-"), entry("Contents/d.flac", "?")}) {
         ledger[e.pathKey] = e;
     }
     write(root, ledger);
-    check(gui::damagedAudioRemarkOf(pioneer, file("a.flac")) == "Audio damaged at 1:42: the beat grid after it may be off.",
-          "damaged: \"" + gui::damagedAudioRemarkOf(pioneer, file("a.flac")) + "\"");
-    check(gui::damagedAudioRemarkOf(pioneer, file("b.flac")) == "Audio unreadable from 4:13: analysed up to there.",
-          "unreadable: \"" + gui::damagedAudioRemarkOf(pioneer, file("b.flac")) + "\"");
-    check(gui::damagedAudioRemarkOf(pioneer, file("c.flac")).empty(), "intact: nothing");
-    check(gui::damagedAudioRemarkOf(pioneer, file("d.flac")).empty(), "unknown: nothing");
-    check(gui::damagedAudioRemarkOf(pioneer, file("e.flac")).empty(), "no entry: nothing");
-    check(gui::damagedAudioRemarkOf(pioneer, pathToUtf8(root.parent_path() / "elsewhere.flac")).empty(),
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("a.flac")) == "Audio damaged at 1:42: the beat grid after it may be off.",
+          "damaged: \"" + gui::damagedAudioRemarkOf("rekordbox", pioneer, file("a.flac")) + "\"");
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("b.flac")) == "Audio unreadable from 4:13: analysed up to there.",
+          "unreadable: \"" + gui::damagedAudioRemarkOf("rekordbox", pioneer, file("b.flac")) + "\"");
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("c.flac")).empty(), "intact: nothing");
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("d.flac")).empty(), "unknown: nothing");
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("e.flac")).empty(), "no entry: nothing");
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, pathToUtf8(root.parent_path() / "elsewhere.flac")).empty(),
           "a file off the stick: nothing");
 
     // 3. Another size, so no clock decides whether it is read again.
     ledger.at(application::normalizedPathKey("Contents/a.flac")).damagedAudio = "-";
     write(root, ledger);
-    check(gui::damagedAudioRemarkOf(pioneer, file("a.flac")).empty(), "the ledger written anew is read anew");
+    check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("a.flac")).empty(), "the ledger written anew is read anew");
 
     // 4.
     {
@@ -128,14 +133,30 @@ int main(int argc, char **argv)
         write(root, ledger);
         gui::DamagedAudioView view;
         QSignalSpy changed(&view, &gui::DamagedAudioView::changed);
-        view.request(QString::fromStdString(pioneer), QString::fromStdString(file("a.flac")));
+        view.request(QStringLiteral("rekordbox"), QString::fromStdString(pioneer), QString::fromStdString(file("a.flac")));
         check(changed.wait(10000) || !view.remark().isEmpty(), "the view answers");
         check(view.remark() == QStringLiteral("Audio damaged at 1:01: the beat grid after it may be off."),
               "the view's sentence: \"" + view.remark().toStdString() + "\"");
-        view.request(QString::fromStdString(pioneer), QString::fromStdString(file("c.flac")));
+        view.request(QStringLiteral("rekordbox"), QString::fromStdString(pioneer), QString::fromStdString(file("c.flac")));
         check(view.remark().isEmpty(), "another track: the sentence gone at once");
         view.release();
         check(view.remark().isEmpty(), "released: nothing");
+    }
+
+    // 5. After Restore original analysis gave rekordbox its own grid back
+    //    and Engine kept Seabass's: said for Engine's row, not rekordbox's.
+    {
+        AnalysisLedgerEntry restored = entry("Contents/f.flac", "d102000");
+        restored.rekordboxGrid.clear();
+        ledger[restored.pathKey] = restored;
+        write(root, ledger);
+        check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("f.flac")).empty(),
+              "rekordbox's own grid back: nothing said in rekordbox's details");
+        check(gui::damagedAudioRemarkOf("onelibrary", pioneer, file("f.flac")).empty(),
+              "nor in its other library's");
+        check(gui::damagedAudioRemarkOf("engine", pioneer, file("f.flac"))
+                  == "Audio damaged at 1:42: the beat grid after it may be off.",
+              "Engine still holds Seabass's grid of that decode: said there");
     }
 
     std::cout << (failures == 0 ? "damaged_audio_view_test: all checks passed\n" : "damaged_audio_view_test: FAILED\n");

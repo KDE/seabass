@@ -81,6 +81,7 @@
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/damaged_audio_view.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -1167,6 +1168,14 @@ int main(int argc, char **argv)
         require(entry.rekordboxGrid.empty() && !entry.engineGrid.empty(),
                 "15: rekordbox's grid no longer Seabass's, Engine's still");
         require(entry.damagedAudio == "d1000", "15: what was said of the audio kept, got " + entry.damagedAudio);
+        // And the details say it for Engine's row, which holds that grid,
+        // and not for rekordbox's, which has its own back.
+        const std::string onStickFile = pathToUtf8(onStick / name);
+        require(damagedAudioRemarkOf("engine", engine.toStdString(), onStickFile)
+                    == "Audio damaged at 0:01: the beat grid after it may be off.",
+                "15: said in Engine's details: \"" + damagedAudioRemarkOf("engine", engine.toStdString(), onStickFile) + "\"");
+        require(damagedAudioRemarkOf("rekordbox", pioneer.toStdString(), onStickFile).empty(),
+                "15: nothing said in rekordbox's details");
         std::cout << "case 15 (a restore that leaves Engine Seabass's grid: the entry stays, the remark on the "
                      "audio with it) OK\n";
     }

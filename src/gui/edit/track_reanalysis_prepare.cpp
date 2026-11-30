@@ -14,6 +14,7 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/damaged_audio.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
@@ -276,6 +277,15 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         const PlaylistFile &file = *analysing[i];
         if (!made[i]) {
             prepared.leftAlone.push_back({file.filePath, "could not be decoded"});
+            continue;
+        }
+        // Audio that cannot be read to its end now: an analysis of the part
+        // that can would put a shorter grid and waveform in the place of
+        // one that covers the whole track, which is no better analysis.
+        // Left as it is, before anything is staged. Damage the audio goes
+        // on after is analysed, and said, as on import.
+        if (made[i]->damagedAudio && made[i]->damagedAudio->unreadableFromSeconds) {
+            prepared.leftAlone.push_back({file.filePath, damagedAudioLeftAsItWas(*made[i]->damagedAudio)});
             continue;
         }
         if (made[i]->beats.empty()) {

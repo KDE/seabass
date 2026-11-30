@@ -101,7 +101,11 @@ TestCase {
         QtObject {
             property string remark: ""
             property var said: ({})
-            function request(libraryPath, filePath) { remark = said[filePath] || ""; }
+            property var asked: []
+            function request(format, libraryPath, filePath) {
+                asked.push(format);
+                remark = said[filePath] || "";
+            }
             function release() { remark = ""; }
         }
     }
@@ -126,6 +130,7 @@ TestCase {
         // one); tst_TrackDetailPanel checks the panel's line shown.
         const note = findChild(page, "trackPageDamagedAudioNote");
         compare(note.text, "Audio unreadable from 4:13: analysed up to there.");
+        compare(view.asked[view.asked.length - 1], "rekordbox", "asked for the library the page shows");
         page.trackIndex = 1;
         tryCompare(note, "text", "");
     }

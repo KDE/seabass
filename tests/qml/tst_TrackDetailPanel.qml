@@ -51,8 +51,8 @@ TestCase {
             property string remark: ""
             property var said: ({})
             property var asked: []
-            function request(libraryPath, filePath) {
-                asked.push(libraryPath + "|" + filePath);
+            function request(format, libraryPath, filePath) {
+                asked.push(format + "|" + libraryPath + "|" + filePath);
                 remark = said[filePath] || "";
             }
             function release() { remark = ""; }
@@ -71,7 +71,7 @@ TestCase {
         const damaged = makeDelegate();
         damaged.filePath = "/media/MAIN/Contents/damaged.flac";
         panel.showFor(damaged);
-        compare(view.asked[view.asked.length - 1], "/media/MAIN/Engine Library|/media/MAIN/Contents/damaged.flac");
+        compare(view.asked[view.asked.length - 1], "engine|/media/MAIN/Engine Library|/media/MAIN/Contents/damaged.flac");
         compare(note.visible, true);
         compare(note.text, "Audio damaged at 1:42: the beat grid after it may be off.");
 

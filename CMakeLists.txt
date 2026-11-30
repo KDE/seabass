@@ -4285,6 +4285,8 @@ if(TARGET seabass_edit)
             src/gui/original_analysis_controller.hpp
             src/gui/original_analysis_controller.cpp
             src/gui/stick_catalogs.cpp
+            src/gui/damaged_audio_view.hpp
+            src/gui/damaged_audio_view.cpp
             tests/original_analysis_restore_test.cpp
         )
         target_include_directories(original_analysis_restore_test PRIVATE src tests)

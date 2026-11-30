@@ -86,6 +86,11 @@ std::string damagedAudioClock(double seconds);
 // to there", both joined where both hold.
 std::string damagedAudioWords(const DamagedAudio &damaged);
 
+// Why Analyse again leaves a track unreadable from some point as it was:
+// "audio unreadable from 4:13: left as it was, so its analysis still
+// covers the whole track". For a `damaged` with unreadableFromSeconds.
+std::string damagedAudioLeftAsItWas(const DamagedAudio &damaged);
+
 // The counted note of one operation: "One track has damaged audio;
 // analysed from the readable part." Empty for 0.
 std::string damagedAudioNote(int tracks);

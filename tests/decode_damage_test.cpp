@@ -26,10 +26,10 @@
 // 4. Through the analysis of one file (the app's own decoder): each file
 //    is analysed as before, a grid for the intact one and the middle one,
 //    and the result carries what 3 said.
-// 4b. A 65 s FLAC whose every other frame after 13.9 s is broken, more
+// 4b. A 72 s FLAC whose every other frame after 20.9 s is broken, more
 //    than the decoder takes: the decoder gives up, what was read is
 //    analysed with a grid and said unreadable from where it gave up; a
-//    cancel in the middle of it is still a cancel.
+//    cancel as that decode ends is still a cancel.
 // 5. A source that cannot tell (in memory, as Qt Multimedia's) is unknown.
 // 6. MP3s made byte by byte: intact with and without a length header, a
 //    cut last frame and a junk tail (each way) say nothing; one whose
@@ -85,7 +85,7 @@ void check(bool ok, const std::string &what)
 constexpr double Seconds = 40.0;
 constexpr std::size_t MiddleFrame = 1000;
 constexpr std::size_t CutFrame = 800;
-constexpr std::size_t GivenUpFrame = 600;
+constexpr std::size_t GivenUpFrame = 900;
 
 double frameSeconds(std::size_t frame)
 {
@@ -231,10 +231,11 @@ bool makeFiles(const std::filesystem::path &dir, Made &made)
     ok = ok && hand_flac::breakFrame(made.middle, MiddleFrame);
     ok = ok && hand_flac::cutBeforeFrame(made.cut, CutFrame);
     ok = ok && hand_flac::breakFrame(made.lastFrame, frames - 1);
-    // 65 s, every other frame from GivenUpFrame on broken: more broken
+    // 72 s, every other frame from GivenUpFrame (20.9 s, well past the
+    // floor of clean audio an analysis of it needs) on broken: more broken
     // frames than the decoder takes (gui::ImportAnalysisMostDamagedPackets),
     // so it gives up on them.
-    const std::vector<std::int32_t> longer = hand_flac::kickTrain(65.0, 120.0);
+    const std::vector<std::int32_t> longer = hand_flac::kickTrain(72.0, 120.0);
     const std::size_t longerFrames = (longer.size() + hand_flac::BlockFrames - 1) / hand_flac::BlockFrames;
     ok = ok && hand_flac::writeHandFlac(made.givenUp, 16, 1, longer)
          && (longerFrames - GivenUpFrame) / 2 > static_cast<std::size_t>(gui::ImportAnalysisMostDamagedPackets)
@@ -298,8 +299,12 @@ void throughTheDecoder(const Made &made)
     if (const auto met = read(made.givenUp, "given up")) {
         std::cout << "        given up: " << met->damagedPackets << " damaged packet(s), decoded "
                   << met->decodedFrames << ", stopped on an error " << met->stoppedOnError << "\n";
-        check(met->stoppedOnError && met->damagedPackets > gui::ImportAnalysisMostDamagedPackets,
-              "given up: the decoder stopped on the damage, past the most it takes");
+        // The reader stops on the packet that takes it past its limit, so
+        // a give-up always counts the limit plus one: this pins the app's
+        // copy of the limit (gui::ImportAnalysisMostDamagedPackets) to the
+        // reader's.
+        check(met->stoppedOnError && met->damagedPackets == gui::ImportAnalysisMostDamagedPackets + 1,
+              "given up: the decoder stopped on the damage, one past the most it takes");
         const auto said = gui::damagedAudioFrom(*met);
         check(said && said->unreadableFromSeconds, "given up: said unreadable from where it stopped");
     }
@@ -358,19 +363,20 @@ void throughTheAnalysis(const Made &made)
                                                         : std::string("nothing said")));
     }
     {
-        // A cancel in the middle of the same decode is a cancel still.
+        // A cancel as the same decode ends is a cancel still.
         application::CancellationToken cancel;
         bool cancelled = false;
         try {
             gui::analyseSourceForImport(
                 made.givenUp,
                 [&made, &cancel]() -> std::unique_ptr<domain::PcmSource> {
-                    // Cancels after its fifth piece, as a person might.
+                    // Cancels on the read that ends the decode, after the
+                    // decoder gave up: the analysis of what was read must
+                    // still give way to the cancel.
                     struct Cancelling : domain::PcmSource, infrastructure::audio::DecodeDamageReporting
                     {
                         std::unique_ptr<domain::PcmSource> source;
                         application::CancellationToken &cancel;
-                        int reads = 0;
                         Cancelling(std::unique_ptr<domain::PcmSource> s, application::CancellationToken &c)
                             : source(std::move(s)), cancel(c)
                         {
@@ -378,10 +384,11 @@ void throughTheAnalysis(const Made &made)
                         int sampleRate() const override { return source->sampleRate(); }
                         std::size_t read(std::span<float> out) override
                         {
-                            if (++reads > 5) {
+                            const std::size_t got = source->read(out);
+                            if (got == 0) {
                                 cancel.cancel();
                             }
-                            return source->read(out);
+                            return got;
                         }
                         std::string error() const override { return source->error(); }
                         std::optional<DecodeDamage> decodeDamage() const override
@@ -396,7 +403,7 @@ void throughTheAnalysis(const Made &made)
         } catch (const application::OperationCancelled &) {
             cancelled = true;
         }
-        check(cancelled, "analysis, given up: a cancel in the middle is still a cancel");
+        check(cancelled, "analysis, given up: a cancel as the decode ends is still a cancel");
     }
     check(gate.inHand() == 0, "analysis: every ticket back");
 }

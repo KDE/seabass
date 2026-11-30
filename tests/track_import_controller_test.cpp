@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <chrono>
 #include <map>
 #include <mutex>
@@ -3855,9 +3856,9 @@ int main(int argc, char **argv)
             const auto placed = damagedAudioFromLedgerField(recorded.at(middleKey).damagedAudio);
             assert(placed && placed->damagedAtSeconds && std::abs(*placed->damagedAtSeconds - 23.22) < 0.05);
             assert(recorded.at(intactKey).damagedAudio == "-");
-            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), middleOnStick)
+            assert(damagedAudioRemarkOf("rekordbox", pathToUtf8(stick.pioneer), middleOnStick)
                    == "Audio damaged at 0:23: the beat grid after it may be off.");
-            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick).empty());
+            assert(damagedAudioRemarkOf("rekordbox", pathToUtf8(stick.pioneer), intactOnStick).empty());
         } else {
             // Qt Multimedia's decoder cannot tell: whatever was recorded
             // says "unknown", and the details say nothing.
@@ -3867,8 +3868,8 @@ int main(int argc, char **argv)
             }
             std::cerr << "  ledger entries: " << recorded.count(middleKey) + recorded.count(intactKey) << ", unknown"
                       << std::endl;
-            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), middleOnStick).empty());
-            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick).empty());
+            assert(damagedAudioRemarkOf("rekordbox", pathToUtf8(stick.pioneer), middleOnStick).empty());
+            assert(damagedAudioRemarkOf("rekordbox", pathToUtf8(stick.pioneer), intactOnStick).empty());
         }
         std::cout << "case 30a (a FLAC with a broken frame imported: analysed, named with where, counted, kept for "
                      "its details) OK\n";
@@ -3881,7 +3882,7 @@ int main(int argc, char **argv)
             swapped.at(intactKey).damagedAudio = "d1000";
             std::string error;
             assert(infrastructure::local::writeAnalysisLedger(stick.root, swapped, [](const std::string &) {}, &error));
-            assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick)
+            assert(damagedAudioRemarkOf("rekordbox", pathToUtf8(stick.pioneer), intactOnStick)
                    == "Audio damaged at 0:01: the beat grid after it may be off.");
         }
 
@@ -3917,7 +3918,7 @@ int main(int argc, char **argv)
                 assert(rewrittenPlace && rewrittenPlace->damagedAtSeconds
                        && std::abs(*rewrittenPlace->damagedAtSeconds - 23.22) < 0.05);
                 assert(rewritten.at(intactKey).damagedAudio == "-");
-                assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick).empty()
+                assert(damagedAudioRemarkOf("rekordbox", pathToUtf8(stick.pioneer), intactOnStick).empty()
                        && "the details say nothing of the intact track again");
             }
         } else {
@@ -3925,6 +3926,123 @@ int main(int argc, char **argv)
         }
         std::cout << "case 30b (Analyse again of it: named with where, counted in the result and in the save, the "
                      "ledger's field written anew) OK\n";
+
+        // 30c. Analyse again of a track whose audio on the stick has become
+        //      unreadable from some point (its file the same size): left as
+        //      it was, its analysis files, ledger entry and rows untouched,
+        //      the reason said. Two ways: the bytes from 18.6 s on zeroed
+        //      (the decode ends short of STREAMINFO's exact length), and
+        //      every other frame from 20.9 s on broken (the decoder gives
+        //      up on the damage). Analysed whole when imported.
+        if (tells) {
+            // Of two lengths, so the import takes neither for the other.
+            const std::vector<std::int32_t> long70 = hand_flac::kickTrain(70.0, 120.0);
+            const std::vector<std::int32_t> long72 = hand_flac::kickTrain(72.0, 120.0);
+            const std::string zeroed = pathToUtf8(damagedDir / "w zeroed.flac");
+            const std::string givenUp = pathToUtf8(damagedDir / "w given up.flac");
+            assert(hand_flac::writeHandFlac(zeroed, 16, 1, long70) && hand_flac::writeHandFlac(givenUp, 16, 1, long72));
+            assert(offer(QVariantList{pathToQString(damagedDir / "w zeroed.flac"), pathToQString(damagedDir / "w given up.flac")},
+                         QStringLiteral("Whole"), true));
+            std::cerr << "  whole import: staged " << controller.lastResult().value("staged").toInt() << ", analysed "
+                      << controller.lastResult().value("analysed").toInt() << ", said "
+                      << damagedOf(controller.lastResult()).join(QStringLiteral(" | ")).toStdString() << std::endl;
+            assert(controller.lastResult().value("analysed").toInt() == 2 && damagedOf(controller.lastResult()).isEmpty());
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+
+            const auto rowNamed = [](auto &&reader, const std::string &name) {
+                for (const auto &track : reader.readAll()) {
+                    if (pathToUtf8(pathFromUtf8(track.filePath).filename()) == name) {
+                        return track;
+                    }
+                }
+                assert(false && "the track is in the library");
+                return domain::Track{};
+            };
+            const auto bytesAt = [](const fs::path &file) {
+                std::ifstream in(file, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            };
+            // Everything Analyse again could change of a track, as it is.
+            struct Kept
+            {
+                std::string dat, ext, twoEx;
+                infrastructure::local::AnalysisLedgerEntry entry;
+                double pdbBpm = 0, oneBpm = 0, engineBpm = 0;
+                std::string pdbKey, oneKey, engineKey;
+                std::string engineGrid;
+                bool operator==(const Kept &) const = default;
+            };
+            const auto keptOf = [&](const std::string &name) {
+                Kept kept;
+                const domain::Track pdb = rowNamed(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)), name);
+                const domain::Track one = rowNamed(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)), name);
+                const domain::Track eng = rowNamed(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()), name);
+                const std::string dat = pdb.analysisFile;
+                assert(!dat.empty());
+                const fs::path base = stick.root / pathFromUtf8(dat.substr(1, dat.size() - 4));
+                kept.dat = bytesAt(fs::path(base).concat("DAT"));
+                kept.ext = bytesAt(fs::path(base).concat("EXT"));
+                kept.twoEx = bytesAt(fs::path(base).concat("2EX"));
+                kept.entry = ledgerNow().at(analysisLedgerKeyOf(pathToUtf8(landedIn / name), pathToUtf8(stick.root)));
+                kept.pdbBpm = pdb.bpm;
+                kept.oneBpm = one.bpm;
+                kept.engineBpm = eng.bpm;
+                kept.pdbKey = pdb.key;
+                kept.oneKey = one.key;
+                kept.engineKey = eng.key;
+                kept.engineGrid = infrastructure::engine::LibdjinteropEngineCueWriter(stick.engineUtf8()).gridFingerprintOf(eng.sourceId);
+                return kept;
+            };
+            const Kept zeroedBefore = keptOf("w zeroed.flac");
+            const Kept givenUpBefore = keptOf("w given up.flac");
+            assert(zeroedBefore.entry.damagedAudio == "-" && givenUpBefore.entry.damagedAudio == "-");
+
+            // The files on the stick damaged in place, each as long as before.
+            const std::string zeroedOnStick = pathToUtf8(landedIn / "w zeroed.flac");
+            const std::string givenUpOnStick = pathToUtf8(landedIn / "w given up.flac");
+            const auto zeroedSize = fs::file_size(pathFromUtf8(zeroedOnStick));
+            const auto givenUpSize = fs::file_size(pathFromUtf8(givenUpOnStick));
+            assert(hand_flac::zeroFromFrame(zeroedOnStick, 800));
+            assert(hand_flac::breakFrames(givenUpOnStick, 900,
+                                          (long72.size() + hand_flac::BlockFrames - 1) / hand_flac::BlockFrames, 2));
+            assert(fs::file_size(pathFromUtf8(zeroedOnStick)) == zeroedSize
+                   && fs::file_size(pathFromUtf8(givenUpOnStick)) == givenUpSize);
+
+            const int readyBefore = reanalysed.count();
+            assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Whole")));
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            assert(reanalysed.count() == readyBefore + 1);
+            const QVariantMap whole = controller.lastReanalysis();
+            QStringList leftLines;
+            for (const QVariant &line : whole.value("leftAloneTracks").toList()) {
+                leftLines << line.toMap().value("name").toString() + QStringLiteral(": ") + line.toMap().value("why").toString();
+            }
+            std::cerr << "  whole: analysed " << whole.value("analysed").toInt() << ", left: "
+                      << leftLines.join(QStringLiteral(" | ")).toStdString() << std::endl;
+            // Saved as it stands, so that a track staged after all is
+            // written and shows.
+            if (session->pendingCount() > 0) {
+                finished.clear();
+                session->save();
+                assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            }
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+            assert(keptOf("w zeroed.flac") == zeroedBefore && "the zeroed track: analysis files, ledger, rows as they were");
+            assert(keptOf("w given up.flac") == givenUpBefore && "the given-up track: as it was");
+            assert(whole.value("analysed").toInt() == 0 && whole.value("leftAlone").toInt() == 2);
+            assert(leftLines.size() == 2);
+            for (const QString &line : leftLines) {
+                assert(line.contains(QStringLiteral(": audio unreadable from "))
+                       && line.contains(QStringLiteral(": left as it was, so its analysis still covers the whole track")));
+            }
+            assert(leftLines.filter(QStringLiteral("w zeroed.flac: audio unreadable from 0:18: left as it was")).size() == 1);
+            assert(damagedOf(whole).isEmpty() && whole.value("damagedNote").toString().isEmpty());
+            std::cout << "case 30c (Analyse again of a track unreadable from some point: left as it was, the reason "
+                         "said) OK\n";
+        }
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";
