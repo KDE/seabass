@@ -110,6 +110,61 @@ bool DirectoryReader::next(fs::path &child, std::error_code &ec)
 
 #endif
 
+FolderKind folderKind(const fs::path &path, std::error_code &ec) noexcept
+{
+    ec.clear();
+    try {
+        // A trailing separator asks about what the name leads to: lstat
+        // of "Contents/" follows the link Contents is. The question is
+        // about the name, so it goes without one; a root's own separator
+        // ("/", "E:\") stays.
+        fs::path named = path;
+        while (named.has_relative_path() && named.filename().empty()) {
+            named = named.parent_path();
+        }
+#if defined(_WIN32)
+        // GetFileAttributesW does not follow a reparse point: it answers
+        // for the link itself, dangling or not.
+        const fs::path full = longPathSafe(named);
+        const DWORD attributes = ::GetFileAttributesW(full.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            const DWORD error = ::GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+                return FolderKind::Other;
+            }
+            ec = std::error_code(static_cast<int>(error), std::system_category());
+            return FolderKind::Other;
+        }
+        if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            return FolderKind::Link;
+        }
+        return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? FolderKind::RealFolder : FolderKind::Other;
+#else
+        const fs::file_status status = fs::symlink_status(named, ec);
+        if (ec) {
+            if (status.type() == fs::file_type::not_found) {
+                ec.clear();
+            }
+            return FolderKind::Other;
+        }
+        if (fs::is_symlink(status)) {
+            return FolderKind::Link;
+        }
+        return fs::is_directory(status) ? FolderKind::RealFolder : FolderKind::Other;
+#endif
+    } catch (...) {
+        // A path that could not even be built (out of memory): not known
+        // to be a folder, so not one.
+        ec = std::make_error_code(std::errc::not_enough_memory);
+        return FolderKind::Other;
+    }
+}
+
+bool isRealFolder(const fs::path &path, std::error_code &ec) noexcept
+{
+    return folderKind(path, ec) == FolderKind::RealFolder;
+}
+
 std::uintmax_t removeTreeDeepestFirst(const fs::path &path)
 {
     std::error_code ec;
