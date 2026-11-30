@@ -895,8 +895,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     const std::string stickRoot =
                         infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
                     progress.start("Looking for the files of missing tracks", 1);
+                    // Follow: the files found here are only read, and a
+                    // missing track's row is pointed at one; nothing is
+                    // deleted. In a library whose Contents is a link
+                    // every row already names its file through it, so
+                    // refusing the link would only find nothing. Any
+                    // deletion later goes through the pending-deletion
+                    // applier, which refuses a file reached through a link.
                     const auto walk = infrastructure::cleanup::walkAudioFiles(
-                        pathToUtf8(pathFromUtf8(stickRoot) / "Contents"), cancel);
+                        pathToUtf8(pathFromUtf8(stickRoot) / "Contents"), cancel,
+                        infrastructure::cleanup::LinkedRoot::Follow);
                     progress.tick(1);
                     const auto unreferenced = application::findUnreferencedFiles(walk.files, catalogs);
                     std::vector<domain::Track> files;

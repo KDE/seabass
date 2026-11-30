@@ -362,7 +362,10 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             stick.libraryTracks.insert(stick.libraryTracks.end(), (*catalog)->begin(), (*catalog)->end());
         }
     }
-    for (const auto &file : infrastructure::cleanup::walkAudioFiles(rootText, cancel).files) {
+    // Follow: this walk and the one of the offered folders below only
+    // read, and nothing they list is deleted.
+    for (const auto &file :
+         infrastructure::cleanup::walkAudioFiles(rootText, cancel, infrastructure::cleanup::LinkedRoot::Follow).files) {
         stick.files.push_back({file.filePath, file.fileSizeBytes});
     }
     cancel.throwIfCancelled();
@@ -392,7 +395,8 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
     for (const std::string &offered : request.offered) {
         std::error_code ec;
         if (fs::is_directory(longPathSafe(pathFromUtf8(offered)), ec)) {
-            auto walked = infrastructure::cleanup::walkAudioFiles(offered, cancel).files;
+            auto walked =
+                infrastructure::cleanup::walkAudioFiles(offered, cancel, infrastructure::cleanup::LinkedRoot::Follow).files;
             // As a file manager lists a folder: by name without regard
             // to case, "2" before "10", each level of folders on its own.
             QCollator collator;
