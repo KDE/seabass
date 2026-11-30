@@ -67,6 +67,27 @@
 //   - another job's temporary file beside the target is left alone; the
 //     FLAC is not executable.
 //
+// Where the build has the decoder on FFmpeg's libraries
+// (SEABASS_HAVE_FFMPEG_DECODER), the cases that go through the check run
+// twice, once with the check through FfmpegAudioReader and once through
+// QAudioDecoder (setOwnDecoderInUseForTesting), each in a folder of its
+// own; the silent starts are QAudioDecoder's and run through it only. And
+// through FfmpegAudioReader alone:
+//   - its integers, read from FLACs this test writes byte by byte (16, 24
+//     and 32 bit, full scale both ways, odd lowest bits), are the samples
+//     written, integer for integer, and next() still gives them as the
+//     same floats as before for 16 and 24 bit; a FLAC the encoder wrote
+//     reads back as the signal;
+//   - a 32 bit FLAC in the place of a 24 bit recording's is refused;
+//   - a packet damaged after the encoding is refused as damaged; a FLAC
+//     cut at a frame boundary as fewer frames, one with its audio twice
+//     as more audio (both paths);
+//   - a read made slow past the stall timeout ends the check as a stall,
+//     and a cancel during a read is a cancel, with nothing compared after
+//     it.
+// The output says which of the two ran; a build without the libraries
+// says that it has only the one.
+//
 //   recording_encoder_test SCRATCH_DIR [--long [MINUTES]]
 //
 // With --long it encodes one WAV of several minutes (10, or MINUTES) and
@@ -83,6 +104,9 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -111,6 +135,10 @@
 #include <sys/resource.h>
 #endif
 
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+#include "infrastructure/audio/analysis_pcm_source.hpp"
+#include "infrastructure/audio/ffmpeg_audio_reader.hpp"
+#endif
 #include "infrastructure/audio/flac_stream_info.hpp"
 #include "infrastructure/audio/qt_decoder_start.hpp"
 #include "infrastructure/audio/qt_flac_recording_encoder.hpp"
@@ -133,11 +161,13 @@ namespace fs = std::filesystem;
 namespace
 {
 int failures = 0;
+// Which check the cases run through, for the failures they print.
+std::string checkPath;
 
 void check(bool ok, const std::string &what)
 {
     if (!ok) {
-        std::cerr << "FAILED: " << what << "\n";
+        std::cerr << "FAILED: " << checkPath << what << "\n";
         ++failures;
     }
 }
@@ -1069,7 +1099,8 @@ void temporaryNames(const std::string &dir)
 void comparisonAlone(const std::string &dir)
 {
     const auto refusedWith = [&](const std::string &label, const WavSpec &spec, const WavSpec &other,
-                                 const std::function<void(const std::string &)> &changeOtherWav) {
+                                 const std::function<void(const std::string &)> &changeOtherWav,
+                                 const std::string &where = {}) {
         const std::string wav = dir + "/" + label + ".wav";
         const std::string otherWav = dir + "/" + label + "-other.wav";
         const std::string otherFlac = dir + "/" + label + "-other.flac";
@@ -1086,7 +1117,7 @@ void comparisonAlone(const std::string &dir)
         encoder.setBeforeCheckForTests([&](const std::string &temp) { copyOver(otherFlac, temp); });
         const std::string flac = dir + "/" + label + ".flac";
         const Run run = encode(encoder, wav, flac);
-        check(!run.result.encoded && run.result.error.find("differs from the recording") != std::string::npos,
+        check(!run.result.encoded && run.result.error.find("differs from the recording" + where) != std::string::npos,
               label + ": refused by the comparison (" + run.result.error + ")");
         check(!exists(flac) && noTempBeside(flac), label + ": nothing under the target's name, no temporary file");
     };
@@ -1106,7 +1137,7 @@ void comparisonAlone(const std::string &dir)
         byte = static_cast<char>(byte ^ 0x01);
         file.seekp(at);
         file.write(&byte, 1);
-    });
+    }, " at frame 30000, channel 2");
 }
 
 // The file that gets the target's name is the file that was checked.
@@ -1414,6 +1445,482 @@ void longRecording(const std::string &dir, int minutes)
     fs::remove(pathFromUtf8(flac));
 }
 
+
+// The FLAC frames of a file, found the way a decoder finds them: a sync
+// code and a header whose CRC-8 is right. Used to damage a file at a place
+// the test knows.
+std::uint8_t flacCrc8(const std::uint8_t *p, std::size_t n)
+{
+    std::uint8_t crc = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        crc ^= p[i];
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = static_cast<std::uint8_t>((crc & 0x80) != 0 ? (crc << 1) ^ 0x07 : crc << 1);
+        }
+    }
+    return crc;
+}
+
+struct FrameHeader
+{
+    std::size_t offset = 0;
+    std::size_t length = 0;
+};
+
+// The first frame header at or after `from`.
+std::optional<FrameHeader> frameHeaderFrom(const std::string &bytes, std::size_t from)
+{
+    const auto *b = reinterpret_cast<const std::uint8_t *>(bytes.data());
+    for (std::size_t i = from; i + 6 < bytes.size(); ++i) {
+        if (b[i] != 0xFF || (b[i + 1] & 0xFE) != 0xF8) {
+            continue;
+        }
+        const int sizeCode = b[i + 2] >> 4;
+        const int rateCode = b[i + 2] & 0x0F;
+        const int channelCode = b[i + 3] >> 4;
+        const int depthCode = (b[i + 3] >> 1) & 0x07;
+        if (sizeCode == 0 || rateCode == 15 || channelCode > 10 || depthCode == 3 || (b[i + 3] & 1) != 0) {
+            continue;
+        }
+        std::size_t pos = i + 4;
+        const std::uint8_t lead = b[pos];
+        const std::size_t numberBytes = lead < 0x80 ? 1
+            : (lead & 0xE0) == 0xC0                 ? 2
+            : (lead & 0xF0) == 0xE0                 ? 3
+            : (lead & 0xF8) == 0xF0                 ? 4
+            : (lead & 0xFC) == 0xF8                 ? 5
+            : (lead & 0xFE) == 0xFC                 ? 6
+            : lead == 0xFE                          ? 7
+                                                    : 0;
+        if (numberBytes == 0) {
+            continue;
+        }
+        pos += numberBytes;
+        pos += sizeCode == 6 ? 1 : sizeCode == 7 ? 2 : 0;
+        pos += rateCode == 12 ? 1 : (rateCode == 13 || rateCode == 14) ? 2 : 0;
+        if (pos >= bytes.size() || flacCrc8(b + i, pos - i) != b[pos]) {
+            continue;
+        }
+        return FrameHeader{i, pos + 1 - i};
+    }
+    return std::nullopt;
+}
+
+// Where the frames start: after "fLaC" and the metadata blocks.
+std::optional<std::size_t> firstFrameOffset(const std::string &bytes)
+{
+    if (bytes.size() < 8 || bytes.compare(0, 4, "fLaC") != 0) {
+        return std::nullopt;
+    }
+    std::size_t pos = 4;
+    for (;;) {
+        if (pos + 4 > bytes.size()) {
+            return std::nullopt;
+        }
+        const auto *b = reinterpret_cast<const std::uint8_t *>(bytes.data()) + pos;
+        const std::size_t length = (std::size_t{b[1]} << 16) | (std::size_t{b[2]} << 8) | b[3];
+        pos += 4 + length;
+        if ((b[0] & 0x80) != 0) {
+            return pos;
+        }
+    }
+}
+
+void writeAll(const std::string &path, const std::string &bytes)
+{
+    std::ofstream out(pathFromUtf8(path), std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+// Damage the decoder notices for itself: the padding bit of the first
+// subframe of the first frame past the middle set, which no FLAC has. The
+// frame's header, and so the place of every frame, stays as it was.
+bool breakFrameInTheMiddle(const std::string &path)
+{
+    std::string bytes = readAll(path);
+    const std::optional<FrameHeader> frame = frameHeaderFrom(bytes, bytes.size() / 2);
+    if (!frame || frame->offset + frame->length >= bytes.size()) {
+        return false;
+    }
+    bytes[frame->offset + frame->length] = static_cast<char>(bytes[frame->offset + frame->length] | 0x80);
+    writeAll(path, bytes);
+    return true;
+}
+
+// The file cut right before the first frame past the middle: whole frames
+// only, fewer of them.
+bool cutAtFrameInTheMiddle(const std::string &path)
+{
+    const std::string bytes = readAll(path);
+    const std::optional<FrameHeader> frame = frameHeaderFrom(bytes, bytes.size() / 2);
+    if (!frame) {
+        return false;
+    }
+    fs::resize_file(pathFromUtf8(path), frame->offset);
+    return true;
+}
+
+// The file's frames once more after its end: a whole second copy of the
+// audio.
+bool appendTheAudioAgain(const std::string &path)
+{
+    const std::string bytes = readAll(path);
+    const std::optional<std::size_t> first = firstFrameOffset(bytes);
+    if (!first || *first >= bytes.size()) {
+        return false;
+    }
+    writeAll(path, bytes + bytes.substr(*first));
+    return true;
+}
+
+// Damaged after the encoding at a known place: each is refused with what
+// is wrong with it. Through QAudioDecoder the damaged packet is refused
+// for whatever reason it gives; through FfmpegAudioReader as damaged.
+void damagedAtKnownPlaces(const std::string &dir, bool throughReader)
+{
+    const WavSpec spec{44100, 2, 16, 44100 * 4};
+    const std::string wav = dir + "/known-damage.wav";
+    recording_test::writeWav(wav, spec);
+    const auto refused = [&](const std::string &label, const std::function<bool(const std::string &)> &damage,
+                             const std::string &reason) {
+        QtFlacRecordingEncoder encoder(5000);
+        bool found = false;
+        encoder.setBeforeCheckForTests([&](const std::string &temp) {
+            found = damage(temp);
+            // STREAMINFO's MD5 is of the recording either way: the
+            // decoding has to find it.
+        });
+        const std::string flac = dir + "/known-damage-" + label + ".flac";
+        const Run run = encode(encoder, wav, flac);
+        check(found, label + ": the test found the place to damage");
+        check(!run.result.encoded && !run.result.cancelled, label + ": refused (" + run.result.error + ")");
+        check(reason.empty() || run.result.error.find(reason) != std::string::npos,
+              label + ": the reason says \"" + reason + "\": " + run.result.error);
+        check(!exists(flac) && noTempBeside(flac), label + ": nothing under the target's name, no temporary file");
+    };
+    refused("packet", breakFrameInTheMiddle,
+            throughReader ? "the encoded file is damaged: the decoder left out " : "");
+    refused("cut-at-frame", cutAtFrameInTheMiddle, "frames of the recording's " + std::to_string(spec.frames));
+    refused("audio-twice", appendTheAudioAgain, "the encoded file holds more audio than the recording");
+}
+
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+using infrastructure::audio::FfmpegAudioReader;
+
+// A FLAC frame's CRC-16, over the whole frame before it.
+std::uint16_t flacCrc16(const std::uint8_t *p, std::size_t n)
+{
+    std::uint16_t crc = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        crc ^= static_cast<std::uint16_t>(p[i] << 8);
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = static_cast<std::uint16_t>((crc & 0x8000) != 0 ? (crc << 1) ^ 0x8005 : crc << 1);
+        }
+    }
+    return crc;
+}
+
+// The check through one decoder or the other until the end of the scope,
+// whichever way the scope ends.
+class CheckThrough
+{
+public:
+    explicit CheckThrough(bool reader)
+        : m_was(infrastructure::audio::ownDecoderInUse())
+    {
+        infrastructure::audio::setOwnDecoderInUseForTesting(reader);
+    }
+    ~CheckThrough() { infrastructure::audio::setOwnDecoderInUseForTesting(m_was); }
+    CheckThrough(const CheckThrough &) = delete;
+    CheckThrough &operator=(const CheckThrough &) = delete;
+
+private:
+    bool m_was;
+};
+
+// Samples for a FLAC written by hand, interleaved: full scale both ways,
+// zero, one and minus one, the values next to full scale and some with
+// odd lowest bits first, then noise over the whole range.
+std::vector<std::int32_t> handSamples(int bits, int channels, std::uint64_t frames)
+{
+    const std::int64_t max = (std::int64_t{1} << (bits - 1)) - 1;
+    const std::int64_t min = -max - 1;
+    const std::vector<std::int64_t> edges = {min, max, 0, 1, -1, min + 1, max - 1, 3, -3,
+                                             0x55555555 & max, -(0x2AAAAAAB & max), max, min};
+    std::vector<std::int32_t> out;
+    std::uint64_t x = 0x243F6A8885A308D3ULL;
+    const std::uint64_t range = std::uint64_t{1} << bits;
+    for (std::uint64_t i = 0; i < frames * static_cast<std::uint64_t>(channels); ++i) {
+        std::int64_t value = 0;
+        if (i < edges.size()) {
+            value = edges[i];
+        } else {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            value = static_cast<std::int64_t>(x % range) + min;
+        }
+        out.push_back(static_cast<std::int32_t>(value));
+    }
+    return out;
+}
+
+// A FLAC of `samples` written byte by byte, so that what a decoder must
+// give is known without any encoder: STREAMINFO without an MD5, then
+// frames of 1024 samples (the last one shorter) whose subframes are
+// VERBATIM, every channel on its own, at 44.1 kHz.
+bool writeHandFlac(const std::string &path, int bits, int channels, const std::vector<std::int32_t> &samples)
+{
+    constexpr std::uint64_t Rate = 44100;
+    constexpr std::uint64_t Block = 1024;
+    const std::uint64_t frames = samples.size() / static_cast<std::size_t>(channels);
+    if (frames == 0 || (frames + Block - 1) / Block > 127) {
+        return false;
+    }
+    std::vector<std::uint8_t> out = {'f', 'L', 'a', 'C', 0x80, 0, 0, 34};
+    const auto put = [&out](std::uint64_t value, int bytes) {
+        for (int b = bytes - 1; b >= 0; --b) {
+            out.push_back(static_cast<std::uint8_t>((value >> (8 * b)) & 0xFF));
+        }
+    };
+    put(Block, 2);
+    put(Block, 2);
+    put(0, 3);
+    put(0, 3);
+    put((Rate << 44) | (static_cast<std::uint64_t>(channels - 1) << 41) | (static_cast<std::uint64_t>(bits - 1) << 36)
+            | frames,
+        8);
+    put(0, 8);
+    put(0, 8);
+    // The sample size from its code for 16 and 24 bit; for 32 bit "as
+    // STREAMINFO says": the frame's own code for 32 bit is newer than
+    // some decoders.
+    const int depthCode = bits == 16 ? 4 : bits == 24 ? 6 : 0;
+    std::uint64_t number = 0;
+    for (std::uint64_t first = 0; first < frames; first += Block, ++number) {
+        const std::uint64_t count = std::min(Block, frames - first);
+        const std::size_t start = out.size();
+        out.push_back(0xFF);
+        out.push_back(0xF8);
+        out.push_back(0x79);  // the block size at the end of the header (7), 44.1 kHz (9)
+        out.push_back(static_cast<std::uint8_t>(((channels - 1) << 4) | (depthCode << 1)));
+        out.push_back(static_cast<std::uint8_t>(number));  // under 128: one byte of UTF-8
+        put(count - 1, 2);
+        out.push_back(flacCrc8(out.data() + start, out.size() - start));
+        for (int c = 0; c < channels; ++c) {
+            out.push_back(0x02);  // VERBATIM, no wasted bits
+            for (std::uint64_t f = first; f < first + count; ++f) {
+                put(static_cast<std::uint32_t>(samples[f * static_cast<std::uint64_t>(channels) + static_cast<std::uint64_t>(c)]),
+                    bits / 8);
+            }
+        }
+        put(flacCrc16(out.data() + start, out.size() - start), 2);
+    }
+    std::ofstream file(pathFromUtf8(path), std::ios::binary | std::ios::trunc);
+    file.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
+    return static_cast<bool>(file);
+}
+
+struct ReadBack
+{
+    std::string error;
+    int rate = 0;
+    int channels = 0;
+    int bits = 0;
+    bool steady = true;
+    int damaged = 0;
+    std::vector<std::int32_t> samples;
+};
+
+ReadBack readIntegers(const std::string &path)
+{
+    ReadBack back;
+    FfmpegAudioReader reader(path);
+    back.error = reader.error();
+    if (!back.error.empty()) {
+        return back;
+    }
+    while (const std::optional<FfmpegAudioReader::IntegerChunk> chunk = reader.nextIntegers()) {
+        if (back.rate != 0
+            && (chunk->sampleRate != back.rate || chunk->channels != back.channels || chunk->bitsPerSample != back.bits)) {
+            back.steady = false;
+        }
+        back.rate = chunk->sampleRate;
+        back.channels = chunk->channels;
+        back.bits = chunk->bitsPerSample;
+        back.samples.insert(back.samples.end(), chunk->samples,
+                            chunk->samples + chunk->frames * static_cast<std::size_t>(chunk->channels));
+    }
+    back.error = reader.error();
+    back.damaged = reader.damagedPackets();
+    return back;
+}
+
+// The index of the first sample that is not the one wanted, or -1.
+long long firstMismatch(const std::vector<std::int32_t> &got, const std::vector<std::int32_t> &want)
+{
+    if (got.size() != want.size()) {
+        return static_cast<long long>(std::min(got.size(), want.size()));
+    }
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i] != want[i]) {
+            return static_cast<long long>(i);
+        }
+    }
+    return -1;
+}
+
+// FfmpegAudioReader's integers, against FLACs whose samples are known.
+void readerIntegers(const std::string &dir)
+{
+    for (const int bits : {16, 24, 32}) {
+        const std::string label = "the reader's integers, " + std::to_string(bits) + " bit";
+        const std::string path = dir + "/hand-" + std::to_string(bits) + ".flac";
+        const std::vector<std::int32_t> samples = handSamples(bits, 2, 1024 * 5 + 333);
+        if (!writeHandFlac(path, bits, 2, samples)) {
+            check(false, label + ": the test could not write its FLAC");
+            continue;
+        }
+        const ReadBack back = readIntegers(path);
+        check(back.error.empty() && back.damaged == 0, label + ": read without an error (" + back.error + ", "
+                                                           + std::to_string(back.damaged) + " damaged)");
+        check(back.rate == 44100 && back.channels == 2 && back.bits == bits && back.steady,
+              label + ": 44100 Hz, 2 channels, " + std::to_string(bits) + " bit, every frame (" + std::to_string(back.rate)
+                  + ", " + std::to_string(back.channels) + ", " + std::to_string(back.bits) + ")");
+        const long long at = firstMismatch(back.samples, samples);
+        check(at < 0, label + ": every sample as written, full scale and lowest bits included (first wrong at "
+                          + std::to_string(at) + " of " + std::to_string(samples.size()) + ", read "
+                          + std::to_string(back.samples.size()) + ")");
+        // next() is as it was: a 16 bit sample over 32768, a 24 bit one
+        // shifted up by 8 over 2^31, both exact as floats.
+        if (bits != 32) {
+            FfmpegAudioReader reader(path);
+            std::vector<float> floats;
+            while (const std::optional<FfmpegAudioReader::Chunk> chunk = reader.next()) {
+                floats.insert(floats.end(), chunk->samples,
+                              chunk->samples + chunk->frames * static_cast<std::size_t>(chunk->channels));
+            }
+            bool same = reader.error().empty() && floats.size() == samples.size();
+            const double scale = bits == 16 ? 32768.0 : 2147483648.0;
+            const int up = bits == 16 ? 0 : 8;
+            for (std::size_t i = 0; same && i < samples.size(); ++i) {
+                const auto wide = static_cast<std::int32_t>(static_cast<std::uint32_t>(samples[i]) << up);
+                same = floats[i] == static_cast<float>(wide / scale);
+            }
+            check(same, label + ": next() gives the same samples as floats as before");
+        }
+    }
+    // A FLAC the encoder wrote, 16 and 24 bit: the signal, integer for
+    // integer.
+    for (const int bits : {16, 24}) {
+        const WavSpec spec{48000, 2, bits, 48000 + 17};
+        const std::string label = "the reader's integers of an encoded " + std::to_string(bits) + " bit FLAC";
+        const std::string wav = dir + "/reader-" + std::to_string(bits) + ".wav";
+        const std::string flac = dir + "/reader-" + std::to_string(bits) + ".flac";
+        recording_test::writeWav(wav, spec);
+        QtFlacRecordingEncoder encoder;
+        const Run run = encode(encoder, wav, flac);
+        check(run.result.encoded, label + ": encoded (" + run.result.error + ")");
+        std::vector<std::int32_t> want;
+        for (std::uint64_t f = 0; f < spec.frames; ++f) {
+            for (int c = 0; c < spec.channels; ++c) {
+                want.push_back(recording_test::signalSample(f, c, bits, spec.rate));
+            }
+        }
+        const ReadBack back = readIntegers(flac);
+        check(back.error.empty() && back.damaged == 0 && back.bits == bits && back.steady,
+              label + ": read at " + std::to_string(bits) + " bit without an error (" + back.error + ")");
+        check(firstMismatch(back.samples, want) < 0, label + ": the signal, every sample");
+    }
+    // A 32 bit FLAC in the place of a 24 bit recording's: refused, not
+    // compared in part.
+    {
+        const WavSpec spec{44100, 2, 24, 1024 * 5 + 333};
+        const std::string wav = dir + "/thirty-two.wav";
+        recording_test::writeWav(wav, spec);
+        const std::string hand = dir + "/hand-32.flac";
+        QtFlacRecordingEncoder encoder(5000);
+        encoder.setBeforeCheckForTests([&hand](const std::string &temp) { copyOver(hand, temp); });
+        const std::string flac = dir + "/thirty-two.flac";
+        const Run run = encode(encoder, wav, flac);
+        check(!run.result.encoded && !run.result.cancelled
+                  && run.result.error.find("the encoder wrote 32 bit") != std::string::npos,
+              "a 32 bit FLAC for a 24 bit recording: refused (" + run.result.error + ")");
+        check(!exists(flac) && noTempBeside(flac), "a 32 bit FLAC for a 24 bit recording: nothing named");
+    }
+}
+
+// The stall timeout and the cancel inside the reader's reads, made by the
+// test hook the reader's `interrupted` calls.
+void readerStallAndCancel(const std::string &dir)
+{
+    const WavSpec spec{48000, 2, 16, 48000 * 5};
+    const std::string wav = dir + "/reader-stall.wav";
+    recording_test::writeWav(wav, spec);
+    // A read made slower than the stall timeout once the check has
+    // compared its first frames: a stall, at about the timeout.
+    {
+        constexpr int StallMs = 1500;
+        const std::string flac = dir + "/reader-stall.flac";
+        QtFlacRecordingEncoder encoder(StallMs);
+        double lastProgress = 0.0;
+        bool slowed = false;
+        QElapsedTimer timer;
+        encoder.setBeforeCheckForTests([&timer](const std::string &) { timer.start(); });
+        encoder.setDuringCheckReadForTests([&]() {
+            if (!slowed && lastProgress > application::RecordingEncodingShare) {
+                slowed = true;
+                QThread::msleep(StallMs + 200);
+            }
+        });
+        application::RecordingEncodeOptions options;
+        options.progress = [&lastProgress](double p) { lastProgress = p; };
+        const Run run = encodeAndPlace(encoder, wav, flac, options);
+        const qint64 checkMs = timer.isValid() ? timer.elapsed() : -1;
+        check(slowed, "a slow read in the check: the read was made slow");
+        check(!run.result.encoded && !run.result.cancelled
+                  && run.result.error.find("the check of the encoded file gave no sign of progress for "
+                                           + std::to_string(StallMs) + " ms")
+                      != std::string::npos,
+              "a slow read in the check: refused as a stall (" + run.result.error + ")");
+        check(checkMs >= StallMs && checkMs < StallMs + 3000,
+              "a slow read in the check: ended at the stall timeout, in " + std::to_string(checkMs) + " ms");
+        check(!exists(flac) && noTempBeside(flac), "a slow read in the check: no FLAC, no temporary file");
+    }
+    // A cancel while the reader reads: a cancel, and nothing is compared
+    // or reported after it, although the read had what it asked for.
+    {
+        const std::string flac = dir + "/reader-cancel.flac";
+        QtFlacRecordingEncoder encoder(10000);
+        application::CancellationToken token;
+        double lastProgress = 0.0;
+        int reportsAfterCancel = 0;
+        bool cancelled = false;
+        encoder.setDuringCheckReadForTests([&]() {
+            if (!cancelled && lastProgress > application::RecordingEncodingShare) {
+                cancelled = true;
+                token.cancel();
+            }
+        });
+        application::RecordingEncodeOptions options;
+        options.cancel = token;
+        options.progress = [&](double p) {
+            if (cancelled) {
+                ++reportsAfterCancel;
+            }
+            lastProgress = p;
+        };
+        const application::RecordingEncodeResult result = encodeAndPlace(encoder, wav, flac, options).result;
+        check(cancelled, "a cancel during a read of the check: the cancel was given during a read");
+        check(result.cancelled && !result.encoded && result.error.empty(),
+              "a cancel during a read of the check: the answer is cancelled (" + result.error + ")");
+        check(reportsAfterCancel == 0, "a cancel during a read of the check: nothing compared after it ("
+                                           + std::to_string(reportsAfterCancel) + " reports)");
+        check(!exists(flac) && noTempBeside(flac), "a cancel during a read of the check: no FLAC, no temporary file");
+    }
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1441,22 +1948,58 @@ int main(int argc, char **argv)
         const int minutes = args.size() >= 4 ? args.at(3).toInt() : 10;
         longRecording(dir, minutes > 0 ? minutes : 10);
     } else {
-        formats(dir);
-        twentyFourBit(dir);
+        // What does not go as far as the check, or does not depend on how
+        // it decodes: once, with the build's own choice.
         refusals(dir);
         trailingBytes(dir);
-        unfinishedHeaders(dir);
         headerReadings(dir);
-        trailingBytesWithoutASize(dir);
         overFourGigabytes(dir);
         temporaryNames(dir);
-        comparisonAlone(dir);
         placement(dir);
-        damaged(dir);
-        leftovers(dir);
-        cancels(dir);
-        workerThread(dir);
-        silentCheckStarts(dir);
+        // What goes through the check: through each decoder this build
+        // has, each in a folder of its own (the targets have the same
+        // names).
+        const auto throughTheCheck = [](const std::string &in, bool throughReader) {
+            QDir().mkpath(QString::fromStdString(in));
+            formats(in);
+            twentyFourBit(in);
+            unfinishedHeaders(in);
+            trailingBytesWithoutASize(in);
+            comparisonAlone(in);
+            damaged(in);
+            damagedAtKnownPlaces(in, throughReader);
+            leftovers(in);
+            cancels(in);
+            workerThread(in);
+        };
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+        check(infrastructure::audio::ownDecoderInUse(), "this build checks through FfmpegAudioReader unless told not to");
+        std::cout << "recording_encoder_test: the check runs through FfmpegAudioReader ("
+                  << FfmpegAudioReader::libraryVersion() << ") and through QAudioDecoder\n";
+        {
+            const CheckThrough reader(true);
+            checkPath = "[through FfmpegAudioReader] ";
+            throughTheCheck(dir + "/reader", true);
+            readerIntegers(dir + "/reader");
+            readerStallAndCancel(dir + "/reader");
+        }
+        {
+            const CheckThrough qt(false);
+            checkPath = "[through QAudioDecoder] ";
+            throughTheCheck(dir + "/qt", false);
+            // Qt Multimedia's start race: QAudioDecoder's only.
+            silentCheckStarts(dir + "/qt");
+        }
+        checkPath.clear();
+        check(infrastructure::audio::ownDecoderInUse(), "the check is through FfmpegAudioReader again afterwards");
+#else
+        std::cout << "recording_encoder_test: this build has no FfmpegAudioReader (no SEABASS_HAVE_FFMPEG_DECODER): "
+                     "the check runs through QAudioDecoder only, and the reader's own cases are not built\n";
+        checkPath = "[through QAudioDecoder] ";
+        throughTheCheck(dir + "/qt", false);
+        silentCheckStarts(dir + "/qt");
+        checkPath.clear();
+#endif
     }
     if (failures > 0) {
         std::cerr << failures << " check(s) FAILED\n";
