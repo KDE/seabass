@@ -60,7 +60,8 @@ bool isAudioExtension(const std::string &path)
                         [&ext](const char *known) { return ext == known; }) != AudioExtensions.end();
 }
 
-AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel)
+AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel,
+                                   LinkedRoot linkedRoot)
 {
     AudioFileWalkResult result;
     if (root.empty()) {
@@ -69,7 +70,17 @@ AudioFileWalkResult walkAudioFiles(const std::string &root, const application::C
 
     const fs::path rootPath = pathFromUtf8(root);
     std::error_code ec;
-    if (!fs::exists(rootPath, ec) || ec) {
+    if (linkedRoot == LinkedRoot::Refuse) {
+        // DirectoryReader opens whatever it is handed, and a link as the
+        // root is opened as the folder it points at: every file behind
+        // it would be named as if it were on the stick (#179).
+        const FolderKind kind = folderKind(rootPath, ec);
+        if (ec || kind != FolderKind::RealFolder) {
+            result.incomplete = true;
+            result.rootIsLink = !ec && kind == FolderKind::Link;
+            return result;
+        }
+    } else if (!fs::exists(rootPath, ec) || ec) {
         result.incomplete = true;
         return result;
     }
@@ -108,8 +119,17 @@ AudioFileWalkResult walkAudioFiles(const std::string &root, const application::C
                 continue;  // never followed, never reported
             }
             if (fs::is_directory(status)) {
-                pending.push_back(child);
-                continue;
+                // Asked again of folderKind(): on Windows a junction or a
+                // cloud placeholder is a directory to some standard
+                // libraries and not a symlink to any of them.
+                std::error_code kindEc;
+                const FolderKind kind = folderKind(child, kindEc);
+                if (kindEc) {
+                    result.incomplete = true;
+                } else if (kind == FolderKind::RealFolder) {
+                    pending.push_back(child);
+                }
+                continue;  // a link: never followed, never reported
             }
             if (!fs::is_regular_file(status)) {
                 continue;

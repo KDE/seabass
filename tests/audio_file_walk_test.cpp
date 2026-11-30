@@ -6,15 +6,20 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "folder_link.hpp"
 
 using seabass::application::CancellationToken;
 using seabass::infrastructure::cleanup::isAudioExtension;
+using seabass::infrastructure::cleanup::LinkedRoot;
 using seabass::infrastructure::cleanup::walkAudioFiles;
 namespace fs = std::filesystem;
 
@@ -95,24 +100,42 @@ int main()
         std::cout << "case 3 (missing root -> incomplete, not empty) OK\n";
     }
 
-    // Case 4: symlinks are neither followed nor reported. A link's target
+    // Case 4: links are neither followed nor reported. A link's target
     // can sit outside the stick, and nothing should offer to delete a
     // file it reached by leaving.
+    //
+    // The folder link is made by linkFolder(), a junction on Windows,
+    // which any user may make, so that half runs everywhere. A link to a
+    // file cannot be a junction (a junction only names a folder), and
+    // Windows makes a file symlink only for a user with the symbolic link
+    // right or in developer mode. There, without it, the output says so
+    // and the folder half still stands; anywhere else a file link that
+    // cannot be made fails the test.
     {
         fs::path outside = root / "outside";
         writeFile(outside / "elsewhere.mp3", "0123456789");
-        std::error_code ec;
-        fs::create_directory_symlink(outside, root / "Contents" / "linked-dir", ec);
-        fs::create_symlink(outside / "elsewhere.mp3", root / "Contents" / "linked.mp3", ec);
-        if (ec) {
-            std::cout << "case 4 (symlinks) SKIPPED: cannot create symlinks here\n";
-        } else {
-            auto result = walkAudioFiles(seabass::pathToGenericUtf8(root / "Contents"), CancellationToken());
-            assert(!found(result, root / "Contents" / "linked.mp3"));
-            assert(!found(result, root / "Contents" / "linked-dir" / "elsewhere.mp3"));
-            assert(result.files.size() == 3);  // the same three as case 2
-            std::cout << "case 4 (symlinks neither followed nor reported) OK\n";
+        const std::string notLinked = seabass::testing::linkFolder(outside, root / "Contents" / "linked-dir");
+        if (!notLinked.empty()) {
+            std::cerr << notLinked << "\n";
         }
+        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
+        std::error_code fileLinkEc;
+        fs::create_symlink(outside / "elsewhere.mp3", root / "Contents" / "linked.mp3", fileLinkEc);
+#if !defined(_WIN32)
+        assert(!fileLinkEc && "a file symlink can be made by anyone here");
+#endif
+
+        auto result = walkAudioFiles(seabass::pathToGenericUtf8(root / "Contents"), CancellationToken());
+        assert(!found(result, root / "Contents" / "linked-dir" / "elsewhere.mp3"));
+        assert(!found(result, root / "Contents" / "linked.mp3"));
+        assert(result.files.size() == 3);  // the same three as case 2
+        if (fileLinkEc) {
+            std::cout << "case 4: a file symlink needs a right this Windows user does not have ("
+                      << fileLinkEc.message() << "); the folder link was checked, the file link was not made\n";
+        }
+        const std::string notUnlinked = seabass::testing::unlinkFolder(root / "Contents" / "linked-dir");
+        assert(notUnlinked.empty());
+        std::cout << "case 4 (links neither followed nor reported) OK\n";
     }
 
     // Case 5: cancellation propagates out rather than returning a
@@ -128,6 +151,55 @@ int main()
         }
         assert(threw);
         std::cout << "case 5 (cancellation throws, never a partial list) OK\n";
+    }
+
+    // Case 6: the root itself a link (or on Windows a junction) to a
+    // folder elsewhere (#179). DirectoryReader opens a link handed to it
+    // as its root, so a stick whose Contents is a link to the music folder
+    // on the computer had every file there named as if it were on the
+    // stick. Refused: nothing listed, incomplete, and why. A walk that
+    // only reads (the folders offered for import) may still follow it.
+    {
+        const fs::path stick = root / "linked-stick";
+        const fs::path music = root / "music";
+        writeFile(music / "Album" / "original.flac", "the user's own file");
+        fs::create_directories(stick);
+        const std::string notLinked = seabass::testing::linkFolder(music, stick / "Contents");
+        if (!notLinked.empty()) {
+            std::cerr << notLinked << "\n";
+        }
+        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
+
+        auto refused = walkAudioFiles(seabass::pathToGenericUtf8(stick / "Contents"), CancellationToken());
+        assert(refused.files.empty());
+        assert(refused.incomplete);
+        assert(refused.rootIsLink);
+
+        auto followed =
+            walkAudioFiles(seabass::pathToGenericUtf8(stick / "Contents"), CancellationToken(), LinkedRoot::Follow);
+        assert(followed.files.size() == 1);
+        assert(!followed.rootIsLink);
+
+        // A folder below the root that is a link is not walked either.
+        // This cannot fail on a shipped build: the walk already skipped a
+        // symlink by symlink_status, and MSVC's library already reported
+        // a junction as neither a folder nor a file. It pins the builds
+        // where only folderKind() tells: MinGW, whose library sees no
+        // links on Windows, and cloud placeholder folders.
+        writeFile(stick / "Real" / "own.mp3", "on the stick");
+        const std::string notLinkedBelow = seabass::testing::linkFolder(music, stick / "Real" / "Linked");
+        assert(notLinkedBelow.empty());
+        auto below = walkAudioFiles(seabass::pathToGenericUtf8(stick / "Real"), CancellationToken());
+        assert(!below.rootIsLink);
+        assert(below.files.size() == 1 && found(below, stick / "Real" / "own.mp3"));
+
+        const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents");
+        const std::string notUnlinkedBelow = seabass::testing::unlinkFolder(stick / "Real" / "Linked");
+        assert(notUnlinked.empty() && notUnlinkedBelow.empty());
+        std::ifstream in(music / "Album" / "original.flac", std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        assert(bytes == "the user's own file");
+        std::cout << "case 6 (a linked root is refused and says so; Follow reads through it) OK\n";
     }
 
     fs::remove_all(root);
