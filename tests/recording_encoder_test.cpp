@@ -77,8 +77,14 @@
 //     and 32 bit, full scale both ways, odd lowest bits), are the samples
 //     written, integer for integer, and next() still gives them as the
 //     same floats as before for 16 and 24 bit; a FLAC the encoder wrote
-//     reads back as the signal;
-//   - a 32 bit FLAC in the place of a 24 bit recording's is refused;
+//     reads back as the signal. 32 bit FLAC is held to exact integers from
+//     libavcodec 60 on (FFmpeg 6), the library loaded at run time; below
+//     it to exact integers, an error or a damaged packet, never wrong
+//     samples without one. The output says which;
+//   - a 32 bit FLAC in the place of a 24 bit recording's is refused by
+//     the STREAMINFO check, before any decoding; one whose STREAMINFO says
+//     the recording's 24 bit and whose frames say 16 bit gets past that
+//     and is refused by the decoding;
 //   - a packet damaged after the encoding is refused as damaged; a FLAC
 //     cut at a frame boundary as fewer frames, one with its audio twice
 //     as more audio (both paths);
@@ -138,6 +144,10 @@
 #ifdef SEABASS_HAVE_FFMPEG_DECODER
 #include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/ffmpeg_audio_reader.hpp"
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/version.h>
+}
 #endif
 #include "infrastructure/audio/flac_stream_info.hpp"
 #include "infrastructure/audio/qt_decoder_start.hpp"
@@ -1668,9 +1678,15 @@ std::vector<std::int32_t> handSamples(int bits, int channels, std::uint64_t fram
 // A FLAC of `samples` written byte by byte, so that what a decoder must
 // give is known without any encoder: STREAMINFO without an MD5, then
 // frames of 1024 samples (the last one shorter) whose subframes are
-// VERBATIM, every channel on its own, at 44.1 kHz.
-bool writeHandFlac(const std::string &path, int bits, int channels, const std::vector<std::int32_t> &samples)
+// VERBATIM, every channel on its own, at 44.1 kHz. STREAMINFO says `bits`;
+// the frames say `frameBits` and hold samples of that width, which is
+// `bits` unless a test wants the two to disagree.
+bool writeHandFlac(const std::string &path, int bits, int channels, const std::vector<std::int32_t> &samples,
+                   int frameBits = 0)
 {
+    if (frameBits == 0) {
+        frameBits = bits;
+    }
     constexpr std::uint64_t Rate = 44100;
     constexpr std::uint64_t Block = 1024;
     const std::uint64_t frames = samples.size() / static_cast<std::size_t>(channels);
@@ -1695,7 +1711,7 @@ bool writeHandFlac(const std::string &path, int bits, int channels, const std::v
     // The sample size from its code for 16 and 24 bit; for 32 bit "as
     // STREAMINFO says": the frame's own code for 32 bit is newer than
     // some decoders.
-    const int depthCode = bits == 16 ? 4 : bits == 24 ? 6 : 0;
+    const int depthCode = frameBits == 16 ? 4 : frameBits == 24 ? 6 : 0;
     std::uint64_t number = 0;
     for (std::uint64_t first = 0; first < frames; first += Block, ++number) {
         const std::uint64_t count = std::min(Block, frames - first);
@@ -1711,7 +1727,7 @@ bool writeHandFlac(const std::string &path, int bits, int channels, const std::v
             out.push_back(0x02);  // VERBATIM, no wasted bits
             for (std::uint64_t f = first; f < first + count; ++f) {
                 put(static_cast<std::uint32_t>(samples[f * static_cast<std::uint64_t>(channels) + static_cast<std::uint64_t>(c)]),
-                    bits / 8);
+                    frameBits / 8);
             }
         }
         put(flacCrc16(out.data() + start, out.size() - start), 2);
@@ -1782,15 +1798,35 @@ void readerIntegers(const std::string &dir)
             continue;
         }
         const ReadBack back = readIntegers(path);
-        check(back.error.empty() && back.damaged == 0, label + ": read without an error (" + back.error + ", "
-                                                           + std::to_string(back.damaged) + " damaged)");
-        check(back.rate == 44100 && back.channels == 2 && back.bits == bits && back.steady,
-              label + ": 44100 Hz, 2 channels, " + std::to_string(bits) + " bit, every frame (" + std::to_string(back.rate)
-                  + ", " + std::to_string(back.channels) + ", " + std::to_string(back.bits) + ")");
         const long long at = firstMismatch(back.samples, samples);
-        check(at < 0, label + ": every sample as written, full scale and lowest bits included (first wrong at "
-                          + std::to_string(at) + " of " + std::to_string(samples.size()) + ", read "
-                          + std::to_string(back.samples.size()) + ")");
+        const bool exact = back.error.empty() && back.damaged == 0 && back.rate == 44100 && back.channels == 2
+            && back.bits == bits && back.steady && at < 0;
+        // 32 bit FLAC is sure to decode from libavcodec 60 (FFmpeg 6) on;
+        // the build takes 59.37 (5.1). Asked of the library loaded, which
+        // need not be the one the headers were.
+        const int lavcMajor = static_cast<int>(AV_VERSION_MAJOR(avcodec_version()));
+        if (bits == 32 && lavcMajor < 60) {
+            std::cout << "recording_encoder_test: 32 bit FLAC with lavc " << lavcMajor
+                      << ": held to exact integers, an error or a damaged packet, never wrong samples without one\n";
+            check(exact || !back.error.empty() || back.damaged > 0,
+                  label + ": exact, or refused with an error or a damaged packet, never other samples without one ("
+                      + back.error + ", " + std::to_string(back.damaged) + " damaged, first wrong at "
+                      + std::to_string(at) + ")");
+        } else {
+            if (bits == 32) {
+                std::cout << "recording_encoder_test: 32 bit FLAC with lavc " << lavcMajor
+                          << ": held to exact integers\n";
+            }
+            check(back.error.empty() && back.damaged == 0, label + ": read without an error (" + back.error + ", "
+                                                               + std::to_string(back.damaged) + " damaged)");
+            check(back.rate == 44100 && back.channels == 2 && back.bits == bits && back.steady,
+                  label + ": 44100 Hz, 2 channels, " + std::to_string(bits) + " bit, every frame ("
+                      + std::to_string(back.rate) + ", " + std::to_string(back.channels) + ", "
+                      + std::to_string(back.bits) + ")");
+            check(at < 0, label + ": every sample as written, full scale and lowest bits included (first wrong at "
+                              + std::to_string(at) + " of " + std::to_string(samples.size()) + ", read "
+                              + std::to_string(back.samples.size()) + ")");
+        }
         // next() is as it was: a 16 bit sample over 32768, a 24 bit one
         // shifted up by 8 over 2^31, both exact as floats.
         if (bits != 32) {
@@ -1832,21 +1868,56 @@ void readerIntegers(const std::string &dir)
               label + ": read at " + std::to_string(bits) + " bit without an error (" + back.error + ")");
         check(firstMismatch(back.samples, want) < 0, label + ": the signal, every sample");
     }
-    // A 32 bit FLAC in the place of a 24 bit recording's: refused, not
-    // compared in part.
-    {
+    // A hand-made FLAC put in the place of what the encoder wrote for a
+    // 24 bit stereo recording at 44.1 kHz of the FLAC's length. Each case
+    // writes its own FLAC first, and is a FAILED line if it cannot.
+    const auto inPlaceOfTheEncoded = [&dir](const std::string &label, int bits, int frameBits) {
+        Run run;
         const WavSpec spec{44100, 2, 24, 1024 * 5 + 333};
-        const std::string wav = dir + "/thirty-two.wav";
-        recording_test::writeWav(wav, spec);
-        const std::string hand = dir + "/hand-32.flac";
+        const std::string wav = dir + "/" + label + ".wav";
+        const std::string hand = dir + "/" + label + "-hand.flac";
+        if (!recording_test::writeWav(wav, spec)
+            || !writeHandFlac(hand, bits, 2, handSamples(frameBits, 2, spec.frames), frameBits)) {
+            check(false, label + ": the test could not write its WAV and its FLAC");
+            run.result.encoded = true;  // not a refusal: the checks below fail too
+            return run;
+        }
         QtFlacRecordingEncoder encoder(5000);
         encoder.setBeforeCheckForTests([&hand](const std::string &temp) { copyOver(hand, temp); });
-        const std::string flac = dir + "/thirty-two.flac";
-        const Run run = encode(encoder, wav, flac);
+        const std::string flac = dir + "/" + label + ".flac";
+        run = encode(encoder, wav, flac);
+        check(!exists(flac) && noTempBeside(flac), label + ": nothing named, no temporary file");
+        return run;
+    };
+    // 32 bit: refused by the STREAMINFO check (verifyTemp), which compares
+    // its depth with the recording's before anything is decoded. The
+    // reader never sees it.
+    {
+        const Run run = inPlaceOfTheEncoded("thirty-two", 32, 32);
         check(!run.result.encoded && !run.result.cancelled
                   && run.result.error.find("the encoder wrote 32 bit") != std::string::npos,
-              "a 32 bit FLAC for a 24 bit recording: refused (" + run.result.error + ")");
-        check(!exists(flac) && noTempBeside(flac), "a 32 bit FLAC for a 24 bit recording: nothing named");
+              "a 32 bit FLAC for a 24 bit recording: refused by the STREAMINFO check (" + run.result.error + ")");
+    }
+    // STREAMINFO says the recording's 24 bit (rate, channels and length
+    // the recording's too, no MD5) and every frame says 16 bit: past the
+    // STREAMINFO check, refused by the decoding. FFmpeg's FLAC decoder
+    // refuses a frame whose depth is not the stream's ("switching bps
+    // mid-stream is not supported", AVERROR_INVALIDDATA), which the reader
+    // counts as a damaged packet: so the reason is damage (with lavc
+    // 60.31: "left out 6 packets", every frame of the file). The check's own
+    // depth branch (a chunk of another bit depth than the recording's) and
+    // its "full precision" branch are not reached through FFmpeg's FLAC
+    // decoder: it never hands out frames of another depth than the
+    // stream's, and the recording is 16 or 24 bit. They stay as defences;
+    // either reason is accepted here.
+    {
+        const Run run = inPlaceOfTheEncoded("depth-in-frames", 24, 16);
+        const std::string &why = run.result.error;
+        check(!run.result.encoded && !run.result.cancelled
+                  && (why.find("the encoded file is damaged: the decoder left out ") != std::string::npos
+                      || why.find("the encoded file decodes to 16 bit samples, not the recording's 24 bit")
+                          != std::string::npos),
+              "frames of 16 bit under a 24 bit STREAMINFO: refused as damaged or for their depth (" + why + ")");
     }
 }
 
