@@ -75,6 +75,21 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
         } else if (!present) {
             outcome.status = PendingDeletionOutcome::Status::AlreadyAbsent;
             processed.insert(entry.filePath);
+        } else if (const FoldersOnTheWay way = foldersOnTheWay(entry.filePath, stickRoot);
+                   way != FoldersOnTheWay::SticksOwn) {
+            // The spelling check above passes a path that leaves the
+            // stick through a link on the way: a Contents folder linked
+            // to the music folder on the computer names the user's own
+            // files as if they were on the stick (#179). Checked here,
+            // after the file is known to be there, so a file already gone
+            // is still cleared; failed like a path off the stick, it stays
+            // in the manifest and is refused again on every pass.
+            outcome.status = PendingDeletionOutcome::Status::Failed;
+            outcome.failureReason = way == FoldersOnTheWay::ThroughLink
+                                        ? "the file is reached through a link to a folder elsewhere, so it may not be "
+                                          "on the stick at all; nothing deleted"
+                                        : "could not tell whether the file is reached through a link to a folder "
+                                          "elsewhere; nothing deleted";
         } else if (removeEntry(entry.filePath, failure)) {
             // removeEntry, not fs::remove: on macOS a track whose name
             // carries an accent comes back from a directory read
