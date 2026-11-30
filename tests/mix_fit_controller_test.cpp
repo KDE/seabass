@@ -697,8 +697,9 @@ void theWindowKnowsAPassRuns(Fixture &f)
     auto controller = f.controller(stick, holding.listener(), 8);
     // 100 tracks, 2.6 s each, twice as fast with three jobs: 130 s.
     check(controller->minutesToListen() == 3, "the time at three jobs: " + std::to_string(controller->minutesToListen()));
-    // As built, not as a test sets it: three jobs at most, one at least,
-    // on a large computer as on a small one.
+    // As built, not as a test sets it: three jobs at most, on a large
+    // computer as on a small one (where the analysis's count, two at the
+    // least, is taken as it is).
     using seabass::gui::CpuCores;
     check(MixFitController::listenJobsFor(CpuCores{16, 0}, 32) == MixFitController::ListenJobsAtMost,
           "sixteen cores: three jobs (" + std::to_string(MixFitController::listenJobsFor(CpuCores{16, 0}, 32)) + ")");

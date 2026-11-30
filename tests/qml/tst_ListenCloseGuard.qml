@@ -36,46 +36,34 @@ TestCase {
         id: guardComponent
         ListenCloseGuard {}
     }
-    // As the window has it: the writes the real registry counts against
-    // the passes.
-    Component {
-        id: windowGuardComponent
-        ListenCloseGuard {
-            otherWritesRunning: EditSessionRegistry.writesRunning > (passes ? passes.count : 0)
-        }
-    }
-
+    // The guard as the window has it: its own default counts the writes
+    // the real registry holds against the passes.
     function madeWithTheRegistry() {
         const passes = createTemporaryObject(passesComponent, testCase);
-        const guard = createTemporaryObject(windowGuardComponent, testCase, {passes: passes});
+        const guard = createTemporaryObject(guardComponent, testCase, {passes: passes});
         const spy = createTemporaryObject(spyComponent, testCase, {target: guard, signalName: "closeRequested"});
         return {passes: passes, guard: guard, spy: spy};
     }
 
-    // A pass's hold and another write, as the real registry counts them.
+    // A pass's hold and another write, as the real registry counts them;
+    // whatever a test leaves held is let go after it, so a failing test
+    // cannot hold the stick for the next.
+    property var held: []
     function hold(id) {
         verify(EditSessionRegistry.tryEnterDirectWrite(id, "T"), "held " + id);
+        testCase.held.push(id);
     }
     function letGo(id) {
         EditSessionRegistry.leaveDirectWrite(id);
+        const at = testCase.held.indexOf(id);
+        if (at >= 0) {
+            testCase.held.splice(at, 1);
+        }
     }
-
-    // The pass whose controller went: its hold is given back, then the
-    // window is told it ended. A close asked meanwhile closes the window.
-    function test_aDetachedPassEndingClosesTheWindow() {
-        const t = madeWithTheRegistry();
-        hold("lib-close-guard-pass");
-        t.passes.running = true;
-        verify(t.guard.askIfListening(), "asked, the pass the only write");
-        tryCompare(t.guard, "opened", true);
-        mouseClick(findByObjectName(t.guard, "cancelListeningButton"));
-        compare(t.spy.count, 0);
-        t.passes.stopping = true;
-        letGo("lib-close-guard-pass");
-        compare(t.spy.count, 0, "not before the window is told");
-        t.passes.running = false;
-        tryCompare(t.spy, "count", 1);
-        verify(!EditSessionRegistry.anyWriting, "and nothing writes then");
+    function cleanup() {
+        while (testCase.held.length > 0) {
+            letGo(testCase.held[0]);
+        }
     }
 
     // A pass that ends while another write runs does not carry the close

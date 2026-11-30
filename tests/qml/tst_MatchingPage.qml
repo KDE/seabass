@@ -452,6 +452,7 @@ TestCase {
         compare(session.saves, 1, "nor does Save's button");
         // A page button that would answer without the dialog over it.
         const kicks = findChild(t.page, "kicksAlikeButton");
+        verify(kicks.visible && kicks.enabled, "a button that would answer");
         const wasChecked = kicks.checked;
         mouseClick(kicks);
         compare(kicks.checked, wasChecked, "nor the page's own buttons");

@@ -64,20 +64,16 @@ MessageDialog {
     readonly property bool passesRunning: guard.passes !== null && guard.passes.running
     // When the passes end the close asked is done, or, with another write
     // still running, dropped: it is not carried over to a later pass (the
-    // window closed again gets that write's own answer).
+    // window closed again gets that write's own answer). Asked of the
+    // registry here, not through otherWritesRunning: the passes are none
+    // now, and the binding may not have caught up.
     onPassesRunningChanged: {
         if (guard.passesRunning) {
             return;
         }
-        const close = guard.closeWhenEnded && !guard.otherWritesRunning;
+        const close = guard.closeWhenEnded && EditSessionRegistry.writesRunning === 0;
         guard.closeWhenEnded = false;
         if (close) {
-            guard.closeRequested();
-        }
-    }
-    onOtherWritesRunningChanged: {
-        if (guard.closeWhenEnded && !guard.passesRunning && !guard.otherWritesRunning) {
-            guard.closeWhenEnded = false;
             guard.closeRequested();
         }
     }

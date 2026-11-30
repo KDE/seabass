@@ -132,10 +132,14 @@ void noSwingIsNoScore()
     check(fit.rows[1].grooveWords == "Too little above its kick and bass to compare a groove.",
           "words: " + fit.rows[1].grooveWords);
     check(fit.withoutGrooveAfter == 1, "counted with those put after");
-    // A damaged picture whose upper band reads as no number: the
-    // candidate's want, not the picked track's.
+    // A picture whose upper band's share reads as no number (a value of no
+    // size on a counted step: inf over inf): the candidate's want, not the
+    // picked track's. This pins an invariant no producer can break today:
+    // the cache refuses values that are no number or of no size and holds
+    // the rest to 0 to 1 (mix_cache.cpp), and the measure gives shares of a
+    // positive total only (mix.cpp).
     MixMeasures damaged = groove({0, 18}, 12);
-    damaged.groove[3][12] = std::numeric_limits<float>::quiet_NaN();
+    damaged.groove[3][12] = std::numeric_limits<float>::infinity();
     const MixFit broken = fitForMixing(&anchor, {&damaged}, false, MixOrder::Groove);
     check(!broken.rows[0].groove
               && broken.rows[0].grooveWords == "Too little above its kick and bass to compare a groove.",
