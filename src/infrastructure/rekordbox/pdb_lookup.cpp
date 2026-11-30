@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
+#include "application/path_key.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -118,6 +119,18 @@ std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot
         });
     }
     return result;
+}
+
+std::vector<std::string> analysisFileSetKeys(const std::string &analyzePath)
+{
+    const std::string key = application::normalizedPathKey(analyzePath);
+    for (const std::string tail : {".dat", ".ext", ".2ex"}) {
+        if (key.size() > tail.size() && key.compare(key.size() - tail.size(), tail.size(), tail) == 0) {
+            const std::string stem = key.substr(0, key.size() - tail.size());
+            return {stem + ".dat", stem + ".ext", stem + ".2ex"};
+        }
+    }
+    return key.empty() ? std::vector<std::string>{} : std::vector<std::string>{key};
 }
 
 std::string trackFilePathOnStick(const std::string &stickRoot, std::string storedPath)

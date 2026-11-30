@@ -1042,6 +1042,17 @@ std::vector<domain::CueTableEntry> OneLibraryCueWriter::cueTableOf(int64_t conte
     return readCueTable(writeConnection(), contentId);
 }
 
+std::optional<std::string> OneLibraryCueWriter::storedPathOf(int64_t contentId)
+{
+    SqlCipherStatement find(writeConnection(), "SELECT path FROM content WHERE content_id = ?");
+    find.bindInt64(1, contentId);
+    if (!find.step() || find.columnIsNull(0)) {
+        return std::nullopt;
+    }
+    std::string path = find.columnText(0);
+    return path.empty() ? std::nullopt : std::optional<std::string>(std::move(path));
+}
+
 std::optional<std::vector<CuePoint>> OneLibraryCueWriter::analysisFileCuesOf(int64_t contentId)
 {
     SqlCipherDb &db = writeConnection();

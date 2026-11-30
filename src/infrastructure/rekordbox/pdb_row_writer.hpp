@@ -602,6 +602,23 @@ public:
     // Throws as trackIdsWithFilePath() does when a row's file_path cannot
     // be read.
     std::vector<uint32_t> trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const;
+    // The ids of the present track rows whose analyze_path names the
+    // analysis file `analyzePath` ("/PIONEER/USBANLZ/P01E/00009ECC/
+    // ANLZ0000.DAT") or one of its siblings: rekordbox writes a track's
+    // analysis as up to three files that differ only in extension (.DAT,
+    // .EXT, .2EX), and a row names the .DAT for all three. Compared by
+    // application::normalizedPathKey, whatever audio file each row names,
+    // in table order. For a change about to write analysis files, to find
+    // the rows of other audio files that would show what it writes.
+    //
+    // From the row index's analysis paths (kept as trackIdsForFile()'s
+    // rows are: built once, following the rows this writer adds, dropped
+    // and built again after any other change of a track row), so a save
+    // asking it per track walks the table once. Throws what the parser
+    // threw when any row's file_path or analyze_path cannot be read: such
+    // a row may name the file, and an answer without it would say no row
+    // does.
+    std::vector<uint32_t> trackIdsNamingAnalysisFile(const std::string &analyzePath) const;
     // Every present track row's id and file_path as stored, space padding
     // trimmed, in table order: for a caller that matches rows to a file by
     // its own rule rather than by the exact bytes. Throws as

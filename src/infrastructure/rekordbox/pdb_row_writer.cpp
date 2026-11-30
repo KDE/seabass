@@ -4173,6 +4173,79 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
     return ids;
 }
 
+std::vector<uint32_t> PdbRowWriter::trackIdsNamingAnalysisFile(const std::string &analyzePath) const
+{
+    if (m_format != Format::Export) {
+        throw std::logic_error("tracks live in export.pdb");
+    }
+    const std::vector<std::string> keys = analysisFileSetKeys(analyzePath);
+    std::vector<uint32_t> ids;
+    if (keys.empty()) {
+        return ids;
+    }
+    if (m_indexed) {
+        const TrackTableIndex &tracks = trackIndex();
+        // A row whose strings cannot be read may name the file: no answer
+        // is given without it. Its file_path first, as the index reads it
+        // first (an unreadable one leaves the analyze_path unread).
+        if (!tracks.unreadablePath.empty()) {
+            std::rethrow_exception(tracks.unreadablePath.begin()->second.error);
+        }
+        if (!tracks.unreadableAnalysis.empty()) {
+            std::rethrow_exception(tracks.unreadableAnalysis.begin()->second.error);
+        }
+        std::set<std::uint64_t> places;
+        for (const std::string &key : keys) {
+            if (const auto found = tracks.byAnalysisKey.find(key); found != tracks.byAnalysisKey.end()) {
+                places.insert(found->second.begin(), found->second.end());
+            }
+        }
+        for (const std::uint64_t order : places) {
+            ids.push_back(tracks.rowsInOrder.at(order).first);
+        }
+        return ids;
+    }
+    // Without the index: every row read, for the test that holds the
+    // indexed answer against this one. What it throws is what the index
+    // keeps: the first row whose file_path cannot be read, else the first
+    // whose analyze_path cannot.
+    std::exception_ptr pathError;
+    std::exception_ptr analysisError;
+    forEachPresentRowAt(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body, uint32_t, uint32_t) {
+        auto *row = dynamic_cast<Pdb::track_row_t *>(body);
+        if (!row) {
+            return;
+        }
+        try {
+            (void)sqlText(row->file_path());
+        } catch (const std::exception &) {
+            if (!pathError) {
+                pathError = std::current_exception();
+            }
+            return;
+        }
+        std::string key;
+        try {
+            key = application::normalizedPathKey(sqlText(row->analyze_path()));
+        } catch (const std::exception &) {
+            if (!analysisError) {
+                analysisError = std::current_exception();
+            }
+            return;
+        }
+        if (std::find(keys.begin(), keys.end(), key) != keys.end()) {
+            ids.push_back(row->id());
+        }
+    });
+    if (pathError) {
+        std::rethrow_exception(pathError);
+    }
+    if (analysisError) {
+        std::rethrow_exception(analysisError);
+    }
+    return ids;
+}
+
 std::vector<std::pair<uint32_t, std::string>> PdbRowWriter::trackFilePaths() const
 {
     std::vector<std::pair<uint32_t, std::string>> rows;

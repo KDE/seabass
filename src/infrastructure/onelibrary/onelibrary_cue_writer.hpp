@@ -296,6 +296,10 @@ public:
     // once per row. removeCueRows() checks before it writes.
     std::vector<domain::CueTableEntry> cueTableOf(int64_t contentId);
     std::optional<std::vector<domain::CuePoint>> analysisFileCuesOf(int64_t contentId);
+    // The audio file path the row stores ("/Contents/..."), as stored;
+    // nothing when there is no such row or it stores none. Reads only, as
+    // cueTableOf() does: for a save naming a row in what it says.
+    std::optional<std::string> storedPathOf(int64_t contentId);
 
     // Every analysis file (.EXT and .DAT, absolute) writeCuesForPath()
     // may write for this file path. Empty when OneLibrary does not list

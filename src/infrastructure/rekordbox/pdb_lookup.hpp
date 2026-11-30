@@ -68,6 +68,15 @@ void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage)
 // Artwork paths, stick-relative the same way, take it too (#88).
 std::string trackFilePathOnStick(const std::string &stickRoot, std::string storedPath);
 
+// The application::normalizedPathKey of an analysis file and of its
+// siblings, the .DAT's first: rekordbox writes a track's analysis as up
+// to three files that differ only in extension (.DAT, .EXT, .2EX:
+// anlzSiblingRelativePath()), and a row names the .DAT for all three. A
+// path of another extension is its one key; an empty path has none. One
+// definition for every lookup of the rows naming an analysis file
+// (PdbRowWriter::trackIdsNamingAnalysisFile(), the restore's prepare).
+std::vector<std::string> analysisFileSetKeys(const std::string &analyzePath);
+
 // The files export.pdb has a DELETED track row for and no live one: rows
 // whose presence bit is clear, read back from the body the format leaves
 // in place. Absolute, spelled like Track::filePath.
