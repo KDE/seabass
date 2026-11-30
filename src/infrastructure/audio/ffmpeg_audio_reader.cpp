@@ -9,6 +9,7 @@
 #include <functional>
 #include <utility>
 #include <optional>
+#include <string>
 #include <vector>
 
 extern "C" {
@@ -78,6 +79,7 @@ bool sampleValue(AVSampleFormat format, const std::uint8_t *plane, std::size_t i
 struct FfmpegAudioReader::State
 {
     using Chunk = FfmpegAudioReader::Chunk;
+    using IntegerChunk = FfmpegAudioReader::IntegerChunk;
 
     AVFormatContext *format = nullptr;
     AVCodecContext *codec = nullptr;
@@ -89,6 +91,8 @@ struct FfmpegAudioReader::State
     std::string error;
     // The frame last handed out, converted.
     std::vector<float> samples;
+    // The frame last handed out by nextIntegers().
+    std::vector<std::int32_t> integers;
     // No more packets: the decoder is being emptied.
     bool draining = false;
     bool finished = false;
@@ -138,34 +142,93 @@ struct FfmpegAudioReader::State
         return true;
     }
 
+    // The frame as the decoder's integers at the stream's bit depth, its
+    // channels side by side. 16 and 32 bit integer frames only: anything
+    // else is not converted but an error, and so is a sample that the
+    // shift down to the bit depth would lose a set bit of.
+    bool takeIntegers(const AVFrame *decoded, IntegerChunk &chunk)
+    {
+        const int channels = decoded->ch_layout.nb_channels;
+        if (channels <= 0 || decoded->nb_samples <= 0) {
+            return false;
+        }
+        const AVSampleFormat sampleFormat = static_cast<AVSampleFormat>(decoded->format);
+        const AVSampleFormat packed = av_get_packed_sample_fmt(sampleFormat);
+        int width = 0;
+        if (packed == AV_SAMPLE_FMT_S16) {
+            width = 16;
+        } else if (packed == AV_SAMPLE_FMT_S32) {
+            width = 32;
+        } else {
+            error = "the decoder gave samples that are not 16 or 32 bit integers";
+            return false;
+        }
+        // The bit depth as the decoder has it for the frames it gives
+        // (FLAC's from STREAMINFO, by way of the stream's codec
+        // parameters): a 24 bit sample comes in the top 24 bits of a 32
+        // bit one.
+        const int bits = codec->bits_per_raw_sample;
+        if (bits <= 0 || bits > width) {
+            error = "the decoder does not say how many bits its samples have";
+            return false;
+        }
+        const int shift = width - bits;
+        const std::uint32_t below = shift == 0 ? 0U : (std::uint32_t{1} << shift) - 1U;
+        const bool planar = av_sample_fmt_is_planar(sampleFormat) != 0;
+        const std::size_t count = static_cast<std::size_t>(decoded->nb_samples);
+        integers.resize(count * static_cast<std::size_t>(channels));
+        for (std::size_t i = 0; i < count; ++i) {
+            for (int channel = 0; channel < channels; ++channel) {
+                const std::uint8_t *plane = planar ? decoded->extended_data[channel] : decoded->extended_data[0];
+                const std::size_t index = planar ? i : i * static_cast<std::size_t>(channels) + static_cast<std::size_t>(channel);
+                const std::int32_t value = width == 16 ? std::int32_t{reinterpret_cast<const std::int16_t *>(plane)[index]}
+                                                       : reinterpret_cast<const std::int32_t *>(plane)[index];
+                if ((static_cast<std::uint32_t>(value) & below) != 0) {
+                    error = "the decoder gave " + std::to_string(bits) + " bit samples with bits set below them";
+                    return false;
+                }
+                // An arithmetic shift: the sign stays.
+                integers[i * static_cast<std::size_t>(channels) + static_cast<std::size_t>(channel)] = value >> shift;
+            }
+        }
+        chunk.samples = integers.data();
+        chunk.frames = count;
+        chunk.channels = channels;
+        chunk.sampleRate = decoded->sample_rate;
+        chunk.bitsPerSample = bits;
+        return true;
+    }
+
     // The audio has ended: cleanly, unless a read was interrupted on the
     // way, which some demuxers report as the end of the file.
-    std::optional<Chunk> end()
+    void end()
     {
         finished = true;
         if (wasInterrupted && error.empty()) {
             error = "reading the file failed: the read was interrupted";
         }
-        return std::nullopt;
     }
 
     // Decodes until a frame has come, the file has ended, or an error
-    // is set.
-    std::optional<Chunk> decodeNext()
+    // is set. `taken` converts the frame into an Out (take() or
+    // takeIntegers()); one it gives nothing for is passed over.
+    template<typename Out, typename Take>
+    std::optional<Out> decodeNext(Take taken)
     {
         while (!finished && error.empty()) {
             const int received = avcodec_receive_frame(codec, frame);
             if (received == 0) {
-                Chunk chunk;
-                const bool taken = take(frame, chunk);
+                Out chunk;
+                const bool given = taken(frame, chunk);
                 av_frame_unref(frame);
-                if (taken) {
+                if (given) {
                     return chunk;
                 }
                 continue;
             }
             if (received == AVERROR_EOF) {
-                return end();
+                end();
+                return std::nullopt;
             }
             // Out of memory is not damage in the file: the decode ends.
             if (received == AVERROR(ENOMEM)) {
@@ -187,7 +250,8 @@ struct FfmpegAudioReader::State
             // stream, or the word that there is none.
             if (draining) {
                 // Emptied and still asking: nothing more will come.
-                return end();
+                end();
+                return std::nullopt;
             }
             const int read = av_read_frame(format, packet);
             if (read < 0) {
@@ -311,7 +375,16 @@ std::optional<FfmpegAudioReader::Chunk> FfmpegAudioReader::next()
     if (d->codec == nullptr || d->frame == nullptr || d->packet == nullptr) {
         return std::nullopt;
     }
-    return d->decodeNext();
+    return d->decodeNext<Chunk>([this](const AVFrame *decoded, Chunk &chunk) { return d->take(decoded, chunk); });
+}
+
+std::optional<FfmpegAudioReader::IntegerChunk> FfmpegAudioReader::nextIntegers()
+{
+    if (d->codec == nullptr || d->frame == nullptr || d->packet == nullptr) {
+        return std::nullopt;
+    }
+    return d->decodeNext<IntegerChunk>(
+        [this](const AVFrame *decoded, IntegerChunk &chunk) { return d->takeIntegers(decoded, chunk); });
 }
 
 std::string FfmpegAudioReader::error() const

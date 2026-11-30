@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -18,6 +19,8 @@ namespace seabass::infrastructure::audio
 // channels side by side: what Qt Multimedia's QAudioDecoder hands over
 // when asked for floats, without its threads (ffmpeg_pcm_source.hpp says
 // why that matters, and what is and is not the same between the two).
+// Or as the decoder's own integers (nextIntegers()), for a check that
+// compares every bit.
 //
 // One thread, the caller's: a packet is read, decoded and converted when
 // next() is called. Needs no QCoreApplication and no event loop.
@@ -55,6 +58,30 @@ public:
     // The next decoded frame; none at the end of the audio, or after a
     // failure, when error() is not empty.
     std::optional<Chunk> next();
+
+    struct IntegerChunk
+    {
+        // frames * channels values, side by side as in Chunk. Each the
+        // decoder's own sample at the stream's bit depth, as a signed
+        // integer: -32768 to 32767 at 16 bit, -8388608 to 8388607 at 24.
+        // Good until the next call of next() or nextIntegers().
+        const std::int32_t *samples = nullptr;
+        std::size_t frames = 0;
+        int channels = 0;
+        int sampleRate = 0;
+        int bitsPerSample = 0;
+    };
+
+    // The next decoded frame as the decoder's integers, never by way of
+    // a float: for a check that compares every bit (a FLAC against the
+    // recording it was encoded from). The decoder hands 16 bit integers
+    // for up to 16 bits and 32 bit ones above, a smaller sample shifted
+    // up to the top; the shift is undone by the stream's bit depth as the
+    // decoder states it. A frame that is not 16 or 32 bit integers, a
+    // decoder that does not state its bit depth, or a sample with bits set
+    // below that depth is an error, never converted. Otherwise as next(),
+    // with the same file position: a caller uses one of the two.
+    std::optional<IntegerChunk> nextIntegers();
 
     std::string error() const;
 
