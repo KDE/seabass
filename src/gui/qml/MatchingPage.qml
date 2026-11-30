@@ -213,11 +213,17 @@ ColumnLayout {
         return Number(n).toLocaleString(Qt.locale(), "f", 0);
     }
 
-    // Said before listening starts: it takes the stick for its whole time.
+    // Said before listening starts: it takes the stick for its whole time,
+    // and what that means elsewhere in the app.
     function listenCostWords(minutes) {
         return "Listening takes about " + root.formatCount(minutes) + (minutes === 1 ? " minute" : " minutes")
-            + " for these tracks, and the stick is taken for that time: no other stick task can run meanwhile.";
+            + " for these tracks, and the stick is taken for that time: no other stick task can run meanwhile. "
+            + root.listenMeanwhileWords;
     }
+    readonly property string listenMeanwhileWords: "Playback stops after the current track, and closing the window "
+        + "asks whether to cancel listening. With rekordbox or Engine DJ running, a second warning appears; "
+        + "it can be ignored while Seabass listens."
+
 
     function grooveStepName(step) {
         return ["", "weak", "fair", "strong"][step] ?? "";
@@ -1197,7 +1203,9 @@ ColumnLayout {
                 objectName: "listenCancelButton"
                 text: root.mixFitController !== null && root.mixFitController.stopping ? "Stopping" : "Cancel"
                 enabled: root.mixFitController !== null && !root.mixFitController.stopping
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                // Not the rejecting button: the dialog stays open while the
+                // pass stops, and closes when it has.
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: root.mixFitController.cancel()
             }
         }
@@ -1226,7 +1234,8 @@ ColumnLayout {
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
-                text: "The stick is taken while Seabass listens: no other stick task can run meanwhile."
+                text: "The stick is taken while Seabass listens: no other stick task can run meanwhile. "
+                    + root.listenMeanwhileWords
             }
         }
     }

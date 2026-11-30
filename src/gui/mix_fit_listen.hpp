@@ -36,8 +36,9 @@ class AnalysisMemoryGate;
 // gate's ticket is given back however the call ends. The gate is told
 // the pass's own cost, not an analysis's: the meter's peak in finish()
 // for `expectedSeconds` of audio (the track's length as its library
-// says; MixListenTypicalSeconds where unknown) is held back before the
-// track starts, and what the meter holds is told as it is fed.
+// says; musicanalyze::MixLongestSeconds, the most it may take, where
+// unknown) is held back before the track starts, and what the meter
+// holds is told as it is fed.
 std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::Beat> &beats,
                                                       const std::function<std::unique_ptr<domain::PcmSource>()> &open,
                                                       const application::CancellationToken &cancel,
@@ -56,7 +57,6 @@ std::optional<musicanalyze::MixMeasures> listenForMix(const std::string &audioFi
 // peak, musicanalyze::MixPeakBytesPerMinute a minute (measured: 46 MB
 // for two minutes, 196 MB for ten).
 inline constexpr std::uint64_t MixListenBaseBytes = 16ull * 1024 * 1024;
-inline constexpr double MixListenTypicalSeconds = 8 * 60.0;
 std::uint64_t mixListenBytesFor(double seconds);
 
 }  // namespace seabass::gui

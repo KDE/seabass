@@ -28,6 +28,7 @@
 #include "domain/track_matching.hpp"
 #include "domain/track_scope.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/edit_session_registry.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/local_file_url.hpp"
 #include "gui/qt_path.hpp"
@@ -1699,6 +1700,7 @@ void ScanController::offerTracksForListening()
     library.stickRoot = stickRootOf(m_scanPath).toStdString();
     library.browsedBackup =
         !library.stickRoot.empty() && infrastructure::local::isBrowsedBackupRoot(pathFromUtf8(library.stickRoot));
+    library.scannedStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(stickRootOf(m_scanPath));
 
     m_mixFit->setLibrary(std::move(library), std::move(candidates));
 }

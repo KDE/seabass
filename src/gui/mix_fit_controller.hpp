@@ -41,10 +41,15 @@ namespace seabass::gui
 // panel can filter on kicks alike and order by groove fit
 // (domain/mix_fit.hpp).
 //
-// A stick operation like a restore or a clone: for its whole run it holds
-// the stick's direct-write hold (EditSessionRegistry), so no Save,
-// Restore, Clone or Format runs beside it, and it does not start while
-// one runs. The page shows it in a modal dialog. It reads audio and
+// A stick operation like a restore or a clone. It does not start while
+// any write to a stick runs in this process (anyWriting), nor on a stick
+// other than the one scanned. For its whole run it holds the stick's
+// direct-write hold (EditSessionRegistry): through the edit lock that
+// keeps other processes off the stick (a second Seabass, the command
+// line's writers). Inside this process the hold is no barrier (a further
+// direct write is let in beside it, and a Save does not ask for it): what
+// keeps other writes out here is the page's modal dialog, shown for the
+// whole run. It reads audio and
 // analysis files and writes one file, the stick's mix cache
 // (infrastructure/local/mix_cache.hpp): at most once every SaveInterval
 // and at its end, under a lock of this process for the file and the
@@ -124,12 +129,18 @@ public:
         // at the same mount is another stick.
         QString libraryId;
         QString stickIdentity;
+        // The strong id of the stick when it was scanned
+        // (EditSessionRegistry::strongStickIdentityAt; empty where it had
+        // none): a pass refuses to start on another stick mounted there
+        // since, whose tracks the scan's ids and grids would not be.
+        QString scannedStrongId;
         // A stick backup being browsed: its audio is not there to listen
         // to, and nothing is written into it.
         bool browsedBackup = false;
     };
-    // Grids by file path; a track without one is left out. Throws when the
-    // library cannot be read at all.
+    // Grids by file path; a track without one is left out, one whose grid
+    // could not be read is there with no beats. Throws when the library
+    // cannot be read at all.
     using Grids = std::map<std::string, std::vector<domain::Beat>>;
     using GridReader =
         std::function<Grids(const Library &, const std::vector<Candidate> &, const application::CancellationToken &)>;
@@ -145,10 +156,13 @@ public:
     // Tracks whose grids are read and held at once.
     static constexpr std::size_t GridBatch = 200;
     // Measured on 20 tracks of 4.7 minutes on average, on an 8-thread
-    // desktop of 2024: 2.6 s a track with one job; 1.04 s with four, 0.94
-    // with eight, so more jobs than ListenJobsHelpUpTo help no further.
+    // desktop of 2024: 52 s with one job, 21 s with four, 18.7 s with
+    // eight. More than about three help little, and each holds a track's
+    // memory, so a pass runs ListenJobsAtMost at most; the time is told
+    // from 2.6 s a track alone and half a job more for each further job
+    // (2.5 times as fast with four, as measured).
     static constexpr double ListenSecondsPerTrackAlone = 2.6;
-    static constexpr double ListenJobsHelpUpTo = 2.8;
+    static constexpr int ListenJobsAtMost = 3;
 
     explicit MixFitController(QObject *parent = nullptr);
     // Cancels a running pass and hands its hold to it; never waits.

@@ -376,7 +376,11 @@ int main()
         // holds told as it goes.
         constexpr std::uint64_t MB = 1024 * 1024;
         std::atomic<std::uint64_t> free{AnalysisTypicalBytes + AnalysisMemoryMargin};
-        AnalysisMemoryGate gate([&]() { return std::optional<std::uint64_t>(free.load()); });
+        std::atomic<int> asked{0};
+        AnalysisMemoryGate gate([&]() {
+            ++asked;
+            return std::optional<std::uint64_t>(free.load());
+        });
         const application::CancellationToken cancel;
         const int first = gate.enter(cancel, 300 * MB);
         assert(gate.stillToTake() == 300 * MB);
@@ -386,8 +390,10 @@ int main()
         // come with the margin: it waits until the first leaves.
         free = 500 * MB + AnalysisMemoryMargin;
         std::atomic<int> second{0};
+        const int askedBefore = asked;
         std::thread waiting([&]() { second = gate.enter(cancel, 400 * MB); });
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        // Waiting: it asks again and again, and is not let in.
+        assert(within([&] { return asked >= askedBefore + 2; }));
         assert(second == 0);
         gate.leave(first);
         waiting.join();

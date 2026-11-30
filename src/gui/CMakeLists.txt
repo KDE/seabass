@@ -138,6 +138,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/CheckmarkCanvas.qml
     qml/common/ConfirmationToast.qml
     qml/common/FadeStackView.qml
+    qml/common/ListenCloseGuard.qml
     qml/common/LockedLibraryDialog.qml
     qml/common/StickRemovedDialog.qml
     qml/common/EditSessionHost.qml
@@ -240,6 +241,8 @@ set(SEABASS_GUI_SOURCES
     metronome_arguments.cpp
     scan_controller.hpp
     scan_controller.cpp
+    listen_passes.hpp
+    listen_passes.cpp
     mix_fit_controller.hpp
     mix_fit_controller.cpp
     mix_fit_listen.hpp

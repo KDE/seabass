@@ -31,6 +31,7 @@
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/analysis_resources.hpp"
+#include "gui/listen_passes.hpp"
 #include "gui/mix_fit_controller.hpp"
 #include "gui/mix_fit_listen.hpp"
 #include "gui/stick_events.hpp"
@@ -464,10 +465,10 @@ void aControllerGoingAwayDoesNotWait(Fixture &f)
     auto controller = f.controller(stick, holding.listener());
     controller->listen();
     check(waitFor([&] { return holding.started >= 1; }), "a track in hand");
-    QElapsedTimer timer;
-    timer.start();
     controller.reset();
-    check(timer.elapsed() < 300, "the controller went at once (" + std::to_string(timer.elapsed()) + " ms)");
+    // The track in hand lingers 600 ms after the cancel: a controller that
+    // waited for its pass would have seen it return.
+    check(!holding.returned.load(), "the controller went before its pass ended");
     check(waitFor([&] { return holding.returned.load() && !f.registry->anyWriting(); }),
           "the pass ended on its own and let the stick go");
     check(!fs::exists(stick.cacheFile()), "with no final save");
@@ -531,9 +532,148 @@ void memoryIsBookedBeforeTheDecoderOpens()
     check(booked == seabass::gui::mixListenBytesFor(300.0),
           "five minutes' peak booked before the decoder opened: " + std::to_string(booked));
     check(gate.inHand() == 0, "and given back");
+    // A track whose length the library does not say: the most a track
+    // may take is booked.
+    (void)seabass::gui::listenForMix(
+        Beats{{500.0, 0}},
+        [&]() -> std::unique_ptr<seabass::domain::PcmSource> {
+            booked = gate.stillToTake();
+            return nullptr;
+        },
+        cancel, gate, 0.0);
+    check(booked == seabass::gui::mixListenBytesFor(musicanalyze::MixLongestSeconds),
+          "the longest track's peak booked where the length is unknown: " + std::to_string(booked));
 }
 
 }  // namespace
+
+// Without a library id nothing would be held: refused, and said. (One
+// is found from the library's path where the scan gave none; a library
+// without a path has none.)
+void noLibraryIdIsRefused(Fixture &f)
+{
+    Stick stick = makeStick("seabass_mix_fit_controller_no_id");
+    stick.library.libraryId.clear();
+    stick.library.libraryPath.clear();
+    auto controller = f.controller(stick, always(40.0));
+    controller->listen();
+    check(!controller->busy() && controller->problem().contains(QStringLiteral("cannot be held")),
+          "refused without a library id: " + controller->problem().toStdString());
+    check(!f.registry->anyWriting(), "nothing held");
+    fs::remove_all(stick.root);
+}
+
+// Another stick mounted where the scanned one was, before a rescan: the
+// pass refuses to start, says why, and writes nothing.
+void anotherStickThanTheScannedOneIsRefused(Fixture &f)
+{
+    Stick stick = makeStick("seabass_mix_fit_controller_not_the_stick");
+    stick.library.scannedStrongId = QStringLiteral("uuid-scanned");
+    const QString root = QString::fromStdString(stick.library.stickRoot);
+    EditSessionRegistry::setStickIdentityProbeForTesting([root](const QString &at) {
+        return EditSessionRegistry::ProbedIdentity{at == root ? QStringLiteral("uuid-another") : QString(), at == root};
+    });
+    auto controller = f.controller(stick, always(40.0));
+    controller->listen();
+    check(!controller->busy() && controller->problem().contains(QStringLiteral("not the one that was read")),
+          "refused on another stick: " + controller->problem().toStdString());
+    check(!f.registry->anyWriting() && !fs::exists(stick.root / "Seabass"), "nothing held, nothing written");
+    // The scanned stick back: it runs.
+    EditSessionRegistry::setStickIdentityProbeForTesting([root](const QString &at) {
+        return EditSessionRegistry::ProbedIdentity{at == root ? QStringLiteral("uuid-scanned") : QString(), at == root};
+    });
+    controller->listen();
+    check(controller->busy(), "the scanned stick: listened to");
+    check(waitFor([&] { return !controller->busy(); }), "and it ends");
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+    fs::remove_all(stick.root);
+}
+
+// A pulled stick whose mount folder stays behind, empty, with no event
+// said: no save, nothing pruned, no Seabass folder made in its place.
+void aMountFolderLeftBehindIsNoStick(Fixture &f)
+{
+    const Stick stick = makeStick("seabass_mix_fit_controller_left_behind");
+    Holding holding;
+    holding.lingerMs = 50;
+    auto controller = f.controller(stick, holding.listener());
+    controller->listen();
+    check(waitFor([&] { return controller->measuredCount() == 1 && holding.started >= 2; }), "one measured");
+    // What a pulled stick leaves: its mount folder, empty.
+    fs::remove_all(stick.root / "Contents");
+    controller->cancel();
+    check(waitFor([&] { return !controller->busy(); }), "the pass ends");
+    check(!fs::exists(stick.root / "Seabass"), "nothing written where the stick was");
+    check(controller->problem().contains(QStringLiteral("removed")), "said as a pulled stick: "
+                                                                          + controller->problem().toStdString());
+    fs::remove_all(stick.root);
+}
+
+// A track whose grid the library has but could not give (its data
+// damaged, a read that threw) is one that could not be read, not one
+// without a grid.
+void aGridThatCannotBeReadIsUnreadable(Fixture &f)
+{
+    const Stick stick = makeStick("seabass_mix_fit_controller_grid_unreadable");
+    auto controller = f.controller(stick, always(40.0));
+    controller->setSourcesForTesting(
+        [](const MixFitController::Library &, const std::vector<Candidate> &candidates, const Token &) {
+            MixFitController::Grids grids;
+            for (const Candidate &c : candidates) {
+                grids[c.filePath] = c.filePath.find("track0") != std::string::npos ? Beats{} : Beats{{500.0, 1}};
+            }
+            return grids;
+        },
+        always(40.0), 1);
+    controller->listen();
+    check(waitFor([&] { return !controller->busy(); }), "the pass ends");
+    check(controller->unreadableCount() == 1 && controller->noGridCount() == 0,
+          "one could not be read (" + std::to_string(controller->unreadableCount()) + "), none without a grid ("
+              + std::to_string(controller->noGridCount()) + ")");
+    fs::remove_all(stick.root);
+}
+
+// An Engine library without its database is a library that cannot be
+// read, not one whose every track has no grid.
+void anEngineLibraryWithoutItsDatabaseIsUnreadable()
+{
+    const fs::path root = seabass::testing::scratchRoot() / "seabass_mix_fit_controller_no_database";
+    fs::remove_all(root);
+    fs::create_directories(root / "Engine Library" / "Database2");
+    MixFitController::Library library;
+    library.format = "engine";
+    library.libraryPath = seabass::pathToUtf8(root / "Engine Library");
+    library.stickRoot = seabass::pathToUtf8(root);
+    bool threw = false;
+    try {
+        (void)MixFitController::libraryGrids(library, {{"x.mp3", "1", "", 300.0}}, Token());
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    check(threw, "no database: the library cannot be read");
+    fs::remove_all(root);
+}
+
+// The window learns a pass runs, to ask before it closes; and the time is
+// told for the three jobs a pass runs at most, however many it is given.
+void theWindowKnowsAPassRuns(Fixture &f)
+{
+    const Stick stick = makeStick("seabass_mix_fit_controller_window", 100);
+    Holding holding;
+    holding.lingerMs = 50;
+    auto controller = f.controller(stick, holding.listener(), 8);
+    // 100 tracks, 2.6 s each, twice as fast with three jobs: 130 s.
+    check(controller->minutesToListen() == 3, "the time at three jobs: " + std::to_string(controller->minutesToListen()));
+    auto *passes = seabass::gui::ListenPasses::instance();
+    check(!passes->running(), "no pass yet");
+    controller->listen();
+    check(passes->running(), "a pass runs");
+    passes->cancelAll();
+    check(controller->stopping(), "cancelled from the window");
+    check(waitFor([&] { return !controller->busy(); }), "and it ends");
+    check(!passes->running(), "none runs after");
+    fs::remove_all(stick.root);
+}
 
 int main(int argc, char **argv)
 {
@@ -556,6 +696,12 @@ int main(int argc, char **argv)
     anotherStickAtTheSameMount(f);
     memoryIsBookedBeforeTheDecoderOpens();
     aFileChangedDuringItsDecodeIsNotKept(f);
+    noLibraryIdIsRefused(f);
+    anotherStickThanTheScannedOneIsRefused(f);
+    aMountFolderLeftBehindIsNoStick(f);
+    aGridThatCannotBeReadIsUnreadable(f);
+    theWindowKnowsAPassRuns(f);
+    anEngineLibraryWithoutItsDatabaseIsUnreadable();
     if (failures != 0) {
         std::cerr << failures << " failed\n";
         return 1;

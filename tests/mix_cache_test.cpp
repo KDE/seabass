@@ -13,6 +13,8 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/mix_cache.hpp"
@@ -51,6 +53,7 @@ musicanalyze::MixMeasures sample()
     m.kickWithoutBodyShare = 0.0417;
     m.beatMs = 468.75;
     m.kickLowEndMs = 42.6;
+    m.kickOnsetMs = 24.1;
     m.kickSteady = true;
     m.gridOffsetMs = -0.4535;
     m.barKnown = true;
@@ -103,6 +106,7 @@ int main()
                   "the beat and the kick's low end");
             check(got->kickSteady && got->barKnown && got->hasGroove, "steady, bar known, a groove");
             check(closeTo(got->gridOffsetMs, -0.4535, 0.001), "the offset");
+            check(got->kickOnsetMs && closeTo(*got->kickOnsetMs, 24.1, 1e-6), "the onset");
             check(closeTo(got->groove[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
             check(got->groove[0][95] == 0.0f, "a value under the fifth decimal is 0");
             check(got->revision == musicanalyze::MixRevision && got->error.empty(), "revision, no error");
@@ -240,6 +244,32 @@ int main()
                 }
             }
             check(highest <= 1.0f && least >= 0.0f, "every value within 0 to 1");
+        }
+    }
+
+    // Any other value outside what a measure gives makes the entry
+    // untrusted: the file is listened to again.
+    for (const auto &[field, value] : std::vector<std::pair<std::string, std::string>>{
+             {"lag", "41.27"}, {"spread", "3.175"}, {"offset", "-0.454"}, {"beat", "468.75"}, {"lowend", "42.6"},
+             {"onset", "24.1"}, {"nobody", "0.0417"}}) {
+        for (const std::string &wrong : {std::string("-500"), std::string("1e9")}) {
+            MixCache cache(seabass::pathToUtf8(root));
+            cache.store(audio, sample());
+            check(cache.save(), "stored for the " + field);
+            const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
+            std::ifstream in(file, std::ios::binary);
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            in.close();
+            const std::string was = "\"" + field + "\":\"" + value + "\"";
+            const std::size_t at = text.find(was);
+            check(at != std::string::npos, "the " + field + " to damage in " + text.substr(0, 200));
+            if (at == std::string::npos) {
+                continue;
+            }
+            text.replace(at, was.size(), "\"" + field + "\":\"" + wrong + "\"");
+            writeFile(file, text);
+            check(!MixCache(seabass::pathToUtf8(root)).lookup(audio).has_value(),
+                  "a " + field + " of " + wrong + ": not trusted");
         }
     }
 

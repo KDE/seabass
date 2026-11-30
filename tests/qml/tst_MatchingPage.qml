@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "PixelScale.js" as PixelScale
@@ -468,9 +469,29 @@ TestCase {
         t.fit.progressDone = 1;
         compare(progressLabel.text, "Listening: 1 of 3");
         verify(!listen.enabled, "no second pass from the page meanwhile");
+        // Neither Escape nor a click outside closes it, not even for a
+        // moment (the dialog would open again at once while the pass runs:
+        // watched on `opened`, which a close clears at once).
+        compare(dialog.closePolicy, Popup.NoAutoClose, "no key and no click outside closes it");
+        let closedMeanwhile = false;
+        const watch = () => { if (!dialog.opened) closedMeanwhile = true; };
+        dialog.openedChanged.connect(watch);
+        keyClick(Qt.Key_Escape);
+        wait(50);
+        verify(!closedMeanwhile && dialog.opened, "Escape does not close it");
+        mouseClick(t.page, 2, 2);
+        wait(50);
+        verify(!closedMeanwhile && dialog.opened, "a click outside does not close it");
+        compare(t.fit.cancelCalls, 0, "and neither cancels");
         const cancel = findChild(dialog.footer, "listenCancelButton");
+        // Not the rejecting button, which would close the dialog for a
+        // moment before it opened again.
+        compare(cancel.DialogButtonBox.buttonRole, DialogButtonBox.ActionRole, "Cancel does not reject the dialog");
         mouseClick(cancel);
         compare(t.fit.cancelCalls, 1, "Cancel cancels");
+        wait(50);
+        verify(!closedMeanwhile && dialog.opened, "the dialog stays open while the pass stops");
+        dialog.openedChanged.disconnect(watch);
         t.fit.stopping = true;
         compare(progressLabel.text, "Stopping after the tracks in hand");
         verify(!cancel.enabled, "Cancel once");
@@ -492,7 +513,9 @@ TestCase {
         const note = findChild(t.page, "listenCostNote");
         verify(note.visible);
         compare(note.text, "Listening takes about 5 minutes for these tracks, and the stick is taken for that time: "
-                + "no other stick task can run meanwhile.");
+                + "no other stick task can run meanwhile. Playback stops after the current track, and closing the "
+                + "window asks whether to cancel listening. With rekordbox or Engine DJ running, a second warning "
+                + "appears; it can be ignored while Seabass listens.");
         t.fit.minutesToListen = 1;
         verify(note.text.indexOf("about 1 minute for") >= 0, note.text);
         const dashes = [String.fromCharCode(0x2014), String.fromCharCode(0x2013), "--"];

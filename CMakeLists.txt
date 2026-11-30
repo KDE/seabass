@@ -4463,6 +4463,7 @@ if(TARGET seabass_edit)
     # cancel, found again by the next scan.
     add_executable(mix_fit_controller_test
         tests/mix_fit_controller_test.cpp
+        src/gui/listen_passes.cpp
         src/gui/mix_fit_controller.cpp
         src/gui/mix_fit_listen.cpp
         src/gui/analysis_resources.cpp
@@ -4477,6 +4478,7 @@ if(TARGET seabass_edit)
     if(TARGET seabass_audio_qt)
         add_executable(mix_fit_real_sources_test
             tests/mix_fit_real_sources_test.cpp
+            src/gui/listen_passes.cpp
             src/gui/mix_fit_controller.cpp
             src/gui/mix_fit_listen.cpp
             src/gui/analysis_resources.cpp

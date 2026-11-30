@@ -61,6 +61,15 @@ std::string toText(double value, int decimals)
     return text;
 }
 
+// The bounds a value read back must keep, with room around what the
+// measure gives (musicanalyze/mix.hpp): a lag, spread or onset within the
+// 80 ms a body is looked for in, an offset within the 65 ms a grid is
+// taken off, a low end within its 150 ms, a beat of 12 BPM or faster.
+constexpr double MostLagMs = 100.0;
+constexpr double MostOffsetMs = 100.0;
+constexpr double MostLowEndMs = 200.0;
+constexpr double MostBeatMs = 5000.0;
+
 // Not std::stod: that follows the global C locale, which Qt sets from
 // the environment, and a comma locale would stop at the '.'.
 std::optional<double> parseDouble(const std::string &text)
@@ -136,10 +145,23 @@ std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string
     if (!m.error.empty()) {
         return m;
     }
-    const auto number = [&](const char *key) { return text(key) ? parseDouble(*text(key)) : std::nullopt; };
-    const auto withoutBody = number("nobody");
-    const auto offset = number("offset");
-    const auto beat = number("beat");
+    // Each value within what a measure can give, with room: one outside
+    // (a hand-edited or damaged line) makes the entry untrusted, so the
+    // file is listened to again.
+    const auto number = [&](const char *key, double lowest, double highest) -> std::optional<double> {
+        const auto value = text(key) ? parseDouble(*text(key)) : std::nullopt;
+        return value && *value >= lowest && *value <= highest ? value : std::nullopt;
+    };
+    const auto lagOrNone = [&](const char *key, std::optional<double> &into) {
+        if (text(key) && !text(key)->empty()) {
+            into = number(key, 0.0, MostLagMs);
+            return into.has_value();
+        }
+        return true;
+    };
+    const auto withoutBody = number("nobody", 0.0, 1.0);
+    const auto offset = number("offset", -MostOffsetMs, MostOffsetMs);
+    const auto beat = number("beat", 0.0, MostBeatMs);
     const auto steady = text("steady");
     const auto bar = text("bar");
     const auto groove = text("groove");
@@ -150,17 +172,21 @@ std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string
     m.beatMs = *beat;
     // Where the kick's rises in the lowest band end, where measured.
     if (text("lowend") && !text("lowend")->empty()) {
-        m.kickLowEndMs = number("lowend");
+        m.kickLowEndMs = number("lowend", 0.0, MostLowEndMs);
         if (!m.kickLowEndMs) {
             return std::nullopt;
         }
+    }
+    // Where the kick's body is halfway up: kept, not used yet.
+    if (!lagOrNone("onset", m.kickOnsetMs)) {
+        return std::nullopt;
     }
     m.gridOffsetMs = *offset;
     m.kickSteady = *steady == "1";
     m.barKnown = *bar == "1";
     if (text("lag") && !text("lag")->empty()) {
-        m.kickLagMs = number("lag");
-        m.kickSpreadMs = number("spread");
+        m.kickLagMs = number("lag", 0.0, MostLagMs);
+        m.kickSpreadMs = number("spread", 0.0, MostLagMs);
         if (!m.kickLagMs || !m.kickSpreadMs) {
             return std::nullopt;
         }
@@ -346,6 +372,7 @@ std::string MixCache::lineFor(const std::string &relativePath, long long sizeByt
         fields["nobody"] = toText(measures.kickWithoutBodyShare, 4);
         fields["beat"] = toText(measures.beatMs, 3);
         fields["lowend"] = measures.kickLowEndMs ? toText(*measures.kickLowEndMs, 3) : std::string();
+        fields["onset"] = measures.kickOnsetMs ? toText(*measures.kickOnsetMs, 3) : std::string();
         fields["steady"] = measures.kickSteady ? "1" : "0";
         fields["offset"] = toText(measures.gridOffsetMs, 3);
         fields["bar"] = measures.barKnown ? "1" : "0";

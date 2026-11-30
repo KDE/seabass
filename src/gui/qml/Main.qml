@@ -114,6 +114,9 @@ ApplicationWindow {
         }
         if (EditSessionRegistry.anyWriting) {
             close.accepted = false;
+            // Matching listening to a stick asks whether to stop; every
+            // other write keeps the window open without a word.
+            listenCloseGuard.askIfListening();
             return;
         }
         if (EditSessionRegistry.anyDirty) {
@@ -156,6 +159,14 @@ ApplicationWindow {
             EditSessionRegistry.discardAll();
             window.quitNow();
         }
+    }
+
+    // Closing while Matching listens: Cancel listening, then the window
+    // closes once the pass has ended (and asks about unsaved changes as
+    // ever).
+    ListenCloseGuard {
+        id: listenCloseGuard
+        onCloseRequested: window.close()
     }
 
     OperationSummaryDialog {

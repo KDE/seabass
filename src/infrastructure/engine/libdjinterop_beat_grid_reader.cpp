@@ -193,7 +193,8 @@ std::vector<domain::Beat> readBeatGrid(const std::string &engineLibraryPath, con
 
 std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string &engineLibraryPath,
                                                               const std::vector<std::string> &trackSourceIds,
-                                                              const std::function<bool()> &stop, std::string *error)
+                                                              const std::function<bool()> &stop, std::string *error,
+                                                              std::vector<std::string> *unreadable)
 {
     std::map<std::string, std::vector<domain::Beat>> grids;
     try {
@@ -203,6 +204,9 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
         const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
         EngineBlobGuard guard(read.rootUtf8());
         if (!djinterop::engine::database_exists(read.rootUtf8())) {
+            if (error) {
+                *error = "the Engine library has no database";
+            }
             return grids;
         }
         auto db = djinterop::engine::load_database(read.rootUtf8());
@@ -212,9 +216,13 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
             }
             try {
                 const std::int64_t id = std::stoll(sourceId);
-                std::string error;
-                const std::optional<EngineBlobs> damaged = guard.damaged(id, &error);
-                if (damaged ? contains(*damaged, EngineBlob::BeatData) : !engineBlobGuardFailureReadsUnchecked(error)) {
+                std::string guardError;
+                const std::optional<EngineBlobs> damaged = guard.damaged(id, &guardError);
+                if (damaged ? contains(*damaged, EngineBlob::BeatData)
+                            : !engineBlobGuardFailureReadsUnchecked(guardError)) {
+                    if (unreadable) {
+                        unreadable->push_back(sourceId);
+                    }
                     continue;
                 }
                 const bool rateReadable = !damaged || !contains(*damaged, EngineBlob::TrackData);
@@ -225,7 +233,11 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
                     }
                 }
             } catch (const std::exception &) {
-                // This track's grid cannot be read: it has none here.
+                // This track's grid cannot be read: it has none here, and
+                // a caller that asks is told it could not be read.
+                if (unreadable) {
+                    unreadable->push_back(sourceId);
+                }
             }
         }
     } catch (const std::exception &e) {

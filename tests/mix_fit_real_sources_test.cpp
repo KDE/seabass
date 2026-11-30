@@ -80,12 +80,21 @@ std::vector<MixFitController::Candidate> candidatesOf(const std::vector<seabass:
 void checkGrids(const std::string &format, const MixFitController::Grids &grids, std::size_t candidates,
                 std::size_t atLeast)
 {
-    std::cout << format << ": " << grids.size() << " grids of " << candidates << " tracks\n";
+    // A track there with no beats is one whose grid could not be read.
+    std::size_t withBeats = 0;
+    for (const auto &entry : grids) {
+        withBeats += entry.second.empty() ? 0 : 1;
+    }
+    std::cout << format << ": " << withBeats << " grids of " << candidates << " tracks, "
+              << grids.size() - withBeats << " that could not be read\n";
     check(candidates > 0, format + ": tracks read");
-    check(grids.size() >= atLeast, format + ": " + std::to_string(grids.size()) + " grids, at least "
-                                       + std::to_string(atLeast) + " expected");
+    check(withBeats >= atLeast, format + ": " + std::to_string(withBeats) + " grids, at least "
+                                    + std::to_string(atLeast) + " expected");
     for (const auto &[file, beats] : grids) {
-        bool ordered = !beats.empty();
+        if (beats.empty()) {
+            continue;
+        }
+        bool ordered = true;
         for (std::size_t k = 1; k < beats.size(); ++k) {
             ordered = ordered && beats[k].timeMs >= beats[k - 1].timeMs;
         }

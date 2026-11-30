@@ -495,21 +495,30 @@ from day one.
   library, a batch at a time, decodes each track that has one, measures
   it on that grid (`lib/musicanalyze`, mix.hpp) and keeps the result on
   the stick (`Seabass/caches/mix.jsonl`). Before it starts the panel says
-  about how long it takes (about a second a track on an 8-thread
-  desktop, 0.54 s a minute of audio on one core) and that the stick is
-  taken for that time. It is a stick operation like a restore: it holds
-  the stick's direct-write hold for its whole run, so it does not start
-  beside a save, a restore, a clone or a format, and none of them starts
-  beside it; it runs in a modal dialog with progress and Cancel, which
-  lets the tracks in hand finish. It reads audio and analysis files and
+  about how long it takes (2.6 s a track with one job, about half that
+  with the three jobs it runs at most; more did not help) and that the
+  stick is taken for that time; that playback stops after the current
+  track; that closing the window asks whether to cancel listening; and
+  that with rekordbox or Engine DJ running a second warning appears,
+  which can be ignored for a listen pass. It is a stick operation like a
+  restore: it does not start beside another write to a stick, nor on a
+  stick other than the one read; it holds the stick's direct-write hold
+  for its whole run, which keeps other processes off the stick (a second
+  Seabass, the command line) through the edit lock. Inside Seabass that
+  hold lets other direct writes in, and a Save does not ask for it: what
+  keeps them out is the modal dialog the pass runs in, with progress and
+  a Cancel that lets the tracks in hand finish (Escape and a click
+  outside do not close it). It reads audio and analysis files and
   writes that one cache, at most once a minute and at its end, each save
   under the stick write lock for its own write. A save that fails, a
-  pulled stick (after which nothing more is written) or a library whose
-  grids cannot be read stops it with a sentence. A track whose library
-  has no grid is not measured, and is counted and said as such, as is one
-  that could not be read. Some 20 MB a minute of audio for each track in
-  hand at its peak is held back from the shared memory gate before the
-  track starts. Nothing is read of the cache until the panel is shown
+  pulled stick (after which nothing more is written; a stick whose mount
+  folder stayed behind, empty, counts as pulled) or a library whose
+  grids cannot be read (an Engine library without its database included)
+  stops it with a sentence. A track whose library has no grid is not
+  measured, and is counted and said as such, as is one that could not be
+  read (its grid or its audio). Some 20 MB a minute of audio for each
+  track in hand at its peak is held back from the shared memory gate
+  before the track starts, for 30 minutes where its length is unknown. Nothing is read of the cache until the panel is shown
   with Experimental on. A browsed backup is not listened to. With
   Experimental off the panel asks and shows exactly what it did before.
 

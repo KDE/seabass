@@ -39,7 +39,7 @@ std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::
     };
     // The track's peak, in finish(), held back for it before it starts:
     // it comes after the last piece is read, too late to be seen there.
-    const double expected = expectedSeconds > 0.0 ? expectedSeconds : MixListenTypicalSeconds;
+    const double expected = expectedSeconds > 0.0 ? expectedSeconds : musicanalyze::MixLongestSeconds;
     const Turn turn{gate, gate.enter(cancel, mixListenBytesFor(std::min(expected, musicanalyze::MixLongestSeconds)))};
     const std::unique_ptr<domain::PcmSource> decoder = open();
     if (!decoder || decoder->sampleRate() <= 0) {

@@ -57,12 +57,15 @@ std::vector<domain::Beat> readBeatGrid(const std::string &engineLibraryPath, con
 // is most of its time. Each grid as readBeatGrid() gives it, by the id
 // asked for; a track with none, or that cannot be read, is left out.
 // `stop`, when set, is asked between tracks and ends the read early.
-// `error`, when given, says why the library could not be read at all
-// (left empty where it could: a track whose grid cannot be read is only
-// left out).
+// `error`, when given, says why the library could not be read at all,
+// a library with no database included (left empty where it could: a
+// track whose grid cannot be read is only left out). `unreadable`, when
+// given, gets the ids of the tracks whose grid could not be read (its
+// data damaged, or a read that threw), as against those with none.
 std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string &engineLibraryPath,
                                                               const std::vector<std::string> &trackSourceIds,
                                                               const std::function<bool()> &stop = {},
-                                                              std::string *error = nullptr);
+                                                              std::string *error = nullptr,
+                                                              std::vector<std::string> *unreadable = nullptr);
 
 }  // namespace seabass::infrastructure::engine

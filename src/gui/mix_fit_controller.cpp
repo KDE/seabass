@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -22,6 +23,7 @@
 #include "gui/detached_write.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/future_result.hpp"
+#include "gui/listen_passes.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/mix_fit_listen.hpp"
 #include "gui/qt_path.hpp"
@@ -104,7 +106,33 @@ Ended runPass(const PassInput &in, const std::shared_ptr<MixFitController::Share
         }
         return in.saver(*copy, in.library.stickRoot);
     };
-    const auto mayWrite = [&]() { return !shared->stickGone && !shared->abandoned; };
+    // A stick pulled whose mount folder stays behind is an empty folder:
+    // its library and none of the pass's files are there. Asked before
+    // every save, so nothing is pruned for it and no Seabass folder is
+    // made on the computer's own disk; it ends the pass as a pulled stick.
+    const auto stickThere = [&]() {
+        std::error_code error;
+        if (!std::filesystem::is_directory(pathFromUtf8(in.library.libraryPath), error)) {
+            return false;
+        }
+        for (const Candidate &c : in.toDo) {
+            if (std::filesystem::exists(pathFromUtf8(c.filePath), error)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto mayWrite = [&]() {
+        if (shared->stickGone || shared->abandoned) {
+            return false;
+        }
+        if (!stickThere()) {
+            shared->stickGone = true;
+            cancel.cancel();
+            return false;
+        }
+        return true;
+    };
     Ended ended;
     try {
         for (std::size_t from = 0; from < in.toDo.size() && !cancel.cancelled(); from += MixFitController::GridBatch) {
@@ -147,6 +175,10 @@ Ended runPass(const PassInput &in, const std::shared_ptr<MixFitController::Share
                         const auto grid = found.find(c.filePath);
                         if (grid == found.end()) {
                             tell(c.filePath, Landing::NoGrid, std::nullopt);
+                            continue;
+                        }
+                        if (grid->second.empty()) {
+                            tell(c.filePath, Landing::Unreadable, std::nullopt);
                             continue;
                         }
                         // The file as it was before it was decoded: what is
@@ -248,8 +280,9 @@ MixFitController::Grids MixFitController::libraryGrids(const Library &library,
             fileOf[c.sourceId] = c.filePath;
         }
         std::string error;
+        std::vector<std::string> unreadable;
         auto read = infrastructure::engine::readBeatGrids(
-            library.libraryPath, ids, [&cancel] { return cancel.cancelled(); }, &error);
+            library.libraryPath, ids, [&cancel] { return cancel.cancelled(); }, &error, &unreadable);
         // The library could not be opened (it kept changing while it was
         // copied, or is locked): that is not every track having no grid.
         if (!error.empty()) {
@@ -260,6 +293,9 @@ MixFitController::Grids MixFitController::libraryGrids(const Library &library,
             if (!beats.empty()) {
                 grids[fileOf[id]] = std::move(beats);
             }
+        }
+        for (const std::string &id : unreadable) {
+            grids[fileOf[id]] = {};
         }
         return grids;
     }
@@ -295,7 +331,7 @@ MixFitController::MixFitController(QObject *parent)
           return listenForMix(c.filePath, beats, cancel, c.durationSeconds);
       }),
       m_saver(saveWithLocks),
-      m_jobs(analysisJobsFor(cpuCores(), QThread::idealThreadCount())),
+      m_jobs(std::min(analysisJobsFor(cpuCores(), QThread::idealThreadCount()), ListenJobsAtMost)),
       m_load(this, [] {})
 {
     connect(&StickEvents::instance(), &StickEvents::stickGone, this, &MixFitController::onStickGone);
@@ -312,6 +348,7 @@ MixFitController::~MixFitController()
         disconnect(&m_passWatcher, nullptr, this, nullptr);
         finishWriteDetached(m_passWatcher.future(), m_hold.handOver());
     }
+    ListenPasses::instance()->setRunning(this, false);
 }
 
 void MixFitController::setSourcesForTesting(GridReader grids, Listener listener, int jobs)
@@ -349,8 +386,8 @@ QString MixFitController::unavailableReason() const
 
 int MixFitController::minutesToListen() const
 {
-    const double jobs = std::min<double>(std::max(1, m_jobs), ListenJobsHelpUpTo);
-    const double seconds = m_unmeasuredCount * ListenSecondsPerTrackAlone / jobs;
+    const double speedUp = 1.0 + 0.5 * (std::clamp(m_jobs, 1, ListenJobsAtMost) - 1);
+    const double seconds = m_unmeasuredCount * ListenSecondsPerTrackAlone / speedUp;
     return std::max(1, static_cast<int>(std::ceil(seconds / 60.0)));
 }
 
@@ -565,6 +602,7 @@ void MixFitController::passEnded()
     const bool stickGone = m_shared && m_shared->stickGone;
     m_hold.release();
     m_running = false;
+    ListenPasses::instance()->setRunning(this, false);
     m_stopping = false;
     m_readingGrids = false;
     const bool current = m_passGeneration == m_generation;
@@ -633,10 +671,22 @@ void MixFitController::listen()
         setProblem(QStringLiteral("Another task is writing to a stick. Listen when it is done."));
         return;
     }
-    if (const auto refusal = m_hold.acquire({m_library.libraryId}, QString())) {
-        setProblem(refusal->isReadOnly()
-                       ? QStringLiteral("This stick can only be read here, so nothing could be kept.")
-                       : QStringLiteral("This stick is being edited elsewhere. Listen when that is done."));
+    // Without a library id nothing would be held.
+    if (m_library.libraryId.isEmpty()) {
+        setProblem(QStringLiteral("This stick cannot be held for listening. Read it again, then listen."));
+        return;
+    }
+    // The stick at the place is the one scanned, or the scan's ids and
+    // grids would be read from another one's library.
+    if (const auto refusal = m_hold.acquire({m_library.libraryId}, QString(), {},
+                                            {QString::fromStdString(m_library.stickRoot)}, {m_library.scannedStrongId})) {
+        if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
+            setProblem(QStringLiteral("The stick here is not the one that was read. Read it again, then listen."));
+        } else {
+            setProblem(refusal->isReadOnly()
+                           ? QStringLiteral("This stick can only be read here, so nothing could be kept.")
+                           : QStringLiteral("This stick is being edited elsewhere. Listen when that is done."));
+        }
         return;
     }
     setProblem({});
@@ -676,6 +726,7 @@ void MixFitController::listen()
     };
     PassInput input{m_library, std::move(toDo), m_grids, m_listener, m_saver, m_saveInterval, m_jobs};
     m_running = true;
+    ListenPasses::instance()->setRunning(this, true);
     m_passWatcher.setFuture(QtConcurrent::run([input = std::move(input), shared = m_shared, tell, tellPhase]() {
         return runPass(input, shared, tell, tellPhase);
     }));

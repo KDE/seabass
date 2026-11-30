@@ -22,7 +22,7 @@ namespace seabass::infrastructure::local
 //
 //   {"bar":"0","beat":"468.75","error":"","groove":"0.00118 0.002 ...",
 //    "lag":"41.27","lowend":"52.6","mtime":"1710000000",
-//    "nobody":"0.04","offset":"-0.5","path":"Contents/a/b.mp3",
+//    "nobody":"0.04","offset":"-0.5","onset":"24.1","path":"Contents/a/b.mp3",
 //    "revision":"3","size":"22545278","spread":"3.4","steady":"1"}
 //
 // The groove is the five bands' 96 steps one after the other, each
@@ -37,7 +37,9 @@ namespace seabass::infrastructure::local
 // trusted only while the file's size and mtime (as Unix time) both still
 // match and it was measured under today's musicanalyze::MixRevision. A
 // save drops the entries of files that have gone. Values of a groove read
-// back are brought into 0 to 1; a file over 64 MB is not read.
+// back are brought into 0 to 1; an entry with another value outside what
+// a measure gives (a lag past 100 ms, say) is not trusted; a file over
+// 64 MB is not read.
 //
 // Copyable: a snapshot taken under its owner's lock can be saved outside
 // it.
