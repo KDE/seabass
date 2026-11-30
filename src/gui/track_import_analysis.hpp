@@ -33,7 +33,10 @@ int importAnalysisJobs();
 // 3.5 MB a minute (analysis_resources.hpp). Null when the file cannot be
 // decoded, was cut short by a decode error, or this build has no
 // decoder, or went on decoding past ImportAnalysisMaxSeconds. A grid the
-// analyser could not make leaves the waveform alone in the result.
+// analyser could not make leaves the waveform alone in the result. A file
+// whose decoder left damage out, or ended early without an error, is
+// analysed from what was read as before, and the result says so
+// (ImportAnalysis::damagedAudio) where the decoder can tell.
 //
 // Needs a QCoreApplication; through QtMultimediaPcmSource it runs a
 // nested event loop in the calling thread. Throws

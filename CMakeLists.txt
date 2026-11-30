@@ -1370,6 +1370,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/add_engine_track_change.hpp
         src/gui/edit/changes/add_engine_track_change.cpp
         src/gui/edit/changes/import_track_change.cpp
+        src/gui/edit/damaged_audio.hpp
+        src/gui/edit/damaged_audio.cpp
         src/gui/edit/changes/reanalyse_track_change.hpp
         src/gui/edit/changes/reanalyse_track_change.cpp
         src/gui/edit/changes/kept_analysis_save.hpp

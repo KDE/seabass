@@ -23,6 +23,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
+#include "gui/edit/damaged_audio.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -310,6 +311,10 @@ struct ReanalysisNotes
     // be read, so whether another track names their analysis files is not
     // known (#176): counted, as every Analyse again of such a save meets it.
     std::map<QString, bool> cannotTellRows;
+    // The tracks analysed from the readable part of damaged audio, with
+    // what is said of each (damaged_audio.hpp): counted among those that
+    // landed.
+    std::map<QString, std::string> damagedAudio;
 };
 
 ReanalysisNotes &saveNotesOf(SaveContext &ctx)
@@ -446,6 +451,9 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                                        : QStringLiteral("%1 tracks were not analysed again: the stick has no room to "
                                                         "keep the analysis rekordbox made of them first.")
                                              .arg(noRoom));
+            }
+            if (const int n = landed(notes->damagedAudio); n > 0) {
+                ctx.addSummaryNote(QString::fromStdString(damagedAudioNote(n)));
             }
             if (const int n = landed(notes->librariesLeft); n > 0) {
                 ctx.addSummaryNote(n == 1 ? QStringLiteral("On one track analysed again a library was left as it was "
@@ -725,6 +733,13 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
     const auto leftAlone = [&](const std::string &why) {
         ctx.log().record(std::string(Label) + ": " + name + ": " + why);
     };
+    // A track analysed from the readable part of damaged audio: said in
+    // the log now, and counted in the summary if the change lands.
+    if (m_analysis->damagedAudio) {
+        const std::string said = damagedAudioWords(*m_analysis->damagedAudio);
+        ctx.log().record(std::string(Label) + ": " + name + ": " + said);
+        saveNotesOf(ctx).damagedAudio[id()] = said;
+    }
 
     // Everything that can refuse is asked before the first write: the
     // files built and merged in memory, each against the file as it is

@@ -18,6 +18,7 @@
 #include "domain/beat_grid.hpp"
 #include "domain/imported_track.hpp"
 #include "domain/waveform_from_audio.hpp"
+#include "gui/edit/damaged_audio.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
 
@@ -165,6 +166,13 @@ struct ImportAnalysis
     // How far that key scored above the next (KeyAnalysis::margin),
     // larger is surer; 0 without a key. Stored in the ledger only.
     double keyMargin = 0.0;
+    // The audio file was damaged and the analysis is of its readable part
+    // (damaged_audio.hpp: the rule, the words): said to the person beside
+    // the track, never a reason to leave the analysis out. Beside the
+    // analyser's result and not in it: it is the decode's, and moves no
+    // revision. None: nothing to say, or the decoder cannot tell (Qt
+    // Multimedia's).
+    std::optional<DamagedAudio> damagedAudio;
 
     // What made the analysis, and of which file, for the stick's analysis
     // ledger (infrastructure/local/analysis_ledger_file.hpp).

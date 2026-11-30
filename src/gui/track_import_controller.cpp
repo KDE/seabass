@@ -23,6 +23,7 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
+#include "gui/edit/damaged_audio.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/analysis_settings.hpp"
@@ -53,6 +54,15 @@ int shownMoveMs(double oldMs, double newMs)
 {
     const int amount = static_cast<int>(std::floor(application::cueMoveMs(oldMs, newMs)));
     return newMs < oldMs ? -amount : amount;
+}
+
+// A track whose audio was damaged, as the result dialogs list it: its
+// file's name and what is said of it (damaged_audio.hpp), the same shape
+// as a track left out or left alone.
+QVariantMap damagedLine(const std::string &file, const DamagedAudio &damaged)
+{
+    return QVariantMap{{QStringLiteral("name"), pathToQString(pathFromUtf8(file).filename())},
+                       {QStringLiteral("why"), QString::fromStdString(damagedAudioWords(damaged))}};
 }
 
 // Where the rows' covers are kept: beside the cover cache's file
@@ -834,6 +844,17 @@ void TrackImportController::onPrepared()
     for (const std::string &name : prepared.followedGrids) {
         followed << QString::fromStdString(name);
     }
+    // The staged tracks analysed from the readable part of damaged audio,
+    // each named, and their count in one note.
+    QVariantList damaged;
+    if (stagedTracks > 0) {
+        for (const auto &change : prepared.staged.changes) {
+            const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+            if (import && import->analysis() && import->analysis()->damagedAudio) {
+                damaged << damagedLine(import->sourceFile(), *import->analysis()->damagedAudio);
+            }
+        }
+    }
     m_lastResult = QVariantMap{
         {QStringLiteral("staged"), stagedTracks},
         {QStringLiteral("addedToPlaylist"), stagedTracks > 0 || !prepared.staged.changes.empty()
@@ -847,6 +868,8 @@ void TrackImportController::onPrepared()
         {QStringLiteral("playlistIsNew"), isNew},
         {QStringLiteral("note"), QString::fromStdString(prepared.staged.note)},
         {QStringLiteral("notImported"), notImported},
+        {QStringLiteral("damagedTracks"), damaged},
+        {QStringLiteral("damagedNote"), QString::fromStdString(damagedAudioNote(static_cast<int>(damaged.size())))},
         {QStringLiteral("possibleDuplicates"), static_cast<int>(prepared.possibleDuplicates.size())},
     };
     emit resultReady();
@@ -975,6 +998,14 @@ void TrackImportController::onReanalysed()
         }
         tooMuch += plan.verdict == application::CueGridPlan::Verdict::GridChangedTooMuch ? 1 : 0;
     }
+    // The tracks analysed again from the readable part of damaged audio:
+    // only those whose change was staged, each named, and their count.
+    QVariantList damaged;
+    for (const auto &change : prepared.changes) {
+        if (change->analysis() && change->analysis()->damagedAudio) {
+            damaged << damagedLine(change->audioFile(), *change->analysis()->damagedAudio);
+        }
+    }
     QVariantList leftAloneTracks;
     for (const LeftOut &left : prepared.leftAlone) {
         leftAloneTracks << QVariantMap{{QStringLiteral("name"), pathToQString(pathFromUtf8(left.sourceFile).filename())},
@@ -985,6 +1016,8 @@ void TrackImportController::onReanalysed()
         {QStringLiteral("analysed"), static_cast<int>(prepared.changes.size())},
         {QStringLiteral("leftAlone"), static_cast<int>(prepared.leftAlone.size())},
         {QStringLiteral("leftAloneTracks"), leftAloneTracks},
+        {QStringLiteral("damagedTracks"), damaged},
+        {QStringLiteral("damagedNote"), QString::fromStdString(damagedAudioNote(static_cast<int>(damaged.size())))},
         {QStringLiteral("cueTracks"), cueTracks},
         {QStringLiteral("cuesToMove"), cuesToMove},
         {QStringLiteral("autoCueTracks"), autoTracks},

@@ -20,7 +20,8 @@
 //   field), added to the files named.
 // --tsv: one line per file offered: status (imported, added, left-out),
 //   source, place on the stick, tempo, beats, followed (0 or 1),
-//   confidence, reason.
+//   confidence, reason (for an imported file: what is said of damaged
+//   audio, damaged_audio.hpp, empty otherwise), heard key.
 // --low/--high: the tempo range of the analysis (default 70 to 180).
 //
 // Exit code 0 when the save succeeded (or there was nothing to save), 1
@@ -42,6 +43,7 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/seabass_grid_analyser.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/damaged_audio.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/edit/track_import_prepare.hpp"
@@ -184,19 +186,29 @@ int main(int argc, char **argv)
         tsv << "status\tsource\ton_stick\tbpm\tbeats\tfollowed\tconfidence\treason\theard_key\n";
     }
     std::size_t at = 0;
+    int damagedTracks = 0;
     for (const auto &change : prepared.staged.changes) {
         const auto import = std::dynamic_pointer_cast<gui::ImportTrackChange>(change);
         if (!import || at >= prepared.staged.staged.size()) {
             continue;
         }
         const auto &analysis = import->analysis();
+        // Analysed from the readable part of damaged audio: said on
+        // standard error as it is found, and in the reason column.
+        const std::string damaged = analysis && analysis->damagedAudio
+                                        ? gui::damagedAudioWords(*analysis->damagedAudio)
+                                        : std::string();
+        if (!damaged.empty()) {
+            ++damagedTracks;
+            std::fprintf(stderr, "%s: %s\n", prepared.staged.staged[at].c_str(), damaged.c_str());
+        }
         if (tsv.is_open()) {
             char numbers[96];
             std::snprintf(numbers, sizeof numbers, "%.4f\t%zu\t%d\t%.3f", analysis ? analysis->bpm : 0.0,
                           analysis ? analysis->beats.size() : std::size_t{0}, analysis && analysis->followsTempo ? 1 : 0,
                           analysis ? analysis->confidence : 0.0);
-            tsv << "imported\t" << prepared.staged.staged[at] << '\t' << import->destinationFile() << '\t' << numbers << "\t\t"
-                << (analysis ? analysis->key : std::string()) << '\n';
+            tsv << "imported\t" << prepared.staged.staged[at] << '\t' << import->destinationFile() << '\t' << numbers << '\t'
+                << damaged << '\t' << (analysis ? analysis->key : std::string()) << '\n';
         }
         ++at;
     }
@@ -215,6 +227,9 @@ int main(int argc, char **argv)
                 static_cast<double>(prepared.bytesToCopy) / (1024.0 * 1024.0));
     if (!prepared.staged.note.empty()) {
         std::printf("%s\n", prepared.staged.note.c_str());
+    }
+    if (damagedTracks > 0) {
+        std::printf("%s\n", gui::damagedAudioNote(damagedTracks).c_str());
     }
     if (prepared.staged.changes.empty()) {
         return 0;

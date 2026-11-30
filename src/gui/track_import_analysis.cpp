@@ -19,6 +19,7 @@
 #include "analysis_resources.hpp"
 #include "domain/audio_analysis.hpp"
 #include "domain/pcm_source.hpp"
+#include "gui/edit/damaged_audio.hpp"
 
 #include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
@@ -134,6 +135,14 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     if (made.key.key) {
         analysis->key = domain::keyName(*made.key.key);
         analysis->keyMargin = made.key.margin;
+    }
+    // What the decode met, once its last sample is read: a damaged file is
+    // analysed from its readable part as always, and the person is told
+    // (damaged_audio.hpp). The decoder itself, not the watch around it,
+    // knows; one that cannot tell (Qt Multimedia's) says nothing.
+    if (const std::optional<infrastructure::audio::DecodeDamage> damage =
+            infrastructure::audio::decodeDamageOf(*decoder)) {
+        analysis->damagedAudio = damagedAudioFrom(*damage);
     }
     if (const auto after = measure(); before && after == before) {
         const domain::TempoRange used = musicanalyze::usableTempoRange(range);

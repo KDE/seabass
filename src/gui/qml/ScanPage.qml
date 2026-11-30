@@ -508,7 +508,10 @@ Page {
             + ((outcome.note ?? "").length > 0 ? (staged + added > 0 ? "\n\n" : "") + outcome.note : "")
         // The files left out: their number, and which ones on request.
         property bool showNotImported: false
-        onAboutToShow: showNotImported = false
+        onAboutToShow: {
+            showNotImported = false;
+            showDamaged = false;
+        }
         RowLayout {
             visible: importResultDialog.notImported.length > 0
             Layout.fillWidth: true
@@ -536,6 +539,47 @@ Page {
                 id: notImportedList
                 objectName: "importNotImportedList"
                 model: importResultDialog.notImported
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    text: modelData.name + ": " + modelData.why
+                }
+            }
+        }
+        // The tracks analysed from the readable part of damaged audio:
+        // their count in one note beside a toggle, each named with where
+        // on request, as the list above.
+        readonly property var damagedTracks: outcome.damagedTracks ?? []
+        property bool showDamaged: false
+        RowLayout {
+            visible: importResultDialog.damagedTracks.length > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            SelectableText {
+                objectName: "importDamagedHeading"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WordWrap
+                text: importResultDialog.outcome.damagedNote ?? ""
+            }
+            Button {
+                objectName: "importDamagedToggle"
+                flat: true
+                text: importResultDialog.showDamaged ? qsTr("Hide them") : qsTr("Show them")
+                onClicked: importResultDialog.showDamaged = !importResultDialog.showDamaged
+            }
+        }
+        ScrollView {
+            objectName: "importDamagedScroll"
+            visible: importResultDialog.damagedTracks.length > 0 && importResultDialog.showDamaged
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(importDamagedList.contentHeight, 200)
+            clip: true
+            ListView {
+                id: importDamagedList
+                objectName: "importDamagedList"
+                model: importResultDialog.damagedTracks
                 delegate: Label {
                     required property var modelData
                     width: ListView.view.width
@@ -628,7 +672,10 @@ Page {
         // The tracks left as they are, with why, on request.
         readonly property var leftAloneTracks: outcome.leftAloneTracks ?? []
         property bool showLeftAlone: false
-        onAboutToShow: showLeftAlone = false
+        onAboutToShow: {
+            showLeftAlone = false;
+            showDamaged = false;
+        }
         RowLayout {
             visible: reanalysisResultDialog.leftAloneTracks.length > 0
             Layout.fillWidth: true
@@ -656,6 +703,47 @@ Page {
                 id: reanalysisLeftAloneList
                 objectName: "reanalysisLeftAloneList"
                 model: reanalysisResultDialog.leftAloneTracks
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    text: modelData.name + ": " + modelData.why
+                }
+            }
+        }
+        // The tracks analysed from the readable part of damaged audio:
+        // their count in one note beside a toggle, each named with where
+        // on request, as the list above.
+        readonly property var damagedTracks: outcome.damagedTracks ?? []
+        property bool showDamaged: false
+        RowLayout {
+            visible: reanalysisResultDialog.damagedTracks.length > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            SelectableText {
+                objectName: "reanalysisDamagedHeading"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WordWrap
+                text: reanalysisResultDialog.outcome.damagedNote ?? ""
+            }
+            Button {
+                objectName: "reanalysisDamagedToggle"
+                flat: true
+                text: reanalysisResultDialog.showDamaged ? qsTr("Hide them") : qsTr("Show them")
+                onClicked: reanalysisResultDialog.showDamaged = !reanalysisResultDialog.showDamaged
+            }
+        }
+        ScrollView {
+            objectName: "reanalysisDamagedScroll"
+            visible: reanalysisResultDialog.damagedTracks.length > 0 && reanalysisResultDialog.showDamaged
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(reanalysisDamagedList.contentHeight, 200)
+            clip: true
+            ListView {
+                id: reanalysisDamagedList
+                objectName: "reanalysisDamagedList"
+                model: reanalysisResultDialog.damagedTracks
                 delegate: Label {
                     required property var modelData
                     width: ListView.view.width
