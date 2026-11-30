@@ -154,6 +154,9 @@ int main(int argc, char **argv)
               "rekordbox's own grid back: nothing said in rekordbox's details");
         check(gui::damagedAudioRemarkOf("onelibrary", pioneer, file("f.flac")).empty(),
               "nor in its other library's");
+        check(gui::damagedAudioRemarkOf("", pioneer, file("a.flac")).empty()
+                  && gui::damagedAudioRemarkOf("traktor", pioneer, file("a.flac")).empty(),
+              "a library of no format, or one the ledger knows nothing of: nothing said");
         check(gui::damagedAudioRemarkOf("engine", pioneer, file("f.flac"))
                   == "Audio damaged at 1:42: the beat grid after it may be off.",
               "Engine still holds Seabass's grid of that decode: said there");

@@ -90,7 +90,12 @@ std::string damagedAudioRemarkOf(const std::string &format, const std::string &l
             if (found == ledger.said.end()) {
                 return std::nullopt;
             }
-            const bool held = format == "engine" ? found->second.inEngine : found->second.inRekordbox;
+            // rekordbox's two libraries share the analysis files, so the
+            // grid recorded for rekordbox; any other format, or none, is
+            // not one the ledger says anything of.
+            const bool held = format == "engine"                               ? found->second.inEngine
+                              : format == "rekordbox" || format == "onelibrary" ? found->second.inRekordbox
+                                                                                : false;
             return held ? std::optional<std::string>(found->second.field) : std::nullopt;
         };
         std::optional<std::string> field;

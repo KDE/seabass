@@ -4036,7 +4036,7 @@ int main(int argc, char **argv)
             assert(leftLines.size() == 2);
             for (const QString &line : leftLines) {
                 assert(line.contains(QStringLiteral(": audio unreadable from "))
-                       && line.contains(QStringLiteral(": left as it was, so its analysis still covers the whole track")));
+                       && line.endsWith(QStringLiteral(": left as it was")));
             }
             assert(leftLines.filter(QStringLiteral("w zeroed.flac: audio unreadable from 0:18: left as it was")).size() == 1);
             assert(damagedOf(whole).isEmpty() && whole.value("damagedNote").toString().isEmpty());

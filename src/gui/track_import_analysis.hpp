@@ -32,8 +32,9 @@ int importAnalysisJobs();
 // recorded mix of some hours is analysed like any track: 50 MB and
 // 3.5 MB a minute (analysis_resources.hpp). Null when the file cannot be
 // decoded, was cut short by an error that is not the audio's own damage
-// (or by damage before ImportAnalysisShortestReadSeconds of clean audio), or this build
-// has no decoder, or went on decoding past ImportAnalysisMaxSeconds. A
+// (or by damage before ImportAnalysisShortestReadSeconds of clean audio),
+// or this build has no decoder, or went on decoding past
+// ImportAnalysisMaxSeconds. A
 // grid the analyser could not make leaves the waveform alone in the
 // result. A file whose decoder left damage out, ended early without an
 // error, or gave up on too much damage is analysed from what was read,

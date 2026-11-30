@@ -281,7 +281,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         }
         // Audio that cannot be read to its end now: an analysis of the part
         // that can would put a shorter grid and waveform in the place of
-        // one that covers the whole track, which is no better analysis.
+        // the one the track has, which may cover the whole track.
         // Left as it is, before anything is staged. Damage the audio goes
         // on after is analysed, and said, as on import.
         if (made[i]->damagedAudio && made[i]->damagedAudio->unreadableFromSeconds) {
