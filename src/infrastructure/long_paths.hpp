@@ -105,6 +105,12 @@ FolderKind folderKind(const std::filesystem::path &path, std::error_code &ec) no
 // A folder of its own, not a link to one: folderKind() == RealFolder.
 bool isRealFolder(const std::filesystem::path &path, std::error_code &ec) noexcept;
 
+// A link of any kind, to a file or a folder: folderKind() == Link. For a
+// walk that must not report a file it reaches through a link, the same
+// on every toolchain: MinGW's library calls a file symlink on Windows a
+// regular file.
+bool isLink(const std::filesystem::path &path, std::error_code &ec) noexcept;
+
 // Deletes `path` and everything under it, deepest first, reaching every
 // entry through longPathSafe() and listing through DirectoryReader.
 // Returns how many entries were removed.
