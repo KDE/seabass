@@ -118,9 +118,27 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     Watched watched(*decoder, cancel, gate, turn.ticket, maxSeconds);
     std::string decodeError;
     domain::AudioAnalysis made = domain::analyseAudio(watched, range, &decodeError);
-    // A file cut short by a decode error is not the whole track, and one
-    // that went on past a day of audio is broken.
-    if (!decodeError.empty() || watched.samplesRead() == 0 || watched.tooLong()) {
+    // What the decode met, once its last sample is read. The decoder
+    // itself, not the watch around it, knows; one that cannot tell (Qt
+    // Multimedia's) says nothing.
+    const std::optional<infrastructure::audio::DecodeDamage> damage = infrastructure::audio::decodeDamageOf(*decoder);
+    // A decode that ended on an error is analysed from what was read only
+    // where the error was the audio's own damage and enough was read: the
+    // person asked for an analysis made as best it can be, and is told
+    // where it stops. The app's decoder counts every packet or frame its
+    // codec refuses as damage and goes on, and ends with an error only past
+    // ImportAnalysisMostDamagedPackets of them; so more damage than that,
+    // with an error, is that stop and nothing else. Every other error is
+    // refused as before, since what was read says nothing about the audio:
+    // a stall or a read that failed (a stick that stopped answering, the
+    // file gone), a file that could not be opened, a decoder out of memory.
+    // A cancel never gets here (it throws), and a file past a day of audio
+    // is broken.
+    const bool stoppedOnDamage = !decodeError.empty() && damage && damage->stoppedOnError
+                                 && damage->damagedPackets > ImportAnalysisMostDamagedPackets
+                                 && static_cast<double>(watched.samplesRead()) / watched.sampleRate()
+                                        >= ImportAnalysisShortestReadSeconds;
+    if ((!decodeError.empty() && !stoppedOnDamage) || watched.samplesRead() == 0 || watched.tooLong()) {
         return nullptr;
     }
     cancel.throwIfCancelled();
@@ -136,15 +154,12 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
         analysis->key = domain::keyName(*made.key.key);
         analysis->keyMargin = made.key.margin;
     }
-    // What the decode met, once its last sample is read: a damaged file is
-    // analysed from its readable part as always, and the person is told
-    // (damaged_audio.hpp). The decoder itself, not the watch around it,
-    // knows; one that cannot tell (Qt Multimedia's) says nothing.
-    // Kept with the analysis in the stick's ledger too, for the track's
-    // details: "?" where the decoder cannot tell.
+    // A damaged file is analysed from its readable part, and the person is
+    // told (damaged_audio.hpp). Kept with the analysis in the stick's
+    // ledger too, for the track's details: "?" where the decoder cannot
+    // tell.
     std::string damagedAudioField = "?";
-    if (const std::optional<infrastructure::audio::DecodeDamage> damage =
-            infrastructure::audio::decodeDamageOf(*decoder)) {
+    if (damage) {
         analysis->damagedAudio = damagedAudioFrom(*damage);
         damagedAudioField = damagedAudioLedgerField(analysis->damagedAudio);
     }

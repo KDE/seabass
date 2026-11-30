@@ -317,6 +317,7 @@ int main()
             {"damaged-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t-\t\n")), "damagedAudio is none of"},
             {"damaged-leading-zero", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td0102\n")), "damagedAudio is none of"},
             {"damaged-signed", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td-5\n")), "damagedAudio is none of"},
+            {"damaged-minus-zero", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tu-0\n")), "damagedAudio is none of"},
             {"damaged-wrong-order", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tu5,d3\n")), "damagedAudio is none of"},
             {"damaged-trailing-comma", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td5,\n")), "damagedAudio is none of"},
             {"damaged-letter", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tx5\n")), "damagedAudio is none of"},
@@ -682,7 +683,7 @@ int main()
             check(parseLedgerDamagedAudio(text) == damage, "\"" + text + "\" reads back as written");
         }
         check(formatLedgerDamagedAudio(both(-5, std::nullopt)) == "d0", "a negative time is written as 0");
-        for (const std::string bad : {"?", "", "d", "u", "d01", "d+1", "d-1", "d1,", "u1,d1", "d1,d2", "x1", "d1u2",
+        for (const std::string bad : {"?", "", "d", "u", "d01", "d+1", "d-1", "d1,", "u1,d1", "d1,d2", "x1", "d1u2", "d-0", "u-0", "d0,u-0",
                                       " d1"}) {
             check(!parseLedgerDamagedAudio(bad), "\"" + bad + "\" is unknown or not the form");
         }

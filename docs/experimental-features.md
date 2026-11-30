@@ -302,7 +302,9 @@ from day one.
 
   Since format 2 (2026-11-30) it also keeps what Seabass said of a track
   whose audio file was damaged (analysed from the part that could be
-  read), which the track's details show. A ledger of format 1, written by
+  read), which the track's details show. Restore original analysis
+  keeps it where a library still holds Seabass's grid of that track, and
+  takes it away with the entry where none does. A ledger of format 1, written by
   development builds only, is treated as damaged like any other format:
   the next save that records an analysis moves it aside and starts a new
   one, so the tracks it listed are no longer known as Seabass's.

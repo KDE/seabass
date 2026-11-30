@@ -156,11 +156,13 @@ bool isKeyMarginText(std::string_view text)
 }
 
 // A time in ms as damagedAudio writes it: digits, no sign, no leading
-// zero but for "0" itself.
+// zero but for "0" itself. A minus is refused before it is parsed, since
+// "-0" parses as 0.
 std::optional<std::int64_t> parseMs(std::string_view text)
 {
     std::int64_t ms = 0;
-    if (!parseInteger(text, ms) || ms < 0 || (text.size() > 1 && text.front() == '0')) {
+    if (text.empty() || text.front() == '-' || !parseInteger(text, ms) || ms < 0
+        || (text.size() > 1 && text.front() == '0')) {
         return std::nullopt;
     }
     return ms;

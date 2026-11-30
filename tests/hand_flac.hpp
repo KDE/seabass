@@ -237,6 +237,37 @@ inline bool breakFrame(const std::string &path, std::size_t index)
     return writeAllBytes(path, bytes);
 }
 
+// The same damage in every `step`-th frame from `from` up to `to` (not
+// included), in one pass over the file, each broken frame's CRC-16
+// written anew over it. With step 1, FFmpeg's FLAC parser takes the whole
+// broken run for one packet, which its decoder refuses once (measured
+// with lavc 60); with step 2 each broken frame is refused on its own (with
+// the good one after it), as a decoder meets a file broken all along from
+// some point on: that is how a test reaches the most damaged packets a
+// decoder takes.
+inline bool breakFrames(const std::string &path, std::size_t from, std::size_t to, std::size_t step = 1)
+{
+    std::string bytes = readAllBytes(path);
+    const std::vector<FrameHeader> headers = frameHeaders(bytes);
+    if (from >= to || to > headers.size() || step == 0) {
+        return false;
+    }
+    auto *b = reinterpret_cast<std::uint8_t *>(bytes.data());
+    for (std::size_t index = from; index < to; index += step) {
+        const std::size_t start = headers[index].offset;
+        const std::size_t subframe = start + headers[index].length;
+        const std::size_t end = index + 1 < headers.size() ? headers[index + 1].offset : bytes.size();
+        if (subframe + 2 >= end) {
+            return false;
+        }
+        b[subframe] = static_cast<std::uint8_t>(b[subframe] | 0x80);
+        const std::uint16_t crc = flacCrc16(b + start, end - 2 - start);
+        b[end - 2] = static_cast<std::uint8_t>(crc >> 8);
+        b[end - 1] = static_cast<std::uint8_t>(crc & 0xFF);
+    }
+    return writeAllBytes(path, bytes);
+}
+
 // The file cut right before frame `index`: whole frames only, fewer of
 // them, while STREAMINFO still states the whole length.
 inline bool cutBeforeFrame(const std::string &path, std::size_t index)

@@ -54,7 +54,7 @@
 //     rather than the new tempo going onto a row whose analysis files
 //     nobody looked at.
 // 15. Restore of a track whose Engine row keeps Seabass's grid: the entry
-//     stays for Engine, what was said of its audio cleared.
+//     stays for Engine, what was said of its audio with it.
 // 14. Analyse again of a track one of whose rows names, since it was
 //     staged, an analysis file that was not the track's: nothing written,
 //     and the save's summary says why.
@@ -1109,8 +1109,8 @@ int main(int argc, char **argv)
     // 15. Restore of a track whose Engine row keeps Seabass's grid (nothing
     //     of the player's analysis kept for it): rekordbox's analysis back,
     //     the ledger entry kept for Engine, and what was said of its audio
-    //     no longer said: the remark is about Seabass's analysis, which the
-    //     track no longer holds in rekordbox.
+    //     kept with it: Engine's grid is still the one made from that
+    //     decode.
     {
         writeBeatWav(computer / "k five.wav", 40, 120.0);
         require(importer.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "k five.wav")},
@@ -1166,9 +1166,9 @@ int main(int argc, char **argv)
         const local::AnalysisLedgerEntry &entry = after.at(keyOf(name));
         require(entry.rekordboxGrid.empty() && !entry.engineGrid.empty(),
                 "15: rekordbox's grid no longer Seabass's, Engine's still");
-        require(entry.damagedAudio == "?", "15: nothing said of the audio any more, got " + entry.damagedAudio);
+        require(entry.damagedAudio == "d1000", "15: what was said of the audio kept, got " + entry.damagedAudio);
         std::cout << "case 15 (a restore that leaves Engine Seabass's grid: the entry stays, the remark on the "
-                     "audio cleared) OK\n";
+                     "audio with it) OK\n";
     }
 
     // 11. A stick that goes takes its counts along, told by the

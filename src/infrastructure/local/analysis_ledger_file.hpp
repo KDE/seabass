@@ -78,14 +78,15 @@
 //   text, and is kept as the text, never read back as a number.
 // - damagedAudio: what Seabass said of the audio file the analysis was
 //   made from (gui/edit/damaged_audio.hpp), shown with the track's
-//   details: "?" not known (the decoder could not tell, or a format 1
-//   line), "-" nothing to say, "d<ms>" damaged at that place in the
+//   details: "?" not known (the decoder could not tell), "-" nothing to
+//   say, "d<ms>" damaged at that place in the
 //   decoded audio with sound after it (the grid after it may be off),
 //   "u<ms>" unreadable from there (analysed up to there), "d<ms>,u<ms>"
 //   both. ms as a plain decimal integer, no sign and no leading zero.
 //   It is the verdict of the rule when the analysis was made, not the
-//   decoder's counts. Restore original analysis sets "?": the remark is
-//   about Seabass's analysis, which the track no longer holds.
+//   decoder's counts. Restore original analysis leaves it as it is where
+//   a library keeps Seabass's grid, and takes the entry away, the field
+//   with it, where none does.
 //
 // Text fields (the key, libraryVersion, the pathKey) escape tab, newline
 // and backslash as \t \n \\, BackupManifest's rule and helpers. Every

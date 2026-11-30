@@ -31,12 +31,14 @@ int importAnalysisJobs();
 // makes grid, tempo, key and waveform. The track is never held whole, so a
 // recorded mix of some hours is analysed like any track: 50 MB and
 // 3.5 MB a minute (analysis_resources.hpp). Null when the file cannot be
-// decoded, was cut short by a decode error, or this build has no
-// decoder, or went on decoding past ImportAnalysisMaxSeconds. A grid the
-// analyser could not make leaves the waveform alone in the result. A file
-// whose decoder left damage out, or ended early without an error, is
-// analysed from what was read as before, and the result says so
-// (ImportAnalysis::damagedAudio) where the decoder can tell.
+// decoded, was cut short by an error that is not the audio's own damage
+// (or by damage before ImportAnalysisShortestReadSeconds), or this build
+// has no decoder, or went on decoding past ImportAnalysisMaxSeconds. A
+// grid the analyser could not make leaves the waveform alone in the
+// result. A file whose decoder left damage out, ended early without an
+// error, or gave up on too much damage is analysed from what was read,
+// and the result says so (ImportAnalysis::damagedAudio) where the decoder
+// can tell.
 //
 // Needs a QCoreApplication; through QtMultimediaPcmSource it runs a
 // nested event loop in the calling thread. Throws
@@ -52,6 +54,19 @@ std::shared_ptr<const ImportAnalysis> analyseForImport(const std::string &audioF
 // A file that goes on decoding past a day of audio is broken, not a
 // recording: its analysis is given up, so it cannot run for ever.
 inline constexpr double ImportAnalysisMaxSeconds = 24.0 * 3600.0;
+
+// The app's own decoder ends a decode with an error once more than this
+// many packets were refused as damaged (MostDamagedPackets in
+// infrastructure/audio/ffmpeg_audio_reader.cpp, which is not to change
+// without this): a decode that ended on an error after more damage than
+// this ended for its damage, and is analysed from what was read.
+inline constexpr int ImportAnalysisMostDamagedPackets = 1000;
+
+// Less audio than this read before such a stop is not analysed: a grid,
+// a tempo and a key need some bars to go by (the analyser gives a grid
+// from about this much), and a file that is damaged from its first
+// seconds is not a track with a damaged part.
+inline constexpr double ImportAnalysisShortestReadSeconds = 10.0;
 
 // analyseForImport() with what it takes from the computer given: `open`
 // opens the file's decoder (after the gate let the track in, and after the

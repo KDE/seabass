@@ -70,9 +70,26 @@ std::string damagedAudioRemarkOf(const std::string &libraryPath, const std::stri
         if (ec) {
             return {};
         }
-        std::lock_guard<std::mutex> lock(cacheMutex());
-        auto known = cache().find(root);
-        if (known == cache().end() || known->second.size != size || known->second.written != written) {
+        // The cache is asked and filled under its lock; the ledger is read
+        // without it, so a stick that stops answering holds up its own
+        // look-up only, never one of another stick. Two look-ups of the same
+        // changed ledger at once both read it, and the second's copy takes
+        // the first's place: the same file, the same answer.
+        const auto lookUp = [&key](const ReadLedger &ledger) -> std::optional<std::string> {
+            const auto found = ledger.said.find(key);
+            return found == ledger.said.end() ? std::nullopt : std::optional<std::string>(found->second);
+        };
+        std::optional<std::string> field;
+        bool known = false;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex());
+            const auto cached = cache().find(root);
+            if (cached != cache().end() && cached->second.size == size && cached->second.written == written) {
+                known = true;
+                field = lookUp(cached->second);
+            }
+        }
+        if (!known) {
             ReadLedger read;
             read.size = size;
             read.written = written;
@@ -82,13 +99,14 @@ std::string damagedAudioRemarkOf(const std::string &libraryPath, const std::stri
                     read.said.emplace(path, entry.damagedAudio);
                 }
             }
-            known = cache().insert_or_assign(root, std::move(read)).first;
+            field = lookUp(read);
+            std::lock_guard<std::mutex> lock(cacheMutex());
+            cache().insert_or_assign(root, std::move(read));
         }
-        const auto found = known->second.said.find(key);
-        if (found == known->second.said.end()) {
+        if (!field) {
             return {};
         }
-        const std::optional<DamagedAudio> damaged = damagedAudioFromLedgerField(found->second);
+        const std::optional<DamagedAudio> damaged = damagedAudioFromLedgerField(*field);
         return damaged ? damagedAudioSentence(*damaged) : std::string();
     } catch (const std::exception &) {
         return {};

@@ -3850,7 +3850,10 @@ int main(int argc, char **argv)
             assert(recorded.count(middleKey) == 1 && recorded.count(intactKey) == 1);
             std::cerr << "  ledger: " << recorded.at(middleKey).damagedAudio << " / " << recorded.at(intactKey).damagedAudio
                       << std::endl;
-            assert(recorded.at(middleKey).damagedAudio == "d23219");
+            // 1000 frames of 1024 at 44.1 kHz: 23.22 s, held to a frame or
+            // so, as another FFmpeg may count the broken frame elsewhere.
+            const auto placed = damagedAudioFromLedgerField(recorded.at(middleKey).damagedAudio);
+            assert(placed && placed->damagedAtSeconds && std::abs(*placed->damagedAtSeconds - 23.22) < 0.05);
             assert(recorded.at(intactKey).damagedAudio == "-");
             assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), middleOnStick)
                    == "Audio damaged at 0:23: the beat grid after it may be off.");
@@ -3910,7 +3913,9 @@ int main(int argc, char **argv)
             assert(summary.value("notes").toString().contains(note) == tells);
             if (tells) {
                 const infrastructure::local::AnalysisLedger rewritten = ledgerNow();
-                assert(rewritten.at(middleKey).damagedAudio == "d23219");
+                const auto rewrittenPlace = damagedAudioFromLedgerField(rewritten.at(middleKey).damagedAudio);
+                assert(rewrittenPlace && rewrittenPlace->damagedAtSeconds
+                       && std::abs(*rewrittenPlace->damagedAtSeconds - 23.22) < 0.05);
                 assert(rewritten.at(intactKey).damagedAudio == "-");
                 assert(damagedAudioRemarkOf(pathToUtf8(stick.pioneer), intactOnStick).empty()
                        && "the details say nothing of the intact track again");

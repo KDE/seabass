@@ -14,6 +14,8 @@
 // 5. A source that says its decode met damage: the analysis is made all
 //    the same and carries what is said (ImportAnalysis::damagedAudio); one
 //    that cannot tell (case 1's) carries nothing.
+// 6. A decoder that gave up on its damage: analysed from 17.8 s read,
+//    refused from 4.5 s, and the same error with less damage refused.
 
 #include <algorithm>
 #include <cassert>
@@ -193,6 +195,51 @@ int main()
         assert(!analysis->damagedAudio->unreadableFromSeconds);
         assert(gate.inHand() == 0);
         std::cout << "case 5 (a source that met damage: analysed, and the damage carried with the place) OK\n";
+    }
+    {
+        // A decoder that gave up on its damage (an error, past the most
+        // damaged packets it takes): analysed from what was read where
+        // that is enough, refused where it is not; the same error without
+        // that much damage is refused as any other.
+        const auto stopped = [&](double seconds, int reads, int damagedPackets) {
+            ToneSource source(seconds, reads, ToneSource::Then::Fail);
+            const application::CancellationToken cancel;
+            return analyseSourceForImport(
+                noFile,
+                [&source, damagedPackets]() {
+                    struct GaveUp : domain::PcmSource, infrastructure::audio::DecodeDamageReporting
+                    {
+                        ToneSource *source;
+                        int packets;
+                        GaveUp(ToneSource *s, int p) : source(s), packets(p) {}
+                        int sampleRate() const override { return source->sampleRate(); }
+                        std::size_t read(std::span<float> out) override { return source->read(out); }
+                        std::string error() const override { return source->error(); }
+                        std::optional<infrastructure::audio::DecodeDamage> decodeDamage() const override
+                        {
+                            infrastructure::audio::DecodeDamage met;
+                            met.sampleRate = Rate;
+                            met.damagedPackets = packets;
+                            met.firstDamageAtFrame = met.lastDamageAtFrame = source->samplesGiven;
+                            met.decodedFrames = source->samplesGiven;
+                            met.stoppedOnError = true;
+                            return met;
+                        }
+                    };
+                    return std::unique_ptr<domain::PcmSource>(std::make_unique<GaveUp>(&source, damagedPackets));
+                },
+                cancel, {}, gate, ImportAnalysisMaxSeconds);
+        };
+        // Twelve pieces of 65,536 samples: 17.8 s read.
+        const auto enough = stopped(60.0, 12, ImportAnalysisMostDamagedPackets + 1);
+        assert(enough && enough->damagedAudio && enough->damagedAudio->unreadableFromSeconds
+               && "a decode given up on its damage after enough audio is analysed, and said");
+        // Three pieces: 4.5 s, under ImportAnalysisShortestReadSeconds.
+        assert(!stopped(60.0, 3, ImportAnalysisMostDamagedPackets + 1) && "too little read: refused");
+        assert(!stopped(60.0, 12, ImportAnalysisMostDamagedPackets) && "an error that is not that stop: refused");
+        assert(gate.inHand() == 0);
+        std::cout << "case 6 (a decode given up on its damage: analysed from enough audio, refused from too little, "
+                     "and any other error refused) OK\n";
     }
     std::cout << "track_import_analysis_test: all cases passed\n";
     return 0;

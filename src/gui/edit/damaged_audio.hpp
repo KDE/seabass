@@ -70,8 +70,12 @@ struct DamagedAudio
 // far short of an estimated one (DamagedAudioEndedEarlyOfEstimate*).
 // Nothing for damage at the very end alone (nothing after it is shifted)
 // that leaves the decode about as long as stated, and nothing for a decode
-// short of an estimate without damage at its end. Unknown damage (Qt Multimedia's decoder) never gets here: the
-// caller has no DecodeDamage then, and says nothing either.
+// short of an estimate without damage at its end. A decode that stopped
+// on an error reaches the person only where the analysis was made of what
+// was read (analyseSourceForImport(): the decoder gave up on too much
+// damage, after enough audio). Unknown damage (Qt Multimedia's decoder)
+// never gets here: the caller has no DecodeDamage then, and says nothing
+// either.
 std::optional<DamagedAudio> damagedAudioFrom(const infrastructure::audio::DecodeDamage &damage);
 
 // A time in the track as a DJ reads it: "1:42", "1:02:03" past an hour.

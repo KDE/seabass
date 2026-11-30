@@ -1311,12 +1311,11 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         const auto *ledger = saveAnalysisLedger(ctx, stickRoot);
         const auto entry = ledger ? ledger->find(key) : infrastructure::local::AnalysisLedger::const_iterator{};
         if (ledger && entry != ledger->end()) {
+            // What was said of the audio stays with the entry: a library
+            // that keeps Seabass's grid keeps the grid made from that
+            // decode. Where no library keeps it, the entry goes, the remark
+            // with it.
             infrastructure::local::AnalysisLedgerEntry next = entry->second;
-            // What was said of the audio is a remark on Seabass's
-            // analysis, which this track no longer holds whole: unknown
-            // from now on, and the details say nothing. Analyse again
-            // says it anew.
-            next.damagedAudio = "?";
             if (rekordboxRestored) {
                 next.rekordboxGrid.clear();
             }
