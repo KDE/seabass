@@ -70,6 +70,41 @@ private:
     std::unique_ptr<State> m_state;
 };
 
+// What is at `path`, told without following it: a folder of its own, a
+// link of any kind, or something else (a file, nothing at all).
+//
+// Asked of the system directly rather than of std::filesystem, because
+// the standard libraries Seabass is built with do not agree on what a
+// link is. MSVC's reports a directory junction as the non-standard
+// file_type::junction, neither a symlink nor a directory, while its
+// directory_entry::is_directory() follows one; MinGW's libstdc++ sees no
+// links at all on Windows (its lstat is stat), so is_symlink() is never
+// true there and every walk goes through. A tree walk or a deletion that
+// trusts any of those can leave the stick and act on the folder a link
+// points at.
+//
+// On Windows any entry carrying FILE_ATTRIBUTE_REPARSE_POINT is a Link:
+// junctions, directory symlinks and volume mount points, and also cloud
+// placeholders (a OneDrive folder not yet downloaded). Refusing those is
+// the safe side: what a placeholder holds lives on a server and on the
+// user's other machines, and nothing Seabass walks or deletes belongs in
+// one. Elsewhere it is symlink_status().
+//
+// Never throws. A path that is not there is Other with `ec` clear; `ec`
+// is set only when the system could not say, and then the answer is
+// Other too, so a caller that treats "not a RealFolder" as "keep out"
+// gets the safe answer either way.
+enum class FolderKind
+{
+    RealFolder,
+    Link,
+    Other,
+};
+FolderKind folderKind(const std::filesystem::path &path, std::error_code &ec) noexcept;
+
+// A folder of its own, not a link to one: folderKind() == RealFolder.
+bool isRealFolder(const std::filesystem::path &path, std::error_code &ec) noexcept;
+
 // Deletes `path` and everything under it, deepest first, reaching every
 // entry through longPathSafe() and listing through DirectoryReader.
 // Returns how many entries were removed.

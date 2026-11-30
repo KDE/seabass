@@ -11,7 +11,9 @@
 #include <cassert>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -21,6 +23,8 @@
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h.
+#include "folder_link.hpp"
 
 using namespace seabass::infrastructure;
 using seabass::application::CancellationToken;
@@ -74,6 +78,23 @@ fs::path freshRoot(const std::string &name)
     std::error_code ec;
     fs::create_directories(root, ec);
     return root;
+}
+
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// A link made the way every test here makes one, or the test fails: a
+// check that cannot make its link has checked nothing.
+void makeLink(const fs::path &target, const fs::path &at)
+{
+    const std::string why = seabass::testing::linkFolder(target, at);
+    if (!why.empty()) {
+        std::cerr << "long_paths_test: " << why << "\n";
+    }
+    assert(why.empty());
 }
 
 }  // namespace
@@ -196,6 +217,62 @@ int main()
 
         removeTreeDeepestFirst(root);
         std::cout << "case 4 (directoryTreeSizeBytes totals a tree past MAX_PATH exactly) OK\n";
+    }
+
+    // ---- folderKind tells a folder of its own from a link (#179) ----
+    // The one question every walk and every deletion on a stick asks
+    // before it goes into a folder. Asked of the system, so a junction
+    // on Windows is a link here as a symlink is on Linux and macOS.
+    {
+        fs::path root = freshRoot("folder_kind");
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside);
+        writeThrough(outside / "kept.mp3", "the user's own file");
+        writeThrough(root / "file.txt", "a file");
+        fs::create_directories(root / "real");
+
+        makeLink(outside, root / "to-folder");
+        makeLink(root / "file.txt", root / "to-file");
+        fs::create_directories(root / "gone");
+        makeLink(root / "gone", root / "dangling");
+        fs::remove(root / "gone");
+
+        std::error_code ec;
+        assert(folderKind(root / "real", ec) == FolderKind::RealFolder && !ec);
+        assert(isRealFolder(root / "real", ec) && !ec);
+        assert(folderKind(root / "to-folder", ec) == FolderKind::Link && !ec);
+        assert(!isRealFolder(root / "to-folder", ec) && !ec);
+        assert(folderKind(root / "to-file", ec) == FolderKind::Link && !ec);
+        assert(folderKind(root / "dangling", ec) == FolderKind::Link && !ec);
+        assert(folderKind(root / "file.txt", ec) == FolderKind::Other && !ec);
+        assert(folderKind(root / "missing", ec) == FolderKind::Other && !ec);
+        assert(!isRealFolder(root / "missing", ec) && !ec);
+        // A trailing separator asks the system about what a name leads to
+        // (lstat of "to-folder/" follows the link): folderKind answers for
+        // the name all the same.
+        assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "to-folder") + "/"), ec) == FolderKind::Link
+               && !ec);
+        assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "to-folder") + "//"), ec) == FolderKind::Link
+               && !ec);
+        assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "real") + "/"), ec)
+                   == FolderKind::RealFolder
+               && !ec);
+        // A root's own separator stays: "/" (or the drive's root) is a folder.
+        assert(folderKind(fs::path(root.root_name()) / root.root_directory(), ec) == FolderKind::RealFolder && !ec);
+        // A folder past MAX_PATH is still a folder: the question goes
+        // through longPathSafe() like every other.
+        const fs::path deep = makeDeepTree(root / "deep");
+        assert(folderKind(deep, ec) == FolderKind::RealFolder && !ec);
+
+        for (const char *name : {"to-folder", "to-file", "dangling"}) {
+            const std::string why = seabass::testing::unlinkFolder(root / name);
+            assert(why.empty());
+        }
+        assert(bytesOf(outside / "kept.mp3") == "the user's own file");
+        assert(bytesOf(root / "file.txt") == "a file");
+        removeTreeDeepestFirst(root);
+        std::cout << "case 5 (folderKind: a folder, links to a folder, to a file and to nothing, a file, "
+                     "nothing) OK\n";
     }
 
     std::cout << "all cases passed\n";

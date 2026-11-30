@@ -1,0 +1,159 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+// A link to a folder, made and taken away by a test, on every platform
+// the tests run on: a symbolic link where anyone may make one, a
+// directory junction on Windows, where a symbolic link needs a right CI
+// cannot count on and a junction needs none. A test that needs a link
+// and skips without one counts as failed, so there is no "cannot make
+// links here" way out.
+
+#include <filesystem>
+#include <string>
+
+#include "../src/infrastructure/paths/utf8_path.hpp"
+
+// Last, so its macros meet none of the headers above.
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <winioctl.h>
+
+#include <cstddef>
+#include <cstring>
+#include <vector>
+#endif
+
+namespace seabass::testing
+{
+
+namespace folder_link_detail
+{
+
+#if defined(_WIN32)
+// `code` taken from GetLastError() before anything else is called, which
+// could change it.
+inline std::string windowsError(const std::string &what, DWORD code)
+{
+    return what + " failed, Windows error " + std::to_string(code);
+}
+
+// The head of a mount-point REPARSE_DATA_BUFFER, as documented for
+// FSCTL_SET_REPARSE_POINT. The SDK's own struct is in the driver kit's
+// ntifs.h, which a MinGW or MSVC user-mode build cannot count on. The two
+// names follow it in PathBuffer, each ended by a NUL the lengths leave out.
+struct MountPointHead
+{
+    DWORD reparseTag;
+    WORD reparseDataLength;
+    WORD reserved;
+    WORD substituteNameOffset;
+    WORD substituteNameLength;
+    WORD printNameOffset;
+    WORD printNameLength;
+};
+static_assert(sizeof(MountPointHead) == 16 && offsetof(MountPointHead, substituteNameOffset) == 8,
+              "the documented mount-point layout");
+// The part of the head reparseDataLength does not count.
+constexpr std::size_t ReparseHeaderBytes = 8;
+#endif
+
+}  // namespace folder_link_detail
+
+// Makes `link` a link to the folder `target`: a symbolic link where the
+// system lets anyone make one, a directory junction on Windows, which
+// makes a symbolic link only for a user with a right CI cannot count on
+// and a junction for anyone. Returns why it could not, or nothing.
+inline std::string linkFolder(const std::filesystem::path &target, const std::filesystem::path &link)
+{
+    namespace fs = std::filesystem;
+#if defined(_WIN32)
+    using namespace folder_link_detail;
+    // The target as the system names it: absolute, backslashes, no
+    // "\\?\" (the "\??\" below takes its place) and no trailing separator
+    // unless it is a drive's root, which needs it.
+    std::wstring plain = fs::absolute(target).make_preferred().wstring();
+    if (plain.rfind(L"\\\\?\\", 0) == 0) {
+        plain.erase(0, 4);
+    }
+    while (plain.size() > 3 && plain.back() == L'\\') {
+        plain.pop_back();
+    }
+    const std::wstring substitute = L"\\??\\" + plain;
+    const std::size_t substituteBytes = substitute.size() * sizeof(wchar_t);
+    const std::size_t printBytes = plain.size() * sizeof(wchar_t);
+    // Both names and their NULs after the four offset and length fields.
+    const std::size_t dataBytes = 4 * sizeof(WORD) + substituteBytes + sizeof(wchar_t) + printBytes + sizeof(wchar_t);
+    if (ReparseHeaderBytes + dataBytes > MAXIMUM_REPARSE_DATA_BUFFER_SIZE) {
+        return "the junction's target is too long for its reparse data";
+    }
+    MountPointHead head{};
+    head.reparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+    head.reparseDataLength = static_cast<WORD>(dataBytes);
+    head.substituteNameOffset = 0;
+    head.substituteNameLength = static_cast<WORD>(substituteBytes);
+    head.printNameOffset = static_cast<WORD>(substituteBytes + sizeof(wchar_t));
+    head.printNameLength = static_cast<WORD>(printBytes);
+    std::vector<unsigned char> buffer(ReparseHeaderBytes + dataBytes, 0);
+    std::memcpy(buffer.data(), &head, sizeof head);
+    std::memcpy(buffer.data() + sizeof head, substitute.c_str(), substituteBytes);
+    std::memcpy(buffer.data() + sizeof head + head.printNameOffset, plain.c_str(), printBytes);
+
+    std::error_code ec;
+    if (!fs::create_directory(link, ec) || ec) {
+        return "making the junction's folder " + pathToUtf8(link) + ": " + (ec ? ec.message() : "it is there already");
+    }
+    const HANDLE folder = ::CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (folder == INVALID_HANDLE_VALUE) {
+        const DWORD code = ::GetLastError();
+        const std::string why = windowsError("opening the junction's folder", code);
+        ::RemoveDirectoryW(link.c_str());
+        return why;
+    }
+    DWORD returned = 0;
+    const BOOL set = ::DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, buffer.data(), static_cast<DWORD>(buffer.size()),
+                                       nullptr, 0, &returned, nullptr);
+    const DWORD code = set ? 0 : ::GetLastError();
+    const std::string why = set ? std::string() : windowsError("FSCTL_SET_REPARSE_POINT", code);
+    ::CloseHandle(folder);
+    if (!set) {
+        ::RemoveDirectoryW(link.c_str());
+    }
+    return why;
+#else
+    std::error_code ec;
+    fs::create_directory_symlink(target, link, ec);
+    return ec ? "making the link " + pathToUtf8(link) + ": " + ec.message() : std::string();
+#endif
+}
+
+// Takes away the link itself, never what it points at. A junction is
+// removed as the empty folder it is to RemoveDirectoryW; std::filesystem
+// is not asked, because libstdc++ on Windows does not know a junction for
+// a link and a recursive remove would go through it into the stick.
+inline std::string unlinkFolder(const std::filesystem::path &link)
+{
+#if defined(_WIN32)
+    using folder_link_detail::windowsError;
+    if (::RemoveDirectoryW(link.c_str())) {
+        return {};
+    }
+    const DWORD code = ::GetLastError();
+    return windowsError("removing the junction " + pathToUtf8(link), code);
+#else
+    std::error_code ec;
+    std::filesystem::remove(link, ec);
+    return ec ? "removing the link " + pathToUtf8(link) + ": " + ec.message() : std::string();
+#endif
+}
+
+}  // namespace seabass::testing
