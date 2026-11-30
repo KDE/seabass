@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "application/path_key.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/long_paths.hpp"
 
@@ -109,6 +110,90 @@ std::string normalStickRoot(const std::string &stickRoot)
 std::string normalStickRootForCatalogPath(const std::string &catalogPath)
 {
     return normalStickRoot(pathToUtf8(pathFromUtf8(normalStickRoot(catalogPath)).parent_path()));
+}
+
+namespace
+{
+
+// `path` without the "\\?\" prefix longPathSafe() puts on a long path,
+// "\\?\UNC\server" back to "\\server", so a prefixed and a plain spelling
+// of one place have the same names. The path itself elsewhere.
+fs::path withoutLongPathPrefix(const fs::path &path)
+{
+#if defined(_WIN32)
+    const std::wstring &native = path.native();
+    if (native.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+        return fs::path(L"\\\\" + native.substr(8));
+    }
+    if (native.rfind(L"\\\\?\\", 0) == 0) {
+        return fs::path(native.substr(4));
+    }
+#endif
+    return path;
+}
+
+// The names of `path` made lexically normal, root name and root directory
+// first where it has them, without the empty name a trailing separator
+// leaves.
+std::vector<fs::path> lexicalNames(const fs::path &path)
+{
+    std::vector<fs::path> names;
+    for (const fs::path &name : path.lexically_normal()) {
+        if (!name.empty()) {
+            names.push_back(name);
+        }
+    }
+    return names;
+}
+
+}  // namespace
+
+std::optional<std::string> spellingBelowStickRoot(const std::string &stickRoot, const std::string &file)
+{
+    try {
+        fs::path rootPath = withoutLongPathPrefix(pathFromUtf8(stickRoot));
+        const fs::path filePath = withoutLongPathPrefix(pathFromUtf8(file));
+        // A bare drive ("D:") handed over as a stick root means the drive's
+        // root, as a stick on Windows is one. Only Windows paths have a
+        // root name.
+        if (rootPath.has_root_name() && !rootPath.has_root_directory() && !rootPath.has_relative_path()) {
+            rootPath += fs::path::preferred_separator;
+        }
+        // Otherwise a path with a root directory and one without are not
+        // one place: "D:x" is below drive D's current folder.
+        if (rootPath.has_root_directory() != filePath.has_root_directory()) {
+            return std::nullopt;
+        }
+        const std::vector<fs::path> root = lexicalNames(rootPath);
+        const std::vector<fs::path> names = lexicalNames(filePath);
+        if (root.empty() || names.size() <= root.size()) {
+            return std::nullopt;
+        }
+        // The root's names by key: the root is the caller's and the stick
+        // is one place however its letters were handed over. What is below
+        // it is the stored spelling, and keeps the file's own letters.
+        for (std::size_t i = 0; i < root.size(); ++i) {
+            const std::string ours = pathToGenericUtf8(root[i]);
+            const std::string theirs = pathToGenericUtf8(names[i]);
+            if (ours != theirs && application::normalizedPathKey(ours) != application::normalizedPathKey(theirs)) {
+                return std::nullopt;
+            }
+        }
+        std::string below;
+        for (std::size_t i = root.size(); i < names.size(); ++i) {
+            const std::string name = pathToUtf8(names[i]);
+            // A relative path climbing above where it starts keeps its
+            // ".." when made normal: not below the root.
+            if (name == "..") {
+                return std::nullopt;
+            }
+            below += "/" + name;
+        }
+        return below;
+    } catch (const std::exception &) {
+        // A path that is not UTF-8, or no memory to spell it.
+        return std::nullopt;
+    }
 }
 
 namespace

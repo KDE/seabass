@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -92,6 +93,67 @@ int main()
             return 1;
         }
         std::cout << "case 3b (a stick root has one spelling, however it was handed over) OK\n";
+    }
+
+    // A file's spelling below the stick root is made from the two strings
+    // (#180): the names below the root keep the caller's letters, the
+    // root's own are compared by key and cut off by count. Through
+    // std::filesystem::relative() the names were the disk's on Windows
+    // under MSVC, and a root in other letters than the file's climbed out
+    // with "..". Paths that are not there, so nothing could be asked of
+    // the filesystem; keyed_row_lookup_test (section 15) has the link.
+    {
+        int bad = 0;
+        const auto expect = [&bad](const std::string &root, const std::string &file,
+                                   const std::optional<std::string> &want) {
+            const std::optional<std::string> got = spellingBelowStickRoot(root, file);
+            if (got != want) {
+                std::cerr << "FAIL: spellingBelowStickRoot(\"" << root << "\", \"" << file << "\") gave "
+                          << (got ? "\"" + *got + "\"" : std::string("none")) << ", want "
+                          << (want ? "\"" + *want + "\"" : std::string("none")) << "\n";
+                ++bad;
+            }
+        };
+        const std::optional<std::string> none;
+#if defined(_WIN32)
+        expect("D:\\", "D:\\Contents\\Abba\\a.mp3", "/Contents/Abba/a.mp3");
+        // The caller's letters below the root, whatever the root's are.
+        expect("d:/", "D:/contents/ABBA/A.mp3", "/contents/ABBA/A.mp3");
+        expect("E:\\sticks\\stick\\", "e:/Sticks/STICK/Contents/a.mp3", "/Contents/a.mp3");
+        // A bare drive is its root.
+        expect("D:", "D:\\Contents\\a.mp3", "/Contents/a.mp3");
+        // Either separator, "." and "..".
+        expect("D:/", "D:\\/Contents/./x/../a.mp3", "/Contents/a.mp3");
+        // The long-path prefix on either side.
+        expect("D:\\", "\\\\?\\D:\\Contents\\a.mp3", "/Contents/a.mp3");
+        expect("\\\\?\\E:\\sticks\\STICK", "E:/sticks/STICK/Contents/a.mp3", "/Contents/a.mp3");
+        // Not below the root.
+        expect("D:\\", "E:\\Contents\\a.mp3", none);
+        expect("D:\\", "D:Contents\\a.mp3", none);
+        expect("E:\\sticks\\STICK", "E:\\sticks\\STICK2\\a.mp3", none);
+        expect("E:\\sticks\\STICK", "E:\\sticks\\STICK\\..\\OTHER\\a.mp3", none);
+        expect("E:\\sticks\\STICK\\", "E:\\sticks\\STICK", none);
+#else
+        expect("/media/dj/RV2", "/media/dj/RV2/Contents/Abba/a.mp3", "/Contents/Abba/a.mp3");
+        // The caller's letters below the root, whatever the root's are.
+        expect("/media/dj/RV2", "/media/dj/RV2/contents/ABBA/A.mp3", "/contents/ABBA/A.mp3");
+        expect("/media/dj/rv2", "/media/dj/RV2/Contents/a.mp3", "/Contents/a.mp3");
+        // A trailing separator, "." and "..", in either path.
+        expect("/media/dj/RV2/", "/media/dj/RV2/Contents/a.mp3", "/Contents/a.mp3");
+        expect("/media/./dj/RV2/x/..", "/media/dj/RV2//Contents/./x/../a.mp3", "/Contents/a.mp3");
+        // A stick mounted at "/".
+        expect("/", "/Contents/a.mp3", "/Contents/a.mp3");
+        // Not below the root.
+        expect("/media/dj/RV2", "/media/dj/RV3/Contents/a.mp3", none);
+        expect("/media/dj/RV2", "/media/dj/RV22/a.mp3", none);
+        expect("/media/dj/RV2", "/media/dj/RV2/../OTHER/a.mp3", none);
+        expect("/media/dj/RV2", "Contents/a.mp3", none);
+        expect("/media/dj/RV2/", "/media/dj/RV2", none);
+#endif
+        if (bad) {
+            return 1;
+        }
+        std::cout << "case 3c (a file's spelling below the stick root is the caller's) OK\n";
     }
 
     // SEABASS_HOME exists so a test run can never write into the real

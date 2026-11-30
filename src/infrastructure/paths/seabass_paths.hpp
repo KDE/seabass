@@ -62,6 +62,27 @@ std::string normalStickRoot(const std::string &stickRoot);
 // "STICK/./PIONEER" is "STICK/.".
 std::string normalStickRootForCatalogPath(const std::string &catalogPath);
 
+// `file` below the stick root `stickRoot` as export.pdb and OneLibrary
+// store a path: "/" and `file`'s own names below the root joined by "/"
+// ("/Contents/Artist/a.mp3"). nullopt when `file` is not below the root,
+// is the root itself, or a path cannot be read. Never throws.
+//
+// From the two strings alone, never the filesystem (#180): asking it,
+// as std::filesystem::relative() does through weakly_canonical(), gives
+// the disk's letter case on Windows (MSVC) and macOS and a link's target
+// wherever links are followed, so a lookup by that spelling found the
+// row in the disk's spelling where the caller asked for the row in its
+// own, and found it on one platform and not on another. The names below
+// the root keep the caller's letters; the root's names are compared by
+// application::normalizedPathKey and cut off by count, so "d:\", "D:/"
+// or a root folder in another letter case is the same root. Both paths
+// are taken lexically normal ("." and ".." resolved as names, a trailing
+// separator dropped), and on Windows without the "\\?\" prefix
+// longPathSafe() puts on a long path. A root given through a link and a
+// file given through its target (or the other way round) are two
+// places here, as they are to the key lookups.
+std::optional<std::string> spellingBelowStickRoot(const std::string &stickRoot, const std::string &file);
+
 // The names folders on the stick list, each folder read once and kept
 // (#152): for sameFileOnStick(), by a lookup that asks it of many rows.
 // Kept as long as its owner is; sameFileOnStick() trusts a kept listing
