@@ -162,6 +162,10 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
         SqliteReadOutcome outcome;
         try {
             SqlCipherDb db(lib, dbPath, readOnly);
+            // recoverPendingJournal() does the waiting here, trying again
+            // every 25 ms until its own deadline: a read-only
+            // connection's wait of its own would stretch each try.
+            (void)lib.busyTimeout(db.handle(), 0);
             try {
                 db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
                 SqlCipherStatement read(db, "SELECT count(*) FROM sqlite_master");

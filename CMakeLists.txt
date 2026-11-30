@@ -4172,6 +4172,21 @@ if(NOT WIN32)
 endif()
 add_test(NAME onelibrary_reader_test COMMAND onelibrary_reader_test)
 
+# Reads of OneLibrary at the same moment all get their rows: a read
+# waits for the first connection to recover the write-ahead log
+# (SqlCipherDb::ReadBusyTimeoutMs), it is not refused with "database is
+# locked"; and SQLCipher is started before any thread can use it (#174).
+add_executable(onelibrary_reads_together_test tests/onelibrary_reads_together_test.cpp)
+target_link_libraries(onelibrary_reads_together_test PRIVATE seabass_core_testing Threads::Threads)
+target_include_directories(onelibrary_reads_together_test PRIVATE src tests)
+target_link_libraries(onelibrary_reads_together_test PRIVATE ZLIB::ZLIB)
+if(NOT WIN32)
+    target_link_libraries(onelibrary_reads_together_test PRIVATE ${CMAKE_DL_LIBS})
+endif()
+add_test(NAME onelibrary_reads_together_test COMMAND onelibrary_reads_together_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(onelibrary_reads_together_test PROPERTIES LABELS "integration")
+
 # Issue #59: OneLibrary's cues are its analysis files', read, written and
 # paired for Sync as such, on a copy of the anonymized fixture.
 add_executable(onelibrary_anlz_cues_test tests/onelibrary_anlz_cues_test.cpp)
