@@ -123,7 +123,15 @@ std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot
 
 std::vector<std::string> analysisFileSetKeys(const std::string &analyzePath)
 {
-    const std::string key = application::normalizedPathKey(analyzePath);
+    std::string key = application::normalizedPathKey(analyzePath);
+    // A path stored with another prefix (a drive letter, no leading slash)
+    // names the same file below the stick's PIONEER folder, which is where
+    // extAnlzPath() and datAnlzPath() cut it too.
+    if (const std::size_t at = key.find("/pioneer/"); at != std::string::npos) {
+        key = key.substr(at);
+    } else if (key.rfind("pioneer/", 0) == 0) {
+        key = "/" + key;
+    }
     for (const std::string tail : {".dat", ".ext", ".2ex"}) {
         if (key.size() > tail.size() && key.compare(key.size() - tail.size(), tail.size(), tail) == 0) {
             const std::string stem = key.substr(0, key.size() - tail.size());

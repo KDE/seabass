@@ -619,6 +619,13 @@ public:
     // a row may name the file, and an answer without it would say no row
     // does.
     std::vector<uint32_t> trackIdsNamingAnalysisFile(const std::string &analyzePath) const;
+    // Throws what the parser threw for the first present track row whose
+    // file_path, else whose analyze_path, cannot be read (the throws of
+    // trackIdsNamingAnalysisFile(), whatever file is asked); nothing on a
+    // table that reads. For a change that has to know before it looks a
+    // row's analysis path up one at a time (findAnlzPathForTrackId(), which
+    // parses the whole file per row). From the row index, as those calls.
+    void checkTrackStringsReadable() const;
     // Every present track row's id and file_path as stored, space padding
     // trimmed, in table order: for a caller that matches rows to a file by
     // its own rule rather than by the exact bytes. Throws as

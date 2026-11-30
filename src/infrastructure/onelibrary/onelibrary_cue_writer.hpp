@@ -300,6 +300,15 @@ public:
     // nothing when there is no such row or it stores none. Reads only, as
     // cueTableOf() does: for a save naming a row in what it says.
     std::optional<std::string> storedPathOf(int64_t contentId);
+    // The content rows whose stored analysis path names the analysis file
+    // `analyzePath` or one of its siblings, by rekordbox::analysisFileSetKeys()
+    // (normalizedPathKey: any letters, the .DAT, .EXT or .2EX, any prefix
+    // before the PIONEER folder), whatever
+    // audio file they name and whether or not the files are on the stick,
+    // oldest first. Reads only, as cueTableOf() does: for a save asking
+    // which rows would show an analysis file it is about to write (#176).
+    // contentIdsSharingFiles() answers a cue mirror's other question.
+    std::vector<int64_t> contentIdsNamingAnalysisSet(const std::string &analyzePath);
 
     // Every analysis file (.EXT and .DAT, absolute) writeCuesForPath()
     // may write for this file path. Empty when OneLibrary does not list

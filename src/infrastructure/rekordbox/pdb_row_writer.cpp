@@ -4173,6 +4173,52 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
     return ids;
 }
 
+void PdbRowWriter::checkTrackStringsReadable() const
+{
+    if (m_format != Format::Export) {
+        throw std::logic_error("tracks live in export.pdb");
+    }
+    if (m_indexed) {
+        const TrackTableIndex &tracks = trackIndex();
+        if (!tracks.unreadablePath.empty()) {
+            std::rethrow_exception(tracks.unreadablePath.begin()->second.error);
+        }
+        if (!tracks.unreadableAnalysis.empty()) {
+            std::rethrow_exception(tracks.unreadableAnalysis.begin()->second.error);
+        }
+        return;
+    }
+    std::exception_ptr pathError;
+    std::exception_ptr analysisError;
+    forEachPresentRowAt(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body, uint32_t, uint32_t) {
+        auto *row = dynamic_cast<Pdb::track_row_t *>(body);
+        if (!row) {
+            return;
+        }
+        try {
+            (void)sqlText(row->file_path());
+        } catch (const std::exception &) {
+            if (!pathError) {
+                pathError = std::current_exception();
+            }
+            return;
+        }
+        try {
+            (void)application::normalizedPathKey(sqlText(row->analyze_path()));
+        } catch (const std::exception &) {
+            if (!analysisError) {
+                analysisError = std::current_exception();
+            }
+        }
+    });
+    if (pathError) {
+        std::rethrow_exception(pathError);
+    }
+    if (analysisError) {
+        std::rethrow_exception(analysisError);
+    }
+}
+
 std::vector<uint32_t> PdbRowWriter::trackIdsNamingAnalysisFile(const std::string &analyzePath) const
 {
     if (m_format != Format::Export) {

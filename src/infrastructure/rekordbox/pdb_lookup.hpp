@@ -72,9 +72,16 @@ std::string trackFilePathOnStick(const std::string &stickRoot, std::string store
 // siblings, the .DAT's first: rekordbox writes a track's analysis as up
 // to three files that differ only in extension (.DAT, .EXT, .2EX:
 // anlzSiblingRelativePath()), and a row names the .DAT for all three. A
-// path of another extension is its one key; an empty path has none. One
+// path of another extension is its one key; an empty path has none. The
+// key starts at the PIONEER folder ("/pioneer/usbanlz/..."), whatever the
+// path stored before it (a drive letter, no leading slash). One
 // definition for every lookup of the rows naming an analysis file
-// (PdbRowWriter::trackIdsNamingAnalysisFile(), the restore's prepare).
+// (PdbRowWriter::trackIdsNamingAnalysisFile(), OneLibraryCueWriter::
+// contentIdsNamingAnalysisSet(), the prepares' rowsByAnalysisFile()).
+// export.pdb's row index keeps each row's analyze_path key as stored, so
+// a row there is found only when it is stored from "/PIONEER/" (as
+// rekordbox and Seabass write every one); the prepares and OneLibrary's
+// lookup also find one stored with another prefix.
 std::vector<std::string> analysisFileSetKeys(const std::string &analyzePath);
 
 // The files export.pdb has a DELETED track row for and no live one: rows

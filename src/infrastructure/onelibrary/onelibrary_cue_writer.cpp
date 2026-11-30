@@ -1042,6 +1042,33 @@ std::vector<domain::CueTableEntry> OneLibraryCueWriter::cueTableOf(int64_t conte
     return readCueTable(writeConnection(), contentId);
 }
 
+std::vector<int64_t> OneLibraryCueWriter::contentIdsNamingAnalysisSet(const std::string &analyzePath)
+{
+    SqlCipherDb &db = writeConnection();
+    const std::vector<std::string> keys = rekordbox::analysisFileSetKeys(analyzePath);
+    std::vector<int64_t> ids;
+    if (keys.empty() || !hasAnalysisPathColumn(db)) {
+        return ids;
+    }
+    // Only the rows whose stored analysis path holds the set's folder can
+    // name it; a folder LIKE cannot fold has every row keyed.
+    SqlCipherStatement scan(db, "SELECT content_id, CAST(analysisDataFilePath AS TEXT) FROM content WHERE "
+                                    + std::string(AnalysisPathLike) + " AND analysisDataFilePath <> '' ORDER BY content_id");
+    scan.bindText(1, likeAnyPathWithPart(parentPartOf(keys.front())).value_or("%"));
+    while (scan.step()) {
+        if (scan.columnIsNull(1)) {
+            continue;
+        }
+        // By the stored path's own set key: any letters, any of the three
+        // files, any prefix before the PIONEER folder.
+        const std::vector<std::string> stored = rekordbox::analysisFileSetKeys(scan.columnText(1));
+        if (!stored.empty() && stored.front() == keys.front()) {
+            ids.push_back(scan.columnInt64(0));
+        }
+    }
+    return ids;
+}
+
 std::optional<std::string> OneLibraryCueWriter::storedPathOf(int64_t contentId)
 {
     SqlCipherStatement find(writeConnection(), "SELECT path FROM content WHERE content_id = ?");
