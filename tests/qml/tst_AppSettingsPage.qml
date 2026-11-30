@@ -114,27 +114,28 @@ TestCase {
     }
 
     // Music: "Copy beat grids/waveforms from rekordbox to Engine when
-    // syncing", both off by default (Sebastian, 2026-11-19), kept across
-    // starts under their own keys, and read back from the policy a sync
-    // reads (AppSettingsController::applySyncAnalysisPolicy).
-    function test_sync_analysis_settings_are_off_by_default_and_persist() {
+    // syncing", both on by default (Sebastian, 2026-11-30, #178), also on
+    // an install that never stored them; one stored off stays off. Kept
+    // across starts under their own keys, and read back from the policy a
+    // sync reads (AppSettingsController::applySyncAnalysisPolicy).
+    function test_sync_analysis_settings_are_on_by_default_and_persist() {
         const grids = controllerFixture.storeRawSetting("music/copyBeatGridsToEngine", undefined);
         const waveforms = controllerFixture.storeRawSetting("music/copyWaveformsToEngine", undefined);
         const fresh = createTemporaryObject(freshSettingsComponent, testCase);
-        compare(fresh.copyBeatGridsOnSync, false, "beat grids off when nothing is stored");
-        compare(fresh.copyWaveformsOnSync, false, "waveforms off when nothing is stored");
-        fresh.copyBeatGridsOnSync = true;
+        compare(fresh.copyBeatGridsOnSync, true, "beat grids on when nothing is stored");
+        compare(fresh.copyWaveformsOnSync, true, "waveforms on when nothing is stored");
+        fresh.copyBeatGridsOnSync = false;
         const again = createTemporaryObject(freshSettingsComponent, testCase);
-        compare(again.copyBeatGridsOnSync, true, "a new controller reads it back");
-        compare(again.copyWaveformsOnSync, false, "the other one is its own");
-        compare(controllerFixture.storeRawSetting("music/copyBeatGridsToEngine", false), true,
+        compare(again.copyBeatGridsOnSync, false, "a new controller reads the off back");
+        compare(again.copyWaveformsOnSync, true, "the other one is its own");
+        compare(controllerFixture.storeRawSetting("music/copyBeatGridsToEngine", false), false,
                 "stored as music/copyBeatGridsToEngine");
-        again.copyWaveformsOnSync = true;
-        compare(controllerFixture.storeRawSetting("music/copyWaveformsToEngine", false), true,
+        again.copyWaveformsOnSync = false;
+        compare(controllerFixture.storeRawSetting("music/copyWaveformsToEngine", false), false,
                 "stored as music/copyWaveformsToEngine");
         const third = createTemporaryObject(freshSettingsComponent, testCase);
-        compare(third.copyBeatGridsOnSync, false);
-        compare(third.copyWaveformsOnSync, false);
+        compare(third.copyBeatGridsOnSync, false, "an off someone set stays off");
+        compare(third.copyWaveformsOnSync, false, "an off someone set stays off");
         controllerFixture.storeRawSetting("music/copyBeatGridsToEngine", grids);
         controllerFixture.storeRawSetting("music/copyWaveformsToEngine", waveforms);
     }

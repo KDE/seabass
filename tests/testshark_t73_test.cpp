@@ -1346,6 +1346,11 @@ struct AnalysisRun
     QStringList pending;
     // Each staged row's text on the page, by the row's key.
     std::map<QString, QString> stagedText;
+    // What the page says once staged about rekordbox's analysis it does
+    // not copy (#178), and just before the save when something was done
+    // between the two.
+    QString offNote;
+    QString offNoteAtSave;
 };
 
 // The staged rows' texts of every run, switches on or off: the same
@@ -1355,7 +1360,8 @@ std::vector<std::pair<std::string, std::map<QString, QString>>> g_stagedTexts;
 int ridersIn(const QStringList &pending);
 
 AnalysisRun runSyncWith(const std::string &name, std::optional<std::pair<bool, bool>> options, bool analyseB01,
-                        bool lockB01, RekordboxExportSyncController &controller, bool experimental = true)
+                        bool lockB01, RekordboxExportSyncController &controller, bool experimental = true,
+                        const std::function<void()> &betweenStageAndSave = {})
 {
     AnalysisRun run;
     run.stick = makeStick(name, "m-before-R3.db", "rekordbox-baseline-export40.tsv.gz");
@@ -1389,6 +1395,7 @@ AnalysisRun runSyncWith(const std::string &name, std::optional<std::pair<bool, b
     assert(controller.stagedCount() == 24);
     LibraryEditSession *session = sessionOf(run.stick);
     run.pending = session->pendingDescriptions();
+    run.offNote = controller.analysisOffNote();
     // Every staged row says its own change: one of the save's lines, never
     // an analysis rider's (the riders sit among the changes, before the
     // deletes and removals, and stage no row of their own).
@@ -1412,7 +1419,13 @@ AnalysisRun runSyncWith(const std::string &name, std::optional<std::pair<bool, b
         assert(staged == 24);
         g_stagedTexts.emplace_back(name, run.stagedText);
     }
+    if (betweenStageAndSave) {
+        betweenStageAndSave();
+        run.offNoteAtSave = controller.analysisOffNote();
+    }
     run.summary = waitForSave(session, controller, false);
+    // After the save, nothing of it left staged: nothing said.
+    assert(controller.analysisOffNote().isEmpty());
     // The sync's own count, whatever the options: the analysis is said
     // beside it, never in it.
     assert(run.summary.value("written").toInt() == 16 && run.summary.value("total").toInt() == 16);
@@ -1561,9 +1574,12 @@ void testAnalysisGridsOnly()
     assert(run.after.at(b01)[Overview] == run.before.at(b01)[Overview] && "no waveform asked for");
     assert(filesUnder(overviewDirOf(stick)).empty());
     assert(filesUnder(keptDirOf(stick)).empty());
+    // And the part switched off, said (#178).
     assert(run.summary.value("notes").toString()
            == QStringLiteral("Analysis left alone: 3 tracks left for the player to analyse, one track whose beat "
-                             "grid or waveform on Engine differs from rekordbox's, a conflict for you to answer."));
+                             "grid or waveform on Engine differs from rekordbox's, a conflict for you to answer. "
+                             "4 tracks were written to Engine without rekordbox's waveform, because copying "
+                             "waveforms is off in Preferences, under Music."));
     std::cout << "analysis grids only: B01 asked and left, the 3 new rows left for the player OK\n";
 }
 
@@ -1622,21 +1638,96 @@ StickState stateOf(const testing::EngineChangeStick &stick)
 
 void testAnalysisOff()
 {
-    StickState never;
-    StickState off;
+    // #178: on by default. Never set, the save is the one both switches
+    // stored on make, byte for byte but the clock, and the page says
+    // nothing about copying being off.
+    StickState defaulted;
+    StickState on;
+    int defaultedRiders = 0;
     {
         RekordboxExportSyncController controller;
         AnalysisRun run = runSyncWith("t73_analysis_never", std::nullopt, false, false, controller);
-        assert(ridersIn(run.pending) == 0);
-        assert(run.summary.value("notes").toString().isEmpty());
-        never = stateOf(run.stick);
+        defaultedRiders = ridersIn(run.pending);
+        assert(defaultedRiders > 0 && "never set copies");
+        assert(run.summary.value("notes").toString().startsWith(QStringLiteral("From rekordbox, ")));
+        assert(run.offNote.isEmpty());
+        defaulted = stateOf(run.stick);
     }
+    {
+        RekordboxExportSyncController controller;
+        AnalysisRun run = runSyncWith("t73_analysis_on", std::make_pair(true, true), false, false, controller);
+        assert(ridersIn(run.pending) == defaultedRiders);
+        assert(run.offNote.isEmpty());
+        on = stateOf(run.stick);
+    }
+    {
+        const auto diffs = testing::differences(on.dump, defaulted.dump);
+        testing::printDifferences(diffs);
+        assert(diffs.empty());
+        assert(on.playlists == defaulted.playlists && on.tracks == defaulted.tracks);
+        assert(on.engineFiles == defaulted.engineFiles && on.pioneerFiles == defaulted.pioneerFiles);
+        // The same files under Seabass/ (the ledger among them), but the
+        // backups' own names.
+        const auto named = [](const std::set<std::string> &files) {
+            std::multiset<std::string> out;
+            for (const auto &f : files) {
+                out.insert(f.rfind("backups/", 0) == 0 ? std::string("backups/<record>") : f);
+            }
+            return out;
+        };
+        assert(named(on.seabassFiles) == named(defaulted.seabassFiles));
+        assert(on.contents == defaulted.contents && on.baseline == defaulted.baseline);
+    }
+    std::cout << "analysis default: never set copies as both on does OK\n";
+
+    // Both off, as someone set them: nothing copied, and the page and the
+    // summary say so in one sentence each.
+    StickState off;
     {
         RekordboxExportSyncController controller;
         AnalysisRun run = runSyncWith("t73_analysis_off", std::make_pair(false, false), false, false, controller);
         assert(ridersIn(run.pending) == 0);
-        assert(run.summary.value("notes").toString().isEmpty());
+        std::cout << "  page: \"" << run.offNote.toStdString() << "\"\n";
+        assert(run.offNote
+               == QStringLiteral("4 tracks this sync writes to Engine get no beat grid or waveform from rekordbox, "
+                                 "because copying beat grids and waveforms is off in Preferences, under Music."));
+        assert(run.summary.value("notes").toString()
+               == QStringLiteral("4 tracks were written to Engine without rekordbox's beat grid and waveform, "
+                                 "because copying beat grids and waveforms is off in Preferences, under Music."));
         off = stateOf(run.stick);
+    }
+    // Staged with both off, then switched on before the save: the staged
+    // save still copies nothing, the page says to stage again, and the
+    // summary never says copying is off.
+    {
+        RekordboxExportSyncController controller;
+        AnalysisRun run = runSyncWith("t73_analysis_on_after_staging", std::make_pair(false, false), false, false,
+                                      controller, true, [] { SyncAnalysisPolicy::set(true, true); });
+        assert(ridersIn(run.pending) == 0);
+        std::cout << "  page at the save: \"" << run.offNoteAtSave.toStdString() << "\"\n";
+        assert(run.offNoteAtSave
+               == QStringLiteral("Copying beat grids and waveforms was switched on after this was staged: stage "
+                                 "again for the 4 tracks this sync writes to Engine to get rekordbox's beat grids "
+                                 "and waveforms."));
+        const QString notes = run.summary.value("notes").toString();
+        assert(notes
+               == QStringLiteral("4 tracks were written to Engine without rekordbox's beat grid and waveform, "
+                                 "because copying beat grids and waveforms was switched on only after this save "
+                                 "was staged."));
+        assert(!notes.contains(QStringLiteral(" is off")));
+        assert(filesUnder(overviewDirOf(run.stick)).empty() && "nothing copied");
+    }
+    // One part off: the note names that part only.
+    {
+        RekordboxExportSyncController controller;
+        AnalysisRun run = runSyncWith("t73_analysis_nowaves", std::make_pair(true, false), false, false, controller);
+        std::cout << "  page: \"" << run.offNote.toStdString() << "\"\n";
+        assert(run.offNote
+               == QStringLiteral("4 tracks this sync writes to Engine get no waveform from rekordbox, because "
+                                 "copying waveforms is off in Preferences, under Music."));
+        assert(run.summary.value("notes").toString().endsWith(
+            QStringLiteral("4 tracks were written to Engine without rekordbox's waveform, because copying "
+                           "waveforms is off in Preferences, under Music.")));
     }
     // Both switches stored on, Experimental off: the switches have no
     // effect (SyncAnalysisPolicy reads both off), the same save again.
@@ -1646,24 +1737,27 @@ void testAnalysisOff()
         AnalysisRun run =
             runSyncWith("t73_analysis_gated", std::make_pair(true, true), false, false, controller, false);
         assert(ridersIn(run.pending) == 0 && "no rider while Experimental is off");
+        // The switches are not on the page while Experimental is off, so
+        // nothing points at them.
         assert(run.summary.value("notes").toString().isEmpty());
+        assert(run.offNote.isEmpty());
         gated = stateOf(run.stick);
     }
-    for (const StickState *other : {&off, &gated}) {
-        const auto diffs = testing::differences(never.dump, other->dump);
+    for (const StickState *other : {&gated}) {
+        const auto diffs = testing::differences(off.dump, other->dump);
         testing::printDifferences(diffs);
         assert(diffs.empty());
-        assert(never.playlists == other->playlists && never.tracks == other->tracks);
-        assert(never.engineFiles == other->engineFiles && never.pioneerFiles == other->pioneerFiles);
-        for (const auto &[path, bytes] : never.contents) {
+        assert(off.playlists == other->playlists && off.tracks == other->tracks);
+        assert(off.engineFiles == other->engineFiles && off.pioneerFiles == other->pioneerFiles);
+        for (const auto &[path, bytes] : off.contents) {
             if (!other->contents.count(path) || other->contents.at(path) != bytes) {
                 std::cout << "  differs: Contents/" << path << "\n";
             }
         }
-        if (never.baseline != other->baseline) {
+        if (off.baseline != other->baseline) {
             std::cout << "  differs: the record\n";
         }
-        assert(never.contents == other->contents && never.baseline == other->baseline);
+        assert(off.contents == other->contents && off.baseline == other->baseline);
     }
     // The same files under Seabass/, but the backups' own names.
     const auto named = [](const std::set<std::string> &files) {
@@ -1673,15 +1767,15 @@ void testAnalysisOff()
         }
         return out;
     };
-    assert(named(never.seabassFiles) == named(off.seabassFiles));
-    assert(named(never.seabassFiles) == named(gated.seabassFiles));
+    assert(named(off.seabassFiles) == named(gated.seabassFiles));
     for (const auto &f : off.seabassFiles) {
         assert(f.find("engine-analysis") == std::string::npos && f.find("beat-grids") == std::string::npos);
     }
     for (const auto &[path, bytes] : off.engineFiles) {
         assert(path.rfind("Database2/OverviewData", 0) != 0 && "no overview file written");
     }
-    std::cout << "analysis off: never set, both off, and both on with Experimental off write the same m.db and the same stick OK\n";
+    std::cout << "analysis off: both off, and both on with Experimental off, write the same m.db and the same "
+                 "stick, and copy nothing OK\n";
 }
 
 void testAnalysis()
@@ -2721,13 +2815,20 @@ void testCueSyncGridsOnly()
     std::cout << "cue sync grids only: B04's grid, B03 left for the player, B11 locked OK\n";
 }
 
-// Off, never set, and both on with Experimental off: the same save.
+// Both off, and both on with Experimental off: the same save. Never set
+// is on (#178): staged as both on stage it.
 void testCueSyncOff()
 {
+    {
+        SyncController controller;
+        CueSyncRun run = runCueSync("t73_cuesync_never", std::nullopt, true, controller);
+        assert(run.staged.contains(QStringLiteral("also get rekordbox's beat grids and waveforms, as set in "
+                                                  "Preferences.")));
+        std::cout << "cue sync never set: rekordbox's analysis comes with the cues, as on by default OK\n";
+    }
     std::vector<StickState> states;
     for (const auto &[name, options, experimental] :
-         {std::tuple{"t73_cuesync_never", std::optional<std::pair<bool, bool>>{}, true},
-          std::tuple{"t73_cuesync_off", std::optional<std::pair<bool, bool>>{std::make_pair(false, false)}, true},
+         {std::tuple{"t73_cuesync_off", std::optional<std::pair<bool, bool>>{std::make_pair(false, false)}, true},
           std::tuple{"t73_cuesync_gated", std::optional<std::pair<bool, bool>>{std::make_pair(true, true)}, false}}) {
         SyncController controller;
         CueSyncRun run = runCueSync(name, options, experimental, controller);
@@ -2758,7 +2859,7 @@ void testCueSyncOff()
         pioneerB.erase("rekordbox/exportLibrary.db");
         assert(pioneerA == pioneerB && states[0].contents == states[i].contents);
     }
-    std::cout << "cue sync off: never set, both off and Experimental off write the same stick OK\n";
+    std::cout << "cue sync off: both off and Experimental off write the same stick OK\n";
 }
 
 fs::path anlzDatOf(const fs::path &root, const std::string &name);
@@ -2980,9 +3081,18 @@ void testCueSyncAnalysisOnlyNotOffered()
         }
         std::cout << "cue sync analysis only, grids: B11 locked and B03 unanalysed not offered OK\n";
     }
+    // Never set: on by default (#178), offered as with both on.
+    {
+        InStepStick in = makeInStepStick("t73_cuesync_analysis_only_never", "B03");
+        SyncAnalysisPolicy::reset();
+        SyncAnalysisPolicy::setExperimentalEnabled(true);
+        SyncController controller;
+        analyze(controller, in.stick);
+        assert(cueRowCount(controller) == 0 && controller.analysisOnlyCount() > 0 && "never set, offered");
+        std::cout << "cue sync analysis only, never set: offered, as on by default OK\n";
+    }
     for (const auto &[name, options, experimental] :
-         {std::tuple{"t73_cuesync_analysis_only_never", std::optional<std::pair<bool, bool>>{}, true},
-          std::tuple{"t73_cuesync_analysis_only_off", std::optional<std::pair<bool, bool>>{std::make_pair(false, false)},
+         {std::tuple{"t73_cuesync_analysis_only_off", std::optional<std::pair<bool, bool>>{std::make_pair(false, false)},
                      true},
           std::tuple{"t73_cuesync_analysis_only_gated", std::optional<std::pair<bool, bool>>{std::make_pair(true, true)},
                      false}}) {

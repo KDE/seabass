@@ -63,6 +63,21 @@ TestCase {
         }
     }
 
+    // The numbers above are rekordbox_export_sync_controller_test's, which
+    // runs with Experimental off and so copies no analysis. Copying is on
+    // by default (#178), and with Experimental on here it would add the
+    // fixture's analysis conflicts (#136); switched off for every case,
+    // as someone may have it, and put back after.
+    property var analysisCopyWas: []
+    function initTestCase() {
+        analysisCopyWas = [realAppSettings.copyBeatGridsOnSync, realAppSettings.copyWaveformsOnSync];
+        realAppSettings.copyBeatGridsOnSync = false;
+        realAppSettings.copyWaveformsOnSync = false;
+    }
+    function cleanupTestCase() {
+        realAppSettings.copyBeatGridsOnSync = analysisCopyWas[0];
+        realAppSettings.copyWaveformsOnSync = analysisCopyWas[1];
+    }
     function init() {
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
@@ -484,6 +499,45 @@ TestCase {
 
     // The new playlist and its members, staged on the page and saved
     // through the host's floating button, which says "Sync Engine".
+    // #178: copying switched off (as initTestCase leaves it), the cues for
+    // Engine staged (the fixture adds no track; a cue write is a track the
+    // save writes to Engine too): the page says how many get none of
+    // rekordbox's analysis and where the switch is, with no link and no
+    // dashes. Switched on while staged, the line says to stage again;
+    // unstaged, it goes.
+    function test_copyingOffIsSaidWhenStaged() {
+        const page = openOnAFreshCopy();
+        for (const name of ["playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                            "cuesToEngine", "restoresToRekordbox"]) {
+            page.controller.setSectionIncluded(name, false);
+        }
+        const note = findChild(page, "analysisOffNote");
+        verify(note !== null);
+        compare(note.visible, false, "nothing staged, nothing said");
+        page.controller.setSectionIncluded("cuesToEngine", true);
+        verify(page.controller.checkedCount > 0, "the fixture has cues for Engine");
+        mouseClick(findChild(page.header, "stageButton"));
+        compare(page.controller.errorMessage, "");
+        // The fixture's cue rows onto Engine are 17 tracks rekordbox analysed.
+        compare(note.text, "17 tracks this sync writes to Engine get no beat grid or waveform from rekordbox, "
+                + "because copying beat grids and waveforms is off in Preferences, under Music.");
+        compare(note.visible, true);
+        compare(note.textFormat, Text.PlainText, "no link");
+        verify(note.text.indexOf("-") < 0 && note.text.indexOf("\u2013") < 0 && note.text.indexOf("\u2014") < 0,
+               "no dashes on screen");
+        realAppSettings.copyBeatGridsOnSync = true;
+        compare(note.text, "Copying beat grids was switched on after this was staged: stage again for the 17 "
+                + "tracks this sync writes to Engine to get rekordbox's beat grids. 17 tracks this sync writes to "
+                + "Engine get no waveform from rekordbox, because copying waveforms is off in Preferences, under "
+                + "Music.");
+        realAppSettings.copyBeatGridsOnSync = false;
+        compare(note.text.indexOf("is off in Preferences, under Music.") > 0, true, "off again, said off again");
+        mouseClick(findChild(page.header, "unstageAllButton"));
+        compare(page.controller.stagedCount, 0);
+        compare(page.controller.analysisOffNote, "");
+        compare(note.visible, false);
+    }
+
     function test_aSmallSelectionSavedThroughTheHost() {
         const page = openOnAFreshCopy();
         for (const name of ["playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",

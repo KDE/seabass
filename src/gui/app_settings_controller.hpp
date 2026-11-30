@@ -177,7 +177,8 @@ public:
 
     // Whether the syncs and Create Engine Library also copy rekordbox's
     // beat grids, and its waveforms, onto the Engine tracks they write --
-    // see application::SyncAnalysisPolicy. Both off by default. The
+    // see application::SyncAnalysisPolicy. Both on by default, also where
+    // nothing was ever stored; one stored off stays off (#178). The
     // stored choice, which is in force only with experimental features
     // enabled.
     bool copyBeatGridsOnSync() const { return m_copyBeatGridsOnSync; }
@@ -296,8 +297,9 @@ private:
     int m_compareAudioSeconds = 10;
     bool m_ignoreCuesAtStart = true;
     bool m_correctMp3CueTiming = true;
-    bool m_copyBeatGridsOnSync = false;
-    bool m_copyWaveformsOnSync = false;
+    // SyncAnalysisPolicy's defaults; the constructor reads the stored ones.
+    bool m_copyBeatGridsOnSync = true;
+    bool m_copyWaveformsOnSync = true;
     QString m_analysisTempoRange = QStringLiteral("70-180");
 
     // Pushes the trio into domain::MatchingPolicy, which is where every

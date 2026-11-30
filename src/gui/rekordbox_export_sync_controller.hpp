@@ -11,6 +11,7 @@
 #include <QVariantMap>
 
 #include <memory>
+#include <vector>
 
 #include "gui/rekordbox_export_sync_list_model.hpp"
 #include "gui/staged_cue_edit_controller.hpp"
@@ -89,6 +90,17 @@ class RekordboxExportSyncController : public StagedCueEditController
     // record on the stick and nothing ticked or left to decline, where
     // staging would stage nothing (#97).
     Q_PROPERTY(bool canStage READ canStage NOTIFY canStageChanged)
+    // Once staged, with copying rekordbox's analysis switched off in
+    // Preferences (application::SyncAnalysisPolicy, Experimental on): one
+    // sentence on how many of the tracks still staged to be written to
+    // Engine get no beat grid or waveform from rekordbox though rekordbox
+    // analysed them, and where the switch is (#178); or, once a part
+    // switched off then is on, that staging again is what brings it. Read
+    // against the switches as they are when asked (the page reads it again
+    // when they change). Empty when copying was on, Experimental is off,
+    // or no such track is staged. The save's summary says the same of
+    // what landed, by the switches at the save.
+    Q_PROPERTY(QString analysisOffNote READ analysisOffNote NOTIFY analysisOffNoteChanged)
 
 public:
     explicit RekordboxExportSyncController(QObject *parent = nullptr);
@@ -110,6 +122,7 @@ public:
     int checkedCount() const { return m_model.checkedCount(); }
     int conflictCount() const { return m_model.unresolvedConflictCount(); }
     bool canStage() const;
+    QString analysisOffNote() const;
 
     // Read-only. The stick's DetectedStick.label, .rekordboxPath and
     // .enginePath; both catalogs are needed.
@@ -161,6 +174,7 @@ signals:
     void analysisChanged();
     void listChanged();
     void canStageChanged();
+    void analysisOffNoteChanged();
     // A save of this page that wrote only the record landed whole, in
     // the words the page's toast says it in. A save of the page's
     // changes is said from the session's summary as on every page.
@@ -186,6 +200,12 @@ private:
     // Every change id the last stageSelected() put in the session, the
     // record's included.
     QStringList m_stagedIds;
+    // For analysisOffNote: the tracks the last stageSelected() left without
+    // rekordbox's analysis, each as the ids of the changes that write it,
+    // and the parts that were off then. Cleared with what it staged.
+    std::vector<QStringList> m_analysisLeftOut;
+    bool m_analysisLeftOutGrids = false;
+    bool m_analysisLeftOutWaveforms = false;
     // The session saveFinished is connected on, so a repeat attach does
     // not connect it twice.
     LibraryEditSession *m_connectedSession = nullptr;

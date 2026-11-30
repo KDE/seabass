@@ -21,6 +21,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/track_metadata_probe.hpp"
 #include "application/use_cases/copy_beat_grids.hpp"
+#include "application/sync_analysis_policy.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/metadata_restore.hpp"
@@ -38,6 +39,7 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_path.hpp"
@@ -811,6 +813,146 @@ std::vector<SyncAnalysisChange::Track> tracksForAnalysis(const std::vector<Row> 
     return tracks;
 }
 
+// rekordbox analysed the track: its row names an analysis file and holds
+// the tempo rekordbox read from its beat grid.
+bool rekordboxAnalysed(const domain::Track &track)
+{
+    return !track.analysisFile.empty() && track.bpm > 0.0;
+}
+
+// #178: what a save says of rekordbox's analysis it leaves out because
+// copying is switched off in Preferences. `grids` and `waveforms` are the
+// parts concerned; the sentences name only those.
+QString copyingInWords(bool grids, bool waveforms)
+{
+    return grids && waveforms ? QStringLiteral("copying beat grids and waveforms")
+        : grids               ? QStringLiteral("copying beat grids")
+                              : QStringLiteral("copying waveforms");
+}
+
+QString partsInWords(bool grids, bool waveforms, const QString &joiner)
+{
+    return grids && waveforms ? QStringLiteral("beat grid %1 waveform").arg(joiner)
+        : grids               ? QStringLiteral("beat grid")
+                              : QStringLiteral("waveform");
+}
+
+QString tracksThisSyncWrites(int tracks)
+{
+    return tracks == 1 ? QStringLiteral("One track this sync writes to Engine gets")
+                       : QStringLiteral("%1 tracks this sync writes to Engine get").arg(tracks);
+}
+
+// On the page, once staged, while the parts are still off.
+QString analysisOffPageNote(int tracks, bool grids, bool waveforms)
+{
+    return tracksThisSyncWrites(tracks)
+        + QStringLiteral(" no %1 from rekordbox, because %2 is off in Preferences, under Music.")
+              .arg(partsInWords(grids, waveforms, QStringLiteral("or")), copyingInWords(grids, waveforms));
+}
+
+// On the page, once a part left out when staged has been switched on: the
+// staged save still copies none of it.
+QString analysisSwitchedOnPageNote(int tracks, bool grids, bool waveforms)
+{
+    const QString copying = grids && waveforms ? QStringLiteral("Copying beat grids and waveforms")
+        : grids                                ? QStringLiteral("Copying beat grids")
+                                               : QStringLiteral("Copying waveforms");
+    const QString parts = grids && waveforms ? QStringLiteral("beat grids and waveforms")
+        : grids                              ? QStringLiteral("beat grids")
+                                             : QStringLiteral("waveforms");
+    const QString which = tracks == 1 ? QStringLiteral("the one track this sync writes to Engine")
+                                      : QStringLiteral("the %1 tracks this sync writes to Engine").arg(tracks);
+    return QStringLiteral("%1 was switched on after this was staged: stage again for %2 to get rekordbox's %3.")
+        .arg(copying, which, parts);
+}
+
+QString tracksWereWritten(int tracks)
+{
+    return tracks == 1 ? QStringLiteral("One track was") : QStringLiteral("%1 tracks were").arg(tracks);
+}
+
+// In the summary, of what landed, by the switches as they were at the save.
+QString analysisOffSummaryNote(int tracks, bool grids, bool waveforms)
+{
+    return tracksWereWritten(tracks)
+        + QStringLiteral(" written to Engine without rekordbox's %1, because %2 is off in Preferences, under Music.")
+              .arg(partsInWords(grids, waveforms, QStringLiteral("and")), copyingInWords(grids, waveforms));
+}
+
+QString analysisSwitchedOnSummaryNote(int tracks, bool grids, bool waveforms)
+{
+    return tracksWereWritten(tracks)
+        + QStringLiteral(" written to Engine without rekordbox's %1, because %2 was switched on only after this "
+                         "save was staged.")
+              .arg(partsInWords(grids, waveforms, QStringLiteral("and")), copyingInWords(grids, waveforms));
+}
+
+// The record of a save (staged with every save, last), carrying #178's
+// summary sentence. The switches are read when the save starts, so a part
+// switched on since staging is never said to be off; the tracks are
+// counted after the commit from the changes that landed (not skipped, not
+// left alone), each track once however many of its changes did, so a
+// save that went back says nothing.
+class AnalysisOffNoteChange final : public OwnedChange
+{
+public:
+    AnalysisOffNoteChange(std::unique_ptr<PendingChange> record, std::vector<QStringList> changeIdsPerTrack,
+                          bool grids, bool waveforms)
+        : OwnedChange(rekordboxExportSyncOwner(), std::move(record)),
+          m_changeIdsPerTrack(std::move(changeIdsPerTrack)), m_grids(grids), m_waveforms(waveforms)
+    {
+    }
+
+    // The record's own id and keys, as staged without the sentence.
+    QString id() const override { return inner().id(); }
+    QStringList unitKeys() const override { return inner().unitKeys(); }
+
+    void beforeSave(SaveContext &ctx) override
+    {
+        OwnedChange::beforeSave(ctx);
+        // With Experimental off now, the switches are not on the page:
+        // nothing points at them.
+        if (!application::SyncAnalysisPolicy::experimentalEnabled()) {
+            return;
+        }
+        const bool gridsOn = m_grids && application::SyncAnalysisPolicy::copyBeatGrids();
+        const bool waveformsOn = m_waveforms && application::SyncAnalysisPolicy::copyWaveforms();
+        const bool gridsOff = m_grids && !gridsOn;
+        const bool waveformsOff = m_waveforms && !waveformsOn;
+        ctx.onAfterCommit([&ctx, tracks = m_changeIdsPerTrack, gridsOff, waveformsOff, gridsOn,
+                           waveformsOn](const SaveContext::AfterCommit &after) {
+            const auto landedChange = [&](const QString &id) {
+                return after.appliedIds.contains(id) && !after.skippedIds.contains(id)
+                    && !after.leftAloneIds.contains(id);
+            };
+            const auto trackLanded = [&](const QStringList &ids) {
+                return std::any_of(ids.begin(), ids.end(), landedChange);
+            };
+            const int landed = static_cast<int>(std::count_if(tracks.begin(), tracks.end(), trackLanded));
+            if (landed == 0) {
+                return;
+            }
+            QStringList notes;
+            if (gridsOff || waveformsOff) {
+                notes << analysisOffSummaryNote(landed, gridsOff, waveformsOff);
+            }
+            if (gridsOn || waveformsOn) {
+                notes << analysisSwitchedOnSummaryNote(landed, gridsOn, waveformsOn);
+            }
+            for (const QString &note : std::as_const(notes)) {
+                ctx.addSummaryNote(note);
+                ctx.log().record("beat grids: " + note.toStdString());
+            }
+        });
+    }
+
+private:
+    std::vector<QStringList> m_changeIdsPerTrack;
+    bool m_grids;
+    bool m_waveforms;
+};
+
 }  // namespace
 
 RekordboxExportSyncController::RekordboxExportSyncController(QObject *parent) : StagedCueEditController(parent)
@@ -824,9 +966,41 @@ RekordboxExportSyncController::RekordboxExportSyncController(QObject *parent) : 
     connect(this, &RekordboxExportSyncController::listChanged, this, &RekordboxExportSyncController::canStageChanged);
     connect(this, &RekordboxExportSyncController::analysisChanged, this,
             &RekordboxExportSyncController::canStageChanged);
+    connect(this, &RekordboxExportSyncController::stagedChanged, this,
+            &RekordboxExportSyncController::analysisOffNoteChanged);
 }
 
 RekordboxExportSyncController::~RekordboxExportSyncController() = default;
+
+QString RekordboxExportSyncController::analysisOffNote() const
+{
+    // Counted against what the session still holds, so a save that landed
+    // part of it leaves the rest said; and against the switches as they
+    // are now, so a part switched on since staging is never said to be off.
+    const LibraryEditSession *s = session();
+    const auto stillStaged = [&](const QStringList &ids) {
+        return std::any_of(ids.begin(), ids.end(), [&](const QString &id) { return s->hasChange(id); });
+    };
+    const int pending = s == nullptr ? 0
+                                     : static_cast<int>(std::count_if(m_analysisLeftOut.begin(),
+                                                                      m_analysisLeftOut.end(), stillStaged));
+    if (pending == 0 || !application::SyncAnalysisPolicy::experimentalEnabled()) {
+        return {};
+    }
+    const bool gridsOn = m_analysisLeftOutGrids && application::SyncAnalysisPolicy::copyBeatGrids();
+    const bool waveformsOn = m_analysisLeftOutWaveforms && application::SyncAnalysisPolicy::copyWaveforms();
+    const bool gridsOff = m_analysisLeftOutGrids && !gridsOn;
+    const bool waveformsOff = m_analysisLeftOutWaveforms && !waveformsOn;
+    // Both, when one part was switched on and the other is still off.
+    QStringList said;
+    if (gridsOn || waveformsOn) {
+        said << analysisSwitchedOnPageNote(pending, gridsOn, waveformsOn);
+    }
+    if (gridsOff || waveformsOff) {
+        said << analysisOffPageNote(pending, gridsOff, waveformsOff);
+    }
+    return said.join(QLatin1Char(' '));
+}
 
 bool RekordboxExportSyncController::hasBaseline() const
 {
@@ -1035,6 +1209,8 @@ void RekordboxExportSyncController::reanalyzeAfterUndo()
 void RekordboxExportSyncController::onStagedCleared()
 {
     m_stagedIds.clear();
+    m_analysisLeftOut.clear();
+    emit analysisOffNoteChanged();
 }
 
 void RekordboxExportSyncController::attachSession()
@@ -1053,6 +1229,10 @@ void RekordboxExportSyncController::attachSession()
     if (s != m_connectedSession) {
         m_connectedSession = s;
         connect(s, &LibraryEditSession::saveFinished, this, &RekordboxExportSyncController::onSessionSaveFinished);
+        // analysisOffNote counts what the session holds, which another page
+        // (a cue unstaged from the track panel) can change too.
+        connect(s, &LibraryEditSession::pendingChanged, this,
+                &RekordboxExportSyncController::analysisOffNoteChanged);
     }
 }
 
@@ -1093,9 +1273,12 @@ void RekordboxExportSyncController::onSessionSaveFinished(const QVariantMap &sum
         }
     }
     m_stagedIds = still;
+    bool dropped = false;
+    // Of the tracks left without rekordbox's analysis, those still staged
+    // (none once the record landed): the page counts them anew.
+    emit analysisOffNoteChanged();
     // The base drops one row per landed change; a membership change is
     // many rows, so the rest of them go here.
-    bool dropped = false;
     for (auto it = m_stagedByKey.begin(); it != m_stagedByKey.end();) {
         if (!s || !s->hasChange(it->second.changeId)) {
             it = m_stagedByKey.erase(it);
@@ -1160,6 +1343,7 @@ void RekordboxExportSyncController::unstageAll()
     }
     m_stagedIds.clear();
     m_stagedByKey.clear();
+    m_analysisLeftOut.clear();
     m_model.clearStaged();
     clearStagedStatusIfNothingStaged();
     emit stagedChanged();
@@ -1766,8 +1950,44 @@ void RekordboxExportSyncController::stageSelected()
             reusedIds.insert(key);
         }
     }
-    changes.push_back(std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
-                                                                      std::move(appliedBy), std::move(reusedIds)));
+    // #178: copying rekordbox's analysis switched off in Preferences, with
+    // Experimental on (off, the switches are not on the page and nothing
+    // points at them). The tracks this save writes to Engine that
+    // rekordbox analysed, as the riders would have taken them, each with
+    // the ids of the changes that write it.
+    const bool gridsOff = application::SyncAnalysisPolicy::experimentalEnabled()
+        && !application::SyncAnalysisPolicy::copyBeatGrids();
+    const bool waveformsOff = application::SyncAnalysisPolicy::experimentalEnabled()
+        && !application::SyncAnalysisPolicy::copyWaveforms();
+    std::vector<QStringList> analysisLeftOut;
+    if (gridsOff || waveformsOff) {
+        const auto written = tracksForAnalysis(rows, adds, metadataToEngine, cuesToEngine, analysisStaging.stickRoot);
+        for (const auto &track : written) {
+            if (!track.leaveAloneBecause.isEmpty() || !rekordboxAnalysed(track.rekordbox)) {
+                continue;
+            }
+            QStringList ids;
+            for (const RowsOfChange &staged : rowsOfChange) {
+                for (std::size_t i : staged.rows) {
+                    const QString key = QString::fromStdString(rows[i].header.key);
+                    if (track.unitKeys.contains(key) && !ids.contains(staged.id)) {
+                        ids << staged.id;
+                    }
+                }
+            }
+            if (!ids.isEmpty()) {
+                analysisLeftOut.push_back(std::move(ids));
+            }
+        }
+    }
+    std::unique_ptr<PendingChange> recordChange = std::make_unique<RecordRekordboxBaselineChange>(
+        analysis.stickRoot, std::move(next), std::move(appliedBy), std::move(reusedIds));
+    std::vector<QStringList> leftOutForPage = analysisLeftOut;
+    if (!analysisLeftOut.empty()) {
+        recordChange = std::make_unique<AnalysisOffNoteChange>(std::move(recordChange), std::move(analysisLeftOut),
+                                                               gridsOff, waveformsOff);
+    }
+    changes.push_back(std::move(recordChange));
 
     QStringList ids;
     for (const auto &change : changes) {
@@ -1777,6 +1997,9 @@ void RekordboxExportSyncController::stageSelected()
         return;  // the session said why (a lock, a read-only backup, another page)
     }
     m_stagedIds = ids;
+    m_analysisLeftOut = std::move(leftOutForPage);
+    m_analysisLeftOutGrids = gridsOff;
+    m_analysisLeftOutWaveforms = waveformsOff;
     for (const RowsOfChange &staged : rowsOfChange) {
         for (std::size_t i : staged.rows) {
             m_stagedByKey[rows[i].planKey] = {staged.id, staged.description};

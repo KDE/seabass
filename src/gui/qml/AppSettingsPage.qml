@@ -544,7 +544,7 @@ Page {
                 }
             }
 
-            // Off by default, for now (Sebastian, 2026-11-19). Read by Sync
+            // On by default (Sebastian, 2026-11-30, #178). Read by Sync
             // after Rekordbox Export and Sync Cue Points when they stage a
             // save (the tracks they write to Engine also get rekordbox's
             // analysis, inside the same save, Undo and summary) and by

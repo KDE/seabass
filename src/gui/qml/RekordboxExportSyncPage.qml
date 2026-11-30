@@ -786,6 +786,29 @@ Page {
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
+        // Staged with copying rekordbox's analysis switched off: how many of
+        // the tracks still staged get none of it, and where the switch is;
+        // read again whenever a switch changes, so it never says off what
+        // is on (#178). No link: Preferences over a page with staged
+        // changes could leave them with no page showing them.
+        Label {
+            objectName: "analysisOffNote"
+            // A hand-built controller (the QML tests') may not have it.
+            text: {
+                const settings = root.appSettingsController;
+                if (settings) {
+                    void settings.copyBeatGridsOnSync;
+                    void settings.copyWaveformsOnSync;
+                    void settings.experimentalFeaturesEnabled;
+                }
+                return root.controller.analysisOffNote ?? "";
+            }
+            visible: text.length > 0
+            textFormat: Text.PlainText
+            color: Theme.textMuted
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+        }
 
         ListView {
             id: rowsList

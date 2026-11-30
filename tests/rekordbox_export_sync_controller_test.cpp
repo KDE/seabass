@@ -57,6 +57,14 @@
 //     the row is whole again the next analysis offers the row again
 //     (testDamagedEngineRow; argv[2] "damaged" runs it alone).
 //
+// 17. #178: copying rekordbox's analysis switched off (Experimental on),
+//     three cue rows onto Engine staged whose tracks rekordbox analysed:
+//     the page says so of the three. One of them skipped by the save (its
+//     Engine row damaged, as in 16): the summary counts two, never the
+//     skip. A save stopped after the first change: the summary counts the
+//     one that landed, and the page then says the two still staged
+//     (testAnalysisOffSaid; argv[2] "analysisoff" runs it alone).
+//
 // argv[1]: tests/fixtures/anonymized_library.
 
 #include <QCoreApplication>
@@ -78,6 +86,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "application/sync_analysis_policy.hpp"
 #include "gui/edit/save_context.hpp"
 #include "engine_change_fixture.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -2890,6 +2899,144 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
               << ": the record holds exactly rekordbox's list, a later add offered alone) OK\n";
 }
 
+// 17.
+void testAnalysisOffSaid(const fs::path &fixture)
+{
+    using seabass::application::SyncAnalysisPolicy;
+    SyncAnalysisPolicy::reset();
+    SyncAnalysisPolicy::set(false, false);
+    SyncAnalysisPolicy::setExperimentalEnabled(true);
+    // Three cue rows onto Engine, each a track rekordbox analysed (an
+    // analysis file and a tempo) and an Engine row with cues to cut short;
+    // the Engine ids, in row order.
+    const auto stageThree = [](RekordboxExportSyncController &controller, const testing::EngineChangeStick &stick) {
+        for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                    "cuesToEngine", "restoresToRekordbox"}) {
+            controller.setSectionIncluded(QString::fromLatin1(section), false);
+        }
+        std::vector<std::string> engineIds;
+        const auto &rows = rowsOf(controller);
+        for (std::size_t i = 0; i < rows.size() && engineIds.size() < 3; ++i) {
+            if (rows[i].section != Section::CuesToEngine || !rows[i].edit || rows[i].fromConflictUid >= 0) {
+                continue;
+            }
+            const auto &plan = std::get<seabass::domain::CueEdit>(*rows[i].edit).plan;
+            const auto &engine = plan.match.trackA.format == "engine" ? plan.match.trackA : plan.match.trackB;
+            const auto &rekordbox = plan.match.trackA.format == "engine" ? plan.match.trackB : plan.match.trackA;
+            if (engine.sourceId.empty() || engine.sourceId.find_first_not_of("0123456789") != std::string::npos
+                || rekordbox.analysisFile.empty() || rekordbox.bpm <= 0.0
+                || testing::sqlScalar(stick.db, "SELECT count(*) FROM PerformanceData WHERE trackId = "
+                                                    + engine.sourceId + " AND length(quickCues) > 12;")
+                    != 1) {
+                continue;
+            }
+            controller.setIncluded(static_cast<int>(i), true);
+            engineIds.push_back(engine.sourceId);
+        }
+        assert(engineIds.size() == 3 && "the fixture proposes cues for three analysed tracks");
+        controller.stageSelected();
+        assert(controller.errorMessage().isEmpty());
+        return engineIds;
+    };
+    const QString stagedThree = QStringLiteral("3 tracks this sync writes to Engine get no beat grid or waveform "
+                                               "from rekordbox, because copying beat grids and waveforms is off in "
+                                               "Preferences, under Music.");
+
+    // A skip is not counted.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_analysis_off_skip");
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        assert(controller.errorMessage().isEmpty());
+        const auto engineIds = stageThree(controller, stick);
+        std::cout << "  page: \"" << controller.analysisOffNote().toStdString() << "\"\n";
+        assert(controller.analysisOffNote() == stagedThree);
+        // One cue write taken back through the session, as another page
+        // does (the track panel's cue unstage): the page is told, and
+        // counts one fewer.
+        {
+            LibraryEditSession *session = sessionOf(stick);
+            QSignalSpy told(&controller, &RekordboxExportSyncController::analysisOffNoteChanged);
+            const auto pending = session->pendingChanges();
+            const QString last = pending.at(2)->id();
+            session->unstage(last);
+            assert(!told.isEmpty() && "the page is told");
+            assert(controller.analysisOffNote()
+                   == QStringLiteral("2 tracks this sync writes to Engine get no beat grid or waveform from "
+                                     "rekordbox, because copying beat grids and waveforms is off in Preferences, "
+                                     "under Music."));
+            controller.stageSelected();
+            assert(controller.errorMessage().isEmpty());
+            assert(controller.analysisOffNote() == stagedThree && "staged again, three");
+        }
+        // Beat grids switched on since staging, waveforms still off: both
+        // said.
+        SyncAnalysisPolicy::set(true, false);
+        assert(controller.analysisOffNote()
+               == QStringLiteral("Copying beat grids was switched on after this was staged: stage again for the 3 "
+                                 "tracks this sync writes to Engine to get rekordbox's beat grids. 3 tracks this "
+                                 "sync writes to Engine get no waveform from rekordbox, because copying waveforms is "
+                                 "off in Preferences, under Music."));
+        SyncAnalysisPolicy::set(false, false);
+        assert(testing::sqlExec(stick.db, "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 14) WHERE "
+                                          "trackId = " + engineIds[0] + ";"));
+        const QVariantMap summary = saveAndWait(sessionOf(stick), controller,
+                                                [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        const QString notes = summary.value("notes").toString();
+        std::cout << "  skipped " << summary.value("skipped").toInt() << "; notes \"" << notes.toStdString() << "\"\n";
+        assert(summary.value("error").toString().isEmpty() && summary.value("skipped").toInt() == 1);
+        assert(notes.contains(QStringLiteral("2 tracks were written to Engine without rekordbox's beat grid and "
+                                             "waveform, because copying beat grids and waveforms is off in "
+                                             "Preferences, under Music.")));
+        assert(!notes.contains(QStringLiteral("3 tracks were written")));
+        assert(controller.analysisOffNote().isEmpty() && "nothing of the save left staged");
+    }
+
+    // A save stopped after its first change.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_analysis_off_partial");
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        assert(controller.errorMessage().isEmpty());
+        stageThree(controller, stick);
+        assert(controller.analysisOffNote() == stagedThree);
+        LibraryEditSession *session = sessionOf(stick);
+        const std::vector<std::shared_ptr<PendingChange>> staged = session->pendingChanges();
+        assert(staged.size() == 4 && "three cue writes and the record");
+        QStringList ids;
+        for (const auto &change : staged) {
+            ids << change->id();
+        }
+        session->unstageAll(ids);
+        std::vector<std::unique_ptr<PendingChange>> restaged;
+        for (std::size_t i = 0; i < staged.size(); ++i) {
+            restaged.push_back(std::make_unique<Forwarded>(staged[i], i == 0));
+        }
+        assert(session->stageAll(std::move(restaged)));
+        const QVariantMap summary =
+            saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        const QString notes = summary.value("notes").toString();
+        std::cout << "  stopped: written " << summary.value("written").toInt() << "; notes \"" << notes.toStdString()
+                  << "\"; page \"" << controller.analysisOffNote().toStdString() << "\"\n";
+        assert(summary.value("cancelled").toBool() && summary.value("error").toString().isEmpty());
+        assert(summary.value("written").toInt() == 1);
+        assert(notes.contains(QStringLiteral("One track was written to Engine without rekordbox's beat grid and "
+                                             "waveform, because copying beat grids and waveforms is off in "
+                                             "Preferences, under Music.")));
+        assert(controller.analysisOffNote()
+               == QStringLiteral("2 tracks this sync writes to Engine get no beat grid or waveform from rekordbox, "
+                                 "because copying beat grids and waveforms is off in Preferences, under Music."));
+        // Taken back, nothing said; and nothing left staged for the cases
+        // after this one.
+        controller.unstageAll();
+        assert(session->pendingCount() == 0);
+        assert(controller.analysisOffNote().isEmpty());
+    }
+    SyncAnalysisPolicy::reset();
+    std::cout << "case 17 (copying off said of the tracks that landed, never a skip; a stopped save leaves the "
+                 "rest said) OK\n";
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -2912,6 +3059,10 @@ int main(int argc, char **argv)
         const std::string which = argv[2];
         if (which == "waiting") {
             testWaitingAnswers();
+            return 0;
+        }
+        if (which == "analysisoff") {
+            testAnalysisOffSaid(fixture);
             return 0;
         }
         if (which == "damaged") {
@@ -2961,6 +3112,7 @@ int main(int argc, char **argv)
     testUnsureReuse(fixture, UnsureSave::CancelAfterDelete);
     testUnsureReuse(fixture, UnsureSave::EngineAdded);
     testUnsureReuse(fixture, UnsureSave::EngineAddedCancel);
+    testAnalysisOffSaid(fixture);
     testDamagedEngineRow(fixture);
     std::cout << "rekordbox_export_sync_controller_test: all cases OK\n";
     return 0;

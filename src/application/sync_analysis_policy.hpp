@@ -12,8 +12,8 @@ namespace seabass::application
 // writes (the Beat Grids & Waveforms page's copy, run inside the sync's
 // own save). Preferences, under "Music", writes them; Sync after
 // Rekordbox Export and Sync Cue Points read them when they stage a save,
-// Create Engine Library when it starts. Both off by default
-// (Sebastian, 2026-11-19: "default off (for now)").
+// Create Engine Library when it starts. Both on by default (Sebastian,
+// 2026-11-30, #178; off from 2026-11-19 until then).
 //
 // A process-wide value set by a composition root, for the reason
 // domain::MatchingPolicy gives: AppSettingsController sets it on
@@ -42,8 +42,11 @@ public:
     // inherit whatever a previous case set.
     static void reset();
 
-    static constexpr bool DefaultCopyBeatGrids = false;
-    static constexpr bool DefaultCopyWaveforms = false;
+    // On (Sebastian, 2026-11-30, #178): a sync that writes a track to
+    // Engine gives it rekordbox's analysis unless someone switched that
+    // off.
+    static constexpr bool DefaultCopyBeatGrids = true;
+    static constexpr bool DefaultCopyWaveforms = true;
 };
 
 }  // namespace seabass::application

@@ -73,16 +73,14 @@ public:
 int main()
 {
     // The other two settings under "Music": whether a sync copies
-    // rekordbox's beat grids and waveforms to Engine. Off unless set
-    // (Sebastian, 2026-11-19: "default off (for now)"), each its own, and
-    // reset() puts both back off.
+    // rekordbox's beat grids and waveforms to Engine. On unless set
+    // (Sebastian, 2026-11-30, #178), each its own, and reset() puts both
+    // back on, with the experimental gate closed.
     {
         using seabass::application::SyncAnalysisPolicy;
         SyncAnalysisPolicy::reset();
-        assert(!SyncAnalysisPolicy::copyBeatGrids() && !SyncAnalysisPolicy::copyWaveforms());
         // Experimental: both switches on do nothing with the gate closed,
         // which is how reset() leaves it.
-        SyncAnalysisPolicy::set(true, true);
         assert(!SyncAnalysisPolicy::experimentalEnabled());
         assert(!SyncAnalysisPolicy::copyBeatGrids() && !SyncAnalysisPolicy::copyWaveforms());
         SyncAnalysisPolicy::setExperimentalEnabled(true);
@@ -91,9 +89,14 @@ int main()
         assert(SyncAnalysisPolicy::copyBeatGrids() && !SyncAnalysisPolicy::copyWaveforms());
         SyncAnalysisPolicy::set(false, true);
         assert(!SyncAnalysisPolicy::copyBeatGrids() && SyncAnalysisPolicy::copyWaveforms());
+        SyncAnalysisPolicy::set(false, false);
+        assert(!SyncAnalysisPolicy::copyBeatGrids() && !SyncAnalysisPolicy::copyWaveforms());
         SyncAnalysisPolicy::reset();
         assert(!SyncAnalysisPolicy::copyBeatGrids() && !SyncAnalysisPolicy::copyWaveforms());
-        std::cout << "case 0 (copying analysis on sync is off by default, each part its own) OK\n";
+        SyncAnalysisPolicy::setExperimentalEnabled(true);
+        assert(SyncAnalysisPolicy::copyBeatGrids() && SyncAnalysisPolicy::copyWaveforms());
+        SyncAnalysisPolicy::reset();
+        std::cout << "case 0 (copying analysis on sync is on by default, each part its own) OK\n";
     }
 
     // Case 1: the defaults are what the code used as constants before
