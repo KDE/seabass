@@ -91,20 +91,33 @@
 //    the playlist: t eight restored, t six and t seven left as they were.
 // 16d. A row of another file naming t eight's .DAT made after its restore
 //    was staged (t seven's export.pdb row pointed at it; a row of t
-//    seven's file added to exportLibrary.db): refused at the save, nothing
+//    seven's file added to exportLibrary.db, naming the .DAT, the .2EX or
+//    the .DAT in small letters): refused at the save, nothing
 //    written (its files, kept entries, grids, tempo, key, and every row of
 //    the three databases), the summary naming both tracks once.
 // 16e. More rows of t eight's own file naming its .DAT (a second export.pdb
 //    row, a second OneLibrary row, one storing its path in other letters):
 //    restored as before, the kept tempo in every row the restore writes.
-// 16f. Analyse again of "Shared" while t seven's export.pdb row names t
+// 16f. Analyse again of "Shared", then t seven's export.pdb row made to name t
 //    eight's .DAT: t eight left alone at the save (files, tempo and key as
 //    they were, the summary naming t seven), t seven's own files, tempo
 //    and key as they were, t six analysed again in the same save.
 // 16g. The same with t seven's OneLibrary row alone; 16h with that row
-//    naming t eight's .EXT.
+//    naming t eight's .EXT, its .2EX, and its .DAT in small letters. The
+//    rows of 16f to 16h are made after staging: the save's own check.
 // 16i. No row of another file: t eight, its rows of 16e included, analysed
 //    again as before.
+// 16l. A standing row of t seven naming t eight's .DAT, in export.pdb, in
+//    exportLibrary.db, in both: Analyse again leaves t eight and t seven
+//    out at its prepare, their audio not analysed, the reasons naming the
+//    other; t six staged. With no such row all three are analysed (#176).
+// 16j. A row of export.pdb whose analyze_path, then whose file_path,
+//    cannot be read, then t seven's own analyze_path, made after t seven's
+//    restore was staged: the save goes on and writes nothing (export.pdb
+//    as damaged after it), the summary says, counted, that Seabass cannot
+//    tell (#176).
+// 16k. The same for Analyse again of "Shared" (the own row t six's): each
+//    of its three tracks left alone, said once with their number.
 // 17. A stick removed, told through the MediaController: its records and
 //    names are forgotten by the controller.
 
@@ -123,6 +136,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <optional>
 #include <sstream>
@@ -142,6 +156,7 @@
 #include "gui/media_controller.hpp"
 #include "gui/original_analysis_controller.hpp"
 #include "gui/original_analysis_view.hpp"
+#include "gui/track_import_analysis.hpp"
 #include "gui/track_import_controller.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
@@ -1688,19 +1703,26 @@ int main(int argc, char **argv)
         };
         refusedAtSave("16d, export.pdb", QStringLiteral("DeviceLibrary"), [&] { pointPdbRowOfSevenAt(eightDat); },
                       [&] { writeBytes(pathFromUtf8(pdbFile), pdbBeforePointing); });
+        // The added row naming the .DAT, then the .2EX, then the .DAT in
+        // small letters ("/pioneer/..."): found at the save by the set's
+        // keys (#176).
         std::string added;
-        refusedAtSave(
-            "16d, exportLibrary.db", QStringLiteral("Device Library Plus"),
-            [&] {
-                added = testing::copyOneLibraryRow(pathToUtf8(stick.root), std::to_string(sevenContent));
-                testing::execOnOneLibrary(pathToUtf8(stick.root), "UPDATE content SET analysisDataFilePath = '" + eightDat
-                                                                      + "' WHERE content_id = " + added);
-                invalidate();
-            },
-            [&] {
-                testing::execOnOneLibrary(pathToUtf8(stick.root), "DELETE FROM cue WHERE content_id = " + added);
-                testing::execOnOneLibrary(pathToUtf8(stick.root), "DELETE FROM content WHERE content_id = " + added);
-            });
+        for (const std::string &named :
+             {eightDat, eightDat.substr(0, eightDat.size() - 3) + "2EX",
+              QString::fromStdString(eightDat).toLower().toStdString()}) {
+            refusedAtSave(
+                "16d, exportLibrary.db, " + named, QStringLiteral("Device Library Plus"),
+                [&] {
+                    added = testing::copyOneLibraryRow(pathToUtf8(stick.root), std::to_string(sevenContent));
+                    testing::execOnOneLibrary(pathToUtf8(stick.root), "UPDATE content SET analysisDataFilePath = '"
+                                                                          + named + "' WHERE content_id = " + added);
+                    invalidate();
+                },
+                [&] {
+                    testing::execOnOneLibrary(pathToUtf8(stick.root), "DELETE FROM cue WHERE content_id = " + added);
+                    testing::execOnOneLibrary(pathToUtf8(stick.root), "DELETE FROM content WHERE content_id = " + added);
+                });
+        }
         std::cout << "case 16d (a row of another file made after staging: refused at the save, nothing written, the "
                      "summary naming both tracks) OK\n";
     }
@@ -1778,7 +1800,11 @@ int main(int argc, char **argv)
     // files, tempo and key stay; t six, which shares nothing, is analysed
     // in the same save, so a change that left every track alone could not
     // pass. Each save undone after.
-    const auto analysedWithSharer = [&](const std::string &where, const QString &library) {
+    // The row is made after Analyse again staged its tracks (since #176
+    // its prepare leaves out a track a standing row shares a file with:
+    // 16l), so this is the save's own check.
+    const auto analysedWithSharer = [&](const std::string &where, const QString &library,
+                                        const std::function<void()> &makeRow, const std::function<void()> &takeRow) {
         require(session->pendingCount() == 0, where + ": nothing waits");
         const auto eightFiles = filesOf(eightDat);
         const auto sevenFiles = filesOf(sevenDat);
@@ -1788,6 +1814,7 @@ int main(int argc, char **argv)
         const int analysed = analyseAgain(QStringLiteral("Shared")).value("analysed").toInt();
         std::cerr << "  " << where << ": " << analysed << " of Shared staged for Analyse again\n";
         require(analysed == 3, where + ": every track of Shared staged for Analyse again");
+        makeRow();
         const QVariantMap saved = saveNow();
         require(saved.value("error").toString().isEmpty(), where + ": saved");
         invalidate();
@@ -1802,6 +1829,7 @@ int main(int argc, char **argv)
                                    .arg(library)),
                 where + ": the summary names t seven: " + notes.toStdString());
         undoNow();
+        takeRow();
         invalidate();
     };
     // t six given its original back first, so that its analysis again
@@ -1818,28 +1846,28 @@ int main(int argc, char **argv)
     {
         // After 16e the .DAT of t eight is in export.pdb twice; t seven's
         // own once.
-        pointPdbRowOfSevenAt(eightDat);
-        analysedWithSharer("16f", QStringLiteral("DeviceLibrary"));
-        writeBytes(pathFromUtf8(pdbFile), pdbBeforeSharing);
-        invalidate();
+        analysedWithSharer("16f", QStringLiteral("DeviceLibrary"), [&] { pointPdbRowOfSevenAt(eightDat); },
+                           [&] { writeBytes(pathFromUtf8(pdbFile), pdbBeforeSharing); });
         std::cout << "case 16f (Analyse again leaves a track an export.pdb row of another file shares an analysis file "
                      "with; the others analysed) OK\n";
     }
 
     // 16g. t seven's OneLibrary row alone names t eight's .DAT.
     {
-        pointOneLibraryRowOfSevenAt(eightDat);
-        analysedWithSharer("16g", QStringLiteral("Device Library Plus"));
-        pointOneLibraryRowOfSevenAt(sevenDat);
+        analysedWithSharer("16g", QStringLiteral("Device Library Plus"), [&] { pointOneLibraryRowOfSevenAt(eightDat); },
+                           [&] { pointOneLibraryRowOfSevenAt(sevenDat); });
         std::cout << "case 16g (the same with a OneLibrary row alone) OK\n";
     }
 
-    // 16h. t seven's OneLibrary row names t eight's .EXT, not its .DAT.
-    {
-        pointOneLibraryRowOfSevenAt(eightDat.substr(0, eightDat.size() - 3) + "EXT");
-        analysedWithSharer("16h", QStringLiteral("Device Library Plus"));
-        pointOneLibraryRowOfSevenAt(sevenDat);
-        std::cout << "case 16h (the same with a OneLibrary row naming the .EXT) OK\n";
+    // 16h. t seven's OneLibrary row names t eight's .EXT, then its .2EX,
+    //      then its .DAT in small letters ("/pioneer/..."): the save finds
+    //      it by the set's keys (#176).
+    for (const std::string &named :
+         {eightDat.substr(0, eightDat.size() - 3) + "EXT", eightDat.substr(0, eightDat.size() - 3) + "2EX",
+          QString::fromStdString(eightDat).toLower().toStdString()}) {
+        analysedWithSharer("16h, " + named, QStringLiteral("Device Library Plus"),
+                           [&] { pointOneLibraryRowOfSevenAt(named); }, [&] { pointOneLibraryRowOfSevenAt(sevenDat); });
+        std::cout << "case 16h, " << named << " (the same with a OneLibrary row naming the set otherwise) OK\n";
     }
 
     // 16i. No row of another file: t eight, with its rows of 16e (one in
@@ -1858,6 +1886,210 @@ int main(int argc, char **argv)
         undoNow();
         invalidate();
         std::cout << "case 16i (rows of the track's own file in other letters: analysed again as before) OK\n";
+    }
+
+    // 16l (#176). A standing row of t seven naming t eight's .DAT (in
+    //      export.pdb, in exportLibrary.db, in both): Analyse again of
+    //      "Shared" leaves t eight and t seven out before their audio is
+    //      analysed (the analyser is asked for t six alone), the reasons
+    //      naming the other track; t six is staged. Then no such row: all
+    //      three analysed and staged, as before. Each staged run taken back.
+    {
+        std::mutex analysedLock;
+        std::vector<std::string> analysedFiles;
+        importer.setAnalyserForTesting([&](const std::string &file, const application::CancellationToken &cancel) {
+            {
+                const std::lock_guard<std::mutex> lock(analysedLock);
+                analysedFiles.push_back(pathToUtf8(pathFromUtf8(file).filename()));
+            }
+            return analyseForImport(file, cancel);
+        });
+        const auto run = [&]() {
+            analysedFiles.clear();
+            const QVariantMap outcome = analyseAgain(QStringLiteral("Shared"));
+            std::sort(analysedFiles.begin(), analysedFiles.end());
+            return outcome;
+        };
+        const auto whyOf = [](const QVariantMap &outcome, const QString &name) {
+            for (const QVariant &left : outcome.value("leftAloneTracks").toList()) {
+                if (left.toMap().value("name").toString() == name) {
+                    return left.toMap().value("why").toString();
+                }
+            }
+            return QString();
+        };
+        const std::string pdbStanding = bytesOf(pathFromUtf8(pdbFile));
+        const std::vector<std::pair<std::string, std::function<void()>>> standing{
+            {"export.pdb", [&] { pointPdbRowOfSevenAt(eightDat); }},
+            {"exportLibrary.db", [&] { pointOneLibraryRowOfSevenAt(eightDat); }},
+            {"both", [&] {
+                 pointPdbRowOfSevenAt(eightDat);
+                 pointOneLibraryRowOfSevenAt(eightDat);
+             }}};
+        for (const auto &[in, makeRow] : standing) {
+            const std::string where = "16l, " + in;
+            require(session->pendingCount() == 0, where + ": nothing waits");
+            makeRow();
+            const QVariantMap outcome = run();
+            require(outcome.value("analysed").toInt() == 1 && outcome.value("leftAlone").toInt() == 2,
+                    where + ": t six staged, two left alone");
+            require(analysedFiles == std::vector<std::string>{"t six.wav"},
+                    where + ": only t six's audio analysed, not the tracks left out");
+            const QString eightWhy = whyOf(outcome, QStringLiteral("t eight.wav"));
+            const QString sevenWhy = whyOf(outcome, QStringLiteral("t seven.wav"));
+            require(eightWhy.contains(QStringLiteral("is also the analysis file of \"t seven"))
+                        && eightWhy.contains(QStringLiteral("analysing it again would change that track's beat grid"))
+                        && eightWhy.contains(QString::fromStdString(eightDat)),
+                    where + ": t eight's reason names t seven and the file: " + eightWhy.toStdString());
+            require(sevenWhy.contains(QStringLiteral("is also the analysis file of \"t eight")),
+                    where + ": t seven's reason names t eight: " + sevenWhy.toStdString());
+            importer.dropReanalysis(QStringLiteral("Shared"));
+            require(session->pendingCount() == 0, where + ": taken back");
+            writeBytes(pathFromUtf8(pdbFile), pdbStanding);
+            pointOneLibraryRowOfSevenAt(sevenDat);
+            std::cout << "case " << where << " (a standing row of another file: Analyse again leaves the track out "
+                                             "before analysing it, saying which track) OK\n";
+        }
+        // A set whose .DAT is not on the stick, named by OneLibrary rows of
+        // t seven and t eight: the save writes no file of a library with
+        // such a set, so the prepare does not count those rows (#176).
+        {
+            const std::string missing = "/PIONEER/USBANLZ/P0ZZ/0000ZZZZ/ANLZ0000.DAT";
+            require(!fs::exists(stick.root / pathFromUtf8(missing.substr(1))), "16l: the set is not on the stick");
+            const std::int64_t eightContent = infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                                                  .tempoAndKeyIdsForPath(pathToUtf8(onStick / "t eight.wav")).at(0).contentId;
+            const auto pointEight = [&](const std::string &dat) {
+                OneLibrarySql sql(stick.pioneer);
+                sql.db.exec("UPDATE content SET analysisDataFilePath = '" + dat + "' WHERE content_id = "
+                            + std::to_string(eightContent));
+                invalidate();
+            };
+            pointOneLibraryRowOfSevenAt(missing);
+            pointEight(missing);
+            const QVariantMap outcome = run();
+            require(outcome.value("analysed").toInt() == 3 && outcome.value("leftAlone").toInt() == 0,
+                    "16l, a set not on the stick: all three staged, none left out for it");
+            importer.dropReanalysis(QStringLiteral("Shared"));
+            require(session->pendingCount() == 0, "16l, a set not on the stick: taken back");
+            pointOneLibraryRowOfSevenAt(sevenDat);
+            pointEight(eightDat);
+            std::cout << "case 16l, a set not on the stick (rows of two files naming it do not count) OK\n";
+        }
+        const QVariantMap ordinary = run();
+        require(ordinary.value("analysed").toInt() == 3 && ordinary.value("leftAlone").toInt() == 0,
+                "16l: with no such row, all three staged");
+        require(analysedFiles == (std::vector<std::string>{"t eight.wav", "t seven.wav", "t six.wav"}),
+                "16l: and all three analysed");
+        importer.dropReanalysis(QStringLiteral("Shared"));
+        require(session->pendingCount() == 0, "16l: taken back");
+        importer.setAnalyserForTesting({});
+        std::cout << "case 16l, none (an ordinary playlist: every track analysed and staged) OK\n";
+    }
+
+    // 16j and 16k (#176): a row of export.pdb whose analyze_path, then whose
+    // file_path, cannot be read, made after staging: of t three (which
+    // nothing here restores or analyses), then of the staged track's own
+    // row. Seabass cannot tell which rows are a track's or name its
+    // analysis files. The restore of t seven, and Analyse again of
+    // "Shared", leave their tracks alone: the save goes on, writes nothing
+    // (export.pdb's bytes after it are the damaged ones), and its summary
+    // says, counted, that Seabass cannot tell. The row made unreadable as
+    // pdb_row_index_test's case 6 makes one: a long ASCII string of length
+    // 0 where its header is.
+    const std::string threeDat = pdbRow("t three.wav").analysisFile;
+    const std::string threeFile = "/Contents/UnknownArtist/UnknownAlbum/t three.wav";
+    require(!threeDat.empty(), "16j: t three names an analysis file");
+    // The damaged bytes, written to the stick.
+    const auto unreadable = [&](const std::string &string) {
+        std::string bytes = bytesOf(pathFromUtf8(pdbFile));
+        const std::size_t at = bytes.find(string);
+        require(at != std::string::npos && at > 0 && bytes.find(string, at + 1) == std::string::npos,
+                string + " is in export.pdb once");
+        require(static_cast<unsigned char>(bytes[at - 1]) == (string.size() + 1) * 2 + 1,
+                "it is a short ASCII string, its header before it");
+        bytes[at - 1] = 0x40;
+        bytes[at] = 0;
+        bytes[at + 1] = 0;
+        writeBytes(pathFromUtf8(pdbFile), bytes);
+        invalidate();
+        return bytes;
+    };
+    // What a track's restore or analysis would change, read while export.pdb
+    // can be read.
+    const auto stateOf = [&](const std::string &name, const std::string &dat) {
+        std::vector<std::optional<std::string>> out = filesOf(dat);
+        out.push_back(fileBytes(keptFile(name)));
+        out.push_back(fileBytes(keptEngineFile(name)));
+        out.push_back(engineGrid(name));
+        std::string tempo;
+        for (const std::int64_t value : tempoAndKeys(name)) {
+            tempo += std::to_string(value) + " ";
+        }
+        out.push_back(tempo);
+        return out;
+    };
+    const std::string pdbReadable = bytesOf(pathFromUtf8(pdbFile));
+    // After the save, before the readable bytes go back: export.pdb as the
+    // damage left it, so a stray write cannot hide behind the put back.
+    const auto saveOnDamaged = [&](const std::string &where, const std::string &damaged) {
+        const QVariantMap saved = saveNow();
+        require(bytesOf(pathFromUtf8(pdbFile)) == damaged, where + ": export.pdb not written");
+        writeBytes(pathFromUtf8(pdbFile), pdbReadable);
+        invalidate();
+        require(saved.value("error").toString().isEmpty(),
+                where + ": the save goes on, not stopped by the row: " + saved.value("error").toString().toStdString());
+        require(saved.value("written").toInt() == 0, where + ": nothing written");
+        return saved;
+    };
+
+    // 16j. The restore of t seven.
+    const std::vector<std::pair<std::string, std::string>> restoreRows{
+        {"t three's analyze_path", threeDat}, {"t three's file_path", threeFile}, {"its own analyze_path", sevenDat}};
+    for (const auto &[what, which] : restoreRows) {
+        const std::string where = "16j, " + what;
+        require(session->pendingCount() == 0, where + ": nothing waits");
+        require(fs::exists(keptFile("t seven.wav")), where + ": t seven has its original kept");
+        require(restoreTrack("t seven.wav").value("staged").toInt() == 1, where + ": t seven's restore staged");
+        const auto before = stateOf("t seven.wav", sevenDat);
+        const std::size_t logBefore = logText().size();
+        const QVariantMap saved = saveOnDamaged(where, unreadable(which));
+        require(stateOf("t seven.wav", sevenDat) == before, where + ": t seven's files, kept entries, grids, tempo and key "
+                                                                    "as they were");
+        const QString notes = notesOf(saved);
+        require(notes.contains(QStringLiteral("One track kept the analysis it has: a row of rekordbox's libraries on "
+                                              "the stick cannot be read, so Seabass cannot tell")),
+                where + ": the summary says Seabass cannot tell: " + notes.toStdString());
+        require(!notes.contains(QStringLiteral("it changed since Seabass analysed it")),
+                where + ": and not that the track changed");
+        require(logText().substr(logBefore).find("Seabass cannot tell which rows are its own") != std::string::npos,
+                where + ": the log says why");
+        require(session->pendingCount() == 0, where + ": nothing waits after");
+        std::cout << "case " << where << " (a row that cannot be read at the save: the restore leaves the track "
+                                         "alone, saying Seabass cannot tell) OK\n";
+    }
+
+    // 16k. Analyse again of "Shared".
+    const std::vector<std::pair<std::string, std::string>> analysisRows{
+        {"t three's analyze_path", threeDat}, {"t three's file_path", threeFile}, {"t six's own analyze_path", sixDat}};
+    for (const auto &[what, which] : analysisRows) {
+        const std::string where = "16k, " + what;
+        require(session->pendingCount() == 0, where + ": nothing waits");
+        require(analyseAgain(QStringLiteral("Shared")).value("analysed").toInt() == 3, where + ": Shared staged");
+        const auto before = std::vector{stateOf("t six.wav", sixDat), stateOf("t seven.wav", sevenDat),
+                                        stateOf("t eight.wav", eightDat)};
+        const QVariantMap saved = saveOnDamaged(where, unreadable(which));
+        const auto after = std::vector{stateOf("t six.wav", sixDat), stateOf("t seven.wav", sevenDat),
+                                       stateOf("t eight.wav", eightDat)};
+        require(after == before, where + ": the three tracks' files, kept entries, grids, tempo and key as they were");
+        const QString notes = notesOf(saved);
+        require(notes.count(QStringLiteral("3 tracks were not analysed again: a row of rekordbox's libraries on the "
+                                           "stick cannot be read, so Seabass cannot tell"))
+                        == 1
+                    && !notes.contains(QStringLiteral("One track was not analysed again: a row of rekordbox's")),
+                where + ": the summary says it once, counted: " + notes.toStdString());
+        require(session->pendingCount() == 0, where + ": nothing waits after");
+        std::cout << "case " << where << " (a row that cannot be read at the save: Analyse again leaves each track "
+                                         "alone, saying it once, counted) OK\n";
     }
 
     // 17. The stick goes, told by the registry's MediaController: the

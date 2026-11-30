@@ -927,6 +927,7 @@ int main(int argc, char **argv)
             };
             assert(w.trackIdsNamingAnalysisFile(x) == (Ids{a, c}) && "both rows naming x, in table order");
             assert(w.trackIdsNamingAnalysisFile(siblingOf(z, "EXT")).empty() && "no row names z now");
+            w.checkTrackStringsReadable();  // a table that reads: no throw
             inStep("opening");
             assert(w.removeTrack(a));
             assert(w.trackIdsNamingAnalysisFile(x) == Ids{c} && "a removed row names nothing");
@@ -1162,6 +1163,11 @@ int main(int argc, char **argv)
                 ask("the rows naming an analysis file", [&](PdbRowWriter &w) {
                     return std::to_string(w.trackIdsNamingAnalysisFile("/PIONEER/USBANLZ/P0FF/0000FFFF/ANLZ0000.DAT").size());
                 });
+                // #176: the same question asked of the table as a whole.
+                ask("every row readable", [&](PdbRowWriter &w) {
+                    w.checkTrackStringsReadable();
+                    return std::string("yes");
+                });
                 return said;
             };
             const auto now = runAll(true);
@@ -1181,6 +1187,7 @@ int main(int argc, char **argv)
             assert(now[1].find(": ok") == std::string::npos && now[3].find(": ok") == std::string::npos);
             assert(now[5].find(": ok") == std::string::npos
                    && "the rows naming an analysis file: refused, indexed and walked, as one row cannot be read");
+            assert(now[6].find(": ok") == std::string::npos && "every row readable: refused, indexed and walked");
         }
         std::cout << "case 6 (an analyze_path, then a file_path, the parser cannot read: every call answers as the walks "
                      "did, thrown or not, in the same words) OK\n";

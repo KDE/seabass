@@ -834,6 +834,59 @@ int main()
         std::cout << "case: a failed lookup of the rows sharing an analysis file throws OneLibraryRowsUnknown OK\n";
     }
 
+    // Case (#176): contentIdsNamingAnalysisSet() finds the rows naming an
+    // analysis file's set by its keys: in other letters, by its .2EX or
+    // .EXT, stored as a BLOB, with a drive letter or no leading slash
+    // before the PIONEER folder, and in a folder whose name holds the LIKE
+    // wildcards % and _; not a row of a sibling folder that the wildcards
+    // would match unescaped, nor one of another folder.
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        fs::create_directories(pioneerRoot / "rekordbox");
+        const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("CREATE TABLE content(content_id integer primary key, title varchar, path varchar, "
+                    "analysisDataFilePath varchar);");
+            const auto row = [&](int id, const std::string &analysis) {
+                db.exec("INSERT INTO content (content_id, title, path, analysisDataFilePath) VALUES ("
+                        + std::to_string(id) + ", 'Track " + std::to_string(id) + "', '/Contents/" + std::to_string(id)
+                        + ".mp3', " + analysis + ");");
+            };
+            row(1, "'/PIONEER/USBANLZ/P0A%/0000_B1/ANLZ0000.DAT'");
+            row(2, "'/pioneer/usbanlz/p0a%/0000_b1/anlz0000.2ex'");
+            row(3, "CAST('/PIONEER/USBANLZ/P0A%/0000_B1/ANLZ0000.EXT' AS BLOB)");
+            row(4, "'D:/PIONEER/USBANLZ/P0A%/0000_B1/ANLZ0000.DAT'");
+            row(5, "'PIONEER/USBANLZ/P0A%/0000_B1/ANLZ0000.DAT'");
+            row(6, "'/PIONEER/USBANLZ/P0A%/0000xB1/ANLZ0000.DAT'");
+            row(7, "'/PIONEER/USBANLZ/P0A%/0000_B2/ANLZ0000.DAT'");
+            row(8, "''");
+            row(9, "NULL");
+        }
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        const std::vector<int64_t> expected{1, 2, 3, 4, 5};
+        for (const std::string &asked : {std::string("/PIONEER/USBANLZ/P0A%/0000_B1/ANLZ0000.DAT"),
+                                         std::string("/PIONEER/USBANLZ/P0A%/0000_B1/ANLZ0000.2EX"),
+                                         std::string("/pioneer/usbanlz/p0a%/0000_b1/anlz0000.ext")}) {
+            const std::vector<int64_t> found = writer.contentIdsNamingAnalysisSet(asked);
+            if (found != expected) {
+                std::cerr << "asked " << asked << ", found";
+                for (const int64_t id : found) {
+                    std::cerr << " " << id;
+                }
+                std::cerr << "\n";
+            }
+            assert(found == expected && "the set's rows, and only those");
+        }
+        assert(writer.contentIdsNamingAnalysisSet("/PIONEER/USBANLZ/P0A%/0000_B2/ANLZ0000.DAT") == std::vector<int64_t>{7});
+        assert(writer.contentIdsNamingAnalysisSet("").empty());
+        std::cout << "case: the rows naming an analysis file's set, in any letters, file of the set, prefix or "
+                     "storage, and no other OK\n";
+    }
+
     // Case: writePlayCountForPath sets djPlayCount, read back through an
     // independent connection rather than trusted from the write.
     {

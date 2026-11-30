@@ -821,6 +821,59 @@ TestCase {
         menu.close();
     }
 
+    // The tracks left as they are, with their reasons (#176): counted beside
+    // a toggle, listed on request, hidden again; none, no list.
+    function test_theAnalyseAgainResultNamesTheTracksLeftAlone() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "reanalysisResultDialog");
+        const heading = findChild(page, "reanalysisLeftAloneHeading");
+        const toggle = findChild(page, "reanalysisLeftAloneToggle");
+        const scroll = findChild(page, "reanalysisLeftAloneScroll");
+        const lines = findChild(page, "reanalysisLeftAloneList");
+        fake.lastReanalysis = {playlist: "Peak", analysed: 1, leftAlone: 0, leftAloneTracks: []};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(toggle.visible, false);
+        compare(scroll.visible, false);
+        compare(dialog.detailText, "Nothing is written until you save.");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+
+        const why = "its analysis file /PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT is also the analysis file of "
+            + "\"Other, Someone\", so analysing it again would change that track's beat grid and waveform too; "
+            + "Seabass leaves both as they are";
+        fake.lastReanalysis = {playlist: "Peak", analysed: 1, leftAlone: 2,
+                               leftAloneTracks: [{name: "a.wav", why: why}, {name: "b.wav", why: "is not on the stick"}]};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(heading.visible, true);
+        compare(heading.text, "2 track(s) left as they are.");
+        compare(dialog.detailText, "Nothing is written until you save.");
+        compare(scroll.visible, false);
+        tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
+        waitForRendering(page);
+        mouseClick(toggle);
+        tryCompare(scroll, "visible", true);
+        compare(lines.count, 2);
+        const texts = [];
+        for (let i = 0; i < lines.count; ++i) {
+            lines.currentIndex = i;
+            texts.push(lines.currentItem.text);
+        }
+        compare(texts, ["a.wav: " + why, "b.wav: is not on the stick"]);
+        mouseClick(toggle);
+        tryCompare(scroll, "visible", false);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        // Opened again: the list starts hidden.
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(scroll.visible, false);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
     // The cues on the old grid: the result counts them and offers the
     // review; the review lists the track, its cue with both times, a strip
     // with both grids and both places, and the switches reach the
