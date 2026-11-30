@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <chrono>
 #if defined(__linux__)
 #include <sys/resource.h>
@@ -85,6 +86,7 @@ struct Recipe
     // A hat on every off-beat, or on the second sixteenth.
     bool hats = true;
     double hatAt = 0.5;
+    double hatGain = 0.3;
     // No body after the click: a kick of clicks only.
     bool body = true;
     // The body rising fast and dying slowly (a real kick's shape) rather
@@ -107,8 +109,20 @@ struct Recipe
     // gain (0: none).
     double sixteenthHats = 0.0;
     // No click and no kick at all: a steady chord of low tones, held from
-    // the first sample to the last.
+    // the first sample to the last; with padSwell, the chord of before
+    // this was refused, swelling slowly and with a high tone in it.
     bool padOnly = false;
+    bool padSwell = false;
+    // With padOnly, clicks of this gain on the beats (0: none), and no
+    // body after them.
+    double padClicks = 0.0;
+    // With padOnly, a noise of this gain instead of the chord (0: none),
+    // the same on every run.
+    double padNoise = 0.0;
+    // An 808-like kick instead of the body: a long tone whose pitch falls
+    // from 110 Hz towards 45 Hz, crossing 70 Hz (into the lowest groove
+    // band) 60 ms after the click and settling there by about 120 ms.
+    bool eightOhEight = false;
 };
 
 void add(Track &track, double from, double to, const std::function<double(double)> &sound)
@@ -161,6 +175,18 @@ void addFallingSub(Track &track, double at)
     });
 }
 
+void addEightOhEight(Track &track, double at)
+{
+    constexpr double Fall = 0.063;
+    add(track, at, at + 0.4, [at](double t) {
+        const double since = t - at;
+        // The phase of a pitch of 45 + 65 e^(-since / Fall) Hz.
+        const double phase = 2.0 * std::numbers::pi * (45.0 * since + 65.0 * Fall * (1.0 - std::exp(-since / Fall)));
+        const double level = std::min(1.0, since / 0.002) * std::exp(-since / 0.25);
+        return 0.8 * level * std::sin(phase);
+    });
+}
+
 void addHat(Track &track, double at, double gain = 0.3)
 {
     add(track, at, at + 0.06, [at, gain](double t) {
@@ -185,11 +211,16 @@ Track make(const Recipe &recipe)
         }
         track.beats.push_back(Beat{at * 1000.0, 0});
         if (recipe.padOnly) {
+            if (recipe.padClicks > 0.0) {
+                addClick(track, at, recipe.padClicks);
+            }
             at += period;
             continue;
         }
         addClick(track, at, recipe.clickGain);
-        if (recipe.body && recipe.slowDecay) {
+        if (recipe.eightOhEight) {
+            addEightOhEight(track, at);
+        } else if (recipe.body && recipe.slowDecay) {
             addSlowBody(track, at, recipe.lagMs / 1000.0, recipe.bodyHz, 0.8, recipe.decayMs / 1000.0);
         } else if (recipe.body) {
             addBody(track, at + recipe.lagMs / 1000.0, recipe.bodyHz, 0.8);
@@ -198,7 +229,7 @@ Track make(const Recipe &recipe)
             addFallingSub(track, at);
         }
         if (recipe.hats) {
-            addHat(track, at + recipe.hatAt * period);
+            addHat(track, at + recipe.hatAt * period, recipe.hatGain);
         }
         if (recipe.bassBetween) {
             addBody(track, at + recipe.bassAt * period + 0.03, 45.0, 0.8);
@@ -211,9 +242,24 @@ Track make(const Recipe &recipe)
         at += period;
     }
     if (recipe.padOnly) {
-        add(track, 0.0, recipe.seconds, [](double t) {
-            return 0.3 * (std::sin(2.0 * std::numbers::pi * 55.0 * t) + std::sin(2.0 * std::numbers::pi * 82.4 * t));
-        });
+        if (recipe.padNoise > 0.0) {
+            std::uint32_t seed = 12345;
+            for (float &sample : track.samples) {
+                seed = seed * 1664525u + 1013904223u;
+                sample += static_cast<float>(recipe.padNoise * (static_cast<double>(seed >> 8) / 16777216.0 - 0.5));
+            }
+        } else if (recipe.padSwell) {
+            add(track, 0.0, recipe.seconds, [](double t) {
+                const double swell = 0.75 + 0.25 * std::sin(2.0 * std::numbers::pi * 0.1 * t);
+                return 0.2 * swell
+                       * (std::sin(2.0 * std::numbers::pi * 55.0 * t) + std::sin(2.0 * std::numbers::pi * 82.4 * t)
+                          + std::sin(2.0 * std::numbers::pi * 3300.0 * t));
+            });
+        } else {
+            add(track, 0.0, recipe.seconds, [](double t) {
+                return 0.3 * (std::sin(2.0 * std::numbers::pi * 55.0 * t) + std::sin(2.0 * std::numbers::pi * 82.4 * t));
+            });
+        }
     }
     return track;
 }
@@ -737,6 +783,26 @@ void softKicksUnderLoudSixteenthsAreTaken()
     check(m.error.empty(), "soft kicks, loud sixteenths: measured (" + m.error + ")");
 }
 
+// Soft kicks under loud hats a 32nd after them (62.5 ms at 120 BPM,
+// inside the reach): the offset is the kicks', not the hats', so the grid
+// is on the beat and the picture is not moved.
+void loudThirtySecondsDoNotMoveTheGrid()
+{
+    Recipe recipe;
+    recipe.bpm = 120.0;
+    recipe.clickGain = 0.15;
+    recipe.hatGain = 0.6;
+    recipe.hatAt = 0.125;
+    const MixMeasures m = measured(make(recipe));
+    check(m.error.empty() && std::abs(m.gridOffsetMs) <= 2.0,
+          "soft kicks, loud 32nds: the grid on the kicks (offset " + number(m.gridOffsetMs) + " ms, " + m.error + ")");
+    recipe.hatGain = 0.0;
+    const MixMeasures plain = measured(make(recipe));
+    check(m.hasGroove && plain.hasGroove && bandCorrelation(m.groove, plain.groove, 0) > 0.95,
+          "and the kicks' picture where it is without the hats ("
+              + number(bandCorrelation(m.groove, plain.groove, 0)) + ")");
+}
+
 // The offset an MP3 decoder can put between a grid and its audio (52 ms
 // measured) and a few ms more are inside the reach: the same as none.
 void aDecoderOffsetIsInsideTheReach()
@@ -764,6 +830,44 @@ void noBeatIsSaid()
         check(m.error == "no beat found" && !m.kickLagMs && !m.hasGroove,
               "a held chord, grid moved " + number(ms) + " ms: no beat found (" + m.error + ")");
     }
+    // Where the line lies (AttacksStandOutAtLeast, 1.25): four minutes of
+    // noise with faint clicks on the beats, which stand out 1.22 at a
+    // gain of 0.02 and 1.27 at 0.024.
+    Recipe noisy;
+    noisy.padOnly = true;
+    noisy.seconds = 240.0;
+    noisy.padNoise = 0.5;
+    noisy.padClicks = 0.02;
+    check(measured(make(noisy)).error == "no beat found", "clicks standing out just under the line: no beat");
+    noisy.padClicks = 0.024;
+    const MixMeasures over = measured(make(noisy));
+    check(over.error != "no beat found", "and just over it: measured (" + over.error + ")");
+}
+
+// An 808-like kick, whose pitch falls into the lowest band 60 ms after
+// the click: its burst there tops before 105 ms, so it is read as led by
+// its kick, and its low end is left out rather than read as bass.
+void anEightOhEightIsAKick()
+{
+    Recipe recipe;
+    recipe.eightOhEight = true;
+    const MixMeasures m = measured(make(recipe));
+    check(m.error.empty() && m.kickLowEndMs && *m.kickLowEndMs > 0.0,
+          "an 808: led by its kick (low end " + (m.kickLowEndMs ? number(*m.kickLowEndMs) : std::string("none")) + ")");
+    check(kickLastStep(m) >= 5, "its window reaches past the click: " + std::to_string(kickLastStep(m)));
+    check(lowAwayFromTheKicks(m) < MixNoBassBelow, "and it is no bass (" + number(lowAwayFromTheKicks(m)) + ")");
+}
+
+// The weak side of that test: a held chord with a slow swell and a high
+// tone stands out more than the line, and is measured (a known limit;
+// the results file holds it as measured).
+void aSwellingChordIsStillMeasured()
+{
+    Recipe recipe;
+    recipe.padOnly = true;
+    recipe.padSwell = true;
+    const MixMeasures m = measured(make(recipe));
+    check(m.error.empty(), "a swelling chord: measured, a known weakness (" + m.error + ")");
 }
 
 // The kick's window is in steps of the track's own beat: at 60 BPM a
@@ -842,6 +946,27 @@ void swingIsNotTheClick()
     check(grooveFit(offBeat, offBeat).swing > 0.95, "a track with itself: the same swing");
 }
 
+// Kicks and bass with nothing in the upper bands but the click: no swing
+// of their own to compare, so no score, however the click's smear
+// correlates; a track with hats against it is not compared either.
+void noSwingIsNoScore()
+{
+    Recipe recipe;
+    recipe.hats = false;
+    recipe.bassBetween = true;
+    const MixMeasures bare = measured(make(recipe));
+    recipe.firstBeat = 0.4;
+    recipe.clickGain = 2.0;
+    const MixMeasures loudClick = measured(make(recipe));
+    const GrooveFit fit = grooveFit(bare, loudClick);
+    check(fit.compared && !fit.swingCompared && fit.score == 0.0 && fit.swing == 0.0,
+          "no upper bands of their own: swing not compared, no score (share " + number(fit.upperA) + ")");
+    Recipe withHats;
+    const MixMeasures hats = measured(make(withHats));
+    check(!grooveFit(hats, bare).swingCompared, "nor against a track with hats");
+    check(grooveFit(hats, hats).swingCompared && hats.hasGroove, "two with hats: compared");
+}
+
 // A fit with a refused or silent result is no fit: flagged, and all 0.
 void aFitWithNothingSaysSo()
 {
@@ -881,7 +1006,21 @@ void hugeValuesStayInRange()
     edited.kickLowEndMs = std::numeric_limits<double>::quiet_NaN();
     check(kickLastStep(edited) == 11, "a low end that is no number: the latest window");
     edited.kickLowEndMs = -1.0e300;
-    check(kickLastStep(edited) == 2, "a low end before the beat: the smallest window");
+    check(kickLastStep(edited) == 11, "a low end before the beat: the latest window");
+    edited.kickLowEndMs = -std::numeric_limits<double>::infinity();
+    check(kickLastStep(edited) == 11, "and one of no size before it: the same");
+    edited.kickLowEndMs = std::numeric_limits<double>::infinity();
+    check(kickLastStep(edited) == 11, "one of no size after it: the latest");
+    // A window asked of the picture alone is held to the same range: 0
+    // and 1 leave out what 2 does.
+    MixMeasures bass = measured(make([] {
+        Recipe r;
+        r.bassBetween = true;
+        return r;
+    }()));
+    check(grooveFit(bass.groove, bass.groove, 0).bassA == grooveFit(bass.groove, bass.groove, 2).bassA
+              && grooveFit(bass.groove, bass.groove, 99).bassA == grooveFit(bass.groove, bass.groove, 11).bassA,
+          "a window asked out of range is held to 2 to 11");
 }
 
 // A sub ducked by every kick and swelling back after it, on both tracks:
@@ -1021,10 +1160,22 @@ std::vector<std::pair<std::string, MixMeasures>> resultsNow()
     now.emplace_back("refused-half-beat", measureMix(house.samples, house.rate, shifted(house.beats, 240.0)));
     recipe.padOnly = true;
     now.emplace_back("refused-no-beat", measured(make(recipe)));
+    // Measured though it has no beat: the no-beat test's known weakness.
+    recipe.padSwell = true;
+    now.emplace_back("measured-swelling-chord-weakness", measured(make(recipe)));
     recipe = Recipe{};
     recipe.clickGain = 0.15;
     recipe.sixteenthHats = 0.6;
     now.emplace_back("soft-kick-loud-sixteenths", measured(make(recipe)));
+    recipe = Recipe{};
+    recipe.bpm = 120.0;
+    recipe.clickGain = 0.15;
+    recipe.hatGain = 0.6;
+    recipe.hatAt = 0.125;
+    now.emplace_back("soft-kick-loud-32nds", measured(make(recipe)));
+    recipe = Recipe{};
+    recipe.eightOhEight = true;
+    now.emplace_back("eight-oh-eight", measured(make(recipe)));
     return now;
 }
 
@@ -1217,13 +1368,17 @@ int main(int argc, char **argv)
     anUnknownKickEndIsCautious();
     theFastRiseBiasByDecay();
     softKicksUnderLoudSixteenthsAreTaken();
+    loudThirtySecondsDoNotMoveTheGrid();
     aDecoderOffsetIsInsideTheReach();
     noBeatIsSaid();
+    aSwellingChordIsStillMeasured();
+    anEightOhEightIsAKick();
     theCutFollowsTheTempo();
     aDeepKickIsAKick();
     theOnsetIsBeforeThePeak();
     swingIsNotTheClick();
     aFitWithNothingSaysSo();
+    noSwingIsNoScore();
     hugeValuesStayInRange();
     duckedSubsCollide();
     aDroneIsNoBody();

@@ -57,8 +57,13 @@ constexpr double OffsetReachSeconds = 0.066;
 // the share was 0.40 at the lowest; the threshold sits well under it and
 // refuses none of them. Soft kicks under loud hats a sixteenth away are
 // not refused: the hats have no body behind them (the test makes that
-// case).
+// case), nor are they under loud hats a 32nd away: the offset itself is
+// taken from the kicks where the strongest attacks have little body
+// behind them (under OffsetKickShareAtLeast of the kicks' best) and the
+// kicks' own attacks are a real share of theirs (OffsetKickAttackAtLeast).
 constexpr double AttackLookoutSeconds = 0.15;
+constexpr double OffsetKickShareAtLeast = 0.5;
+constexpr double OffsetKickAttackAtLeast = 0.1;
 constexpr double AttackWithinReachBelow = 0.25;
 // Where the attacks stacked on the grid stand out of their surroundings
 // less than this (the best of the stack, 150 ms either way, against its
@@ -155,6 +160,16 @@ constexpr double KickLowEndCeilingMs = 150.0;
 // 10.7 % at the ceiling). On the lab's 751: of the 71 at the ceiling,
 // the tops lay at 79/98/106/117/119 ms (5/25/50/75/95 %), 40 later than
 // this; on the others at 56 ms at the median. 53 of the 751 are led so.
+// The top, not the start, is the mark: on straight grids the burst
+// started at -13/6/20/39/54/64/82 ms (5/25/50/75/90/95/99 %) when led by
+// the kick and 47/70/85/100/108/111/115 ms when topping later than 105 ms,
+// so a start later than 60 ms would take 7.7 % of the kick-led in, while
+// a top later than 105 ms takes 0.6 %. 808s are led by their kick: on 51
+// trap, hip-hop and halftime tracks the burst started at -14/-8/4/12/29,
+// topped at 18/25/38/50/64 and ended at 50/62/79/102/122 ms (10/25/50/75/
+// 90 %), none topping later than 105 ms (the test makes a synthetic one).
+// A known limit: a kick whose burst in that band tops later than this is
+// read as a bass note, and its low end is compared as bass.
 constexpr double KickBurstTopByMs = 105.0;
 // The steps grooveFit() leaves out of the lowest band's comparison, where
 // a kick's low end sits: the step before each beat (a step is centered
@@ -914,7 +929,6 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
         // for, and no offset to find.
         const bool anyRise = !placed.empty() && *std::max_element(stack.begin(), stack.end()) > 0.0;
         if (anyRise) {
-            const std::ptrdiff_t offsetSteps = (std::max_element(stack.begin(), stack.end()) - stack.begin()) - reach;
             const auto after = static_cast<std::ptrdiff_t>(BodyWindowSeconds * EnvelopeRate);
             // Further out than the reach, the attacks are stacked too, as
             // they are (does anything stand out: no beat where nothing
@@ -942,14 +956,27 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             if (!(*std::max_element(wide.begin(), wide.end()) >= AttacksStandOutAtLeast * wideMean)) {
                 return refused("no beat found");
             }
-            double within = 0.0;
+            // The offset is where the attacks rise most within the reach,
+            // unless the attacks there have little body behind them and the
+            // kicks (attacks with one) rise most elsewhere within it with
+            // an attack of their own: loud hats a 32nd off soft kicks do
+            // not move the grid onto the hats.
+            const auto kickAt = [&](std::ptrdiff_t d) { return kicks[static_cast<std::size_t>(d + lookout)]; };
+            std::ptrdiff_t offsetSteps = (std::max_element(stack.begin(), stack.end()) - stack.begin()) - reach;
+            std::ptrdiff_t kickSteps = offsetSteps;
             for (std::ptrdiff_t d = -reach; d <= reach; ++d) {
-                within = std::max(within, kicks[static_cast<std::size_t>(d + lookout)]);
+                kickSteps = kickAt(d) > kickAt(kickSteps) ? d : kickSteps;
             }
+            if (kickAt(offsetSteps) < OffsetKickShareAtLeast * kickAt(kickSteps)
+                && stack[static_cast<std::size_t>(kickSteps + reach)]
+                       >= OffsetKickAttackAtLeast * stack[static_cast<std::size_t>(offsetSteps + reach)]) {
+                offsetSteps = kickSteps;
+            }
+            const double within = kickAt(kickSteps);
             const double anywhere = *std::max_element(kicks.begin(), kicks.end());
             // At the edge of the reach, or the kicks far stronger further
-            // out, the attacks are further from the grid than it looks: the
-            // grid is another track's, or wrong.
+            // out than anywhere within it, the attacks are further from the
+            // grid than it looks: the grid is another track's, or wrong.
             if (offsetSteps <= -reach || offsetSteps >= reach || within < AttackWithinReachBelow * anywhere) {
                 return refused("grid does not fit");
             }
@@ -1268,20 +1295,29 @@ int kickLastStep(const MixMeasures &m)
         return KickLatestLastStep;
     }
     // Held in range before it is a whole number, so a value from a file
-    // edited by hand cannot overflow the cast.
+    // edited by hand cannot overflow the cast; one that is no number, of
+    // no size or before the attack is no end known.
     const double steps = std::ceil(*m.kickLowEndMs / (m.beatMs / StepsPerBeat));
-    return std::isfinite(steps) ? static_cast<int>(std::clamp<double>(steps, KickSmallestLastStep, KickLatestLastStep))
-                                : KickLatestLastStep;
+    if (!std::isfinite(steps) || steps < 0.0) {
+        return KickLatestLastStep;
+    }
+    return static_cast<int>(std::clamp<double>(steps, KickSmallestLastStep, KickLatestLastStep));
 }
 
 GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKickStep)
 {
-    const StepMask away = awayFromTheKicks(std::clamp(lastKickStep, 0, KickLatestLastStep));
+    const StepMask away = awayFromTheKicks(std::clamp(lastKickStep, KickSmallestLastStep, KickLatestLastStep));
     GrooveFit best;
     if (!hasAny(a) || !hasAny(b)) {
         return best;
     }
     best.compared = true;
+    best.upperA = std::min(shareOn(a[3], SwingSteps), shareOn(a[4], SwingSteps));
+    best.upperB = std::min(shareOn(b[3], SwingSteps), shareOn(b[4], SwingSteps));
+    best.swingCompared = best.upperA >= MixNoSwingBelow && best.upperB >= MixNoSwingBelow;
+    if (!best.swingCompared) {
+        return best;
+    }
     best.bassA = shareOn(a[0], away);
     best.bassB = shareOn(b[0], away);
     best.lowCompared = best.bassA >= MixNoBassBelow && best.bassB >= MixNoBassBelow;
