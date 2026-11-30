@@ -10,9 +10,10 @@ namespace seabass::gui
 {
 
 // Whether this Qt's JavaScript garbage collector can free objects that are
-// still in use (QTBUG-138621, QTBUG-134687). The incremental collector
-// arrived in 6.8.0; the fix is in 6.8.9, 6.11.2 and 6.12.0. Every release
-// in between is affected, on every platform.
+// still in use. The incremental collector arrived in 6.8.0. QTBUG-138621
+// and QTBUG-134687 are fixed in 6.8.9, 6.11.2 and 6.12.0; QTBUG-149512
+// (6.9.0 on) only in 6.12.1. So 6.8.0 to 6.8.8 and 6.9.0 to 6.12.0 are
+// affected, on every platform.
 bool jsCollectorFreesLiveObjects(const QVersionNumber &qt);
 
 // On an affected Qt, makes the collector finish each run in one step

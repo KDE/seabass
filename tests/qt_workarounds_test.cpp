@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // Qt's incremental JavaScript collector frees live objects on 6.8.0 to
-// 6.8.8, 6.9, 6.10 and 6.11.0 to 6.11.1 (QTBUG-138621, QTBUG-134687; the
-// storm lane crashed on it in Chunk::sweep and in a QQmlType destructor,
-// 7 runs in 10 on the KDE desktop style, 0 in 11 with the collector
-// running each step whole). This pins which versions the app treats as
+// 6.8.8 (QTBUG-138621, QTBUG-134687; the storm lane crashed on it in
+// Chunk::sweep and in a QQmlType destructor, 7 runs in 10 on the KDE
+// desktop style, 0 in 11 with the collector running each step whole) and
+// on 6.9.0 to 6.12.0 (QTBUG-149512 as well: tst_OwnRecordings crashed in
+// Chunk::sweep in 6 runs of 8 on 6.12.0, 0 in 16 with each step whole,
+// #157). This pins which versions the app treats as
 // affected and that the switch is thrown exactly then, before any engine
 // exists, and never over a value somebody set themselves.
 
@@ -52,9 +54,14 @@ int main()
     affected(6, 9, 2, true);
     affected(6, 10, 2, true);  // Ubuntu 26.04
     affected(6, 11, 0, true);
-    affected(6, 11, 1, true);  // KDE neon
-    affected(6, 11, 2, false);
-    affected(6, 12, 0, false); // the Craft packages' Qt
+    affected(6, 11, 1, true);
+    // QTBUG-149512: an ObjectModel's wrapper, drained after its object
+    // went, leaves its InternalClass unmarked (6.9.0 to 6.12.0; fixed in
+    // 6.12.1 only, never on the 6.11 line).
+    affected(6, 11, 2, true);
+    affected(6, 11, 3, true);
+    affected(6, 12, 0, true);  // the Craft packages' Qt, KDE neon
+    affected(6, 12, 1, false);
     affected(7, 0, 0, false);
 
     // The switch follows the running Qt, and only when nobody set it.
