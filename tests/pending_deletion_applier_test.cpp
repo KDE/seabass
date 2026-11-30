@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <system_error>
 #include <vector>
 
@@ -23,6 +24,9 @@
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "folder_link.hpp"
 
 using namespace seabass::infrastructure::cleanup;
 using seabass::pathFromUtf8;
@@ -101,6 +105,12 @@ private:
     HANDLE m_handle = INVALID_HANDLE_VALUE;
 #endif
 };
+
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
 
 PendingDeletion makeEntry(const std::string &filePath, const std::string &backupId = "backup-1")
 {
@@ -401,6 +411,60 @@ int main()
         assert(remaining.size() == 1 && remaining[0].filePath == pathToUtf8(elsewhere));
         fs::remove_all(elsewhere.parent_path());
         std::cout << "case: a path outside the stick root is refused and kept in the manifest OK\n";
+    }
+
+    // A path that reads as under the stick but runs through a link on the
+    // way is not deleted (#179). A library whose Contents folder, or any
+    // folder below it, is a link to the music folder on the computer names
+    // the user's own files as if they were on the stick: the spelling check
+    // above passes them, and deleting one deletes the original. It fails
+    // with the reason said, stays in the manifest like any other refusal,
+    // and the file behind the link keeps every byte. The same path through
+    // a real folder is deleted as before.
+    {
+        fs::remove(manifestPath);
+        const fs::path outside = root.parent_path() / "seabass_pending_deletion_applier_test_music";
+        fs::create_directories(outside);
+        std::ofstream(outside / "original.flac", std::ios::binary) << "the user's own recording";
+        fs::create_directories(root / "Contents");
+        const fs::path linked = root / "Contents" / "Linked";
+        const std::string notLinked = seabass::testing::linkFolder(outside, linked);
+        if (!notLinked.empty()) {
+            std::cerr << notLinked << "\n";
+        }
+        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
+        const fs::path throughLink = linked / "original.flac";
+        assert(fs::exists(throughLink) && "the file is reachable by the spelling the manifest holds");
+
+        PendingDeletionManifest manifest(pathToUtf8(manifestPath));
+        manifest.append(makeEntry(pathToUtf8(throughLink)));
+        const auto given = manifest.list();
+        auto outcomes = applyPendingDeletions(given, pathToUtf8(root), manifest);
+        everyEntryReportedOnce(given, outcomes, false);
+
+        assert(outcomes.size() == 1);
+        assert(outcomes[0].status == PendingDeletionOutcome::Status::Failed);
+        assert(outcomes[0].failureReason.find("link") != std::string::npos);
+        assert(outcomes[0].failureReason.find("nothing deleted") != std::string::npos);
+        assert(bytesOf(outside / "original.flac") == "the user's own recording");
+        auto remaining = manifest.list();
+        assert(remaining.size() == 1 && remaining[0].filePath == pathToUtf8(throughLink));
+
+        // The same spelling through a folder of the stick's own.
+        const std::string notUnlinked = seabass::testing::unlinkFolder(linked);
+        assert(notUnlinked.empty());
+        assert(bytesOf(outside / "original.flac") == "the user's own recording");
+        touch(throughLink);
+        outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest);
+        assert(outcomes.size() == 1);
+        assert(outcomes[0].status == PendingDeletionOutcome::Status::Deleted);
+        assert(!fs::exists(throughLink));
+        assert(manifest.list().empty());
+        assert(bytesOf(outside / "original.flac") == "the user's own recording");
+        seabass::infrastructure::removeTreeDeepestFirst(outside);
+        seabass::infrastructure::removeTreeDeepestFirst(root / "Contents");
+        std::cout << "case: a file reached through a linked folder is refused, kept in the manifest, and its "
+                     "original keeps its bytes OK\n";
     }
 
     std::cout << "all cases passed\n";

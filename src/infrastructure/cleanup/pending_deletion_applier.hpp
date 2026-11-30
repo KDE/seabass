@@ -44,9 +44,14 @@ struct PendingDeletionOutcome
 // returned outcomes hold only the files reached (the caller reads the
 // token to tell a cancelled run from a short one). `onFileProcessed`
 // (optional) is called after each file with the running count.
-// stickRoot: the mount point of the stick being processed; an entry
+// stickRoot: the mount point of the stick being processed, never its
+// Contents folder or any other folder below it: everything below the
+// root is a folder on the way and checked for being a link, which is
+// what keeps a linked Contents from being deleted through. An entry
 // outside it fails ("not on this stick") and stays in the manifest,
-// whatever list it arrived in.
+// whatever list it arrived in. So does one that is there but reached
+// through a link on the way (foldersOnTheWay(), #179): its spelling is
+// under the root while the file may be anywhere.
 // manifestNotUpdated (optional): set to why the manifest could not be
 // rewritten after the deletions, and left alone when it was. The files
 // are gone by then, so this cannot be reported by failing; it is the
