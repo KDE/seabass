@@ -450,9 +450,11 @@ TestCase {
         compare(session.saves, 1, "Ctrl+S does nothing while it runs");
         mouseClick(findChild(save, "saveButton"));
         compare(session.saves, 1, "nor does Save's button");
-        const listen = findChild(t.page, "listenButton");
-        mouseClick(listen);
-        compare(t.fit.listenCalls, 0, "nor the page's own buttons");
+        // A page button that would answer without the dialog over it.
+        const kicks = findChild(t.page, "kicksAlikeButton");
+        const wasChecked = kicks.checked;
+        mouseClick(kicks);
+        compare(kicks.checked, wasChecked, "nor the page's own buttons");
         t.fit.busy = false;
         tryVerify(() => !dialog.opened, 3000);
     }

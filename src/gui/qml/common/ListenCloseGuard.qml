@@ -18,9 +18,10 @@ MessageDialog {
     objectName: "listenCloseDialog"
     // The passes running (ListenPasses); a test hands in its own.
     property var passes: ListenPasses
-    // Another write runs beside the passes: the window cannot promise to
-    // close when they end, and keeps quiet as for any write.
-    property bool otherWritesRunning: false
+    // Another write runs beside the passes (the registry counts more than
+    // the passes' own holds): the window cannot promise to close when they
+    // end, and keeps quiet as for any write.
+    property bool otherWritesRunning: EditSessionRegistry.writesRunning > (guard.passes ? guard.passes.count : 0)
     property bool closeWhenEnded: false
     signal closeRequested()
 
@@ -61,7 +62,20 @@ MessageDialog {
     // Bound rather than connected: the passes' change signal has another
     // name in C++ than a test's stand-in has.
     readonly property bool passesRunning: guard.passes !== null && guard.passes.running
+    // When the passes end the close asked is done, or, with another write
+    // still running, dropped: it is not carried over to a later pass (the
+    // window closed again gets that write's own answer).
     onPassesRunningChanged: {
+        if (guard.passesRunning) {
+            return;
+        }
+        const close = guard.closeWhenEnded && !guard.otherWritesRunning;
+        guard.closeWhenEnded = false;
+        if (close) {
+            guard.closeRequested();
+        }
+    }
+    onOtherWritesRunningChanged: {
         if (guard.closeWhenEnded && !guard.passesRunning && !guard.otherWritesRunning) {
             guard.closeWhenEnded = false;
             guard.closeRequested();

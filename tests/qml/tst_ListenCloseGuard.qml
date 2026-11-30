@@ -25,6 +25,7 @@ TestCase {
         id: passesComponent
         QtObject {
             property bool running: false
+            property int count: running ? 1 : 0
             property bool stopping: false
             property int cancelCalls: 0
             function cancelAll() { ++cancelCalls; }
@@ -34,6 +35,73 @@ TestCase {
     Component {
         id: guardComponent
         ListenCloseGuard {}
+    }
+    // As the window has it: the writes the real registry counts against
+    // the passes.
+    Component {
+        id: windowGuardComponent
+        ListenCloseGuard {
+            otherWritesRunning: EditSessionRegistry.writesRunning > (passes ? passes.count : 0)
+        }
+    }
+
+    function madeWithTheRegistry() {
+        const passes = createTemporaryObject(passesComponent, testCase);
+        const guard = createTemporaryObject(windowGuardComponent, testCase, {passes: passes});
+        const spy = createTemporaryObject(spyComponent, testCase, {target: guard, signalName: "closeRequested"});
+        return {passes: passes, guard: guard, spy: spy};
+    }
+
+    // A pass's hold and another write, as the real registry counts them.
+    function hold(id) {
+        verify(EditSessionRegistry.tryEnterDirectWrite(id, "T"), "held " + id);
+    }
+    function letGo(id) {
+        EditSessionRegistry.leaveDirectWrite(id);
+    }
+
+    // The pass whose controller went: its hold is given back, then the
+    // window is told it ended. A close asked meanwhile closes the window.
+    function test_aDetachedPassEndingClosesTheWindow() {
+        const t = madeWithTheRegistry();
+        hold("lib-close-guard-pass");
+        t.passes.running = true;
+        verify(t.guard.askIfListening(), "asked, the pass the only write");
+        tryCompare(t.guard, "opened", true);
+        mouseClick(findByObjectName(t.guard, "cancelListeningButton"));
+        compare(t.spy.count, 0);
+        t.passes.stopping = true;
+        letGo("lib-close-guard-pass");
+        compare(t.spy.count, 0, "not before the window is told");
+        t.passes.running = false;
+        tryCompare(t.spy, "count", 1);
+        verify(!EditSessionRegistry.anyWriting, "and nothing writes then");
+    }
+
+    // A pass that ends while another write runs does not carry the close
+    // over: a later pass ending does not close the window unasked.
+    function test_aCloseIsNotCarriedPastAnotherWrite() {
+        const t = madeWithTheRegistry();
+        hold("lib-close-guard-pass");
+        t.passes.running = true;
+        t.guard.askIfListening();
+        tryCompare(t.guard, "opened", true);
+        mouseClick(findByObjectName(t.guard, "cancelListeningButton"));
+        hold("lib-close-guard-other");
+        letGo("lib-close-guard-pass");
+        t.passes.running = false;
+        wait(50);
+        compare(t.spy.count, 0, "another write still runs: no close");
+        letGo("lib-close-guard-other");
+        wait(50);
+        compare(t.spy.count, 0, "nor when it ends: the close was not carried over");
+        // A later pass, never asked about, ending.
+        hold("lib-close-guard-later");
+        t.passes.running = true;
+        letGo("lib-close-guard-later");
+        t.passes.running = false;
+        wait(50);
+        compare(t.spy.count, 0, "a later pass ending does not close the window unasked");
     }
 
     function findByObjectName(item, name) {

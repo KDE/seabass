@@ -333,7 +333,7 @@ MixFitController::MixFitController(QObject *parent)
           return listenForMix(c.filePath, beats, cancel, c.durationSeconds);
       }),
       m_saver(saveWithLocks),
-      m_jobs(std::min(analysisJobsFor(cpuCores(), QThread::idealThreadCount()), ListenJobsAtMost)),
+      m_jobs(listenJobsFor(cpuCores(), QThread::idealThreadCount())),
       m_load(this, [] {})
 {
     connect(&StickEvents::instance(), &StickEvents::stickGone, this, &MixFitController::onStickGone);
@@ -359,9 +359,16 @@ MixFitController::~MixFitController()
         const int key = m_passKey;
         ListenPasses::instance()->forgetCancel(key);
         ListenPasses::instance()->setStopping(key, true);
-        finishWriteDetached(m_passWatcher.future(), m_hold.handOver(),
+        // Told it ended only once its hold is given back: before, the
+        // window would count the hold as another write still running.
+        finishWriteDetached(m_passWatcher.future(), m_hold.handOver(), {},
                             [key]() { ListenPasses::instance()->remove(key); });
     }
+}
+
+int MixFitController::listenJobsFor(CpuCores cores, int threads)
+{
+    return std::min(analysisJobsFor(cores, threads), ListenJobsAtMost);
 }
 
 void MixFitController::setSourcesForTesting(GridReader grids, Listener listener, int jobs)

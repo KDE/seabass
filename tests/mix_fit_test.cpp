@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -131,6 +132,14 @@ void noSwingIsNoScore()
     check(fit.rows[1].grooveWords == "Too little above its kick and bass to compare a groove.",
           "words: " + fit.rows[1].grooveWords);
     check(fit.withoutGrooveAfter == 1, "counted with those put after");
+    // A damaged picture whose upper band reads as no number: the
+    // candidate's want, not the picked track's.
+    MixMeasures damaged = groove({0, 18}, 12);
+    damaged.groove[3][12] = std::numeric_limits<float>::quiet_NaN();
+    const MixFit broken = fitForMixing(&anchor, {&damaged}, false, MixOrder::Groove);
+    check(!broken.rows[0].groove
+              && broken.rows[0].grooveWords == "Too little above its kick and bass to compare a groove.",
+          "a damaged candidate's want is its own: " + broken.rows[0].grooveWords);
     const MixFit other = fitForMixing(&bare, {&scored}, false, MixOrder::Groove);
     check(!other.rows[0].groove
               && other.rows[0].grooveWords

@@ -30,16 +30,21 @@ namespace seabass::gui
 // that does not need the page: telling the catalog cache the stick was
 // rewritten, say. It runs before the locks are given back, so nothing can
 // read the stick in between.
+// `afterRelease`, when given, runs once the locks are given back: for
+// what must not be seen while they are still held.
 template <typename T>
 void finishWriteDetached(const QFuture<T> &write, std::unique_ptr<DirectWriteHold> hold,
-                         std::function<void()> afterwards = {})
+                         std::function<void()> afterwards = {}, std::function<void()> afterRelease = {})
 {
     std::shared_ptr<DirectWriteHold> held(std::move(hold));
-    whenWriteEnds(write, [held, afterwards]() {
+    whenWriteEnds(write, [held, afterwards, afterRelease]() {
         if (afterwards) {
             afterwards();
         }
         held->release();
+        if (afterRelease) {
+            afterRelease();
+        }
     });
 }
 

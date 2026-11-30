@@ -84,7 +84,9 @@ MixFit fitForMixing(const musicanalyze::MixMeasures *anchor,
             // Too little in the upper bands of either to compare a swing:
             // no score, put after the scored ones, and the words say why.
             if (groove.compared && !groove.swingCompared) {
-                row.grooveWords = groove.upperB < musicanalyze::MixNoSwingBelow
+                // A share that is no number (a damaged picture) is not
+                // enough, and is the candidate's own.
+                row.grooveWords = !(groove.upperB >= musicanalyze::MixNoSwingBelow)
                                       ? "Too little above its kick and bass to compare a groove."
                                       : "The picked track has too little above its kick and bass to compare a groove.";
             }

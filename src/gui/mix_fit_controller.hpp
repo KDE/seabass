@@ -23,6 +23,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "domain/beat_grid.hpp"
+#include "gui/analysis_resources.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "musicanalyze/mix.hpp"
@@ -44,10 +45,12 @@ namespace seabass::gui
 // A stick operation like a restore or a clone. It does not start while
 // any write to a stick runs in this process (anyWriting), nor on a stick
 // known to be another than the one scanned (both strong ids known and
-// different; where either has none, the check gives way). For its whole run it holds the stick's
-// direct-write hold (EditSessionRegistry): through the edit lock that
-// keeps other processes off the stick (a second Seabass, the command
-// line's writers). Inside this process the hold is no barrier (a further
+// different; where either has none, the check gives way). For its whole
+// run it holds the stick's direct-write hold (EditSessionRegistry), and
+// with it the edit lock, which is advisory: a second Seabass or the
+// command line's writers are refused it unless they force it, and only
+// where both sides agree on the stick's id. Inside this process the hold
+// is no barrier (a further
 // direct write is let in beside it, and a Save does not ask for it): what
 // keeps other writes out here is the page's modal dialog, shown for the
 // whole run. It reads audio and
@@ -215,6 +218,10 @@ public:
     // The jobs a pass runs (ListenJobsAtMost at most, unless a test set
     // its own).
     int jobs() const { return m_jobs; }
+    // The jobs a pass runs on a computer of these cores and `threads`
+    // threads: the analysis's count (analysisJobsFor), ListenJobsAtMost at
+    // most.
+    static int listenJobsFor(CpuCores cores, int threads);
     void setSaverForTesting(Saver saver);
     void setSaveIntervalForTesting(std::chrono::milliseconds interval);
 

@@ -479,11 +479,23 @@ void aControllerGoingAwayDoesNotWait(Fixture &f)
     check(!holding.returned.load(), "the controller went before its pass ended");
     check(seabass::gui::ListenPasses::instance()->running() && seabass::gui::ListenPasses::instance()->stopping(),
           "the window still knows a pass runs while its hold is held, stopping");
+    // The window is told the pass ended only once its hold is given back:
+    // told before, it would see the hold as another write still running,
+    // and a close asked meanwhile would be lost.
+    auto *passes = seabass::gui::ListenPasses::instance();
+    int writesWhenEnded = -1;
+    const auto told = QObject::connect(passes, &seabass::gui::ListenPasses::changed, [&] {
+        if (!passes->running() && writesWhenEnded < 0) {
+            writesWhenEnded = f.registry->writesRunning();
+        }
+    });
     holding.letGo = true;
-    check(waitFor([&] { return holding.returned.load() && !f.registry->anyWriting(); }),
+    check(waitFor([&] { return holding.returned.load() && !f.registry->anyWriting() && !passes->running(); }),
           "the pass ended on its own and let the stick go");
+    QObject::disconnect(told);
     check(!fs::exists(stick.cacheFile()), "with no final save");
-    check(!seabass::gui::ListenPasses::instance()->running(), "and the window knows it ended");
+    check(writesWhenEnded == 0,
+          "the window told it ended after its hold was given back (writes then: " + std::to_string(writesWhenEnded) + ")");
     fs::remove_all(stick.root);
 }
 
@@ -685,10 +697,15 @@ void theWindowKnowsAPassRuns(Fixture &f)
     auto controller = f.controller(stick, holding.listener(), 8);
     // 100 tracks, 2.6 s each, twice as fast with three jobs: 130 s.
     check(controller->minutesToListen() == 3, "the time at three jobs: " + std::to_string(controller->minutesToListen()));
-    // As built, not as a test sets it: three jobs at most, one at least.
+    // As built, not as a test sets it: three jobs at most, one at least,
+    // on a large computer as on a small one.
+    using seabass::gui::CpuCores;
+    check(MixFitController::listenJobsFor(CpuCores{16, 0}, 32) == MixFitController::ListenJobsAtMost,
+          "sixteen cores: three jobs (" + std::to_string(MixFitController::listenJobsFor(CpuCores{16, 0}, 32)) + ")");
+    check(MixFitController::listenJobsFor(CpuCores{2, 0}, 4) == 2, "two cores: two jobs");
     const MixFitController asBuilt;
-    check(asBuilt.jobs() >= 1 && asBuilt.jobs() <= MixFitController::ListenJobsAtMost,
-          "a pass runs three jobs at most: " + std::to_string(asBuilt.jobs()));
+    check(asBuilt.jobs() == MixFitController::listenJobsFor(seabass::gui::cpuCores(), QThread::idealThreadCount()),
+          "the controller as built takes that count: " + std::to_string(asBuilt.jobs()));
     auto *passes = seabass::gui::ListenPasses::instance();
     check(!passes->running(), "no pass yet");
     controller->listen();
