@@ -20,6 +20,7 @@
 #include "infrastructure/local/local_keep_recording_files.hpp"
 
 #include "infrastructure/audio/recording_temp_names.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -27,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -56,6 +58,50 @@ void writeFile(const fs::path &path, const std::string &content, std::chrono::ho
 {
     std::ofstream(path, std::ios::binary) << content;
     fs::last_write_time(path, fs::file_time_type::clock::now() - age);
+}
+
+#if defined(_WIN32)
+// The last-write time of `path` itself, `age` ago, through the handle
+// Windows gives for it: FILE_FLAG_BACKUP_SEMANTICS opens a folder, and
+// FILE_FLAG_OPEN_REPARSE_POINT a link rather than what it points at.
+void setOwnAge(const fs::path &path, std::chrono::hours age)
+{
+    const HANDLE handle = ::CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        throw std::runtime_error("opening " + seabass::pathToUtf8(path) + " to set its time failed, Windows error "
+                                 + std::to_string(::GetLastError()));
+    }
+    // FILETIME counts 100 ns since 1601; the system clock, since 1970.
+    const auto since1970 = std::chrono::duration_cast<std::chrono::duration<long long, std::ratio<1, 10000000>>>(
+        (std::chrono::system_clock::now() - age).time_since_epoch());
+    const unsigned long long ticks = static_cast<unsigned long long>(since1970.count()) + 116444736000000000ULL;
+    FILETIME when;
+    when.dwLowDateTime = static_cast<DWORD>(ticks & 0xFFFFFFFFULL);
+    when.dwHighDateTime = static_cast<DWORD>(ticks >> 32);
+    const BOOL set = ::SetFileTime(handle, nullptr, nullptr, &when);
+    const DWORD code = set ? 0 : ::GetLastError();
+    ::CloseHandle(handle);
+    if (!set) {
+        throw std::runtime_error("setting the time of " + seabass::pathToUtf8(path) + " failed, Windows error "
+                                 + std::to_string(code));
+    }
+}
+#endif
+
+// A folder's last-write time, `age` ago. libstdc++ on Windows (a MinGW
+// build) cannot set a folder's: it opens the path without
+// FILE_FLAG_BACKUP_SEMANTICS, which a folder needs, and Windows answers
+// "Permission denied" (#185). On Windows it is set through the folder's
+// own handle on every toolchain.
+void setFolderAge(const fs::path &folder, std::chrono::hours age)
+{
+#if defined(_WIN32)
+    setOwnAge(folder, age);
+#else
+    fs::last_write_time(folder, fs::file_time_type::clock::now() - age);
+#endif
 }
 
 bool noteNames(const std::vector<std::string> &notes, const fs::path &path)
@@ -100,8 +146,19 @@ void sweep(const fs::path &root)
     writeFile(youngEncode, "bytes", young);
     const std::string notLinked = seabass::testing::linkFile(pointedTo, link);
     check(notLinked.empty(), "the test made its link (" + notLinked + ")");
+#if defined(_WIN32)
+    // The link itself as old as the leftovers, so that only its being a
+    // link keeps it: a file symlink made now is younger than a day, and a
+    // sweep that took it for a file would leave it for its age alone
+    // (#185: MinGW's library calls a file symlink a regular file).
+    if (notLinked.empty()) {
+        setOwnAge(link, old);
+    }
+#endif
     fs::create_directory(folderNamed);
-    fs::last_write_time(folderNamed, fs::file_time_type::clock::now() - old);
+    setFolderAge(folderNamed, old);
+    check(fs::last_write_time(folderNamed) < fs::file_time_type::clock::now() - young,
+          "the folder named like a leftover is older than a day");
 
     LocalKeepRecordingFiles files;
     std::vector<std::string> asked;
@@ -126,7 +183,9 @@ void sweep(const fs::path &root)
     check(askedBusy, "the job registry is asked by the FLAC's name");
     check(fs::exists(notHex) && fs::exists(shortToken), "names without 16 hex digits: left");
     check(fs::exists(audioAfter) && fs::exists(music), "a name ending in .flac: left");
-    check(fs::is_symlink(fs::symlink_status(link)) && fs::exists(pointedTo), "a link named like a leftover: neither it nor what it points to");
+    std::error_code linkEc;
+    check(seabass::infrastructure::isLink(link, linkEc) && !linkEc && fs::exists(pointedTo),
+          "a link named like a leftover: neither it nor what it points to");
     check(fs::is_directory(folderNamed), "a folder named like a leftover: left");
     check(fs::exists(below), "a leftover in a folder below: not looked for");
 }

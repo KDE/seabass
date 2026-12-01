@@ -297,6 +297,16 @@ std::vector<std::string> LocalKeepRecordingFiles::sweepLeftovers(const std::stri
         if (fs::symlink_status(file, statusEc).type() != fs::file_type::regular || statusEc) {
             continue;
         }
+#if defined(_WIN32) && defined(__GLIBCXX__)
+        // MinGW's library calls a file symlink on Windows a regular file,
+        // so there the system is asked as well (#185). Only there: isLink()
+        // takes every reparse point for a link, a OneDrive file synced in
+        // place among them, and the leftovers of a recording folder under
+        // OneDrive are still to go wherever the library can tell.
+        if (isLink(file, statusEc) || statusEc) {
+            continue;
+        }
+#endif
         if (inHand && inHand(*flacName)) {
             continue;  // a job of this process is writing it
         }
