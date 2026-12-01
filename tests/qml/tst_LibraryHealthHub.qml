@@ -941,7 +941,7 @@ TestCase {
         verify(find("Box") !== undefined, "listed: only Engine has it");
         controller.deletePlaylistEverywhere("Box");
         compare(controller.errorMessage, "\"Box\" is not deleted. In Engine it holds other playlists, and it "
-                + "stays with them: delete or move those first.");
+                + "stays with them. To delete it there, delete or move those and Save first.");
         verify(find("Box").staged !== "delete", "nothing staged for Box");
         compare(session.pendingCount, 0, "nothing staged for Box");
 
@@ -949,7 +949,7 @@ TestCase {
         compare(controller.errorMessage, "");
         compare(find("Holder").staged, "delete");
         compare(controller.statusMessage, "Staged deleting \"Holder\" from rekordbox. Press Save to write it. In "
-                + "Engine it holds other playlists, and it stays with them: delete or move those first.");
+                + "Engine it holds other playlists, and it stays with them. To delete it there, delete or move those and Save first.");
         compare(session.pendingCount, 1, "Holder's delete alone");
         let summary = null;
         const done = (result) => { summary = result; };

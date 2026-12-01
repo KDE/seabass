@@ -1051,7 +1051,7 @@ TestCase {
                 + "and it keeps its name.");
         verify(!edited(browse, browse.deletePlaylist(pioneer, engine, "Holder")));
         compare(browse.errorMessage, "\"Holder\" is not deleted. In Engine it holds other playlists, and it stays "
-                + "with them: delete or move those first.");
+                + "with them. To delete it there, delete or move those and Save first.");
         compare(session.pendingCount, 2, "nothing staged by the refusals");
         compare(notes.count, 2);
 

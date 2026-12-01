@@ -81,8 +81,8 @@ DeleteReach deleteReach(const PlaylistWhereabouts &where)
                          .arg(spokenNames(folders));
     }
     if (!holding.isEmpty()) {
-        reach.why << QStringLiteral("In %1 it holds other playlists, and it stays with them: delete or move those "
-                                    "first.")
+        reach.why << QStringLiteral("In %1 it holds other playlists, and it stays with them. To delete it there, "
+                                    "delete or move those and Save first.")
                          .arg(spokenNames(holding));
     }
     return reach;

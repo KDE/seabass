@@ -2286,7 +2286,8 @@ void LibraryConsistencyController::deletePlaylistEverywhere(const QString &playl
                      .arg(spoken(folders));
     }
     if (!holding.isEmpty()) {
-        stays << QStringLiteral("In %1 it holds other playlists, and it stays with them: delete or move those first.")
+        stays << QStringLiteral("In %1 it holds other playlists, and it stays with them. To delete it there, "
+                                "delete or move those and Save first.")
                      .arg(spoken(holding));
     }
     setErrorMessage({});
