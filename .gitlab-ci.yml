@@ -1251,23 +1251,47 @@ linux:package:
     - seabass_release_from_tag . "$CI_COMMIT_TAG"
     # SEABASS_PUBLISHED_BUILD: a package to hand out, so even a dev one
     # checks for updates (see CMakeLists.txt).
-    # SEABASS_FFMPEG_DECODER=OFF, said here because a published build
-    # refuses to lose Seabass's own decoder silently: this package uses the
-    # distribution's libraries, and FFmpeg's change their names with every
-    # major version (libavformat.so.60 on Ubuntu 24.04, another on 26.04),
-    # so a binary linked to this image's would not start on the other.
-    # Until FFmpeg goes into lib/ beside TagLib, or is linked in as the
-    # macOS package does, this package decodes through Qt Multimedia.
-    - cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
-        -DSEABASS_LIBDJINTEROP_TESTS=OFF -DSEABASS_TESTS=OFF
-        -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON
-        -DSEABASS_FFMPEG_DECODER=OFF
+    # Seabass's own decoder, on an FFmpeg built here and linked into the
+    # two programs (tools/linux-static-ffmpeg.sh, the same audio-only
+    # build as the macOS package's). Not the image's: this package runs
+    # on the distribution's libraries, and FFmpeg's change their names
+    # with every major version (libavformat.so.60 on Ubuntu 24.04,
+    # another on 26.04), so a binary linked to this image's would not
+    # start on the other. Its pkg-config files go first, so the image's
+    # FFmpeg, if it ever has one, is never the one found.
+    - apt-get install -y -qq --no-install-recommends nasm curl
+    - ffmpeg_where="$(tools/linux-static-ffmpeg.sh "$PWD/ffmpeg-static" | tail -n 1)"
+    - export "${ffmpeg_where}${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    - echo "$PKG_CONFIG_PATH"
+    - |
+      cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DSEABASS_LIBDJINTEROP_TESTS=OFF -DSEABASS_TESTS=OFF \
+        -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON 2>&1 | tee configure.log
+    - |
+      grep -q "Analysis decoder: FFmpeg's libraries" configure.log || { echo "the build did not find FFmpeg"; exit 1; }
+      grep -q "$PWD/ffmpeg-static/prefix" build-rel/CMakeCache.txt || { echo "the build did not find the FFmpeg built here"; exit 1; }
     - cmake --build build-rel --target seabass seabass-cli
     - name="seabass-${SEABASS_VERSION}_${SEABASS_CHANNEL}_linux"
+    - ffmpeg_version_in_package="$(. tools/ffmpeg-audio-only.sh && echo "$ffmpeg_version")"
     - mkdir -p "stage/$name/bin" package-out
     # The app links to src/gui/seabass since the GUI became its own target
     # (the macOS bundle lives there too); the CLI stays at the top.
     - cp build-rel/src/gui/seabass build-rel/seabass-cli "stage/$name/bin/"
+    # FFmpeg is inside both programs and nowhere else: neither asks for
+    # one of its libraries at run time, and neither offers its functions
+    # to the rest of the process. The player's FFmpeg is the
+    # distribution's, loaded by Qt's plugin into the same process, and an
+    # exported avcodec_open2 of ours would catch that plugin's calls.
+    - |
+      for program in "stage/$name/bin/seabass" "stage/$name/bin/seabass-cli"; do
+        grep -aq "FFmpeg version" "$program" || { echo "$program has no FFmpeg inside"; exit 1; }
+        if readelf -d "$program" | grep -E 'NEEDED.*lib(avformat|avcodec|avutil|swresample)'; then
+          echo "$program asks for an FFmpeg library at run time"; exit 1
+        fi
+        if nm -D --defined-only "$program" | grep -E ' (av|avio|avformat|avcodec|swr|ff)_'; then
+          echo "$program exports FFmpeg's functions"; exit 1
+        fi
+      done
     - cp README.md LICENSES/* "stage/$name/" 2>/dev/null || true
     # TagLib 2 goes in the package: Ubuntu 24.04 (and KDE neon on it) has
     # no TagLib 2 at all, only 1.x, and the binary would not start there
@@ -1279,6 +1303,7 @@ linux:package:
     - mkdir -p "stage/$name/lib"
     - cp -P /usr/lib/x86_64-linux-gnu/libtag.so.2* "stage/$name/lib/"
     - cp /usr/share/doc/libtag2/copyright "stage/$name/lib/libtag2-copyright.txt"
+    - cp ffmpeg-static/prefix/ffmpeg-COPYING.LGPLv2.1 "stage/$name/lib/ffmpeg-COPYING.LGPLv2.1.txt"
     - patchelf --set-rpath '$ORIGIN/../lib' "stage/$name/bin/seabass" "stage/$name/bin/seabass-cli"
     - patchelf --print-rpath "stage/$name/bin/seabass"
     - |
@@ -1291,7 +1316,9 @@ linux:package:
       Run bin/seabass. This package carries Seabass only: it uses the Qt 6
       your distribution ships (Qt 6.5 or newer, with QtQuick, QtMultimedia
       and QtSvg), plus sqlite3, zlib and SQLCipher 4. TagLib 2 is in lib/
-      (its licence beside it), for distributions that have none. It was
+      (its licence beside it), for distributions that have none. The
+      decoder Seabass analyses tracks with is FFmpeg $ffmpeg_version_in_package, audio
+      only, built into the programs (LGPL, its licence in lib/). It was
       built on Ubuntu 26.04, where this is everything it needs:
 
         sudo apt install libqt6gui6 libqt6qml6 libqt6quick6 libqt6svg6 \\

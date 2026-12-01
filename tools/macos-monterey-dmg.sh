@@ -49,11 +49,8 @@
 # zlib and SQLite are the system's: both are in every macOS since long
 # before 12.
 #
-# The versions and checksums below are pins. FFmpeg reads files from
-# anywhere: when the 7.1 series gets a security release, ffmpeg_version
-# and ffmpeg_sha256 move to it (the checksum of the .tar.gz from
-# ffmpeg.org/releases), and the decoder comparison tests are run once
-# against a build made with this script's prefix.
+# The versions and checksums below are pins; FFmpeg's, and what of it is
+# built, are in tools/ffmpeg-audio-only.sh, shared with the Linux package.
 #
 # Needs on the PATH, beside Xcode's tools: cmake and ninja. Two more
 # tools are used from the PATH where they are there and built here, for
@@ -66,6 +63,7 @@ set -u
 set -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
 . "$here/macos-bundle-check.sh" || { echo "cannot read $here/macos-bundle-check.sh" >&2; exit 1; }
+. "$here/ffmpeg-audio-only.sh" || { echo "cannot read $here/ffmpeg-audio-only.sh" >&2; exit 1; }
 
 [ "$#" -eq 3 ] || { sed -n '9,10p' "$0" | sed 's/^# //' >&2; exit 2; }
 src="$(cd "$1" && pwd)" || exit 1
@@ -91,8 +89,6 @@ openssl_version=3.5.9
 sqlcipher_version=4.19.0
 sqlcipher_sha256=7075f96cbabe45b4ecfc2e6b1745a625f856f695b0827a5506ce9ed85b906aa0
 taglib_version=2.1.1
-ffmpeg_version=7.1.5
-ffmpeg_sha256=a3cc1c02de1e25e7ff988600c901a4f5c5303651565a2feaf8e59a25d5af782d
 nasm_version=2.16.03
 nasm_sha256=5bc940dd8a4245686976a8f7e96ba9340a0915f2d5b88356874890e207bdb581
 pkgconf_version=2.3.0
@@ -234,88 +230,39 @@ build_sqlcipher() {  # <arch> <prefix>, with that arch's OpenSSL already in <pre
     mv "$lib" "$p/lib/libsqlcipher.0.dylib" || return 1
 }
 
-# What Seabass decodes for an analysis, and nothing else: the containers
-# and codecs of the files a DJ library holds (MP3, FLAC, AAC and ALAC in
-# MP4, Vorbis and Opus in Ogg, PCM in WAV and AIFF), read from files only.
-# No video, no encoders, no filters, no network, no programs, and nothing
-# found on the build machine by itself (--disable-autodetect): what is in
-# the package is what is listed here. libswresample stays because the
-# Opus decoder needs it. The two picture decoders are for cover art: a
-# file that carries one has it as a second stream, and without a decoder
-# for it FFmpeg reads on through the file looking for the picture's size
-# and complains of it for every such track. PNG needs zlib, the system's,
-# and so do compressed tags. LGPL: nothing here asks for the GPL or the
-# non-free parts.
-#
-# The rare ones are in as well (MPEG Layer I and II under an .mp3 name,
-# ADPCM in WAV, IMA and MACE in AIFF-C, AC-3 in MP4): a distribution's
-# FFmpeg on Linux reads them, and a file that analyses there must not
-# fail on a Mac.
-ffmpeg_demuxers=(mp3 flac mov ogg wav aiff aac)
-ffmpeg_decoders=(mp3float mp3 mp2float mp2 mp1float mp1 flac aac alac vorbis opus ac3 eac3
-    adpcm_ms adpcm_ima_wav adpcm_ima_qt mace3 mace6 mjpeg png
-    pcm_u8 pcm_s8 pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_s32be
-    pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
-ffmpeg_parsers=(mpegaudio flac aac vorbis opus ac3 mjpeg png)
+# FFmpeg, for one architecture: what is built, its version and its pin
+# are tools/ffmpeg-audio-only.sh's, the same as every package's; where it
+# is built for is said here.
 build_ffmpeg() {  # <arch> <prefix>
-    local a="$1" p="$2" demuxers decoders parsers dir name upper
-    demuxers="$(IFS=,; echo "${ffmpeg_demuxers[*]}")"
-    decoders="$(IFS=,; echo "${ffmpeg_decoders[*]}")"
-    parsers="$(IFS=,; echo "${ffmpeg_parsers[*]}")"
+    local a="$1" p="$2" dir wants_x86asm=no
+    if [ "$a" = x86_64 ]; then wants_x86asm=yes; fi
     echo "== FFmpeg $ffmpeg_version (static, audio only, $a, macOS $target)"
-    fetch "https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.gz" "ffmpeg-$ffmpeg_version.tar.gz" \
-        "$ffmpeg_sha256" || return 1
+    fetch "$ffmpeg_url" "ffmpeg-$ffmpeg_version.tar.gz" "$ffmpeg_sha256" || return 1
     rm -rf "$deps/ffmpeg-$a" && mkdir -p "$deps/ffmpeg-$a" &&
         tar -xzf "$deps/ffmpeg-$ffmpeg_version.tar.gz" -C "$deps/ffmpeg-$a" --strip-components 1 || return 1
     # No header of an FFmpeg installed here before: one the new version no
     # longer has would otherwise stay.
-    for dir in libavformat libavcodec libswresample libavutil; do
+    for dir in "${ffmpeg_lib_names[@]}"; do
         rm -rf "$p/include/$dir" || return 1
     done
     # Cross-compiling is said for both: the host may be either, and
-    # configure then runs none of what it builds. Threads are asked for
-    # by name: the decoders set their tables up once, behind a lock, and
-    # several tracks are analysed at a time.
+    # configure then runs none of what it builds.
     (cd "$deps/ffmpeg-$a" &&
         ./configure --prefix="$p" --enable-cross-compile --arch="$a" --target-os=darwin \
             --cc="clang -arch $a" --sysroot="$SDKROOT" \
             --extra-cflags="-mmacosx-version-min=$target" \
             --extra-ldflags="-mmacosx-version-min=$target" \
-            --disable-shared --enable-static --enable-pic \
-            --disable-programs --disable-doc --disable-autodetect --disable-everything --disable-network \
-            --disable-avdevice --disable-avfilter --disable-swscale \
-            --enable-pthreads --enable-zlib --disable-iconv \
-            --enable-protocol=file \
-            --enable-demuxer="$demuxers" --enable-decoder="$decoders" --enable-parser="$parsers" \
+            "${ffmpeg_build_args[@]}" \
             >"$deps/ffmpeg-$a.log" 2>&1 &&
         make -j"$jobs" >>"$deps/ffmpeg-$a.log" 2>&1 && make install >>"$deps/ffmpeg-$a.log" 2>&1) ||
         { echo "FFmpeg ($a) failed; see $deps/ffmpeg-$a.log" >&2; tail -n 40 "$deps/ffmpeg-$a.log" >&2; return 1; }
-    # What was asked for is what was built, read from what configure wrote
-    # down. A decoder left out because something it needs was not there is
-    # a warning to configure and a file Seabass cannot analyse to a DJ;
-    # an FFmpeg without threads is a race between two analyses; one
-    # without its x86 assembly is several times slower.
-    local asked=(file_protocol)
-    for name in "${ffmpeg_demuxers[@]}"; do asked+=("${name}_demuxer"); done
-    for name in "${ffmpeg_decoders[@]}"; do asked+=("${name}_decoder"); done
-    for name in "${ffmpeg_parsers[@]}"; do asked+=("${name}_parser"); done
-    for name in "${asked[@]}"; do
-        upper="$(echo "$name" | tr '[:lower:]' '[:upper:]')"
-        grep -qxF "#define CONFIG_$upper 1" "$deps/ffmpeg-$a/config_components.h" ||
-            { echo "FFmpeg ($a) was built without $name" >&2; return 1; }
-    done
-    for name in HAVE_PTHREADS CONFIG_ZLIB; do
-        grep -qxF "#define $name 1" "$deps/ffmpeg-$a/config.h" ||
-            { echo "FFmpeg ($a): $name is not set" >&2; return 1; }
-    done
-    if [ "$a" = x86_64 ]; then
-        grep -qxF "#define HAVE_X86ASM 1" "$deps/ffmpeg-$a/config.h" ||
-            { echo "FFmpeg ($a) was built without its x86 assembly" >&2; return 1; }
-    fi
+    # What was asked for is what was built ($a named, since the message
+    # is the shared check's).
+    ffmpeg_built_as_asked "$deps/ffmpeg-$a" "$wants_x86asm" ||
+        { echo "(the FFmpeg for $a)" >&2; return 1; }
 }
 
 mkdir -p "$prefix/lib" "$prefix/include" || exit 1
-ffmpeg_libs=(libavformat.a libavcodec.a libswresample.a libavutil.a)
 # Named for its version: a pin that moved builds again, and a run cut
 # short before the end leaves no stamp.
 ffmpeg_stamp="$prefix/lib/ffmpeg-$ffmpeg_version.built"
@@ -333,32 +280,12 @@ if [ ! -f "$ffmpeg_stamp" ]; then
     # The headers are the same for every architecture; so are the
     # pkg-config files, but for the prefix they name.
     first="$deps/single-${arches[0]}"
-    for dir in libavformat libavcodec libswresample libavutil; do
+    for dir in "${ffmpeg_lib_names[@]}"; do
         rm -rf "$prefix/include/$dir" && cp -R "$first/include/$dir" "$prefix/include/$dir" || exit 1
     done
-    mkdir -p "$prefix/lib/pkgconfig" || exit 1
-    # FFmpeg writes the prefix, the library folder and the header folder
-    # into each file as whole paths: every one of them is moved, or the
-    # build would link the first architecture's libraries alone. By awk's
-    # index(), which takes the path as it is, where sed would read it as
-    # a pattern.
-    for pc in libavformat libavcodec libswresample libavutil; do
-        awk -v from="$first" -v to="$prefix" '{
-            out = ""
-            while ((at = index($0, from)) > 0) {
-                out = out substr($0, 1, at - 1) to
-                $0 = substr($0, at + length(from))
-            }
-            print out $0
-        }' "$first/lib/pkgconfig/$pc.pc" >"$prefix/lib/pkgconfig/$pc.pc" || exit 1
-        if grep -qF "$first" "$prefix/lib/pkgconfig/$pc.pc"; then
-            echo "$pc.pc still names $first" >&2; exit 1
-        fi
-        for line in "prefix=$prefix" "libdir=$prefix/lib" "includedir=$prefix/include"; do
-            grep -qxF "$line" "$prefix/lib/pkgconfig/$pc.pc" ||
-                { echo "$pc.pc does not say $line" >&2; cat "$prefix/lib/pkgconfig/$pc.pc" >&2; exit 1; }
-        done
-    done
+    # Every path in them moved to the joined prefix, or the build would
+    # link the first architecture's libraries alone.
+    ffmpeg_move_pkgconfig "$first" "$prefix" "$prefix/lib/pkgconfig" || exit 1
     touch "$ffmpeg_stamp" || exit 1
 fi
 
