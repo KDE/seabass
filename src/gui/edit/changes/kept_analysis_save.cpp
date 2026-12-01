@@ -383,7 +383,19 @@ bool recordKeptEngine(const fs::path &entry)
     return keptEngine;
 }
 
-std::shared_ptr<const KeptAnalysisNames> listNames(const fs::path &root)
+std::mutex &recordReadHookMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::function<void(const fs::path &)> &recordReadHook()
+{
+    static std::function<void(const fs::path &)> hook;
+    return hook;
+}
+
+std::shared_ptr<const KeptAnalysisNames> listNames(const fs::path &root, const application::CancellationToken *cancel)
 {
     auto names = std::make_shared<KeptAnalysisNames>();
     const fs::path rekordboxDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(root);
@@ -391,8 +403,21 @@ std::shared_ptr<const KeptAnalysisNames> listNames(const fs::path &root)
     names->engine = fileNamesIn(infrastructure::paths::stickKeptEngineAnalysisDir(root));
     // Only a record whose track has an Engine entry too can name one.
     for (const std::string &name : names->rekordbox) {
-        if (endsWith(name, RekordboxEntrySuffix) && names->engine.count(engineNameOf(name)) > 0
-            && recordKeptEngine(rekordboxDir / pathFromUtf8(name))) {
+        if (cancel) {
+            cancel->throwIfCancelled();
+        }
+        if (!endsWith(name, RekordboxEntrySuffix) || names->engine.count(engineNameOf(name)) == 0) {
+            continue;
+        }
+        std::function<void(const fs::path &)> hook;
+        {
+            std::lock_guard lock(recordReadHookMutex());
+            hook = recordReadHook();
+        }
+        if (hook) {
+            hook(rekordboxDir / pathFromUtf8(name));
+        }
+        if (recordKeptEngine(rekordboxDir / pathFromUtf8(name))) {
             names->rekordboxWithEngine.insert(name);
         }
     }
@@ -407,7 +432,8 @@ bool withEngine(const KeptAnalysisNames &names, const std::string &name)
 
 }  // namespace
 
-std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::string &stickId, const fs::path &root)
+std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::string &stickId, const fs::path &root,
+                                                                 const application::CancellationToken *cancel)
 {
     NameCache &cache = nameCache();
     std::uint64_t version = 0;
@@ -419,7 +445,7 @@ std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::stri
         }
         version = stick.version;
     }
-    auto names = listNames(root);
+    auto names = listNames(root, cancel);
     std::lock_guard lock(cache.mutex);
     StickNames &stick = cache.byStick[stickId];
     if (stick.version == version) {
@@ -538,6 +564,12 @@ void forgetKeptRecordsUnder(const fs::path &stickRoot)
     std::lock_guard lock(records.mutex);
     ++records.epoch;
     std::erase_if(records.byFile, [&](const auto &entry) { return entry.first.rfind(root + "/", 0) == 0; });
+}
+
+void setKeptRecordReadHookForTesting(std::function<void(const fs::path &record)> hook)
+{
+    std::lock_guard lock(recordReadHookMutex());
+    recordReadHook() = std::move(hook);
 }
 
 int keptRecordsCachedForTesting(const fs::path &stickRoot)

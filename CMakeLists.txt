@@ -4368,6 +4368,21 @@ if(TARGET seabass_edit)
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(original_analysis_track_restore_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        # A warm stuck in a read of the stick does not hold up the
+        # controller's end, nor the quit (#198).
+        add_executable(original_analysis_quit_test
+            src/gui/edit/analysis_restore_prepare.cpp
+            src/gui/original_analysis_controller.hpp
+            src/gui/original_analysis_controller.cpp
+            src/gui/stick_catalogs.cpp
+            tests/original_analysis_quit_test.cpp
+        )
+        target_include_directories(original_analysis_quit_test PRIVATE src tests)
+        target_link_libraries(original_analysis_quit_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+        add_test(NAME original_analysis_quit_test COMMAND original_analysis_quit_test)
+        set_tests_properties(original_analysis_quit_test PROPERTIES TIMEOUT 120
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
         # The rules around the kept original (sequences, renumbered rows and
         # keys, relink, sizes, room, the ledgers' order, Free Up Space).
         add_executable(kept_analysis_rules_test

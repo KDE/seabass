@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
 #include "application/ports/kept_engine_analysis.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
@@ -152,8 +153,12 @@ struct KeptAnalysisNames
 std::shared_ptr<const KeptAnalysisNames> keptAnalysisNamesOf(const std::string &stickId,
                                                              const std::filesystem::path &stickRoot);
 // The names listed afresh, kept unless a change was noted meanwhile.
+// `cancel`, where given, is asked between the records read: a warm told to
+// stop (the stick pulled, the app quitting) ends with the next one
+// (throwIfCancelled()), not after the whole kept folder.
 std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::string &stickId,
-                                                                 const std::filesystem::path &stickRoot);
+                                                                 const std::filesystem::path &stickRoot,
+                                                                 const application::CancellationToken *cancel = nullptr);
 // The stick's current names version: up by one on every forget and every
 // root change, so a listing or a note started before then can tell it is
 // stale (as relistKeptAnalysisNames() does for the listing).
@@ -192,6 +197,10 @@ void noteKeptAnalysisFilesChanged(const std::filesystem::path &stickRoot, const 
 void forgetKeptRecordsUnder(const std::filesystem::path &stickRoot);
 // For a test: how many records under the root are kept in memory.
 int keptRecordsCachedForTesting(const std::filesystem::path &stickRoot);
+// Test seam: called with each record the name listing is about to read,
+// on the listing's thread; a hook that blocks stands for a read of a stick
+// that stopped answering (#198). Empty, nothing is called.
+void setKeptRecordReadHookForTesting(std::function<void(const std::filesystem::path &record)> hook);
 // One stick's names and playlists (it went away), or every stick's, with
 // what their records said; a listing already under way is not kept.
 void forgetKeptAnalysisNames(const std::string &stickId);

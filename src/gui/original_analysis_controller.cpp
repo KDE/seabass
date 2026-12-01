@@ -55,14 +55,26 @@ QString humanSize(std::uint64_t bytes)
     return QString::fromUtf8(buf);
 }
 
+// The moment a destructor gives its workers, all of them together: none
+// once the app is shutting down.
+std::chrono::steady_clock::time_point letGoDeadline()
+{
+    return std::chrono::steady_clock::now()
+           + (AsyncWorkers::instance().shuttingDown() ? std::chrono::milliseconds(0) : LetGoAfter);
+}
+
+template <typename Future>
+void waitUntil(const Future &future, std::chrono::steady_clock::time_point deadline)
+{
+    while (future.isValid() && !future.isFinished() && std::chrono::steady_clock::now() < deadline) {
+        QThread::msleep(5);
+    }
+}
+
 template <typename Watcher>
 void waitBriefly(const Watcher &watcher)
 {
-    const auto deadline = std::chrono::steady_clock::now()
-                          + (AsyncWorkers::instance().shuttingDown() ? std::chrono::milliseconds(0) : LetGoAfter);
-    while (watcher.future().isValid() && !watcher.future().isFinished() && std::chrono::steady_clock::now() < deadline) {
-        QThread::msleep(5);
-    }
+    waitUntil(watcher.future(), letGoDeadline());
 }
 
 }  // namespace
@@ -106,16 +118,22 @@ OriginalAnalysisController::OriginalAnalysisController(QObject *parent) : QObjec
 
 OriginalAnalysisController::~OriginalAnalysisController()
 {
-    // The workers write nothing and hold their own copies of what they
-    // read: told to stop, waited for a moment, then let go.
+    // The workers write nothing of the controller's and hold their own
+    // copies of what they read: told to stop, waited for one moment, all
+    // of them together, then let go. The warms too: one blocked in a read
+    // of a stick that stopped answering ends only when the read does, and
+    // waiting for it would hold the page's close or the quit before
+    // endProcess()'s own bound (#198). One let go finishes on the pool and
+    // writes only the process's caches, which take its answer or drop it.
     m_cancel.cancel();
     for (auto &[id, cancel] : m_warmCancels) {
         cancel.cancel();
     }
-    waitBriefly(m_prepareWatcher);
-    waitBriefly(m_countWatcher);
-    for (auto &warm : m_warmFutures) {
-        awaitQuietly(warm);
+    const auto deadline = letGoDeadline();
+    waitUntil(m_prepareWatcher.future(), deadline);
+    waitUntil(m_countWatcher.future(), deadline);
+    for (const auto &warm : m_warmFutures) {
+        waitUntil(warm, deadline);
     }
     disconnect(&m_prepareWatcher, nullptr, this, nullptr);
     disconnect(&m_countWatcher, nullptr, this, nullptr);

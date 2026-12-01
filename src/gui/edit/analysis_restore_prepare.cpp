@@ -488,7 +488,7 @@ void warmKeptCounts(const AnalysisRestoreRequest &request, const application::Ca
     // The kept folders first: with nothing of rekordbox's kept, every
     // playlist's count is 0 (keptCountFromCache()), and no library is read.
     const fs::path stickRoot = pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(libraryPath));
-    if (relistKeptAnalysisNames(stickIdOr(request.stickId, stickRoot), stickRoot)->rekordbox.empty()) {
+    if (relistKeptAnalysisNames(stickIdOr(request.stickId, stickRoot), stickRoot, &cancel)->rekordbox.empty()) {
         return;
     }
     // The rows and their playlists only, as Browse has them loaded (the
