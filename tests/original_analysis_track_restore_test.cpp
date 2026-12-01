@@ -135,6 +135,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -197,11 +198,17 @@ using infrastructure::rekordbox::AnlzFile;
 namespace
 {
 
+// A failed check leaves at once, as the app does when reads still run
+// (endProcess()): std::exit would run the process's exit handlers and
+// static destructors while a read on the pool (a warm of the kept counts)
+// still writes the caches they destroy, and a failure became a crash in
+// free() or memmove on that thread instead of this message (#182).
 void require(bool ok, const std::string &what)
 {
     if (!ok) {
         std::cerr << "FAILED: " << what << std::endl;
-        std::exit(1);
+        std::fflush(nullptr);
+        std::_Exit(1);
     }
 }
 
@@ -1097,8 +1104,11 @@ int main(int argc, char **argv)
                 "2: Alone's count is warm");
         require(restorer.cachedKeptWhose(pioneer, engine, QStringLiteral("Alone")) == QLatin1String("rekordbox"),
                 "2: Alone gives back rekordbox's alone");
-        require(restorer.cachedKeptCount(pioneer, engine, QStringLiteral("Kept")) == 2
-                    && restorer.cachedKeptWhose(pioneer, engine, QStringLiteral("Kept")).isEmpty(),
+        // The warm notes one playlist after the other, in name order: Alone's
+        // count being there says nothing of Kept's yet (#182).
+        require(waitUntil([&] { return restorer.cachedKeptCount(pioneer, engine, QStringLiteral("Kept")) == 2; }),
+                "2: Kept's count is warm: " + std::to_string(restorer.cachedKeptCount(pioneer, engine, QStringLiteral("Kept"))));
+        require(restorer.cachedKeptWhose(pioneer, engine, QStringLiteral("Kept")).isEmpty(),
                 "2: Kept has two, with the player's: plainly the original analysis");
         std::cout << "case 2 (the menus name whose original is kept) OK\n";
     }
