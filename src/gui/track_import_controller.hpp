@@ -110,9 +110,15 @@ class TrackImportController : public QObject
     // analysed, and how many of those got a beat grid), followedGrids
     // (the names of those whose grid follows a moving tempo), megabytes,
     // playlist, playlistIsNew, note, notImported: [{name, why, onStick}],
-    // possibleDuplicates}: `staged` tracks are in the session, the
-    // `notImported` ones are not, `possibleDuplicates` of those may be
-    // asked for all the same (importPossibleDuplicates).
+    // possibleDuplicates, damagedTracks: [{name, why}], damagedNote,
+    // unanalysedTracks: [{name, why, againMayHelp, againCannotHelp}] (the
+    // staged tracks that go on without a beat grid from the analysis,
+    // ImportTrackChange::notAnalysed, whether analysing again may help, and
+    // where it cannot, why not: NotAnalysedWhy)}:
+    // `staged` tracks are in the session, the `notImported` ones are not,
+    // `possibleDuplicates` of those may be asked for all the same
+    // (importPossibleDuplicates), `unanalysedTracks` analysed again
+    // (analyseUnanalysedAgain).
     Q_PROPERTY(QVariantMap lastResult READ lastResult NOTIFY resultReady)
     // While Analyse again runs: the playlist it analyses; "" otherwise,
     // and while an import is prepared.
@@ -217,6 +223,14 @@ public:
     // batch staged from it waits until the new one is ready and takes its
     // place then; an offer refused or cancelled leaves it as it was.
     Q_INVOKABLE bool importPossibleDuplicates();
+    // Analyse again, for the staged tracks that would go onto the stick
+    // without a beat grid and that analysing again may help (lastResult's
+    // unanalysedTracks with againMayHelp): the last offer prepared again,
+    // every other track keeping the analysis or the reason it has, and
+    // the result told again. Before the save, so the analysis goes into
+    // every library with the track, as the import writes it. False, with
+    // errorMessage, where no such track waits.
+    Q_INVOKABLE bool analyseUnanalysedAgain();
     // Stops the preparing of an offer; nothing of it is staged.
     Q_INVOKABLE void cancel();
     // Takes the staged batch back.
@@ -341,6 +355,8 @@ private:
     ImportRequest m_request;
     // The offer being prepared takes the place of the batch that waits.
     bool m_joining = false;
+    // It is the batch's own Analyse again (analyseUnanalysedAgain()).
+    bool m_analysingAgain = false;
     // That batch's changes when the preparing started.
     std::set<QString> m_joined;
     std::set<QString> m_stagedExistingIds;

@@ -157,9 +157,8 @@ int main(int argc, char **argv)
         request.coverReader = gui::readCoverPictures;
     }
     if (analyse) {
-        request.analyser = [range](const std::string &file, const application::CancellationToken &cancel) {
-            return gui::analyseForImport(file, cancel, range);
-        };
+        request.analyser = [range](const std::string &file, const application::CancellationToken &cancel,
+                                   std::string *whyNot) { return gui::analyseForImport(file, cancel, range, whyNot); };
         request.analysisJobs = jobs;
     }
 

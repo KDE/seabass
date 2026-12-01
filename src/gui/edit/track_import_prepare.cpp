@@ -219,10 +219,13 @@ ImportProgressSink ImportBar::sink()
 std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vector<std::string> &files,
                                                                 const ImportAnalyser &analyser, int jobs,
                                                                 const application::CancellationToken &cancel,
-                                                                const ImportProgressSink &progress)
+                                                                const ImportProgressSink &progress,
+                                                                std::vector<std::string> *whyNot)
 {
     const std::size_t count = files.size();
     std::vector<std::shared_ptr<const ImportAnalysis>> made(count);
+    // One slot a file, each written by the one worker that has it.
+    std::vector<std::string> why(count);
     std::atomic<std::size_t> next{0};
     std::atomic<std::size_t> done{0};
     std::mutex reporting;
@@ -264,7 +267,7 @@ std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vecto
                     inHand.push_back(name);
                     report(done.load());
                 }
-                made[index] = analyser(files[index], cancel);
+                made[index] = analyser(files[index], cancel, &why[index]);
                 const std::lock_guard<std::mutex> lock(reporting);
                 if (const auto at = std::find(inHand.begin(), inHand.end(), name); at != inHand.end()) {
                     inHand.erase(at);
@@ -300,6 +303,9 @@ std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vecto
         std::rethrow_exception(thrown);
     }
     cancel.throwIfCancelled();
+    if (whyNot != nullptr) {
+        *whyNot = std::move(why);
+    }
     return made;
 }
 
@@ -429,11 +435,14 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
     std::erase_if(sources, [&](const std::string &source) { return request.leftOutByPerson.count(source) > 0; });
 
     // The work is known now: the bar's plan. The analysis is planned for
-    // every file offered; the ones that are not staged are not analysed,
-    // and the files that are move the bar the further each.
+    // every file offered that has none from before; the ones that are not
+    // staged are not analysed, and the files that are move the bar the
+    // further each.
     std::uint64_t offeredBytes = 0;
     for (const std::string &source : sources) {
-        offeredBytes += sizeOf(pathFromUtf8(source));
+        if (request.analysedBefore.count(source) == 0) {
+            offeredBytes += sizeOf(pathFromUtf8(source));
+        }
     }
     std::vector<std::pair<ImportProgress::Step, std::uint64_t>> stretches{
         {ImportProgress::Step::Stick, ImportBar::StickUnits},
@@ -604,16 +613,51 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
         const std::size_t count = std::min(imports.size(), prepared.staged.staged.size());
         const std::vector<std::string> files(prepared.staged.staged.begin(),
                                              prepared.staged.staged.begin() + static_cast<std::ptrdiff_t>(count));
-        std::vector<std::shared_ptr<const ImportAnalysis>> made =
-            analyseFiles(files, request.analyser, request.analysisJobs, cancel, bar.sink());
+        // An analysis made before is taken as it is, and so is a reason
+        // given before; the rest are analysed.
+        std::vector<std::shared_ptr<const ImportAnalysis>> made(count);
+        std::vector<std::string> whyNot(count);
+        std::vector<std::string> toAnalyse;
+        std::vector<std::size_t> analysing;
         for (std::size_t i = 0; i < count; ++i) {
+            if (const auto before = request.analysedBefore.find(files[i]);
+                before != request.analysedBefore.end() && before->second) {
+                made[i] = before->second;
+            } else if (const auto reason = request.notAnalysedBefore.find(files[i]);
+                       reason != request.notAnalysedBefore.end()) {
+                whyNot[i] = reason->second;
+            } else {
+                toAnalyse.push_back(files[i]);
+                analysing.push_back(i);
+            }
+        }
+        std::vector<std::string> why;
+        std::vector<std::shared_ptr<const ImportAnalysis>> fresh =
+            analyseFiles(toAnalyse, request.analyser, request.analysisJobs, cancel, bar.sink(), &why);
+        for (std::size_t k = 0; k < analysing.size(); ++k) {
+            made[analysing[k]] = std::move(fresh[k]);
+            whyNot[analysing[k]] = std::move(why[k]);
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            // An analysis that says of no file is of a file that changed
+            // while it was read: the save would leave it out, so it counts
+            // as none, and the track is named.
+            if (made[i] && !made[i]->provenance) {
+                made[i].reset();
+                whyNot[i] = NotAnalysedWhy::FileChanged;
+            }
             if (made[i]) {
                 ++prepared.analysed;
                 prepared.withGrid += made[i]->beats.empty() ? 0 : 1;
                 if (made[i]->followsTempo && !made[i]->beats.empty()) {
                     prepared.followedGrids.push_back(nameOf(prepared.staged.staged[i]));
                 }
+                if (made[i]->beats.empty()) {
+                    imports[i]->setNotAnalysed(NotAnalysedWhy::NoBeat);
+                }
                 imports[i]->setAnalysis(std::move(made[i]));
+            } else {
+                imports[i]->setNotAnalysed(whyNot[i].empty() ? std::string(NotAnalysedWhy::NotAnalysed) : whyNot[i]);
             }
         }
     }

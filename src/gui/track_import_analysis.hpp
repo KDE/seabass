@@ -48,9 +48,13 @@ int importAnalysisJobs();
 //
 // `range`: the tempos a grid may have (domain::TempoRange). The import
 // passes the one Preferences sets (storedAnalysisTempoRange()).
+//
+// `whyNot` (where given): empty when an analysis is made; with null, why
+// in a DJ's words (NotAnalysedWhy), for the import's result to say beside
+// the file.
 std::shared_ptr<const ImportAnalysis> analyseForImport(const std::string &audioFile,
                                                        const application::CancellationToken &cancel,
-                                                       domain::TempoRange range = {});
+                                                       domain::TempoRange range = {}, std::string *whyNot = nullptr);
 
 // A file that goes on decoding past a day of audio is broken, not a
 // recording: its analysis is given up, so it cannot run for ever.
@@ -76,9 +80,10 @@ inline constexpr double ImportAnalysisShortestReadSeconds = 10.0;
 // `maxSeconds` is given up. The gate's ticket is given back however the
 // call ends. analyseForImport() is this with openAnalysisPcmSource(), the
 // shared gate and ImportAnalysisMaxSeconds; a test passes its own.
+// `whyNot` as there.
 std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     const std::string &audioFile, const std::function<std::unique_ptr<domain::PcmSource>()> &open,
     const application::CancellationToken &cancel, domain::TempoRange range, AnalysisMemoryGate &gate,
-    double maxSeconds = ImportAnalysisMaxSeconds);
+    double maxSeconds = ImportAnalysisMaxSeconds, std::string *whyNot = nullptr);
 
 }  // namespace seabass::gui

@@ -49,8 +49,17 @@ struct ImportRequest
     CoverReader coverReader;
     // Analyses each file that is staged (ImportTrackChange::setAnalysis),
     // once everything else is settled. Unset: the
-    // tracks go in unanalysed.
+    // tracks go in unanalysed. A staged track the analysis made no grid
+    // for is told why (ImportTrackChange::setNotAnalysed).
     ImportAnalyser analyser;
+    // Analyses made before, by source file, taken in place of analysing
+    // the file again: the batch prepared again to analyse again only the
+    // tracks that went without a grid.
+    std::map<std::string, std::shared_ptr<const ImportAnalysis>> analysedBefore;
+    // Files that went without an analysis before, by source file, with the
+    // reason (NotAnalysedWhy): not analysed again, the reason kept, where
+    // analysing again cannot help.
+    std::map<std::string, std::string> notAnalysedBefore;
     // How many files are analysed at once. Each is read piece by piece
     // and never held whole: about 50 MB and 3.5 MB a minute of music while
     // it is analysed (analysis_resources.hpp), and the memory gate holds a
@@ -185,14 +194,16 @@ private:
 // Analyses each of `files` with `analyser`, `jobs` at once, each worker a
 // thread of its own (the decoder runs an event loop in the thread that
 // reads it), reporting Step::Analysis with every file in hand by name.
-// One result per file, in order, null where the analyser made none. The
-// first analyser that throws stops the rest from starting and is thrown
-// again here; a cancel throws application::OperationCancelled. Shared by
-// the import and Analyse again.
+// One result per file, in order, null where the analyser made none, and
+// in `whyNot` (where given) one reason per file, as the analyser said it
+// (empty for an analysis made). The first analyser that throws stops the
+// rest from starting and is thrown again here; a cancel throws
+// application::OperationCancelled. Shared by the import and Analyse again.
 std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vector<std::string> &files,
                                                                 const ImportAnalyser &analyser, int jobs,
                                                                 const application::CancellationToken &cancel,
-                                                                const ImportProgressSink &progress);
+                                                                const ImportProgressSink &progress,
+                                                                std::vector<std::string> *whyNot = nullptr);
 
 // From what was dropped to the changes of one save: the offered folders
 // are walked, each file's tags read, the stick's libraries and audio

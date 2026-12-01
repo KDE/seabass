@@ -17,6 +17,11 @@
 // 6. A decoder that gave up on its damage: analysed from 17.8 s of clean
 //    audio, refused from 4.5 s or from 17.8 s damaged from 1 s on, and the
 //    same error with less damage refused.
+// 7. Why a file has no analysis, in the words the import's result names
+//    it with: a decoder that gives nothing (stopped answering), one that
+//    cannot be opened, a source with no audio in it, a decode error part
+//    of the way, a file past the longest one may be, damage from the
+//    first seconds.
 
 #include <algorithm>
 #include <cassert>
@@ -96,7 +101,8 @@ int main()
 {
     AnalysisMemoryGate gate([]() { return std::optional<std::uint64_t>(); });
     const std::string noFile = "/nonexistent/seabass-track-import-analysis-test.wav";
-    const auto run = [&](ToneSource *source, const application::CancellationToken &cancel, double maxSeconds) {
+    const auto run = [&](ToneSource *source, const application::CancellationToken &cancel, double maxSeconds,
+                         std::string *whyNot = nullptr) {
         return analyseSourceForImport(
             noFile,
             [source]() {
@@ -111,14 +117,16 @@ int main()
                 };
                 return std::unique_ptr<domain::PcmSource>(std::make_unique<Borrowed>(source));
             },
-            cancel, {}, gate, maxSeconds);
+            cancel, {}, gate, maxSeconds, whyNot);
     };
 
     {
         ToneSource whole(20.0, 0, ToneSource::Then::Nothing);
         const application::CancellationToken cancel;
-        const auto analysis = run(&whole, cancel, ImportAnalysisMaxSeconds);
+        std::string whyNot = "unset";
+        const auto analysis = run(&whole, cancel, ImportAnalysisMaxSeconds, &whyNot);
         assert(analysis && !analysis->waveform.entries.empty());
+        assert(whyNot.empty() && "an analysis made leaves no reason");
         assert(whole.samplesGiven == static_cast<std::size_t>(20.0 * Rate));
         // No file to measure: no provenance.
         assert(!analysis->provenance);
@@ -143,7 +151,9 @@ int main()
     {
         ToneSource broken(20.0, 3, ToneSource::Then::Fail);
         const application::CancellationToken cancel;
-        assert(!run(&broken, cancel, ImportAnalysisMaxSeconds) && "a file cut short by a decode error has no analysis");
+        std::string whyNot;
+        assert(!run(&broken, cancel, ImportAnalysisMaxSeconds, &whyNot) && "a file cut short by a decode error has no analysis");
+        assert(whyNot == NotAnalysedWhy::ReadNotFinished);
         assert(broken.samplesGiven > 0);
         assert(gate.inHand() == 0);
         std::cout << "case 3 (a decode error part of the way: no analysis) OK\n";
@@ -153,7 +163,9 @@ int main()
         // at ten seconds.
         ToneSource endless(60.0, 0, ToneSource::Then::Nothing);
         const application::CancellationToken cancel;
-        assert(!run(&endless, cancel, 10.0) && "a file past the longest a file may be has no analysis");
+        std::string whyNot;
+        assert(!run(&endless, cancel, 10.0, &whyNot) && "a file past the longest a file may be has no analysis");
+        assert(whyNot == NotAnalysedWhy::Endless);
         assert(endless.samplesGiven < static_cast<std::size_t>(60 * Rate) && "the reading stopped there");
         // Stopped at the first piece past ten seconds.
         assert(endless.samplesGiven > static_cast<std::size_t>(10 * Rate)
@@ -204,7 +216,8 @@ int main()
         // that much damage is refused as any other.
         // `damagedFrom`: where the first damage was, in seconds; below 0,
         // where the read stopped (clean audio up to there).
-        const auto stopped = [&](double seconds, int reads, int damagedPackets, double damagedFrom = -1.0) {
+        const auto stopped = [&](double seconds, int reads, int damagedPackets, double damagedFrom = -1.0,
+                                 std::string *whyNot = nullptr) {
             ToneSource source(seconds, reads, ToneSource::Then::Fail);
             const application::CancellationToken cancel;
             return analyseSourceForImport(
@@ -233,7 +246,7 @@ int main()
                     };
                     return std::unique_ptr<domain::PcmSource>(std::make_unique<GaveUp>(&source, damagedPackets, damagedFrom));
                 },
-                cancel, {}, gate, ImportAnalysisMaxSeconds);
+                cancel, {}, gate, ImportAnalysisMaxSeconds, whyNot);
         };
         // Twelve pieces of 65,536 samples: 17.8 s read.
         const auto enough = stopped(60.0, 12, ImportAnalysisMostDamagedPackets + 1);
@@ -243,11 +256,88 @@ int main()
         assert(!stopped(60.0, 3, ImportAnalysisMostDamagedPackets + 1) && "too little read: refused");
         assert(!stopped(60.0, 12, ImportAnalysisMostDamagedPackets) && "an error that is not that stop: refused");
         // 17.8 s read, but damaged from 1 s on: gapped audio throughout.
-        assert(!stopped(60.0, 12, ImportAnalysisMostDamagedPackets + 1, 1.0)
+        std::string whyNot;
+        assert(!stopped(60.0, 12, ImportAnalysisMostDamagedPackets + 1, 1.0, &whyNot)
                && "damaged from its first seconds: refused, however much was read");
+        assert(whyNot == NotAnalysedWhy::DamagedFromStart);
+        assert(!stopped(60.0, 3, ImportAnalysisMostDamagedPackets + 1, -1.0, &whyNot));
+        assert(whyNot == NotAnalysedWhy::DamagedFromStart && "too little clean audio before the damage: damaged");
+        assert(!stopped(60.0, 12, ImportAnalysisMostDamagedPackets, -1.0, &whyNot));
+        assert(whyNot == NotAnalysedWhy::ReadNotFinished && "an error that is not the damage's stop: not read to its end");
         assert(gate.inHand() == 0);
         std::cout << "case 6 (a decode given up on its damage: analysed from enough audio, refused from too little, "
                      "and any other error refused) OK\n";
+    }
+    {
+        // The decoder gives nothing: no sample and, after its wait, the
+        // error a stalled decode ends with (QtMultimediaPcmSource's).
+        struct GivesNothing : domain::PcmSource
+        {
+            int sampleRate() const override { return Rate; }
+            std::size_t read(std::span<float>) override
+            {
+                m_error = "the decoder gave nothing for 10000 ms";
+                return 0;
+            }
+            std::string error() const override { return m_error; }
+            std::string m_error;
+        };
+        const application::CancellationToken cancel;
+        std::string whyNot;
+        const auto nothing = analyseSourceForImport(
+            noFile, []() { return std::unique_ptr<domain::PcmSource>(std::make_unique<GivesNothing>()); }, cancel, {},
+            gate, ImportAnalysisMaxSeconds, &whyNot);
+        assert(!nothing && whyNot == NotAnalysedWhy::Stalled);
+        assert(std::string(NotAnalysedWhy::Stalled) == "the audio stopped coming while it was read");
+
+        // The same from FfmpegPcmSource, which says it of the file.
+        struct FileGivesNothing : GivesNothing
+        {
+            std::size_t read(std::span<float>) override
+            {
+                m_error = "reading the file gave nothing for 10000 ms";
+                return 0;
+            }
+        };
+        assert(!analyseSourceForImport(
+                   noFile, []() { return std::unique_ptr<domain::PcmSource>(std::make_unique<FileGivesNothing>()); },
+                   cancel, {}, gate, ImportAnalysisMaxSeconds, &whyNot)
+               && whyNot == NotAnalysedWhy::Stalled);
+
+        // No sample and no error: a file with no audio in it.
+        struct Empty : domain::PcmSource
+        {
+            int sampleRate() const override { return Rate; }
+            std::size_t read(std::span<float>) override { return 0; }
+            std::string error() const override { return {}; }
+        };
+        assert(!analyseSourceForImport(
+                   noFile, []() { return std::unique_ptr<domain::PcmSource>(std::make_unique<Empty>()); }, cancel, {},
+                   gate, ImportAnalysisMaxSeconds, &whyNot)
+               && whyNot == NotAnalysedWhy::NoAudio);
+
+        // A decoder that cannot be opened, or opens with no sample rate.
+        assert(!analyseSourceForImport(
+                   noFile, []() { return std::unique_ptr<domain::PcmSource>(); }, cancel, {}, gate,
+                   ImportAnalysisMaxSeconds, &whyNot)
+               && whyNot == NotAnalysedWhy::AudioNotRead);
+        struct NoRate : Empty
+        {
+            int sampleRate() const override { return 0; }
+        };
+        assert(!analyseSourceForImport(
+                   noFile, []() { return std::unique_ptr<domain::PcmSource>(std::make_unique<NoRate>()); }, cancel, {},
+                   gate, ImportAnalysisMaxSeconds, &whyNot)
+               && whyNot == NotAnalysedWhy::AudioNotRead);
+        assert(gate.inHand() == 0);
+        // A reason Seabass does not know is no reason a second try cannot
+        // help: offered again, said as unknown.
+        assert(std::string(NotAnalysedWhy::NotAnalysed)
+               == "the audio could not be analysed, for a reason Seabass does not know");
+        assert(NotAnalysedWhy::againMayHelp(NotAnalysedWhy::NotAnalysed)
+               && NotAnalysedWhy::againCannotHelp(NotAnalysedWhy::NotAnalysed).empty());
+        std::cout << "case 7 (why a file has no analysis: the decoder gave nothing, could not be opened, no audio, "
+                     "a decode error, too long, damaged from the start) OK\n";
     }
     std::cout << "track_import_analysis_test: all cases passed\n";
     return 0;

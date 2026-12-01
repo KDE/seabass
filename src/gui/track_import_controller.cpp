@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
@@ -154,8 +155,8 @@ ImportAnalyser TrackImportController::analyser() const
     // since the last run.
     const QSettings settings = openSeabassSettings();
     const domain::TempoRange range = storedAnalysisTempoRange(settings);
-    return [range](const std::string &file, const application::CancellationToken &cancel) {
-        return analyseForImport(file, cancel, range);
+    return [range](const std::string &file, const application::CancellationToken &cancel, std::string *whyNot) {
+        return analyseForImport(file, cancel, range, whyNot);
     };
 }
 
@@ -660,6 +661,7 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
     request.date = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")).toStdString();
     m_joining = joins;
     m_joined = joins ? m_staged : std::set<QString>();
+    m_analysingAgain = false;
     m_preparing = request;
     m_cancel = application::CancellationToken();
     setBusy(true);
@@ -710,7 +712,10 @@ void TrackImportController::onPrepared()
 {
     QString thrown;
     PreparedImport prepared = takeResult(m_watcher, &thrown);
-    setErrorSource(QStringLiteral("import"));
+    const bool analysingAgain = std::exchange(m_analysingAgain, false);
+    // Analyse again of the batch imports nothing new: what does not happen
+    // is headed so.
+    setErrorSource(analysingAgain ? QStringLiteral("reanalysis") : QStringLiteral("import"));
     setBusy(false);
     setProgress({}, 0, 0, {});
     if (m_cancel.cancelled()) {
@@ -729,6 +734,14 @@ void TrackImportController::onPrepared()
         setErrorMessage(QString::fromStdString(prepared.refusal));
         return;
     }
+    // A save writing now takes the batch as it was staged: the new
+    // analyses come too late for it, and once it has finished there is
+    // no batch left to analyse again.
+    if (analysingAgain && m_session && m_session->writing()) {
+        setErrorMessage(tr("The tracks were being analysed again when the stick was saved: the save took the "
+                           "tracks as they were, without the new analyses."));
+        return;
+    }
     // The stick may have started a save, or taken an edit, meanwhile.
     if (!attachSession(m_preparing.rekordboxPath, m_preparing.enginePath)) {
         return;
@@ -738,8 +751,16 @@ void TrackImportController::onPrepared()
     // the stick by now, or that were just refused.
     const bool joining = m_joining;
     if (joining && m_staged != m_joined) {
-        setErrorMessage(tr("The import that was waiting changed while more was added to it. Offer the new "
-                                       "files again."));
+        if (analysingAgain) {
+            setErrorMessage(m_staged.empty()
+                                ? tr("The tracks were saved or taken back while they were being analysed again, "
+                                     "so the new analyses were not used.")
+                                : tr("The tracks waiting to be imported changed while they were being analysed "
+                                     "again, so the new analyses were not used."));
+        } else {
+            setErrorMessage(tr("The import that was waiting changed while more was added to it. Offer the new "
+                               "files again."));
+        }
         return;
     }
     // Nothing but that batch may wait.
@@ -845,13 +866,23 @@ void TrackImportController::onPrepared()
         followed << QString::fromStdString(name);
     }
     // The staged tracks analysed from the readable part of damaged audio,
-    // each named, and their count in one note.
+    // each named, and their count in one note; and those that go on
+    // without a beat grid, each named with why.
     QVariantList damaged;
+    QVariantList unanalysed;
     if (stagedTracks > 0) {
         for (const auto &change : prepared.staged.changes) {
             const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
             if (import && import->analysis() && import->analysis()->damagedAudio) {
                 damaged << damagedLine(import->sourceFile(), *import->analysis()->damagedAudio);
+            }
+            if (import && !import->notAnalysed().empty()) {
+                const std::string &why = import->notAnalysed();
+                unanalysed << QVariantMap{
+                    {QStringLiteral("name"), pathToQString(pathFromUtf8(import->sourceFile()).filename())},
+                    {QStringLiteral("why"), QString::fromStdString(why)},
+                    {QStringLiteral("againMayHelp"), NotAnalysedWhy::againMayHelp(why)},
+                    {QStringLiteral("againCannotHelp"), QString::fromStdString(NotAnalysedWhy::againCannotHelp(why))}};
             }
         }
     }
@@ -870,9 +901,65 @@ void TrackImportController::onPrepared()
         {QStringLiteral("notImported"), notImported},
         {QStringLiteral("damagedTracks"), damaged},
         {QStringLiteral("damagedNote"), QString::fromStdString(damagedAudioNote(static_cast<int>(damaged.size())))},
+        {QStringLiteral("unanalysedTracks"), unanalysed},
         {QStringLiteral("possibleDuplicates"), static_cast<int>(prepared.possibleDuplicates.size())},
     };
     emit resultReady();
+}
+
+bool TrackImportController::analyseUnanalysedAgain()
+{
+    setErrorSource(QStringLiteral("reanalysis"));
+    setErrorMessage({});
+    if (!allowedToStage()) {
+        return false;
+    }
+    // Only the tracks analysing again may help are analysed again: every
+    // analysis of the batch that has its grid is kept, and so is the
+    // reason of a track the file itself keeps from one. The batch is
+    // prepared again from its own offer, so what is staged is still one
+    // batch checked against the stick as it is.
+    std::map<std::string, std::shared_ptr<const ImportAnalysis>> kept;
+    std::map<std::string, std::string> keptReasons;
+    bool any = false;
+    bool anyNamed = false;
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+            if (!import || m_stagedImports.count(import->id()) == 0) {
+                continue;
+            }
+            const std::string &why = import->notAnalysed();
+            if (NotAnalysedWhy::againMayHelp(why)) {
+                any = true;
+            } else if (import->analysis() && import->analysis()->provenance) {
+                // A grid, or none found in the whole file (its waveform
+                // goes on with it).
+                kept.emplace(import->sourceFile(), import->analysis());
+            } else if (!why.empty()) {
+                keptReasons.emplace(import->sourceFile(), why);
+            }
+            anyNamed = anyNamed || !why.empty();
+        }
+    }
+    if (!any) {
+        setErrorMessage(anyNamed ? tr("Analysing again cannot help the tracks without a beat grid: for each, "
+                                      "the reason lies in its audio file itself (no beat in it, no audio, damage "
+                                      "or a broken file), not in how it was read.")
+                                 : tr("No track waiting to be imported is without a beat grid."));
+        return false;
+    }
+    ImportRequest again = m_request;
+    again.analysedBefore = std::move(kept);
+    again.notAnalysedBefore = std::move(keptReasons);
+    // The batch staged waits until the new one is ready, as for its
+    // possible duplicates: a start refused or cancelled leaves it as it
+    // was.
+    if (!start(std::move(again), true)) {
+        return false;
+    }
+    m_analysingAgain = true;
+    return true;
 }
 
 void TrackImportController::dropStaged()

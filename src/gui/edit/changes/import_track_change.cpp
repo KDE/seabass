@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <unordered_set>
 #include <vector>
@@ -54,6 +55,64 @@ namespace
 namespace fs = std::filesystem;
 
 constexpr const char *Label = "track-import";
+
+// The imports of this save that go onto the stick without a beat grid
+// from Seabass's analysis, by change id: those the import's result named
+// (ImportTrackChange::notAnalysed), and those whose analysis the save
+// left out for a file replaced on the computer since, which nothing named.
+struct WithoutGrid
+{
+    std::set<QString> named;
+    std::set<QString> replaced;
+};
+
+// Notes `id` as an import without a beat grid, `named` or not. Once the
+// save has committed, the summary counts those that landed: the save is
+// where the person sees what reached the stick.
+void noteWithoutGrid(SaveContext &ctx, const QString &id, bool named)
+{
+    static const std::string key = "track-import:without-grid";
+    bool created = false;
+    auto &notes = ctx.sharedForWholeSave<WithoutGrid>(key, [&]() {
+        created = true;
+        return std::make_unique<WithoutGrid>();
+    });
+    (named ? notes.named : notes.replaced).insert(id);
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *notes = ctx.sharedForWholeSaveIfPresent<WithoutGrid>(key);
+        if (notes == nullptr) {
+            return;
+        }
+        const auto landedOf = [&after](const std::set<QString> &ids) {
+            int n = 0;
+            for (const QString &id : ids) {
+                n += after.appliedIds.contains(id) && !after.skippedIds.contains(id) ? 1 : 0;
+            }
+            return n;
+        };
+        const int landed = landedOf(notes->named);
+        const int replaced = landedOf(notes->replaced);
+        if (replaced == 1) {
+            ctx.addSummaryNote(QStringLiteral("One imported track went onto the stick without its analysis: its file "
+                                              "was changed on the computer after it was analysed."));
+        } else if (replaced > 1) {
+            ctx.addSummaryNote(QStringLiteral("%1 imported tracks went onto the stick without their analysis: their "
+                                              "files were changed on the computer after they were analysed.")
+                                   .arg(replaced));
+        }
+        if (landed == 1) {
+            ctx.addSummaryNote(QStringLiteral("One imported track went onto the stick without a beat grid from "
+                                              "Seabass's analysis. The import named it, with the reason."));
+        } else if (landed > 1) {
+            ctx.addSummaryNote(QStringLiteral("%1 imported tracks went onto the stick without a beat grid from "
+                                              "Seabass's analysis. The import named them, with the reasons.")
+                                   .arg(landed));
+        }
+    });
+}
 
 // `text` with every spelling of `path` in it cut to the file's name. The
 // texts of a change end up in the stick's own log, which goes wherever
@@ -970,6 +1029,14 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                                                               keyFromAnalysis),
                                           Label);
             }
+        }
+        // Without a grid from the analysis: none was made (the import's
+        // result named it), or the one made was left out above for a file
+        // replaced since.
+        if (!m_notAnalysed.empty()) {
+            noteWithoutGrid(ctx, id(), true);
+        } else if (m_analysis && !analysis) {
+            noteWithoutGrid(ctx, id(), false);
         }
         ctx.log().record(std::string(Label) + ": imported \"" + track.title + "\" from " + pathToUtf8(pathFromUtf8(source).filename()) + " to "
                          + track.stickPath + " (" + std::to_string(copied.bytes) + " bytes): DeviceLibrary id "

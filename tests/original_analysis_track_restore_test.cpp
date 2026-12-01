@@ -1915,12 +1915,13 @@ int main(int argc, char **argv)
     {
         std::mutex analysedLock;
         std::vector<std::string> analysedFiles;
-        importer.setAnalyserForTesting([&](const std::string &file, const application::CancellationToken &cancel) {
+        importer.setAnalyserForTesting([&](const std::string &file, const application::CancellationToken &cancel,
+                                           std::string *whyNot) {
             {
                 const std::lock_guard<std::mutex> lock(analysedLock);
                 analysedFiles.push_back(pathToUtf8(pathFromUtf8(file).filename()));
             }
-            return analyseForImport(file, cancel);
+            return analyseForImport(file, cancel, {}, whyNot);
         });
         const auto run = [&]() {
             analysedFiles.clear();

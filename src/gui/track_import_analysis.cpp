@@ -40,8 +40,17 @@ int importAnalysisJobs()
 std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     const std::string &audioFile, const std::function<std::unique_ptr<domain::PcmSource>()> &open,
     const application::CancellationToken &cancel, domain::TempoRange range, AnalysisMemoryGate &gate,
-    double maxSeconds)
+    double maxSeconds, std::string *whyNot)
 {
+    const auto refused = [whyNot](const char *why) -> std::shared_ptr<const ImportAnalysis> {
+        if (whyNot != nullptr) {
+            *whyNot = why;
+        }
+        return nullptr;
+    };
+    if (whyNot != nullptr) {
+        whyNot->clear();
+    }
     cancel.throwIfCancelled();
     markAnalysisThread();
     // Asked before every file: whether the computer has the memory for
@@ -71,7 +80,7 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     const auto before = measure();
     const std::unique_ptr<domain::PcmSource> decoder = open();
     if (!decoder || decoder->sampleRate() <= 0) {
-        return nullptr;
+        return refused(NotAnalysedWhy::AudioNotRead);
     }
     // The decoder as the analyser reads it: a cancel is asked at every
     // piece, the gate is told how far this file has got (and may hold it
@@ -141,8 +150,25 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
                                  && damage->damagedPackets > ImportAnalysisMostDamagedPackets && damage->sampleRate > 0
                                  && static_cast<double>(damage->firstDamageAtFrame) / damage->sampleRate
                                         >= ImportAnalysisShortestReadSeconds;
-    if ((!decodeError.empty() && !stoppedOnDamage) || watched.samplesRead() == 0 || watched.tooLong()) {
-        return nullptr;
+    if (!decodeError.empty() && !stoppedOnDamage) {
+        // A decoder that gave up on its damage, with too little clean
+        // audio before it.
+        if (damage && damage->stoppedOnError && damage->damagedPackets > ImportAnalysisMostDamagedPackets) {
+            return refused(NotAnalysedWhy::DamagedFromStart);
+        }
+        // Both decoders end a decode that stopped giving audio with an
+        // error that says "gave nothing for" its wait
+        // (QtMultimediaPcmSource, FfmpegPcmSource).
+        if (decodeError.find("gave nothing for") != std::string::npos) {
+            return refused(NotAnalysedWhy::Stalled);
+        }
+        return refused(NotAnalysedWhy::ReadNotFinished);
+    }
+    if (watched.tooLong()) {
+        return refused(NotAnalysedWhy::Endless);
+    }
+    if (watched.samplesRead() == 0) {
+        return refused(NotAnalysedWhy::NoAudio);
     }
     cancel.throwIfCancelled();
     auto analysis = std::make_shared<ImportAnalysis>();
@@ -198,7 +224,7 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
 
 std::shared_ptr<const ImportAnalysis> analyseForImport(const std::string &audioFile,
                                                        const application::CancellationToken &cancel,
-                                                       domain::TempoRange range)
+                                                       domain::TempoRange range, std::string *whyNot)
 {
 #ifdef SEABASS_HAVE_QT_AUDIO
     return analyseSourceForImport(
@@ -206,11 +232,14 @@ std::shared_ptr<const ImportAnalysis> analyseForImport(const std::string &audioF
         [&audioFile]() -> std::unique_ptr<domain::PcmSource> {
             return infrastructure::audio::openAnalysisPcmSource(audioFile);
         },
-        cancel, range, AnalysisMemoryGate::shared());
+        cancel, range, AnalysisMemoryGate::shared(), ImportAnalysisMaxSeconds, whyNot);
 #else
     (void)audioFile;
     (void)cancel;
     (void)range;
+    if (whyNot != nullptr) {
+        *whyNot = NotAnalysedWhy::NoDecoder;
+    }
     return nullptr;
 #endif
 }

@@ -16,7 +16,9 @@
 // 2. case 15 and 16 up to 16k: Analyse again, and the first of the cue
 //    cases;
 // 3. 16 with 16l to 16t: the rest of the cue cases;
-// 4. case 30: a FLAC with damaged audio, imported and analysed again.
+// 4. case 30: a FLAC with damaged audio, imported and analysed again;
+//    case 31: tracks that go on without a beat grid, named, analysed
+//    again before the save and counted by it.
 // Case 16's opening (16a, 16b) runs in parts 2 and 3, as both build on it.
 //
 // The audio is made here: PCM WAV files of silence with one differing
@@ -33,6 +35,7 @@
 #include <QSignalSpy>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -43,11 +46,15 @@
 #include <iterator>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <span>
+#include <string>
 #include <thread>
 #include <tuple>
 #include <unordered_set>
 
+#include "gui/analysis_resources.hpp"
 #include "gui/analysis_settings.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/damaged_audio_view.hpp"
@@ -112,6 +119,35 @@ public:
     QString unit() const override { return QStringLiteral("tracks"); }
     QStringList formatsTouched() const override { return {}; }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::skip(); }
+};
+
+// A change whose apply() holds the save until `release` is set: a save
+// still writing. `entered` says the save has reached it.
+class HoldingChange : public PendingChange
+{
+public:
+    HoldingChange(std::shared_ptr<std::atomic<bool>> entered, std::shared_ptr<std::atomic<bool>> release)
+        : m_entered(std::move(entered)), m_release(std::move(release))
+    {
+    }
+    QString id() const override { return QStringLiteral("addcue:test-hold"); }
+    QString owner() const override { return QStringLiteral("addcue"); }
+    QString description() const override { return QStringLiteral("holds"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        m_entered->store(true);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!m_release->load() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return ChangeOutcome::success();
+    }
+
+private:
+    std::shared_ptr<std::atomic<bool>> m_entered;
+    std::shared_ptr<std::atomic<bool>> m_release;
 };
 
 // A 16 bit, 44.1 kHz, mono WAV of `frames` samples of silence, `mark`
@@ -1065,7 +1101,7 @@ int main(int argc, char **argv)
             request.enginePath = engine;
             request.playlist = ImportPlaylist{"Again", false, std::nullopt};
             request.date = "2026-11-26";
-            request.analyser = [](const std::string &file, const application::CancellationToken &cancel) {
+            request.analyser = [](const std::string &file, const application::CancellationToken &cancel, std::string *) {
                 auto made = analyseForImport(file, cancel, domain::TempoRange{88.0, 175.0});
                 auto keyless = std::make_shared<ImportAnalysis>(*made);
                 keyless->key.clear();
@@ -3186,7 +3222,7 @@ int main(int argc, char **argv)
         fixes.setExperimentalEnabled(true);
         auto held = std::make_shared<std::atomic<bool>>(true);
         auto entered = std::make_shared<std::atomic<bool>>(false);
-        fixes.setAnalyserForTesting([held, entered](const std::string &, const application::CancellationToken &) {
+        fixes.setAnalyserForTesting([held, entered](const std::string &, const application::CancellationToken &, std::string *) {
             entered->store(true);
             const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
             while (held->load() && std::chrono::steady_clock::now() < until) {
@@ -3223,7 +3259,7 @@ int main(int argc, char **argv)
             auto *closing = new TrackImportController;
             closing->setExperimentalEnabled(true);
             closing->setAnalyserForTesting([release, started, finished](const std::string &,
-                                                                       const application::CancellationToken &) {
+                                                                       const application::CancellationToken &, std::string *) {
                 started->store(true);
                 // Never asks the token: a decoder waiting for a file that
                 // stopped answering.
@@ -3706,7 +3742,9 @@ int main(int argc, char **argv)
         covered.setExperimentalEnabled(true);
         // No analysis: nothing here is about it, and a stand-in is quick.
         covered.setAnalyserForTesting(
-            [](const std::string &, const application::CancellationToken &) { return std::shared_ptr<const ImportAnalysis>(); });
+            [](const std::string &, const application::CancellationToken &, std::string *) {
+                return std::shared_ptr<const ImportAnalysis>();
+            });
         struct Move
         {
             QString step;
@@ -4152,6 +4190,239 @@ int main(int argc, char **argv)
             std::cout << "case 30d (Analyse again of a track the ledger records unreadable from the same point: let through; "
                          "damaged further since: left as it was) OK\n";
         }
+    }
+
+    if (runs(4)) {
+        // 31. Tracks that would go onto the stick without a beat grid: one
+        //     whose decoder gives nothing the first time it is read (a
+        //     decode that stalls), one that changes while it is read (its
+        //     analysis says of no file), one of silence (no beat in it),
+        //     and one that analyses. The result names the three with the
+        //     reason, and whether analysing again can help; the batch's
+        //     Analyse again (cancelled once, then run) analyses again the
+        //     two it can help and nothing else, both take their analysis
+        //     then, and the result says so; the save counts the one still
+        //     without. A save while Analyse again runs: said as what
+        //     happened.
+        assert(session->pendingCount() == 0);
+        const fs::path dir = computer / "Unanalysed";
+        writeBeatWav(dir / "n beat.wav", 20, 120.0);
+        writeBeatWav(dir / "n stalls.wav", 21, 124.0);
+        writeBeatWav(dir / "n changes.wav", 22, 118.0);
+        writeWav(dir / "n silent.wav", 20 * 44100, 31);
+        writeBeatWav(dir / "n stalls again.wav", 23, 122.0);
+        writeBeatWav(dir / "n stalls third.wav", 25, 121.0);
+        auto calls = std::make_shared<std::map<std::string, int>>();
+        auto callsMutex = std::make_shared<std::mutex>();
+        // While set, a second read of a file that stalled waits here: the
+        // run is cancelled, or the batch saved, meanwhile.
+        auto hold = std::make_shared<std::atomic<bool>>(false);
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        controller.setAnalyserForTesting([calls, callsMutex, hold, held](const std::string &file,
+                                                                        const application::CancellationToken &cancel,
+                                                                        std::string *whyNot) {
+            const std::string name = pathToUtf8(pathFromUtf8(file).filename());
+            int call = 0;
+            {
+                const std::lock_guard<std::mutex> lock(*callsMutex);
+                call = ++(*calls)[name];
+            }
+            const bool stalls = name == "n stalls.wav" || name == "n stalls again.wav" || name == "n stalls third.wav";
+            if (stalls && call == 1) {
+                // The decoder opens and then gives nothing, as a stalled
+                // Qt Multimedia decode ends.
+                struct GivesNothing : domain::PcmSource
+                {
+                    int sampleRate() const override { return 44100; }
+                    std::size_t read(std::span<float>) override
+                    {
+                        m_error = "the decoder gave nothing for 10000 ms";
+                        return 0;
+                    }
+                    std::string error() const override { return m_error; }
+                    std::string m_error;
+                };
+                return analyseSourceForImport(
+                    file, []() { return std::unique_ptr<domain::PcmSource>(std::make_unique<GivesNothing>()); },
+                    cancel, {}, AnalysisMemoryGate::shared(), ImportAnalysisMaxSeconds, whyNot);
+            }
+            if (stalls && hold->load()) {
+                held->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                while (hold->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            }
+            auto made = analyseForImport(file, cancel, {}, whyNot);
+            if (name == "n changes.wav" && call == 1 && made) {
+                // Measured otherwise after its last sample than before its
+                // first: analyseSourceForImport() gives such an analysis
+                // no provenance.
+                auto changed = std::make_shared<ImportAnalysis>(*made);
+                changed->provenance.reset();
+                return std::shared_ptr<const ImportAnalysis>(changed);
+            }
+            return made;
+        });
+        const auto linesOf = [](const QVariantMap &outcome) {
+            QStringList lines;
+            for (const QVariant &line : outcome.value("unanalysedTracks").toList()) {
+                const QVariantMap map = line.toMap();
+                lines << map.value("name").toString() + QStringLiteral(": ") + map.value("why").toString()
+                             + (map.value("againMayHelp").toBool() ? QStringLiteral(" [again]") : QString())
+                             + (map.value("againCannotHelp").toString().isEmpty()
+                                    ? QString()
+                                    : QStringLiteral(" [") + map.value("againCannotHelp").toString() + QStringLiteral("]"));
+            }
+            lines.sort();
+            return lines;
+        };
+        const QVariantList four{pathToQString(dir / "n beat.wav"), pathToQString(dir / "n stalls.wav"),
+                                pathToQString(dir / "n changes.wav"), pathToQString(dir / "n silent.wav")};
+        assert(offer(four, QStringLiteral("Unanalysed"), true));
+        QVariantMap result = controller.lastResult();
+        std::cerr << "  import: " << linesOf(result).join(QStringLiteral(" | ")).toStdString() << std::endl;
+        const QStringList named{
+            QStringLiteral("n changes.wav: the file changed while it was read [again]"),
+            QStringLiteral("n silent.wav: no beat could be found [analysing again cannot help: the whole file was "
+                           "read and no beat was found in it]"),
+            QStringLiteral("n stalls.wav: the audio stopped coming while it was read [again]")};
+        assert(result.value("staged").toInt() == 4 && result.value("analysed").toInt() == 2
+               && result.value("withGrid").toInt() == 1 && "the analysis of no file counts as none");
+        assert(linesOf(result) == named);
+        assert((*calls)["n beat.wav"] == 1 && (*calls)["n stalls.wav"] == 1 && (*calls)["n changes.wav"] == 1
+               && (*calls)["n silent.wav"] == 1);
+        std::cout << "case 31a (the tracks that would go on without a beat grid are named, with why and whether "
+                     "analysing again can help; a file that changed while read among them) OK\n";
+
+        // Cancelled while it runs: the batch waits as it was, nothing told.
+        int resultsBefore = results.count();
+        hold->store(true);
+        assert(controller.analyseUnanalysedAgain());
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return held->load(); }));
+        controller.cancel();
+        hold->store(false);
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        held->store(false);
+        assert(results.count() == resultsBefore && controller.errorMessage().isEmpty());
+        assert(controller.stagedCount() == 4 && session->pendingCount() == 1 + 4 * 2);
+        assert(linesOf(controller.lastResult()) == named);
+        std::cout << "case 31d (Analyse again cancelled: the batch waits as it was) OK\n";
+
+        // Analyse again, for exactly the tracks it can help.
+        for (auto &[name, count] : *calls) {
+            count = name == "n stalls.wav" ? 1 : count;
+        }
+        const std::map<std::string, int> callsBefore = *calls;
+        assert(controller.analyseUnanalysedAgain());
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        if (!controller.errorMessage().isEmpty()) {
+            std::cerr << controller.errorMessage().toStdString() << "\n";
+        }
+        assert(results.count() == resultsBefore + 1 && "the result is told again");
+        result = controller.lastResult();
+        std::cerr << "  again: " << linesOf(result).join(QStringLiteral(" | ")).toStdString() << std::endl;
+        assert((*calls)["n beat.wav"] == callsBefore.at("n beat.wav") && "a track that has its grid is not analysed again");
+        assert((*calls)["n silent.wav"] == callsBefore.at("n silent.wav") && "nor one analysing again cannot help");
+        assert((*calls)["n stalls.wav"] == callsBefore.at("n stalls.wav") + 1
+               && (*calls)["n changes.wav"] == callsBefore.at("n changes.wav") + 1);
+        assert(result.value("staged").toInt() == 4 && controller.stagedCount() == 4);
+        assert(result.value("analysed").toInt() == 4 && result.value("withGrid").toInt() == 3);
+        assert(linesOf(result) == QStringList{named[1]});
+        // Nothing left that analysing again can help: refused, said.
+        assert(!controller.analyseUnanalysedAgain());
+        std::cerr << "  refused: " << controller.errorMessage().toStdString() << std::endl;
+        assert(controller.errorMessage().contains(QLatin1String("not in how it was read")));
+        assert(!controller.busy() && controller.stagedCount() == 4);
+        std::cout << "case 31b (Analyse again of the tracks it can help: those two analysed again, both have their "
+                     "grid now) OK\n";
+
+        // The save counts the track that went on without a beat grid.
+        finished.clear();
+        session->save();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        const QVariantMap summary = session->lastSummary();
+        std::cerr << "  notes: " << summary.value("notes").toString().toStdString() << std::endl;
+        assert(summary.value("error").toString().isEmpty() && session->pendingCount() == 0);
+        assert(summary.value("notes").toString().contains(
+            QStringLiteral("One imported track went onto the stick without a beat grid from Seabass's analysis. "
+                           "The import named it, with the reason.")));
+        assert(!controller.analyseUnanalysedAgain() && "nothing waits: nothing to analyse again");
+        std::cout << "case 31c (the save counts the track without a beat grid) OK\n";
+
+        // A save while Analyse again runs: the batch is on the stick as it
+        // was, and that is what is said.
+        assert(offer(QVariantList{pathToQString(dir / "n stalls again.wav")}, QStringLiteral("Unanalysed"), false));
+        assert(controller.stagedCount() == 1 && linesOf(controller.lastResult()).size() == 1);
+        resultsBefore = results.count();
+        hold->store(true);
+        assert(controller.analyseUnanalysedAgain());
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return held->load(); }));
+        finished.clear();
+        session->save();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+        hold->store(false);
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        std::cerr << "  saved meanwhile: " << controller.errorMessage().toStdString() << std::endl;
+        assert(results.count() == resultsBefore);
+        assert(controller.errorSource() == QLatin1String("reanalysis"));
+        assert(controller.errorMessage().contains(QLatin1String("were saved or taken back while they were being analysed again"))
+               && !controller.errorMessage().contains(QLatin1String("more was added")));
+        assert(controller.stagedCount() == 0 && session->pendingCount() == 0 && "nothing staged again");
+        std::cout << "case 31e (a save while Analyse again runs: said as what happened, nothing staged again) OK\n";
+
+        // A save still writing when Analyse again is ready: the save took
+        // the tracks as they were, which is said; nothing is left to try.
+        assert(offer(QVariantList{pathToQString(dir / "n stalls third.wav")}, QStringLiteral("Unanalysed"), false));
+        assert(controller.stagedCount() == 1 && linesOf(controller.lastResult()).size() == 1);
+        resultsBefore = results.count();
+        hold->store(true);
+        assert(controller.analyseUnanalysedAgain());
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return held->load(); }));
+        auto saveEntered = std::make_shared<std::atomic<bool>>(false);
+        auto saveRelease = std::make_shared<std::atomic<bool>>(false);
+        assert(session->stageAll({std::make_shared<HoldingChange>(saveEntered, saveRelease)}));
+        finished.clear();
+        session->save();
+        {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (!saveEntered->load() && std::chrono::steady_clock::now() < until) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            }
+        }
+        assert(saveEntered->load() && session->writing());
+        hold->store(false);
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        std::cerr << "  still writing: " << controller.errorMessage().toStdString() << std::endl;
+        assert(results.count() == resultsBefore && controller.errorSource() == QLatin1String("reanalysis"));
+        assert(controller.errorMessage().contains(QLatin1String("the save took the tracks as they were"))
+               && !controller.errorMessage().contains(QLatin1String("Try again")));
+        saveRelease->store(true);
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+        assert(controller.stagedCount() == 0);
+        controller.setAnalyserForTesting(nullptr);
+        std::cout << "case 31f (a save still writing when Analyse again is ready: said that the save took them as "
+                     "they were) OK\n";
+
+        // A file replaced on the computer after it was analysed: the save
+        // leaves its analysis out and counts it apart, as nothing named it.
+        writeBeatWav(dir / "n replaced.wav", 24, 126.0);
+        assert(offer(QVariantList{pathToQString(dir / "n replaced.wav")}, QStringLiteral("Unanalysed"), false));
+        assert(controller.lastResult().value("withGrid").toInt() == 1 && linesOf(controller.lastResult()).isEmpty());
+        fs::last_write_time(dir / "n replaced.wav", fs::last_write_time(dir / "n replaced.wav") + std::chrono::seconds(100));
+        finished.clear();
+        session->save();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        const QVariantMap replacedSummary = session->lastSummary();
+        std::cerr << "  notes: " << replacedSummary.value("notes").toString().toStdString() << std::endl;
+        assert(replacedSummary.value("error").toString().isEmpty() && session->pendingCount() == 0);
+        assert(replacedSummary.value("notes").toString().contains(
+            QStringLiteral("One imported track went onto the stick without its analysis: its file was changed on the "
+                           "computer after it was analysed.")));
+        assert(!replacedSummary.value("notes").toString().contains(QLatin1String("The import named")));
+        std::cout << "case 31g (a file replaced after its analysis: counted apart in the save) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

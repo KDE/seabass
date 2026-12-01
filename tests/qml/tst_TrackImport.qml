@@ -73,6 +73,7 @@ TestCase {
                 return true;
             }
             function importPossibleDuplicates() { calls.push(["duplicates"]); return true; }
+            function analyseUnanalysedAgain() { calls.push(["analyseUnanalysedAgain"]); return true; }
             function dropStaged() {
                 calls.push(["drop"]);
                 stagedCount = 0;
@@ -1010,6 +1011,79 @@ TestCase {
         fake.resultReady();
         tryCompare(dialog, "opened", true);
         checkDamagedList(page, dialog, "import", () => fake.resultReady());
+    }
+
+    // The tracks that would go onto the stick without a beat grid: counted
+    // beside a toggle, each named with why on request (and, where trying
+    // again cannot help, why not), and Analyse again offered where it may
+    // help one of them (not where it can help none, nor with Experimental
+    // switched off).
+    function test_theImportResultNamesTheTracksWithoutAGrid() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "importResultDialog");
+        const again = findChild(page, "importAnalyseAgainButton");
+        fake.lastResult = {staged: 3, analysed: 3, withGrid: 3, megabytes: 20, playlist: "", note: "", notImported: []};
+        fake.stagedCount = 3;
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        compare(findChild(page, "importUnanalysedHeading").visible, false);
+        compare(findChild(page, "importUnanalysedScroll").visible, false);
+        compare(again.visible, false);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+
+        fake.lastResult = {staged: 3, analysed: 2, withGrid: 1, megabytes: 20, playlist: "", note: "", notImported: [],
+                           unanalysedTracks: [{name: "a.flac", why: "the audio stopped coming while it was read",
+                                               againMayHelp: true, againCannotHelp: ""},
+                                              {name: "b.wav", why: "no beat could be found", againMayHelp: false,
+                                               againCannotHelp: "analysing again cannot help: the whole file was read and no beat was found in it"}]};
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        const heading = findChild(page, "importUnanalysedHeading");
+        const toggle = findChild(page, "importUnanalysedToggle");
+        const scroll = findChild(page, "importUnanalysedScroll");
+        const lines = findChild(page, "importUnanalysedList");
+        compare(heading.visible, true);
+        compare(heading.text, "2 track(s) go onto the stick without a beat grid.");
+        compare(scroll.visible, false);
+        tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
+        waitForRendering(page);
+        mouseClick(toggle);
+        tryCompare(scroll, "visible", true);
+        compare(lines.count, 2);
+        const texts = [];
+        for (let i = 0; i < lines.count; ++i) {
+            lines.currentIndex = i;
+            texts.push(lines.currentItem.text);
+        }
+        compare(texts, ["a.flac: the audio stopped coming while it was read",
+                        "b.wav: no beat could be found; analysing again cannot help: the whole file was read and no beat was found in it"]);
+        compare(again.visible, true);
+        compare(again.text, "Analyse again");
+        again.clicked();
+        tryCompare(dialog, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["analyseUnanalysedAgain"]]));
+
+        // Not offered with Experimental switched off: it would be refused.
+        realAppSettings.experimentalFeaturesEnabled = false;
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        compare(again.visible, false);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        realAppSettings.experimentalFeaturesEnabled = true;
+
+        // Nothing that trying again can help: named, not offered.
+        fake.lastResult = {staged: 1, analysed: 1, withGrid: 0, megabytes: 5, playlist: "", note: "", notImported: [],
+                           unanalysedTracks: [{name: "b.wav", why: "no beat could be found", againMayHelp: false,
+                                               againCannotHelp: "analysing again cannot help: the whole file was read and no beat was found in it"}]};
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        compare(findChild(page, "importUnanalysedHeading").visible, true);
+        compare(again.visible, false);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
     }
 
     function test_theAnalyseAgainResultNamesTheDamagedTracks() {

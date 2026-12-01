@@ -511,6 +511,7 @@ Page {
         onAboutToShow: {
             showNotImported = false;
             showDamaged = false;
+            showUnanalysed = false;
         }
         RowLayout {
             visible: importResultDialog.notImported.length > 0
@@ -589,7 +590,65 @@ Page {
                 }
             }
         }
+        // The tracks that go onto the stick without a beat grid: their
+        // count beside a toggle, each named with why on request, as the
+        // lists above, and where analysing again cannot help, why not.
+        // Analyse again in the footer is for those it may help.
+        readonly property var unanalysedTracks: outcome.unanalysedTracks ?? []
+        readonly property bool againMayHelp: unanalysedTracks.some(track => track.againMayHelp === true)
+        property bool showUnanalysed: false
+        RowLayout {
+            visible: importResultDialog.unanalysedTracks.length > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            SelectableText {
+                objectName: "importUnanalysedHeading"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WordWrap
+                text: qsTr("%n track(s) go onto the stick without a beat grid.", "",
+                           importResultDialog.unanalysedTracks.length)
+            }
+            Button {
+                objectName: "importUnanalysedToggle"
+                flat: true
+                text: importResultDialog.showUnanalysed ? qsTr("Hide them") : qsTr("Show them")
+                onClicked: importResultDialog.showUnanalysed = !importResultDialog.showUnanalysed
+            }
+        }
+        ScrollView {
+            objectName: "importUnanalysedScroll"
+            visible: importResultDialog.unanalysedTracks.length > 0 && importResultDialog.showUnanalysed
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(importUnanalysedList.contentHeight, 200)
+            clip: true
+            ListView {
+                id: importUnanalysedList
+                objectName: "importUnanalysedList"
+                model: importResultDialog.unanalysedTracks
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    text: modelData.name + ": " + modelData.why
+                          + ((modelData.againCannotHelp ?? "").length > 0 ? "; " + modelData.againCannotHelp : "")
+                }
+            }
+        }
         footer: DialogButtonBox {
+            Button {
+                objectName: "importAnalyseAgainButton"
+                // For the tracks without a beat grid that it may help, before
+                // the save. Not offered once Experimental is switched off: it
+                // would be refused.
+                visible: importResultDialog.againMayHelp && root.trackImportEnabled
+                text: qsTr("Analyse again")
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    importResultDialog.close();
+                    root.trackImportController.analyseUnanalysedAgain();
+                }
+            }
             Button {
                 objectName: "importDuplicatesButton"
                 // Not offered once Experimental is switched off: the

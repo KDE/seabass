@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -213,12 +214,68 @@ struct ImportAnalysis
     std::optional<Provenance> provenance;
 };
 
-// Decodes and analyses a file; null when it cannot be decoded. Given from
-// outside: decoding takes Qt Multimedia, which this library does not
-// link (gui/track_import_analysis.hpp has the one the app uses). Throws
+// Decodes and analyses a file; null when it cannot be decoded, and then
+// `whyNot` (where given) says why, as NotAnalysedWhy words it; an
+// analyser that cannot tell leaves it empty. Given from outside: decoding
+// takes Qt Multimedia, which this library does not link
+// (gui/track_import_analysis.hpp has the one the app uses). Throws
 // application::OperationCancelled on a cancel.
-using ImportAnalyser = std::function<std::shared_ptr<const ImportAnalysis>(const std::string &audioFile,
-                                                                         const application::CancellationToken &cancel)>;
+using ImportAnalyser = std::function<std::shared_ptr<const ImportAnalysis>(
+    const std::string &audioFile, const application::CancellationToken &cancel, std::string *whyNot)>;
+
+// Why a file goes onto the stick without a beat grid from Seabass's
+// analysis, in a DJ's words: what the import's result says beside the
+// file's name.
+struct NotAnalysedWhy
+{
+    // The decoder could not be opened on the file, or gave no sample rate.
+    static constexpr const char *AudioNotRead = "the audio could not be read";
+    // The decoder stopped giving audio and did not take it up again.
+    static constexpr const char *Stalled = "the audio stopped coming while it was read";
+    // The decode ended on an error that is not the audio's own damage: a
+    // read that failed, a decoder that gave up for another reason.
+    static constexpr const char *ReadNotFinished = "the audio could not be read to its end";
+    // The decoder gave up on the audio's damage before enough clean audio
+    // for an analysis.
+    static constexpr const char *DamagedFromStart = "the file is damaged from its first seconds";
+    // The decoder opened and gave no sample, without an error.
+    static constexpr const char *NoAudio = "the file holds no audio";
+    // The decode went on past the longest a file may be.
+    static constexpr const char *Endless = "the file is broken: it reads as more than a day of audio";
+    // This build has no decoder.
+    static constexpr const char *NoDecoder = "this build of Seabass cannot read audio";
+    // The analysis was made and found no grid.
+    static constexpr const char *NoBeat = "no beat could be found";
+    // The analysis says of no file (ImportAnalysis::provenance): the file
+    // was another size or time after its last sample than before its
+    // first. The save would leave such an analysis out.
+    static constexpr const char *FileChanged = "the file changed while it was read";
+    // The analyser gave nothing and did not say why.
+    static constexpr const char *NotAnalysed = "the audio could not be analysed, for a reason Seabass does not know";
+
+    // Whether reading the file again may give an analysis this time: for
+    // a decode that stalled, failed to open or to read on, a file that
+    // changed while it was read, and a reason nobody knows, which is no
+    // sign that a second try cannot help. Not where the file itself is
+    // the reason.
+    static bool againMayHelp(std::string_view why)
+    {
+        return why == Stalled || why == AudioNotRead || why == ReadNotFinished || why == FileChanged
+               || why == NotAnalysed;
+    }
+    // Why reading the file again cannot help, said beside the reason;
+    // empty where it may help.
+    static std::string againCannotHelp(std::string_view why)
+    {
+        const std::string_view because = why == NoBeat ? "the whole file was read and no beat was found in it"
+                                          : why == NoAudio ? "there is no audio in the file"
+                                          : why == Endless ? "the file itself is broken"
+                                          : why == NoDecoder ? "this build of Seabass has no audio decoder"
+                                          : why == DamagedFromStart ? "the damage is in the file itself"
+                                                                    : std::string_view();
+        return because.empty() ? std::string() : "analysing again cannot help: " + std::string(because);
+    }
+};
 
 // An analysis as rekordbox's three analysis files of a track, as the
 // import writes them and Analyse again merges them into a track's own:
@@ -305,6 +362,13 @@ public:
     // whose analysis has no provenance.
     void setAnalysis(std::shared_ptr<const ImportAnalysis> analysis);
     bool analysed() const { return static_cast<bool>(m_analysis); }
+    // Why the track goes onto the stick without a beat grid from
+    // Seabass's analysis (NotAnalysedWhy), where the import asked for one
+    // and the analysis made none; empty otherwise. The save counts the
+    // tracks that landed so in its summary, with those whose analysis it
+    // left out for a file replaced since, apart.
+    void setNotAnalysed(std::string why) { m_notAnalysed = std::move(why); }
+    const std::string &notAnalysed() const { return m_notAnalysed; }
     const std::shared_ptr<const ImportAnalysis> &analysis() const { return m_analysis; }
 
     // Why the libraries named would refuse a row for `track`, a file of
@@ -362,6 +426,7 @@ private:
     int m_itemCountHint = 1;
     CoverReader m_coverReader;
     std::shared_ptr<const ImportAnalysis> m_analysis;
+    std::string m_notAnalysed;
     std::uint32_t m_deviceLibraryId = 0;
     std::int64_t m_oneLibraryId = -1;
     std::int64_t m_engineId = -1;
