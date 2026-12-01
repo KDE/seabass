@@ -1381,6 +1381,19 @@ as well (and none from the pictures on tempo), rekordbox is right on
 2,710 (95.9 %) and ours on 2,398 (84.9 %); on the collection 1,399 and
 1,368.
 
+**Counted against his ear and rekordbox, 1 December.** The analyser as
+on master (GridRevision 6), the same 2,826 tracks, by then 233 of them
+heard on listening pages that play a click on every beat of the grid. A
+track he heard counts as his ear said, and an answer counts only for the
+exact grid he heard. On the 2,593 tracks nobody heard, rekordbox is right
+by definition and ours is right where it is in line with rekordbox's
+grid: about 92 % of the count follows rekordbox's grid, not an ear. The
+answers he gave from the pictures (about 85) are not in this count. Ours
+is right on 2,412 (85.4 %), wrong on 354, undecided on 42, and not heard
+on 18: tracks where ours differs from a rekordbox grid he heard, and ours
+itself was never heard. rekordbox is right on 2,731 (96.6 %), wrong on
+60, undecided on 35.
+
 ### How sure the analyser is of itself, and the key against keys given by people
 
 The analysis says how sure it is: the grid a confidence from 0 to 1 (how
@@ -1815,7 +1828,7 @@ collection 15 of 15 from pictures, the club stick 10 of 10 by ear);
 where it is on rekordbox's line he still said ours on 6 of 9. No rule
 comes of it, for half a beat or for the sixteenth of rows 216 and 626.
 
-**A tempo that holds keeps its straight grid** (GridRevision 5). On the
+**A tempo that holds keeps its straight grid** (GridRevision 6). On the
 six tuning halves 424 tracks are followed. The lab's runs had 394 of
 them (the first variety list by its tuning half only), and on 78 of
 those the tempo curve wanders by three thousandths at most: a drum
@@ -1900,6 +1913,18 @@ and not a finding), and
 that the tracks between three quarters and 85 percent are not asked
 whether they go on without their straight grid (the two tracks that
 showed it are real music).
+
+**Onto the integration branch.** When the two changes (the curve that
+measures sharply, GridRevision 5, and this one) were put onto the
+integration branch, each was run once over 3,920 grids (all six sets,
+both halves) and compared with its run from before the rebase: tag
+rev5int against sharp5, and tag rev6int against both1 (the benchmark's
+closer/hit/<tag>-<set>.tsv on miro, compared with closer/rev_same.py).
+Each run has 3,919 of the 3,920 grids byte for byte the same. The one
+apart is in both runs the FLAC whose decoding differed between Qt's
+decoder and the FFmpeg decoder in the decoder check of 29 November. That
+this is why its grid differs is inferred from that check and was not
+looked at again here.
 
 ## Denon again: the new music, and the players
 
