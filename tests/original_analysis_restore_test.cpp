@@ -66,6 +66,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -138,7 +139,12 @@ void require(bool ok, const std::string &what)
         for (std::size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); ++i) {
             std::cerr << "  log: " << lines[i].substr(0, 700) << std::endl;
         }
-        std::exit(1);
+        // At once, as the app leaves when reads still run (endProcess()):
+        // std::exit would destroy the caches a count, prepare or import
+        // still running on the pool writes, and a failure became a crash
+        // there instead of this message (#182).
+        std::fflush(nullptr);
+        std::_Exit(1);
     }
 }
 
