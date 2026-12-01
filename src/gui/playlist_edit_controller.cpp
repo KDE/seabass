@@ -93,7 +93,8 @@ DeleteReach deleteReach(const PlaylistWhereabouts &where)
                    .arg(spokenNames(reach.folders));
     }
     if (!reach.holding.isEmpty()) {
-        why << QStringLiteral("In %1 it holds other playlists, and it stays with them: delete or move those first.")
+        why << QStringLiteral("In %1 it holds other playlists, and it stays with them. To delete it there, "
+                              "delete or move those and Save first.")
                    .arg(spokenNames(reach.holding));
     }
     reach.why = why.join(QLatin1Char(' '));
@@ -1019,8 +1020,8 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
                        .arg(spokenNames(folders));
         }
         if (!holding.isEmpty()) {
-            why << QStringLiteral("In %1 it holds other playlists, and it stays with them: delete or move those "
-                                  "first.")
+            why << QStringLiteral("In %1 it holds other playlists, and it stays with them. To delete it there, "
+                                  "delete or move those and Save first.")
                        .arg(spokenNames(holding));
         }
         if (libraries.isEmpty()) {

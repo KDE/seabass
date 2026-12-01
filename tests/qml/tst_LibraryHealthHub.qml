@@ -1138,14 +1138,15 @@ TestCase {
         verify(find("Box") !== undefined, "listed: only Engine has it");
         deleteEverywhere(controller, "Box");
         compare(controller.errorMessage, "\"Box\" is not deleted. In Engine it holds other playlists, and it "
-                + "stays with them: delete or move those first.");
+                + "stays with them. To delete it there, delete or move those and Save first.");
         verify(find("Box").staged !== "delete", "nothing staged for Box");
 
         deleteEverywhere(controller, "Holder");
         compare(controller.errorMessage, "");
         compare(find("Holder").staged, "delete");
         compare(controller.statusMessage, "Staged deleting \"Holder\" from rekordbox. Press Save to write it. In "
-                + "Engine it holds other playlists, and it stays with them: delete or move those first.");
+                + "Engine it holds other playlists, and it stays with them. To delete it there, delete or move those "
+                + "and Save first.");
         compare(session.pendingCount, 1, "Holder's delete alone");
         let summary = null;
         const done = (result) => { summary = result; };
@@ -1155,12 +1156,59 @@ TestCase {
         session.saveFinished.disconnect(done);
         compare(summary.error, "", JSON.stringify(summary));
         compare(summary.notes, "\"Holder\" was not deleted in Engine: there it holds other playlists, which a "
-                + "delete would take with it. Delete or move those first.");
+                + "delete would take with it. Delete or move those, Save, then delete it again.");
         verify(stickFixture.playlistsIn(stick, "rekordbox").indexOf("Holder") < 0, "deleted from rekordbox");
         const engine = stickFixture.playlistsIn(stick, "engine");
         // playlistsIn leaves a playlist holding others out: the one inside
         // is there, so Engine's Holder is too.
         verify(engine.indexOf("Holder/Inside") >= 0, "Engine's stay: " + engine);
+        tryVerify(() => !controller.busy, 300000, "the rescan finishes");
+    }
+
+    // "Delete everywhere" of a name that is a folder in one library, which
+    // a released build's row lists as a playlist there: the staged words
+    // name only the libraries it is deleted from and say the folder stays,
+    // the save leaves the folder, and its summary says so.
+    function test_deleteEverywhereLeavesAFolderOfItsName() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const files = stickFixture.plantPlaylist(stick, "Crate", ["rekordbox"], 2);
+        compare(files.length, 2);
+        compare(stickFixture.fillEnginePlaylist(stick, "Crate", 2), 2);
+        verify(stickFixture.plantFolder(stick, "Crate", "onelibrary"), "OneLibrary's Crate is a folder");
+        // A row a released build wrote against it: Library Health lists the
+        // folder as OneLibrary's playlist of that name, one track short.
+        verify(stickFixture.addOneLibraryRow(stick, "Crate", files[0]), "a row against the folder");
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        compare(controller.playlistsError, "");
+        const find = (name) => controller.playlistDifferences.find((d) => d.name === name);
+        verify(find("Crate") !== undefined, "listed: OneLibrary's lacks a track");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"),
+                                                       "TESTSTICK");
+        verify(session !== null);
+
+        deleteEverywhere(controller, "Crate");
+        compare(controller.errorMessage, "");
+        compare(find("Crate").staged, "delete");
+        compare(controller.statusMessage, "Staged deleting \"Crate\" from rekordbox and Engine. Press Save to write "
+                + "it. In OneLibrary it is a folder, not a playlist, and it stays with everything in it.");
+        compare(session.pendingCount, 1);
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(summary.notes, "\"Crate\" was not deleted in OneLibrary: there it is a folder, not a playlist, and "
+                + "it stays with everything in it.");
+        for (const library of ["rekordbox", "engine"]) {
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Crate") < 0, "deleted from " + library);
+        }
+        verify(stickFixture.topLevelFoldersIn(stick, "onelibrary").indexOf("Crate") >= 0, "OneLibrary's folder stays");
         tryVerify(() => !controller.busy, 300000, "the rescan finishes");
     }
 

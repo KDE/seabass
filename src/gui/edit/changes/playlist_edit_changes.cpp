@@ -706,7 +706,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
     if (!holding.isEmpty()) {
         noteLeftAlone(ctx, id(),
                       QStringLiteral("\"%1\" was not deleted in %2: there it holds other playlists, which a delete "
-                                     "would take with it. Delete or move those first.")
+                                     "would take with it. Delete or move those, Save, then delete it again.")
                           .arg(name, spokenLibraries(holding)));
     }
     if (deleted == 0) {

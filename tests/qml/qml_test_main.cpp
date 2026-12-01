@@ -1911,6 +1911,22 @@ public:
         return false;
     }
 
+    // A playlist_content row for `file` under OneLibrary's node at `name`,
+    // folder or not, written straight to the file: what released builds
+    // left against a folder of a playlist's name (#151), and what makes
+    // the folder show up as a playlist with members. False on failure.
+    Q_INVOKABLE bool addOneLibraryRow(const QString &stickRoot, const QString &name, const QString &file)
+    {
+        try {
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(
+                (stickRoot + QStringLiteral("/PIONEER")).toStdString());
+            return writer.addToPlaylist(name.toStdString(), file.toStdString());
+        } catch (const std::exception &e) {
+            qWarning() << "addOneLibraryRow:" << e.what();
+        }
+        return false;
+    }
+
     // `count` of the Engine library's own tracks (by id) put into its
     // playlist `name` on a stick copy, the playlist made first when it is
     // missing; written straight to the file. How many went in.
