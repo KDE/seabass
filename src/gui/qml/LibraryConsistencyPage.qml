@@ -603,6 +603,7 @@ HealthCheckPage {
                                                       libraryPath: root.pathForFormat(issueDelegate.format),
                                                       sourceId: trackFrame.modelData.sourceId})
                                         playFilePath: trackFrame.isSurvivor ? trackFrame.modelData.filePath || "" : ""
+                                        trackFilePath: trackFrame.modelData.filePath || ""
                                         unavailableText: "No local file: this copy's file is missing"
                                         playText: "Play this copy of the track"
                                         onPlayRequested: root.playbackController.load(issueDelegate.format,

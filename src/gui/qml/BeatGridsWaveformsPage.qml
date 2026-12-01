@@ -773,6 +773,7 @@ Page {
                 playSource: ({format: trackRow.playTrack.format || "", libraryPath: trackRow.playTrack.libraryPath || "",
                               sourceId: trackRow.playTrack.sourceId || ""})
                 playFilePath: trackRow.analysis.playable === true ? trackRow.playTrack.filePath || "" : ""
+                trackFilePath: trackRow.playTrack.filePath || ""
                 playUnavailableText: trackRow.analysis.ready === true ? "No audio file on the stick for this track" : ""
                 onPlayRequested: {
                     const t = trackRow.playTrack;

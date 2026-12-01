@@ -17,6 +17,12 @@ import SeabassGui
 // cues included, is the page's to read. A press on the track already
 // loaded plays or pauses it.
 //
+// A track whose audio Seabass found damaged when it analysed it wears a
+// patch in the cover's corner (damagedRemark), saying so in its tooltip
+// as the track's details do. Above the key and anything a page declares
+// inside, so it stays in sight, but it takes no press: a press on it is
+// the key's (or the page's drag area's), as anywhere on the cover.
+//
 // A Rectangle, so a page sizes and colours it as it did its own tile;
 // anything declared inside lands over the key (Browse's drag area).
 Rectangle {
@@ -41,6 +47,15 @@ Rectangle {
     // The row is hovered, for a row that shows the key from anywhere on
     // it; false shows it only over the cover itself.
     property bool rowHovered: false
+    // The audio file the ledger knows the track by: the one played, and
+    // where a page cannot play it from here, still the track's own.
+    property string trackFilePath: cover.playFilePath
+    // What Seabass said of the track's damaged audio (DamagedAudioMarks),
+    // or empty: the patch shows only with something said.
+    // Asked again whenever the marks' revision moves.
+    property string damagedRemark: (DamagedAudioMarks.revision,
+        DamagedAudioMarks.remarkFor(cover.playSource.format || "", cover.playSource.libraryPath || "",
+                                    cover.trackFilePath))
 
     readonly property bool isCurrentTrack: cover.playbackController !== null
         && cover.playbackController.hasTrack
@@ -51,7 +66,22 @@ Rectangle {
     // Its track is the one loaded, and it is playing: the key pauses.
     readonly property bool playingThis: cover.isCurrentTrack && cover.playbackController.playing
     readonly property bool coverHovered: coverHover.hovered
+    // The pointer is on the patch: its tooltip shows, not the cover's.
+    readonly property bool badgeHovered: badge.hovered
     readonly property alias playKey: key
+    readonly property alias damagedBadge: badge
+    // The key's glyph: Theme's size, in the middle, unless the patch is
+    // on: then it keeps to the room above the patch, with a pixel between,
+    // moving up as little as it can (on a 40 px cover a little), and
+    // smaller only where that room is shorter than the glyph (a cover
+    // under about 36 px at a type scale of 1).
+    readonly property real patchTop: badge.y + badge.drawnTop
+    readonly property real glyphSize: badge.visible
+        ? Math.min(Theme.iconSizeSmall * 0.6, cover.patchTop - 2)
+        : Theme.iconSizeSmall * 0.6
+    readonly property real glyphCentreY: badge.visible
+        ? Math.min(cover.height / 2, cover.patchTop - 1 - cover.glyphSize / 2)
+        : cover.height / 2
 
     // The key, pressed over a track that is not the one loaded.
     signal playRequested()
@@ -82,7 +112,7 @@ Rectangle {
     HoverHandler { id: coverHover }
     // And only with something to say: a page may give a disabled key no
     // reason, and an empty bubble is noise.
-    ToolTip.visible: coverHover.hovered && key.visible && ToolTip.text.length > 0
+    ToolTip.visible: coverHover.hovered && !badge.hovered && key.visible && ToolTip.text.length > 0
     ToolTip.delay: 400
     ToolTip.text: cover.isCurrentTrack
         ? (cover.playingThis ? "Pause" : "Play")
@@ -105,9 +135,10 @@ Rectangle {
         enabled: cover.isCurrentTrack || cover.playFilePath.length > 0
         contentItem: Item {
             SeabassIcon {
-                anchors.centerIn: parent
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: cover.glyphCentreY - height / 2
                 iconName: cover.playingThis ? "media-playback-pause" : "media-playback-start"
-                size: Theme.iconSizeSmall * 0.6
+                size: cover.glyphSize
                 color: "white"
                 opacity: key.enabled ? 1 : 0.4
             }
@@ -118,5 +149,21 @@ Rectangle {
             opacity: key.hovered ? 0.55 : 0.4
         }
         onClicked: cover.press()
+    }
+
+    // The patch, on the bottom right corner, up to a quarter of its drawn
+    // width and height past the edges, as designed, but never more than
+    // the row's inset less a pixel, turned corners included: the patch
+    // grows with the type (Theme.scaled), the inset does not, and a list
+    // that clips (Sync after rekordbox Export) would cut what passed it.
+    DamagedAudioBadge {
+        id: badge
+        objectName: "damagedAudioBadge"
+        readonly property real overhangX: Math.min(Math.round(badge.drawnWidth / 4), Theme.tightSpacing - 1)
+        readonly property real overhangY: Math.min(Math.round(badge.drawnHeight / 4), Theme.tightSpacing - 1)
+        remark: cover.damagedRemark
+        z: 2
+        x: cover.width + badge.overhangX - badge.drawnRight
+        y: cover.height + badge.overhangY - badge.drawnBottom
     }
 }

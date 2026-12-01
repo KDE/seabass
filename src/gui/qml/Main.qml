@@ -201,6 +201,9 @@ ApplicationWindow {
             directWriteRefusedDialog.open();
         }
         function onSaveFinished(libraryId, summary) {
+            // The save may have rewritten the stick's analysis ledger: the
+            // damaged-audio patches on the rows open now are asked again.
+            DamagedAudioMarks.refresh();
             if (EditSessionRegistry.quitAfterSave && !EditSessionRegistry.anyWriting) {
                 quitSummaryDialog.show(summary);
             }

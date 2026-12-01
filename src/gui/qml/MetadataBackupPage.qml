@@ -737,6 +737,15 @@ Page {
                         : { format: "onelibrary", libraryPath: controller.sourceLibraryPath,
                             sourceId: proposalRow.relativePath })
                 playFilePath: proposalRow.relativePath
+                // The damaged-audio patch at rest too: playSource above is
+                // looked up only for the row under the pointer. The row
+                // stands for the track in every library on the stick (the
+                // scan folds them into one per file), so said where either
+                // rekordbox's or Engine's grid is still Seabass's; the
+                // library path only names the stick.
+                damagedRemark: (DamagedAudioMarks.revision,
+                    DamagedAudioMarks.remarkFor("rekordbox", controller.sourceLibraryPath, proposalRow.relativePath)
+                    || DamagedAudioMarks.remarkFor("engine", controller.sourceLibraryPath, proposalRow.relativePath))
                 // A track with no file path (a streaming one) has nothing
                 // on the stick to play.
                 playUnavailableText: "No audio file on the stick for this track"

@@ -1542,6 +1542,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
             PROPERTIES QT_RESOURCE_ALIAS qml/icons/seabass_icon.png)
         set_source_files_properties(src/gui/qml/icons/kde.svg
             PROPERTIES QT_RESOURCE_ALIAS qml/icons/kde.svg)
+        set_source_files_properties(src/gui/qml/icons/damaged_audio.svg
+            PROPERTIES QT_RESOURCE_ALIAS qml/icons/damaged_audio.svg)
         # Same aliasing, same reason: DonationPage asks for
         # qrc:/qt/qml/SeabassGui/qml/images/sebas.png, which is where the
         # app's own module puts it. Without the alias the portrait is a
@@ -1562,6 +1564,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 src/gui/qml/icons/seabass_mascot.png
                 src/gui/qml/icons/seabass_icon.png
                 src/gui/qml/icons/kde.svg
+                src/gui/qml/icons/damaged_audio.svg
                 src/gui/qml/images/sebas.png
                 ${SEABASS_GUI_ICONS_FROM_ROOT}
                 ${SEABASS_GUI_FONTS_FROM_ROOT}
@@ -4101,8 +4104,9 @@ if(TARGET seabass_edit)
     target_link_libraries(stored_track_file_test PRIVATE seabass_edit Qt6::Core Qt6::Test)
     add_test(NAME stored_track_file_test COMMAND stored_track_file_test)
 
-    # What the track's details say of damaged audio, read from the stick's
-    # analysis ledger once per stick and kept until the file changes.
+    # What the track's details and its rows' patch say of damaged audio,
+    # read from the stick's analysis ledger once per stick and kept until
+    # the file changes.
     add_executable(damaged_audio_view_test
         src/gui/damaged_audio_view.hpp
         src/gui/damaged_audio_view.cpp

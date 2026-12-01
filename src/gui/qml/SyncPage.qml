@@ -983,6 +983,11 @@ Page {
                 // Narrow, the catalog and cue columns fold into this line.
                 artist: root.wide ? shown.artist : shown.artist + " · " + directionText + " · " + cueSummary
                 artworkUrl: shown.artworkPath
+                // The patch for damaged audio, said of either copy: each
+                // side's own grid may be Seabass's or not.
+                damagedRemark: (DamagedAudioMarks.revision, row.tracks.map(
+                    t => DamagedAudioMarks.remarkFor(t.side || "", root.pathForFormat(t.side || ""), t.filePath || ""))
+                    .find(r => r.length > 0) ?? "")
                 // A decision's reason; a ready track's rekordbox analysis.
                 note: needsDecision ? reason : analysis
                 selectable: !needsDecision

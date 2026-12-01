@@ -3543,6 +3543,7 @@ Page {
                             // be pressed.
                             playFilePath: trackDelegate.streamingSource.length === 0 && !trackDelegate.unreadable
                                 ? trackDelegate.filePath || "" : ""
+                            trackFilePath: trackDelegate.filePath || ""
                             unavailableText: trackDelegate.awaitingRead ? root.awaitingReadText
                                 : trackDelegate.pendingImport ? root.afterSaveText
                                 : "No audio file for this track on the stick"
@@ -3554,7 +3555,8 @@ Page {
                             // title/artist/key/BPM/duration for this row.
                             // A track that cannot be played says why, as
                             // every cover's disabled key does.
-                            ToolTip.visible: artworkRect.coverHovered
+                            // The damaged-audio patch says its own.
+                            ToolTip.visible: artworkRect.coverHovered && !artworkRect.badgeHovered
                                 && (trackDelegate.streamingSource.length > 0 || !artworkRect.playKey.enabled
                                     || root.browseTier === 0)
                             ToolTip.text: trackDelegate.awaitingRead ? root.awaitingReadText

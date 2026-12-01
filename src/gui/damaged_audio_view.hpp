@@ -8,6 +8,10 @@
 #include <QQmlEngine>
 #include <QString>
 
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <set>
 #include <string>
 
 #include "gui/async_request.hpp"
@@ -39,6 +43,18 @@ namespace seabass::gui
 std::string damagedAudioRemarkOf(const std::string &format, const std::string &libraryPath,
                                  const std::string &filePath);
 
+// How many times a stick's ledger was read in this process, for the test
+// that one read serves every look-up until the file changes.
+int damagedAudioLedgerReadsForTesting();
+// For a test: while held, a read that has read a ledger does not hand it
+// back until released, so a test can act while it is under way.
+void holdDamagedAudioLedgerReadsForTesting(bool hold);
+// How many reads are waiting there.
+int damagedAudioLedgerReadsHeldForTesting();
+
+// One stick's ledger as read: what the details and the rows look up.
+struct DamagedAudioLedgerRead;
+
 // For QML: damagedAudioRemarkOf() of the track shown, off the GUI
 // thread. request() starts a read (a new track supersedes the one
 // before), release() drops it. Empty until an answer.
@@ -65,6 +81,60 @@ private:
     QString m_remark;
     QString m_key;
     AsyncRequest<std::string> m_request{this, nullptr};
+};
+
+// For the track rows, one for the whole app: the badge on a track's cover
+// (PlayableCover) asks remarkFor() with its row's library and file. The
+// answer comes from memory, the same as damagedAudioRemarkOf() would give,
+// and never touches the stick: a stick not read yet answers "" at once and
+// starts one read of its ledger off the GUI thread, shared with the
+// details (the same cache), and `revision` moves when it is in so the rows
+// ask again. A save rewrites the ledger: refresh() (Main.qml, after every
+// save; and when a stick's contents were replaced) has the rows ask again,
+// and each stick asked for is read once more off the GUI thread (whatever
+// its file's size and time: a rewrite can keep both on FAT32), a read under
+// way followed by another, and its rows redrawn only if it says something
+// else. A stick that goes away is forgotten, and a read of it still under
+// way is dropped when it ends.
+class DamagedAudioMarks : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+
+public:
+    explicit DamagedAudioMarks(QObject *parent = nullptr);
+    ~DamagedAudioMarks() override;
+
+    int revision() const { return m_revision; }
+
+    // damagedAudioRemarkOf() from memory: the sentence, or "".
+    Q_INVOKABLE QString remarkFor(const QString &format, const QString &libraryPath, const QString &filePath);
+    Q_INVOKABLE void refresh();
+
+    int checksUnderwayForTesting() const { return static_cast<int>(m_checking.size()); }
+
+signals:
+    void revisionChanged();
+
+private:
+    void check(const std::string &root);
+    void take(const std::string &root, std::shared_ptr<const DamagedAudioLedgerRead> read);
+    void forgetBelow(const QString &mountPoint);
+    void bump();
+
+    // Each stick asked for, as last read (null: no ledger there).
+    std::map<std::string, std::shared_ptr<const DamagedAudioLedgerRead>> m_known;
+    // Sticks to check again on their next look-up, or once their read
+    // under way is in (after refresh()).
+    std::set<std::string> m_stale;
+    // Sticks whose next check reads the ledger whatever its size and time.
+    std::set<std::string> m_reread;
+    std::set<std::string> m_checking;
+    // Moved for a stick that went away: a read begun before is dropped.
+    std::map<std::string, std::uint64_t> m_generation;
+    int m_revision = 0;
 };
 
 }  // namespace seabass::gui

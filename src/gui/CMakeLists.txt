@@ -76,6 +76,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/BusyOverlay.qml
     qml/common/Heartbeat.qml
     qml/common/InfoButton.qml
+    qml/common/DamagedAudioBadge.qml
     qml/common/MessageDialog.qml
     qml/common/MetadataListToolbar.qml
     qml/common/MetadataTrackDelegate.qml
@@ -547,6 +548,7 @@ qt_add_qml_module(seabass
         qml/icons/seabass_mascot.png
     qml/icons/seabass_icon.png
         qml/icons/kde.svg
+        qml/icons/damaged_audio.svg
         qml/images/sebas.png
         ${SEABASS_GUI_ICONS}
         ${SEABASS_GUI_FONTS}

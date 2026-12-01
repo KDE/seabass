@@ -44,6 +44,11 @@ Files: src/gui/qml/icons/seabass_soundbass.svg
 Copyright: 2026 Sebastian Kügler <sebas@kde.org>
 License: CC-BY-SA-4.0
 
+# The damaged-audio badge on a track's cover (common/DamagedAudioBadge.qml).
+Files: src/gui/qml/icons/damaged_audio.svg
+Copyright: 2026 Sebastian Kügler <sebas@kde.org>
+License: CC-BY-SA-4.0
+
 Files: artwork/seabass.svgz
  artwork/seabass-hires.png
  artwork/seabass-icon-256.png

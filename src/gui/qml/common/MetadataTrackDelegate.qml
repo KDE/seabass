@@ -168,6 +168,12 @@ Rectangle {
     // key is then shown disabled, and hovering it says playUnavailableText.
     property string playFilePath: ""
     property string playUnavailableText: ""
+    // The track's own file, for the damaged-audio patch on its cover
+    // (PlayableCover): the one played, unless the page says otherwise.
+    property string trackFilePath: delegate.playFilePath
+    // What Seabass said of the track's damaged audio: the cover's own
+    // look-up by playSource and trackFilePath, unless the page says.
+    property alias damagedRemark: artworkTile.damagedRemark
     readonly property bool isCurrentTrack: artworkTile.isCurrentTrack
     // This row is the track loaded, and it is playing: the key pauses.
     readonly property bool playingThis: artworkTile.playingThis
@@ -286,6 +292,7 @@ Rectangle {
                 playbackController: delegate.playbackController
                 playSource: delegate.playSource
                 playFilePath: delegate.playFilePath
+                trackFilePath: delegate.trackFilePath
                 unavailableText: delegate.playUnavailableText
                 playText: "Play this track, with its cues marked in the player"
                 rowHovered: delegate.hovered

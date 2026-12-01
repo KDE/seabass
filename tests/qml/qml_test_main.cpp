@@ -10,6 +10,7 @@
 #endif
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -30,6 +31,7 @@
 #include "application/use_cases/scan_library.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/work_counters.hpp"
+#include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/local/metadata_store.hpp"
@@ -1019,6 +1021,56 @@ public:
         }
         m_roots.append(seabass::gui::pathToQString(root));
         return m_roots.last();
+    }
+
+    // A 64 x 64 image in one colour at `file` (a cover the catalog names
+    // and the anonymized fixture does not have), its folder made.
+    Q_INVOKABLE bool writeColourImage(const QString &file, const QString &colour)
+    {
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QImage image(64, 64, QImage::Format_RGB32);
+        image.fill(QColor(colour));
+        return image.save(file);
+    }
+
+    // An analysis ledger (Seabass/analysis.tsv.gz) on the stick at
+    // `stickRoot`, written as a save writes it: one entry per
+    // {path (stick-relative, "/Contents/a.mp3" or "Contents/a.mp3"),
+    // damagedAudio ("d102000", "-", "?"), rekordboxGrid, engineGrid
+    // (whether that library still holds Seabass's grid; both by default)}.
+    Q_INVOKABLE bool writeAnalysisLedger(const QString &stickRoot, const QVariantList &entries)
+    {
+        seabass::infrastructure::local::AnalysisLedger ledger;
+        for (const QVariant &item : entries) {
+            const QVariantMap map = item.toMap();
+            seabass::infrastructure::local::AnalysisLedgerEntry e;
+            QString path = map.value(QStringLiteral("path")).toString();
+            while (path.startsWith(QLatin1Char('/'))) {
+                path.remove(0, 1);
+            }
+            e.pathKey = seabass::application::normalizedPathKey(path.toStdString());
+            e.fileSize = 1000;
+            e.fileMtimeUnix = 1764160000;
+            e.libraryVersion = "0.4.0";
+            e.tempoMin = "70.00";
+            e.tempoMax = "180.00";
+            e.analysedAtUnix = 1764163600;
+            if (map.value(QStringLiteral("rekordboxGrid"), true).toBool()) {
+                e.rekordboxGrid = std::string(64, 'a');
+            }
+            if (map.value(QStringLiteral("engineGrid"), true).toBool()) {
+                e.engineGrid = std::string(64, 'e');
+            }
+            e.damagedAudio = map.value(QStringLiteral("damagedAudio")).toString().toStdString();
+            ledger[e.pathKey] = e;
+        }
+        std::string error;
+        const bool written = seabass::infrastructure::local::writeAnalysisLedger(
+            seabass::gui::pathFromQString(stickRoot), ledger, [](const std::string &) {}, &error);
+        if (!written) {
+            qWarning() << "writeAnalysisLedger:" << QString::fromStdString(error);
+        }
+        return written;
     }
 
     // stickCopy, with one real cover under the stick's PIONEER/Artwork that

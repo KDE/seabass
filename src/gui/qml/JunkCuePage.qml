@@ -533,6 +533,7 @@ Page {
                         playSource: ({format: junkDelegate.format, libraryPath: root.pathForFormat(junkDelegate.format),
                                       sourceId: junkDelegate.track.sourceId || ""})
                         playFilePath: junkDelegate.streamingSource.length === 0 ? junkDelegate.track.filePath || "" : ""
+                        trackFilePath: junkDelegate.track.filePath || ""
                         unavailableText: junkDelegate.streamingSource.length > 0
                             ? "Streaming track (" + junkDelegate.streamingSource + "): no local file to play"
                             : "No audio file on the stick for this track"

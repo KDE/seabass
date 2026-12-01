@@ -761,6 +761,53 @@ TestCase {
         compare(player.loads.length, 1);
     }
 
+    // A stick row of a track whose audio Seabass found damaged wears the
+    // patch at rest, not only while the pointer is on it: the row looks up
+    // its catalog row only when hovered, and the patch must not wait for
+    // that.
+    function test_aStickRowWearsTheDamagedPatchAtRest() {
+        const fixture = decodeURIComponent(Qt.resolvedUrl("../fixtures/anonymized_library").toString()
+            .replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        const stick = stickFixture.stickCopy(fixture);
+        verify(stick.length > 0, "the fixture copy must be made");
+        const page = make({stickLabel: "FIXTURE", rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const list = findChild(page, "proposalList");
+        tryVerify(() => !page.busy && list.visible && list.count > 1, 60000, "the stick must be read");
+        const row = list.itemAtIndex(0);
+        verify(row.relativePath.length > stick.length, "an absolute path on the stick: " + row.relativePath);
+        verify(stickFixture.writeAnalysisLedger(stick, [
+            {path: row.relativePath.substring(stick.length), damagedAudio: "d102000"}]));
+        DamagedAudioMarks.refresh();
+        mouseMove(page, 1, 1);
+        tryVerify(() => !row.hovered, 1000);
+        const badge = findChild(row, "damagedAudioBadge");
+        tryVerify(() => badge.visible, 10000, "the patch shows without the pointer on the row");
+        compare(badge.ToolTip.text, "Audio damaged at 1:42: the beat grid after it may be off.");
+        compare(findChild(list.itemAtIndex(1), "damagedAudioBadge").visible, false, "not on another track");
+    }
+
+    // The row stands for the track in all of the stick's libraries: a
+    // track whose Seabass grid only Engine still holds wears the patch
+    // too, on a stick with both folders.
+    function test_aStickRowWearsThePatchForEngineAlone() {
+        const fixture = decodeURIComponent(Qt.resolvedUrl("../fixtures/anonymized_library").toString()
+            .replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        const stick = stickFixture.stickCopy(fixture);
+        verify(stick.length > 0, "the fixture copy must be made");
+        const page = make({stickLabel: "FIXTURE", rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const list = findChild(page, "proposalList");
+        tryVerify(() => !page.busy && list.visible && list.count > 1, 60000, "the stick must be read");
+        const row = list.itemAtIndex(0);
+        verify(stickFixture.writeAnalysisLedger(stick, [
+            {path: row.relativePath.substring(stick.length), damagedAudio: "d102000", rekordboxGrid: false}]));
+        DamagedAudioMarks.refresh();
+        mouseMove(page, 1, 1);
+        tryVerify(() => !row.hovered, 1000);
+        const badge = findChild(row, "damagedAudioBadge");
+        tryVerify(() => badge.visible, 10000, "the patch for a grid only Engine holds");
+        compare(badge.ToolTip.text, "Audio damaged at 1:42: the beat grid after it may be off.");
+    }
+
     PlaybackController { id: realPlayer }
 
     function test_screenshot() {

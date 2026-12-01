@@ -17,8 +17,31 @@
 //    another track's look-up clears it at once.
 // 5. Said only for a library that still holds Seabass's grid of that
 //    decode (after a restore of rekordbox's alone, Engine's only).
+// 6. The ledger is read once per stick: a second look-up reads nothing,
+//    a rewritten ledger is read again (counted by the reads seam).
+// 7. DamagedAudioMarks, for the track rows: nothing at first and one read
+//    off the GUI thread, then the revision moves and the sentences are
+//    looked up from memory, by format as the details say them; more
+//    look-ups read nothing; after a save rewrote the ledger, refresh()
+//    has the rows ask again and the new ledger answers. The details and
+//    the rows share one read of the ledger.
+// 8. A stick pulled while its ledger is being read: the read's late
+//    answer is dropped, another stick at the same mount is read while the
+//    first read still hangs, and its answer is the one shown.
+// 9. A save finished while the stick's first read was under way: the
+//    rewritten ledger is read once that read is in.
+// 10. A save rewrote the ledger at the same size within FAT32's two
+//    seconds of mtime: refresh() reads it all the same.
+// 12. A stick pulled while its ledger was read, another at the same
+//    mount whose ledger has the same size and time and says something
+//    else (a clone of the stick, edited since): the pulled stick's read,
+//    let go after the pull, is not kept for the next stick.
+// 11. A read that failed (fewer bytes than the file's size, as a stick
+//    pulled mid-read gives) is not kept: the next look-up of the same
+//    file, its size and time unchanged, reads it again.
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 
 #include <cmath>
@@ -29,7 +52,9 @@
 #include "application/path_key.hpp"
 #include "gui/damaged_audio_view.hpp"
 #include "gui/edit/damaged_audio.hpp"
+#include "gui/stick_events.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -42,6 +67,18 @@ namespace
 {
 
 int failures = 0;
+
+// Until `done`, or ten seconds; the events delivered meanwhile.
+template <typename Done>
+bool waitUntil(Done done)
+{
+    QElapsedTimer waited;
+    waited.start();
+    while (!done() && waited.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 20);
+    }
+    return done();
+}
 
 void check(bool ok, const std::string &what)
 {
@@ -160,6 +197,267 @@ int main(int argc, char **argv)
         check(gui::damagedAudioRemarkOf("engine", pioneer, file("f.flac"))
                   == "Audio damaged at 1:42: the beat grid after it may be off.",
               "Engine still holds Seabass's grid of that decode: said there");
+    }
+
+    // 6.
+    {
+        const int before = gui::damagedAudioLedgerReadsForTesting();
+        (void)gui::damagedAudioRemarkOf("rekordbox", pioneer, file("a.flac"));
+        (void)gui::damagedAudioRemarkOf("engine", pioneer, file("b.flac"));
+        check(gui::damagedAudioLedgerReadsForTesting() == before, "a known ledger is not read again");
+        ledger.at(application::normalizedPathKey("Contents/c.flac")).damagedAudio = "d5000";
+        write(root, ledger);
+        check(gui::damagedAudioRemarkOf("rekordbox", pioneer, file("c.flac"))
+                  == "Audio damaged at 0:05: the beat grid after it may be off.",
+              "the rewritten ledger answers");
+        check(gui::damagedAudioLedgerReadsForTesting() == before + 1, "the rewritten ledger read once");
+    }
+
+    // 7. A stick of its own, so its first read is the marks'.
+    {
+        const fs::path other = testing::scratchRoot() / "damaged_audio_view" / "marked";
+        fs::remove_all(other);
+        fs::create_directories(other / "PIONEER");
+        fs::create_directories(other / "Engine Library");
+        const QString otherPioneer = QString::fromStdString(pathToUtf8(other / "PIONEER"));
+        const QString otherEngine = QString::fromStdString(pathToUtf8(other / "Engine Library"));
+        const auto onOther = [&](const std::string &name) {
+            return QString::fromStdString(pathToUtf8(other / "Contents" / name));
+        };
+        AnalysisLedger marked;
+        AnalysisLedgerEntry engineOnly = entry("Contents/engine-only.flac", "d30000");
+        engineOnly.rekordboxGrid.clear();
+        for (const AnalysisLedgerEntry &e : {entry("Contents/damaged.flac", "d102000"), entry("Contents/clean.flac", "-"),
+                                             entry("Contents/unknown.flac", "?"), engineOnly}) {
+            marked[e.pathKey] = e;
+        }
+        write(other, marked);
+
+        gui::DamagedAudioMarks marks;
+        QSignalSpy revised(&marks, &gui::DamagedAudioMarks::revisionChanged);
+        const int reads = gui::damagedAudioLedgerReadsForTesting();
+        const int revision = marks.revision();
+        check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac")).isEmpty(),
+              "marks: nothing before the stick's ledger is in");
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac"));
+        (void)marks.remarkFor(QStringLiteral("engine"), otherEngine, onOther("damaged.flac"));
+        check(revised.wait(10000) || marks.revision() != revision, "marks: the revision moves when the ledger is in");
+        check(gui::damagedAudioLedgerReadsForTesting() == reads + 1, "marks: one read for the stick, not one per row");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"))
+                  == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
+              "marks: the damaged track's sentence, as the details say it");
+        check(marks.remarkFor(QStringLiteral("onelibrary"), otherPioneer, onOther("damaged.flac"))
+                  == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
+              "marks: OneLibrary's row too");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac")).isEmpty(),
+              "marks: a clean track: nothing");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("unknown.flac")).isEmpty(),
+              "marks: an unknown one: nothing");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("engine-only.flac")).isEmpty(),
+              "marks: rekordbox has its own grid back: nothing on its row");
+        check(marks.remarkFor(QStringLiteral("engine"), otherEngine, onOther("engine-only.flac"))
+                  == QStringLiteral("Audio damaged at 0:30: the beat grid after it may be off."),
+              "marks: Engine still holds Seabass's grid: said on Engine's row");
+        check(marks.remarkFor(QString(), otherPioneer, onOther("damaged.flac")).isEmpty(),
+              "marks: a row of no format: nothing");
+        const int settled = marks.revision();
+        for (int i = 0; i < 100; ++i) {
+            (void)marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"));
+        }
+        QCoreApplication::processEvents();
+        check(gui::damagedAudioLedgerReadsForTesting() == reads + 1 && marks.revision() == settled,
+              "marks: a hundred look-ups more read nothing");
+        check(gui::damagedAudioRemarkOf("rekordbox", pathToUtf8(other / "PIONEER"), pathToUtf8(other / "Contents" / "damaged.flac"))
+                      == "Audio damaged at 1:42: the beat grid after it may be off."
+                  && gui::damagedAudioLedgerReadsForTesting() == reads + 1,
+              "the details use the read the marks made");
+
+        // A save rewrote the ledger: the clean track is damaged now.
+        marked.at(application::normalizedPathKey("Contents/clean.flac")).damagedAudio = "u200000";
+        write(other, marked);
+        marks.refresh();
+        check(marks.revision() != settled, "refresh: the rows are told to ask again");
+        const int refreshed = marks.revision();
+        check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"))
+                  == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
+              "refresh: what was known stays shown while the ledger is checked");
+        check(revised.wait(10000) || marks.revision() != refreshed, "refresh: the new ledger comes in");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac"))
+                  == QStringLiteral("Audio unreadable from 3:20: analysed up to there."),
+              "refresh: the rewritten ledger answers: \""
+                  + marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac")).toStdString() + "\"");
+        check(gui::damagedAudioLedgerReadsForTesting() == reads + 2, "refresh: the rewritten ledger read once");
+
+        // Nothing changed: a refresh checks and reads nothing, and the rows
+        // are not asked again a second time.
+        marks.refresh();
+        const int unchanged = marks.revision();
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"));
+        check(marks.checksUnderwayForTesting() == 1, "refresh of an unchanged ledger: one check of it");
+        QElapsedTimer waited;
+        waited.start();
+        while (marks.checksUnderwayForTesting() > 0 && waited.elapsed() < 10000) {
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
+        }
+        check(marks.checksUnderwayForTesting() == 0 && marks.revision() == unchanged,
+              "refresh of an unchanged ledger: nothing redrawn");
+        check(gui::damagedAudioLedgerReadsForTesting() == reads + 3,
+              "refresh of an unchanged ledger: read again all the same (a save may rewrite it within the time step)");
+    }
+
+    const auto stickWith = [&](const std::string &name, const AnalysisLedger &ledger) {
+        const fs::path stick = testing::scratchRoot() / "damaged_audio_view" / name;
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        write(stick, ledger);
+        return stick;
+    };
+    const auto ledgerOf = [](std::initializer_list<std::pair<std::string, std::string>> said) {
+        AnalysisLedger made;
+        for (const auto &[name, field] : said) {
+            const AnalysisLedgerEntry e = entry("Contents/" + name, field);
+            made[e.pathKey] = e;
+        }
+        return made;
+    };
+    const auto q = [](const fs::path &p) { return QString::fromStdString(pathToUtf8(p)); };
+
+    // 8.
+    {
+        const fs::path stick = stickWith("pulled", ledgerOf({{"damaged.flac", "d102000"}}));
+        gui::DamagedAudioMarks marks;
+        gui::holdDamagedAudioLedgerReadsForTesting(true);
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"));
+        check(waitUntil([] { return gui::damagedAudioLedgerReadsHeldForTesting() == 1; }),
+              "pulled: the first stick's ledger read, its answer held back");
+        gui::StickEvents::instance().announceStickGone(q(stick));
+        // Another stick of the same name at the same mount.
+        write(stick, ledgerOf({{"damaged.flac", "-"}, {"fresh.flac", "d61000"}}));
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "fresh.flac"));
+        check(waitUntil([] { return gui::damagedAudioLedgerReadsHeldForTesting() == 2; }),
+              "pulled: the new stick is read while the pulled one's read still hangs");
+        gui::holdDamagedAudioLedgerReadsForTesting(false);
+        check(waitUntil([&] { return marks.checksUnderwayForTesting() == 0; }), "pulled: both reads in");
+        QCoreApplication::processEvents();
+        check(marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"))
+                  .isEmpty(),
+              "pulled: the pulled stick's patch is not put on the new stick's track");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "fresh.flac"))
+                  == QStringLiteral("Audio damaged at 1:01: the beat grid after it may be off."),
+              "pulled: the new stick's own answer");
+    }
+
+    // 9.
+    {
+        const fs::path stick = stickWith("inflight", ledgerOf({{"damaged.flac", "d102000"}}));
+        gui::DamagedAudioMarks marks;
+        gui::holdDamagedAudioLedgerReadsForTesting(true);
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"));
+        check(waitUntil([] { return gui::damagedAudioLedgerReadsHeldForTesting() == 1; }),
+              "in flight: the ledger read, its answer held back");
+        write(stick, ledgerOf({{"damaged.flac", "-"}, {"other.flac", "u200000"}}));
+        marks.refresh();
+        gui::holdDamagedAudioLedgerReadsForTesting(false);
+        check(waitUntil([&] { return marks.checksUnderwayForTesting() == 0; }), "in flight: the reads are in");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"))
+                  .isEmpty(),
+              "in flight: the refresh is not lost: the old answer is gone");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "other.flac"))
+                  == QStringLiteral("Audio unreadable from 3:20: analysed up to there."),
+              "in flight: the rewritten ledger answers");
+    }
+
+    // 10.
+    {
+        const fs::path stick = stickWith("samesize", ledgerOf({{"damaged.flac", "d102000"}, {"clean.flac", "-"}}));
+        const fs::path file = infrastructure::paths::stickAnalysisLedger(stick);
+        gui::DamagedAudioMarks marks;
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"));
+        check(waitUntil([&] { return marks.checksUnderwayForTesting() == 0; }), "same size: the ledger is in");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"))
+                  == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
+              "same size: the first ledger's answer");
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(file, ec);
+        const fs::file_time_type written = fs::last_write_time(file, ec);
+        check(!ec, "same size: the ledger's size and time");
+        // A rewrite of the same size, with the same time.
+        std::string field;
+        for (int ms = 100000; ms < 200000 && field.empty(); ms += 1000) {
+            const std::string candidate = "d" + std::to_string(ms);
+            if (ms / 1000 == 102) {
+                continue;
+            }
+            write(stick, ledgerOf({{"damaged.flac", candidate}, {"clean.flac", "-"}}));
+            if (fs::file_size(file, ec) == size) {
+                field = candidate;
+            }
+        }
+        check(!field.empty(), "same size: a rewrite of the same size found");
+        fs::last_write_time(file, written, ec);
+        check(!ec && fs::last_write_time(file, ec) == written, "same size: and the same time");
+        const std::string expected = gui::damagedAudioSentence(*gui::damagedAudioFromLedgerField(field));
+        marks.refresh();
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"));
+        check(waitUntil([&] { return marks.checksUnderwayForTesting() == 0; }), "same size: the check is in");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"))
+                  == QString::fromStdString(expected),
+              "same size: refresh() reads the rewritten ledger: \""
+                  + marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"))
+                        .toStdString()
+                  + "\"");
+    }
+
+    // 11.
+    {
+        const fs::path stick = stickWith("failed", ledgerOf({{"damaged.flac", "d102000"}}));
+        const std::string pioneer = pathToUtf8(stick / "PIONEER");
+        const std::string damaged = pathToUtf8(stick / "Contents" / "damaged.flac");
+        infrastructure::local::setAfterAnalysisLedgerReadForTesting(
+            [](std::string &bytes) { bytes.resize(bytes.size() / 2); });
+        check(gui::damagedAudioRemarkOf("rekordbox", pioneer, damaged).empty(), "failed read: nothing said");
+        infrastructure::local::setAfterAnalysisLedgerReadForTesting({});
+        check(gui::damagedAudioRemarkOf("rekordbox", pioneer, damaged)
+                  == "Audio damaged at 1:42: the beat grid after it may be off.",
+              "failed read: not kept, the same file read again answers: \""
+                  + gui::damagedAudioRemarkOf("rekordbox", pioneer, damaged) + "\"");
+    }
+
+    // 12.
+    {
+        const fs::path stick = stickWith("twins", ledgerOf({{"damaged.flac", "d102000"}, {"other.flac", "-"}}));
+        const fs::path file = infrastructure::paths::stickAnalysisLedger(stick);
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(file, ec);
+        const fs::file_time_type written = fs::last_write_time(file, ec);
+        const QString pioneer = q(stick / "PIONEER");
+        const QString damaged = q(stick / "Contents" / "damaged.flac");
+        gui::DamagedAudioMarks marks;
+        gui::holdDamagedAudioLedgerReadsForTesting(true);
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), pioneer, damaged);
+        check(waitUntil([] { return gui::damagedAudioLedgerReadsHeldForTesting() == 1; }),
+              "twins: the first stick's ledger read, not yet kept");
+        gui::StickEvents::instance().announceStickGone(q(stick));
+        // The second stick: damaged.flac intact, the same size and time.
+        bool twin = false;
+        for (int ms = 100000; ms < 200000 && !twin; ms += 1000) {
+            write(stick, ledgerOf({{"damaged.flac", "-"}, {"other.flac", "d" + std::to_string(ms)}}));
+            twin = fs::file_size(file, ec) == size;
+        }
+        fs::last_write_time(file, written, ec);
+        check(twin && !ec && fs::last_write_time(file, ec) == written,
+              "twins: the second stick's ledger has the first's size and time");
+        gui::holdDamagedAudioLedgerReadsForTesting(false);
+        check(waitUntil([&] { return marks.checksUnderwayForTesting() == 0
+                                     && gui::damagedAudioLedgerReadsHeldForTesting() == 0; }),
+              "twins: the pulled stick's read let go");
+        check(gui::damagedAudioRemarkOf("rekordbox", pathToUtf8(stick / "PIONEER"),
+                                        pathToUtf8(stick / "Contents" / "damaged.flac")).empty(),
+              "twins: the details of the second stick say its own (nothing), not the pulled stick's");
+        (void)marks.remarkFor(QStringLiteral("rekordbox"), pioneer, damaged);
+        check(waitUntil([&] { return marks.checksUnderwayForTesting() == 0; }), "twins: the second stick read");
+        check(marks.remarkFor(QStringLiteral("rekordbox"), pioneer, damaged).isEmpty(),
+              "twins: its row says its own too");
     }
 
     std::cout << (failures == 0 ? "damaged_audio_view_test: all checks passed\n" : "damaged_audio_view_test: FAILED\n");
