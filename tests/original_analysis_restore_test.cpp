@@ -79,6 +79,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "gui/process_end.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
@@ -1212,5 +1213,9 @@ int main(int argc, char **argv)
     }
 
     std::cout << "original_analysis_restore_test: all cases passed\n";
-    return 0;
+    // Ended as the app ends (endProcess()): a warm a save started, a
+    // prepare or a view's read could still run when main returned, and the
+    // exit handlers and static destructors freed the caches under it
+    // (#182: mekka's cores). Waited for within its two seconds, else _Exit.
+    return seabass::gui::endProcess(0);
 }

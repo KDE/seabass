@@ -127,6 +127,7 @@
 // 17. A stick removed, told through the MediaController: its records and
 //    names are forgotten by the controller.
 
+#include <chrono>
 #include <QCoreApplication>
 #include <QSignalSpy>
 #include <QThread>
@@ -150,6 +151,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "gui/process_end.hpp"
 #include "gui/beat_grid_display.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
@@ -2265,5 +2267,9 @@ int main(int argc, char **argv)
         registry->setMediaController(nullptr);
         std::cout << "case 17 (a stick that goes takes its records along) OK\n";
     }
-    return 0;
+    // Ended as the app ends (endProcess()): a warm a save started, a
+    // prepare or a view's read could still run when main returned, and the
+    // exit handlers and static destructors freed the caches under it
+    // (#182: mekka's cores). Waited for within its two seconds, else _Exit.
+    return seabass::gui::endProcess(0);
 }
