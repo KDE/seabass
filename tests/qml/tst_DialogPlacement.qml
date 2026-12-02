@@ -340,7 +340,9 @@ TestCase {
         tryCompare(field, "activeFocus", true);
         keyClick("a");
         keyClick("b");
-        compare(field.text, "ab");
+        // Under load the key events are handled after the click returns:
+        // wait on the text, not on a sleep (#184).
+        tryCompare(field, "text", "ab", 10000, "the keys land in the field");
         keyClick(Qt.Key_Left);
         compare(field.cursorPosition, 1, "Left moves the field's cursor");
         compare(field.activeFocus, true, "and the field keeps the focus");
@@ -350,11 +352,11 @@ TestCase {
 
         mouseClick(statement, 4, statement.height / 2);
         compare(statement.selectedText, "", "a plain click selects nothing");
-        compare(field.activeFocus, true, "and gives the focus back to the field");
+        tryCompare(field, "activeFocus", true, 10000, "and gives the focus back to the field");
         compare(field.cursorPosition, 2, "with its cursor at the end");
         keyClick("c");
         keyClick("d");
-        compare(field.text, "abcd", "typing after the click goes on in the field");
+        tryCompare(field, "text", "abcd", 10000, "typing after the click goes on in the field");
 
         field.text = "abc";
         compare(accept.enabled, true, "the typed name enables the button");
