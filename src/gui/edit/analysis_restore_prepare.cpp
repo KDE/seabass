@@ -464,12 +464,13 @@ int countKeptOriginals(const AnalysisRestoreRequest &request, const application:
     }
     const std::string id = stickIdOr(request.stickId, stick.root);
     const auto names = keptAnalysisNamesOf(id, stick.root);
+    const std::uint64_t namesVersion = keptAnalysisVersion(id);
     // Analyse again's only: an Engine entry alone is Beat Grids &
     // Waveforms', restored there. Without rekordbox's libraries nothing
     // is Analyse again's.
     const std::vector<std::string> mine =
         stick.pioneerRoot.isEmpty() ? std::vector<std::string>{} : keptNamesOf(stick.files, stick.root);
-    noteKeptAnalysisPlaylist(id, stick.root, request.playlist, mine);
+    noteKeptAnalysisPlaylist(id, stick.root, request.playlist, mine, namesVersion);
     int count = 0;
     for (const std::string &name : mine) {
         cancel.throwIfCancelled();
@@ -505,6 +506,14 @@ void warmKeptCounts(const AnalysisRestoreRequest &request, const application::Ca
     const fs::path root = pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(
         (pioneerRoot.isEmpty() ? enginePath : pioneerRoot).toStdString()));
     const std::string id = stickIdOr(request.stickId, root);
+    // The stick's names for this root, listed when the listing above was
+    // for another spelling of it: a fresh stick's root reset lands here,
+    // before the version is captured, so it cannot invalidate the capture.
+    keptAnalysisNamesOf(id, root);
+    // Captured after the listing, held through the row loop: a forget
+    // meanwhile (a stick swap) makes the notes below stale, and
+    // noteKeptAnalysisPlaylist() drops them.
+    const std::uint64_t namesVersion = keptAnalysisVersion(id);
     // Every playlist's files, each file once, as readPlaylist() takes them.
     std::map<std::string, std::vector<PlaylistFile>> byPlaylist;
     std::map<std::string, std::set<std::string>> seen;
@@ -524,7 +533,7 @@ void warmKeptCounts(const AnalysisRestoreRequest &request, const application::Ca
     }
     for (const auto &[playlist, files] : byPlaylist) {
         noteKeptAnalysisPlaylist(id, root, playlist,
-                     pioneerRoot.isEmpty() ? std::vector<std::string>{} : keptNamesOf(files, root));
+                     pioneerRoot.isEmpty() ? std::vector<std::string>{} : keptNamesOf(files, root), namesVersion);
     }
 }
 

@@ -428,12 +428,27 @@ std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::stri
     return names;
 }
 
+std::uint64_t keptAnalysisVersion(const std::string &stickId)
+{
+    NameCache &cache = nameCache();
+    std::lock_guard lock(cache.mutex);
+    const auto stick = cache.byStick.find(stickId);
+    return stick == cache.byStick.end() ? 0 : stick->second.version;
+}
+
 void noteKeptAnalysisPlaylist(const std::string &stickId, const fs::path &root, const std::string &playlist,
-                  std::vector<std::string> names)
+                  std::vector<std::string> names, const std::uint64_t version)
 {
     NameCache &cache = nameCache();
     std::lock_guard lock(cache.mutex);
     StickNames &stick = cache.byStick[stickId];
+    if (stick.version != version) {
+        // The names were forgotten meanwhile (the stick went away): the
+        // note is stale and must not land. The check runs before the root
+        // reset below, so a first-seen stick or a new root, whose note
+        // resets the entry itself, still stores.
+        return;
+    }
     if (rootKey(stick.root) != rootKey(root)) {
         stick = StickNames{root, nullptr, stick.version + 1, {}};
     }

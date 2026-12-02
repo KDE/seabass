@@ -154,10 +154,20 @@ std::shared_ptr<const KeptAnalysisNames> keptAnalysisNamesOf(const std::string &
 // The names listed afresh, kept unless a change was noted meanwhile.
 std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::string &stickId,
                                                                  const std::filesystem::path &stickRoot);
+// The stick's current names version: up by one on every forget and every
+// root change, so a listing or a note started before then can tell it is
+// stale (as relistKeptAnalysisNames() does for the listing).
+std::uint64_t keptAnalysisVersion(const std::string &stickId);
 // The kept-entry file names of a playlist's tracks, for
-// keptCountFromCache().
+// keptCountFromCache(). A new root resets the stick's entry and the note
+// is stored, as it always was; the note is dropped only when the stick's
+// version moved on since `version` was captured (a forget meanwhile, the
+// stick went away). Capture `version` with keptAnalysisVersion() after
+// the stick's names were listed (keptAnalysisNamesOf()), so the listing's
+// root reset cannot invalidate the capture.
 void noteKeptAnalysisPlaylist(const std::string &stickId, const std::filesystem::path &stickRoot,
-                              const std::string &playlist, std::vector<std::string> names);
+                              const std::string &playlist, std::vector<std::string> names,
+                              std::uint64_t version);
 // The count for the playlist from what is kept in memory, at once: 0 when
 // the stick's rekordbox kept folder is known to hold nothing, else -1 when
 // the stick's names or the playlist's tracks are not known yet.

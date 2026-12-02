@@ -30,6 +30,9 @@
 // 8. The record: a round trip; damaged is Damaged; keep() writes the entry
 //    and then its record, keepRecord() the record alone; drop() takes both
 //    away; the listing counts the record's size, names it and its origin.
+// 9. A playlist note from a warm held after its row loop is stale once the
+//    stick's names are forgotten (a stick swap) and is not stored; on a
+//    fresh stick the warm's notes are stored. (#199)
 
 #include <filesystem>
 #include <fstream>
@@ -446,6 +449,66 @@ int main()
               "8: drop() takes both away");
         fs::remove_all(stick / "Seabass");
         std::cout << "case 8 (the record beside the entry) OK\n";
+    }
+
+    // 9. The issue's scenario (#199): a warm held after its row loop, then
+    // the stick's names forgotten (a stick swap), then the warm's note
+    // released: the note is stale and is not stored.
+    {
+        const fs::path stickRoot = stick / "n199";
+        const fs::path keptDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(stickRoot);
+        fs::create_directories(keptDir);
+        const std::string entry = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tsv.gz";
+        writeBytes(keptDir / entry, "x");
+        const std::string id = "n199-stick";
+        // The warm starts: the stick's names listed, the version captured
+        // after the listing.
+        gui::relistKeptAnalysisNames(id, stickRoot);
+        const std::uint64_t version = gui::keptAnalysisVersion(id);
+        check(gui::keptCountFromCache(id, "PL") == -1, "9: an unknown playlist counts as unknown before any note");
+        // The row loop runs; meanwhile the stick goes away and the menu
+        // lists the names afresh.
+        gui::forgetKeptAnalysisNames(id);
+        gui::relistKeptAnalysisNames(id, stickRoot);
+        check(gui::keptAnalysisVersion(id) != version, "9: the forget upped the version");
+        // The warm releases its note after its row loop.
+        gui::noteKeptAnalysisPlaylist(id, stickRoot, "PL", {entry}, version);
+        check(gui::keptCountFromCache(id, "PL") == -1, "9: the stale warm's note is not stored");
+        // A note released with the current version still lands.
+        gui::noteKeptAnalysisPlaylist(id, stickRoot, "PL", {entry}, gui::keptAnalysisVersion(id));
+        check(gui::keptCountFromCache(id, "PL") == 1, "9: a note with the current version is stored");
+        fs::remove_all(stickRoot);
+        std::cout << "case 9 (a warm's note released after a forget is not stored) OK\n";
+    }
+
+    // 10. A fresh stick: the warm's notes ARE stored. The warm captures the
+    // version before any listing (0 on a stick not seen yet) and its note
+    // carries the stick's root: the note's own root reset must not drop it.
+    {
+        const fs::path stickRoot = stick / "n199-fresh";
+        const fs::path keptDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(stickRoot);
+        fs::create_directories(keptDir);
+        const std::string entry = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tsv.gz";
+        writeBytes(keptDir / entry, "x");
+        {
+            const std::string id = "n199-fresh-a";
+            const std::uint64_t version = gui::keptAnalysisVersion(id);  // 0: the stick is not known yet
+            check(version == 0, "10: a fresh stick's version is 0 before any listing");
+            gui::noteKeptAnalysisPlaylist(id, stickRoot, "PL", {entry}, version);  // the warm's first note
+            gui::relistKeptAnalysisNames(id, stickRoot);  // listed afresh, as the menu would
+            check(gui::keptCountFromCache(id, "PL") == 1,
+                  "10: on a fresh stick a note captured before any listing is stored");
+        }
+        {
+            const std::string id = "n199-fresh-b";
+            gui::keptAnalysisNamesOf(id, stickRoot);  // the warm lists the stick's names first
+            const std::uint64_t version = gui::keptAnalysisVersion(id);  // captured after the listing
+            gui::noteKeptAnalysisPlaylist(id, stickRoot, "PL", {entry}, version);
+            check(gui::keptCountFromCache(id, "PL") == 1,
+                  "10: on a fresh stick a note captured after the listing is stored");
+        }
+        fs::remove_all(stickRoot);
+        std::cout << "case 10 (a fresh stick's notes are stored) OK\n";
     }
 
     if (failures > 0) {
