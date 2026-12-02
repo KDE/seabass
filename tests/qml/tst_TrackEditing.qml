@@ -137,7 +137,7 @@ TestCase {
         tryVerify(() => star !== null && star.visible && star.enabled, 30000, "the stars are there and editable");
         const staged = session.pendingCount;
         mouseClick(star);
-        tryVerify(() => session.pendingCount === staged + 1, 5000, "the click staged the rating");
+        tryVerify(() => session.pendingCount === staged + 1, 30000, "the click staged the rating");
     }
 
     // A track with a comment whose export.pdb row takes another one (#108:
@@ -205,16 +205,17 @@ TestCase {
     // The comment's edit button shows while the pointer is over the editor
     // (a HoverHandler). A move to where the pointer already is, or a pane
     // laid out again under it, brings no hover: the pointer is taken off
-    // and put back until the button is there.
+    // and put back until the button is there. The move aims at the button
+    // itself, and the wait is on the hover state, not a fixed sleep: under
+    // load the move is handled late and a sleep races it (#183).
     function hoverForEditButton(editor) {
         const button = findChild(editor, "commentEditButton");
         verify(button !== null);
         tryVerify(() => {
             mouseMove(testCase, 1, 1);
-            mouseMove(editor, 10, editor.height / 2);
-            wait(150);
+            mouseMove(button, button.width / 2, button.height / 2);
             return button.opacity === 1;
-        }, 10000, "hovering shows the edit button");
+        }, 30000, "hovering shows the edit button");
         return button;
     }
 
@@ -278,10 +279,21 @@ TestCase {
         verify(editor.visible, "the comment is shown");
         compare(editor.editable, false, "but not editable");
         compare(editor.canEdit, false);
+        mouseMove(testCase, 1, 1);
         mouseMove(editor, 10, editor.height / 2);
-        wait(300);
         const button = findChild(editor, "commentEditButton");
-        verify(button !== null && !button.visible, "and offers no edit button, even on hover");
+        verify(button !== null);
+        // A negative check proves something only once the move has been
+        // handled, so wait on the hover handler's own state rather than a
+        // blind sleep, then hold the pointer there and check the button
+        // stays hidden across a short window: a single check at once can
+        // pass with the hover never delivered (#183).
+        const hover = findChild(editor, "commentHover");
+        tryVerify(() => hover.hovered === true, 30000, "the pointer's hover is handled");
+        for (let i = 0; i < 6; ++i) {
+            wait(50);
+            verify(!button.visible, "and offers no edit button, even on hover");
+        }
         const star = findChild(env.panel, "ratingStar" + (track.rating === 2 ? 3 : 2));
         verify(star.enabled, "the rating can still be set");
         mouseClick(star);
