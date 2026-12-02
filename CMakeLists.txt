@@ -1127,7 +1127,9 @@ if(TARGET Qt6::Multimedia)
             src/infrastructure/audio/ffmpeg_audio_reader.cpp
             src/infrastructure/audio/ffmpeg_pcm_source.cpp)
         target_include_directories(seabass_audio_ffmpeg PUBLIC src)
-        target_link_libraries(seabass_audio_ffmpeg PUBLIC PkgConfig::SEABASS_FFMPEG)
+        # Qt6::Core for the logging category FFmpeg's own messages are
+        # routed into (ffmpeg_audio_reader.cpp, issue #196).
+        target_link_libraries(seabass_audio_ffmpeg PUBLIC PkgConfig::SEABASS_FFMPEG Qt6::Core)
         set_target_properties(seabass_audio_ffmpeg PROPERTIES POSITION_INDEPENDENT_CODE ON)
         message(STATUS "Analysis decoder: FFmpeg's libraries (libavformat, libavcodec, libavutil found)")
     else()

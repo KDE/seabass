@@ -4,9 +4,14 @@
 
 #include "infrastructure/audio/ffmpeg_audio_reader.hpp"
 
+#include <QLoggingCategory>
+
 #include <algorithm>
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
+#include <mutex>
 #include <utility>
 #include <optional>
 #include <string>
@@ -16,6 +21,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
+#include <libavutil/log.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/version.h>
 }
@@ -23,8 +29,46 @@ extern "C" {
 namespace seabass::infrastructure::audio
 {
 
+Q_STATIC_LOGGING_CATEGORY(lcFfmpeg, "seabass.ffmpeg", QtWarningMsg)
+
 namespace
 {
+
+// FFmpeg prints to stderr by default, at AV_LOG_INFO: the stream dump
+// of every file it opens ("Duration: ... Stream #0:0 ...") and a LAME
+// MP3's timestamp note (issue #196). Once, at the first reader any
+// package that carries our FFmpeg makes: no noisier than AV_LOG_ERROR,
+// and what is left goes to Seabass's own logging category rather than
+// stderr, so a terminal or the stick's log shows only what matters.
+// (At the first reader rather than when this file is loaded, because
+// Qt Multimedia's plugin sets a log callback of its own when it loads
+// and would otherwise overwrite this one where the two share FFmpeg's
+// libraries.)
+void quietenFfmpegLogging()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        av_log_set_level(AV_LOG_ERROR);
+        av_log_set_callback([](void *, int level, const char *format, va_list args) {
+            // A replaced callback is called for every level: the check
+            // the default one does is ours now. The levels are mapped:
+            // AV_LOG_ERROR and what is worse come out as a warning, as
+            // a decode error on a damaged file is ordinary, and anything
+            // below is dropped.
+            if (level > AV_LOG_ERROR) {
+                return;
+            }
+            char text[1024];
+            std::vsnprintf(text, sizeof text, format, args);
+            // FFmpeg's messages end in a newline; Qt's adds its own.
+            std::string message = text;
+            while (!message.empty() && (message.back() == '\n' || message.back() == '\r')) {
+                message.pop_back();
+            }
+            qCWarning(lcFfmpeg, "%s", message.c_str());
+        });
+    });
+}
 
 // A file with more damaged packets than this is not decoded to its end:
 // it is not audio with a scratch in it any more.
@@ -340,6 +384,7 @@ std::string FfmpegAudioReader::libraryVersion()
 FfmpegAudioReader::FfmpegAudioReader(const std::string &absoluteFilePath, std::function<bool()> interrupted)
     : d(std::make_unique<State>())
 {
+    quietenFfmpegLogging();
     d->interrupted = std::move(interrupted);
     if (absoluteFilePath.empty()) {
         d->error = "no such file: " + absoluteFilePath;

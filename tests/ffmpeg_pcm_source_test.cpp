@@ -14,16 +14,25 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QLoggingCategory>
 #include <QTemporaryDir>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <random>
 #include <string>
 #include <vector>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+extern "C" {
+#include <libavutil/log.h>
+}
 
 #include "infrastructure/audio/ffmpeg_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
@@ -34,6 +43,23 @@ namespace
 {
 
 int failures = 0;
+
+// The seabass.ffmpeg category's messages with the level they came out
+// at, captured while the message handler below is installed.
+struct CapturedMessage
+{
+    QtMsgType type;
+    std::string text;
+};
+
+std::vector<CapturedMessage> *capturedFfmpegLogs = nullptr;
+
+void captureFfmpegCategory(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    if (capturedFfmpegLogs != nullptr && context.category != nullptr && std::string(context.category) == "seabass.ffmpeg") {
+        capturedFfmpegLogs->push_back(CapturedMessage{type, message.toStdString()});
+    }
+}
 
 void check(bool ok, const std::string &what)
 {
@@ -205,6 +231,82 @@ int main(int argc, char **argv)
     check(QFile::exists(QCoreApplication::arguments().at(1) + "/README.md"), "the file that is not audio is there");
     FfmpegPcmSource notAudio(std::string(argv[1]) + "/README.md");
     check(!notAudio.error().empty() && notAudio.read(chunk) == 0, "a file that is not audio is an error");
+
+    // FFmpeg's own printing must not reach stderr (issue #196): neither
+    // the stream dump of a file it opens nor a LAME MP3's timestamp
+    // note. What it still has to say at AV_LOG_ERROR goes to Seabass's
+    // own logging category instead, as a warning: decode errors on
+    // damaged files are ordinary, not critical.
+    {
+        std::vector<CapturedMessage> ffmpegLogs;
+        capturedFfmpegLogs = &ffmpegLogs;
+        const QtMessageHandler previousHandler = qInstallMessageHandler(&captureFfmpegCategory);
+        QTemporaryDir scratch;
+        check(scratch.isValid(), "a scratch folder for the stderr capture");
+        const QString capturePath = scratch.filePath("stderr.txt");
+        std::fflush(stderr);
+        const int savedStderr = dup(STDERR_FILENO);
+        const int capture = open(capturePath.toLocal8Bit().constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        check(savedStderr >= 0 && capture >= 0, "stderr is captured into a file");
+        if (savedStderr >= 0 && capture >= 0) {
+            dup2(capture, STDERR_FILENO);
+            // A LAME MP3 decoded to its end through both decoders (they
+            // share FFmpeg's logging here), and a file that is not audio.
+            std::string lameClick;
+            for (int i = 1; i < argc; ++i) {
+                const QString candidate = QDir(QCoreApplication::arguments().at(i)).filePath("click-D-lame-44100.mp3");
+                if (QFile::exists(candidate)) {
+                    lameClick = candidate.toStdString();
+                }
+            }
+            check(!lameClick.empty(), "the LAME click MP3 is among the fixture folders");
+            if (!lameClick.empty()) {
+                FfmpegPcmSource ours(lameClick);
+                all(ours);
+                QtMultimediaPcmSource qt(lameClick);
+                all(qt);
+                check(ours.error().empty() && qt.error().empty(), "the LAME click MP3 decodes through both");
+            }
+            FfmpegPcmSource notAudio2(std::string(argv[1]) + "/README.md");
+            notAudio2.read(chunk);
+            std::fflush(stderr);
+            dup2(savedStderr, STDERR_FILENO);
+        }
+        if (savedStderr >= 0) {
+            close(savedStderr);
+        }
+        if (capture >= 0) {
+            close(capture);
+        }
+        QFile captured(capturePath);
+        check(captured.open(QIODevice::ReadOnly), "the captured stderr is read back");
+        const std::string onStderr = captured.readAll().toStdString();
+        captured.close();
+        check(onStderr.empty(), "nothing of FFmpeg's is on stderr while it decodes: " + onStderr.substr(0, 200));
+        // An error-level message from FFmpeg lands in our category as a
+        // warning, not on stderr and not as a critical; one below
+        // AV_LOG_ERROR is dropped.
+        av_log(nullptr, AV_LOG_ERROR, "seabass ffmpeg log routing check\n");
+        av_log(nullptr, AV_LOG_WARNING, "seabass ffmpeg below-error check\n");
+        qInstallMessageHandler(previousHandler);
+        capturedFfmpegLogs = nullptr;
+        bool routed = false;
+        bool routedAsWarning = false;
+        bool belowErrorDropped = true;
+        for (const CapturedMessage &captured : ffmpegLogs) {
+            if (captured.text.find("routing check") != std::string::npos) {
+                routed = true;
+                routedAsWarning = captured.type == QtWarningMsg;
+            }
+            if (captured.text.find("below-error check") != std::string::npos) {
+                belowErrorDropped = false;
+            }
+        }
+        check(routed, "FFmpeg's error-level log reaches the seabass.ffmpeg category, " + std::to_string(ffmpegLogs.size())
+                          + " message(s) captured");
+        check(routedAsWarning, "FFmpeg's error-level log comes out as a warning in the seabass.ffmpeg category");
+        check(belowErrorDropped, "FFmpeg's below-error log is dropped, not routed to the seabass.ffmpeg category");
+    }
 
     if (failures > 0) {
         std::cerr << failures << " check(s) FAILED over " << compared << " files\n";
