@@ -3546,6 +3546,38 @@ TestCase {
         compare(browseFixture.cuePasses(), 1);
     }
 
+    // ---- #159: a stick whose playlists could not be read says so ----
+    // The track read is held, as the scan tests above hold theirs, while
+    // the playlist read really meets a folder where the database should
+    // be: the scan publishes its list, the controller says the playlists
+    // could not be read, and the page says so where they would be.
+    function test_anUnreadablePlaylistDatabaseIsSaidInTheSidebar() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const pdb = pioneer + "/rekordbox/export.pdb";
+        verify(stickFixture.fileExists(pdb), "the copy holds the database");
+        verify(browseFixture.removeFile(pdb));
+        verify(stickFixture.makeDirectory(pdb), "a folder where the database should be");
+
+        browseFixture.holdCues(3);
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 880, height: 660, stickLabel: "TESTSTICK", rekordboxPath: pioneer, enginePath: "",
+            playbackController: realPlayback, appSettingsController: realAppSettings});
+        const controller = findChild(page, "scanController");
+        tryCompare(findChild(page, "trackListView"), "count", 3, 60000, "the tracks were read");
+        tryCompare(controller, "busy", false, 60000);
+        compare(controller.playlistsUnreadable, true, "the playlists were not read");
+        verify(controller.playlistReadError.length > 0, "with the reason");
+
+        const notice = findChild(page, "playlistsUnreadableNotice");
+        verify(notice !== null, "the notice is in the sidebar");
+        tryCompare(notice, "visible", true);
+        verify(notice.text.indexOf(controller.playlistReadError) >= 0,
+               "it names the reason: " + notice.text);
+        browseFixture.releaseCues();
+    }
+
     Component {
         id: signalSpyComponent
         SignalSpy {}

@@ -1318,6 +1318,48 @@ int main(int argc, char **argv)
     }
     std::cout << "case 18 (a library not on the stick is not one that cannot be read) OK\n";
 
+    // 19. playlistPathsIn says when a library's playlists could not be
+    //     read (a folder where its database should be), instead of
+    //     listing no playlists and letting the caller take that for
+    //     "none" (#159).
+    {
+        const std::string pioneerUtf8 = pathToUtf8(pioneer);
+        const PlaylistPathsRead readable = playlistPathsIn("onelibrary", pioneerUtf8);
+        std::cerr << "case 19: readable paths " << readable.paths.size() << ", error \"" << readable.error << "\"\n";
+        assert(readable.error.empty() && "precondition: the readable library reports no error");
+        assert(!readable.paths.empty() && "precondition: its playlists are listed");
+
+        const fs::path broken = testing::scratchRoot() / "seabass_playlist_edit_changes_test_paths_unreadable";
+        fs::remove_all(broken);
+        fs::copy(stick, broken, fs::copy_options::recursive);
+        const std::string brokenPioneer = pathToUtf8(broken / "PIONEER");
+        // A folder where OneLibrary's database should be: the library is
+        // there, and no read can open it.
+        const fs::path oneLibrary = broken / "PIONEER" / "rekordbox" / "exportLibrary.db";
+        fs::remove(oneLibrary);
+        fs::create_directory(oneLibrary);
+        const PlaylistPathsRead unreadable = playlistPathsIn("onelibrary", brokenPioneer);
+        std::cerr << "case 19: onelibrary error \"" << unreadable.error << "\"\n";
+        assert(!unreadable.error.empty() && "a folder where the database should be is said to be unreadable");
+        assert(unreadable.paths.empty());
+        // The other catalog on the same stick still answers without an
+        // error, its own file reading fine.
+        const PlaylistPathsRead pdb = playlistPathsIn("rekordbox", brokenPioneer);
+        assert(pdb.error.empty() && "rekordbox's export.pdb reads fine: no error");
+        assert(!pdb.paths.empty());
+        // And a folder where export.pdb should be is said to be unreadable
+        // too, not listed as no playlists.
+        const fs::path pdbFile = broken / "PIONEER" / "rekordbox" / "export.pdb";
+        fs::remove(pdbFile);
+        fs::create_directory(pdbFile);
+        const PlaylistPathsRead pdbUnreadable = playlistPathsIn("rekordbox", brokenPioneer);
+        std::cerr << "case 19: rekordbox error \"" << pdbUnreadable.error << "\"\n";
+        assert(!pdbUnreadable.error.empty() && "a folder where export.pdb should be is said to be unreadable");
+        assert(pdbUnreadable.paths.empty());
+        fs::remove_all(broken);
+    }
+    std::cout << "case 19 (playlistPathsIn says when a library could not be read, not listing no playlists) OK\n";
+
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
     return 0;

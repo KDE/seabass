@@ -384,47 +384,54 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
     return where;
 }
 
-std::vector<std::string> playlistPathsIn(const std::string &catalog, const std::string &path)
+PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path)
 {
-    std::vector<std::string> paths;
+    PlaylistPathsRead read;
     if (path.empty()) {
-        return paths;
+        return read;
+    }
+    // The catalog's own file, and whether it is there at all. "There" is
+    // exists(), not is_regular_file(): a folder where the database should
+    // be is there and no read can open it, which is "could not read", not
+    // a library with no playlists (#159).
+    const std::string catalogFile = catalog == "rekordbox" ? exportPdbOf(path)
+                                    : catalog == "onelibrary"
+                                        ? infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(path)
+                                        : engineDbOf(path);
+    std::error_code ec;
+    if (!std::filesystem::exists(pathFromUtf8(catalogFile), ec)) {
+        if (ec) {
+            read.error = ec.message();
+        }
+        return read;  // not on the stick: no playlists, no error
     }
     try {
         if (catalog == "rekordbox") {
-            if (!std::filesystem::exists(pathFromUtf8(exportPdbOf(path)))) {
-                return paths;
-            }
             const infrastructure::rekordbox::PdbRowWriter rows(exportPdbOf(path));
             for (const auto &[node, spelled] : spelledPaths(rows.playlistTree())) {
                 if (!node.isFolder) {
-                    paths.push_back(spelled);
+                    read.paths.push_back(spelled);
                 }
             }
         } else if (catalog == "onelibrary") {
-            if (!infrastructure::onelibrary::OneLibraryCueWriter::existsFor(path)) {
-                return paths;
-            }
             infrastructure::onelibrary::OneLibraryCueWriter w(path);
             for (const auto &[node, spelled] : spelledPaths(w.playlistTree())) {
                 if (!node.isFolder) {
-                    paths.push_back(spelled);
+                    read.paths.push_back(spelled);
                 }
             }
         } else if (catalog == "engine") {
-            if (!std::filesystem::exists(pathFromUtf8(engineDbOf(path)))) {
-                return paths;
-            }
             for (const auto &info : infrastructure::engine::listEnginePlaylists(path)) {
                 if (!info.folder) {
-                    paths.push_back(info.path);
+                    read.paths.push_back(info.path);
                 }
             }
         }
-    } catch (const std::exception &) {
-        paths.clear();
+    } catch (const std::exception &e) {
+        read.paths.clear();
+        read.error = e.what();
     }
-    return paths;
+    return read;
 }
 
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,

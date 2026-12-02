@@ -509,7 +509,9 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
             }
         }
         cancel.throwIfCancelled();
-        tracksResult.playlistPaths = playlistPathsIn(catalog, path.toStdString());
+        PlaylistPathsRead playlists = playlistPathsIn(catalog, path.toStdString());
+        tracksResult.playlistPaths = std::move(playlists.paths);
+        tracksResult.playlistReadError = QString::fromStdString(playlists.error);
         tracksResult.cuesPending = cuesOutsideCatalog;
         tracksResult.generation = generation;
         emit relay->tracksRead(std::make_shared<ScanTaskResult>(std::move(tracksResult)));
@@ -594,6 +596,7 @@ void ScanController::scan(const QString &format, const QString &path, const QStr
     m_scanCancel.cancel();
     setCuesPending(false);
     setErrorMessage({}, false);
+    setPlaylistsRead({});
     setScanProgress(0, 0);
     setBusy(true);
 
@@ -793,6 +796,7 @@ void ScanController::publishTracks(ScanTaskResult &result)
     // sidebar that said otherwise.
     m_currentPlaylistFilter.clear();
     setShowRecordings(false);
+    setPlaylistsRead(result.playlistReadError);
     emit playlistNamesChanged();
     applyFilters();
 
@@ -2096,6 +2100,17 @@ void ScanController::setErrorMessage(const QString &message, bool accessDenied)
     m_errorMessage = message;
     m_accessDenied = accessDenied;
     emit errorMessageChanged();
+}
+
+void ScanController::setPlaylistsRead(const QString &error)
+{
+    const bool unreadable = !error.isEmpty();
+    if (m_playlistsUnreadable == unreadable && m_playlistReadError == error) {
+        return;
+    }
+    m_playlistsUnreadable = unreadable;
+    m_playlistReadError = error;
+    emit playlistNamesChanged();
 }
 
 }  // namespace seabass::gui

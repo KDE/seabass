@@ -483,9 +483,10 @@ int main(int argc, char **argv)
         const SaveLoopResult saved = testing::saveChanges(two.changes, pioneerQ, engineQ);
         assert(saved.error.isEmpty() && saved.skippedIds.isEmpty());
         for (const char *catalog : {"rekordbox", "onelibrary", "engine"}) {
-            const auto paths = playlistPathsIn(catalog, pathToUtf8(std::string(catalog) == "engine" ? spread.engine
+            const PlaylistPathsRead paths = playlistPathsIn(catalog, pathToUtf8(std::string(catalog) == "engine" ? spread.engine
                                                                                                : spread.pioneer));
-            assert(std::count(paths.begin(), paths.end(), "Two Have") == 1 && "once in each library");
+            assert(paths.error.empty());
+            assert(std::count(paths.paths.begin(), paths.paths.end(), "Two Have") == 1 && "once in each library");
         }
         const std::vector<std::string> w{pathToUtf8(spread.root / "Contents" / "Stager" / "Spread" / "w.mp3")};
         assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(spread.pioneer)), "Two Have") == w);

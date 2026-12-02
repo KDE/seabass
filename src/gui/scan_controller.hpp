@@ -195,6 +195,11 @@ struct ScanTaskResult
     // Only on the Tracks result: every playlist the catalog holds, by
     // full path, the empty ones among them, which no track names.
     std::vector<std::string> playlistPaths;
+    // Only on the Tracks result: why the catalog's playlists could not be
+    // read, empty when they could, or the catalog holds none: the sidebar
+    // says so where the playlists would be, rather than listing none
+    // (#159).
+    QString playlistReadError;
     QString errorMessage;  // empty on success
     // The read failed because the system refused to open the catalog
     // (infrastructure::ReadAccess::Denied), not because it is damaged.
@@ -251,6 +256,11 @@ class ScanController : public QObject
     // only which file it could not open.
     Q_PROPERTY(bool accessDenied READ accessDenied NOTIFY errorMessageChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistNamesChanged)
+    // True when the last scan read the tracks but not the playlists: the
+    // sidebar says so where the playlists would be (#159).
+    Q_PROPERTY(bool playlistsUnreadable READ playlistsUnreadable NOTIFY playlistNamesChanged)
+    // Why the playlists of the last scan could not be read.
+    Q_PROPERTY(QString playlistReadError READ playlistReadError NOTIFY playlistNamesChanged)
     Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY playlistNamesChanged)
     // Each playlist's small cover for the sidebar, {name: source}, the
     // library's own under "" for "All tracks": an
@@ -320,6 +330,8 @@ public:
     QString errorMessage() const { return m_errorMessage; }
     bool accessDenied() const { return m_accessDenied; }
     QStringList playlistNames() const { return m_playlistNames; }
+    bool playlistsUnreadable() const { return m_playlistsUnreadable; }
+    QString playlistReadError() const { return m_playlistReadError; }
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     QVariantMap playlistThumbnails() const { return m_playlistThumbnails; }
     int totalTrackCount() const { return static_cast<int>(m_allTracks.size()); }
@@ -590,6 +602,9 @@ private:
     void setCuesPending(bool pending);
     void setScanProgress(int current, int total);
     void setErrorMessage(const QString &message, bool accessDenied);
+    // `error` why the last scan's playlists could not be read, empty when
+    // they could: playlistsUnreadable and playlistReadError follow it.
+    void setPlaylistsRead(const QString &error);
     // inPlace: the same tracks with more in them, see
     // TrackListModel::updateTracks().
     void applyFilters(bool inPlace = false);
@@ -697,6 +712,9 @@ private:
     int m_scanTotal = 0;
     QString m_errorMessage;
     bool m_accessDenied = false;
+    // The last scan read the tracks but not the playlists, and why.
+    bool m_playlistsUnreadable = false;
+    QString m_playlistReadError;
 };
 
 }  // namespace seabass::gui

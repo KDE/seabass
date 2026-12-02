@@ -90,9 +90,17 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
 // Every playlist one library holds, by full path ("Folder/List"), folders
 // left out, read now: catalog is "rekordbox" or "onelibrary" with the
 // PIONEER folder, or "engine" with the Engine Library folder. What the
-// tracks' memberships cannot say: an empty playlist holds none. Nothing
-// when the library is missing or cannot be read.
-std::vector<std::string> playlistPathsIn(const std::string &catalog, const std::string &path);
+// tracks' memberships cannot say: an empty playlist holds none. `error`
+// says why the library could not be read, empty when it could be, whether
+// or not it holds any playlist: "no playlists" and "could not read" are
+// not the same, and the callers show the difference where the playlists
+// would be (#159).
+struct PlaylistPathsRead
+{
+    std::vector<std::string> paths;
+    std::string error;
+};
+PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
 
 class SaveContext;
 

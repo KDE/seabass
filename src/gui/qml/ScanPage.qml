@@ -3166,6 +3166,24 @@ Page {
                     clearObjectName: "playlistFilterClearButton"
                 }
 
+                // The last scan read the tracks but not the playlists (a
+                // database that would not open, say): said where the
+                // playlists would be, instead of the list just showing
+                // none (#159).
+                IconLabel {
+                    objectName: "playlistsUnreadableNotice"
+                    visible: scanController.playlistsUnreadable
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.tightSpacing
+                    Layout.rightMargin: Theme.tightSpacing
+                    Layout.bottomMargin: Theme.tightSpacing
+                    iconName: "dialog-warning"
+                    color: Theme.conflictText
+                    wrapMode: Text.WordWrap
+                    text: qsTr("The playlists could not be read: %1. The list below may be incomplete.")
+                        .arg(scanController.playlistReadError)
+                }
+
                 PlaylistListView {
                     id: playlistSidebarList
                     objectName: "playlistList"

@@ -117,9 +117,16 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         // tracks: the libraries that hold it must hold it as a playlist.
         for (const QString &library : where.having) {
             const std::string catalog = library.toStdString();
-            const std::vector<std::string> playlists = playlistPathsIn(
+            const PlaylistPathsRead playlists = playlistPathsIn(
                 catalog, (catalog == "engine" ? target.enginePath : target.pioneerRoot).toStdString());
-            if (std::find(playlists.begin(), playlists.end(), playlist->path) == playlists.end()) {
+            if (!playlists.error.empty()) {
+                staged.refusal = "The playlists of " + domain::catalogDisplayName(catalog)
+                                 + " on the stick could not be read (" + playlists.error
+                                 + "), so it is not known whether \"" + playlist->path
+                                 + "\" is a playlist there or a folder. Check the stick, then try again.";
+                return staged;
+            }
+            if (std::find(playlists.paths.begin(), playlists.paths.end(), playlist->path) == playlists.paths.end()) {
                 staged.refusal = "\"" + playlist->path + "\" is a folder in " + domain::catalogDisplayName(catalog)
                                  + ", not a playlist, so it takes no tracks.";
                 return staged;

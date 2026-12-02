@@ -3304,10 +3304,11 @@ int main(int argc, char **argv)
         const auto shownPlace = [&]() { return joins.stagedImport().value("atIndex").toInt(); };
         const auto everywhere = [&](const std::vector<std::string> &expected) {
             for (const char *catalog : {"rekordbox", "onelibrary", "engine"}) {
-                const auto paths = playlistPathsIn(catalog, pathToUtf8(std::string(catalog) == "engine" ? own.engine
+                const PlaylistPathsRead paths = playlistPathsIn(catalog, pathToUtf8(std::string(catalog) == "engine" ? own.engine
                                                                                                   : own.pioneer));
-                if (std::count(paths.begin(), paths.end(), "Own Recordings") != 1) {
-                    std::cerr << "  " << catalog << " does not hold \"Own Recordings\" once\n";
+                if (!paths.error.empty() || std::count(paths.paths.begin(), paths.paths.end(), "Own Recordings") != 1) {
+                    std::cerr << "  " << catalog << " does not hold \"Own Recordings\" once (error \""
+                              << paths.error << "\")\n";
                     return false;
                 }
             }

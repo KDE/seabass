@@ -1982,8 +1982,12 @@ public:
         const QString at = library == QStringLiteral("engine") ? stickRoot + QStringLiteral("/Engine Library")
                                                                : stickRoot + QStringLiteral("/PIONEER");
         QStringList out;
-        for (const auto &path : seabass::gui::playlistPathsIn(library.toStdString(), at.toStdString())) {
+        const seabass::gui::PlaylistPathsRead read = seabass::gui::playlistPathsIn(library.toStdString(), at.toStdString());
+        for (const auto &path : read.paths) {
             out << QString::fromStdString(path);
+        }
+        if (!read.error.empty()) {
+            qWarning() << "playlistsIn:" << QString::fromStdString(read.error);
         }
         return out;
     }
