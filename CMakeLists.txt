@@ -3322,16 +3322,18 @@ set(_cli_catalogs
 set(_cli_rekordbox_counts "tracks:           1161\\n|tracks with cues: 222\\n|total cues:       317\\n")
 set(_cli_engine_counts "tracks:           1564\\n|tracks with cues: 125\\n|total cues:       219\\n")
 function(seabass_cli_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 cli "" "EXIT;COPY_FROM;COPY_TO;UNCHANGED_TREE" "ARGS;EXPECT;FORBID;COUNT;EXISTS")
+    cmake_parse_arguments(PARSE_ARGV 1 cli "" "EXIT;COPY_FROM;COPY_TO;UNCHANGED_TREE;DAMAGE" "ARGS;EXPECT;FORBID;COUNT;EXISTS")
     list(JOIN cli_ARGS "|" _args)
     list(JOIN cli_EXISTS "|" _exists)
     list(JOIN cli_EXPECT "|" _expect)
     list(JOIN cli_FORBID "|" _forbid)
     list(JOIN cli_COUNT "|" _count)
+    list(JOIN cli_DAMAGE "|" _damage)
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:seabass-cli>" "-DARGS=${_args}" "-DEXIT=${cli_EXIT}"
                 "-DEXPECT=${_expect}" "-DFORBID=${_forbid}" "-DUNCHANGED=${_cli_catalogs}" "-DCOUNT=${_count}"
                 "-DCOPY_FROM=${cli_COPY_FROM}" "-DCOPY_TO=${cli_COPY_TO}" "-DUNCHANGED_TREE=${cli_UNCHANGED_TREE}"
+                "-DDAMAGE=${_damage}"
                 "-DEXISTS=${_exists}" -P ${CMAKE_SOURCE_DIR}/tests/cli_expect.cmake)
     # A bare flag with no PATH would look for a real stick.
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
@@ -3433,6 +3435,28 @@ endif()
 
 seabass_cli_test(cli_sync_one_catalog EXIT 1 ARGS sync --engine ${_cli_engine}
     EXPECT "sync needs at least two catalogs, found: no rekordbox, engine, no onelibrary")
+
+# A OneLibrary write that fails on the second of two tracks (#160): the
+# first track stays written, the failed one is left alone with the reason,
+# the loop goes on and the summary says what was and was not written, and
+# the command exits 0 as the other left-alone cases do. On a fresh copy of
+# the fixture, sync plans cues to OneLibrary for efd3b8.mp3 (its row's
+# analysis file is fine) and 70abd2.mp3; DAMAGE overwrites the latter's
+# analysis file (rekordbox/USBANLZ/P022/00023806/ANLZ0000.EXT under the
+# copy) with bytes no ANLZ reader can use, so reading the row gives it no
+# cues (a second plan appears) and writing them fails. The fixture itself
+# is never touched: the catalogs it is pointed at are the copy's, and the
+# fixture's own files are hashed as UNCHANGED.
+set(_cli_sync_fail "${CMAKE_BINARY_DIR}/test-fixture-copies/cli_sync_onelibrary_write_failure")
+seabass_cli_test(cli_sync_onelibrary_write_failure EXIT 0
+    COPY_FROM ${_cli_fixture} COPY_TO ${_cli_sync_fail}
+    DAMAGE "rekordbox/USBANLZ/P022/00023806/ANLZ0000.EXT"
+    ARGS sync --auto --rekordbox ${_cli_sync_fail}/rekordbox --engine ${_cli_sync_fail}/engine
+    EXPECT "Would copy cues to OneLibrary for 2 track\\(s\\):\\n  \"efd3b8\\.mp3\": 1 hot\\n  \"70abd2\\.mp3\": 6 hot\\n"
+           "warning: could not write cues to OneLibrary for \"70abd2\\.mp3\":"
+           "\\nsync summary\\n  synced 30 track\\(s\\) to Engine: copied 118 cue\\(s\\) total\\n  synced 8 track\\(s\\) to rekordbox: copied 18 cue\\(s\\) total\\n  synced 1 track\\(s\\) to OneLibrary: copied 1 cue\\(s\\) total\\n"
+           "warning:   left 1 track\\(s\\) unwritten to OneLibrary"
+    FORBID "error:")
 
 # Sync after Rekordbox Export's proposal, read-only, over a fresh copy of
 # the fixture (never the fixture in place): the copy is a stick in the

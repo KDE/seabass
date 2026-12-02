@@ -2242,6 +2242,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
         size_t oneLibraryCuesCopied = 0;
         size_t oneLibrarySynced = 0;
+        size_t oneLibraryUnwritten = 0;
         if (!toOneLibrary.empty()) {
             seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(*resolved.rekordboxPath);
             for (const auto *plan : toOneLibrary) {
@@ -2255,7 +2256,20 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                     continue;
                 }
                 const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(target->sourceId));
-                writer.writeCuesForContents(rows, plan->cuesToApply);
+                try {
+                    writer.writeCuesForContents(rows, plan->cuesToApply);
+                } catch (const std::exception &e) {
+                    // One track's write failed: that track is left alone with
+                    // the reason and the loop goes on, as the two cases above
+                    // do, so the summary below says what was written and what
+                    // was not (#160). Each track is its own committed
+                    // transaction, so the tracks before it stay written.
+                    ++oneLibraryUnwritten;
+                    Console::warn("could not write cues to OneLibrary for \"" + target->filename + "\": " + e.what());
+                    rekordboxLogOpt->record("sync: could not write cues to onelibrary track \"" + target->filename
+                                            + "\" (id=" + target->sourceId + "): " + e.what());
+                    continue;
+                }
                 oneLibraryCuesCopied += plan->cuesToApply.size();
                 ++oneLibrarySynced;
                 rekordboxLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) + ") from "
@@ -2287,6 +2301,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         if (!toOneLibrary.empty()) {
             Console::info("  synced " + std::to_string(oneLibrarySynced) + " track(s) to OneLibrary: copied " +
                            std::to_string(oneLibraryCuesCopied) + " cue(s) total");
+            if (oneLibraryUnwritten > 0) {
+                Console::warn("  left " + std::to_string(oneLibraryUnwritten)
+                              + " track(s) unwritten to OneLibrary");
+            }
         }
         if (leftAloneAsUnknown > 0) {
             Console::warn("  left " + std::to_string(leftAloneAsUnknown) + " track(s) alone: sync cannot tell which "

@@ -20,6 +20,9 @@
 #   -DCOPY_FROM=<directory> -DCOPY_TO=<directory>: COPY_TO is deleted and
 #       made a fresh copy of COPY_FROM before the run, for a command pointed
 #       at a fixture it must not be pointed at in place
+#   -DDAMAGE=<files under COPY_TO, separated by |: each is overwritten with
+#       bytes no reader can use, after the copy is made>: for a run whose
+#       read or write of that file must fail
 #   -DUNCHANGED_TREE=<directory: no file under it may appear, go or change>
 #   -DEXISTS=<glob patterns, separated by |: each must name at least one
 #       file afterwards>
@@ -46,11 +49,15 @@ string(REPLACE "\\n" "\n" forbid "${forbid}")
 string(REPLACE "|" ";" unchanged "${UNCHANGED}")
 string(REPLACE "|" ";" counts "${COUNT}")
 string(REPLACE "|" ";" exists "${EXISTS}")
+string(REPLACE "|" ";" damage "${DAMAGE}")
 string(REPLACE "\\n" "\n" counts "${counts}")
 
 if(DEFINED COPY_FROM AND NOT COPY_FROM STREQUAL "")
     file(REMOVE_RECURSE "${COPY_TO}")
     file(COPY "${COPY_FROM}/" DESTINATION "${COPY_TO}")
+    foreach(file IN LISTS damage)
+        file(WRITE "${COPY_TO}/${file}" "damaged for this test: no reader can use these bytes")
+    endforeach()
 endif()
 
 # Every file under the tree with its SHA-256, one "path=digest" each.
