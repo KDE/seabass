@@ -17,6 +17,12 @@
 //              a scan of the whole library, the catalogs to be read
 //              again: the passes after the reads planned at the
 //              playlist's size, and no step of the bar more than 2% of it.
+//   stale      the same, but a catalog rewritten keeping its modification
+//              time (only its size changed): the remembered size is not
+//              trusted, the passes are planned for the whole library.
+//   partial    the same, but the catalog cache holding only one of the
+//              catalogs the scan compares: the held count does not pace
+//              the bar, the remembered size does.
 //   empty      all three catalogs with no track: every stretch is
 //              announced with nothing to count and costs 1, the plan
 //              included.
@@ -43,12 +49,14 @@
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "application/phased_progress.hpp"
 #include "application/sync_analysis_policy.hpp"
+#include "domain/track_scope.hpp"
 #include "empty_library_fixture.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
@@ -372,13 +380,153 @@ void playlistCase(const fs::path &fixture, const fs::path &stick)
               + std::to_string(scoped.total) + ")");
 }
 
+// The units the "Comparing cues" stretches of a scan took on its bar.
+size_t comparingUnits(const Scan &s)
+{
+    size_t units = 0;
+    for (const Stretch &stretch : s.stretches) {
+        if (stretch.label == "Comparing cues") {
+            units += stretch.units;
+        }
+    }
+    return units;
+}
+
+// The smallest playlist of at least `minCount` tracks the scan's summary
+// counts, with its count.
+QPair<QString, int> smallestPlaylist(const QVariantMap &counts, int minCount)
+{
+    QString name;
+    int smallest = 0;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+        const int count = it.value().toInt();
+        if (count >= minCount && (smallest == 0 || count < smallest)) {
+            name = it.key();
+            smallest = count;
+        }
+    }
+    return {name, smallest};
+}
+
+// A catalog rewritten keeping its modification time (FAT32 keeps it to
+// two seconds), so that only its size tells the rewrite apart: the
+// playlist size the scan before remembered is not trusted then, and the
+// passes after the reads are planned for the whole library, not the
+// stale count.
+void staleCase(const fs::path &fixture, const fs::path &stick)
+{
+    fs::create_directories(stick);
+    fs::copy(fixture / "rekordbox", stick / "PIONEER", fs::copy_options::recursive);
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
+    const QString engine = seabass::gui::pathToQString(stick / "Engine Library");
+    const Scan whole = scan(pioneer, engine);
+    const size_t libraryComparing = comparingUnits(whole);
+    const auto [small, smallest] = smallestPlaylist(whole.playlistTrackCounts, 3);
+    check(!small.isEmpty(), "stale: the fixture has a playlist of a few tracks");
+    if (small.isEmpty()) {
+        return;
+    }
+    // export.pdb rewritten with one byte more and its modification time
+    // put back: what a quick rewrite looks like on a FAT32 stick.
+    const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+    const fs::file_time_type modified = fs::last_write_time(pdb);
+    {
+        std::ofstream extra(pdb, std::ios::binary | std::ios::app);
+        extra << ' ';
+    }
+    fs::last_write_time(pdb, modified);
+    // Every catalog to be read again.
+    auto &cache = LibraryCatalogCache::instance();
+    cache.invalidate("rekordbox", seabass::pathToUtf8(stick / "PIONEER"));
+    cache.invalidate("onelibrary", seabass::pathToUtf8(stick / "PIONEER"));
+    cache.invalidate("engine", seabass::pathToUtf8(stick / "Engine Library"));
+    std::cout << "  export.pdb rewritten keeping its time, scoped to a playlist of " << smallest << " tracks\n";
+    // A page opened afresh on the remembered playlist: the catalogs are
+    // not in the cache, so the playlist's size is what the scan before
+    // left for this library, if its catalogs are as it read them.
+    SyncController fresh;
+    const Scan scoped = scan(fresh, pioneer, engine, small);
+    print(scoped);
+    checkOneBar(scoped, "stale", false);
+    check(scoped.stretches.size() > 3 && scoped.stretches[1].label == "Scanning rekordbox tracks",
+          "stale: the catalogs are read again");
+    const size_t comparing = comparingUnits(scoped);
+    check(comparing == libraryComparing,
+          "stale: a rewritten catalog's old counts are not trusted, the comparisons are planned for the whole "
+          "library (" + std::to_string(comparing) + " units, the scan before's " + std::to_string(libraryComparing)
+              + ")");
+}
+
+// The catalog cache holds only the Engine catalog of the three the scan
+// compares (Engine holds fewer of the playlist than the scan before
+// counted, not one of them at all ideally): the held count does not pace
+// the bar then, the playlist size the scan before remembered does.
+void partialCase(const fs::path &fixture, const fs::path &stick)
+{
+    fs::create_directories(stick);
+    fs::copy(fixture / "rekordbox", stick / "PIONEER", fs::copy_options::recursive);
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
+    const QString engine = seabass::gui::pathToQString(stick / "Engine Library");
+    const std::string pioneerUtf8 = seabass::pathToUtf8(stick / "PIONEER");
+    const std::string engineUtf8 = seabass::pathToUtf8(stick / "Engine Library");
+    const Scan whole = scan(pioneer, engine);
+    // A playlist the summary counts higher than the Engine catalog holds.
+    auto &cache = LibraryCatalogCache::instance();
+    QString small;
+    int smallest = 0;
+    int engineHeld = 0;
+    for (auto it = whole.playlistTrackCounts.cbegin(); it != whole.playlistTrackCounts.cend(); ++it) {
+        const int count = it.value().toInt();
+        if (count < 3) {
+            continue;
+        }
+        const auto held = cache.heldInScope("engine", engineUtf8,
+                                            seabass::domain::TrackScope::playlist(it.key().toStdString()));
+        if (!held || static_cast<int>(*held) >= count) {
+            continue;
+        }
+        if (smallest == 0 || count < smallest) {
+            small = it.key();
+            smallest = count;
+            engineHeld = static_cast<int>(*held);
+        }
+    }
+    check(!small.isEmpty(), "partial: the fixture has a playlist Engine holds fewer of than the summary counts");
+    if (small.isEmpty()) {
+        return;
+    }
+    // Only the Engine catalog stays held; rekordbox and OneLibrary are to
+    // be read again.
+    cache.invalidate("rekordbox", pioneerUtf8);
+    cache.invalidate("onelibrary", pioneerUtf8);
+    std::cout << "  scoped to a playlist of " << smallest << " tracks, the cache holding only Engine's " << engineHeld
+              << "\n";
+    SyncController fresh;
+    const Scan scoped = scan(fresh, pioneer, engine, small);
+    print(scoped);
+    checkOneBar(scoped, "partial", false);
+    check(scoped.stretches.size() > 3 && scoped.stretches[1].label == "Scanning rekordbox tracks",
+          "partial: the unheld catalogs are read again");
+    const StretchWeights &weights = SyncController::scanWeights();
+    const size_t n = static_cast<size_t>(smallest);
+    if (scoped.stretches.size() >= 2) {
+        const Stretch &comparing = scoped.stretches[scoped.stretches.size() - 2];
+        check(comparing.label == "Comparing cues" && comparing.units == 2 * weights.unitsOf("Comparing cues", n),
+              "partial: the comparisons are planned at the remembered playlist size of " + std::to_string(n)
+                  + " tracks (" + std::to_string(comparing.units) + " units, "
+                      + std::to_string(2 * weights.unitsOf("Comparing cues", n)) + " planned)");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: sync_scan_progress_test FIXTURE_DIR full|playlist|empty|rekordbox|engine\n";
+        std::cerr << "usage: sync_scan_progress_test FIXTURE_DIR full|playlist|stale|partial|empty|rekordbox|engine\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -399,6 +547,10 @@ int main(int argc, char **argv)
         fullCase(fixture, stick);
     } else if (which == "playlist") {
         playlistCase(fixture, stick);
+    } else if (which == "stale") {
+        staleCase(fixture, stick);
+    } else if (which == "partial") {
+        partialCase(fixture, stick);
     } else if (which == "empty") {
         seabass::testing::makeEmptyLibrary(fixture, stick);
         const Scan s =

@@ -4470,7 +4470,7 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(sync_scan_progress_test PRIVATE seabass_taglib)
     endif()
-    foreach(_sync_scan_case full playlist empty rekordbox engine)
+    foreach(_sync_scan_case full playlist stale partial empty rekordbox engine)
         add_test(NAME sync_scan_progress_${_sync_scan_case}_test COMMAND sync_scan_progress_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${_sync_scan_case})
         set_tests_properties(sync_scan_progress_${_sync_scan_case}_test PROPERTIES LABELS "integration"
