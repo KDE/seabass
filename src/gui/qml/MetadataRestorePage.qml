@@ -397,6 +397,27 @@ Page {
             color: Theme.danger
         }
 
+        // Said before the save, as the backup page says it (#158): a
+        // catalog the scan could not read is missing from the proposals
+        // below, and a restore that leaves its rows as they are names the
+        // library it left out rather than looking complete.
+        WarningBanner {
+            objectName: "unreadableCatalogsLabel"
+            visible: controller.catalogsUnreadable.length > 0 && !controller.busy && controller.hasScanned
+            text: {
+                const names = [];
+                for (let i = 0; i < controller.catalogsUnreadable.length; i++) {
+                    names.push(FormatLabels.label(controller.catalogsUnreadable[i]));
+                }
+                const joined = names.join(", ");
+                return (controller.catalogsUnreadable.length === 1
+                        ? "One catalog on this stick could not be read: "
+                        : "Some catalogs on this stick could not be read: ")
+                     + joined + ". Tracks only " + (controller.catalogsUnreadable.length === 1 ? "it" : "they")
+                     + " listed are missing from the list below, and this restore leaves them as they are.";
+            }
+        }
+
         // Said before the save, not discovered in the log afterwards.
         // A page that silently declines to write a field teaches the DJ
         // that the field is unreliable; one that says which format

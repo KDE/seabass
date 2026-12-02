@@ -47,6 +47,12 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::shared_ptr<QtPro
         const auto readUnits = plannedUnitsForAllStickCatalogs(libraryPath.toStdString(), cancel);
         application::PhasedProgress progress(*reporter, "Reading this stick", readUnits ? *readUnits + 1 : 0);
         const auto read = readAllStickCatalogs(libraryPath.toStdString(), progress, cancel);
+        // Present but unreadable: their rows are missing from everything
+        // below, and the page says which catalogs rather than looking
+        // complete (#158).
+        for (const auto &name : read.failed) {
+            result.catalogsUnreadable << QString::fromStdString(name);
+        }
         if (read.catalogs.present().empty()) {
             result.errorMessage = QStringLiteral("No rekordbox or Engine library was found on this stick.");
             return result;
@@ -180,6 +186,7 @@ void MetadataRestoreController::scan(const QString &libraryPath)
     }
     m_libraryPath = libraryPath;
     setErrorMessage({});
+    m_catalogsUnreadable.clear();
     setProgress(0, 0);
     setCurrentPhase(QStringLiteral("Reading this stick"));
     auto reporter = makeReporter(m_scan.speaksForNext());
@@ -223,6 +230,9 @@ void MetadataRestoreController::applyScanResult(MetadataRestoreTaskResult result
     }
     // A scan that found something supersedes one that failed before it.
     setErrorMessage({});
+    // What the last scan could not read, so the page can say which
+    // catalog's rows are missing from the proposals below (#158).
+    m_catalogsUnreadable = std::move(result.catalogsUnreadable);
     // Once, over the whole set: which stick an unstamped row belongs to
     // depends on every stick the store recorded under its label.
     domain::resolveRestoreSources(result.proposals, result.recordedIdsByLabel);

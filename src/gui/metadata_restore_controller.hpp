@@ -42,6 +42,11 @@ struct MetadataRestoreTaskResult
     int stickTrackCount = 0;
     int storedTrackCount = 0;
     int conflictCount = 0;  // tracks whose cues differ, whichever side the merge rule then chose
+    // Catalogs on the stick whose database is present but could not be
+    // read, by format key ("onelibrary", ...). Their rows are missing
+    // from the proposals, and the page names them rather than looking
+    // complete (#158).
+    QStringList catalogsUnreadable;
     QString errorMessage;
     bool cancelled = false;
 };
@@ -66,6 +71,10 @@ class MetadataRestoreController : public QObject
     Q_PROPERTY(int progressTotal READ progressTotal NOTIFY progressChanged)
     Q_PROPERTY(QString currentPhase READ currentPhase NOTIFY currentPhaseChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    // Catalogs present on the stick but unreadable, by format key: the
+    // rows only they listed are missing from the proposals, and the page
+    // says which before the save rather than the log saying so after it.
+    Q_PROPERTY(QStringList catalogsUnreadable READ catalogsUnreadable NOTIFY analysisChanged)
     Q_PROPERTY(RestoreProposalListModel *proposals READ proposals CONSTANT)
     Q_PROPERTY(bool hasScanned READ hasScanned NOTIFY analysisChanged)
     Q_PROPERTY(int stickTrackCount READ stickTrackCount NOTIFY analysisChanged)
@@ -123,6 +132,7 @@ public:
     int progressTotal() const { return m_progressTotal; }
     QString currentPhase() const { return m_currentPhase; }
     QString errorMessage() const { return m_errorMessage; }
+    QStringList catalogsUnreadable() const { return m_catalogsUnreadable; }
     RestoreProposalListModel *proposals() { return &m_model; }
     bool hasScanned() const { return m_hasScanned; }
     int stickTrackCount() const { return m_stickTrackCount; }
@@ -263,6 +273,7 @@ private:
     QVariantMap m_playlistTrackCounts;
     QString m_currentPhase;
     QString m_errorMessage;
+    QStringList m_catalogsUnreadable;
 
     // Last, so it is destroyed first. See docs/async-requests.md.
     AsyncRequest<MetadataRestoreTaskResult> m_scan{this, [this]() { emit busyChanged(); }};

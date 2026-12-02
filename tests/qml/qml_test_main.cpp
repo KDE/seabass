@@ -1224,6 +1224,15 @@ public:
         return !ec;
     }
 
+    // Removes a file (or an empty folder), for a test that breaks a stick
+    // copy on purpose. True when the path is gone afterwards.
+    Q_INVOKABLE bool removePath(const QString &path)
+    {
+        std::error_code ec;
+        std::filesystem::remove(seabass::gui::pathFromQString(path), ec);
+        return !ec && !QFile::exists(path);
+    }
+
     // One track in the run's metadata store, backed up from a stick of
     // `format` labelled `stickLabel` and mounted at `stickRoot`, its file
     // at `relativePath` under it, with one hot cue at one second. For a

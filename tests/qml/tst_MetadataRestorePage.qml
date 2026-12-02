@@ -368,6 +368,39 @@ TestCase {
         compare(waveform.cueData.length, 3);
     }
 
+    // A catalog the scan could not read is said on the page, the way the
+    // backup page says it: when OneLibrary's database will not open, its
+    // rows are simply missing from the proposals, and a restore that
+    // leaves them as they are has to name the library it left out (#158).
+    // The database is made unreadable by a folder in place of its
+    // write-ahead log: the read copy of the database cannot be made, so
+    // the read fails while the database itself is still there.
+    function test_anUnreadableOneLibraryIsSaidOnThePage() {
+        const fixture = decodeURIComponent(Qt.resolvedUrl("../fixtures/anonymized_library").toString()
+            .replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        const stick = stickFixture.rekordboxOnlyStickCopy(fixture);
+        verify(stick.length > 0, "the fixture copy must be made");
+        const wal = stick + "/PIONEER/rekordbox/exportLibrary.db-wal";
+        verify(stickFixture.exists(wal), "the fixture ships a write-ahead log beside the OneLibrary database");
+        verify(stickFixture.removePath(wal), "the log must be removable");
+        verify(stickFixture.makeDirectory(wal), "and a folder put in its place");
+
+        const page = make({stickLabel: "FIXTURE", rekordboxPath: stick + "/PIONEER",
+                           enginePath: "", libraryId: ""});
+        const controller = page.controller;
+        tryVerify(() => !controller.busy, 60000, "the stick must be scanned");
+        waitForRendering(page);
+        compare(controller.errorMessage, "", "the stick's DeviceLibrary read, so the scan itself is no error");
+        verify(controller.hasScanned, "the scan must have landed");
+        compare(controller.catalogsUnreadable.length, 1,
+                "the scan must report the OneLibrary read as failed, got " + controller.catalogsUnreadable);
+        compare(controller.catalogsUnreadable[0], "onelibrary");
+        const label = findChild(page, "unreadableCatalogsLabel");
+        verify(label, "the page must carry the unreadable-catalog warning");
+        verify(label.visible, "and show it once the scan is over");
+        verify(label.text.indexOf("OneLibrary") >= 0, "naming the catalog it left out: " + label.text);
+    }
+
     // The real-scale case: every track of the committed anonymized library
     // offered back to a stick that lost its cues. The list must open
     // without a stall, because nothing about a waveform is paid for until
