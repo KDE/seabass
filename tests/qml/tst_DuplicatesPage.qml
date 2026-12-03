@@ -291,6 +291,87 @@ TestCase {
         }
     }
 
+    // #202: with the toast shown, its rectangle and the rectangle of the
+    // page's message about the duplicate tracks must not intersect.
+    function rectIn(item, ancestor) {
+        const r = item.mapToItem(ancestor, 0, 0, item.width, item.height);
+        return {x: r.x, y: r.y, width: r.width, height: r.height};
+    }
+
+    function rectsIntersect(a, b) {
+        return a.x < b.x + b.width && b.x < a.x + a.width
+            && a.y < b.y + b.height && b.y < a.y + a.height;
+    }
+
+    function verifyClearOf(page, toast, message, what) {
+        const toastRect = rectIn(toast, page);
+        const messageRect = rectIn(message, page);
+        verify(!rectsIntersect(toastRect, messageRect),
+               what + " is covered by the toast: toast " + JSON.stringify(toastRect)
+               + " vs message " + JSON.stringify(messageRect));
+    }
+
+    function waitForGroup(page) {
+        tryVerify(() => findWhere(page.header, (item) => item.visible && item.text !== undefined
+                                  && /^1 duplicate group/.test(String(item.text))) !== null,
+                  5000, "the scan never reported the fixture's duplicate group");
+        waitForRendering(page);
+    }
+
+    function test_theToastStaysClearOfTheMessage_data() {
+        return [
+            {tag: "960x660", pageWidth: 960, pageHeight: 660},
+            {tag: "960x420", pageWidth: 960, pageHeight: 420},
+            {tag: "520x660", pageWidth: 520, pageHeight: 660},
+        ];
+    }
+
+    function test_theToastStaysClearOfTheMessage(row) {
+        const page = createTemporaryObject(pageComponent, testCase,
+            {width: row.pageWidth, height: row.pageHeight});
+        verify(page, "page did not instantiate");
+        waitForGroup(page);
+        const toast = findChild(page, "savedToast");
+        verify(toast, "the save toast was not found");
+        const message = findChild(page, "duplicatesMessage");
+        verify(message !== null && message.visible, "the message about the duplicate tracks is shown");
+        toast.show("1 group copied");
+        tryCompare(toast, "showing", true);
+        waitForRendering(page);
+        waitForPolish(page);
+        verifyClearOf(page, toast, message,
+            "the message about the duplicate tracks at " + row.pageWidth + "x" + row.pageHeight);
+    }
+
+    // The moment the toast is up for: a save that landed whole, the list
+    // scanned empty, "No duplicate tracks needing attention." showing while
+    // the toast says what was copied. The toast must stay clear of that
+    // message too (#202).
+    function test_theToastStaysClearOfTheEmptyListMessageAfterASave() {
+        const own = artworkFixture.libraryCopy(testCase.fixtureEngineRoot);
+        verify(own.length > 0, "the test's own copy must be made");
+        writeAudio(own, "the same bytes", "the same bytes");
+        const page = createTemporaryObject(pageComponent, testCase, {width: 960, height: 660, enginePath: own});
+        verify(page, "page did not instantiate");
+        waitForGroup(page);
+        mouseClick(stageButton(page));
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(own));
+        tryVerify(() => session.pendingCount > 0, 5000, "Stage All Fixable staged the group");
+        const summary = saveSession(session);
+        verify(summary.written > 0, JSON.stringify(summary));
+        const toast = findChild(page, "savedToast");
+        tryCompare(toast, "showing", true, 5000);
+        const controller = findChild(page, "duplicatesController");
+        tryCompare(controller, "busy", false, 30000);
+        const emptyMessage = findWhere(page, (item) => item.visible
+            && item.text === "No duplicate tracks needing attention.");
+        verify(emptyMessage, "the empty-list message is shown after the save");
+        waitForRendering(page);
+        waitForPolish(page);
+        verifyClearOf(page, toast, emptyMessage, "the empty-list message after a save");
+        verifyClearOf(page, toast, findChild(page, "duplicatesMessage"), "the page message after a save");
+    }
+
     function test_screenshot_data() {
         return test_theActionRowStaysInsideThePage_data();
     }

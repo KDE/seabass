@@ -111,7 +111,12 @@ Page {
         objectName: "savedToast"
         parent: root
         z: 1100
-        anchors.centerIn: parent
+        // Bottom of the page, not the middle (#202): centred, the toast sat
+        // over the message about the duplicate tracks, which is what is
+        // being read when a save's toast comes up.
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.pageMargin
     }
     Connections {
         target: editHost.session
@@ -402,6 +407,7 @@ Page {
         // and Sync Cue Points (same cue copying, but between two catalogs
         // rather than within one).
         Label {
+            objectName: "duplicatesMessage"
             text: "Copies of the same track inside this one library. Pick which copy's cues are right and "
                 + "they are copied onto the other copies. Every copy stays in the catalog. Clean Up "
                 + "Duplicates is where the redundant ones are consolidated away, and the stick's "
