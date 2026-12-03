@@ -180,7 +180,7 @@ public:
 
     static constexpr int DefaultToleranceMs = 20;
     static constexpr int MinimumToleranceMs = 2;
-    static constexpr int MaximumToleranceMs = 100;
+    static constexpr int MaximumToleranceMs = 250;
     // What the page was last left at, or the default.
     static int savedToleranceMs();
 

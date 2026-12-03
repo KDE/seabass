@@ -163,6 +163,12 @@ TestCase {
         compare(o.c.toleranceMs, 2, "never under 2 ms");
         o.c.toleranceMs = 500;
         compare(o.c.toleranceMs, o.c.maximumToleranceMs);
+        compare(o.c.maximumToleranceMs, 250, "the slider runs up to 250 ms");
+        compare(slider.to, 250);
+        o.c.toleranceMs = 250;
+        const fresh = createTemporaryObject(otherControllerComponent, testCase);
+        compare(fresh.toleranceMs, 250, "a saved 250 ms is read back as 250 ms, not clamped down");
+        o.c.toleranceMs = 20;
     }
 
     Component {
