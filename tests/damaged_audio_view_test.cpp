@@ -272,6 +272,31 @@ int main(int argc, char **argv)
                   && gui::damagedAudioLedgerReadsForTesting() == reads + 1,
               "the details use the read the marks made");
 
+        // The marks as the waveform asks for them (marksFor): the same
+        // sentence, and where, in ms; -1 where nothing.
+        {
+            const QVariantMap map = marks.marksFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"));
+            check(map.value(QStringLiteral("remark")).toString()
+                      == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
+                  "marksFor: the sentence");
+            check(map.value(QStringLiteral("damagedAtMs")).toDouble() == 102000.0, "marksFor: damaged at 102000 ms");
+            check(map.value(QStringLiteral("unreadableFromMs")).toDouble() == -1.0, "marksFor: nothing unreadable");
+            const QVariantMap clean = marks.marksFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac"));
+            check(clean.value(QStringLiteral("remark")).toString().isEmpty()
+                      && clean.value(QStringLiteral("damagedAtMs")).toDouble() == -1.0
+                      && clean.value(QStringLiteral("unreadableFromMs")).toDouble() == -1.0,
+                  "marksFor: a clean track: nothing, nowhere");
+            const QVariantMap own = marks.marksFor(QStringLiteral("rekordbox"), otherPioneer, onOther("engine-only.flac"));
+            check(own.value(QStringLiteral("remark")).toString().isEmpty()
+                      && own.value(QStringLiteral("damagedAtMs")).toDouble() == -1.0,
+                  "marksFor: the library rule: nothing where the library has its own grid back");
+            const QVariantMap eng = marks.marksFor(QStringLiteral("engine"), otherEngine, onOther("engine-only.flac"));
+            check(eng.value(QStringLiteral("damagedAtMs")).toDouble() == 30000.0
+                      && eng.value(QStringLiteral("remark")).toString()
+                             == QStringLiteral("Audio damaged at 0:30: the beat grid after it may be off."),
+                  "marksFor: Engine's row: the point and the sentence");
+        }
+
         // A save rewrote the ledger: the clean track is damaged now.
         marked.at(application::normalizedPathKey("Contents/clean.flac")).damagedAudio = "u200000";
         write(other, marked);

@@ -7,6 +7,7 @@
 #include <QFutureWatcher>
 
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -32,12 +33,16 @@ namespace seabass::gui
 struct DamagedAudioLedgerRead
 {
     // What the ledger says of one track with something said: the sentence,
-    // and which libraries hold Seabass's grid of that decode.
+    // which libraries hold Seabass's grid of that decode, and where the
+    // audio is damaged, in ms of the decoded audio (the waveform's marks,
+    // #197); none where the ledger says nothing of that.
     struct Said
     {
         std::string sentence;
         bool inRekordbox = false;
         bool inEngine = false;
+        std::optional<std::int64_t> damagedAtMs;
+        std::optional<std::int64_t> unreadableFromMs;
 
         bool operator==(const Said &) const = default;
     };
@@ -157,9 +162,17 @@ std::shared_ptr<const DamagedAudioLedgerRead> ledgerOf(const std::string &root, 
     for (const auto &[path, entry] : infrastructure::local::readAnalysisLedger(pathFromUtf8(root), &error)) {
         const std::optional<DamagedAudio> damaged = damagedAudioFromLedgerField(entry.damagedAudio);
         if (damaged) {
+            // The ledger keeps whole ms, cut; the seconds are those ms, so
+            // the mark is put exactly where the words say.
+            const auto msOf = [](const std::optional<double> &seconds) {
+                return seconds ? std::optional<std::int64_t>(static_cast<std::int64_t>(std::floor(*seconds * 1000.0)))
+                               : std::nullopt;
+            };
             read->said.emplace(path, DamagedAudioLedgerRead::Said{damagedAudioSentence(*damaged),
                                                                   !entry.rekordboxGrid.empty(),
-                                                                  !entry.engineGrid.empty()});
+                                                                  !entry.engineGrid.empty(),
+                                                                  msOf(damaged->damagedAtSeconds),
+                                                                  msOf(damaged->unreadableFromSeconds)});
         }
     }
     // A read that failed (one cut short by a stick pulled, a file the
@@ -191,23 +204,30 @@ void forgetLedger(const std::string &root)
     ++cacheGenerations()[root];
 }
 
-// What `ledger` says of the track keyed `key` in the library `format`:
-// rekordbox's two libraries share the analysis files, so the grid
-// recorded for rekordbox; any other format, or none, is not one the
-// ledger says anything of.
-std::string remarkIn(const DamagedAudioLedgerRead *ledger, const std::string &format, const std::string &key)
+// What `ledger` says of the track keyed `key` in the library `format`, or
+// null: rekordbox's two libraries share the analysis files, so the grid
+// recorded for rekordbox; any other format, or none, is not one the ledger
+// says anything of.
+const DamagedAudioLedgerRead::Said *saidIn(const DamagedAudioLedgerRead *ledger, const std::string &format,
+                                           const std::string &key)
 {
     if (ledger == nullptr) {
-        return {};
+        return nullptr;
     }
     const auto found = ledger->said.find(key);
     if (found == ledger->said.end()) {
-        return {};
+        return nullptr;
     }
     const bool held = format == "engine"                               ? found->second.inEngine
                       : format == "rekordbox" || format == "onelibrary" ? found->second.inRekordbox
                                                                         : false;
-    return held ? found->second.sentence : std::string();
+    return held ? &found->second : nullptr;
+}
+
+std::string remarkIn(const DamagedAudioLedgerRead *ledger, const std::string &format, const std::string &key)
+{
+    const DamagedAudioLedgerRead::Said *said = saidIn(ledger, format, key);
+    return said ? said->sentence : std::string();
 }
 
 }  // namespace
@@ -294,7 +314,8 @@ DamagedAudioMarks::DamagedAudioMarks(QObject *parent) : QObject(parent)
 
 DamagedAudioMarks::~DamagedAudioMarks() = default;
 
-QString DamagedAudioMarks::remarkFor(const QString &format, const QString &libraryPath, const QString &filePath)
+std::pair<std::shared_ptr<const DamagedAudioLedgerRead>, std::string> DamagedAudioMarks::lookup(
+    const QString &libraryPath, const QString &filePath)
 {
     try {
         const auto [root, key] = rootAndKeyOf(libraryPath.toStdString(), filePath.toStdString());
@@ -305,11 +326,29 @@ QString DamagedAudioMarks::remarkFor(const QString &format, const QString &libra
         if (known == m_known.end() || m_stale.contains(root)) {
             check(root);
         }
-        return known == m_known.end() ? QString()
-                                      : QString::fromStdString(remarkIn(known->second.get(), format.toStdString(), key));
+        return {known == m_known.end() ? nullptr : known->second, key};
     } catch (const std::exception &) {
         return {};
     }
+}
+
+QString DamagedAudioMarks::remarkFor(const QString &format, const QString &libraryPath, const QString &filePath)
+{
+    const auto [read, key] = lookup(libraryPath, filePath);
+    return QString::fromStdString(remarkIn(read.get(), format.toStdString(), key));
+}
+
+QVariantMap DamagedAudioMarks::marksFor(const QString &format, const QString &libraryPath, const QString &filePath)
+{
+    const auto [read, key] = lookup(libraryPath, filePath);
+    const DamagedAudioLedgerRead::Said *said = saidIn(read.get(), format.toStdString(), key);
+    QVariantMap marks;
+    marks.insert(QStringLiteral("remark"), said ? QString::fromStdString(said->sentence) : QString());
+    marks.insert(QStringLiteral("damagedAtMs"),
+                 said && said->damagedAtMs ? static_cast<double>(*said->damagedAtMs) : -1.0);
+    marks.insert(QStringLiteral("unreadableFromMs"),
+                 said && said->unreadableFromMs ? static_cast<double>(*said->unreadableFromMs) : -1.0);
+    return marks;
 }
 
 void DamagedAudioMarks::refresh()

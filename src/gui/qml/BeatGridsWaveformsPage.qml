@@ -186,6 +186,16 @@ Page {
         const oneDecimal = bpm.toFixed(1);
         return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
     }
+    // The damage marks of one file (#197), as the stick's analysis ledger
+    // says them, asked again when that read is in or a save rewrote the
+    // ledger; the rows' waveforms draw them.
+    function damageMarksOf(format, libraryPath, filePath) {
+        DamagedAudioMarks.revision;
+        if (!(filePath || "").length) {
+            return ({});
+        }
+        return DamagedAudioMarks.marksFor(format || "", libraryPath || "", filePath);
+    }
     function toneColor(tone) {
         switch (tone) {
         case "good": return Theme.good;
@@ -930,6 +940,15 @@ Page {
                             // not missing.
                             missingText: trackRow.analysis.ready !== true || trackRow.engineSide.ready !== true
                                 ? "Reading..." : "rekordbox has no analysis of this track"
+                            // Where rekordbox's copy of the track is damaged
+                            // (#197): its own file, the stick's ledger.
+                            readonly property var damageMarks: root.damageMarksOf(trackRow.playTrack.format,
+                                trackRow.playTrack.libraryPath || root.rekordboxPath, trackRow.playTrack.filePath)
+                            damageRemark: rekordboxLane.damageMarks.remark || ""
+                            damageAtMs: rekordboxLane.damageMarks.damagedAtMs !== undefined
+                                ? rekordboxLane.damageMarks.damagedAtMs : -1
+                            damageUnreadableFromMs: rekordboxLane.damageMarks.unreadableFromMs !== undefined
+                                ? rekordboxLane.damageMarks.unreadableFromMs : -1
                             // A click opens rekordbox's waveform zoomed,
                             // as the row's small one does.
                             readonly property bool opensZoom: rekordboxLane.ready && rekordboxLane.hasWaveform
@@ -969,6 +988,15 @@ Page {
                                 : trackRow.engineSide.readFailed === true ? "Engine's analysis could not be read"
                                 : trackRow.engineSide.hasEngineTrack !== true ? "Not in the Engine library"
                                 : "Engine has no waveform for this track"
+                            // Where Engine's own copy of the track is
+                            // damaged (#197): its file in the Engine library.
+                            readonly property var damageMarks: root.damageMarksOf("engine", root.enginePath,
+                                engineLane.zoomTrack.filePath || "")
+                            damageRemark: engineLane.damageMarks.remark || ""
+                            damageAtMs: engineLane.damageMarks.damagedAtMs !== undefined
+                                ? engineLane.damageMarks.damagedAtMs : -1
+                            damageUnreadableFromMs: engineLane.damageMarks.unreadableFromMs !== undefined
+                                ? engineLane.damageMarks.unreadableFromMs : -1
                             // A click opens Engine's own copy of the track
                             // zoomed: its waveform, grid and cues.
                             readonly property var zoomTrack: engineLane.ready && engineLane.hasWaveform
@@ -1072,6 +1100,15 @@ Page {
                             beatsSelected: true
                             beatData: trackRow.analysis.ready === true
                                 ? root.controller.rowBeatTicks(trackRow.analysisId, rowWaveform.width) : []
+                            // Where the track's audio is damaged (#197):
+                            // rekordbox's copy of it, the stick's ledger.
+                            readonly property var damageMarks: root.damageMarksOf(trackRow.playTrack.format,
+                                trackRow.playTrack.libraryPath || root.rekordboxPath, trackRow.playTrack.filePath)
+                            damageRemark: rowWaveform.damageMarks.remark || ""
+                            damageAtMs: rowWaveform.damageMarks.damagedAtMs !== undefined
+                                ? rowWaveform.damageMarks.damagedAtMs : -1
+                            damageUnreadableFromMs: rowWaveform.damageMarks.unreadableFromMs !== undefined
+                                ? rowWaveform.damageMarks.unreadableFromMs : -1
                             readonly property bool opensZoom: rowWaveform.visible
                                 && trackRow.analysis.playable === true && rowWaveform.trackDurationMs > 0
                                 && root.playbackController !== null

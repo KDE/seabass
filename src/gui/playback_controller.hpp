@@ -56,6 +56,11 @@ class PlaybackController : public QObject
     // The library the loaded track came from. An id names a track only
     // within one: two sticks of one format both have a track 42.
     Q_PROPERTY(QString currentLibraryPath READ currentLibraryPath NOTIFY trackChanged)
+    // The loaded track's file on its stick, empty for none (a streaming
+    // source, a track that failed to load): what a view that shows the
+    // track asks of the stick's analysis ledger (DamagedAudioMarks), for
+    // the damage marks on its waveform.
+    Q_PROPERTY(QString currentFilePath READ currentFilePath NOTIFY trackChanged)
     Q_PROPERTY(QString title READ title NOTIFY trackChanged)
     Q_PROPERTY(QString artist READ artist NOTIFY trackChanged)
     Q_PROPERTY(QString artworkPath READ artworkPath NOTIFY trackChanged)
@@ -165,6 +170,7 @@ public:
     QString currentFormat() const { return m_currentFormat; }
     QString currentSourceId() const { return m_currentSourceId; }
     QString currentLibraryPath() const { return m_currentLibraryPath; }
+    QString currentFilePath() const { return m_currentFilePath; }
     QString title() const { return m_title; }
     QString artist() const { return m_artist; }
     QString artworkPath() const { return m_artworkPath; }

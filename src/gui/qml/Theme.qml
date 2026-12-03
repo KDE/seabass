@@ -201,6 +201,11 @@ QtObject {
     // How much of the ground lies over the part of a zoomed waveform
     // already played: the part ahead of the playhead is what a DJ reads.
     readonly property real waveformPlayedShade: 0.45
+    // Where a track's audio is damaged, on its waveform (#197): the
+    // stretch from where it is unreadable to the end shaded, in the danger
+    // colour at this opacity, so the bars still show through it, over
+    // every waveform look, in both themes.
+    readonly property real waveformDamageShadeOpacity: 0.28
     // How long the player bar takes to blend from one track to the next.
     readonly property int playerBlendDuration: 250
     function mix(a, b, t) {

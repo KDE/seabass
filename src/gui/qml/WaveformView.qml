@@ -70,6 +70,9 @@ Canvas {
     // (the details pane, the zoomed popup) says so with a hand.
     property int pointerShape: Qt.ArrowCursor
     property string hoveredCueText: ""
+    // The damage remark under the pointer (set as hoveredCueText is, from
+    // damageTextAt()); the tooltip says it over a cue's own words.
+    property string hoveredDamageText: ""
     // -1 (default) renders every cue identically, today's behavior. A
     // real ms value instead dims every OTHER cue -- e.g.
     // LibraryConsistencyPage highlighting the one memory cue at 0:00
@@ -83,6 +86,22 @@ Canvas {
     // backup stores no waveforms, and a row that shows cues without one
     // says so rather than looking broken.
     property string missingText: ""
+    // What Seabass said of the track's damaged audio when it analysed it
+    // (#197), as DamagedAudioMarks.marksFor() hands it over: the sentence
+    // the hover says, and where in the track, in ms: damageAtMs a point
+    // the audio is damaged at, damageUnreadableFromMs a point it is
+    // unreadable from. -1 for neither, and an empty remark for nothing
+    // said. Drawn over the bars: a thin marker in the danger colour at
+    // the point, the stretch from the unreadable point to the end of the
+    // track shaded.
+    property string damageRemark: ""
+    property real damageAtMs: -1
+    property real damageUnreadableFromMs: -1
+    readonly property bool hasDamage: root.damageRemark.length > 0
+        && (root.damageAtMs >= 0 || root.damageUnreadableFromMs >= 0)
+    // A screen reader gets the damage sentence too, not only the hover
+    // tooltip: while there is damage, the description carries it.
+    Accessible.description: root.hasDamage ? root.damageRemark : ""
     readonly property bool hasWaveform: root.byteColumns > 0 || (root.waveformData && root.waveformData.length > 0)
     // Place the cues even when the track's length is unknown, against a
     // span taken from the cues themselves (the last cue or loop end plus
@@ -284,6 +303,9 @@ Canvas {
     onBarOpacityChanged: requestPaint()
     onCueDataChanged: overlayLayer.requestPaint()
     onHighlightCuePositionMsChanged: overlayLayer.requestPaint()
+    onDamageRemarkChanged: overlayLayer.requestPaint()
+    onDamageAtMsChanged: overlayLayer.requestPaint()
+    onDamageUnreadableFromMsChanged: overlayLayer.requestPaint()
 
     // Hit-tests cueData against a canvas-space x coordinate for the hover
     // tooltip -- a loop's whole span is a hit target (matching the wash's
@@ -315,6 +337,23 @@ Canvas {
                 }
                 return (cue.comment && cue.comment.length > 0) ? title + ": “" + cue.comment + "”" : title;
             }
+        }
+        return "";
+    }
+
+    // Hit-tests the damage marks against a canvas-space x for the hover
+    // tooltip, the same as cueTextAt(): the unreadable stretch runs from
+    // its point to the end of the view, the marker's thin line gets a
+    // wider forgiving band, as a cue's does.
+    function damageTextAt(mouseX) {
+        if (!root.hasDamage) {
+            return "";
+        }
+        if (root.damageUnreadableFromMs >= 0 && mouseX >= root.xAt(root.damageUnreadableFromMs) - 3) {
+            return root.damageRemark;
+        }
+        if (root.damageAtMs >= 0 && Math.abs(mouseX - root.xAt(root.damageAtMs)) <= 8) {
+            return root.damageRemark;
         }
         return "";
     }
@@ -879,6 +918,34 @@ Canvas {
                 ctx.closePath();
                 ctx.fill();
             }
+
+            // The damage marks (#197), over everything, full height
+            // including the ruler lane, so they stand out of the bars in
+            // every look: the stretch from where the audio is unreadable
+            // to the end of the track shaded in the danger colour, with a
+            // solid edge where it starts, and a thin marker at a point the
+            // audio is damaged at.
+            if (root.hasDamage) {
+                const danger = Theme.danger;
+                const ink = "rgba(" + Math.round(danger.r * 255) + "," + Math.round(danger.g * 255) + ","
+                    + Math.round(danger.b * 255) + ",";
+                if (root.damageUnreadableFromMs >= 0) {
+                    const x0 = Math.min(w, root.at(Math.max(0, root.xAt(root.damageUnreadableFromMs))));
+                    if (x0 < w) {
+                        ctx.fillStyle = ink + Theme.waveformDamageShadeOpacity + ")";
+                        ctx.fillRect(x0, 0, w - x0, h2);
+                        ctx.fillStyle = String(danger);
+                        ctx.fillRect(x0, 0, root.thick(2), h2);
+                    }
+                }
+                if (root.damageAtMs >= 0) {
+                    const x = root.at(root.xAt(root.damageAtMs));
+                    if (x >= 0 && x < w) {
+                        ctx.fillStyle = String(danger);
+                        ctx.fillRect(x, 0, root.thick(2), h2);
+                    }
+                }
+            }
         }
     }
 
@@ -918,11 +985,15 @@ Canvas {
         readonly property bool explainLength: root.lengthUnknown && root.hoveredCueText.length === 0
         readonly property string lengthText: "Track length unknown: cues are spaced by their times, up to the last one."
         ToolTip.visible: containsMouse && pressX < 0
-            && (noWaveformYet || explainMissing || explainLength || root.hoveredCueText.length > 0)
+            && (noWaveformYet || root.hoveredDamageText.length > 0 || explainMissing || explainLength
+                || root.hoveredCueText.length > 0)
         readonly property string toolTipText: noWaveformYet
             ? "No waveform yet: Engine OS generates this the first time the track is loaded on the hardware."
-            : (explainMissing ? (explainLength ? root.missingText + ". " + lengthText : root.missingText)
-                              : (explainLength ? lengthText : root.hoveredCueText))
+            // Both a damage mark and a cue under the pointer: the damage
+            // sentence wins over the cue's own words.
+            : (root.hoveredDamageText.length > 0 ? root.hoveredDamageText
+               : (explainMissing ? (explainLength ? root.missingText + ". " + lengthText : root.missingText)
+                                 : (explainLength ? lengthText : root.hoveredCueText)))
         ToolTip.text: toolTipText
 
         onPositionChanged: (mouse) => {
@@ -931,6 +1002,7 @@ Canvas {
                 overlayLayer.requestPaint();
             } else {
                 root.hoveredCueText = root.cueTextAt(mouse.x);
+                root.hoveredDamageText = root.damageTextAt(mouse.x);
             }
         }
         onPressed: (mouse) => {
@@ -954,6 +1026,9 @@ Canvas {
             dragX = -1;
             overlayLayer.requestPaint();
         }
-        onExited: root.hoveredCueText = ""
+        onExited: {
+            root.hoveredCueText = ""
+            root.hoveredDamageText = ""
+        }
     }
 }

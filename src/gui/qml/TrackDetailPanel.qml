@@ -814,6 +814,16 @@ Pane {
                 && panel.trackFilePath.length > 0 && waveformView.trackDurationMs > 0
             pointerShape: opensZoom ? Qt.PointingHandCursor : Qt.ArrowCursor
             gridStyle: "ruler"
+            // Where the track's audio is damaged, from the stick's ledger
+            // read the note above and the cover's patch read (#197); asked
+            // again when that read is in or a save rewrote the ledger.
+            readonly property var damageMarks: (DamagedAudioMarks.revision,
+                DamagedAudioMarks.marksFor(panel.trackFormat || "", panel.trackLibraryPath || "",
+                                            panel.trackFilePath || ""))
+            damageRemark: waveformView.damageMarks.remark || ""
+            damageAtMs: waveformView.damageMarks.damagedAtMs !== undefined ? waveformView.damageMarks.damagedAtMs : -1
+            damageUnreadableFromMs: waveformView.damageMarks.unreadableFromMs !== undefined
+                ? waveformView.damageMarks.unreadableFromMs : -1
             onPositionClicked: (ms) => {
                 if (waveformView.opensZoom) {
                     const track = {format: panel.trackFormat, libraryPath: panel.trackLibraryPath,

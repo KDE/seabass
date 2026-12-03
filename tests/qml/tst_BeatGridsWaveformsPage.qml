@@ -2626,4 +2626,56 @@ TestCase {
         }
         realPlayback.stop();
     }
+
+    // A row's waveforms mark where the track's audio is damaged (#197):
+    // the small row waveform and, opened, both comparison lanes, each
+    // asked of the stick's ledger for its own side's file, as the cover's
+    // patch is. A track whose Engine row has its own grid back shows
+    // nothing on Engine's lane.
+    function test_theRowWaveformsMarkTheDamagedTrack() {
+        const stick = t73();
+        const o = openOn(stick, {playbackController: realPlayback});
+        showPlaylist(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        const row = delegateInView(o.page, b04);
+        const sourceView = rowWaveformOf(row);
+        // Before anything is said, no marks.
+        compare(sourceView.damageRemark, "");
+        compare(sourceView.damageAtMs, -1);
+
+        // The ledger says B04's file is damaged at 1:42, and that Engine
+        // has its own grid back of that decode (as a restore leaves it):
+        // a save would have written it, so the rows are told to ask again,
+        // as Main.qml does.
+        const rb = o.c.zoomTrack(b04);
+        verify(rb.filePath.length > stick.length, "the row names its file");
+        verify(stickFixture.writeAnalysisLedger(stick, [
+            {path: rb.filePath.substring(stick.length), damagedAudio: "d102000", engineGrid: false},
+        ]));
+        DamagedAudioMarks.refresh();
+        tryCompare(sourceView, "damageRemark", "Audio damaged at 1:42: the beat grid after it may be off.", 10000,
+                   "the row waveform's sentence");
+        tryCompare(sourceView, "damageAtMs", 102000, 10000, "the marker's time");
+        if (screenshotDir) {
+            waitForRendering(o.page);
+            grabImage(o.page).save(screenshotDir + "/BeatGridsWaveformsPage-damage-row.png");
+        }
+
+        // Opened: rekordbox's lane is marked (its library still holds
+        // Seabass's grid), Engine's is not (it has its own back).
+        clickOn(findChild(row, "rowTitle"));
+        compare(row.expanded, true);
+        const rekordbox = findChild(row, "comparisonRekordbox");
+        const engine = findChild(row, "comparisonEngine");
+        tryVerify(() => o.c.engineAnalysis(b04).ready === true, 30000, "Engine's side is read");
+        tryCompare(rekordbox, "damageRemark", "Audio damaged at 1:42: the beat grid after it may be off.", 10000,
+                   "rekordbox's lane is marked");
+        tryCompare(rekordbox, "damageAtMs", 102000, 10000);
+        tryCompare(engine, "damageRemark", "", 10000, "Engine has its own grid back: no mark on its lane");
+        compare(engine.damageAtMs, -1);
+        if (screenshotDir) {
+            waitForRendering(o.page);
+            grabImage(o.page).save(screenshotDir + "/BeatGridsWaveformsPage-damage-open.png");
+        }
+    }
 }

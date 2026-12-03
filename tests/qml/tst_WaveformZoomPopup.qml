@@ -49,6 +49,10 @@ TestCase {
             property string currentFormat: "rekordbox"
             property string currentSourceId: "7"
             property string currentLibraryPath: "/fixture/PIONEER"
+            // The loaded track's file, as the real player reports it
+            // (PlaybackController.currentFilePath): what the damage marks
+            // are asked of (#197).
+            property string currentFilePath: ""
             property string title: "Major Tom"
             property string artist: "DJ Amador"
             property real duration: testCase.trackMs
@@ -2578,5 +2582,208 @@ TestCase {
         compare(player.calls.slice(calls).indexOf("seek"), -1, "the other track stays at its start");
         compare(player.position, 0);
         compare(popup.attached, true, "and is followed");
+    }
+
+    // ---- The damage marks (#197) --------------------------------------
+
+    // A scratch stick whose ledger says a.mp3 is damaged at 1:42 and
+    // g.mp3 unreadable from 3:00.
+    readonly property string damageSentence: "Audio damaged at 1:42: the beat grid after it may be off."
+    readonly property string unreadableSentence: "Audio unreadable from 3:00: analysed up to there."
+    function damageStick() {
+        const stick = stickFixture.scratchDirectory();
+        verify(stick.length > 0);
+        verify(stickFixture.makeDirectory(stick + "/PIONEER"));
+        verify(stickFixture.writeAnalysisLedger(stick, [
+            {path: "Contents/a.mp3", damagedAudio: "d102000"},
+            {path: "Contents/g.mp3", damagedAudio: "u180000"},
+        ]));
+        return stick;
+    }
+
+    function distance(a, b) {
+        return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b);
+    }
+
+    // The popup carries the loaded track's marks, every tile draws them,
+    // and at several zooms the marker is drawn in the tile that shows
+    // 1:42, at (102000 - tileStart) * tileWidth / tileSpan -- and not in
+    // a tile entirely before it.
+    function test_thePopupMarksTheDamagedTrackAtSeveralZooms() {
+        const stick = damageStick();
+        const player = makeFakePlayer({currentLibraryPath: stick + "/PIONEER",
+                                       currentFilePath: stick + "/Contents/a.mp3"});
+        const popup = openLoaded(player);
+        tryCompare(popup, "damageRemark", damageSentence, 10000, "the popup's remark is the sentence");
+        tryCompare(popup, "damageAtMs", 102000, 10000, "the point");
+        compare(popup.damageUnreadableFromMs, -1);
+        compare(area(popup).Accessible.description, damageSentence,
+                "a screen reader gets the sentence off the waveform area too");
+        waitForTiles(popup);
+        for (const tile of tiles(popup)) {
+            compare(tile.damageAtMs, 102000, "every tile carries the mark");
+            compare(tile.damageRemark, damageSentence, "and its sentence");
+        }
+        for (const bars of [120, 16, 8, 4]) {
+            popup.setSpan(bars * popup.barMs);
+            popup.attached = false;
+            popup.manualMs = 102000;
+            waitForPolish(testCase.Window.window);
+            waitForTiles(popup);
+            const hit = tiles(popup).find((t) => t.viewStartMs <= 102000 && 102000 < t.viewStartMs + t.viewSpanMs);
+            verify(hit !== undefined, bars + " bars: a tile shows 1:42");
+            const xInTile = (102000 - hit.viewStartMs) * hit.width / hit.viewSpanMs;
+            const image = grabImage(testCase);
+            const p = hit.mapToItem(testCase, xInTile, hit.height / 2);
+            let found = false;
+            for (let dx = -2; dx <= 3 && !found; ++dx) {
+                found = distance(PixelScale.pixel(image, testCase, p.x + dx, p.y), Theme.danger) < 0.25;
+            }
+            verify(found, bars + " bars: the marker drawn at tile x " + xInTile + " (scene " + p.x + ")");
+            const before = tiles(popup).find((t) => t.viewStartMs + t.viewSpanMs <= 102000);
+            if (before !== undefined) {
+                const q = before.mapToItem(testCase, before.width / 2, before.height / 2);
+                verify(distance(PixelScale.pixel(image, testCase, q.x, q.y), Theme.danger) >= 0.25,
+                       bars + " bars: no marker in a tile entirely before the damage");
+            }
+            if (bars === 16 && screenshotDir && screenshotDir.length > 0) {
+                image.save(screenshotDir + "/waveform-zoom-damage-marker.png");
+            }
+        }
+    }
+
+    // Unreadable from 3:00: the tiles from there on are shaded to the
+    // end of the track, the ones before are not.
+    function test_thePopupShadesTheUnreadableStretch() {
+        const stick = damageStick();
+        const player = makeFakePlayer({currentLibraryPath: stick + "/PIONEER",
+                                       currentFilePath: stick + "/Contents/g.mp3"});
+        const popup = openLoaded(player);
+        tryCompare(popup, "damageRemark", unreadableSentence, 10000);
+        tryCompare(popup, "damageUnreadableFromMs", 180000, 10000);
+        compare(popup.damageAtMs, -1);
+        popup.setSpan(testCase.trackMs);   // the whole track across
+        popup.attached = false;
+        popup.manualMs = 120000;           // so 3:00 and past it are in view
+        waitForPolish(testCase.Window.window);
+        waitForTiles(popup);
+        const a = area(popup);
+        const image = grabImage(testCase);
+        // Just under the ruler lane, above the quiet bars: the shade over
+        // the ground there reads as the danger colour.
+        const y = a.mapToItem(testCase, 0, Theme.beatRulerMaximumHeight + 4).y;
+        const at = (ms) => {
+            const x = a.mapToItem(testCase, popup.stripX + ms * popup.pxPerMs, 0).x;
+            return PixelScale.pixel(image, testCase, x, y);
+        };
+        const ground = at(60000);
+        const shaded = at(200000);
+        verify(shaded.r - shaded.g > 0.04 && distance(shaded, ground) > 0.03,
+               "shaded past 3:00: " + shaded.r + "," + shaded.g + "," + shaded.b);
+        const before = at(150000);
+        verify(!(before.r - before.g > 0.04) || distance(before, ground) < 0.03,
+               "not shaded before it: " + before.r + "," + before.g + "," + before.b);
+        if (screenshotDir && screenshotDir.length > 0) {
+            image.save(screenshotDir + "/waveform-zoom-damage-stretch.png");
+        }
+    }
+
+    // Hovering the marker in the popup says the same sentence as the
+    // track's details.
+    function test_thePopupTooltipSaysTheSentence() {
+        const stick = damageStick();
+        const player = makeFakePlayer({currentLibraryPath: stick + "/PIONEER",
+                                       currentFilePath: stick + "/Contents/a.mp3"});
+        const popup = openLoaded(player);
+        tryCompare(popup, "damageRemark", damageSentence, 10000);
+        popup.setSpan(16 * popup.barMs);
+        popup.attached = false;
+        popup.manualMs = 102000;
+        waitForPolish(testCase.Window.window);
+        waitForTiles(popup);
+        const a = area(popup);
+        const markerX = popup.stripX + 102000 * popup.pxPerMs;
+        mouseMove(a, markerX, a.height / 2);
+        tryVerify(() => a.ToolTip.visible, 3000, "the tooltip shows over the marker");
+        compare(a.ToolTip.text, damageSentence, "its text is the sentence");
+        mouseMove(a, popup.stripX + 10000 * popup.pxPerMs, a.height / 2);
+        tryCompare(popup, "hoveredDamageText", "", 2000, "away from the marker, no damage text");
+        tryVerify(() => !a.ToolTip.visible, 3000, "the tooltip goes");
+        // Nothing is pending that could show it again -- the pointer is
+        // off the mark and the text is gone -- so only the clock can say
+        // it stays gone.
+        wait(200);
+        verify(!a.ToolTip.visible, "and stays gone");
+    }
+
+    // Both sides stacked: hovering a lane's mark says that lane's own
+    // sentence -- a.mp3's "damaged at 1:42" in a.mp3's lane, g.mp3's
+    // "unreadable from 3:00" in g.mp3's -- and the other lane's mark
+    // position shows nothing, not the loaded track's sentence.
+    function test_bothSidesHoverSaysEachLanesOwnSentence() {
+        const stick = damageStick();
+        const library = stick + "/PIONEER";
+        const sideTrack = (sourceId, file) => ({format: "rekordbox", libraryPath: library, sourceId: sourceId,
+                                                 filePath: stick + "/Contents/" + file, title: file, artist: ""});
+        const side = (label, track) => ({label: label, available: true, look: "rekordbox-3band",
+            columns: columnsOf(230, 128, 51).columns, msPerColumn: 1000 / 150, startMs: 0,
+            ticksAt: (durationMs, widthPx) => BeatGridTicks.layout(testCase.grid(0, durationMs), durationMs, widthPx).ticks,
+            track: track});
+        const player = makeFakePlayer({currentLibraryPath: library,
+                                       currentFilePath: stick + "/Contents/a.mp3"});
+        const popup = makePopup(player);
+        popup.sides = [side("a.mp3", sideTrack("7", "a.mp3")), side("g.mp3", sideTrack("9", "g.mp3"))];
+        popup.wantBoth = true;
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        tryCompare(popup, "showingBoth", true, 5000, "both sides stacked");
+        const lanes = lanesOf(popup);
+        compare(lanes.length, 2, "two lanes");
+        // Each lane carries its own file's marks.
+        tryVerify(() => popup.lanes[0].damage.remark === damageSentence
+                   && popup.lanes[0].damage.damagedAtMs === 102000, 10000,
+                   "a.mp3's lane: the marker at 1:42 with its sentence");
+        tryVerify(() => popup.lanes[1].damage.remark === unreadableSentence
+                   && popup.lanes[1].damage.unreadableFromMs === 180000, 10000,
+                   "g.mp3's lane: unreadable from 3:00 with its sentence");
+        popup.setSpan(16 * popup.barMs);
+        popup.attached = false;
+        popup.manualMs = 102000;
+        waitForPolish(testCase.Window.window);
+        waitForTiles(popup);
+        const a = area(popup);
+        const top = lanes[0];
+        const bottom = lanes[1];
+        const yTop = top.y + top.height / 2;
+        const yBottom = bottom.y + bottom.height / 2;
+        const xAt = (ms) => popup.stripX + ms * popup.pxPerMs;
+        // a.mp3's marker hovered in a.mp3's lane: a.mp3's sentence.
+        mouseMove(a, xAt(102000), yTop);
+        tryCompare(popup, "hoveredDamageText", damageSentence, 3000,
+                   "a.mp3's lane over its own mark: its own sentence");
+        tryVerify(() => a.ToolTip.visible, 3000, "the tooltip shows over a.mp3's marker");
+        compare(a.ToolTip.text, damageSentence, "its text is a.mp3's sentence");
+        // The same position in g.mp3's lane: 1:42 is before its 3:00, so nothing.
+        mouseMove(a, xAt(102000), yBottom);
+        tryCompare(popup, "hoveredDamageText", "", 3000,
+                   "g.mp3's lane over a.mp3's mark position: no sentence");
+        tryVerify(() => !a.ToolTip.visible, 3000, "no tooltip there");
+        // g.mp3's stretch hovered in g.mp3's lane: g.mp3's sentence. (Off
+        // the area first: a tooltip does not show again while the pointer
+        // never left the item.)
+        popup.manualMs = 180000;
+        waitForPolish(testCase.Window.window);
+        waitForTiles(popup);
+        mouseMove(popup.contentItem, 10, 10);
+        mouseMove(a, xAt(180000), yBottom);
+        tryCompare(popup, "hoveredDamageText", unreadableSentence, 3000,
+                   "g.mp3's lane over its own stretch: its own sentence");
+        tryVerify(() => a.ToolTip.visible, 3000, "the tooltip shows over g.mp3's stretch");
+        compare(a.ToolTip.text, unreadableSentence, "its text is g.mp3's sentence");
+        // The same position in a.mp3's lane: no mark there, so nothing.
+        mouseMove(a, xAt(180000), yTop);
+        tryCompare(popup, "hoveredDamageText", "", 3000,
+                   "a.mp3's lane over g.mp3's stretch position: no sentence");
+        tryVerify(() => !a.ToolTip.visible, 3000, "no tooltip there either");
     }
 }

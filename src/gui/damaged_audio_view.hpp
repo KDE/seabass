@@ -7,12 +7,14 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QVariantMap>
 
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 
 #include "gui/async_request.hpp"
 
@@ -84,15 +86,16 @@ private:
 };
 
 // For the track rows, one for the whole app: the badge on a track's cover
-// (PlayableCover) asks remarkFor() with its row's library and file. The
-// answer comes from memory, the same as damagedAudioRemarkOf() would give,
-// and never touches the stick: a stick not read yet answers "" at once and
-// starts one read of its ledger off the GUI thread, shared with the
-// details (the same cache), and `revision` moves when it is in so the rows
-// ask again. A save rewrites the ledger: refresh() (Main.qml, after every
-// save; and when a stick's contents were replaced) has the rows ask again,
-// and each stick asked for is read once more off the GUI thread (whatever
-// its file's size and time: a rewrite can keep both on FAT32), a read under
+// (PlayableCover) asks remarkFor() with its row's library and file, and a
+// waveform view asks marksFor() with the track it shows. The answer comes
+// from memory, the same as damagedAudioRemarkOf() would give, and never
+// touches the stick: a stick not read yet answers "" at once and starts
+// one read of its ledger off the GUI thread, shared with the details (the
+// same cache), and `revision` moves when it is in so the rows ask again.
+// A save rewrites the ledger: refresh() (Main.qml, after every save; and
+// when a stick's contents were replaced) has the rows ask again, and each
+// stick asked for is read once more off the GUI thread (whatever its
+// file's size and time: a rewrite can keep both on FAT32), a read under
 // way followed by another, and its rows redrawn only if it says something
 // else. A stick that goes away is forgotten, and a read of it still under
 // way is dropped when it ends.
@@ -111,6 +114,10 @@ public:
 
     // damagedAudioRemarkOf() from memory: the sentence, or "".
     Q_INVOKABLE QString remarkFor(const QString &format, const QString &libraryPath, const QString &filePath);
+    // The same, with where (#197): {"remark", "damagedAtMs",
+    // "unreadableFromMs"}, the times in ms of the decoded audio, or -1
+    // where nothing is said of them. A waveform draws the mark from these.
+    Q_INVOKABLE QVariantMap marksFor(const QString &format, const QString &libraryPath, const QString &filePath);
     Q_INVOKABLE void refresh();
 
     int checksUnderwayForTesting() const { return static_cast<int>(m_checking.size()); }
@@ -119,6 +126,11 @@ signals:
     void revisionChanged();
 
 private:
+    // The stick's read asked for and the file's key in its ledger; a null
+    // read for a stick not read yet (its check is under way) or a file off
+    // every stick.
+    std::pair<std::shared_ptr<const DamagedAudioLedgerRead>, std::string> lookup(const QString &libraryPath,
+                                                                                  const QString &filePath);
     void check(const std::string &root);
     void take(const std::string &root, std::shared_ptr<const DamagedAudioLedgerRead> read);
     void forgetBelow(const QString &mountPoint);

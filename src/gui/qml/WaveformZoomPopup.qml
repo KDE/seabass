@@ -594,6 +594,66 @@ SeabassDialog {
         }
     }
 
+    // ---- The damage marks (#197) --------------------------------------
+
+    // What the stick's analysis ledger says of one file, as
+    // DamagedAudioMarks.marksFor() gives it: the sentence, and where in
+    // ms; asked again when the read is in or a save rewrote the ledger.
+    function marksOfTrack(track) {
+        DamagedAudioMarks.revision;
+        if (!track || !(track.filePath || "").length) {
+            return ({});
+        }
+        return DamagedAudioMarks.marksFor(track.format || "", track.libraryPath || "", track.filePath);
+    }
+    // The loaded track's marks: every lane of the single view draws them,
+    // and the hover over the area says the sentence.
+    readonly property var damageMarks: root.controller && root.controller.hasTrack === true
+        ? root.marksOfTrack({format: root.controller.currentFormat || "",
+                            libraryPath: root.controller.currentLibraryPath || "",
+                            filePath: root.controller.currentFilePath || ""})
+        : ({})
+    readonly property string damageRemark: root.damageMarks.remark || ""
+    readonly property real damageAtMs: root.damageMarks.damagedAtMs !== undefined ? root.damageMarks.damagedAtMs : -1
+    readonly property real damageUnreadableFromMs: root.damageMarks.unreadableFromMs !== undefined
+        ? root.damageMarks.unreadableFromMs : -1
+    // The lane under the pointer: with both sides, the one the pointer's
+    // y falls in; the only lane otherwise, whose marks are the loaded
+    // track's.
+    readonly property int hoveredLane: {
+        const count = Math.max(1, root.lanes.length);
+        if (!root.showingBoth || count < 2) {
+            return 0;
+        }
+        const y = damageHover.point.position.y;
+        return Math.max(0, Math.min(count - 1, Math.floor(y * count / Math.max(1, area.height))));
+    }
+    // The marks of the lane under the pointer: each side's file has its
+    // own, so the sentence said is that lane's, not the loaded track's.
+    readonly property var hoveredDamageMarks: {
+        const lane = root.lanes[root.hoveredLane];
+        return (lane && lane.damage) || root.damageMarks;
+    }
+    // The remark under the pointer: the lane's marker's band a little of
+    // time wide, the unreadable stretch from its point on.
+    readonly property string hoveredDamageText: {
+        const marks = root.hoveredDamageMarks;
+        const remark = marks.remark || "";
+        if (damageHover.hovered && remark.length > 0 && root.pxPerMs > 0) {
+            const ms = (damageHover.point.position.x - root.stripX) / root.pxPerMs;
+            const tol = 8 / root.pxPerMs;
+            if (marks.unreadableFromMs !== undefined && marks.unreadableFromMs >= 0
+                    && ms >= marks.unreadableFromMs - tol) {
+                return remark;
+            }
+            if (marks.damagedAtMs !== undefined && marks.damagedAtMs >= 0
+                    && Math.abs(ms - marks.damagedAtMs) <= tol) {
+                return remark;
+            }
+        }
+        return "";
+    }
+
     // What each lane draws: the track the player has, a view of it, or
     // every side.
     readonly property var lanes: {
@@ -610,6 +670,7 @@ SeabassDialog {
                 ticks: root.showing && viewedWidthPx > 0 && viewed.ticksAt
                     ? viewed.ticksAt(root.durationMs, viewedWidthPx) : [],
                 cues: root.controller ? root.controller.cues : [],
+                damage: root.damageMarks,
             }];
         }
         if (!root.showingBoth) {
@@ -621,6 +682,7 @@ SeabassDialog {
                 waveform: root.hasDetail || !root.controller ? [] : root.controller.waveform,
                 ticks: root.ticks,
                 cues: root.controller ? root.controller.cues : [],
+                damage: root.damageMarks,
             }];
         }
         const widthPx = root.durationMs * root.pxPerMs;
@@ -642,6 +704,8 @@ SeabassDialog {
             // track's, whatever grid is drawn under them.
             cues: (i === root.loadedSide || (side.viewOnly === true && root.loadedSide >= 0)) && root.controller
                 ? root.controller.cues : [],
+            // Each side's own file, so its own marks.
+            damage: root.marksOfTrack(side.track),
         }));
     }
 
@@ -780,6 +844,10 @@ SeabassDialog {
         Item {
             id: area
             objectName: "zoomArea"
+            // A screen reader gets the damage sentence too, not only the
+            // hover tooltip: while the loaded track has damage, the
+            // description carries it.
+            Accessible.description: root.damageRemark.length > 0 ? root.damageRemark : ""
             Layout.fillWidth: true
             // Taller with both sides, each half a lane of its own.
             Layout.preferredHeight: root.showingBoth ? Theme.scaled(320) : Theme.scaled(200)
@@ -871,6 +939,14 @@ SeabassDialog {
                                 unplayedOpacity: 1
                                 cueData: tileView.lane.cues || []
                                 progress: -1
+                                // The damage marks of this lane's track
+                                // (#197): the marker or the shaded
+                                // stretch, drawn over the bars.
+                                damageRemark: (tileView.lane.damage || ({})).remark || ""
+                                damageAtMs: (tileView.lane.damage || ({})).damagedAtMs !== undefined
+                                    ? tileView.lane.damage.damagedAtMs : -1
+                                damageUnreadableFromMs: (tileView.lane.damage || ({})).unreadableFromMs !== undefined
+                                    ? tileView.lane.damage.unreadableFromMs : -1
                             }
                         }
                     }
@@ -892,6 +968,14 @@ SeabassDialog {
                     }
                 }
             }
+
+            // The damage marks' tooltip (#197): hovering the marker or the
+            // shaded stretch says the hovered lane's sentence -- with both
+            // sides, that lane's own file's, not the loaded track's.
+            HoverHandler { id: damageHover }
+            ToolTip.visible: root.hoveredDamageText.length > 0
+            ToolTip.delay: 400
+            ToolTip.text: root.hoveredDamageText
 
             // "This position": fixed, the waveform moves under it.
             Rectangle {

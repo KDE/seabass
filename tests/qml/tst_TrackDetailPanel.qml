@@ -443,4 +443,42 @@ TestCase {
             settings.correctMp3CueTiming = was;
         }
     }
+
+    // The pane's waveform marks where the track's audio is damaged (#197):
+    // the marker's time and the sentence come from the stick's ledger, as
+    // the cover's patch reads them, for the track shown; a clean track
+    // shows nothing.
+    function test_theWaveformMarksTheDamagedTrack() {
+        const stick = stickFixture.scratchDirectory();
+        verify(stick.length > 0);
+        verify(stickFixture.makeDirectory(stick + "/PIONEER"));
+        verify(stickFixture.writeAnalysisLedger(stick, [
+            {path: "Contents/a.mp3", damagedAudio: "d102000"},
+            {path: "Contents/b.mp3", damagedAudio: "-"},
+        ]));
+        const panel = makePanel();
+        panel.format = "rekordbox";
+        panel.libraryPath = stick + "/PIONEER";
+        const view = findChild(panel, "trackDetailPanelWaveform");
+        verify(view !== null);
+
+        const damaged = makeDelegate();
+        damaged.filePath = stick + "/Contents/a.mp3";
+        panel.showFor(damaged);
+        tryCompare(view, "damageRemark", "Audio damaged at 1:42: the beat grid after it may be off.", 10000,
+                   "the waveform's sentence for the damaged track");
+        tryCompare(view, "damageAtMs", 102000, 10000, "the marker's time");
+        compare(view.damageUnreadableFromMs, -1);
+        if (typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(panel);
+            grabImage(panel).save(screenshotDir + "/track-detail-panel-damage.png");
+        }
+
+        const intact = makeDelegate();
+        intact.sourceId = "43";
+        intact.filePath = stick + "/Contents/b.mp3";
+        panel.showFor(intact);
+        tryCompare(view, "damageRemark", "", 10000, "nothing for the clean track");
+        compare(view.damageAtMs, -1, "no marker");
+    }
 }
