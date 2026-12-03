@@ -47,6 +47,13 @@ class EditSessionRegistry : public QObject
     // Read only; the window asks it to tell a listen pass running alone
     // from one running beside another write.
     Q_PROPERTY(int writesRunning READ writesRunning NOTIFY stateChanged)
+    // The kind of activity holding a library right now, which the process
+    // guard's warning words itself by (DjSoftwareGuardController): "staged"
+    // when a session has the user's changes staged (lock held or dirty),
+    // "operation" when only a write runs that staged nothing of the user's
+    // (a direct write: the Matching listen pass, stick backup, clone, ...),
+    // "" when nothing holds.
+    Q_PROPERTY(QString holdingActivity READ holdingActivity NOTIFY stateChanged)
     Q_PROPERTY(bool anyDirty READ anyDirty NOTIFY stateChanged)
     Q_PROPERTY(QStringList lockedByOther READ lockedByOther NOTIFY locksChanged)
     Q_PROPERTY(QObject *mediaController READ mediaController WRITE setMediaController NOTIFY mediaControllerChanged)
@@ -67,6 +74,7 @@ public:
     bool anyEditing() const;
     bool anyWriting() const;
     int writesRunning() const;
+    QString holdingActivity() const;
     bool anyDirty() const;
     QStringList lockedByOther() const { return m_lockedByOther; }
     QObject *mediaController() const;

@@ -122,6 +122,19 @@ int EditSessionRegistry::writesRunning() const
     return running;
 }
 
+QString EditSessionRegistry::holdingActivity() const
+{
+    for (const auto &[id, session] : m_sessions) {
+        if (session->lockHeld() || session->dirty()) {
+            return QStringLiteral("staged");
+        }
+    }
+    if (anyWriting()) {
+        return QStringLiteral("operation");
+    }
+    return {};
+}
+
 bool EditSessionRegistry::anyDirty() const
 {
     for (const auto &[id, session] : m_sessions) {

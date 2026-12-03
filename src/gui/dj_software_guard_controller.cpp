@@ -37,6 +37,7 @@ DjSoftwareGuardController::DjSoftwareGuardController(QObject *parent) : QObject(
         if (!active && m_timer.isActive()) {
             pollNow();
         }
+        emitActivityKindIfChanged();
         bool blockingNow = blocking();
         if (blockingNow != m_wasBlocking) {
             m_wasBlocking = blockingNow;
@@ -135,11 +136,22 @@ void DjSoftwareGuardController::setConflictingSoftware(const QString &name)
     }
     m_conflictingSoftware = name;
     emit conflictingSoftwareChanged();
+    emitActivityKindIfChanged();
     bool blockingNow = blocking();
     if (blockingNow != m_wasBlocking) {
         m_wasBlocking = blockingNow;
         emit blockingChanged();
     }
+}
+
+void DjSoftwareGuardController::emitActivityKindIfChanged()
+{
+    const QString kind = activityKind();
+    if (kind == m_activityKind) {
+        return;
+    }
+    m_activityKind = kind;
+    emit activityKindChanged();
 }
 
 }  // namespace seabass::gui

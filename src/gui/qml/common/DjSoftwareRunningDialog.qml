@@ -13,6 +13,11 @@ import SeabassGui
 // polls every second (guard.dialogOpen). Cancel puts it away until the
 // other app has gone and come back: the warning has been read, and the
 // save itself still refuses to write while the app runs (write_guard).
+//
+// The warning is worded by the kind of activity holding the library
+// (guard.activityKind): with the user's changes staged it speaks of
+// saving and losing data; a write running by itself (a listen pass, a
+// backup, a clone) stages nothing of the user's, and says so.
 SeabassDialog {
     id: dialog
     required property var guard
@@ -20,10 +25,14 @@ SeabassDialog {
     severity: SeabassDialog.Warning
     closePolicy: Popup.CloseOnEscape
     title: "Close " + dialog.guard.conflictingSoftware + " first"
-    headline: dialog.guard.conflictingSoftware + " is running. Please close it until your changes have "
-        + "been saved. If you have already made changes to your USB stick in "
-        + dialog.guard.conflictingSoftware + ", better discard the changes made here, you might lose "
-        + "data. (You have been warned!)"
+    headline: dialog.guard.activityKind === "operation"
+        ? dialog.guard.conflictingSoftware + " is running. Please close it while Seabass writes to your USB stick. "
+            + "Seabass is writing by itself here, for example while listening to tracks or backing the stick up. "
+            + "None of your changes are involved."
+        : dialog.guard.conflictingSoftware + " is running. Please close it until your changes have "
+            + "been saved. If you have already made changes to your USB stick in "
+            + dialog.guard.conflictingSoftware + ", better discard the changes made here, you might lose "
+            + "data. (You have been warned!)"
     detailText: "Checking every second; this closes by itself once "
         + dialog.guard.conflictingSoftware + " is gone."
 

@@ -9,7 +9,11 @@ import SeabassGui
 
 // The process guard's modal, driven by a fake guard object: it opens
 // exactly when the guard says blocking, names the app, tells the guard
-// while it is up (so polling speeds up), and closes itself again.
+// while it is up (so polling speeds up), and closes itself again. The
+// fake's activityKind stands for what the real guard reads from the
+// registry (EditSessionRegistry::holdingActivity): "staged" when the
+// user's changes are staged, "operation" when only a write runs that
+// staged nothing of the user's.
 TestCase {
     id: testCase
     name: "DjSoftwareRunningDialog"
@@ -24,7 +28,15 @@ TestCase {
             property string conflictingSoftware: "rekordbox"
             property bool blocking: false
             property bool dialogOpen: false
+            property string activityKind: "staged"
         }
+    }
+
+    // The real controller, for what it tells the dialog about the kind of
+    // activity holding a library.
+    Component {
+        id: realGuardComponent
+        DjSoftwareGuardController {}
     }
 
     Component {
@@ -78,6 +90,37 @@ TestCase {
         verify(findByObjectName(dialog, "messageLabel").text.indexOf("Engine DJ is running.") === 0);
         guard.blocking = false;
         tryCompare(dialog, "opened", false);
+    }
+
+    // A write that stages nothing of the user's (the Matching listen
+    // pass, a stick backup, a clone) gets its own sentence: no talk of
+    // changes not saved and data that may be lost, because there are
+    // none of the user's here.
+    function test_operationWritingByItselfHasItsOwnSentence() {
+        const guard = createTemporaryObject(guardComponent, testCase, {blocking: true, activityKind: "operation"});
+        const dialog = createTemporaryObject(dialogComponent, testCase, {guard: guard});
+        tryCompare(dialog, "opened", true);
+        const label = findByObjectName(dialog, "messageLabel");
+        verify(label !== null);
+        verify(label.text.indexOf("rekordbox is running. Please close it while Seabass writes to your USB stick") === 0,
+               label.text);
+        verify(label.text.indexOf("None of your changes are involved") > 0, label.text);
+        verify(label.text.indexOf("have been saved") < 0, "no unsaved-changes wording: " + label.text);
+        verify(label.text.indexOf("lose data") < 0, label.text);
+        guard.blocking = false;
+        tryCompare(dialog, "opened", false);
+    }
+
+    // The real guard tells the dialog which kind of activity holds a
+    // library: a direct write held (a listen pass, a backup) is an
+    // "operation", and let go it says nothing.
+    function test_guardTellsTheKindOfActivity() {
+        const guard = createTemporaryObject(realGuardComponent, testCase);
+        compare(guard.activityKind, "", "nothing holds a library");
+        verify(EditSessionRegistry.tryEnterDirectWrite("lib-dj-guard-operation", "T"), "held");
+        tryCompare(guard, "activityKind", "operation");
+        EditSessionRegistry.leaveDirectWrite("lib-dj-guard-operation");
+        tryCompare(guard, "activityKind", "");
     }
 
     function footerButton(dialog, name) {

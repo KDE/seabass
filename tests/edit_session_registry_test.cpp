@@ -4,7 +4,9 @@
 
 // EditSessionRegistry on its own, over a lock directory of its own: the
 // refcounted sessions pages open and close, the process guard
-// (anyEditing / anyWriting / anyDirty) the window's quit flow reads, the
+// (anyEditing / anyWriting / anyDirty) the window's quit flow reads, what
+// kind of activity holds a library (holdingActivity) for the process
+// guard's warning, the
 // direct-write hold every full-stick writer takes, what another
 // instance's lock looks like from here, and a stick pulled from under a
 // session with work in it.
@@ -208,11 +210,13 @@ int main(int argc, char **argv)
         EditSessionRegistry registry(lockStoreIn(locks));
         LibraryEditSession *session = registry.openSession(QStringLiteral("lib-b"), QStringLiteral("B"));
         assert(!registry.anyEditing() && !registry.anyDirty() && !registry.anyWriting());
+        assert(registry.holdingActivity().isEmpty());
         assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:1"))));
         assert(session->lockHeld());
         assert(registry.anyEditing());
         assert(registry.anyDirty());
         assert(!registry.anyWriting());
+        assert(registry.holdingActivity() == QStringLiteral("staged"));
 
         registry.closeSession(QStringLiteral("lib-b"));
         assert(registry.hasSession(QStringLiteral("lib-b")));  // dirty: kept
@@ -222,6 +226,7 @@ int main(int argc, char **argv)
         assert(!session->dirty());
         assert(!session->lockHeld());  // no page, no work: the cookie went
         assert(!registry.anyEditing());
+        assert(registry.holdingActivity().isEmpty());
         std::cout << "case 3 (a dirty session outlives its page; discarding lets it go) OK\n";
     }
 
@@ -237,6 +242,7 @@ int main(int argc, char **argv)
         assert(registry.anyWriting());
         assert(registry.anyEditing());  // writing counts as editing
         assert(!registry.anyDirty());
+        assert(registry.holdingActivity() == QStringLiteral("operation"));  // a direct write stages nothing
 
         registry.leaveDirectWrite(QStringLiteral("lib-c"));
         assert(registry.anyWriting());  // lib-c once more, and lib-d
@@ -244,6 +250,7 @@ int main(int argc, char **argv)
         assert(registry.anyWriting());  // lib-d
         registry.leaveDirectWrite(QStringLiteral("lib-d"));
         assert(!registry.anyWriting());
+        assert(registry.holdingActivity().isEmpty());
         const int signalsSoFar = stateChanged.count();
         registry.leaveDirectWrite(QStringLiteral("lib-d"));    // already left
         registry.leaveDirectWrite(QStringLiteral("unknown"));  // never entered
@@ -271,6 +278,8 @@ int main(int argc, char **argv)
         assert(busy->writing());
         assert(!idle->writing());
         assert(registry.anyWriting());
+        // A save of staged changes is not an operation writing by itself.
+        assert(registry.holdingActivity() == QStringLiteral("staged"));
 
         // Closing the page of a session mid-save must not drop it.
         registry.closeSession(QStringLiteral("lib-e"));
