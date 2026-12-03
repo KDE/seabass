@@ -925,6 +925,55 @@ TestCase {
         }
     }
 
+    // A save starts as the panel a third of the page high, as an import
+    // does: minimised to the strip by its button or Escape, back by a
+    // click on the strip, and the next save starts as the panel (#207).
+    function test_aSaveStartsProminent() {
+        const keep = createTemporaryObject(fakeKeepComponent, testCase);
+        const page = makePage(makeStick(testCase.threeRecordings), true, "", keep);
+        // A window's size: a third of it is room for the panel's lines.
+        page.width = 1200;
+        page.height = 900;
+        const scan = findChild(page, "scanController");
+        tryCompare(scan, "recordingCount", 3);
+        const strip = findChild(page, "keepProgress");
+        const sidebar = findChild(page, "playlistSidebar");
+        // Where the keyboard is when the save starts.
+        const tracks = findChild(page, "trackListView");
+        tracks.forceActiveFocus();
+        for (let run = 0; run < 2; ++run) {
+            keep.busy = true;
+            keep.currentStickRoot = scan.recordingsRoot;
+            keep.currentRecording = "Session-0002.wav";
+            keep.progressStep = "encoding";
+            keep.progress = 0.4;
+            keep.revision++;
+            tryCompare(strip, "visible", true);
+            compare(strip.expanded, true, "run " + run + " starts as the panel");
+            verify(waitForPolish(page.Window.window));
+            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            verify(strip.width >= page.width / 3 - 1, "at least a third wide: " + strip.width);
+            tryVerify(() => strip.activeFocus);
+            const minimise = findChild(strip, "passiveProgressMinimise");
+            verify(minimise !== null && minimise.visible, "a minimise button");
+            mouseClick(minimise);
+            compare(strip.expanded, false, "minimised to the strip");
+            verify(waitForPolish(page.Window.window));
+            compare(strip.width, sidebar.width, "the strip as it always was");
+            verify(tracks.activeFocus, "the keyboard back where it was");
+            mouseClick(findChild(strip, "passiveProgressArea"), 10, 4);
+            compare(strip.expanded, true, "the strip opens to the panel");
+            verify(waitForPolish(page.Window.window));
+            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            keyClick(Qt.Key_Escape);
+            compare(strip.expanded, false, "Escape minimises too");
+            verify(tracks.activeFocus, "the keyboard back where it was");
+            keep.busy = false;
+            keep.revision++;
+            tryCompare(strip, "visible", false);
+        }
+    }
+
     // A recording's row says what its save is or came to, as its row on
     // the Recordings page does, from the controller's own outcome; the
     // strip of the stick's work is the Recordings page's. Nothing of it

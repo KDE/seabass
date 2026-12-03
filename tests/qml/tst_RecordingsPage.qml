@@ -986,7 +986,9 @@ TestCase {
         keyClick(Qt.Key_Space);
         verify(strip.expanded, "Space opens it too");
         keyClick(Qt.Key_Tab);
-        verify(findChild(strip, "passiveProgressCancel").activeFocus, "Tab goes on to Cancel");
+        verify(findChild(strip, "passiveProgressMinimise").activeFocus, "Tab goes on to Minimise");
+        keyClick(Qt.Key_Tab);
+        verify(findChild(strip, "passiveProgressCancel").activeFocus, "and then to Cancel");
         keyClick(Qt.Key_Return);
         compare(page.keepController.calls[page.keepController.calls.length - 1], "cancel", "Return on it cancels");
     }

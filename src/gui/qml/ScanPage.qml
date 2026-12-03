@@ -3032,7 +3032,10 @@ Page {
 
             handle: Rectangle {
                 implicitWidth: 4
-                color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.borderSubtle
+                // An open import or save panel reaches across the handle,
+                // which is drawn over the panes: the line would cut it.
+                color: importProgress.expanded || keepProgress.expanded ? "transparent"
+                    : SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.borderSubtle
             }
 
         // Playlists sidebar -- a real, resizable SplitView pane instead of
@@ -3040,6 +3043,7 @@ Page {
         // own pill button rather than an overlay you have to close before
         // doing anything else.
         Pane {
+            id: playlistSidebar
             objectName: "playlistSidebar"
             visible: root.playlistSidebarOpen
             SplitView.preferredWidth: 240
@@ -3048,6 +3052,19 @@ Page {
             // The open import panel is wider than this pane, over the
             // tracks beside it.
             z: importProgress.expanded || keepProgress.expanded ? 1 : 0
+
+            // Open, an import's or a save's panel is a third of the page
+            // high and at least a third of it wide, over the tracks: every
+            // run starts that way, hard to miss, and is minimised to the
+            // strip under the playlists by hand (#207).
+            function panelWidth(expanded) {
+                return expanded ? Math.max(availableWidth, Math.min(Math.max(Theme.scaled(460), root.width / 3),
+                                                                    root.width - 2 * Theme.pageMargin))
+                                : availableWidth;
+            }
+            function panelHeight(item) {
+                return item.expanded ? Math.max(item.implicitHeight, root.height / 3) : item.implicitHeight;
+            }
 
             // Save as FLAC of this stick's recordings, as the Recordings
             // page shows it: above the import's strip when both run. With
@@ -3059,8 +3076,9 @@ Page {
                 objectName: "keepProgress"
                 anchors.left: parent.left
                 anchors.bottom: importProgress.visible ? importProgress.top : parent.bottom
-                width: expanded ? Math.max(parent.width, Math.min(Theme.scaled(460), root.width - 2 * Theme.pageMargin))
-                                : parent.width
+                width: playlistSidebar.panelWidth(expanded)
+                height: playlistSidebar.panelHeight(keepProgress)
+                opensOnStart: true
                 keepController: root.keepController
                 stickRoot: scanController.recordingsRoot
                 focusFallback: root
@@ -3074,8 +3092,9 @@ Page {
                 anchors.bottom: parent.bottom
                 // Open, it has the width to show a file's name whole,
                 // however narrow the sidebar is.
-                width: expanded ? Math.max(parent.width, Math.min(Theme.scaled(460), root.width - 2 * Theme.pageMargin))
-                                : parent.width
+                width: playlistSidebar.panelWidth(expanded)
+                height: playlistSidebar.panelHeight(importProgress)
+                opensOnStart: true
                 readonly property string step: root.trackImportController.progressStep ?? ""
                 // Analyse again reads the stick and analyses; it has no files
                 // to read in or plan to check.

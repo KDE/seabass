@@ -11,13 +11,17 @@ import SeabassGui
 // line and a thin bar at the edge of a pane, never in the way. A click
 // opens it into a panel with room to read: the steps of the work with
 // their counts, what is in hand right now by name, what was done last,
-// and Cancel. It closes again with a click, so it may take the room.
+// and Cancel. Its button top right makes it the strip again, so it may
+// take the room. With opensOnStart every run starts as the panel, the
+// keyboard on it, and the strip is what it is minimised to (#207); a
+// minimise is not remembered for the next run.
 //
 // By keyboard it is one stop in the Tab order while it shows: Return,
-// Enter or Space open and close it, Escape closes it, and once open Tab
-// goes on to its buttons. When the work ends with the keyboard on it, the
-// keyboard goes back to where it was before (or to focusFallback when
-// that is gone or hidden), not with the strip out of sight.
+// Enter or Space open and close it, Escape minimises it, and once open
+// Tab goes on to its buttons. When the panel is minimised, or the work
+// ends, with the keyboard on it, the keyboard goes back to where it was
+// before (or to focusFallback when that is gone or hidden), not with the
+// strip out of sight.
 Rectangle {
     id: root
 
@@ -38,6 +42,8 @@ Rectangle {
     // one of "done", "now", "later"; count ("3 of 20") may be missing.
     property var steps: []
     property bool expanded: false
+    // Every run starts as the open panel, with the keyboard on it.
+    property bool opensOnStart: false
     property bool cancellable: true
     // Buttons on the strip's own line, open or closed: [{key, text}], e.g.
     // "Show in Folder" once the work is done. actionTriggered(key) says
@@ -51,6 +57,48 @@ Rectangle {
     signal cancelRequested()
     signal actionTriggered(string key)
 
+    // The panel, with the keyboard on it (so Escape minimises it).
+    function open() {
+        root.expanded = true;
+        root.takeKeyboard();
+    }
+    function takeKeyboard() {
+        if (root.running && root.expanded && root.visible && !root.activeFocus) {
+            root.forceActiveFocus();
+            root.tookKeyboard = true;
+        }
+    }
+    // The panel took the keyboard itself (it started, or a click opened
+    // it): minimised, it gives it back. Brought here by Tab, it stays.
+    property bool tookKeyboard: false
+    // The strip, and the keyboard back where it was if the panel took it.
+    function minimise() {
+        // The keyboard first: the button it may be on hides with the panel.
+        if (root.tookKeyboard) {
+            root.tookKeyboard = false;
+            root.handFocusBack();
+        }
+        root.expanded = false;
+    }
+    function handFocusBack() {
+        if (!root.keyboardHere) {
+            return;
+        }
+        root.keyboardHere = false;
+        // Chosen first: letting go below moves the keyboard to a scope
+        // around the strip, which would count as where it was before.
+        const back = root.focusBefore !== null && root.focusBefore.visible ? root.focusBefore : root.focusFallback;
+        // Let go of it first: the scopes the strip is in would give it
+        // back to the strip otherwise.
+        const inHand = root.Window.activeFocusItem;
+        if (inHand !== null && root.holds(inHand)) {
+            inHand.focus = false;
+        }
+        root.focus = false;
+        if (back !== null) {
+            back.forceActiveFocus();
+        }
+    }
     function holds(item) {
         for (let at = item; at !== null; at = at.parent) {
             if (at === root) {
@@ -67,7 +115,8 @@ Rectangle {
     Connections {
         target: root.Window.window
         function onActiveFocusItemChanged() {
-            if (!root.running) {
+            // root is null while the page is torn down.
+            if (!root || !root.running) {
                 return;
             }
             const item = root.Window.activeFocusItem;
@@ -85,13 +134,13 @@ Rectangle {
     Accessible.name: root.summary
     Accessible.description: root.expanded ? qsTr("Showing the steps of the work. Press to close.")
                                           : qsTr("Press to show the steps of the work.")
-    Accessible.onPressAction: root.expanded = !root.expanded
+    Accessible.onPressAction: root.expanded ? root.minimise() : root.open()
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
             root.expanded = !root.expanded;
             event.accepted = true;
         } else if (event.key === Qt.Key_Escape && root.expanded) {
-            root.expanded = false;
+            root.minimise();
             event.accepted = true;
         }
     }
@@ -106,23 +155,16 @@ Rectangle {
         if (root.running) {
             root.focusBefore = root.Window.activeFocusItem;
             root.keyboardHere = false;
+            root.tookKeyboard = false;
+            if (root.opensOnStart) {
+                root.expanded = true;
+                // Once the strip shows (visible follows running).
+                Qt.callLater(root.takeKeyboard);
+            }
             return;
         }
         root.expanded = false;
-        if (root.keyboardHere) {
-            root.keyboardHere = false;
-            // Let go of it first: the scopes the strip is in would give it
-            // back to the strip otherwise.
-            const inHand = root.Window.activeFocusItem;
-            if (inHand !== null && root.holds(inHand)) {
-                inHand.focus = false;
-            }
-            root.focus = false;
-            const back = root.focusBefore !== null && root.focusBefore.visible ? root.focusBefore : root.focusFallback;
-            if (back !== null) {
-                back.forceActiveFocus();
-            }
-        }
+        root.handFocusBack();
     }
 
     Rectangle {
@@ -147,16 +189,18 @@ Rectangle {
         objectName: "passiveProgressArea"
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.expanded = !root.expanded
+        onClicked: root.expanded ? root.minimise() : root.open()
     }
 
+    // Given more height than it asks for (a panel sized by its page), the
+    // lines of what is in hand take the room.
     ColumnLayout {
         id: column
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.fill: parent
         anchors.leftMargin: Theme.rowSpacing
         anchors.rightMargin: Theme.rowSpacing
+        anchors.topMargin: Theme.tightSpacing
+        anchors.bottomMargin: Theme.tightSpacing
         spacing: Theme.tightSpacing
 
         RowLayout {
@@ -173,7 +217,8 @@ Rectangle {
             }
             Label {
                 objectName: "passiveProgressToggle"
-                text: root.expanded ? qsTr("Less") : qsTr("More")
+                visible: !root.expanded
+                text: qsTr("More")
                 font.pointSize: Theme.fontSmall
                 color: Theme.accent
             }
@@ -188,6 +233,18 @@ Rectangle {
                     Keys.onReturnPressed: root.actionTriggered(modelData.key)
                     Keys.onEnterPressed: root.actionTriggered(modelData.key)
                 }
+            }
+            IconToolButton {
+                objectName: "passiveProgressMinimise"
+                visible: root.expanded
+                iconName: "go-down"
+                iconSize: Theme.scaled(16)
+                text: qsTr("Minimise")
+                ToolTip.visible: hovered
+                ToolTip.text: text
+                onClicked: root.minimise()
+                Keys.onReturnPressed: root.minimise()
+                Keys.onEnterPressed: root.minimise()
             }
         }
         ProgressTrack {
@@ -245,6 +302,7 @@ Rectangle {
             objectName: "passiveProgressActivity"
             visible: root.expanded
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.minimumHeight: 2 * activityMetrics.height + Theme.tightSpacing
             spacing: Theme.tightSpacing
             Repeater {

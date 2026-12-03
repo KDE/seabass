@@ -373,6 +373,10 @@ TestCase {
         compare(bar.indeterminate, false);
         // The whole run's bar, not the step's count.
         fuzzyCompare(bar.value, 0.2, 0.0001);
+        // It starts as the panel (test_aRunStartsProminent): the strip.
+        compare(strip.expanded, true);
+        mouseClick(findChild(strip, "passiveProgressMinimise"));
+        compare(strip.expanded, false);
         tryVerify(() => list.height < fullHeight, 1000, "the list makes room for the strip");
         compare(findChild(strip, "passiveProgressCancel").visible, false);
         compare(findChild(strip, "passiveProgressDetail").visible, false);
@@ -770,6 +774,78 @@ TestCase {
         fake.busy = false;
         fake.reanalysingPlaylist = "";
         tryCompare(strip, "visible", false);
+    }
+
+    // Every run starts as a panel a third of the page high, over the
+    // tracks: hard to miss. Its button top right, or Escape, makes it the
+    // strip under the playlists; a click on the strip brings the panel
+    // back; the next run starts as the panel again (#207).
+    function test_aRunStartsProminent_data() {
+        return [{tag: "import", playlist: ""}, {tag: "analyse again", playlist: "Peak"}];
+    }
+    function test_aRunStartsProminent(data) {
+        const page = makePage(true);
+        // A window's size: a third of it is room for the panel's lines.
+        // The window too, so that the screenshots show the whole page.
+        page.Window.window.width = Math.max(page.Window.window.width, 1200);
+        page.Window.window.height = Math.max(page.Window.window.height, 900);
+        page.width = 1200;
+        page.height = 900;
+        verify(waitForPolish(page.Window.window));
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        const tracks = findChild(page, "trackListView");
+        const tracksWidth = tracks.width;
+        // Where the keyboard is when the run starts.
+        tracks.forceActiveFocus();
+        for (let run = 0; run < 2; ++run) {
+            fake.reanalysingPlaylist = data.playlist;
+            fake.progressStep = "stick";
+            fake.busy = true;
+            tryCompare(strip, "visible", true);
+            compare(strip.expanded, true, "run " + run + " starts as the panel");
+            verify(waitForPolish(page.Window.window), "the panel is laid out");
+            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            verify(strip.width >= page.width / 3 - 1, "at least a third wide: " + strip.width);
+            const sidebar = findChild(page, "playlistSidebar");
+            verify(strip.width > sidebar.width, "it reaches over the tracks");
+            compare(tracks.width, tracksWidth, "over the tracks, not pushing them");
+            tryVerify(() => strip.activeFocus, 1000, "the keyboard is on the panel, so Escape makes it small");
+            if (run === 0 && data.playlist === "" && screenshotDir && screenshotDir.length > 0) {
+                waitForRendering(page);
+                grabImage(page).save(screenshotDir + "/browse_import_panel.png");
+            }
+
+            // The button top right.
+            const minimise = findChild(strip, "passiveProgressMinimise");
+            verify(minimise !== null && minimise.visible, "a minimise button");
+            compare(minimise.iconName, "go-down");
+            compare(minimise.ToolTip.text, "Minimise");
+            mouseClick(minimise);
+            compare(strip.expanded, false, "minimised to the strip");
+            verify(waitForPolish(page.Window.window));
+            verify(strip.height < page.height / 6, "the strip is small: " + strip.height);
+            compare(strip.width, sidebar.width, "the strip as it always was");
+            verify(tracks.activeFocus, "the keyboard back where it was");
+            if (run === 0 && data.playlist === "" && screenshotDir && screenshotDir.length > 0) {
+                waitForRendering(page);
+                grabImage(page).save(screenshotDir + "/browse_import_strip.png");
+            }
+
+            // A click on the strip: the panel again, and the keyboard on it.
+            mouseClick(findChild(strip, "passiveProgressArea"), 10, 4);
+            compare(strip.expanded, true, "the strip opens to the panel");
+            verify(waitForPolish(page.Window.window));
+            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            verify(strip.activeFocus);
+            keyClick(Qt.Key_Escape);
+            compare(strip.expanded, false, "Escape minimises too");
+            verify(tracks.activeFocus, "the keyboard back where it was");
+
+            fake.busy = false;
+            fake.reanalysingPlaylist = "";
+            tryCompare(strip, "visible", false);
+        }
     }
 
     // The result: counts only, the note about Save, and Take back; the
@@ -1648,8 +1724,7 @@ TestCase {
         fake.progressTotal = 5;
         fake.progressFraction = 0.55;
         fuzzyCompare(bar.value, 0.55, 0.0001, "not the step's 2 of 5");
-        mouseClick(strip, 20, 8);
-        compare(strip.expanded, true);
+        compare(strip.expanded, true, "a run starts as the panel");
         fake.progressFiles = ["d four.wav", "e five.wav"];
         fake.progressFile = "c three.wav";
         compare(strip.steps.map(s => s.count).join("|"), "|10 of 10 done||2 of 5 done");
@@ -1774,6 +1849,11 @@ TestCase {
         fake.progressTotal = 4;
         fake.busy = true;
         tryCompare(strip, "visible", true);
+        // It starts as the panel, the keyboard on it: Escape, the strip.
+        tryCompare(strip, "activeFocus", true);
+        compare(strip.expanded, true);
+        keyClick(Qt.Key_Escape);
+        compare(strip.expanded, false);
         verify(waitForPolish(page.Window.window), "the strip is laid out");
         findChild(page, "trackListView").forceActiveFocus();
         let presses = 0;
@@ -1790,6 +1870,8 @@ TestCase {
         compare(strip.expanded, true);
         const cancel = findChild(strip, "passiveProgressCancel");
         keyClick(Qt.Key_Tab);
+        tryCompare(findChild(strip, "passiveProgressMinimise"), "activeFocus", true);
+        keyClick(Qt.Key_Tab);
         tryCompare(cancel, "activeFocus", true);
         // Escape on the open panel closes it, and stops nothing.
         keyClick(Qt.Key_Escape);
@@ -1799,6 +1881,7 @@ TestCase {
         strip.forceActiveFocus();
         keyClick(Qt.Key_Space);
         compare(strip.expanded, true);
+        keyClick(Qt.Key_Tab);
         keyClick(Qt.Key_Tab);
         tryCompare(cancel, "activeFocus", true);
         keyClick(Qt.Key_Return);
