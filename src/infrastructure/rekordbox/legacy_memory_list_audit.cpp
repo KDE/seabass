@@ -111,6 +111,7 @@ domain::CuePoint cuePoint(const ListedCue &listedCue, bool hot)
     cue.positionMs = listedCue.timeMs;
     cue.isLoop = listedCue.isLoop;
     cue.loopEndMs = listedCue.isLoop ? listedCue.loopEndMs : 0;
+    domain::clampLoopEndToStart(cue);
     cue.color = colorText(listedCue.color);
     return cue;
 }

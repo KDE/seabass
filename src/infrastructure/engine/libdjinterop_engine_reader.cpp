@@ -795,6 +795,7 @@ std::vector<domain::CuePoint> cuesOfRow(const std::vector<std::optional<djintero
         cp.isLoop = true;
         cp.positionMs = loop.start_sample_offset / sampleRate * 1000.0;
         cp.loopEndMs = loop.end_sample_offset / sampleRate * 1000.0;
+        domain::clampLoopEndToStart(cp);
         cp.color = colorHex(loop.color);
         cp.comment = domain::withoutTrailingNuls(loop.label);
         cues.push_back(std::move(cp));

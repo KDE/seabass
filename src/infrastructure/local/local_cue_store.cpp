@@ -256,6 +256,7 @@ std::vector<Track> deserializeTracksV2(const std::string &data)
             cue.comment = unescapeField(fields[5]);
             cue.isLoop = fields[6] == "1";
             cue.loopEndMs = std::stod(fields[7]);
+            domain::clampLoopEndToStart(cue);
             tracks.back().cues.push_back(std::move(cue));
         }
     }

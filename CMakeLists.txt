@@ -3140,6 +3140,16 @@ target_include_directories(rekordbox_loop_cue_test PRIVATE src)
 target_link_libraries(rekordbox_loop_cue_test PRIVATE rekordbox_format)
 add_test(NAME rekordbox_loop_cue_test COMMAND rekordbox_loop_cue_test)
 
+# Issue #51: a loop whose end lies before its start reads clamped to its
+# start in every cue reader (rekordbox ANLZ, OneLibrary's cue table,
+# Engine), so a turned-round loop round-trips as one cue.
+add_executable(cue_loop_end_clamp_test
+    tests/cue_loop_end_clamp_test.cpp
+)
+target_include_directories(cue_loop_end_clamp_test PRIVATE src tests)
+target_link_libraries(cue_loop_end_clamp_test PRIVATE seabass_core_testing DjInterop SQLite::SQLite3 ZLIB::ZLIB ${CMAKE_DL_LIBS})
+add_test(NAME cue_loop_end_clamp_test COMMAND cue_loop_end_clamp_test)
+
 add_executable(local_restore_test
     tests/local_restore_test.cpp
 )

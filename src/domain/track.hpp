@@ -74,6 +74,22 @@ inline bool engineCanHoldMemoryCue(const CuePoint &cue, double shiftMs = 0.0)
     return cue.kind != CuePoint::Kind::Memory || cue.positionMs - shiftMs > 0.0;
 }
 
+// A loop whose end lies before its start is clamped to its start: the
+// rule dj-data-converter applies to a rekordbox position mark whose End
+// is before its Start (#51). A player cannot repeat between two points
+// the wrong way round, and two sources holding the same turned-round
+// loop must read as the same loop, or every comparison and every sync
+// sees a difference that is not one. Every reader of cues takes this,
+// so what Seabass shows, compares and writes back is a loop that ends at
+// or after its start (the XML export has always written End as
+// max(Start, End) the same way).
+inline void clampLoopEndToStart(CuePoint &cue)
+{
+    if (cue.isLoop && cue.loopEndMs < cue.positionMs) {
+        cue.loopEndMs = cue.positionMs;
+    }
+}
+
 // One playlist a track belongs to, with its position within that specific
 // playlist (0-based; -1 if the reader couldn't determine it), lets
 // callers sort a playlist-filtered view back into its original order.

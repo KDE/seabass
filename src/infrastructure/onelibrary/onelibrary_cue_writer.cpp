@@ -369,6 +369,7 @@ domain::CueTableEntry cueTableEntry(SqlCipherStatement &select)
         const int64_t out = select.columnInt64(4);
         cue.isLoop = (!select.columnIsNull(5) && select.columnInt64(5) != 0) || out > select.columnInt64(3);
         cue.loopEndMs = cue.isLoop ? static_cast<double>(out) / 1000.0 : 0.0;
+        domain::clampLoopEndToStart(cue);
     }
     return entry;
 }

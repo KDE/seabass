@@ -134,6 +134,7 @@ void appendLegacyCues(Anlz &anlz, std::vector<domain::CuePoint> &cues)
             cp.isLoop = cue->type() == Anlz::CUE_ENTRY_TYPE_LOOP;
             if (cp.isLoop) {
                 cp.loopEndMs = static_cast<double>(cue->loop_time());
+                domain::clampLoopEndToStart(cp);
             }
             // A legacy entry carries no colour or comment of its own.
             if (!alreadyKnown(cp)) {
@@ -181,6 +182,7 @@ std::vector<domain::CuePoint> readCues(const std::string &anlzBytes, const std::
             cp.isLoop = cue->type() == Anlz::CUE_ENTRY_TYPE_LOOP;
             if (cp.isLoop) {
                 cp.loopEndMs = static_cast<double>(cue->loop_time());
+                domain::clampLoopEndToStart(cp);
             }
             cp.color = cueColor(*cue);
             if (!cue->_is_null_comment()) {
