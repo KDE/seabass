@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -83,21 +84,40 @@ std::string normalStickRootForCatalogPath(const std::string &catalogPath);
 // places here, as they are to the key lookups.
 std::optional<std::string> spellingBelowStickRoot(const std::string &stickRoot, const std::string &file);
 
-// The names folders on the stick list, each folder read once and kept
-// (#152): for sameFileOnStick(), by a lookup that asks it of many rows.
-// Kept as long as its owner is; sameFileOnStick() trusts a kept listing
-// only where a name made or removed since cannot change its answer.
+// The names folders on the stick list, kept for sameFileOnStick(), by a
+// lookup that asks it of many rows (#152). Kept as long as its owner is;
+// sameFileOnStick() trusts a kept listing only where a name made or
+// removed since cannot change its answer. A kept listing is read again
+// when `again` and the folder may have changed since it was taken
+// (#172): a file made, moved in or taken out there moves the folder's
+// modification time on the filesystems that keep it, and only that can
+// change what the folder lists -- but a change within the same timestamp
+// tick as the listing leaves the time equal, so, as git does with an
+// index entry, the kept listing is trusted only where the folder's time
+// is older than the wall-clock time the listing was taken at by a margin
+// of two seconds; otherwise the folder is listed again.
 class FolderNames
 {
 public:
     // The names `folder` lists, as the filesystem spells them, read again
-    // when `again` (and kept in place of what was kept); nullopt when it
-    // cannot be read, or any name in it cannot be: a listing is whole or
-    // none. Never throws.
+    // when `again` and the kept listing cannot be trusted (its folder's
+    // modification time has moved since it was taken, or is not clearly
+    // older than the listing's own wall-clock time), and kept in place of
+    // what was kept; nullopt when it cannot be read, or any name in it
+    // cannot be: a listing is whole or none. Never throws.
     const std::optional<std::set<std::string>> &of(const fs::path &folder, bool again = false);
 
 private:
-    std::map<std::string, std::optional<std::set<std::string>>> m_names;
+    struct Listing
+    {
+        std::optional<std::set<std::string>> names;
+        // The wall-clock time at which `names` was read. A kept listing is
+        // trusted only where the folder's modification time now is older
+        // than this by the margin above; a change in the same tick as the
+        // read leaves the folder's time within it.
+        std::chrono::system_clock::time_point listedAt;
+    };
+    std::map<std::string, Listing> m_names;
 };
 
 // Whether two spellings of a path on the stick open one file (#152), for
@@ -119,8 +139,11 @@ private:
 // time. A kept listing is trusted where it lists both spellings: two
 // entries listed at once were two files, and a name removed since fails
 // its own check first. Where it lists one, the folder is read again
-// before "one file" is answered, so a file made since in the other
-// spelling (an import's copy, a file moved back) is seen. Never throws.
+// unless the folder's modification time is clearly older than the
+// listing's own wall-clock time, so a file made since in the other
+// spelling (an import's copy, a file moved back), in the same timestamp
+// tick as the listing as well, is seen; where the time stands still from
+// before the listing, the kept listing answers. Never throws.
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders);
 
 // Whether two paths are spelled alike once their separators are one

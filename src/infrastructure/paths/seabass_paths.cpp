@@ -4,9 +4,11 @@
 
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/long_paths.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <system_error>
 #include <vector>
@@ -231,15 +233,40 @@ const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &fold
     try {
         const std::string key = pathToGenericUtf8(folder);
         const auto known = m_names.find(key);
-        if (known != m_names.end() && !again) {
-            return known->second;
+        if (known != m_names.end()) {
+            if (!again) {
+                return known->second.names;
+            }
+            // Read again only where the folder may have changed since the
+            // kept listing: a file made, moved in or taken out there moves
+            // its modification time on the filesystems that keep it, and
+            // only that can change what it lists (#172). A change within
+            // the same timestamp tick as the listing leaves the time equal,
+            // so, as git does with an index entry, the kept listing is
+            // trusted only where the folder's time now is older than the
+            // wall-clock time the listing was taken at by a margin of two
+            // seconds; anything closer, or a time moved since, reads
+            // again. Where the time stands still from before the listing,
+            // as on FAT32 and exFAT (which fold case, so "one file" is the
+            // answer there anyway), the kept listing answers.
+            std::error_code ec;
+            const fs::file_time_type modified = fs::last_write_time(folder, ec);
+            if (!ec
+                && infrastructure::toSystemClock(modified) + std::chrono::seconds(2) <= known->second.listedAt) {
+                return known->second.names;
+            }
         }
+        // The wall-clock time is taken before the listing: a change between
+        // the two leaves the folder's time not clearly older than it, and
+        // the next question reads again.
+        const std::chrono::system_clock::time_point listedAt = std::chrono::system_clock::now();
         std::optional<std::set<std::string>> names = listedNames(folder);
         if (known != m_names.end()) {
-            known->second = std::move(names);
-            return known->second;
+            known->second.names = std::move(names);
+            known->second.listedAt = listedAt;
+            return known->second.names;
         }
-        return m_names.emplace(key, std::move(names)).first->second;
+        return m_names.emplace(key, Listing{std::move(names), listedAt}).first->second.names;
     } catch (...) {
         return none;
     }
@@ -285,8 +312,9 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
                 folder /= ours[i];
                 continue;
             }
-            // A kept listing for "two entries"; read again for "one",
-            // which a file made since in the other spelling would change.
+            // A kept listing for "two entries"; for "one", read again when
+            // the folder's time has moved, which a file made since in the
+            // other spelling would change.
             bool listsOne = false;
             bool listsOther = false;
             for (const bool again : {false, true}) {

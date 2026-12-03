@@ -52,7 +52,12 @@
 //     places and one folder is one; one real folder in another spelling
 //     is one place where the filesystem folds case and cannot be answered
 //     where it does not; neither spelling listed, and relative paths,
-//     cannot be answered.
+//     cannot be answered. A folder whose modification time stands still
+//     from before the listing is not listed again for a question about
+//     it, and the first question lists it once; one whose time moved, or
+//     whose time is not clearly older than the listing's own wall-clock
+//     time (a file made in the same timestamp tick leaves it equal), is
+//     listed again (#172).
 // 15. The exact spelling is the caller's, never the filesystem's (#180):
 //     a file asked for through a link to a folder on the stick has the row
 //     in that spelling, alone, and not the row in its target's spelling
@@ -76,6 +81,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -102,6 +108,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -934,6 +941,61 @@ int main(int argc, char **argv)
             require(paths::sameFileOnStick(pathToUtf8(folder / "M.mp3"), pathToUtf8(folder / "m.mp3"), folders)
                         == std::optional<bool>(!twoFiles),
                     "14: a file made since the folder was listed is seen" + how);
+        }
+
+        // A folder is listed again only when its modification time has
+        // moved since the kept listing, or is not clearly older than the
+        // listing's own wall-clock time (#172): a save asking of many rows
+        // stored in another spelling must not read the folder again for
+        // each of them. The time is put back by hand here, three seconds
+        // before the listing was taken, the way a filesystem that does
+        // not move it when a file is made in the folder leaves it an old
+        // time (FAT32 and exFAT fold case, so "one file" is the answer
+        // there anyway; a FUSE or network mount may make times up).
+        {
+            const fs::path folder = contents / "CaseBounded";
+            write(folder / "M.mp3", "the file");
+            const auto listedAt = std::chrono::system_clock::now();
+            paths::FolderNames folders;
+            require(folders.of(folder).has_value() && folders.of(folder)->count("M.mp3") == 1,
+                    "14: the folder listed for the first question");
+            write(folder / "n.mp3", "made since the folder was listed");
+            std::error_code ec;
+            fs::last_write_time(folder, infrastructure::toFileClock(listedAt - std::chrono::seconds(3)), ec);
+            require(!ec, "14: the folder's time put back to before the listing's");
+            const auto &kept = folders.of(folder, true);
+            require(kept.has_value() && kept->count("n.mp3") == 0,
+                    "14: a folder whose time stands still from before the listing is not listed again for a question");
+            write(folder / "o.mp3", "made since, and the time moved");
+            const auto &moved = folders.of(folder, true);
+            require(moved.has_value() && moved->count("n.mp3") == 1 && moved->count("o.mp3") == 1,
+                    "14: a folder whose time moved is listed again");
+        }
+
+        // A file made in the same timestamp tick as the listing leaves the
+        // folder's modification time equal to the kept one, so comparing
+        // the times alone cannot tell it happened; the kept listing is
+        // trusted only where the folder's time is older than the
+        // wall-clock time the listing was taken at by a margin (two
+        // seconds, the way git treats an index entry whose time is not
+        // clearly before the index's). The time is put back by hand here,
+        // the way a filesystem with a coarse timestamp leaves it when a
+        // file is made in that tick (#172).
+        {
+            const fs::path folder = contents / "CaseRacy";
+            write(folder / "M.mp3", "the file");
+            const fs::file_time_type kept = fs::last_write_time(folder);
+            paths::FolderNames folders;
+            require(folders.of(folder).has_value() && folders.of(folder)->count("M.mp3") == 1,
+                    "14: the folder listed for the first question");
+            write(folder / "n.mp3", "made in the same tick as the listing");
+            std::error_code ec;
+            fs::last_write_time(folder, kept, ec);
+            require(!ec, "14: the folder's time put back to the listing's tick");
+            const auto &again = folders.of(folder, true);
+            require(again.has_value() && again->count("n.mp3") == 1,
+                    "14: a listing whose folder time equals the listing's time is read again, "
+                    "and the file made in that tick is seen");
         }
 
         // Two names differing at once, in a folder name and the file's.
