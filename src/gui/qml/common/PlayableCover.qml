@@ -76,8 +76,10 @@ Rectangle {
     // smaller only where that room is shorter than the glyph (a cover
     // under about 36 px at a type scale of 1).
     readonly property real patchTop: badge.y + badge.drawnTop
+    // Whole pixels, so the glyph is not resampled and never reaches a
+    // fraction into the patch.
     readonly property real glyphSize: badge.visible
-        ? Math.min(Theme.iconSizeSmall * 0.6, cover.patchTop - 2)
+        ? Math.floor(Math.min(Theme.iconSizeSmall * 0.6, cover.patchTop - 2))
         : Theme.iconSizeSmall * 0.6
     readonly property real glyphCentreY: badge.visible
         ? Math.min(cover.height / 2, cover.patchTop - 1 - cover.glyphSize / 2)
@@ -136,7 +138,7 @@ Rectangle {
         contentItem: Item {
             SeabassIcon {
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: cover.glyphCentreY - height / 2
+                y: Math.round(cover.glyphCentreY - height / 2)
                 iconName: cover.playingThis ? "media-playback-pause" : "media-playback-start"
                 size: cover.glyphSize
                 color: "white"
@@ -163,7 +165,9 @@ Rectangle {
         readonly property real overhangY: Math.min(Math.round(badge.drawnHeight / 4), Theme.tightSpacing - 1)
         remark: cover.damagedRemark
         z: 2
-        x: cover.width + badge.overhangX - badge.drawnRight
-        y: cover.height + badge.overhangY - badge.drawnBottom
+        // On whole pixels, the overhang rounded down, so the drawing is not
+        // resampled and its far edge never passes the inset by a fraction.
+        x: Math.floor(cover.width + badge.overhangX - badge.drawnRight)
+        y: Math.floor(cover.height + badge.overhangY - badge.drawnBottom)
     }
 }

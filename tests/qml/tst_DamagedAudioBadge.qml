@@ -131,6 +131,7 @@ TestCase {
     }
 
     function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
         mouseMove(testCase, testCase.width - 1, testCase.height - 1);
     }
 
@@ -159,14 +160,27 @@ TestCase {
 
     // The patch never covers the key's glyph, at the cover size every row
     // uses (Theme.iconSizeNormal; Sync after rekordbox Export's
-    // Theme.scaled(40) is the same), and on a smaller 32 px cover too.
+    // Theme.scaled(40) is the same) and at the smallest cover a page could
+    // use (Theme.iconSizeSmall), at the system's type size and at larger
+    // ones. Covers and patch are Theme sizes and grow together; a fixed
+    // 32 px cover beside a patch grown with the type is no row anywhere,
+    // and was what failed on CI, whose type is larger than the default.
+    // Both sit on whole pixels, so neither is resampled or nudged a
+    // fraction into the other.
     function test_thePatchKeepsClearOfTheGlyph_data() {
-        return [{tag: "row cover", side: Theme.iconSizeNormal}, {tag: "40 px", side: 40}, {tag: "32 px", side: 32}];
+        const rows = [];
+        for (const type of [{tag: "system type", points: 0}, {tag: "12 pt", points: 12}, {tag: "14.3 pt", points: 14.3}]) {
+            rows.push({tag: "row cover, " + type.tag, points: type.points, side: () => Theme.iconSizeNormal});
+            rows.push({tag: "smallest cover, " + type.tag, points: type.points, side: () => Theme.iconSizeSmall});
+        }
+        return rows;
     }
     function test_thePatchKeepsClearOfTheGlyph(data) {
+        SystemFontMetrics.generalPointSizeOverride = data.points;
+        const side = data.side();
         const player = createTemporaryObject(fakePlaybackComponent, testCase);
         const cover = createTemporaryObject(coverComponent, testCase, {
-            x: 20, y: 20, width: data.side, height: data.side, playbackController: player,
+            x: 20, y: 20, width: side, height: side, playbackController: player,
             playSource: {format: "rekordbox", libraryPath: "/nonexistent/S/PIONEER", sourceId: "1"},
             playFilePath: "/nonexistent/S/Contents/a.mp3", damagedRemark: testCase.damagedSentence});
         mouseMove(cover, cover.width / 2, cover.height / 4);
@@ -176,15 +190,23 @@ TestCase {
         const glyph = key.contentItem.children[0];
         const badge = findChild(cover, "damagedAudioBadge");
         verify(glyph !== undefined && badge.visible);
-        // The halves as drawn, turned corners included.
+        const scale = Theme.iconScale;
+        // Whole pixels: the patch's item and the glyph's box.
+        const bi = badge.mapToItem(cover, 0, 0);
         const g = glyph.mapToItem(cover, 0, 0);
+        verify(Number.isInteger(bi.x) && Number.isInteger(bi.y), "the patch on whole pixels: " + JSON.stringify([bi.x, bi.y]));
+        verify(Number.isInteger(g.y) && Number.isInteger(glyph.height), "the glyph on whole pixels: " + JSON.stringify([g.y, glyph.height]));
+        // The halves as drawn, turned corners included, clear of the glyph's
+        // box, a device pixel's rounding of the drawn extents allowed.
         const b = badge.mapToItem(cover, badge.drawnLeft, badge.drawnTop);
-        const apart = b.x >= g.x + glyph.width || b.y >= g.y + glyph.height
-            || b.x + badge.drawnWidth <= g.x || b.y + badge.drawnHeight <= g.y;
+        const pixel = 1 / Screen.devicePixelRatio;
+        const apart = b.x + pixel >= g.x + glyph.width || b.y + pixel >= g.y + glyph.height
+            || b.x + badge.drawnWidth <= g.x + pixel || b.y + badge.drawnHeight <= g.y + pixel;
         verify(apart, "the patch " + JSON.stringify([b.x, b.y, badge.drawnWidth, badge.drawnHeight]) + " is clear of the glyph "
-               + JSON.stringify([g.x, g.y, glyph.width, glyph.height]) + " on a " + data.side + " px cover");
-        verify(badge.side >= 12, "and still big enough to read: a body " + badge.side + " high");
-        verify(glyph.height >= 12, "and the glyph too: " + glyph.height);
+               + JSON.stringify([g.x, g.y, glyph.width, glyph.height]) + " on a " + side + " px cover at scale " + scale);
+        verify(badge.side >= Theme.scaled(12), "and still big enough to read: a body " + badge.side + " high at scale " + scale);
+        verify(glyph.height >= Theme.scaled(12), "and the glyph too: " + glyph.height + " at scale " + scale
+               + " (" + Theme.scaled(12) + " wanted)");
     }
 
     // At a large type scale the patch grows with Theme.scaled() while the

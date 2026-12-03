@@ -50,7 +50,8 @@ Item {
     Image {
         anchors.fill: parent
         source: "qrc:/qt/qml/SeabassGui/qml/icons/damaged_audio.svg"
-        sourceSize.width: Math.ceil(badge.width)
+        // The height alone: the width follows the drawing's own aspect, so
+        // the rendered image is not stretched a fraction to fit.
         sourceSize.height: Math.ceil(badge.height)
         fillMode: Image.PreserveAspectFit
         smooth: true
