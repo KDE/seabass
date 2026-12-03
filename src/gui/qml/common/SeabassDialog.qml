@@ -426,6 +426,16 @@ Dialog {
         // dialog that failed to mark a default must not hand Return to
         // the destructive button by accident.
         if (list.length > 0) {
+            // A dialog that marked a default of its own keeps it, even
+            // while that button cannot be pressed (acceptEnabled: false
+            // at opening): no other button is made the default in its
+            // place, so once it can be pressed it is the default again
+            // and Return takes it. The focus is left alone as well: with
+            // the default unable to be pressed, Return must press
+            // nothing, not the fallback.
+            if (root.footerOwnDefault !== null && list.indexOf(root.footerOwnDefault) < 0) {
+                return;
+            }
             root.selectFooterButton(list[list.length - 1]);
         }
     }

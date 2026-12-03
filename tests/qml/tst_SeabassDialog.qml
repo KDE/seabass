@@ -56,6 +56,24 @@ TestCase {
         }
     }
 
+    // A dialog that marks a default of its own which cannot be pressed
+    // yet, the way MessageDialog does with acceptEnabled: false.
+    Component {
+        id: ownDisabledDefaultComponent
+        SeabassDialog {
+            title: "Own default off at opening"
+            headline: "Nothing to act on yet."
+            property int okClicks: 0
+            property int cancelClicks: 0
+            footer: DialogButtonBox {
+                Button { id: okButton; objectName: "ok"; text: "OK"; enabled: false
+                         onClicked: ++okClicks }
+                Button { objectName: "cancel"; text: "Cancel"; onClicked: ++cancelClicks }
+            }
+            Component.onCompleted: markFooterDefault(okButton)
+        }
+    }
+
     // A style that gives the dialog a content item of its own, as the
     // desktop style does: the content height is then the style's to
     // decide, unless the dialog asks for it to follow the content.
@@ -170,6 +188,45 @@ TestCase {
         compare(ok.highlighted, true, "the disabled default stays marked");
         compare(cancel.highlighted, false);
         asking.close();
+    }
+
+    // A dialog whose own default cannot be pressed at opening (a
+    // MessageDialog with acceptEnabled: false, CleanupPage) keeps that
+    // default: the last-button fallback is not made the default in its
+    // place, and once the own one can be pressed it is the default again,
+    // so Return takes it.
+    function test_anOwnDefaultOffAtOpeningIsNotReplaced() {
+        const dialog = createTemporaryObject(ownDisabledDefaultComponent, testCase);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        const ok = findChild(dialog.footer, "ok");
+        const cancel = findChild(dialog.footer, "cancel");
+        compare(dialog.footerOwnDefault, ok, "the dialog's own default is remembered");
+        // The opening pick runs deferred (Qt.callLater in onOpened); run
+        // it directly so the assertions do not race it.
+        dialog.focusDefaultFooterButton();
+        compare(dialog.footerDefaultButton, ok,
+                "the own default stays the default while it cannot be pressed");
+        compare(ok.highlighted, true);
+        compare(cancel.highlighted, false, "no other button is made the default in its place");
+        // Return with the focus on the dialog's text presses nothing while
+        // the default cannot be pressed.
+        const message = findChild(dialog, "messageLabel");
+        message.forceActiveFocus();
+        tryCompare(message, "activeFocus", true);
+        keyClick(Qt.Key_Return);
+        compare(dialog.okClicks, 0);
+        compare(dialog.cancelClicks, 0, "Return presses nothing, not the fallback button");
+        // Once the own default can be pressed, it is the default again and
+        // Return takes it.
+        ok.enabled = true;
+        compare(dialog.footerDefaultButton, ok);
+        compare(ok.highlighted, true);
+        compare(cancel.highlighted, false);
+        keyClick(Qt.Key_Return);
+        compare(dialog.okClicks, 1, "Return takes the own default once it can be pressed");
+        compare(dialog.cancelClicks, 0);
+        dialog.close();
     }
 
     function test_theArrowsMoveTheSelectionAndReturnPressesIt() {

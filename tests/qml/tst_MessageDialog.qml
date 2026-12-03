@@ -260,6 +260,33 @@ TestCase {
         compare(findChild(dialog, "acceptButton").enabled, false, "the default can be switched off");
     }
 
+    // A dialog whose own default is disabled at opening (CleanupPage's
+    // confirmCleanupDialog while the search shows nothing selected) keeps
+    // that default: Cancel is not made the default in its place, and once
+    // the accept button can be pressed it is the default again.
+    function test_aDisabledAcceptIsNotReplacedByCancel() {
+        const dialog = createTemporaryObject(messageComponent, testCase,
+                                           {title: "Stage?", acceptText: "Stage", acceptEnabled: false});
+        const accept = findByObjectName(dialog.footer, "acceptButton");
+        const reject = findByObjectName(dialog.footer, "rejectButton");
+        compare(dialog.footerOwnDefault, accept, "the accept button is the dialog's own default");
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        // The opening pick runs deferred (Qt.callLater in onOpened); run
+        // it directly so the assertions do not race it.
+        dialog.focusDefaultFooterButton();
+        compare(dialog.footerDefaultButton, accept,
+                "the own default stays the default while it cannot be pressed");
+        compare(accept.highlighted, true);
+        compare(reject.highlighted, false, "Cancel is not made the default in its place");
+        dialog.acceptEnabled = true;
+        compare(accept.enabled, true);
+        compare(dialog.footerDefaultButton, accept, "and once it can be pressed it is the default again");
+        compare(accept.highlighted, true);
+        compare(reject.highlighted, false);
+        dialog.close();
+    }
+
     // The shared dialog is answered by Return, not only by clicking.
     //
     // The arrow keys were covered here and Return was not, which is how
