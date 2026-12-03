@@ -7,6 +7,7 @@
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
+#include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
@@ -147,9 +148,9 @@ int applyCuesToSnapshot(djinterop::track_snapshot &snapshot, const std::vector<d
                 continue;
             }
             loopSlots[static_cast<size_t>(slot)] =
-                djinterop::loop{domain::withoutTrailingNuls(cue.comment), sampleOffset, endOffset, parseColor(cue.color)};
+                djinterop::loop{engineCueLabel(cue.comment), sampleOffset, endOffset, parseColor(cue.color)};
         } else {
-            slots[static_cast<size_t>(slot)] = djinterop::hot_cue{domain::withoutTrailingNuls(cue.comment), sampleOffset, parseColor(cue.color)};
+            slots[static_cast<size_t>(slot)] = djinterop::hot_cue{engineCueLabel(cue.comment), sampleOffset, parseColor(cue.color)};
         }
         hotCuesSet++;
     }

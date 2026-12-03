@@ -30,6 +30,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
+#include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -437,9 +438,9 @@ void LibdjinteropEngineCueWriter::writeCues(const std::string &trackSourceId,
                 }
                 continue;
             }
-            loopSlots[slot] = djinterop::loop{domain::withoutTrailingNuls(cue.comment), startOffset, endOffset, colourOf(cue.color, slot + 1)};
+            loopSlots[slot] = djinterop::loop{engineCueLabel(cue.comment), startOffset, endOffset, colourOf(cue.color, slot + 1)};
         } else {
-            slots[slot] = djinterop::hot_cue{domain::withoutTrailingNuls(cue.comment), startOffset, colourOf(cue.color, slot + 1)};
+            slots[slot] = djinterop::hot_cue{engineCueLabel(cue.comment), startOffset, colourOf(cue.color, slot + 1)};
         }
     }
 
