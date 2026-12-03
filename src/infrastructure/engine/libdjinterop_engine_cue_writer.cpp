@@ -11,6 +11,7 @@
 #include <djinterop/djinterop.hpp>
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -266,9 +267,9 @@ void LibdjinteropEngineCueWriter::writeCues(const std::string &trackSourceId,
                 }
                 continue;
             }
-            loopSlots[slot] = djinterop::loop{domain::withoutTrailingNuls(cue.comment), startOffset, endOffset, padColor(cue.color, slot + 1)};
+            loopSlots[slot] = djinterop::loop{engineCueLabel(cue.comment), startOffset, endOffset, padColor(cue.color, slot + 1)};
         } else {
-            slots[slot] = djinterop::hot_cue{domain::withoutTrailingNuls(cue.comment), startOffset, padColor(cue.color, slot + 1)};
+            slots[slot] = djinterop::hot_cue{engineCueLabel(cue.comment), startOffset, padColor(cue.color, slot + 1)};
         }
     }
 

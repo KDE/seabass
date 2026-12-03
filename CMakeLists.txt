@@ -3992,6 +3992,18 @@ target_include_directories(libdjinterop_engine_cue_writer_main_cue_test PRIVATE 
 target_link_libraries(libdjinterop_engine_cue_writer_main_cue_test PRIVATE DjInterop SQLite::SQLite3)
 add_test(NAME libdjinterop_engine_cue_writer_main_cue_test COMMAND libdjinterop_engine_cue_writer_main_cue_test)
 
+# Property-style round-trip tests for cue conversion (#52): random cue
+# sets from a seed, written as rekordbox ANLZ and read back, converted to
+# Engine and back, asserting nothing is lost or moved. The seed is an
+# argument, and printed on every failure, so a case can be replayed.
+add_executable(cue_conversion_roundtrip_test
+    tests/cue_conversion_roundtrip_test.cpp
+)
+target_link_libraries(cue_conversion_roundtrip_test PRIVATE seabass_core_testing)
+target_include_directories(cue_conversion_roundtrip_test PRIVATE src)
+target_link_libraries(cue_conversion_roundtrip_test PRIVATE DjInterop SQLite::SQLite3)
+add_test(NAME cue_conversion_roundtrip_test COMMAND cue_conversion_roundtrip_test)
+
 add_executable(pending_deletion_manifest_test
     tests/pending_deletion_manifest_test.cpp
 )
