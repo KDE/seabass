@@ -53,8 +53,10 @@ struct PreparedReanalysis
 // is, with its reason, when its file is missing, is of another size than
 // its rows record (not the file they describe), cannot be decoded, cannot
 // be read to its end (damaged_audio.hpp: an analysis of part of it would
-// take the place of one of the whole track), has no grid in the
-// analysis, is an MP3
+// take the place of one of the whole track; not when the stick's analysis
+// ledger already records the track as unreadable from a point at or before
+// that, its analysis being itself of the readable part, #191), has no grid
+// in the analysis, is an MP3
 // whose lead-in cannot be read (its grid has no known place on rekordbox's
 // timeline), or has no analysis in any library to replace; and, before its
 // audio is analysed, when a row of another audio file in either rekordbox

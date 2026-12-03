@@ -4044,6 +4044,114 @@ int main(int argc, char **argv)
             std::cout << "case 30c (Analyse again of a track unreadable from some point: left as it was, the reason "
                          "said) OK\n";
         }
+
+        // 30d. Analyse again of a track the ledger already records as
+        //      unreadable from some point, its own analysis made of the
+        //      readable part when it was imported (#191): let through when
+        //      the audio now decodes unreadable from that point or later
+        //      (here: the file as it was), analysed again and named with
+        //      where. One of the two damaged further since, earlier, so it
+        //      would decode unreadable from before the ledger's point:
+        //      still left as it was, its analysis file and ledger entry
+        //      untouched.
+        if (tells) {
+            const std::vector<std::int32_t> partial70 = hand_flac::kickTrain(70.0, 120.0);
+            const std::vector<std::int32_t> partial72 = hand_flac::kickTrain(72.0, 120.0);
+            const std::string late = pathToUtf8(damagedDir / "p late.flac");
+            const std::string further = pathToUtf8(damagedDir / "p further.flac");
+            // Zeroed from frame 1200 (27.9 s of the 70, of the 72): the
+            // import analyses the readable part, and the ledger records
+            // unreadable from there.
+            assert(hand_flac::writeHandFlac(late, 16, 1, partial70) && hand_flac::zeroFromFrame(late, 1200));
+            assert(hand_flac::writeHandFlac(further, 16, 1, partial72) && hand_flac::zeroFromFrame(further, 1200));
+            assert(offer(QVariantList{pathToQString(damagedDir / "p late.flac"), pathToQString(damagedDir / "p further.flac")},
+                         QStringLiteral("Partial"), true));
+            assert(controller.lastResult().value("staged").toInt() == 2
+                   && controller.lastResult().value("analysed").toInt() == 2);
+            assert(damagedOf(controller.lastResult()).size() == 2 && "both named with where on import");
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+            const std::string lateOnStick = pathToUtf8(landedIn / "p late.flac");
+            const std::string furtherOnStick = pathToUtf8(landedIn / "p further.flac");
+            const std::string lateKey = analysisLedgerKeyOf(lateOnStick, pathToUtf8(stick.root));
+            const std::string furtherKey = analysisLedgerKeyOf(furtherOnStick, pathToUtf8(stick.root));
+            // 1200 frames of 1024 at 44.1 kHz: 27.90 s, as the ledger records
+            // it, cut to whole ms.
+            const double lateSeconds = 1200.0 * static_cast<double>(hand_flac::BlockFrames) / 44100.0;
+            const auto unreadableOf = [](const infrastructure::local::AnalysisLedger &ledger, const std::string &key) {
+                const auto placed = damagedAudioFromLedgerField(ledger.at(key).damagedAudio);
+                assert(placed && placed->unreadableFromSeconds);
+                return *placed->unreadableFromSeconds;
+            };
+            {
+                const infrastructure::local::AnalysisLedger recorded = ledgerNow();
+                assert(std::abs(unreadableOf(recorded, lateKey) - lateSeconds) < 0.001);
+                assert(std::abs(unreadableOf(recorded, furtherKey) - lateSeconds) < 0.001);
+            }
+            const auto bytesOf = [](const fs::path &file) {
+                std::ifstream in(file, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            };
+            const auto datOf = [&](const std::string &name) {
+                for (const auto &track : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+                    if (pathToUtf8(pathFromUtf8(track.filePath).filename()) == name) {
+                        const std::string dat = track.analysisFile;
+                        assert(!dat.empty());
+                        const fs::path base = stick.root / pathFromUtf8(dat.substr(1, dat.size() - 4));
+                        return bytesOf(fs::path(base).concat("DAT"));
+                    }
+                }
+                assert(false && "the track is in the library");
+                return std::string();
+            };
+            const std::string furtherDatBefore = datOf("p further.flac");
+            // Damaged further, earlier, on the stick, its size as it was:
+            // it would now decode unreadable from 18.6 s, before the
+            // ledger's point.
+            const auto furtherSize = fs::file_size(pathFromUtf8(furtherOnStick));
+            assert(hand_flac::zeroFromFrame(furtherOnStick, 800));
+            assert(fs::file_size(pathFromUtf8(furtherOnStick)) == furtherSize);
+
+            const int readyBeforePartial = reanalysed.count();
+            assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Partial")));
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            assert(reanalysed.count() == readyBeforePartial + 1);
+            const QVariantMap partial = controller.lastReanalysis();
+            QStringList partialLeft;
+            for (const QVariant &line : partial.value("leftAloneTracks").toList()) {
+                partialLeft << line.toMap().value("name").toString() + QStringLiteral(": ") + line.toMap().value("why").toString();
+            }
+            std::cerr << "  partial: analysed " << partial.value("analysed").toInt() << ", left: "
+                      << partialLeft.join(QStringLiteral(" | ")).toStdString() << std::endl;
+            // The track the ledger records unreadable from the same point
+            // (its file as it was) is let through: analysed, named with
+            // where, counted. The one damaged further since is left as it
+            // was, with the reason said.
+            assert(partial.value("analysed").toInt() == 1 && partial.value("leftAlone").toInt() == 1);
+            assert(damagedOf(partial)
+                   == QStringList{QStringLiteral("p late.flac: audio unreadable from 0:27: analysed up to there")});
+            assert(partial.value("damagedNote").toString() == note);
+            assert(partialLeft == QStringList{QStringLiteral("p further.flac: audio unreadable from 0:18: left as it was")});
+            // Saved: the let-through track's analysis and ledger entry are
+            // written anew; the left-alone one's files and entry are as they
+            // were.
+            assert(session->pendingCount() == 1);
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            const QVariantMap partialSummary = session->lastSummary();
+            assert(partialSummary.value("error").toString().isEmpty());
+            assert(partialSummary.value("notes").toString().contains(note));
+            const infrastructure::local::AnalysisLedger after = ledgerNow();
+            assert(std::abs(unreadableOf(after, lateKey) - lateSeconds) < 0.001);
+            assert(std::abs(unreadableOf(after, furtherKey) - lateSeconds) < 0.001
+                   && "the left-alone track's ledger entry is as the import wrote it");
+            assert(datOf("p further.flac") == furtherDatBefore && "its analysis file is as it was");
+            std::cout << "case 30d (Analyse again of a track the ledger records unreadable from the same point: let through; "
+                         "damaged further since: left as it was) OK\n";
+        }
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

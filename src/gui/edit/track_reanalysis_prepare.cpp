@@ -13,12 +13,14 @@
 #include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/mp3_lead_in.hpp"
+#include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
+#include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -190,6 +192,15 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     const RowsByAnalysisFile rowsByFile = rowsByAnalysisFile(read.catalogs.rekordbox, read.catalogs.oneLibrary);
     infrastructure::paths::FolderNames folders;
 
+    // The stick's analysis ledger: what Seabass said of each track's audio
+    // when it last wrote an analysis of it. A track it records as
+    // unreadable from some point had its analysis made from the readable
+    // part, so analysing it again loses nothing when the audio now decodes
+    // unreadable from that point or later (#191). One that cannot be read
+    // says nothing: those tracks stay as they are.
+    std::string ledgerError;
+    const infrastructure::local::AnalysisLedger ledger = infrastructure::local::readAnalysisLedger(root, &ledgerError);
+
     // The ones whose audio is there, as the libraries describe it.
     std::vector<std::string> toAnalyse;
     std::vector<const PlaylistFile *> analysing;
@@ -283,10 +294,28 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         // that can would put a shorter grid and waveform in the place of
         // the one the track has, which may cover the whole track.
         // Left as it is, before anything is staged. Damage the audio goes
-        // on after is analysed, and said, as on import.
+        // on after is analysed, and said, as on import. Not left as it is
+        // when the ledger already records the track as unreadable from a
+        // point at or before this one: its analysis was itself made from
+        // the readable part, so a new one loses nothing (#191).
         if (made[i]->damagedAudio && made[i]->damagedAudio->unreadableFromSeconds) {
-            prepared.leftAlone.push_back({file.filePath, damagedAudioLeftAsItWas(*made[i]->damagedAudio)});
-            continue;
+            bool alreadyPartial = false;
+            if (const std::string key = analysisLedgerKeyOf(file.filePath, pathToUtf8(root)); !key.empty()) {
+                const auto entry = ledger.find(key);
+                std::error_code ec;
+                const std::uintmax_t sizeNow =
+                    fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file.filePath)), ec);
+                if (entry != ledger.end() && !ec && entry->second.fileSize == static_cast<std::uint64_t>(sizeNow)) {
+                    if (const std::optional<DamagedAudio> said = damagedAudioFromLedgerField(entry->second.damagedAudio)) {
+                        alreadyPartial = said->unreadableFromSeconds.has_value()
+                                         && *said->unreadableFromSeconds <= *made[i]->damagedAudio->unreadableFromSeconds;
+                    }
+                }
+            }
+            if (!alreadyPartial) {
+                prepared.leftAlone.push_back({file.filePath, damagedAudioLeftAsItWas(*made[i]->damagedAudio)});
+                continue;
+            }
         }
         if (made[i]->beats.empty()) {
             prepared.leftAlone.push_back({file.filePath, "the analysis found no beat grid"});
