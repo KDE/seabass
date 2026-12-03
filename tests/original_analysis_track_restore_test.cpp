@@ -118,6 +118,12 @@
 //    tell (#176).
 // 16k. The same for Analyse again of "Shared" (the own row t six's): each
 //    of its three tracks left alone, said once with their number.
+// 18. Analyse again and Restore original analysis mirror the cue points
+//     they move into every OneLibrary row naming the analysis files just
+//     written, whatever spelling of the audio path the row stores (#166):
+//     a second row in capitals beside the exact spelling, then two folded
+//     spellings with no exact one. Each row's cue table holds what the
+//     file holds after each save, not what it held before.
 // 17. A stick removed, told through the MediaController: its records and
 //    names are forgotten by the controller.
 
@@ -2090,6 +2096,147 @@ int main(int argc, char **argv)
         require(session->pendingCount() == 0, where + ": nothing waits after");
         std::cout << "case " << where << " (a row that cannot be read at the save: Analyse again leaves each track "
                                          "alone, saying it once, counted) OK\n";
+    }
+
+    // 18. Analyse again and Restore original analysis mirror the cue
+    //     points they move into every OneLibrary row naming the analysis
+    //     files just written, whatever spelling of the audio path the row
+    //     stores (#166). A track of the case's own: imported, made
+    //     rekordbox's, one hot cue on a beat of its grid, a second
+    //     OneLibrary row naming the same analysis file.
+    {
+        writeBeatWav(computer / "y one.wav", 43, 120.0);
+        require(importer.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "y one.wav")},
+                                     QStringLiteral("Spell"), true),
+                "18: the import starts");
+        require(waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); }),
+                "18: import ends");
+        require(saveNow().value("error").toString().isEmpty(), "18: the import is saved");
+        writeBeatWav(onStick / "y one.wav", 43, 120.0, 0.28);
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            if (fs::exists(anlzOf("y one.wav", extension))) {
+                AnlzFile file = AnlzFile::readRaw(pathToUtf8(anlzOf("y one.wav", extension)));
+                touchWaveforms(file);
+                file.writeRaw(pathToUtf8(anlzOf("y one.wav", extension)));
+            }
+        }
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            rows.setTrackTempoAndKey(static_cast<std::uint32_t>(std::stoul(pdbRow("y one.wav").sourceId)), 119.5, "");
+            require(rows.commit(), "18: export.pdb takes rekordbox's tempo");
+        }
+        infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+            .setTempoAndKeyForPath(pathToUtf8(onStick / "y one.wav"), 119.5, "");
+        {
+            local::AnalysisLedger without = ledger();
+            without.erase(keyOf("y one.wav"));
+            std::string error;
+            require(local::writeAnalysisLedger(stick.root, without, [](const std::string &) {}, &error), error);
+            local::BeatGridLedger lines = gridLedger();
+            lines.erase(keyOf("y one.wav"));
+            require(local::writeBeatGridLedger(stick.root, lines, &error), error);
+        }
+        invalidate();
+        const auto yGrid =
+            infrastructure::rekordbox::readTrackAnalysis(pathToUtf8(stick.pioneer), pdbRow("y one.wav").sourceId).beats;
+        require(yGrid.size() > 20, "18: y one has a grid");
+        const double yBeat = std::round(yGrid[8].timeMs);
+        require(session->stage(std::make_unique<AddCueChange>(QStringLiteral("rekordbox"), pioneer,
+                                                              QString::fromStdString(pdbRow("y one.wav").sourceId),
+                                                              yBeat, QStringLiteral("hot"), 1,
+                                                              QStringLiteral("#00FF00"), QStringLiteral("drop"), false,
+                                                              0.0, QStringLiteral("y one"))),
+                "18: the cue is staged");
+        require(saveNow().value("error").toString().isEmpty(), "18: the cue is saved");
+        invalidate();
+        require(std::abs(hotCueOf(pdbRow("y one.wav")) - yBeat) < 1.0, "18: the cue is on the beat");
+        const std::string yContent = std::to_string(
+            infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                .tempoAndKeyIdsForPath(pathToUtf8(onStick / "y one.wav"))
+                .at(0)
+                .contentId);
+        const auto second = testing::addOneLibraryRowSharingItsFile(pathToUtf8(stick.root), yContent);
+        require(second.has_value(), "18: a second OneLibrary row naming the same analysis file");
+        // The hot cue 1 the row's cue table holds.
+        const auto tableCueOf = [&](const std::string &contentId) {
+            for (const domain::CueTableEntry &entry :
+                 infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                     .cueTableOf(std::stoll(contentId))) {
+                if (entry.understood() && entry.cue.kind == domain::CuePoint::Kind::Hot && entry.cue.hotCueNumber == 1
+                    && !entry.cue.isLoop) {
+                    return entry.cue.positionMs;
+                }
+            }
+            return -1.0;
+        };
+        // First spelling: the second row's path in capitals beside the
+        // exact one. Analyse again moves the cue with the grid, the restore
+        // moves it back; both rows' cue tables follow the file at each save.
+        {
+            const std::string what = "18, a row in capitals beside the exact spelling";
+            testing::execOnOneLibrary(pathToUtf8(stick.root),
+                                      "UPDATE content SET path = upper(path) WHERE content_id = " + *second);
+            invalidate();
+            require(analyseAgain(QStringLiteral("Spell")).value("analysed").toInt() == 1,
+                    what + ": staged for Analyse again");
+            require(importer.setMoveCuesForAll(true), what + ": the cue switch set");
+            require(saveNow().value("error").toString().isEmpty(), what + ": Analyse again saved");
+            invalidate();
+            const double movedAt = hotCueOf(pdbRow("y one.wav"));
+            require(std::abs(movedAt - yBeat) > 10.0, what + ": the cue moved with the grid in DeviceLibrary");
+            for (const std::string &row : {yContent, *second}) {
+                require(std::abs(tableCueOf(row) - movedAt) < 1.0,
+                        what + ": the row's cue table after Analyse again (content_id " + row + "): "
+                            + std::to_string(tableCueOf(row)) + " against " + std::to_string(movedAt));
+            }
+            const QVariantMap staged = restoreTrack("y one.wav");
+            require(staged.value("staged").toInt() == 1, what + ": the restore staged");
+            require(restorer.setMoveCuesBack(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/y one.wav"),
+                                             true),
+                    what + ": the cue switch set");
+            require(saveNow().value("error").toString().isEmpty(), what + ": the restore saved");
+            invalidate();
+            require(std::abs(hotCueOf(pdbRow("y one.wav")) - yBeat) < 1.0, what + ": the cue back on the beat");
+            for (const std::string &row : {yContent, *second}) {
+                require(std::abs(tableCueOf(row) - yBeat) < 1.0,
+                        what + ": the row's cue table after the restore (content_id " + row + "): "
+                            + std::to_string(tableCueOf(row)) + " against " + std::to_string(yBeat));
+            }
+            std::cout << "case " << what << " OK\n";
+        }
+        // Second spelling: two folded spellings, no exact one, made after
+        // Analyse again kept the original with the exact spelling still
+        // there. The restore finds no row by the path at all; its rows'
+        // cue tables must still follow the file.
+        {
+            const std::string what = "18, two folded spellings, no exact one";
+            require(analyseAgain(QStringLiteral("Spell")).value("analysed").toInt() == 1,
+                    what + ": staged for Analyse again");
+            require(importer.setMoveCuesForAll(true), what + ": the cue switch set");
+            require(saveNow().value("error").toString().isEmpty(), what + ": Analyse again saved");
+            invalidate();
+            const double movedAt = hotCueOf(pdbRow("y one.wav"));
+            require(std::abs(movedAt - yBeat) > 10.0, what + ": the cue moved with the grid in DeviceLibrary");
+            testing::execOnOneLibrary(pathToUtf8(stick.root),
+                                      "UPDATE content SET path = upper(path) WHERE content_id = " + yContent);
+            testing::execOnOneLibrary(pathToUtf8(stick.root),
+                                      "UPDATE content SET path = lower(path) WHERE content_id = " + *second);
+            invalidate();
+            const QVariantMap staged = restoreTrack("y one.wav");
+            require(staged.value("staged").toInt() == 1, what + ": the restore staged");
+            require(restorer.setMoveCuesBack(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/y one.wav"),
+                                             true),
+                    what + ": the cue switch set");
+            require(saveNow().value("error").toString().isEmpty(), what + ": the restore saved");
+            invalidate();
+            require(std::abs(hotCueOf(pdbRow("y one.wav")) - yBeat) < 1.0, what + ": the cue back on the beat");
+            for (const std::string &row : {yContent, *second}) {
+                require(std::abs(tableCueOf(row) - yBeat) < 1.0,
+                        what + ": the row's cue table after the restore (content_id " + row + "): "
+                            + std::to_string(tableCueOf(row)) + " against " + std::to_string(yBeat));
+            }
+            std::cout << "case " << what << " OK\n";
+        }
     }
 
     // 17. The stick goes, told by the registry's MediaController: the

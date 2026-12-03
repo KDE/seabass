@@ -1635,6 +1635,17 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                     done.push_back(line);
                 }
             };
+            // The analysis files written by now, every library's: the
+            // OneLibrary rows naming any of them, whatever spelling of the
+            // audio path they store, are one cue list with this row
+            // (contentIdsSharingFiles()); found by the path alone, a row in
+            // another spelling kept the cue table it had (#166).
+            std::vector<std::string> written;
+            for (const MergedFiles &m : toWrite) {
+                for (const std::string &file : m.paths) {
+                    written.push_back(file);
+                }
+            }
             if (!deviceLibraryCues.empty()) {
                 // Every row's own files: two rows naming two analysis files
                 // each take the move. The files are declared in
@@ -1646,8 +1657,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 }
                 if (toOneLibrary) {
                     const QString failed =
-                        mirrorCuesOrExplain(sharedOneLibraryWriter(ctx, pioneer), m_audioFile, deviceLibraryCues.front().moved,
-                                            ctx, Label, QStringLiteral("move the cue points"));
+                        mirrorCuesToSharingRowsOrExplain(sharedOneLibraryWriter(ctx, pioneer), m_audioFile, written,
+                                                          deviceLibraryCues.front().moved, ctx, Label,
+                                                          QStringLiteral("move the cue points"));
                     if (!failed.isEmpty()) {
                         return ChangeOutcome::failure(failed);
                     }
@@ -1657,7 +1669,12 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 m_written = RekordboxWrite{m_audioFile, deviceLibraryCues.front().moved, std::nullopt};
                 said(toOneLibrary ? "DeviceLibrary and OneLibrary" : "DeviceLibrary");
             } else if (oneLibraryCues) {
-                sharedOneLibraryWriter(ctx, pioneer).writeCuesForPath(m_audioFile, *oneLibraryCues);
+                const QString failed =
+                    mirrorCuesToSharingRowsOrExplain(sharedOneLibraryWriter(ctx, pioneer), m_audioFile, written,
+                                                      *oneLibraryCues, ctx, Label, QStringLiteral("move the cue points"));
+                if (!failed.isEmpty()) {
+                    return ChangeOutcome::failure(failed);
+                }
                 catalogs.invalidateWithOneLibraryMirror("onelibrary", pioneer);
                 m_written = RekordboxWrite{m_audioFile, *oneLibraryCues, std::nullopt};
                 said("OneLibrary");

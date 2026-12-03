@@ -62,7 +62,7 @@ std::unique_ptr<DuplicatesFormatContext> makeContext(
         ctx->writer = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(pioneerRoot);
         // A database that is there and will not open throws, and the save
         // puts this change back; a stick without one has nothing to
-        // disagree with. See mirrorCuesOrExplain().
+        // disagree with. See mirrorCuesToSharingRowsOrExplain().
         if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
             saveCtx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot),
                                "duplicate-cue-consolidation");

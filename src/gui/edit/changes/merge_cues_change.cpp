@@ -43,7 +43,7 @@ struct LocalCueWriterContext
             writer = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(
                 root, sharedAnlzPathIndex(ctx, path));
             // The other half of the same library, not an optional extra
-            // -- see mirrorCuesOrExplain() in change_helpers.
+            // -- see mirrorCuesToSharingRowsOrExplain() in change_helpers.
             //
             // A database that is THERE and will not open used to be
             // logged here and left as a null mirror, so the write below

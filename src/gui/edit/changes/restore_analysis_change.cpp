@@ -1192,16 +1192,27 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 done.push_back("its cue points moved back on their own, every move under " + std::to_string(under)
                                + " ms");
             }
+            // The analysis files the restore has put back by now: the
+            // OneLibrary rows naming any of them, whatever spelling of the
+            // audio path they store, are one cue list with this row
+            // (contentIdsSharingFiles()); found by the path alone, a row in
+            // another spelling kept the cue table it had (#166).
+            std::vector<std::string> written;
+            for (const std::string &dat : m_keptDatPaths) {
+                for (const std::string &file : anlzFilesOf(dat)) {
+                    written.push_back(file);
+                }
+            }
             if (!deviceLibraryCues.empty()) {
                 infrastructure::rekordbox::RekordboxCueWriter writer(pioneer, sharedAnlzPathIndex(ctx, m_pioneerRoot));
                 for (const auto &[row, moved] : deviceLibraryCues) {
                     writer.writeHotCues(row, moved);
                 }
-                if (!oneLibraryRows.empty()) {
+                if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer)) {
                     const QString failed =
-                        mirrorCuesOrExplain(sharedOneLibraryWriter(ctx, pioneer), m_audioFile,
-                                            deviceLibraryCues.front().second, ctx, Label,
-                                            QStringLiteral("move the cue points back"));
+                        mirrorCuesToSharingRowsOrExplain(sharedOneLibraryWriter(ctx, pioneer), m_audioFile, written,
+                                                          deviceLibraryCues.front().second, ctx, Label,
+                                                          QStringLiteral("move the cue points back"));
                     if (!failed.isEmpty()) {
                         return ChangeOutcome::failure(failed);
                     }
@@ -1209,7 +1220,13 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 m_written = RekordboxWrite{m_audioFile, deviceLibraryCues.front().second, std::nullopt};
                 done.push_back("rekordbox: the cue points Analyse again moved put back where they were");
             } else if (oneLibraryCues) {
-                sharedOneLibraryWriter(ctx, pioneer).writeCuesForPath(m_audioFile, *oneLibraryCues);
+                const QString failed =
+                    mirrorCuesToSharingRowsOrExplain(sharedOneLibraryWriter(ctx, pioneer), m_audioFile, written,
+                                                      *oneLibraryCues, ctx, Label,
+                                                      QStringLiteral("move the cue points back"));
+                if (!failed.isEmpty()) {
+                    return ChangeOutcome::failure(failed);
+                }
                 m_written = RekordboxWrite{m_audioFile, *oneLibraryCues, std::nullopt};
                 done.push_back("OneLibrary: the cue points Analyse again moved put back where they were");
             }

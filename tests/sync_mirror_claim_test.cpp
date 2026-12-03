@@ -8,7 +8,7 @@
 // Issue #14 asked whether Sync's OneLibrary mirror can be verified at
 // all, since a best-effort write whose failure is invisible cannot be.
 // Running the question turned up the opposite problem. Sync wrote its
-// mirror inline instead of through mirrorCuesOrExplain(), so it never
+// mirror inline instead of through mirrorCuesToSharingRowsOrExplain(), so it never
 // asked hasTrackAtPath() first -- and contentIdsAt() throws
 // OneLibraryRowMissing for a path the database has no row for. The catch
 // block took that for a mirror failure and failed the change, so the

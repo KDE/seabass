@@ -560,7 +560,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         // reported success. The cues the doomed copies held then reached
         // one catalog only, and a player reading the other showed the
         // survivor without them, with the doomed copies gone. See
-        // mirrorCuesOrExplain(), which is where a failed mirror is
+        // mirrorCuesToSharingRowsOrExplain(), which is where a failed mirror is
         // decided for every change, and which asks hasTrackAtPath()
         // first so a track Device Library Plus does not list stays a
         // non-event rather than becoming a refusal.
@@ -816,7 +816,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                 // The copy being removed is not listed there at all: no
                 // second row to remove and nothing in disagreement. The
                 // same non-event hasTrackAtPath() stands for in
-                // mirrorCuesOrExplain(), and the same one the field
+                // mirrorCuesToSharingRowsOrExplain(), and the same one the field
                 // propagation above tolerates -- 635 of 1118 tracks on a
                 // real stick are in that position.
                 //

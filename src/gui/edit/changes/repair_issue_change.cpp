@@ -164,7 +164,7 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
             w.rekordboxCues->writeHotCues(survivor.sourceId, m_issue.survivorCues);
             ctx.log().record("consistency: merged cues onto survivor id=" + survivor.sourceId);
             // The other half of the same library -- see
-            // mirrorCuesOrExplain(). This was best-effort, "same
+            // mirrorCuesToSharingRowsOrExplain(). This was best-effort, "same
             // convention as Clean Up's own survivor-cue mirror block",
             // and the convention was wrong: a repair that merges cues
             // onto the survivor in one format and not the other leaves
