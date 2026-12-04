@@ -14,6 +14,9 @@ SeabassDialog {
     property string libraryId: ""
     // {instanceId, hostname, pid, stickLabel, startedAtUtc}, possibly empty
     property var holder: ({})
+    // The C++ singleton in the app; tests (whose QML module has no C++
+    // types) pass a fake, hence the typeof guard.
+    property var registry: typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry : null
 
     signal removeLockRequested()
 
@@ -25,7 +28,7 @@ SeabassDialog {
 
     readonly property string holderLine: {
         if (!dialog.holder || dialog.holder.hostname === undefined || dialog.holder.hostname === "") return "";
-        var line = "Held by Seabass on " + dialog.holder.hostname;
+        let line = "Held by Seabass on " + dialog.holder.hostname;
         if (dialog.holder.pid !== undefined && dialog.holder.pid > 0) line += " (process " + dialog.holder.pid + ")";
         if (dialog.holder.startedAtUtc !== undefined && dialog.holder.startedAtUtc !== "") line += " since " + dialog.holder.startedAtUtc;
         return line + ".";
@@ -39,6 +42,24 @@ SeabassDialog {
         + "from here: Fine. Your call, remove the lock. (Don't come complaining.)"
     detailText: dialog.holderLine
     detailObjectName: "holderLabel"
+
+    // While the dialog is open, watch the lock: a slow poll of the
+    // registry's probe, which applies the lock store's own rules, so a
+    // released cookie and a holder whose pid is gone both count as
+    // released. Every page that opens this dialog gets the watch from
+    // here. When the lock is no longer held by another instance, the
+    // dialog closes by itself and the page underneath is usable again.
+    Timer {
+        id: lockWatch
+        interval: 1000
+        repeat: true
+        running: dialog.opened && dialog.libraryId.length > 0 && dialog.registry !== null
+        onTriggered: {
+            if (!dialog.registry.isLockedByOther(dialog.libraryId)) {
+                dialog.close();
+            }
+        }
+    }
 
     footer: DialogButtonBox {
         Button {

@@ -46,6 +46,14 @@ TestCase {
     Component { id: writeProgressComponent; WriteProgressDialog {} }
     Component { id: summaryComponent; OperationSummaryDialog {} }
     Component { id: lockedComponent; LockedLibraryDialog {} }
+    // Stands in for EditSessionRegistry: only isLockedByOther() is asked.
+    Component {
+        id: lockRegistryComponent
+        QtObject {
+            property bool locked: true
+            function isLockedByOther(id) { return locked; }
+        }
+    }
     Component { id: stickRemovedComponent; StickRemovedDialog {} }
     Component { id: spyComponent; SignalSpy {} }
 
@@ -410,6 +418,23 @@ TestCase {
         findByObjectName(dialog, "removeLockButton").clicked();
         tryCompare(spy, "count", 1);
         tryCompare(dialog, "opened", false);
+    }
+
+    // While the dialog is open it watches the lock: when the other
+    // instance lets go (released cookie or dead pid, both via the
+    // registry's probe), the dialog closes by itself, no click. A lock
+    // still held keeps it open.
+    function test_lockedLibraryDialogClosesWhenTheOtherInstanceLetsGo() {
+        const registry = createTemporaryObject(lockRegistryComponent, testCase, {locked: true});
+        const dialog = createTemporaryObject(lockedComponent, testCase, {registry: registry});
+        dialog.openFor("EB9F-F032", {hostname: "studio", pid: 4242, startedAtUtc: "2026-09-06T10:00:00Z"});
+        tryCompare(dialog, "opened", true);
+        // Still held: several watch ticks pass and the dialog stays open.
+        wait(2600);
+        compare(dialog.opened, true, "a lock still held keeps the dialog open");
+        // Released: the dialog closes without any input.
+        registry.locked = false;
+        tryCompare(dialog, "opened", false, 5000, "the dialog closes by itself once the lock is released");
     }
 
     function test_stickRemovedDialogWaitsForTheSameStick() {
