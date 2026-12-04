@@ -14,8 +14,7 @@ import SeabassGui
 // and "Why it exists" as they stand there, reviewed once and not written
 // a second time here. What the site's feature list says belongs next to
 // the tools themselves and on the site. About says what this is, why it
-// exists, under whose roof it is built and who made it, and it warns
-// about the beta the way the site does.
+// exists, under whose roof it is built and who made it.
 Page {
     id: root
 
@@ -346,31 +345,6 @@ Page {
                             }
                         }
                     }
-                }
-            }
-
-            // The same warning the website leads with, in the same words.
-            // It belongs in the app at least as much as on the site: this
-            // is where someone is standing when they are about to let it
-            // write to a stick.
-            Rectangle {
-                Layout.fillWidth: true
-                color: Theme.surface
-                border.color: Theme.borderSubtle
-                border.width: 1
-                radius: Theme.cornerRadius
-                implicitHeight: betaText.implicitHeight + 24
-                Label {
-                    id: betaText
-                    anchors.fill: parent
-                    anchors.margins: 12
-                    textFormat: Text.StyledText
-                    text: "<b>Seabass is beta software.</b> It writes to your DJ library, and although it "
-                        + "backs up before every write, that is not a substitute for your own backups. "
-                        + "Test on the hardware you will gig with before you trust it at a gig."
-                    wrapMode: Text.WordWrap
-                    font.pointSize: Theme.baseFontPointSize
-                    Layout.fillWidth: true
                 }
             }
 
