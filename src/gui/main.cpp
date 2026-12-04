@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <QDir>
+#include <QApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -127,7 +128,11 @@ int main(int argc, char **argv)
     // its settings when it is created (gui/qt_workarounds.hpp).
     seabass::gui::keepJsCollectorInOneStep();
     const bool useSystemTheme = exportMaterialPalette();
-    QGuiApplication app(argc, argv);
+    // A QApplication, although the whole interface is Qt Quick: the KDE
+    // platform theme offers its own file dialog (Plasma's, a widgets
+    // dialog) only to an application with widgets, and QtQuick.Dialogs
+    // otherwise falls back to its own non-native one (#222).
+    QApplication app(argc, argv);
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/SeabassGui/qml/icons/seabass_icon.png")));
     // The installed org.kde.seabass.desktop, by name: on Wayland this is the
     // app id a compositor matches the window's icon and taskbar entry by.

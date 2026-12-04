@@ -584,6 +584,8 @@ target_link_libraries(seabass PRIVATE
     seabass_styleplugin
     Qt6::Core
     Qt6::Gui
+    # QApplication, for the platform's own file dialogs (#222).
+    Qt6::Widgets
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2

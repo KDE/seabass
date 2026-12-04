@@ -1076,7 +1076,7 @@ option(SEABASS_EXPERIMENTAL "Compile in the experimental-features opt-in (Settin
 # that arrived in 6.5, in an error that never mentions a version. The
 # floor is 6.8 because that is the oldest Qt this project is built and
 # tested against: Windows runs 6.8.3, and the Linux CI image ships 6.10.
-find_package(Qt6 6.8 QUIET COMPONENTS Core Gui Qml Quick QuickControls2 QuickLayouts QuickDialogs2 Multimedia Concurrent Svg Network
+find_package(Qt6 6.8 QUIET COMPONENTS Core Gui Widgets Qml Quick QuickControls2 QuickLayouts QuickDialogs2 Multimedia Concurrent Svg Network
     OPTIONAL_COMPONENTS Test QuickTest QuickEffects QuickShapes ShaderTools)
 # --- QtMultimedia duration probe (see TrackDurationProbe) ---
 #
