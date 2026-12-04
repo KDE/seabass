@@ -695,6 +695,9 @@ Page {
         readonly property int analysed: outcome.analysed ?? 0
         readonly property int leftAlone: outcome.leftAlone ?? 0
         readonly property string playlist: outcome.playlist ?? ""
+        // What the headline calls it: the playlist, or "All tracks" for the
+        // whole library (an empty playlist).
+        readonly property string playlistName: playlist.length > 0 ? playlist : qsTr("All tracks")
         readonly property int cuesToMove: outcome.cuesToMove ?? 0
         readonly property int autoCueTracks: outcome.autoCueTracks ?? 0
         readonly property int autoCues: outcome.autoCues ?? 0
@@ -705,7 +708,7 @@ Page {
         severity: analysed > 0 ? SeabassDialog.Info : SeabassDialog.Warning
         title: qsTr("Analyse again")
         headline: analysed > 0 ? qsTr("%n track(s) analysed again.", "", analysed)
-            : qsTr("No track of \"%1\" could be analysed again.").arg(playlist)
+            : qsTr("No track of \"%1\" could be analysed again.").arg(playlistName)
         // The count of tracks left as they are goes beside their list where
         // the reasons came along, as the import's dialog has it.
         readonly property bool leftAloneCounted: leftAlone > 0 && leftAloneTracks.length === 0
@@ -2046,6 +2049,13 @@ Page {
         playlistMenu.popup(row);
     }
 
+    // "All tracks" has a menu of its own: Analyse again for every track of
+    // the library (an empty playlist, as the controller takes it), and
+    // the taking back of what waits.
+    function openAllTracksMenu(row) {
+        allTracksMenu.popup(row);
+    }
+
     // The row's menu, at `at` (the row's menu button, or the row itself
     // for a right click).
     function openTrackMenu(row, at) {
@@ -2112,6 +2122,62 @@ Page {
             text: root.ownRecordingsRename !== null ? qsTr("Keep the name \"%1\"").arg(root.ownRecordingsRename.from) : ""
             onTriggered: root.playlistEditController.keepPlaylistName(root.ownRecordingsPlaylist)
         }
+    }
+
+    // "All tracks"'s menu: Analyse again for every track of the library,
+    // and the taking back of the new analyses waiting for Save, as a
+    // playlist's menu has them. An empty playlist is the whole library to
+    // the controller, not a playlist named "All tracks".
+    Menu {
+        id: allTracksMenu
+        objectName: "allTracksMenu"
+        // Tracks of the whole library waiting for Save with a new analysis.
+        readonly property int reanalysing: root.trackImportController.pendingRevision >= 0
+            && ("reanalysisCount" in root.trackImportController)
+            ? root.trackImportController.reanalysisCount("") : 0
+        MenuItem {
+            id: allTracksAnalyseAgainItem
+            objectName: "allTracksAnalyseAgainItem"
+            visible: root.trackImportEnabled
+            enabled: visible && root.trackImportController.busy !== true
+            height: visible ? implicitHeight : 0
+            text: qsTr("Analyse again")
+            onTriggered: allTracksAnalyseAgainDialog.open()
+        }
+        MenuItem {
+            id: allTracksTakeBackReanalysisItem
+            objectName: "allTracksTakeBackReanalysisItem"
+            visible: allTracksMenu.reanalysing > 0
+            enabled: visible
+            height: visible ? implicitHeight : 0
+            text: qsTr("Don't analyse the %n track(s) again", "", allTracksMenu.reanalysing)
+            onTriggered: root.trackImportController.dropReanalysis("")
+        }
+    }
+
+    // What "All tracks" > Analyse again asks first, because a stick can
+    // hold thousands of tracks: how many it will analyse, with Cancel as
+    // the safe default. Only accepting runs the analysis of the whole
+    // library (an empty playlist, as the controller takes it); a playlist's
+    // own Analyse again needs no such question.
+    SeabassDialog {
+        id: allTracksAnalyseAgainDialog
+        objectName: "allTracksAnalyseAgainDialog"
+        // The count the "All tracks" row shows: the library's tracks, plus
+        // the rows a save wrote that the stick's read has not listed yet.
+        readonly property int trackCount: scanController.totalTrackCount
+            + (scanController.importAwaitingReadCount ?? 0)
+        severity: SeabassDialog.Question
+        title: qsTr("Analyse again")
+        messageObjectName: "allTracksAnalyseAgainHeadline"
+        headline: qsTr("Analyse all %n track(s) on this stick again?", "", trackCount)
+        detailText: qsTr("Nothing is written until you save.")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        // Cancel is the safe default, marked rather than left to the last
+        // button being the way out, as a dialog that wants OK marks that.
+        onOpened: Qt.callLater(() => allTracksAnalyseAgainDialog.markFooterDefault(
+            allTracksAnalyseAgainDialog.standardButton(Dialog.Cancel)))
+        onAccepted: root.trackImportController.analyseAgain(root.rekordboxPath, root.enginePath, "")
     }
 
     // A recording of Own Recordings: saved as FLAC with the Recordings
@@ -3156,10 +3222,13 @@ Page {
                 opensOnStart: true
                 readonly property string step: root.trackImportController.progressStep ?? ""
                 // Analyse again reads the stick and analyses; it has no files
-                // to read in or plan to check.
+                // to read in or plan to check. For a playlist, or for the
+                // whole library ("All tracks").
                 readonly property string reanalysing: root.trackImportController.reanalysingPlaylist ?? ""
-                readonly property var stepKeys: reanalysing.length > 0 ? ["stick", "analysis"]
-                                                                       : ["stick", "files", "check", "analysis"]
+                readonly property bool reanalysis: reanalysing.length > 0
+                    || root.trackImportController.reanalysingAllTracks === true
+                readonly property var stepKeys: reanalysis ? ["stick", "analysis"]
+                                                           : ["stick", "files", "check", "analysis"]
                 readonly property int stepIndex: stepKeys.indexOf(step)
                 running: root.trackImportController.busy === true
                 // One bar for the whole run (progressFraction); the steps'
@@ -3195,11 +3264,16 @@ Page {
                 activity: (root.trackImportController.progressFiles ?? []).map(
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
                 note: qsTr("Nothing is written until you save.")
-                summary: reanalysing.length > 0
-                    ? (step === "analysis" && stepTotal > 0
-                        ? qsTr("Analysing the tracks of \"%1\" again: track %2 of %3").arg(reanalysing)
-                            .arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
-                        : qsTr("Analysing the tracks of \"%1\" again").arg(reanalysing))
+                summary: reanalysis
+                    ? (reanalysing.length > 0
+                        ? (step === "analysis" && stepTotal > 0
+                            ? qsTr("Analysing the tracks of \"%1\" again: track %2 of %3").arg(reanalysing)
+                                .arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
+                            : qsTr("Analysing the tracks of \"%1\" again").arg(reanalysing))
+                        : (step === "analysis" && stepTotal > 0
+                            ? qsTr("Analysing all the tracks again: track %1 of %2")
+                                .arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
+                            : qsTr("Analysing all the tracks again")))
                     : step === "files" && stepTotal > 0 ? qsTr("Import: reading file %1 of %2").arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
                     : step === "analysis" && stepTotal > 0
                         ? qsTr("Import: analysing track %1 of %2").arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
@@ -3207,7 +3281,7 @@ Page {
                         ? qsTr("Import: reading cover %1 of %2").arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
                     : step === "check" ? qsTr("Import: checking against the stick")
                     : qsTr("Import: reading the stick")
-                steps: (reanalysing.length > 0 ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
+                steps: (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
                         : [qsTr("Read the stick"), qsTr("Read the files"), qsTr("Check against the stick"),
                            qsTr("Analyse the tracks")]).map((label, index) => ({
                             label: label,
@@ -3299,6 +3373,8 @@ Page {
                     onFixedRowContextRequested: (kind, row) => {
                         if (kind === "recordings") {
                             root.openOwnRecordingsMenu(row);
+                        } else if (kind === "all") {
+                            root.openAllTracksMenu(row);
                         }
                     }
                     canCreate: true

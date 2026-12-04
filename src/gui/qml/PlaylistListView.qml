@@ -467,7 +467,7 @@ ListView {
         onContextRequested: {
             if (!isFixed) {
                 root.playlistContextRequested(modelData, this);
-            } else if (hasPlaylist && !isAll) {
+            } else if (isAll || hasPlaylist) {
                 root.fixedRowContextRequested(fixedKind, this);
             }
         }

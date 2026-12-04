@@ -88,6 +88,7 @@ TestCase {
             function fileDialogFilter() { return "*.mp3 *.wav"; }
             // Analyse again.
             property string reanalysingPlaylist: ""
+            property bool reanalysingAllTracks: false
             property var lastReanalysis: ({})
             property var reanalysed: ({})
             signal reanalysisReady()
@@ -621,6 +622,145 @@ TestCase {
         tryCompare(menu, "opened", true);
         compare(item.visible, true);
         menu.close();
+    }
+
+    // "All tracks" has its own menu: Analyse again for the whole library
+    // (an empty playlist, as the controller takes it), and the taking back
+    // of what waits. Not offered with Experimental off.
+    function test_allTracksMenuAnalysesTheWholeLibraryAgain() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const list = findChild(page, "playlistList");
+        list.fixedRowContextRequested("all", page);
+        const menu = findChild(page, "allTracksMenu");
+        tryCompare(menu, "opened", true);
+        const item = findChild(page, "allTracksAnalyseAgainItem");
+        compare(item.visible, true);
+        compare(item.enabled, true);
+        compare(item.text, "Analyse again");
+        compare(findChild(page, "allTracksTakeBackReanalysisItem").visible, false);
+        // Triggered, it asks first; accepting runs the whole library's.
+        item.triggered();
+        const dialog = findChild(page, "allTracksAnalyseAgainDialog");
+        tryCompare(dialog, "opened", true);
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "opened", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["analyseAgain"].concat(testCase.stick, [""])]));
+        menu.close();
+        tryCompare(menu, "visible", false);
+        // While something runs it waits.
+        fake.busy = true;
+        list.fixedRowContextRequested("all", page);
+        tryCompare(menu, "opened", true);
+        compare(item.enabled, false);
+        menu.close();
+        tryCompare(menu, "visible", false);
+        fake.busy = false;
+        // The take-back, when the whole library's tracks wait.
+        fake.reanalysed = {"": 4};
+        fake.pendingRevision++;
+        list.fixedRowContextRequested("all", page);
+        tryCompare(menu, "opened", true);
+        const back = findChild(page, "allTracksTakeBackReanalysisItem");
+        compare(back.visible, true);
+        compare(back.text, "Don't analyse the 4 track(s) again");
+        back.triggered();
+        const lastCall = JSON.stringify(fake.calls.slice(-1));
+        const expected = JSON.stringify([["dropReanalysis", ""]]);
+        compare(lastCall, expected);
+        menu.close();
+        tryCompare(menu, "visible", false);
+        // Experimental off: no entry.
+        const offPage = makePage(false);
+        offPage.trackImportController.reanalysed = {"": 4};
+        offPage.trackImportController.pendingRevision++;
+        findChild(offPage, "playlistList").fixedRowContextRequested("all", offPage);
+        const offMenu = findChild(offPage, "allTracksMenu");
+        tryCompare(offMenu, "opened", true);
+        compare(findChild(offPage, "allTracksAnalyseAgainItem").visible, false);
+        // The way back stays, as a playlist's menu keeps it.
+        compare(findChild(offPage, "allTracksTakeBackReanalysisItem").visible, true);
+        offMenu.close();
+    }
+
+    // "All tracks" > Analyse again asks first, because a stick can hold
+    // thousands of tracks: the confirmation names how many it will analyse
+    // (the count the "All tracks" row shows), Cancel is the safe default
+    // and asks nothing, and only accepting analyses the whole library.
+    function test_allTracksAnalyseAgainAsksFirst() {
+        const page = makeHeldPage();
+        const fake = page.trackImportController;
+        const list = findChild(page, "playlistList");
+        const menu = findChild(page, "allTracksMenu");
+        const dialog = findChild(page, "allTracksAnalyseAgainDialog");
+        verify(dialog !== null, "the page has the confirmation");
+        list.fixedRowContextRequested("all", page);
+        tryCompare(menu, "opened", true);
+        findChild(page, "allTracksAnalyseAgainItem").triggered();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "Analyse all 4 track(s) on this stick again?");
+        compare(fake.calls.length, 0, "nothing asked before the answer");
+        // Cancel, the safe default: no analysis is asked for.
+        dialog.standardButton(Dialog.Cancel).clicked();
+        tryCompare(dialog, "opened", false);
+        compare(fake.calls.length, 0);
+        // Accepting analyses the whole library: the empty playlist.
+        list.fixedRowContextRequested("all", page);
+        tryCompare(menu, "opened", true);
+        findChild(page, "allTracksAnalyseAgainItem").triggered();
+        tryCompare(dialog, "opened", true);
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "opened", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["analyseAgain"].concat(testCase.stick, [""])]));
+    }
+
+    // All tracks' Analyse again run in the progress strip: its own two
+    // steps and its own words, counting the whole library.
+    function test_theProgressStripShowsAllTracksAnalyseAgain() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        fake.reanalysingAllTracks = true;
+        fake.progressStep = "stick";
+        fake.busy = true;
+        tryCompare(strip, "visible", true);
+        compare(findChild(strip, "passiveProgressSummary").text, "Analysing all the tracks again");
+        compare(strip.steps.map(s => s.label).join("|"), "Read the stick|Analyse the tracks");
+        compare(strip.steps.map(s => s.state).join(" "), "now later");
+        fake.progressStep = "analysis";
+        fake.progressDone = 1;
+        fake.progressTotal = 900;
+        fake.progressFiles = ["b two.wav"];
+        compare(findChild(strip, "passiveProgressSummary").text, "Analysing all the tracks again: track 2 of 900");
+        compare(strip.activity.join("|"), "Analysing b two.wav");
+        compare(strip.steps.map(s => s.state).join(" "), "done now");
+        compare(strip.steps.map(s => s.count).join("|"), "|1 of 900 done");
+        fake.busy = false;
+        fake.reanalysingAllTracks = false;
+        tryCompare(strip, "visible", false);
+    }
+
+    // The result of an all-tracks run names "All tracks" when nothing could
+    // be analysed, and its Take back drops the whole library's.
+    function test_theAllTracksAnalyseAgainResult() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "reanalysisResultDialog");
+        fake.lastReanalysis = {playlist: "", analysed: 0, leftAlone: 2};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "No track of \"All tracks\" could be analysed again.");
+        compare(dialog.detailText, "2 track(s) left as they are.");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        fake.lastReanalysis = {playlist: "", analysed: 7, leftAlone: 0};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "7 track(s) analysed again.");
+        compare(findChild(page, "reanalysisTakeBackButton").visible, true);
+        findChild(page, "reanalysisTakeBackButton").clicked();
+        tryCompare(dialog, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["dropReanalysis", ""]]));
     }
 
     // ---- Restore original analysis on the page: the real menus and

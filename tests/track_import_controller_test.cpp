@@ -1226,6 +1226,57 @@ int main(int argc, char **argv)
         std::cout << "case 15a (Analyse again: three staged, the missing file and the one of another size left as they "
                      "are and counted, again replaces, Take back takes them all) OK\n";
 
+        // 15b. Analyse again for All tracks (an empty playlist): every track
+        //     of the library, each once however many playlists hold it (p
+        //     plain is put into a second playlist first), and the take-back
+        //     drops them all.
+        controller.dropReanalysis(QStringLiteral("Again"));
+        assert(session->pendingCount() == 0 && controller.reanalysisCount(QStringLiteral("Again")) == 0);
+        {
+            const QStringList allThree{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"),
+                                       QStringLiteral("engine")};
+            assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, "Twice", allThree)));
+            assert(session->stage(std::make_unique<AddToPlaylistChange>(pioneer, engine, "Twice",
+                                                                         pathToUtf8(onStick / "p plain.wav"),
+                                                                         QStringLiteral("p plain"), allThree)));
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(session->pendingCount() == 0);
+            assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)), "Twice")
+                   == std::vector<std::string>{"p plain.wav"});
+        }
+        {
+            const int before = reanalysed.count();
+            assert(controller.analyseAgain(pioneer, engine, QString()));
+            assert(controller.busy() && controller.reanalysingAllTracks()
+                   && controller.reanalysingPlaylist().isEmpty());
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            if (!controller.errorMessage().isEmpty()) {
+                std::cerr << controller.errorMessage().toStdString() << "\n";
+            }
+            assert(reanalysed.count() > before);
+            QVariantMap all = controller.lastReanalysis();
+            std::cerr << "  all tracks: analysed " << all.value("analysed").toInt() << ", left "
+                      << all.value("leftAlone").toInt() << std::endl;
+            assert(all.value("playlist").toString().isEmpty());
+            // The three with audio on the stick of the right size; the
+            // fixture's tracks have no files, and the gone and the bigger
+            // are left as they are. p plain is in two playlists and is
+            // staged once.
+            assert(all.value("analysed").toInt() == 3 && all.value("leftAlone").toInt() >= 2);
+            assert(session->pendingCount() == 3);
+            assert(controller.reanalysisCount(QString()) == 3);
+            assert(controller.reanalysisCount(QStringLiteral("Again")) == 0
+                   && controller.reanalysisCount(QStringLiteral("Twice")) == 0);
+            controller.dropReanalysis(QString());
+            assert(session->pendingCount() == 0 && controller.reanalysisCount(QString()) == 0);
+            std::cout << "case 15b (Analyse again for All tracks: every track of the library staged once, a track of "
+                         "two playlists once, Take back drops them all) OK\n";
+            // The playlist's own run again, for the save below.
+            assert(analyseAgain() && session->pendingCount() == 3);
+        }
+
         finished.clear();
         session->save();
         assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));

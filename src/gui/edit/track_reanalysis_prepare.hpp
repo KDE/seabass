@@ -24,7 +24,9 @@ struct ReanalysisRequest
     // The stick, as a page knows it; either may be empty.
     QString rekordboxPath;
     QString enginePath;
-    // The playlist by its path ("Folder/List"), as the libraries name it.
+    // The playlist by its path ("Folder/List"), as the libraries name it;
+    // empty for the whole library (Browse's "All tracks"): every track of
+    // the stick, each once however many playlists hold it.
     std::string playlist;
     ImportAnalyser analyser;
     int analysisJobs = 2;
@@ -48,7 +50,8 @@ struct PreparedReanalysis
 };
 
 // Reads the stick's libraries, finds every file the playlist holds in any
-// of them, and analyses each one whose audio is on the stick (analyseFiles(),
+// of them (with no playlist named, every file of the libraries), and
+// analyses each one whose audio is on the stick (analyseFiles(),
 // so the import's progress reports and cancel hold). A track is left as it
 // is, with its reason, when its file is missing, is of another size than
 // its rows record (not the file they describe), cannot be decoded, cannot

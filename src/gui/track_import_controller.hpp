@@ -46,8 +46,9 @@ class LibraryEditSession;
 // what export.pdb still has room for), and edits staged before it would
 // make that another stick by the time the save reaches the imports.
 //
-// Analyse again (analyseAgain()): the tracks of a playlist analysed by
-// Seabass from their audio on the stick, one ReanalyseTrackChange staged
+// Analyse again (analyseAgain()): the tracks of a playlist, or of the
+// whole library ("All tracks", an empty playlist), analysed by Seabass
+// from their audio on the stick, one ReanalyseTrackChange staged
 // per track that took it. It runs where the import does (`busy`, the same
 // progress, the same cancel; never both at once) and stages beside what
 // waits, since it plans nothing against the stick's rows: a track staged
@@ -121,8 +122,12 @@ class TrackImportController : public QObject
     // (analyseUnanalysedAgain).
     Q_PROPERTY(QVariantMap lastResult READ lastResult NOTIFY resultReady)
     // While Analyse again runs: the playlist it analyses; "" otherwise,
-    // and while an import is prepared.
+    // and while an import is prepared. For the whole library (All tracks)
+    // it is "" while it runs too; reanalysingAllTracks tells that apart.
     Q_PROPERTY(QString reanalysingPlaylist READ reanalysingPlaylist NOTIFY busyChanged)
+    // While Analyse again runs for the whole library (All tracks, an empty
+    // playlist): true then, false for a playlist's run and when idle.
+    Q_PROPERTY(bool reanalysingAllTracks READ reanalysingAllTracks NOTIFY busyChanged)
     // What the last Analyse again came to: {playlist, analysed (tracks
     // staged with a new analysis), leftAlone (tracks left as they are),
     // leftAloneTracks ([{name, why}], the same tracks with the reason),
@@ -187,6 +192,7 @@ public:
     bool stagedPlaylistIsNew() const { return !m_staged.empty() && m_stagedPlaylistIsNew; }
     QVariantMap lastResult() const { return m_lastResult; }
     QString reanalysingPlaylist() const { return m_reanalysingPlaylist; }
+    bool reanalysingAllTracks() const { return m_reanalysisRunning && m_reanalysingPlaylist.isEmpty(); }
     QVariantMap lastReanalysis() const { return m_lastReanalysis; }
     int cueFollowThresholdMs() const;
     bool saveWriting() const;
@@ -258,12 +264,16 @@ public:
     Q_INVOKABLE QString suggestedPlaylistName(const QVariantList &files) const;
     // Analyse again: every track of `playlist` (its path, as the libraries
     // name it) analysed from its audio file on the stick, and a new
-    // analysis staged for each that took one. False, with errorMessage,
-    // for a request refused at once.
+    // analysis staged for each that took one. `playlist` "" analyses the
+    // whole library (Browse's "All tracks"), each track once however many
+    // playlists hold it. False, with errorMessage, for a request refused
+    // at once.
     Q_INVOKABLE bool analyseAgain(const QString &rekordboxPath, const QString &enginePath, const QString &playlist);
-    // Takes back the new analyses staged from `playlist`.
+    // Takes back the new analyses staged from `playlist` ("" for the whole
+    // library's).
     Q_INVOKABLE void dropReanalysis(const QString &playlist);
-    // How many tracks of `playlist` wait for Save with a new analysis.
+    // How many tracks of `playlist` wait for Save with a new analysis (""
+    // for the whole library's).
     Q_INVOKABLE int reanalysisCount(const QString &playlist) const;
     // Whether the save moves the cues of the track whose change is
     // `changeId` onto its new grid; all of the review's at once. Each is
@@ -397,9 +407,11 @@ private:
     bool m_stagedPlaylistIsNew = false;
     QVariantMap m_lastResult;
     // Analyse again: the request in hand, and the changes staged by it,
-    // by id, with the playlist they were asked for from.
+    // by id, with the playlist they were asked for from ("" for the whole
+    // library's).
     ReanalysisRequest m_reanalysing;
     QString m_reanalysingPlaylist;
+    bool m_reanalysisRunning = false;
     std::map<QString, QString> m_reanalysed;
     // The last run's changes, for the cue review, in playlist order.
     std::vector<std::shared_ptr<ReanalyseTrackChange>> m_reviewed;

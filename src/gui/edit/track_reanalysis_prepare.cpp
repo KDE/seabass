@@ -133,7 +133,8 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
 
     // The playlist's files in its order, each once: the first library
     // that lists the playlist gives the order, the others add what it
-    // lacks at the end.
+    // lacks at the end. With no playlist named (All tracks), every row of
+    // every library, each file once however many playlists hold it.
     const std::pair<const char *, const std::optional<std::vector<domain::Track>> *> byLibrary[] = {
         {"rekordbox", &read.catalogs.rekordbox}, {"onelibrary", &read.catalogs.oneLibrary}, {"engine", &read.catalogs.engine}};
     std::vector<std::string> order;
@@ -144,6 +145,12 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         }
         std::multimap<int, const domain::Track *> listed;
         for (const domain::Track &row : **catalog) {
+            if (request.playlist.empty()) {
+                if (!row.filePath.empty()) {
+                    listed.emplace(0, &row);
+                }
+                continue;
+            }
             for (const auto &membership : row.playlists) {
                 if (membership.name == request.playlist && !row.filePath.empty()) {
                     listed.emplace(membership.position, &row);

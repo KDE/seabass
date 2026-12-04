@@ -591,7 +591,7 @@ bool TrackImportController::importPossibleDuplicates()
 bool TrackImportController::start(ImportRequest request, bool replacesStaged, bool joinsFirst)
 {
     if (m_busy) {
-        setErrorMessage(!m_reanalysingPlaylist.isEmpty()
+        setErrorMessage(m_reanalysisRunning
                             ? tr("Tracks are being analysed again. Import when that has finished.")
                             : tr("An import is being prepared already."));
         return false;
@@ -991,13 +991,9 @@ bool TrackImportController::analyseAgain(const QString &rekordboxPath, const QSt
         return false;
     }
     if (m_busy) {
-        setErrorMessage(!m_reanalysingPlaylist.isEmpty()
+        setErrorMessage(m_reanalysisRunning
                             ? tr("Tracks are being analysed again already.")
                             : tr("An import is being prepared. Analyse again when it has finished."));
-        return false;
-    }
-    if (playlist.isEmpty()) {
-        setErrorMessage(tr("Analyse again takes the tracks of a playlist."));
         return false;
     }
     if (!attachSession(rekordboxPath, enginePath)) {
@@ -1012,6 +1008,7 @@ bool TrackImportController::analyseAgain(const QString &rekordboxPath, const QSt
     request.cueFollowThresholdMs = storedCueFollowThresholdMs(openSeabassSettings());
     m_reanalysing = request;
     m_reanalysingPlaylist = playlist;
+    m_reanalysisRunning = true;
     m_cancel = application::CancellationToken();
     setBusy(true);
     setProgress(QStringLiteral("stick"), 0, 0, {}, {}, 0.0);
@@ -1027,6 +1024,7 @@ void TrackImportController::onReanalysed()
     PreparedReanalysis prepared = takeResult(m_reanalysisWatcher, &thrown);
     const QString playlist = m_reanalysingPlaylist;
     m_reanalysingPlaylist.clear();
+    m_reanalysisRunning = false;
     setErrorSource(QStringLiteral("reanalysis"));
     setBusy(false);
     setProgress({}, 0, 0, {});
