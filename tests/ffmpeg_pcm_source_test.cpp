@@ -246,7 +246,7 @@ int main(int argc, char **argv)
         const QString capturePath = scratch.filePath("stderr.txt");
         std::fflush(stderr);
         const int savedStderr = dup(STDERR_FILENO);
-        const int capture = open(capturePath.toLocal8Bit().constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        const int capture = open(capturePath.toUtf8().constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
         check(savedStderr >= 0 && capture >= 0, "stderr is captured into a file");
         if (savedStderr >= 0 && capture >= 0) {
             dup2(capture, STDERR_FILENO);
