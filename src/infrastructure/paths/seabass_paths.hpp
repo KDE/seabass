@@ -127,13 +127,14 @@ private:
 // beside "a.mp3"), true when both are there and each folder lists only
 // one of the two spellings where they differ (FAT32 and exFAT, which fold
 // case, and macOS, which lists names decomposed). nullopt when either is
-// not there, either is not absolute, a folder cannot be read, it lists
-// neither spelling, or anything else cannot be answered. Decided by what
-// the folders list, never by device and inode, which a FUSE mount may
-// make up per name. A link counts as a name of its own: a symlink or a
-// hard link beside its target in the other spelling answers "two files",
-// and the row in that spelling is left out (the safe way round; FAT32
-// and exFAT hold no links).
+// not there, either has no root (the check is root_path(), which
+// "\\Contents\\x.mp3" on Windows passes while not absolute), a folder
+// cannot be read, it lists neither spelling, or anything else cannot be
+// answered. Decided by what the folders list, never by device and inode,
+// which a FUSE mount may make up per name. A link counts as a name of its
+// own: a symlink or a hard link beside its target in the other spelling
+// answers "two files", and the row in that spelling is left out (the safe
+// way round; FAT32 and exFAT hold no links).
 //
 // `folders` keeps the listings; whether each path is there is asked every
 // time. A kept listing is trusted where it lists both spellings: two

@@ -145,7 +145,9 @@ std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot,
 // by the key alone, which on a case-sensitive stick can take another
 // file's row for its own: a change that wants exactly one row (Import's
 // read-back of the row it made) refuses then, any other acts on the rows
-// the key gives, as it did before #152. With them the rows
+// the key gives. Before #152 only Delete Tracks looked a file's rows up
+// by the key; every other change used the exact spelling then and did
+// not reach that row (#171). With them the rows
 // engineTrackIdsForFile() finds, so no lookup finds fewer rows than that
 // one. Ascending by id. Reads every row's path once rather than once per
 // file.

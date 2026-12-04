@@ -394,9 +394,9 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                     n == 1 ? QStringLiteral("One track was not analysed again: one of its rows in rekordbox now "
                                             "names an analysis file that was not its own when it was analysed, and "
                                             "Seabass left it as it was. Analyse it again.")
-                           : QStringLiteral("%1 tracks were not analysed again: one of the rows of each in rekordbox "
-                                            "now names an analysis file that was not its own when it was analysed, "
-                                            "and Seabass left them as they were. Analyse them again.")
+                           : QStringLiteral("%1 tracks were not analysed again: each has a row in rekordbox that "
+                                            "now names an analysis file that was not its own when it was "
+                                            "analysed, and Seabass left them as they were. Analyse them again.")
                                  .arg(n));
             }
             for (const auto &[id, text] : notes->sharedFile) {

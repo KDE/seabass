@@ -48,16 +48,18 @@
 //     library: where they are two files, only a.mp3's rows go, in all
 //     three alike; where the filesystem folds case, every row goes.
 // 14. The folders' answer itself: a file made in the other case after the
-//     folder was listed is seen; two folders in two spellings are two
-//     places and one folder is one; one real folder in another spelling
-//     is one place where the filesystem folds case and cannot be answered
-//     where it does not; neither spelling listed, and relative paths,
-//     cannot be answered. A folder whose modification time stands still
-//     from before the listing is not listed again for a question about
-//     it, and the first question lists it once; one whose time moved, or
-//     whose time is not clearly older than the listing's own wall-clock
-//     time (a file made in the same timestamp tick leaves it equal), is
-//     listed again (#172).
+//     folder was listed is seen, and so is a folder of the other spelling
+//     made after the parent was listed (the parent read again at the
+//     differing folder name, not only at the file's own); two folders in
+//     two spellings are two places and one folder is one; one real folder
+//     in another spelling is one place where the filesystem folds case and
+//     cannot be answered where it does not; neither spelling listed, and
+//     relative paths, cannot be answered. A folder whose modification time
+//     stands still from before the listing is not listed again for a
+//     question about it, and the first question lists it once; one whose
+//     time moved, or whose time is not clearly older than the listing's
+//     own wall-clock time (a file made in the same timestamp tick leaves
+//     it equal), is listed again (#172).
 // 15. The exact spelling is the caller's, never the filesystem's (#180):
 //     a file asked for through a link to a folder on the stick has the row
 //     in that spelling, alone, and not the row in its target's spelling
@@ -996,6 +998,22 @@ int main(int argc, char **argv)
             require(again.has_value() && again->count("n.mp3") == 1,
                     "14: a listing whose folder time equals the listing's time is read again, "
                     "and the file made in that tick is seen");
+        }
+
+        // A differing folder name, not only the file's own: the parent
+        // listed before the other spelling of the folder was made, and
+        // read again at the differing component.
+        {
+            const fs::path upper = contents / "Sub";
+            write(upper / "x.mp3", "one");
+            paths::FolderNames folders;
+            require(folders.of(contents).has_value() && folders.of(contents)->count("Sub") == 1
+                        && folders.of(contents)->count("sub") == 0,
+                    "14: the parent listed with only Sub");
+            write(contents / "sub" / "x.mp3", "two");
+            require(paths::sameFileOnStick(pathToUtf8(upper / "x.mp3"), pathToUtf8(contents / "sub" / "x.mp3"), folders)
+                        == std::optional<bool>(!twoFiles),
+                    "14: the parent read again at the differing folder name" + how);
         }
 
         // Two names differing at once, in a folder name and the file's.

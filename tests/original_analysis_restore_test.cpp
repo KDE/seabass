@@ -58,6 +58,8 @@
 // 14. Analyse again of a track one of whose rows names, since it was
 //     staged, an analysis file that was not the track's: nothing written,
 //     and the save's summary says why.
+// 14b. The same for two tracks of one playlist in one save: the plural
+//      form of the note.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -1112,6 +1114,87 @@ int main(int argc, char **argv)
         invalidate();
         std::cout << "case 14 (a row naming an analysis file that was not the track's: Analyse again writes nothing, "
                      "and the summary says why) OK\n";
+    }
+
+    // 14b. The same for two tracks of one playlist in one save: the
+    //      plural note. A second track imported into "Spelled", and a
+    //      row naming another analysis file planted for each track's
+    //      file after Analyse again was staged.
+    {
+        const std::string second = "l spelled.wav";
+        writeBeatWav(computer / second, 43, 118.0);
+        require(importer.importFiles(pioneer, engine, QVariantList{pathToQString(computer / second)},
+                                     QStringLiteral("Spelled"), true),
+                "14b: the import starts");
+        require(waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); }),
+                "14b: the import ends");
+        require(saveNow().value("error").toString().isEmpty(), "14b: the import is saved");
+        analyseAgain(QStringLiteral("Spelled"), false);
+        // Each track's own analysis files copied to a folder no row names.
+        const std::vector<std::pair<std::string, std::string>> tracks{{spelled, "P999"}, {second, "P998"}};
+        std::vector<std::uint32_t> planted;
+        for (const auto &[name, folder] : tracks) {
+            const std::string dat = "/PIONEER/USBANLZ/" + folder + "/00000001/ANLZ0000.DAT";
+            const fs::path other = stick.root / "PIONEER" / "USBANLZ" / folder / "00000001";
+            fs::create_directories(other);
+            for (const char *extension : {"DAT", "EXT"}) {
+                fs::copy_file(anlzOf(name, extension), other / (std::string("ANLZ0000.") + extension),
+                              fs::copy_options::overwrite_existing);
+            }
+            const std::string stored = [&] {
+                const auto id = static_cast<std::uint32_t>(std::stoul(pdbRow(name).sourceId));
+                for (const auto &[rowId, path] : infrastructure::rekordbox::PdbRowWriter(pdbFile).trackFilePaths()) {
+                    if (rowId == id) {
+                        return path;
+                    }
+                }
+                require(false, "14b: " + name + "'s stored path");
+                return std::string();
+            }();
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            const std::string head = "/Contents/Planted";
+            infrastructure::rekordbox::PdbRowWriter::NewTrack track;
+            track.pathOnStick = head + std::string(stored.size() - head.size() - 1 - name.size(), 'x') + "/" + name;
+            track.title = "planted";
+            track.analyzePath = dat;
+            track.date = "2026-11-29";
+            const std::uint32_t row = rows.addTrack(track);
+            std::string refusal;
+            require(rows.setTrackFilePath(row, name, stored, &refusal), "14b: the row planted: " + refusal);
+            require(rows.commit(), "14b: export.pdb written");
+            planted.push_back(row);
+        }
+        std::map<std::string, std::map<std::string, std::string>> before;
+        for (const auto &[name, folder] : tracks) {
+            (void)folder;
+            for (const char *extension : {"DAT", "EXT", "2EX"}) {
+                before[name][extension] = bytesOf(anlzOf(name, extension));
+            }
+        }
+        const QVariantMap summary = saveNow();
+        require(summary.value("error").toString().isEmpty(), "14b: the save lands");
+        require(summary.value("notes").toString().contains(
+                    QStringLiteral("2 tracks were not analysed again: each has a row in rekordbox that now names an "
+                                   "analysis file that was not its own when it was analysed")),
+                "14b: the plural summary says why: " + summary.value("notes").toString().toStdString());
+        for (const auto &[name, folder] : tracks) {
+            (void)folder;
+            for (const char *extension : {"DAT", "EXT", "2EX"}) {
+                require(bytesOf(anlzOf(name, extension)) == before[name][extension],
+                        std::string("14b: the .") + extension + " of " + name + " is not written");
+            }
+        }
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            for (const std::uint32_t row : planted) {
+                require(rows.removeTrack(row), "14b: the planted row taken away again");
+            }
+            require(rows.commit(), "14b: export.pdb written");
+        }
+        fs::remove_all(stick.root / "PIONEER" / "USBANLZ" / "P999");
+        fs::remove_all(stick.root / "PIONEER" / "USBANLZ" / "P998");
+        invalidate();
+        std::cout << "case 14b (two tracks with a row naming another analysis file: the plural note) OK\n";
     }
 
     // 15. Restore of a track whose Engine row keeps Seabass's grid (nothing

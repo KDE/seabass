@@ -588,7 +588,9 @@ public:
     // is answered by the key alone, which on a case-sensitive stick can
     // take another file's row for its own: a change that wants exactly
     // one row (Import's read-back of the row it made) refuses then, any
-    // other acts on the rows the key gives, as it did before #152.
+    // other acts on the rows the key gives. Before #152 only Delete
+    // Tracks looked a file's rows up by the key; every other change used
+    // the exact spelling then and did not reach that row (#171).
     //
     // With them, first, the rows trackIdsWithFilePath() finds for `file`'s
     // own spelling below the stick root (paths::spellingBelowStickRoot():
