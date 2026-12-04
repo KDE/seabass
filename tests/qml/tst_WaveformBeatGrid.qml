@@ -10,9 +10,10 @@ import "PixelScale.js" as PixelScale
 // The beat grid drawn with a waveform (#40, as a ruler since #104): a
 // lane above the waveform with a tick where the library's own grid puts
 // each mark and a tall, numbered one at each stronger mark, and lines
-// behind the bars, only as many as the width has room for. Nothing of the
-// grid is drawn over the bars. Seabass draws a grid here and never makes
-// one up.
+// behind the bars, only as many as the width has room for. The bars are
+// translucent (#206), so the lines behind them show through even loud
+// passages; nothing of the grid is drawn over the bars. Seabass draws a
+// grid here and never makes one up.
 TestCase {
     id: testCase
     name: "WaveformBeatGrid"
@@ -424,33 +425,33 @@ TestCase {
         verify(inkAt(host, 190, 30) < 0.01, "ground between them");
     }
 
-    // The bars cover the lines, played (opaque) and not (translucent):
-    // a bar's pixel over a line is the bar's colour, the same as beside
-    // it, and nothing of the grid shows on any bar.
-    function test_nothingOfTheGridIsDrawnOverTheBars() {
+    // The bars are translucent (#206): the grid's lines behind them stay
+    // visible through even full-height (loud) bars, played and unplayed
+    // alike, while the bar still reads as its own colour. A stronger line
+    // shows through clearly, an ordinary one faintly, and both only
+    // inside the bars: between them, through the bar, is the view's own
+    // ground.
+    function test_theGridShowsThroughTheBars() {
         for (const progress of [1, -1]) {
             const host = makeView({trackDurationMs: 60000, beatData: grid(500, 0, 60000), progress: progress,
                                    waveformData: columns(600, {low: 1, mid: 0, high: 0})});
             const image = grabImage(host);
-            const bar = PixelScale.pixel(image, host, 165, 48);
-            verify(bar.b > 0.5 && bar.r < bar.b, "a blue bar: " + bar);
-            let worst = 0;
-            let worstX = -1;
-            // Short of the right edge, where a played track's playhead
-            // stands with its glow.
-            for (let x = 1; x < 585; ++x) {
-                const d = distance(PixelScale.pixel(image, host, x, 48), bar);
-                if (d > worst) {
-                    worst = d;
-                    worstX = x;
-                }
-            }
-            verify(worst < 0.02, "progress " + progress + ": every bar the same colour, the worst at "
-                   + worstX + " off by " + worst);
+            const y = 48;   // inside the bars' band, under the lane
+            const offLine = PixelScale.pixel(image, host, 165, y);
+            verify(offLine.b > 0.5 && offLine.r < offLine.b,
+                   "progress " + progress + ": still a blue bar: " + offLine);
+            // Bar 9 at x 160 is a stronger mark, bar 10 at 180 an ordinary one.
+            const strong = distance(PixelScale.pixel(image, host, 160, y), offLine);
+            const faint = distance(PixelScale.pixel(image, host, 180, y), offLine);
+            verify(strong > 0.06, "progress " + progress + ": the stronger line shows through the bar, off by " + strong);
+            verify(faint > 0.015 && faint < strong,
+                   "progress " + progress + ": the ordinary one fainter, off by " + faint);
+            verify(distance(PixelScale.pixel(image, host, 170, y), offLine) < 0.02,
+                   "progress " + progress + ": no line at 170, through the bar");
             // And the lane is beside the bars, not over them.
-            verify(distance(PixelScale.pixel(image, host, 70, 4), bar) > 0.3, "the lane is not a bar");
+            verify(distance(PixelScale.pixel(image, host, 70, 4), offLine) > 0.3, "the lane is not a bar");
             if (progress === 1 && screenshotDir && screenshotDir.length > 0) {
-                image.save(screenshotDir + "/waveform-beat-grid-behind-bars.png");
+                image.save(screenshotDir + "/waveform-beat-grid-through-bars.png");
             }
         }
     }
@@ -617,13 +618,17 @@ TestCase {
     }
 
     // Each look draws as the software whose analysis it is (#108's
-    // sibling plan, "waveform colour follows the data"). rekordbox's 3Band
-    // overview stands on the bottom edge, its bands stacked outward: high
-    // at the base, mid above it, low on top, in Theme's colours. Engine's
-    // is centred, each band as tall as its own value. Blue is one bar a
-    // column, blue going white with the whiteness. Columns of low 0.6,
-    // mid 0.3, high 0.12: stacked, the high layer reaches 0.1 of the
-    // height, mid + high 0.35, all three 0.85.
+    // sibling plan, "waveform colour follows the data"), in its own
+    // colours laid over the ground at the bars' alpha (#206): the bars
+    // are translucent, so a band's pixel is the band's colour at
+    // Theme.waveformBarOpacity over the view's ground, never a blend of
+    // two bands where they overlap. rekordbox's 3Band overview stands on
+    // the bottom edge, its bands stacked outward: high at the base, mid
+    // above it, low on top, in Theme's colours. Engine's is centred, each
+    // band as tall as its own value. Blue is one bar a column, blue going
+    // white with the whiteness. Columns of low 0.6, mid 0.3, high 0.12:
+    // stacked, the high layer reaches 0.1 of the height, mid + high 0.35,
+    // all three 0.85.
     // `change` run, and then the bars painted again: a look changes only
     // them, not the grid's canvas or the overlay.
     function barsRepaintedAfter(host, change) {
@@ -634,7 +639,17 @@ TestCase {
     }
     function test_eachLookDrawsAsItsSoftwareDoes() {
         const band = {low: 0.6, mid: 0.3, high: 0.12};
-        const near = (c, want) => distance(c, want) < 0.12;
+        // A band drawn at the bars' alpha over the view's ground (#206).
+        // The samples at the core sit inside all three bands at once: the
+        // expectation of the top band's colour over the ground alone, and
+        // not a blend of the bands, is what keeps overlapping bands their
+        // own colour where they overlap.
+        const alpha = Theme.waveformBarOpacity;
+        const ground = Theme.background;
+        const overGround = (c) => ({r: alpha * c.r + (1 - alpha) * ground.r,
+                                    g: alpha * c.g + (1 - alpha) * ground.g,
+                                    b: alpha * c.b + (1 - alpha) * ground.b});
+        const near = (c, want) => distance(c, overGround(want)) < 0.12;
         const host = makeView({trackDurationMs: 60000, gridStyle: "lines", progress: 1,
                                look: "rekordbox-3band", waveformData: columns(600, band)});
         verify(host.view.bottomAnchored, "a rekordbox overview stands on the bottom edge");
@@ -681,7 +696,10 @@ TestCase {
         const blue = PixelScale.pixel(image, host, 150, top + h * 0.7);
         const white = PixelScale.pixel(image, host, 450, top + h * 0.7);
         verify(near(blue, Theme.waveformRekordboxBlue), "no whiteness: blue " + blue);
-        verify(white.r > 0.85 && white.g > 0.85 && white.b > 0.9, "full whiteness: nearly white " + white);
+        const b = Theme.waveformRekordboxBlue;
+        const w = Theme.waveformRekordboxBlueWhitest;
+        const whitest = {r: b.r + (1 - b.r) * w, g: b.g + (1 - b.g) * w, b: b.b + (1 - b.b) * w};
+        verify(near(white, whitest), "full whiteness: nearly white " + white);
         verify(near(PixelScale.pixel(image, host, 150, top + h * 0.1), Theme.background), "0.8 of the height, from the bottom");
     }
 

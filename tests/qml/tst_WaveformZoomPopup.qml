@@ -793,17 +793,26 @@ TestCase {
         const centre = tile.waveTop + tile.waveHeight / 2;
         // Columns are drawn a pixel apart at most zooms: of a few pixels
         // side by side at one height, the one nearest the colour wanted.
+        // The bars are translucent (#206): a band's pixel is the band's
+        // colour at Theme.waveformBarOpacity over the popup's ground, and
+        // the core samples sit inside all three bands at once, so this
+        // also says overlapping bands keep the top band's colour.
+        const alpha = Theme.waveformBarOpacity;
+        const ground = Theme.surface;
+        const overGround = (c) => ({r: alpha * c.r + (1 - alpha) * ground.r,
+                                    g: alpha * c.g + (1 - alpha) * ground.g,
+                                    b: alpha * c.b + (1 - alpha) * ground.b});
         const distance = (c, want) => Math.max(Math.abs(c.r - want.r), Math.abs(c.g - want.g), Math.abs(c.b - want.b));
         const near = (dy, want, what) => {
             let best = null;
             for (let dx = 0; dx <= 3; dx += 0.5) {
                 const p = tile.mapToItem(testCase, tileX + dx, centre + dy);
                 const c = PixelScale.pixel(image, testCase, p.x, p.y);
-                if (best === null || distance(c, want) < distance(best, want)) {
+                if (best === null || distance(c, overGround(want)) < distance(best, overGround(want))) {
                     best = c;
                 }
             }
-            verify(distance(best, want) < 0.04, what + ": got " + best.r + "," + best.g + "," + best.b);
+            verify(distance(best, overGround(want)) < 0.04, what + ": got " + best.r + "," + best.g + "," + best.b);
         };
         const h = tile.waveHeight;
         if (data.format === "engine") {
@@ -935,6 +944,13 @@ TestCase {
             image.save(screenshotDir + "/waveform-zoom-popup-engine-no-gap.png");
         }
         const want = Theme.waveformEngineHigh;
+        // The bars are translucent (#206): the core is the high band's
+        // colour at Theme.waveformBarOpacity over the popup's ground.
+        const alpha = Theme.waveformBarOpacity;
+        const ground = Theme.surface;
+        const wantOnGround = {r: alpha * want.r + (1 - alpha) * ground.r,
+                              g: alpha * want.g + (1 - alpha) * ground.g,
+                              b: alpha * want.b + (1 - alpha) * ground.b};
         // Across three columns, right of the position line, on the centre
         // line, every half pixel.
         const fromX = popup.lineX + 30;
@@ -947,7 +963,7 @@ TestCase {
             const local = tile.mapFromItem(a, x, 0);
             const p = tile.mapToItem(testCase, local.x, tile.waveTop + tile.waveHeight / 2);
             const c = PixelScale.pixel(image, testCase, p.x, p.y);
-            verify(Math.max(Math.abs(c.r - want.r), Math.abs(c.g - want.g), Math.abs(c.b - want.b)) < 0.04,
+            verify(Math.max(Math.abs(c.r - wantOnGround.r), Math.abs(c.g - wantOnGround.g), Math.abs(c.b - wantOnGround.b)) < 0.04,
                    "no gap at " + (x - fromX) + " px: got " + c.r + "," + c.g + "," + c.b);
         }
     }

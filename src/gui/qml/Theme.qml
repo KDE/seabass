@@ -192,6 +192,12 @@ QtObject {
     readonly property color waveformEngineLow: "#0b99e8"
     readonly property color waveformEngineMid: "#23d581"
     readonly property color waveformEngineHigh: "#e4eeee"
+    // How opaque the waveform's bars themselves are (#206): translucent
+    // enough that the beat grid's lines behind them stay visible through
+    // loud passages, while the bars still read clearly. One alpha for
+    // every view and every look; the played/unplayed split dims on top of
+    // it (WaveformView.unplayedOpacity).
+    readonly property real waveformBarOpacity: 0.8
     // How much of the ground lies over the part of a zoomed waveform
     // already played: the part ahead of the playhead is what a DJ reads.
     readonly property real waveformPlayedShade: 0.45

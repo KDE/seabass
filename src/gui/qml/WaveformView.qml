@@ -14,9 +14,11 @@ import SeabassGui
 //
 // The beat grid is a ruler lane above the waveform (#104): a short tick
 // at every mark, a tall one with the bar's number at every stronger mark,
-// on a ground a little lighter than the waveform's. Behind the bars, so
-// that loud music covers them, a faint line at every mark and a stronger
-// one at every stronger mark. Nothing of the grid is drawn over the bars.
+// on a ground a little lighter than the waveform's. Behind the bars, a
+// faint line at every mark and a stronger one at every stronger mark; the
+// bars are translucent (Theme.waveformBarOpacity, #206), so the lines show
+// through them even in loud passages. Nothing of the grid is drawn over
+// the bars.
 //
 // Three layers, bottom to top: the grid's lines and the bars over them
 // (this Canvas itself), the ruler lane (beatGridLayer, beside the bars,
@@ -201,7 +203,9 @@ Canvas {
     property bool overview: true
     readonly property bool bottomAnchored: root.overview
         && (root.look === "rekordbox-3band" || root.look === "rekordbox-blue")
-    // How opaque a bar not yet played is; a played one is opaque.
+    // How opaque a bar not yet played is, as a fraction of the bars' own
+    // alpha (Theme.waveformBarOpacity, #206); a played bar is drawn at
+    // that alpha in full.
     property real unplayedOpacity: 0.62
     // The waveform's own band, under the lane.
     readonly property real waveTop: root.rulerHeight
@@ -275,6 +279,9 @@ Canvas {
     // A change of colour scheme repaints the lines behind the bars.
     readonly property color lineColor: Theme.beatGridLine
     onLineColorChanged: requestPaint()
+    // The bars' own alpha (#206), repainted when the scheme changes it.
+    readonly property real barOpacity: Theme.waveformBarOpacity
+    onBarOpacityChanged: requestPaint()
     onCueDataChanged: overlayLayer.requestPaint()
     onHighlightCuePositionMsChanged: overlayLayer.requestPaint()
 
@@ -352,9 +359,10 @@ Canvas {
         const top = root.waveTop;
         const h = root.waveHeight;
 
-        // The grid's lines first, so that the bars cover them: a faint
-        // one at every mark, a stronger one at every stronger mark. Whole
-        // pixels, so a line is one sharp pixel and not two half-lit ones.
+        // The grid's lines first, so that the translucent bars drawn over
+        // them let them show through (#206): a faint one at every mark, a
+        // stronger one at every stronger mark. Whole pixels, so a line is
+        // one sharp pixel and not two half-lit ones.
         const ticks = root.beatTicks;
         if (root.drawsLines && ticks && ticks.length > 0 && w > 0 && h > 0) {
             ctx.fillStyle = String(root.lineColor);
@@ -408,9 +416,9 @@ Canvas {
         // The layered looks' columns (or pixels), drawn as outlines once
         // all are known (below).
         const layerBars = [];
-        // A bar is drawn over the ground, never over a line: its own
-        // rectangle is cleared first, so a translucent (unplayed) bar
-        // shows the ground through it and not the grid.
+        // A bar is drawn translucent over the grid's lines (#206), so they
+        // show through it; the played part at the bars' full alpha, the
+        // rest dimmed by unplayedOpacity on top of it.
         const bar = (x, width, low, mid, high, played) => {
             // Both edges on the device grid, so neighbouring bars meet
             // without a seam at a fractional scale.
@@ -433,9 +441,8 @@ Canvas {
             const amplitude = Math.max(low, mid, high);
             const barH = Math.max(1, amplitude * h);
             const white = amplitude > 0 ? Math.min(1, high / amplitude) * Theme.waveformRekordboxBlueWhitest : 0;
-            const alpha = played ? 1.0 : unplayed;
+            const alpha = (played ? 1 : unplayed) * root.barOpacity;
             const y = bottom ? top + h - barH : top + (h - barH) / 2;
-            ctx.clearRect(left, y, right - left, barH);
             ctx.fillStyle = "rgba(" + Math.round(255 * (blue.r + (1 - blue.r) * white)) + ","
                 + Math.round(255 * (blue.g + (1 - blue.g) * white)) + ","
                 + Math.round(255 * (blue.b + (1 - blue.b) * white)) + "," + alpha + ")";
@@ -496,14 +503,17 @@ Canvas {
         // falls it slopes down from the column before, and where it rises
         // it steps up straight at the column's own left edge (on the
         // device grid), so an attack is never drawn earlier than the
-        // column it is in. What the outlines cover is cleared first, so no
-        // grid line shows through; drawn at unplayedOpacity, and opaque
-        // where it has played when the view has a progress (the popup has
-        // none: it shows what has played by its shade).
+        // column it is in. The bands are drawn opaque into barBuffer and
+        // composited over the grid's lines as one translucent picture
+        // (#206): where bands overlap, the colour is the band on top's and
+        // not a blend of them, and the lines show through the whole bar.
+        // With a progress (the player bar), what has played is drawn at the
+        // bars' full alpha, left of where the music is; the popup has none
+        // and dims by its shade instead.
         if (layered && layerBars.length > 0) {
             const base = bottom ? top + h : top + h / 2;
             const reach = bottom ? h : h / 2;
-            const outline = (valueOf) => {
+            const outline = (c, valueOf) => {
                 const upper = [];
                 let previous = -1;
                 for (const b of layerBars) {
@@ -516,43 +526,63 @@ Canvas {
                 }
                 const end = layerBars[layerBars.length - 1].right;
                 upper.push({x: end, y: base - previous});
-                ctx.beginPath();
-                ctx.moveTo(upper[0].x, base);
+                c.beginPath();
+                c.moveTo(upper[0].x, base);
                 for (const p of upper) {
-                    ctx.lineTo(p.x, p.y);
+                    c.lineTo(p.x, p.y);
                 }
-                ctx.lineTo(end, base);
+                c.lineTo(end, base);
                 if (!bottom) {
                     for (let k = upper.length - 1; k >= 0; --k) {
-                        ctx.lineTo(upper[k].x, 2 * base - upper[k].y);
+                        c.lineTo(upper[k].x, 2 * base - upper[k].y);
                     }
                 }
-                ctx.closePath();
+                c.closePath();
             };
-            ctx.save();
-            ctx.globalCompositeOperation = "destination-out";
-            ctx.fillStyle = "rgba(0,0,0,1)";
-            outline((b) => Math.max(b.low, b.mid, b.high));
-            ctx.fill();
-            ctx.restore();
-            // With a progress (the player bar), what has played is drawn
-            // opaque, left of where the music is, as a played bar is.
             const splitX = root.progress >= 0
                 ? Math.max(0, Math.min(w, root.at((root.progress * lengthMs - startMs) * pxPerMs))) : 0;
-            for (const [from, to, alpha] of [[0, splitX, 1.0], [splitX, w, unplayed]]) {
-                if (to <= from) {
-                    continue;
-                }
-                ctx.save();
-                ctx.beginPath();
-                ctx.rect(from, 0, to - from, height);
-                ctx.clip();
+            // [from, to, playedFraction]: the played part at the bars' full
+            // alpha, the rest dimmed by unplayedOpacity on top of it.
+            const regions = [[0, splitX, 1], [splitX, w, unplayed]];
+            const buffer = barBuffer.available ? barBuffer.getContext("2d") : null;
+            if (buffer) {
+                buffer.reset();
                 for (const [band, fill] of [["low", layerFills[0]], ["mid", layerFills[1]], ["high", layerFills[2]]]) {
-                    ctx.fillStyle = fill + alpha + ")";
-                    outline((b) => b[band]);
-                    ctx.fill();
+                    buffer.fillStyle = fill + "1)";
+                    outline(buffer, (b) => b[band]);
+                    buffer.fill();
                 }
-                ctx.restore();
+                for (const [from, to, playedFraction] of regions) {
+                    if (to <= from) {
+                        continue;
+                    }
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(from, 0, to - from, height);
+                    ctx.clip();
+                    ctx.globalAlpha = playedFraction * root.barOpacity;
+                    ctx.drawImage(barBuffer, 0, 0);
+                    ctx.restore();
+                }
+            } else {
+                // The buffer is not available yet (the view's first frames):
+                // draw the bands straight at their alpha; the buffer becoming
+                // available repaints the view.
+                for (const [from, to, playedFraction] of regions) {
+                    if (to <= from) {
+                        continue;
+                    }
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(from, 0, to - from, height);
+                    ctx.clip();
+                    for (const [band, fill] of [["low", layerFills[0]], ["mid", layerFills[1]], ["high", layerFills[2]]]) {
+                        ctx.fillStyle = fill + playedFraction * root.barOpacity + ")";
+                        outline(ctx, (b) => b[band]);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
             }
         }
 
@@ -595,6 +625,18 @@ Canvas {
                 }
             }
         }
+    }
+
+    // The layered looks' bands are drawn into this buffer opaque, then
+    // composited over the grid's lines as one translucent picture (#206),
+    // so that where bands overlap the colour is the band on top's and the
+    // grid shows through the whole bar. Never rendered itself.
+    Canvas {
+        id: barBuffer
+        objectName: "waveformBarBuffer"
+        anchors.fill: parent
+        visible: false
+        onAvailableChanged: if (available) root.requestPaint()
     }
 
     // The ruler lane (#104), a layer of its own so that it is drawn only
