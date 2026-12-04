@@ -564,7 +564,11 @@ Page {
                 && root.updateChecker.runningWithdrawn
             readonly property bool newer: root.updateChecker !== null
                 && root.updateChecker.updateAvailable
-            visible: alarming || newer
+            // Closed for now via the button at the top right; the checker
+            // clears this when the next check's result arrives.
+            readonly property bool dismissed: root.updateChecker !== null
+                && root.updateChecker.updateBannerDismissed === true
+            visible: alarming || (newer && !dismissed)
             Layout.fillWidth: true
             implicitHeight: visible ? bannerColumn.implicitHeight + 2 * Theme.cardPadding : 0
             radius: Theme.cornerRadius
@@ -585,17 +589,34 @@ Page {
                 anchors.margins: Theme.cardPadding
                 spacing: Theme.tightSpacing
 
-                Label {
-                    objectName: "updateBannerTitle"
+                RowLayout {
                     Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    font.weight: Theme.cardTitleWeight
-                    font.pointSize: Theme.cardTitleSize
-                    color: updateBanner.alarming ? Theme.dangerText : Theme.text
-                    text: root.updateChecker === null ? ""
-                        : updateBanner.alarming
-                            ? "Seabass " + root.updateChecker.currentVersion + " has been withdrawn."
-                            : "Seabass " + root.updateChecker.latestVersion + " has been released!"
+                    spacing: Theme.tightSpacing
+
+                    Label {
+                        objectName: "updateBannerTitle"
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.weight: Theme.cardTitleWeight
+                        font.pointSize: Theme.cardTitleSize
+                        color: updateBanner.alarming ? Theme.dangerText : Theme.text
+                        text: root.updateChecker === null ? ""
+                            : updateBanner.alarming
+                                ? "Seabass " + root.updateChecker.currentVersion + " has been withdrawn."
+                                : "Seabass " + root.updateChecker.latestVersion + " has been released!"
+                    }
+                    // Top right of the banner. Only for a new release: the
+                    // withdrawn-release warning stays, it says the build
+                    // being used was pulled. Closing hides the banner
+                    // until the next check's result (UpdateChecker clears
+                    // the dismissal then).
+                    IconToolButton {
+                        objectName: "updateBannerClose"
+                        visible: updateBanner.newer && !updateBanner.alarming
+                        text: "Close"
+                        iconName: "window-close"
+                        onClicked: root.updateChecker.dismissUpdateBanner()
+                    }
                 }
                 // What the website wants said about it: the reason a build
                 // was withdrawn, or a note on the new one ("fixes a bug that

@@ -103,6 +103,12 @@ class UpdateChecker : public QObject
     // using can hurt their library.
     Q_PROPERTY(bool runningWithdrawn READ runningWithdrawn NOTIFY stateChanged)
     Q_PROPERTY(QString runningWithdrawnReason READ runningWithdrawnReason NOTIFY stateChanged)
+    // True while the home page's update banner has been closed for now.
+    // In memory only, on purpose: a dismissal lasts until the next
+    // check's result arrives (checkNow, the daily timer, or the check at
+    // the next start, which is a new run of this class), not for good and
+    // not per version, so nothing about it is persisted.
+    Q_PROPERTY(bool updateBannerDismissed READ updateBannerDismissed NOTIFY updateBannerDismissedChanged)
 
     Q_PROPERTY(QString currentVersion READ currentVersion CONSTANT)
     Q_PROPERTY(QString currentChannel READ currentChannel CONSTANT)
@@ -151,11 +157,15 @@ public:
     QString latestNoteLevel() const { return m_latest.noteLevel; }
     bool runningWithdrawn() const { return m_runningWithdrawn; }
     QString runningWithdrawnReason() const { return m_runningWithdrawnReason; }
+    bool updateBannerDismissed() const { return m_updateBannerDismissed; }
     QString currentVersion() const;
     QString currentChannel() const;
     QString currentCommit() const;
     QString downloadPage() const;
     QDateTime lastChecked() const { return m_lastChecked; }
+
+    // The banner's close button. Hides it until the next check's result.
+    Q_INVOKABLE void dismissUpdateBanner();
 
     // The button. Checks whatever the setting says, and reports.
     Q_INVOKABLE void checkNow();
@@ -173,6 +183,7 @@ Q_SIGNALS:
     void askAboutAutomaticChanged();
     void includeTestingChanged();
     void stateChanged();
+    void updateBannerDismissedChanged();
 
 private:
     void startTimer();
@@ -202,6 +213,7 @@ private:
     TapSequence m_versionTaps;
     bool m_runningWithdrawn = false;
     QString m_runningWithdrawnReason;
+    bool m_updateBannerDismissed = false;
     QDateTime m_lastChecked;
     bool m_automatic = false;
     bool m_automaticAnswered = false;

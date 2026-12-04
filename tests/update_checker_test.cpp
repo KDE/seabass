@@ -285,6 +285,46 @@ int main(int argc, char **argv)
     }
     std::cout << "case 4 (equal and older are not offered) OK\n";
 
+    // The home banner's close button: a dismissal lasts only until the
+    // next check's result arrives, and is not remembered across runs.
+    {
+        forgetSettings();
+        UpdateChecker checker(build("0.7.9", "stable"));
+        check(checker, feed(channels(entry("0.7.10", "stable", true), "")));
+        assert(checker.state() == QStringLiteral("updateAvailable"));
+        assert(!checker.updateBannerDismissed());
+        int dismissals = 0;
+        QObject::connect(&checker, &UpdateChecker::updateBannerDismissedChanged, [&] { ++dismissals; });
+        checker.dismissUpdateBanner();
+        assert(checker.updateBannerDismissed());
+        assert(dismissals == 1);
+        checker.dismissUpdateBanner();
+        assert(dismissals == 1 && "dismissing twice changes nothing");
+
+        // A failed check is not a new result: the dismissal holds.
+        check(checker, QUrl::fromLocalFile(pathToQString(g_scratch / "gone.json")).toString());
+        assert(checker.state() == QStringLiteral("failed"));
+        assert(checker.updateBannerDismissed() && "no new result, the banner stays closed");
+
+        // A new result: the banner comes back.
+        check(checker, feed(channels(entry("0.7.10", "stable", true), "")));
+        assert(checker.state() == QStringLiteral("updateAvailable"));
+        assert(!checker.updateBannerDismissed() && "a new check result brings the banner back");
+        assert(dismissals == 2);
+
+        // In memory only: nothing about the dismissal is written to the
+        // settings, so the next run starts with the banner undismissed.
+        checker.dismissUpdateBanner();
+        {
+            QSettings settings = seabass::gui::openSeabassSettings();
+            assert(!settings.contains(QStringLiteral("updates/bannerDismissed"))
+                   && "the dismissal is not persisted, only the last check is");
+        }
+        UpdateChecker nextRun(build("0.7.9", "stable"));
+        assert(!nextRun.updateBannerDismissed());
+        std::cout << "case 4b (a dismissed banner comes back with the next check result) OK\n";
+    }
+
     // The testing opt-in: off, a newer alpha is not an update for a
     // stable build; ticking it re-decides from the feed already fetched,
     // with no second request; unticking goes back.

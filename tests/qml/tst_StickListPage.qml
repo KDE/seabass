@@ -1583,4 +1583,62 @@ TestCase {
         compare(note.textFormat, Text.PlainText, "the note is plain text, so the website cannot format the home page");
     }
 
+    // A checker whose banner properties notify, as the real one's do,
+    // with the dismissal the banner's close button makes.
+    Component {
+        id: bannerCheckerComponent
+        QtObject {
+            property bool updateAvailable: false
+            property bool runningWithdrawn: false
+            property bool updateBannerDismissed: false
+            property string runningWithdrawnReason: ""
+            property string latestVersion: "0.8.0"
+            property string latestNote: ""
+            property string latestNoteLevel: ""
+            property string currentVersion: "0.7.9"
+            property string downloadPage: "https://vizzzion.org/seabass/get-it.html"
+            property int dismissCalls: 0
+            function dismissUpdateBanner() {
+                ++dismissCalls;
+                updateBannerDismissed = true;
+            }
+        }
+    }
+
+    // The close button hides the banner for now; the next check's result
+    // (which clears the checker's dismissal) shows it again.
+    function test_theUpdateBannerCanBeClosedUntilTheNextCheck() {
+        const checker = createTemporaryObject(bannerCheckerComponent, testCase, {updateAvailable: true});
+        const page = makePage([], {}, {updateChecker: checker});
+        const banner = findByName(page, "updateBanner");
+        verify(banner.visible, "an update is available, so the banner shows");
+        const close = findByName(page, "updateBannerClose");
+        verify(close !== null, "the banner has a close button");
+        verify(close.visible, "an ordinary update banner: the button is there");
+        compare(close.iconName, "window-close");
+        compare(close.text, "Close");
+        verify(waitForPolish(page.Window.window), "the button is laid out before it is clicked");
+        mouseClick(close);
+        compare(checker.dismissCalls, 1, "the click reached the checker");
+        tryVerify(() => !banner.visible, 2000, "closed: the banner hides for now");
+        compare(banner.implicitHeight, 0, "and gives its room back");
+        // A new check result: the checker clears the dismissal, and the
+        // banner comes back without a restart.
+        checker.updateBannerDismissed = false;
+        tryVerify(() => banner.visible, 2000, "a new check result shows the banner again");
+    }
+
+    // The withdrawn-release warning says the running build was pulled:
+    // it stays until the next check like any banner, but it has no close
+    // button, because there is nothing to put off reading it.
+    function test_theWithdrawnWarningHasNoCloseButton() {
+        const checker = createTemporaryObject(bannerCheckerComponent, testCase,
+                                               {runningWithdrawn: true, runningWithdrawnReason: "It can lose cues."});
+        const page = makePage([], {}, {updateChecker: checker});
+        const banner = findByName(page, "updateBanner");
+        verify(banner.visible, "the withdrawn warning shows");
+        const close = findByName(page, "updateBannerClose");
+        verify(close === null || !close.visible, "no close button on the withdrawn warning");
+    }
+
 }
