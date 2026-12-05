@@ -75,6 +75,13 @@ EditSessionRegistry::EditSessionRegistry(std::unique_ptr<application::LibraryEdi
 
 EditSessionRegistry::~EditSessionRegistry()
 {
+    // The one in instance() goes at exit, after every static made later
+    // than it: StickReadSnapshots, made at the first stateChanged, is
+    // gone by then, and a session releasing its lock below would have the
+    // lambda in the constructor lock its destroyed mutex, which libc++
+    // reports as "mutex lock failed" and, in a destructor, terminates
+    // (#188). Nothing is told about the state of a registry going away.
+    disconnect(this, nullptr, nullptr, nullptr);
     for (auto &[id, count] : m_directWrites) {
         if (count > 0) {
             m_store->release(id.toStdString(), m_instanceId);
