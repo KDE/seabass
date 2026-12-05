@@ -544,7 +544,10 @@ std::string ImportTrackChange::ledgerStickRoot() const
 std::string ImportTrackChange::destinationFile() const
 {
     // stickPath starts with '/', which a path join would take for a root.
-    return pathToUtf8(pathFromUtf8(m_stickRoot.toStdString()) / pathFromUtf8(m_track.stickPath.substr(1)));
+    // Its '/' separators made the platform's, so the file has one
+    // spelling: on Windows a mixed "...\stick\Contents/Folder/x.flac" is
+    // another string than the same path as the system spells it (#208).
+    return pathToUtf8((pathFromUtf8(m_stickRoot.toStdString()) / pathFromUtf8(m_track.stickPath.substr(1))).make_preferred());
 }
 
 std::vector<BackupTarget> ImportTrackChange::filesToBackup(SaveContext &) const

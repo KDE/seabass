@@ -549,8 +549,19 @@ bool TrackImportController::requestFor(const QVariantList &files, ImportRequest 
         return false;
     }
     for (const QVariant &file : files) {
-        const QUrl url = file.toUrl();
-        const QString path = url.isLocalFile() ? url.toLocalFile() : (url.scheme().isEmpty() ? file.toString() : QString());
+        // A drop hands over URLs, a caller plain paths. A plain Windows
+        // path read as a URL has its drive letter for a scheme ("C:/x" is
+        // scheme "c"), so text is a path unless it is a file: URL or has a
+        // scheme of more than one letter (#208).
+        const bool isUrl = file.metaType() == QMetaType::fromType<QUrl>();
+        const QString text = file.toString();
+        const QUrl url = isUrl ? file.toUrl() : QUrl(text);
+        QString path;
+        if (url.isLocalFile()) {
+            path = url.toLocalFile();
+        } else if (!isUrl && url.scheme().size() <= 1) {
+            path = text;
+        }
         if (!path.isEmpty()) {
             request.offered.push_back(QFileInfo(path).absoluteFilePath().toStdString());
         }
