@@ -4363,6 +4363,11 @@ if(TARGET seabass_edit)
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(original_analysis_restore_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        if(WIN32)
+            # MSVC Debug on the Windows test laptop: 1382 s alone, past
+            # ctest's default 1500 s under any load (#208).
+            set_tests_properties(original_analysis_restore_test PROPERTIES TIMEOUT 3600)
+        endif()
         # Restore original analysis of one track, from its row's menu, and
         # the kept original read back for the zoomed waveform.
         add_executable(original_analysis_track_restore_test
@@ -4392,6 +4397,11 @@ if(TARGET seabass_edit)
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(original_analysis_track_restore_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        if(WIN32)
+            # MSVC Debug on the Windows test laptop: past 1780 s alone,
+            # more than ctest's default 1500 s (#208).
+            set_tests_properties(original_analysis_track_restore_test PROPERTIES TIMEOUT 3600)
+        endif()
         # A warm stuck in a read of the stick does not hold up the
         # controller's end, nor the quit (#198).
         add_executable(original_analysis_quit_test
@@ -4433,12 +4443,20 @@ if(TARGET seabass_edit)
         # only its cases' playlists: run whole it takes some 400 s, past
         # the per-test limit on slower CI machines. Each group stands on
         # its own; case 12 takes the stick's lock away and runs last in
-        # its group. About 100 to 140 s each on a Linux Debug build.
+        # its group. About 100 to 140 s each on a Linux Debug build; on
+        # the Windows test laptop (MSVC Debug), alone, 1532, 1004, 1868 and
+        # 1178 s in this order, so 3600 s there (#208).
+        if(WIN32)
+            set(_seabass_kept_rules_timeout 3600)
+        else()
+            set(_seabass_kept_rules_timeout 600)
+        endif()
         foreach(_kept_group "1" "2,3,4,5,6,7,8,9,10,11" "13,14,19,20,25" "15,16,17,18,21,22,23,24,12")
             string(REPLACE "," "_" _kept_name "${_kept_group}")
             add_test(NAME kept_analysis_rules_test_${_kept_name} COMMAND kept_analysis_rules_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
-            set_tests_properties(kept_analysis_rules_test_${_kept_name} PROPERTIES LABELS "integration" TIMEOUT 600
+            set_tests_properties(kept_analysis_rules_test_${_kept_name} PROPERTIES LABELS "integration"
+                TIMEOUT ${_seabass_kept_rules_timeout}
                 ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen;KEPT_RULES_CASE=${_kept_group}")
         endforeach()
     endif()
