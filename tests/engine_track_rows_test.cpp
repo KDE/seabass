@@ -764,17 +764,29 @@ int main(int argc, char **argv)
         refused(libUtf8, makeTrack(wav48, "Again", rate48), "already names ../Music/Forty Eight.wav");
         // #140: on exFAT the row for "Café Ä.wav" also names "Café ä.wav",
         // and "Café Ä.wav" with the accent as a combining mark; SQLite's
-        // NOCASE folds neither. (Separate files here, on a filesystem that
-        // tells them apart.)
+        // NOCASE folds neither. On a filesystem that tells the spellings
+        // apart (ext4) each is a separate file, written here and removed
+        // after. On one that does not (APFS folds case and composition,
+        // NTFS case) the spelling already names "Café Ä.wav" itself, and
+        // writing or removing it would overwrite or delete that file,
+        // which case 14 still needs (#200, #212): the refusal is checked
+        // against the file as it is.
         {
             const fs::path lowerUmlaut = root / "Music" / pathFromUtf8("Caf\xc3\xa9 \xc3\xa4.wav");
             const fs::path decomposed = root / "Music" / pathFromUtf8("Cafe\xcc\x81 \xc3\x84.wav");
-            writeWav(lowerUmlaut, 44100, 1);
-            writeWav(decomposed, 44100, 1);
+            std::vector<fs::path> written;
+            for (const fs::path &spelling : {lowerUmlaut, decomposed}) {
+                if (!fs::exists(spelling)) {
+                    writeWav(spelling, 44100, 1);
+                    written.push_back(spelling);
+                }
+            }
             refused(libUtf8, makeTrack(lowerUmlaut, "Lower umlaut", rate44), "already names ../Music/Caf\xc3\xa9 \xc3\x84.wav");
             refused(libUtf8, makeTrack(decomposed, "Decomposed", rate44), "already names ../Music/Caf\xc3\xa9 \xc3\x84.wav");
-            fs::remove(lowerUmlaut);
-            fs::remove(decomposed);
+            for (const fs::path &spelling : written) {
+                fs::remove(spelling);
+            }
+            assert(fs::is_regular_file(wav44) && "the file the spellings share is still there");
         }
         refused(pathToUtf8(root / "no such library"), makeTrack(wav48, "Nowhere", rate48), "no Engine 2.x or 3.x database");
         refused(pathToUtf8(png), makeTrack(wav48, "A file", rate48), "no Engine 2.x or 3.x database");
