@@ -49,6 +49,8 @@ protected:
     // Only the other side's cues it puts its moved ones onto: the rest of
     // that side may have moved since (the other half of the same repair).
     std::optional<std::vector<domain::CuePoint>> sourceCuesCopied() const override { return m_copied; }
+    // A repair moves the DJ's cues: recorded first (#192).
+    std::string cueOriginsMovedBy() const override { return "cue-offset"; }
 
 private:
     std::vector<domain::CuePoint> m_copied;

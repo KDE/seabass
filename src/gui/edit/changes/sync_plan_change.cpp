@@ -9,9 +9,11 @@
 #include <filesystem>
 #include <type_traits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -294,6 +296,11 @@ std::vector<BackupTarget> SyncPlanChange::filesToBackup(SaveContext &ctx) const
     for (const auto &file : filesWrittenFor(scope, {tgt.format, tgt.sourceId}, path, ctx)) {
         targets.push_back({file, "sync"});
     }
+    if (!cueOriginsMovedBy().empty()) {
+        if (const std::string origins = cueOriginsFileOf(path.toStdString(), tgt); !origins.empty()) {
+            targets.push_back({origins, "sync", true});
+        }
+    }
     // The rider's (its kept analysis and the ledger), each file once: the
     // database is this change's already.
     if (m_rider) {
@@ -378,6 +385,38 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + targetFormat + " alone: "
                              + (unreadable ? "the cues on " + side + " could not be read"
                                            : "the cues on " + side + " changed after they were read"));
+            return ChangeOutcome::skip();
+        }
+    }
+
+    // A change that moves the DJ's cues records where they were first
+    // (#192) before it writes: the target's cues as the catalog holds them
+    // now and the plan's, both on the target's own timeline (Engine's
+    // stored positions, the file's shift taken off the plan's as the
+    // writer takes it off). Unrecorded, nothing is written.
+    if (const std::string movedBy = cueOriginsMovedBy(); !movedBy.empty()) {
+        try {
+            const auto before = cuesNow(ctx, tgt, catalogPath);
+            if (!before) {
+                throw std::runtime_error("the cues on " + targetFormat + " could not be read");
+            }
+            std::vector<domain::CuePoint> after = m_plan.cuesToApply;
+            if (targetFormat == "engine") {
+                const double shift = writer.engine->cueTimelineShiftMs(tgt.sourceId);
+                for (domain::CuePoint &cue : after) {
+                    cue.positionMs -= shift;
+                    if (cue.isLoop) {
+                        cue.loopEndMs -= shift;
+                    }
+                }
+            }
+            recordCueMoves(ctx, catalogPath, tgt, targetFormat, *before, after, movedBy);
+        } catch (const std::exception &e) {
+            const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
+            ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "
+                                              "recorded.").arg(title));
+            ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + targetFormat
+                             + " alone: its cue origins could not be recorded: " + e.what());
             return ChangeOutcome::skip();
         }
     }

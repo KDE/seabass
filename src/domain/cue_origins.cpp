@@ -4,8 +4,83 @@
 
 #include "domain/cue_origins.hpp"
 
+#include <cmath>
+#include <optional>
+
 namespace seabass::domain
 {
+
+namespace
+{
+
+bool near(double a, double b)
+{
+    return std::abs(a - b) <= CueOriginWithinMs;
+}
+
+// The same cue as far as a move can tell: kind, a hot cue's pad, the loop
+// flag. Colour never decides.
+bool sameCue(const CuePoint &a, const CuePoint &b)
+{
+    return a.kind == b.kind && a.isLoop == b.isLoop && (a.kind != CuePoint::Kind::Hot || a.hotCueNumber == b.hotCueNumber);
+}
+
+bool moved(const CuePoint &from, const CuePoint &to)
+{
+    return !near(from.positionMs, to.positionMs) || (from.isLoop && !near(from.loopEndMs, to.loopEndMs));
+}
+
+// Whether `line` is of `library` and Seabass last left its cue where
+// `cue` is now.
+bool lastLeftAt(const CueOrigin &line, const std::string &library, const CuePoint &cue)
+{
+    return line.library == library && sameCue(line.origin, cue) && near(line.lastMs, cue.positionMs)
+        && (!cue.isLoop || near(line.lastEndMs, cue.loopEndMs));
+}
+
+// Each cue of `before` paired with its place in `after`: by index where
+// the two lists line up cue for cue (every writer here passes the list it
+// read with only positions changed), otherwise a hot cue by its pad and
+// loop flag and a memory cue by its order among the memory cues.
+std::vector<std::optional<std::size_t>> pairing(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after)
+{
+    std::vector<std::optional<std::size_t>> pairs(before.size());
+    bool lineUp = before.size() == after.size();
+    for (std::size_t i = 0; lineUp && i < before.size(); ++i) {
+        lineUp = sameCue(before[i], after[i]);
+    }
+    if (lineUp) {
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            pairs[i] = i;
+        }
+        return pairs;
+    }
+    std::vector<bool> taken(after.size(), false);
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        for (std::size_t j = 0; j < after.size(); ++j) {
+            if (!taken[j] && sameCue(before[i], after[j])) {
+                taken[j] = true;
+                pairs[i] = j;
+                break;
+            }
+        }
+    }
+    return pairs;
+}
+
+CuePoint asOrigin(CuePoint cue)
+{
+    cue.comment = withoutTrailingNuls(std::move(cue.comment));
+    if (!cue.isLoop) {
+        cue.loopEndMs = 0.0;
+    }
+    if (cue.kind != CuePoint::Kind::Hot) {
+        cue.hotCueNumber = 0;
+    }
+    return cue;
+}
+
+}  // namespace
 
 bool operator==(const CueOrigin &a, const CueOrigin &b)
 {
@@ -16,16 +91,72 @@ bool operator==(const CueOrigin &a, const CueOrigin &b)
         && a.movedBy == b.movedBy && a.firstUnix == b.firstUnix && a.lastUnix == b.lastUnix;
 }
 
-// Not written yet (#192): records nothing.
-CueOrigins withCueMoves(const CueOrigins &record, const std::string &, const std::vector<CuePoint> &,
-                        const std::vector<CuePoint> &, const std::string &, std::int64_t)
+CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &before,
+                        const std::vector<CuePoint> &after, const std::string &movedBy, std::int64_t nowUnix)
 {
-    return record;
+    CueOrigins out = record;
+    const auto pairs = pairing(before, after);
+    // A line continued by one cue of this move is not continued by another
+    // (two memory cues at one place).
+    std::vector<bool> continued(out.cues.size(), false);
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        if (!pairs[i] || !moved(before[i], after[*pairs[i]])) {
+            continue;
+        }
+        const CuePoint &from = before[i];
+        const CuePoint &to = after[*pairs[i]];
+        std::optional<std::size_t> line;
+        for (std::size_t k = out.cues.size(); k-- > 0;) {
+            if (k < continued.size() && !continued[k] && lastLeftAt(out.cues[k], library, from)) {
+                line = k;
+                break;
+            }
+        }
+        if (line) {
+            continued[*line] = true;
+            out.cues[*line].lastMs = to.positionMs;
+            out.cues[*line].lastEndMs = to.isLoop ? to.loopEndMs : 0.0;
+            out.cues[*line].lastUnix = nowUnix;
+            continue;
+        }
+        CueOrigin added;
+        added.library = library;
+        added.origin = asOrigin(from);
+        added.lastMs = to.positionMs;
+        added.lastEndMs = to.isLoop ? to.loopEndMs : 0.0;
+        added.movedBy = movedBy;
+        added.firstUnix = nowUnix;
+        added.lastUnix = nowUnix;
+        out.cues.push_back(std::move(added));
+    }
+    return out;
 }
 
-CueOriginsRestore restoredCues(const CueOrigins &, const std::string &, const std::vector<CuePoint> &now)
+CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now)
 {
-    return {now, 0};
+    CueOriginsRestore out{now, 0};
+    std::vector<bool> used(record.cues.size(), false);
+    for (CuePoint &cue : out.cues) {
+        for (std::size_t k = record.cues.size(); k-- > 0;) {
+            const CueOrigin &line = record.cues[k];
+            if (used[k] || !lastLeftAt(line, library, cue)) {
+                continue;
+            }
+            used[k] = true;
+            const CuePoint &origin = line.origin;
+            const bool changes = moved(cue, origin) || cue.color != origin.color
+                || withoutTrailingNuls(cue.comment) != origin.comment;
+            cue.positionMs = origin.positionMs;
+            cue.loopEndMs = origin.isLoop ? origin.loopEndMs : cue.loopEndMs;
+            cue.color = origin.color;
+            cue.comment = origin.comment;
+            if (changes) {
+                ++out.restored;
+            }
+            break;
+        }
+    }
+    return out;
 }
 
 }  // namespace seabass::domain

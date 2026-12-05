@@ -78,6 +78,11 @@ protected:
     // some: then only they must still be there (setCheckTargetAsRead()).
     // Nothing: it copies the source's whole set, which must be unchanged.
     virtual std::optional<std::vector<domain::CuePoint>> sourceCuesCopied() const { return std::nullopt; }
+    // The path a cue move of this change is recorded under in the track's
+    // cue origins (#192, gui/edit/changes/cue_origins_save.hpp), before
+    // the write; empty, the default, records nothing (a sync copies the
+    // DJ's cues from one side to the other).
+    virtual std::string cueOriginsMovedBy() const { return {}; }
 
 private:
     std::unique_ptr<PendingChange> m_rider;

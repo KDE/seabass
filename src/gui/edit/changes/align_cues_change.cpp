@@ -15,6 +15,7 @@
 
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -196,6 +197,11 @@ std::vector<BackupTarget> AlignCuesChange::filesToBackup(SaveContext &ctx) const
                                             {m_track.format, m_track.sourceId}, m_path, ctx)) {
         targets.push_back({file, Label});
     }
+    // Where the cues were first (#192), written before they move: a new
+    // record goes again on Undo, an older one comes back.
+    if (const std::string origins = cueOriginsFileOf(m_path.toStdString(), m_track); !origins.empty()) {
+        targets.push_back({origins, Label, true});
+    }
     return targets;
 }
 
@@ -243,6 +249,23 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
                                : QStringLiteral("\"%1\" was left alone: its cue points could not be read again.").arg(title));
         ctx.log().record(std::string(Label) + ": left \"" + m_track.title + "\" (" + m_track.format + ", id=" + m_track.sourceId
                          + ") alone: " + (now ? "its cues changed after they were read" : "its cues could not be read again"));
+        return ChangeOutcome::skip();
+    }
+
+    // Where each cue was before Seabass first moved it (#192), recorded
+    // before a cue moves: the list as read (which the stick still holds,
+    // checked above) and the list written, on the same timeline. A record
+    // that cannot be read or written leaves the track alone: its cues are
+    // never moved without it.
+    try {
+        recordCueMoves(ctx, root, m_track, m_track.format, asRead, m_aligned, Label);
+    } catch (const std::exception &e) {
+        m_written = 0;
+        const QString title = QString::fromStdString(m_track.title.empty() ? m_track.filename : m_track.title);
+        ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "
+                                          "recorded.").arg(title));
+        ctx.log().record(std::string(Label) + ": left \"" + m_track.title + "\" (" + m_track.format + ", id="
+                         + m_track.sourceId + ") alone: its cue origins could not be recorded: " + e.what());
         return ChangeOutcome::skip();
     }
 
