@@ -717,7 +717,10 @@ int main(int argc, char **argv)
             };
             const auto nameOf = [](const std::string &file) { return pathToUtf8(pathFromUtf8(file).filename()); };
             // The rows name files of their own id, each library its letter.
-            assert(nameOf(a).front() == 'a' && nameOf(b).front() == 'b' && a.find("/PIONEER/Artwork/0") != std::string::npos);
+            // A file on the computer's file system, in its separators: the
+            // stick's own '/' spelling is compared in generic form (#208).
+            assert(nameOf(a).front() == 'a' && nameOf(b).front() == 'b'
+                   && pathToGenericUtf8(pathFromUtf8(a)).find("/PIONEER/Artwork/0") != std::string::npos);
             for (const std::string &file : {a, b}) {
                 assert(small(file).size() == QSize(80, 80) || medium(file).size() == QSize(80, 80));
                 const std::string smallFile = nameOf(file).find("_m") == std::string::npos ? file : file.substr(0, file.size() - 6) + ".jpg";

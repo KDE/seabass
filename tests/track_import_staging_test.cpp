@@ -137,7 +137,10 @@ int main(int argc, char **argv)
     ImportTarget target{pathToQString(stick.root), stick.pioneerPath(), stick.enginePath(), AllThree};
     FakeTags tags;
     FakeProbe probe;
-    const auto onStick = [&](const std::string &destination) { return pathToUtf8(stick.root / pathFromUtf8(destination)); };
+    // A file on the stick in the system's separators, as the readers give it (#208).
+    const auto onStick = [&](const std::string &destination) {
+        return pathToUtf8((stick.root / pathFromUtf8(destination)).make_preferred());
+    };
 
     // 1. Six entries: three good ones, one the plan already settled, one
     //    that cannot be read, one whose title no page holds; and one with

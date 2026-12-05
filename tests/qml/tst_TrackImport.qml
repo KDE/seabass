@@ -1832,7 +1832,8 @@ TestCase {
         for (let i = 0; i < 3; ++i) {
             const file = computer + "/bar " + i + ".wav";
             verify(artworkFixture.writeNoiseWav(file, 4 + 3 * i, 0, 11 + i));
-            files.push("file://" + file);
+            // A file: address on Windows too ("file://" + "C:/..." names a host).
+            files.push(file.startsWith("/") ? "file://" + file : "file:///" + file);
         }
         const strip = findChild(page, "importProgress");
         const bar = findChild(strip, "passiveProgressBar");

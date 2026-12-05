@@ -288,7 +288,8 @@ struct ThreeStick
     std::map<std::string, std::int64_t> engineId;  // by relative path
     QString pioneerQ() const { return pathToQString(pioneer); }
     QString libraryQ() const { return pathToQString(library); }
-    std::string file(const File &f) const { return pathToUtf8(root / "Contents" / f.relative); }
+    // In the system's separators, as the readers give a file (#208).
+    std::string file(const File &f) const { return pathToUtf8((root / "Contents" / f.relative).make_preferred()); }
 };
 
 ThreeStick threeStick(const fs::path &pdbFixtures, const fs::path &olFixture, const std::string &name)
