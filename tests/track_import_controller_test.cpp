@@ -360,7 +360,15 @@ template <typename Object, typename Signal>
 bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
 {
     QSignalSpy spy(object, signal);
-    for (int i = 0; i < 24 && !done(); ++i) {
+#if defined(_WIN32)
+    // A Windows Debug build imports and analyses several times slower
+    // than Linux: twenty tracks analysed again (case 16m) took longer than
+    // two minutes there (#208).
+    constexpr int fiveSecondWaits = 120;
+#else
+    constexpr int fiveSecondWaits = 24;
+#endif
+    for (int i = 0; i < fiveSecondWaits && !done(); ++i) {
         spy.wait(5000);
     }
     return done();

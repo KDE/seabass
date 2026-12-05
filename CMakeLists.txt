@@ -4319,11 +4319,19 @@ if(TARGET seabass_edit)
         # the cue cases; 4, a FLAC with damaged audio imported and analysed
         # again. 900 s each: each part takes under 200 s alone on
         # a fast Linux Debug build, and under load several times that.
+        # A Windows Debug build (MSVC) is slower still: alone, on the
+        # Windows test laptop, parts 1 to 4 took 1218, 1769, 1638 and 92 s
+        # (#208), so 3600 s there, about twice the slowest.
+        if(WIN32)
+            set(_seabass_import_test_timeout 3600)
+        else()
+            set(_seabass_import_test_timeout 900)
+        endif()
         foreach(part 1 2 3 4)
             add_test(NAME track_import_controller_test_${part} COMMAND track_import_controller_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${part})
             set_tests_properties(track_import_controller_test_${part} PROPERTIES LABELS "integration"
-                ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT 900)
+                ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT ${_seabass_import_test_timeout})
         endforeach()
 
         # Analyse again keeps the analysis rekordbox and the player made, and
