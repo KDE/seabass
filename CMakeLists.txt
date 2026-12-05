@@ -4552,6 +4552,41 @@ if(TARGET seabass_edit)
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
 
+    # #181: a sync page reconnects to a new edit session put at a freed
+    # one's address, on purpose (tests/reused_address.cpp replaces this
+    # binary's operator new and delete to put it there).
+    add_executable(session_reattach_test
+        src/gui/rekordbox_export_sync_controller.hpp
+        src/gui/rekordbox_export_sync_controller.cpp
+        src/gui/rekordbox_export_sync_list_model.hpp
+        src/gui/rekordbox_export_sync_list_model.cpp
+        src/gui/staged_cue_edit_controller.hpp
+        src/gui/staged_cue_edit_controller.cpp
+        src/gui/sync_plan_list_model.hpp
+        src/gui/sync_plan_list_model.cpp
+        src/gui/cue_offset_list_model.hpp
+        src/gui/cue_offset_list_model.cpp
+        src/gui/sync_controller.hpp
+        src/gui/sync_controller.cpp
+        src/gui/engine_library_creation_task.hpp
+        src/gui/engine_library_creation_task.cpp
+        tests/reused_address.hpp
+        tests/reused_address.cpp
+        tests/session_reattach_test.cpp
+    )
+    target_include_directories(session_reattach_test PRIVATE src tests)
+    target_link_libraries(session_reattach_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    if(TARGET seabass_taglib)
+        target_link_libraries(session_reattach_test PRIVATE seabass_taglib)
+    endif()
+    foreach(_session_reattach_case sync export)
+        add_test(NAME session_reattach_${_session_reattach_case}_test COMMAND session_reattach_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${_session_reattach_case})
+        set_tests_properties(session_reattach_${_session_reattach_case}_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+
     # The catalog cache's prefetch worker at the end of the process: a
     # pass running then is waited for like any read, and no other starts.
     add_executable(prefetch_at_exit_test tests/prefetch_at_exit_test.cpp)

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
@@ -206,9 +207,11 @@ private:
     std::vector<QStringList> m_analysisLeftOut;
     bool m_analysisLeftOutGrids = false;
     bool m_analysisLeftOutWaveforms = false;
-    // The session saveFinished is connected on, so a repeat attach does
-    // not connect it twice.
-    LibraryEditSession *m_connectedSession = nullptr;
+    // The session saveFinished and pendingChanged are connected on, so a
+    // repeat attach does not connect them twice. A QPointer (#181): a
+    // session freed reads as null, so a new one put at its address is not
+    // taken for it and is connected.
+    QPointer<LibraryEditSession> m_connectedSession;
     // What recordSaved() says once the save rememberExport() started lands.
     QString m_rememberedText;
 };

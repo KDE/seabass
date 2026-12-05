@@ -6,6 +6,7 @@
 
 #include <QFutureWatcher>
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QStringList>
 #include <QVariantList>
@@ -348,9 +349,11 @@ private:
     bool m_analysisCheckFailed = false;
     infrastructure::engine::RekordboxImportState m_importState;
     bool m_importMarkStaged = false;
-    // The session the two import connections below are made on, so a
-    // repeat attachSession() on the same session does not double them.
-    LibraryEditSession *m_importSession = nullptr;
+    // The session the import connections in attachSession() are made on,
+    // so a repeat attach to the same session does not double them. A
+    // QPointer (#181): a session freed reads as null, so a new one put at
+    // its address is not taken for it and is connected.
+    QPointer<LibraryEditSession> m_importSession;
 };
 
 }  // namespace seabass::gui
