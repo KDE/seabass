@@ -846,7 +846,20 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
     // then one the analysis ledger records, which is how a later Analyse
     // again or a restore knows it for Seabass's.
     std::error_code sizeEc;
-    const std::uint64_t audioSize = fs::file_size(pathFromUtf8(m_audioFile), sizeEc);
+    std::uint64_t audioSize = 0;
+    {
+        // MSVC's file_size() gives a folder 0 bytes, no error: asked
+        // first, so a folder where the file was is a size that cannot be
+        // read on every platform, not a file of another size (#208).
+        const fs::path audioPath = pathFromUtf8(m_audioFile);
+        const fs::file_status audioStatus = fs::status(audioPath, sizeEc);
+        if (!sizeEc && !fs::is_regular_file(audioStatus)) {
+            sizeEc = std::make_error_code(fs::is_directory(audioStatus) ? std::errc::is_a_directory : std::errc::invalid_argument);
+        }
+        if (!sizeEc) {
+            audioSize = fs::file_size(audioPath, sizeEc);
+        }
+    }
     if (sizeEc) {
         leftAlone("left as it is, nothing written: the size of its audio file cannot be read ("
                   + sizeEc.message() + ")");
