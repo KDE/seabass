@@ -12,6 +12,7 @@ SPDX-License-Identifier: CC0-1.0
   <name xml:lang="ar">Seabass</name>
   <name xml:lang="ca">Seabass</name>
   <name xml:lang="ca-valencia">Seabass</name>
+  <name xml:lang="cs">Seabass</name>
   <name xml:lang="es">Seabass</name>
   <name xml:lang="he">Seabass</name>
   <name xml:lang="it">Seabass</name>
@@ -31,6 +32,7 @@ SPDX-License-Identifier: CC0-1.0
   <summary xml:lang="ar">أبقِ مكتبتي rekordbox وEngine DJ على ذاكرة USB متزامنتين</summary>
   <summary xml:lang="ca">Manté les biblioteques de DJ de «rekordbox» i «Engine» en una memòria USB</summary>
   <summary xml:lang="ca-valencia">Manté les biblioteques de DJ de «rekordbox» i «Engine» en una memòria USB</summary>
+  <summary xml:lang="cs">Udržujte knihovny rekordboxu a jádro DJ na USB flash disku synchronizované</summary>
   <summary xml:lang="es">Mantenga las bibliotecas rekordbox y Engine DJ en una memoria USB en sincronización.</summary>
   <summary xml:lang="he">שמירה על ספריות rekordbox ו־Engine DJ על כונן USB בלחיצה פשוטה</summary>
   <summary xml:lang="it">Mantieni sincronizzate le librerie di rekordbox e Engine DJ su una chiavetta USB</summary>
@@ -59,6 +61,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="ar">Seabass صندوق أدوات لذاكرات USB الخاصة بمنسقي الأغاني. الذاكرة المهيأة لأجهزة Pioneer وDenon معًا تحمل نسختين أو ثلاث نسخ مستقلة من المكتبة نفسها، وهي لا تتواصل فيما بينها: عيّن إشارة ساخنة في إحداها ولن تعلم الأخريات بذلك أبدًا. يتعامل Seabass مع تلك النسخ كمكتبة واحدة كُتبت عدة مرات، ويبقيها متطابقة.</p>
     <p xml:lang="ca">El Seabass és un quadre d'eines per a memòries USB de DJ. Una memòria preparada tant per als equips Pioneer com per a Denon porta dues o tres còpies independents de la mateixa biblioteca, i no es comuniquen entre si: poseu un «cue» actiu en una i les altres mai se n'assabenten. El Seabass tracta aquestes còpies com una biblioteca escrita diverses vegades, i les manté íntegres.</p>
     <p xml:lang="ca-valencia">El Seabass és un quadro d'eines per a memòries USB de DJ. Una memòria preparada tant per als equips Pioneer com per a Denon porta dues o tres còpies independents de la mateixa biblioteca, i no es comuniquen entre si: poseu un «cue» actiu en una i les altres mai se n'assabenten. El Seabass tracta estes còpies com una biblioteca escrita diverses vegades, i les manté íntegres.</p>
+    <p xml:lang="cs">Seabass je sada nástrojů pro DJ USB flash disky. Flash disk připravený pro zařízení značek Pioneer i Denon obsahuje dvě nebo tři nezávislé kopie stejné knihovny, které mezi sebou nekomunikují: nastavíte-li hot cue v jedné z nich, ostatní o tom vůbec nevědí. Seabass s těmito kopiemi zachází jako s jednou knihovnou zapsanou několikrát a zajišťuje jejich správnou funkci.</p>
     <p xml:lang="es">Seabass es un conjunto de herramientas para memorias USB de DJ. Una memoria preparada tanto para equipos Pioneer como Denon que contiene dos o tres copias independientes de la misma biblioteca, que no se comunican entre sí: si define un «hot cue» en una, las demás no tendrán noticia de ello. Seabass trata estas copias como una biblioteca escrita varias veces y garantiza su coherencia.</p>
     <p xml:lang="he">Seabass היא ערכת כלים לכונני USB של תקליטנים. כונן שנערך בשביל ציוד של Pioneer ושל Denon עם שניים או שלושה עותקים עצמאיים של אותה הספרייה, והם לא מדברים זה עם זה: אפשר להגדיר נקודת סימון באחד מהם והאחרים לא ידעו עליה. Seabass מתייחס לעותקים האלה כספרייה אחת שנכתבה כמה פעמים ושומר על אמינותם.</p>
     <p xml:lang="it">Seabass è un toolkit per le chiavette USB utilizzate dai DJ. Una chiavetta preparata sia per apparecchiature Pioneer che Denon contiene due o tre copie indipendenti della stessa libreria, che però non comunicano tra loro: se imposti un «hot cue» in una, le altre non ne vengono a conoscenza. Seabass considera queste copie come un'unica libreria replicata più volte e ne garantisce la coerenza.</p>
@@ -78,6 +81,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="ar">الميزات:</p>
     <p xml:lang="ca">Característiques:</p>
     <p xml:lang="ca-valencia">Característiques:</p>
+    <p xml:lang="cs">Vlastnosti:</p>
     <p xml:lang="es">Funciones:</p>
     <p xml:lang="he">יכולות:</p>
     <p xml:lang="it">Funzionalità:</p>
@@ -98,6 +102,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ar">تصفح المكتبة على الذاكرة، مع أشكال الموجات والإشارات الساخنة والتشغيل</li>
       <li xml:lang="ca">Navegueu per la biblioteca en una memòria, amb formes d'ona, «cues» actius i reproducció</li>
       <li xml:lang="ca-valencia">Navegueu per la biblioteca en una memòria, amb formes d'ona, «cues» actius i reproducció</li>
+      <li xml:lang="cs">Procházejte knihovnu na USB flash disku, včetně grafických zobrazení, hot cue a přehrávání</li>
       <li xml:lang="es">Explore la biblioteca existente en un dispositivo USB, con formas de onda, «hot cues» y reproducción.</li>
       <li xml:lang="he">עיון בספרייה שבכונן, עם צורות גלים, נקודות סימון ונגינה</li>
       <li xml:lang="it">Mantiene allineate le librerie di rekordbox ed Engine DJ su una chiavetta USB.</li>
@@ -117,6 +122,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ar">زامن نقاط الإشارة بين rekordbox وEngine DJ</li>
       <li xml:lang="ca">Sincronitzeu els punts de «cue» entre els DJ «rekordbox» i l'«Engine»</li>
       <li xml:lang="ca-valencia">Sincronitzeu els punts de «cue» entre els DJ «rekordbox» i l'«Engine»</li>
+      <li xml:lang="cs">Synchronizace cue bodů mezi aplikacemi rekordbox a Engine DJ</li>
       <li xml:lang="es">Sincronice los puntos de referencia (cue points) entre rekordbox y Engine DJ.</li>
       <li xml:lang="he">סנכרון נקודות סימון בין rekordbox ו־Engine DJ</li>
       <li xml:lang="it">Sincronizza i cue point tra rekordbox ed Engine DJ</li>
@@ -136,6 +142,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ar">نسخ احتياطية كاملة للذاكرة، واستعادتها على أي قرص</li>
       <li xml:lang="ca">Còpies de seguretat completes d'una memòria, i restaurar-les a qualsevol unitat</li>
       <li xml:lang="ca-valencia">Còpies de seguretat completes d'una memòria, i restaurar-les a qualsevol unitat</li>
+      <li xml:lang="cs">Úplné zálohy z USB flash disku a jejich obnovení na libovolný disk</li>
       <li xml:lang="es">Copias de seguridad completas de una memoria USB y restauración de las mismas en cualquier unidad.</li>
       <li xml:lang="he">גיבויים מלאים של כונן ושחזורם לכל כונן שהוא</li>
       <li xml:lang="it">Backup completi di una chiavetta e relativo ripristino su un'unità qualsiasi</li>
@@ -155,6 +162,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ar">نسخ الإشارات والتقييمات وغيرها من البيانات الوصفية احتياطيًا، واستعدها لاحقًا</li>
       <li xml:lang="ca">Còpies de seguretat dels «cues», les valoracions i altres metadades, i restaurar-les més tard</li>
       <li xml:lang="ca-valencia">Còpies de seguretat dels «cues», les valoracions i altres metadades, i restaurar-les més tard</li>
+      <li xml:lang="cs">Zálohujte cue, hodnocení a další metadata a později je obnovte</li>
       <li xml:lang="es">Copia de seguridad de «cues», valoraciones y otros metadatos para restaurarlos posteriormente.</li>
       <li xml:lang="he">גיבוי נקודות סימון, דירוגים ונתוני על נוספים ושחזור שלהם בהמשך</li>
       <li xml:lang="it">Esegui il backup di cue, valutazioni e altri metadati, e ripristinali in seguito</li>
@@ -174,6 +182,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ar">العثور على المقاطع المكررة وتنظيفها، وحل الإشارات المتعارضة يدويًا</li>
       <li xml:lang="ca">Cerca i neteja de pistes duplicades, resolent «cues» conflictius a mà</li>
       <li xml:lang="ca-valencia">Busca i neteja de pistes duplicades, resolent «cues» conflictius a mà</li>
+      <li xml:lang="cs">Vyhledejte a odstraňte duplicitní stopy a ručně vyřešte konflikty mezi jednotlivými cue body</li>
       <li xml:lang="es">Encontrar y eliminar pistas duplicadas, resolviendo manualmente las «cues» en conflicto.</li>
       <li xml:lang="he">איתור וניקוי רצועות כפולות, פתרון נקודות סימון סותרות ידנית</li>
       <li xml:lang="it">Individua ed elimina le tracce duplicate, risolvendo manualmente i conflitti tra i cue</li>
@@ -193,6 +202,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ar">فحوص سلامة المكتبة التي تعثر على الملفات المفقودة وتصلحها</li>
       <li xml:lang="ca">Comprovacions de l'estat de la biblioteca que troben i reparen els fitxers que manquin</li>
       <li xml:lang="ca-valencia">Comprovacions de l'estat de la biblioteca que troben i reparen els fitxers que falten</li>
+      <li xml:lang="cs">Kontroly stavu knihovny, které vyhledávají a opravují chybějící soubory</li>
       <li xml:lang="es">Comprobaciones del estado de la biblioteca que detectan y reparan archivos ausentes.</li>
       <li xml:lang="he">בדיקות בריאות ספרייה שמאתרות ומתקנות קבצים חסרים</li>
       <li xml:lang="it">Controlli di integrità della libreria che individuano e riparano i file mancanti</li>
@@ -212,6 +222,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ar">إحصاءات عن المكتبة وفحوص سلامة للذاكرة نفسها</li>
       <li xml:lang="ca">Estadístiques sobre una biblioteca i controls d'estat per a la pròpia memòria</li>
       <li xml:lang="ca-valencia">Estadístiques sobre una biblioteca i controls d'estat per a la pròpia memòria</li>
+      <li xml:lang="cs">Statistiky týkající se knihovny a kontroly stavu samotného flash disku</li>
       <li xml:lang="es">Estadísticas sobre una biblioteca y comprobaciones de estado del propio dispositivo.</li>
       <li xml:lang="he">סטטיסטיקה על ספרייה ובדיקות בריאות לכונן עצמו</li>
       <li xml:lang="it">Statistiche relative a una libreria e controlli dello stato di salute del supporto stesso</li>
@@ -235,6 +246,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="ar">يعمل Seabass على المكتبة الموجودة أصلًا على ذاكرتك. لا يجري أي طلب شبكي ما لم تشغّل فحص التحديثات.</p>
     <p xml:lang="ca">El Seabass funciona ja a la biblioteca a la memòria. No fa cap sol·licitud de xarxa a menys que activeu la comprovació d'actualització.</p>
     <p xml:lang="ca-valencia">El Seabass funciona ja a la biblioteca a la memòria. No fa cap sol·licitud de xarxa a menys que activeu la comprovació d'actualització.</p>
+    <p xml:lang="cs">Seabass využívá knihovnu, která je již na vaší paměťové kartě. Neprovádí žádné síťové požadavky, pokud nezapnete kontrolu aktualizací.</p>
     <p xml:lang="es">Seabass funciona con la biblioteca que ya tiene en su dispositivo. No realiza ninguna petición a la red, a menos que active la comprobación de actualizaciones.</p>
     <p xml:lang="he">Seabass עובד על הספרייה שכבר נמצאת בכונן שלך. לא מגישה בקשות לרשת אלא אם כן מופעל איתור עדכונים.</p>
     <p xml:lang="it">Seabass opera sulla libreria già presente sulla tua chiavetta. Non effettua alcuna richiesta di rete, a meno che non attivi il controllo degli aggiornamenti.</p>
@@ -272,6 +284,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ar">النافذة الرئيسة مع ذاكرة USB وما يمكن فعله بها</caption>
       <caption xml:lang="ca">La finestra principal amb una memòria USB i què es pot fer amb ella</caption>
       <caption xml:lang="ca-valencia">La finestra principal amb una memòria USB i què es pot fer amb ella</caption>
+      <caption xml:lang="cs">Hlavní okno s USB flash diskem a možnosti jeho využití</caption>
       <caption xml:lang="es">La ventana principal con una memoria USB y lo que se puede hacer con ella</caption>
       <caption xml:lang="he">החלון הראשי עם כונן USB ומה שניתן לעשות איתו</caption>
       <caption xml:lang="it">La finestra principale con una chiavetta USB e le operazioni che è possibile eseguire con essa</caption>
@@ -294,6 +307,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ar">تصفح مكتبة، مع تشغيل مقطع وإشاراته الساخنة</caption>
       <caption xml:lang="ca">Navegar per una biblioteca, amb una pista en reproducció i els seus «cues» actius</caption>
       <caption xml:lang="ca-valencia">Navegar per una biblioteca, amb una pista en reproducció i els seus «cues» actius</caption>
+      <caption xml:lang="cs">Procházení knihovny při přehrávání skladby a jejích hot cue</caption>
       <caption xml:lang="es">Exploración de una biblioteca, con una pista sonando y sus «hot cues»</caption>
       <caption xml:lang="he">עיון בספרייה, עם רצועה מתנגנת ונקודות הסימון שלה</caption>
       <caption xml:lang="it">Esplorare una libreria, con un brano in riproduzione e i relativi hot cue</caption>
@@ -316,6 +330,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ar">المقاطع المكررة ومقدار المساحة التي يوفرها دمجها</caption>
       <caption xml:lang="ca">Duplica les pistes i quant espai s'allibera quan les consolida</caption>
       <caption xml:lang="ca-valencia">Duplica les pistes i quant espai s'allibera quan les consolida</caption>
+      <caption xml:lang="cs">Duplicitní stopy a kolik místa se uvolní jejich sloučením</caption>
       <caption xml:lang="es">Pistas duplicadas y cuánto espacio se libera al consolidarlas</caption>
       <caption xml:lang="he">רצועות כפולות וכמה מקום יפנה האיחוד שלהן</caption>
       <caption xml:lang="it">Tracce duplicate e quanto spazio si libera consolidandole</caption>
@@ -338,6 +353,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ar">سلامة المكتبة، مع الصفوف القابلة للإصلاح</caption>
       <caption xml:lang="ca">Estat de la biblioteca, amb les files que es poden reparar</caption>
       <caption xml:lang="ca-valencia">Estat de la biblioteca, amb les files que es poden reparar</caption>
+      <caption xml:lang="cs">Stav knihovny s řádky, které lze opravit</caption>
       <caption xml:lang="es">Estado de la biblioteca, con las filas que pueden repararse</caption>
       <caption xml:lang="he">בריאות הספריות, עם השורות שאפשר לתקן</caption>
       <caption xml:lang="it">Integrità della libreria, con le righe che possono essere riparate</caption>
@@ -360,6 +376,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ar">نسخ احتياطية للذاكرة، لكل منها ملاحظة وإجراء استعادة</caption>
       <caption xml:lang="ca">Còpies de seguretat d'una memòria, cadascuna amb una nota i una acció de restauració</caption>
       <caption xml:lang="ca-valencia">Còpies de seguretat d'una memòria, cadascuna amb una nota i una acció de restauració</caption>
+      <caption xml:lang="cs">Zálohy na paměťovém médiu, z nichž každá obsahuje poznámku a akci Obnovit</caption>
       <caption xml:lang="es">Copias de seguridad de un dispositivo, cada una con una nota y una acción de restauración</caption>
       <caption xml:lang="he">גיבויים של כונן, לכל אחד מהם הערה ופעולת שחזור</caption>
       <caption xml:lang="it">Backup di un dispositivo, ciascuno corredato da una nota e da un'azione di ripristino</caption>
@@ -397,6 +414,7 @@ SPDX-License-Identifier: CC0-1.0
         <p xml:lang="ar">الإصدار ألفا الثاني من Seabass 0.8.</p>
         <p xml:lang="ca">La segona alfa del Seabass 0.8.</p>
         <p xml:lang="ca-valencia">La segona alfa del Seabass 0.8.</p>
+        <p xml:lang="cs">Druhá alfa verze Seabass 0.8.</p>
         <p xml:lang="es">La segunda alfa de Seabass 0.8.</p>
         <p xml:lang="he">האלפא השנייה של Seabass 0.8.</p>
         <p xml:lang="it">La seconda alpha di Seabass 0.8.</p>
