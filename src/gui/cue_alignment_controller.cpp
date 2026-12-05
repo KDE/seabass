@@ -26,6 +26,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/qt_progress_reporter.hpp"
+#include "gui/seabass_settings.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
@@ -393,7 +394,7 @@ CueAlignmentController::CueAlignmentController(QObject *parent) : QObject(parent
 
 int CueAlignmentController::savedToleranceMs()
 {
-    QSettings settings;
+    QSettings settings = openSeabassSettings();
     return std::clamp(settings.value(QLatin1String(ToleranceKey), DefaultToleranceMs).toInt(), MinimumToleranceMs,
                       MaximumToleranceMs);
 }
@@ -422,7 +423,7 @@ void CueAlignmentController::setToleranceMs(int ms)
         return;
     }
     m_toleranceMs = ms;
-    QSettings settings;
+    QSettings settings = openSeabassSettings();
     settings.setValue(QLatin1String(ToleranceKey), ms);
     emit toleranceChanged();
     relist();

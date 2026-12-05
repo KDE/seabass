@@ -498,20 +498,16 @@ sandbox_profile() {
     case "$home" in "$HOME/Seabass/e2e"*) ;; *) echo "SEABASS_HOME is not the sandbox"; ok=1;; esac
     case "$config" in "$HOME/Seabass/e2e"*) ;; *) echo "XDG_CONFIG_HOME is not the sandbox"; ok=1;; esac
     case "$data" in "$HOME/Seabass/e2e"*) ;; *) echo "XDG_DATA_HOME is not the sandbox"; ok=1;; esac
-    # XDG_CONFIG_HOME means nothing to Qt on macOS; there the checks run
-    # the QML runner, which keeps its settings in a sandbox of its own, and
-    # the everyday property list is watched below instead.
-    #
-    # Nor on Windows, where a real run resolves to the registry whatever
-    # this variable says (gui/seabass_settings.hpp records the
-    # measurement). Asserting a file there fails a check that can never
-    # pass, and says nothing about the thing that matters -- so the
-    # everyday key is watched below instead, exactly as on macOS. That
-    # only works while the tool to read it is there, so a missing reg.exe
-    # fails here rather than silently comparing two placeholders.
-    if [ "$rig_os" != "Darwin" ] && ! rig_is_windows; then
-        [ -f "$config/seabass/seabass.conf" ] || { echo "no settings in the sandbox"; ok=1; }
-    fi
+    # Under SEABASS_HOME the app keeps its settings in config/seabass.ini
+    # there, on every platform (gui/seabass_settings.hpp, #201): that file
+    # is what the run must have written. XDG_CONFIG_HOME means nothing to
+    # Qt on macOS, and Windows resolves to the registry whatever it says,
+    # so a seabass.conf under it was never the proof on those two, and a
+    # stale one is not the proof on Linux either. The everyday store is
+    # watched below besides, which on Windows needs the tool to read the
+    # key: a missing reg.exe fails here rather than silently comparing two
+    # placeholders.
+    [ -f "$home/config/seabass.ini" ] || { echo "no settings in the sandbox ($home/config/seabass.ini)"; ok=1; }
     if ! everyday_settings_watchable; then
         echo "reg.exe not on PATH: the everyday settings cannot be watched, so this round cannot prove it left them alone"
         ok=1

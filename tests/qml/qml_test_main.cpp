@@ -4256,11 +4256,18 @@ void seedMetadataStoreForTests()
         // probe would find nothing wrong while AppSettingsController's
         // real four-argument-constructed QSettings still opened the
         // registry underneath it.
+        //
+        // Under SEABASS_HOME the settings are an INI file there
+        // (gui/seabass_settings.hpp, #201), which is where ctest's per-test
+        // home puts them: that is the other place they may land, and it
+        // is not the real store either.
         {
             QSettings probe = seabass::gui::openSeabassSettings();
             const QString realConfigRoot = QDir::homePath() + QStringLiteral("/.config");
+            const QString seabassHome = qEnvironmentVariable("SEABASS_HOME");
+            const bool underSeabassHome = !seabassHome.isEmpty() && probe.fileName().startsWith(seabassHome);
             if (probe.fileName().startsWith(realConfigRoot)
-                || !probe.fileName().startsWith(sandbox.path())) {
+                || !(probe.fileName().startsWith(sandbox.path()) || underSeabassHome)) {
                 qCritical("seabass_qml_tests: settings would be written to %s, outside the "
                           "sandbox at %s, refusing to run rather than touch the real store.",
                           qPrintable(probe.fileName()), qPrintable(sandbox.path()));

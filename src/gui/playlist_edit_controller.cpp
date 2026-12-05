@@ -21,6 +21,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/future_result.hpp"
+#include "gui/seabass_settings.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "seabass_version.hpp"
 
@@ -528,7 +529,7 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
         return false;
     }
     if (lastAddPlaylist() != playlist) {
-        QSettings().setValue(QLatin1String(LastAddKey), playlist);
+        openSeabassSettings().setValue(QLatin1String(LastAddKey), playlist);
         emit lastAddPlaylistChanged();
     }
     // One lookup for both: the create is staged with the add, never
@@ -573,7 +574,7 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
 
 QString PlaylistEditController::lastAddPlaylist() const
 {
-    return QSettings().value(QLatin1String(LastAddKey)).toString();
+    return openSeabassSettings().value(QLatin1String(LastAddKey)).toString();
 }
 
 bool PlaylistEditController::addToPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
@@ -606,7 +607,7 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
     }
     // Remembered at once, so the menu offers it again straight away.
     if (lastAddPlaylist() != playlist) {
-        QSettings().setValue(QLatin1String(LastAddKey), playlist);
+        openSeabassSettings().setValue(QLatin1String(LastAddKey), playlist);
         emit lastAddPlaylistChanged();
     }
     // Looked up by the path the stick has now, staged under the name shown

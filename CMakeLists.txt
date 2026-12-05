@@ -3942,6 +3942,13 @@ if(TARGET seabass_edit)
     target_link_libraries(startup_theme_test PRIVATE Qt6::Core)
     add_test(NAME startup_theme_test COMMAND startup_theme_test)
 
+    # Under SEABASS_HOME the settings land in an INI file there, on every
+    # platform: the native stores read no environment variable (#201).
+    add_executable(seabass_settings_home_test tests/seabass_settings_home_test.cpp)
+    target_include_directories(seabass_settings_home_test PRIVATE src tests)
+    target_link_libraries(seabass_settings_home_test PRIVATE Qt6::Core)
+    add_test(NAME seabass_settings_home_test COMMAND seabass_settings_home_test)
+
     add_executable(update_decision_test
         src/gui/update_decision.cpp
         tests/update_decision_test.cpp
@@ -6933,10 +6940,12 @@ foreach(_seabass_test IN LISTS _seabass_all_tests)
         set(_seabass_test_env "")
     endif()
     list(APPEND _seabass_test_env "SEABASS_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home/${_seabass_test}")
-    # And the settings store, which SEABASS_HOME does not cover: QSettings
-    # resolves through the platform's own config location, so a test that
-    # merely constructs a controller wrote into the developer's real
-    # ~/.config/seabass/seabass.conf. That is not hypothetical -- it left
+    # And the settings store. SEABASS_HOME covers it since #201
+    # (gui/seabass_settings.hpp puts them in an INI file under it), and
+    # XDG_CONFIG_HOME stays as the second belt for a QSettings made some
+    # other way: resolved through the platform's own config location, a
+    # test that merely constructs a controller wrote into the developer's
+    # real ~/.config/seabass/seabass.conf. That is not hypothetical -- it left
     # 232 dead opened-folder rows in one, every one of them a card on the
     # app's first page. Set here as well as in the tests that know they
     # persist something, because "merely constructs a controller" is most

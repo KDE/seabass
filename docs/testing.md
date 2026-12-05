@@ -196,7 +196,11 @@ QT_FONT_DPI=144 \
 what puts every other baseline on a half pixel: 11 pt measures 15 px of
 ink at 96 and 21 px at 144. `QT_SCALE_FACTOR=1.5` gives you the
 fractional device pixel ratio as well. The redirected `XDG_CONFIG_HOME`
-keeps the run out of the real settings store.
+keeps the run out of the real settings store on Linux; macOS and Windows
+keep theirs where no environment variable reaches (CFPreferences, the
+registry), so there set `SEABASS_HOME` to a scratch directory as well,
+which carries the settings with everything else, as an INI file under it
+(`gui/seabass_settings.hpp`). `ctest` sets both for every test.
 
 Two things it will not give you, both found by trying:
 
@@ -965,17 +969,18 @@ refuses it. Declare the ids up front with `rig_parts_declare`: a bundle
 that dies halfway then still accounts for the tests below the fault, as
 failures, instead of leaving the board to keep last round's green for them.
 
-The sandbox profile (`SEABASS_HOME`, `XDG_*`) covers Linux fully. It does
-not cover the app's settings on macOS or Windows, where Qt ignores
-`XDG_CONFIG_HOME`: macOS writes a property list and Windows the registry
-key `HKCU\Software\seabass\seabass` (measured; see
-`gui/seabass_settings.hpp`). So on those two, S3 and X4 do not assert that
-settings landed in the sandbox -- they read the everyday settings before
-and after the round and fail if anything moved. On Windows that reading
-needs `reg` on PATH, and both checks fail saying so if it is missing,
-rather than comparing two placeholders and passing. Both, not just S3:
-`RIG_ONLY` runs a check by name, and X4 on its own is then the only guard
-there is.
+The sandbox profile (`SEABASS_HOME`, `XDG_*`) covers every platform,
+the app's settings included: under `SEABASS_HOME` they are
+`config/seabass.ini` there (`gui/seabass_settings.hpp`), which is the
+file S3 asserts the round wrote. `XDG_CONFIG_HOME` reaches the settings on
+Linux only; Qt ignores it on macOS, which writes a property list, and on
+Windows, which writes the registry key `HKCU\Software\seabass\seabass`
+(measured; see the same header). So S3 and X4 also read the everyday
+settings before and after the round and fail if anything moved. On
+Windows that reading needs `reg` on PATH, and both checks fail saying so
+if it is missing, rather than comparing two placeholders and passing.
+Both, not just S3: `RIG_ONLY` runs a check by name, and X4 on its own is
+then the only guard there is.
 
 The pieces run on their own too, each ending in `RIG RESULT: PASS` or
 `FAIL` with a matching exit code:

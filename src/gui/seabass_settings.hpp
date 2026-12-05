@@ -36,8 +36,24 @@ namespace seabass::gui
 // gets QSettings::defaultFormat()'s untouched value, NativeFormat, which
 // is exactly what the two-argument constructor would have produced --
 // this changes nothing about where a real user's settings live.
+//
+// Under SEABASS_HOME, the settings go where everything else Seabass
+// keeps on the computer goes (infrastructure/paths/seabass_paths.hpp):
+// an INI file under it. The test suite sets SEABASS_HOME for every test
+// so that a run can never write into the real tree, and redirects
+// XDG_CONFIG_HOME besides, which the native store reads on Linux only:
+// CFPreferences on macOS and the registry on Windows read no environment
+// variable, so a test that merely constructed a controller wrote the
+// developer's own preferences, and read what an earlier run had left
+// there (#201: a tempo range one test sets, and never found again on a
+// Mac at its default). Read on every call rather than cached, as
+// localRoot() is: a test sets it before its first QSettings.
 inline QSettings openSeabassSettings(QObject *parent = nullptr)
 {
+    const QString home = qEnvironmentVariable("SEABASS_HOME");
+    if (!home.isEmpty()) {
+        return QSettings(home + QStringLiteral("/config/seabass.ini"), QSettings::IniFormat, parent);
+    }
     return QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("seabass"),
                       QStringLiteral("seabass"), parent);
 }
