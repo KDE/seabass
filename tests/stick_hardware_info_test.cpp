@@ -8,13 +8,17 @@
 // label and size.
 
 #include <cassert>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <string>
 
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
+#include "scratch_path.hpp"
 
 using seabass::infrastructure::system::findMountEntry;
+using seabass::infrastructure::system::readStickHardwareInfo;
 using seabass::infrastructure::system::MountEntry;
 
 namespace
@@ -98,6 +102,38 @@ void notMounted()
     std::cout << "  an unknown mount point finds nothing\n";
 }
 
+// Two folders on one disk are two sticks to the test rigs (every QML
+// suite copies the fixture stick twice under the scratch root). Neither
+// is a mount point, so neither may take the disk's own identity: with the
+// volume UUID of the disk they were one library to the edit locks on
+// macOS (#189), where Linux knows each by its label and size.
+void twoFoldersOnOneDisk()
+{
+    namespace fs = std::filesystem;
+    const fs::path root = seabass::testing::scratchRoot() / "stick_hardware_info";
+    fs::remove_all(root);
+    fs::create_directories(root / "STICK_ONE");
+    fs::create_directories(root / "STICK_TWO");
+    const auto one = readStickHardwareInfo(seabass::pathToUtf8(root / "STICK_ONE"), "STICK_ONE");
+    const auto two = readStickHardwareInfo(seabass::pathToUtf8(root / "STICK_TWO"), "STICK_TWO");
+    const auto disk = readStickHardwareInfo(seabass::pathToUtf8(root), "disk");
+    std::cout << "  STICK_ONE '" << one.stickIdentifier << "' (was '" << one.legacyStickIdentifier << "'), STICK_TWO '"
+              << two.stickIdentifier << "', the disk '" << disk.stickIdentifier << "'\n";
+    fs::remove_all(root);
+    assert(!one.stickIdentifier.empty() && !two.stickIdentifier.empty());
+    assert(one.stickIdentifier != two.stickIdentifier);
+    assert(one.stickIdentifier != disk.stickIdentifier && two.stickIdentifier != disk.stickIdentifier);
+    assert(one.stickIdentifier.rfind("STICK_ONE-", 0) == 0 && "a folder is known by its label and size");
+    // What an earlier build called each folder, so its backups and
+    // history are still found: the one identifier the whole disk had,
+    // when there was one. Never the folder's own.
+    assert(one.legacyStickIdentifier != one.stickIdentifier && two.legacyStickIdentifier != two.stickIdentifier);
+    assert(one.legacyStickIdentifier == two.legacyStickIdentifier && "both folders were the disk");
+#if defined(__APPLE__)
+    assert(!one.legacyStickIdentifier.empty() && "on macOS that was the volume's UUID");
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -114,6 +150,7 @@ int main(int argc, char **argv)
         {"autofs", autofsBeforeTheDevice},
         {"last-device", theLastDeviceMountedThere},
         {"not-mounted", notMounted},
+        {"two-folders", twoFoldersOnOneDisk},
     };
     // One case by name, for seeing each fail on its own.
     const std::string only = argc > 1 ? argv[1] : "";

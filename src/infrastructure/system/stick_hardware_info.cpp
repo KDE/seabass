@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -269,6 +270,23 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
 
 #elif defined(__APPLE__)
 
+namespace
+{
+
+// Whether `path` is the mount point statfs reported for it, both resolved
+// (/tmp is /private/tmp) and without a trailing slash.
+bool isTheMountPoint(const std::string &path, const char *mountedOn)
+{
+    std::error_code ec;
+    const std::filesystem::path resolved = std::filesystem::weakly_canonical(pathFromUtf8(path), ec);
+    if (ec) {
+        return false;
+    }
+    return withoutTrailingSlash(pathToUtf8(resolved)) == withoutTrailingSlash(mountedOn);
+}
+
+}  // namespace
+
 // statfs names the filesystem and the device behind a mount point, and
 // DiskArbitration (the same description the locator reads) knows the
 // volume's UUID and the drive's serial. Without this the whole struct was
@@ -291,21 +309,34 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
             info.clusterBytes = vfs.f_frsize;
         }
     }
+    std::string volumeUuid;
     if (fs.f_mntfromname[0] != '\0') {
         if (const auto bsdName = media::bsdNameFromDevicePath(fs.f_mntfromname)) {
             if (const auto disk = media::describeDisk(*bsdName)) {
-                if (!disk->volumeUuid.empty()) {
-                    info.stickIdentifier = disk->volumeUuid;
-                }
+                volumeUuid = disk->volumeUuid;
             }
         }
     }
+    // The volume's UUID names the stick only when the path IS the volume's
+    // mount point. statfs answers for any path on the volume, so without
+    // the comparison two folders on one disk (two test sticks under the
+    // scratch root, #189) were one library to the edit locks, where Linux,
+    // reading /proc/mounts, knows each by its label and size. A folder
+    // opened as a library, or a library below a stick's root, was known by
+    // the volume's UUID before this: that is its legacy identifier, so the
+    // backups and history recorded under it are still found.
+    //
     // The USB link speed has no equivalent of sysfs's "speed" attribute
     // here; IOKit reports a device's speed class rather than the
     // negotiated rate, so the performance page says nothing instead of
     // guessing.
-    if (info.stickIdentifier.empty()) {
+    if (!volumeUuid.empty() && isTheMountPoint(mountPoint, fs.f_mntonname)) {
+        info.stickIdentifier = volumeUuid;
+    } else {
         info.stickIdentifier = fallbackIdentifier(stickLabel, info.totalBytes);
+        if (!volumeUuid.empty()) {
+            info.legacyStickIdentifier = volumeUuid;
+        }
     }
     return info;
 }
