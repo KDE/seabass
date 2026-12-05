@@ -3018,7 +3018,10 @@ int main(int argc, char **argv)
             assert(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 1);
             assert(logText().substr(logBefore).find("could not be read for the analysis ledger (in the way)")
                    != std::string::npos);
-            const local::AnalysisLedgerEntry &one = readLedger().at(keyOf("v one.wav"));
+            // A copy: the ledger readLedger() returns is a temporary, and a
+            // reference into it dangled (#201: on macOS the freed strings
+            // read back empty, on Linux they still held their text).
+            const local::AnalysisLedgerEntry one = readLedger().at(keyOf("v one.wav"));
             assert(one.rekordboxGrid.empty() && !one.engineGrid.empty());
             std::cout << "case 18g (a grid that cannot be read back for the ledger: \"-\", the save lands) OK\n";
         }
