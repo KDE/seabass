@@ -511,6 +511,7 @@ add_library(seabass_core STATIC
     src/domain/playlist_sync.cpp
     src/domain/tracks_in_no_playlist.cpp
     src/domain/cue_beat_alignment.cpp
+    src/domain/cue_origins.cpp
     src/domain/playlist_tracks_deletion.cpp
     src/domain/onelibrary_cue_table.cpp
     src/domain/playlist_diff.cpp
@@ -624,6 +625,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/analysis_ledger_status.cpp
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
+    src/infrastructure/local/cue_origins_file.cpp
     src/infrastructure/paths/seabass_paths.cpp
     src/infrastructure/work_counters.cpp
     src/infrastructure/sqlite_settle_copy.cpp
@@ -779,6 +781,7 @@ add_library(seabass_core_testing STATIC
     src/domain/engine_update_planning.cpp
     src/domain/tracks_in_no_playlist.cpp
     src/domain/cue_beat_alignment.cpp
+    src/domain/cue_origins.cpp
     src/domain/playlist_tracks_deletion.cpp
     src/domain/library_fingerprint.cpp
     src/domain/moved_files.cpp
@@ -827,6 +830,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/analysis_ledger_status.cpp
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
+    src/infrastructure/local/cue_origins_file.cpp
     src/infrastructure/long_paths.cpp
     src/infrastructure/paths/file_times.cpp
     src/infrastructure/paths/absence_check.cpp
@@ -1397,6 +1401,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/reanalyse_track_change.cpp
         src/gui/edit/changes/kept_analysis_save.hpp
         src/gui/edit/changes/kept_analysis_save.cpp
+        src/gui/edit/changes/cue_origins_save.hpp
+        src/gui/edit/changes/cue_origins_save.cpp
         src/gui/edit/changes/restore_analysis_change.hpp
         src/gui/edit/changes/restore_analysis_change.cpp
         src/gui/edit/changes/restore_backed_up_analysis_change.hpp
@@ -4695,7 +4701,7 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(cue_offset_repair_test PRIVATE seabass_taglib)
     endif()
-    foreach(_cue_offset_case classify repair unknown player loops order handles mixed pairing sync)
+    foreach(_cue_offset_case classify repair unknown player loops order handles mixed pairing sync origins)
         add_test(NAME cue_offset_repair_${_cue_offset_case}_test COMMAND cue_offset_repair_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cue_offset_case})
         set_tests_properties(cue_offset_repair_${_cue_offset_case}_test PROPERTIES LABELS "integration"
@@ -5140,6 +5146,20 @@ if(TARGET seabass_edit)
     endif()
     foreach(_case IN LISTS _onelibrary_row_write_cases)
         add_test(NAME onelibrary_row_writes_${_case} COMMAND onelibrary_row_writes_test ${_case})
+    endforeach()
+
+    # Where the DJ first put every cue (#192): the rule, the record's file,
+    # and each path that moves cues writing it, on a copy of
+    # tests/fixtures/cue-offsets. One ctest per case.
+    add_executable(cue_origins_test tests/cue_origins_test.cpp)
+    target_include_directories(cue_origins_test PRIVATE src tests)
+    target_compile_definitions(cue_origins_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(cue_origins_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(cue_origins_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine)
+        add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 
     add_executable(align_playlist_change_test tests/align_playlist_change_test.cpp)

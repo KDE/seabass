@@ -1,0 +1,512 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Where the DJ first put every cue (#192): the record a cue-moving path
+// writes before it moves a cue (domain/cue_origins.hpp), its file on the
+// stick (infrastructure/local/cue_origins_file.hpp), and the writes of
+// the paths that move cues, through the save loop, on a scratch copy of
+// tests/fixtures/cue-offsets.
+//
+//   first-wins       two moves, then a restore: the first place, with its
+//                    colour, name, loop length and kind
+//   player-edit      a cue the DJ moved on a player between two moves: that
+//                    place is the new first one, and a restore before the
+//                    second move leaves the DJ's place alone
+//   unmoved          a write that moves nothing records nothing
+//   file             the file's round trip, a damaged file refused, the
+//                    store's hook called before the write
+//   align-rekordbox  Align Cue Points on a DeviceLibrary row writes the
+//                    record before the cues: two moves, a player edit, the
+//                    restore from what the stick holds
+//   align-engine     the same on an Engine row, on Engine's own timeline
+//
+// One ctest per case: the case is the first argument.
+
+#include <QString>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "domain/cue_origins.hpp"
+#include "domain/track.hpp"
+#include "gui/edit/changes/align_cues_change.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+using domain::CueOrigin;
+using domain::CueOrigins;
+using domain::CuePoint;
+using domain::Track;
+namespace fs = std::filesystem;
+namespace local = seabass::infrastructure::local;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << "\n";
+        ++failures;
+    }
+}
+
+bool near(double a, double b)
+{
+    return std::abs(a - b) <= domain::CueOriginWithinMs / 2;
+}
+
+std::string describe(const std::vector<CuePoint> &cues)
+{
+    std::string out = "[";
+    for (const CuePoint &cue : cues) {
+        out += std::string(cue.kind == CuePoint::Kind::Hot ? " hot " + std::to_string(cue.hotCueNumber) : " memory")
+            + "@" + std::to_string(cue.positionMs)
+            + (cue.isLoop ? "-" + std::to_string(cue.loopEndMs) : std::string()) + " '" + cue.color + "' '"
+            + cue.comment + "'";
+    }
+    return out + " ]";
+}
+
+std::string describe(const CueOrigins &record)
+{
+    std::string out = "{" + record.pathKey;
+    for (const CueOrigin &line : record.cues) {
+        out += " " + line.library + ":" + (line.origin.kind == CuePoint::Kind::Hot ? "hot" : "memory")
+            + std::to_string(line.origin.hotCueNumber) + " origin " + std::to_string(line.origin.positionMs)
+            + " last " + std::to_string(line.lastMs) + " by " + line.movedBy;
+    }
+    return out + " }";
+}
+
+CuePoint hot(int pad, double ms, std::string colour = {}, std::string name = {})
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Hot;
+    cue.hotCueNumber = pad;
+    cue.positionMs = ms;
+    cue.color = std::move(colour);
+    cue.comment = std::move(name);
+    return cue;
+}
+
+CuePoint loop(int pad, double startMs, double endMs)
+{
+    CuePoint cue = hot(pad, startMs, "#00FF00", "Loop");
+    cue.isLoop = true;
+    cue.loopEndMs = endMs;
+    return cue;
+}
+
+CuePoint memory(double ms, std::string name = {})
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Memory;
+    cue.positionMs = ms;
+    cue.comment = std::move(name);
+    return cue;
+}
+
+std::vector<CuePoint> movedBy(std::vector<CuePoint> cues, double deltaMs)
+{
+    for (CuePoint &cue : cues) {
+        cue.positionMs += deltaMs;
+        if (cue.isLoop) {
+            cue.loopEndMs += deltaMs;
+        }
+    }
+    return cues;
+}
+
+// Every field the restore promises: kind, pad, start, loop and its end,
+// colour, name.
+bool exactly(const CuePoint &a, const CuePoint &b)
+{
+    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && near(a.positionMs, b.positionMs)
+        && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs)) && a.color == b.color
+        && domain::withoutTrailingNuls(a.comment) == domain::withoutTrailingNuls(b.comment);
+}
+
+bool exactly(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b)
+{
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (!exactly(a[i], b[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ---- the rule ---------------------------------------------------------------
+
+// Two moves of every kind of cue, then a restore: each cue back at the
+// place it had before the first move, with its colour, name, loop length
+// and kind, whatever the second move did.
+void firstWins()
+{
+    const std::vector<CuePoint> dj = {hot(1, 1000.0, "#FF0000", "Drop"), memory(2000.0, "Intro"), loop(2, 3000.0, 5000.0)};
+    std::vector<CuePoint> first = movedBy(dj, 4.0);
+    // The move a writer may make: a rekordbox cue encoded afresh loses its
+    // name; the record still has it.
+    first[0].comment.clear();
+    const CueOrigins once = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", dj, first,
+                                                 "align-cues", 100);
+    check(once.cues.size() == 3, "one line per moved cue after the first move: " + describe(once));
+    const std::vector<CuePoint> second = movedBy(first, 7.0);
+    const CueOrigins twice = domain::withCueMoves(once, "rekordbox", first, second, "cue-offset", 200);
+    check(twice.cues.size() == 3, "the second move adds no line: " + describe(twice));
+    for (const CueOrigin &line : twice.cues) {
+        check(line.movedBy == "align-cues" && line.firstUnix == 100 && line.lastUnix == 200,
+              "the first path and time stay, the last time is the second's: " + describe(twice));
+    }
+    const domain::CueOriginsRestore back = domain::restoredCues(twice, "rekordbox", second);
+    check(back.restored == 3, "all three go back: " + std::to_string(back.restored));
+    check(exactly(back.cues, dj), "the first places, exactly: " + describe(back.cues) + " against " + describe(dj));
+    // Another library's lines are not this one's.
+    const domain::CueOriginsRestore engine = domain::restoredCues(twice, "engine", second);
+    check(engine.restored == 0 && exactly(engine.cues, second), "Engine's cues are not put back by rekordbox's lines");
+}
+
+// The DJ moved the hot cue on a player after Seabass's first move: that
+// place is the DJ's. A restore then leaves it there, and a second move of
+// Seabass's records it as the new first place.
+void playerEdit()
+{
+    const std::vector<CuePoint> dj = {hot(1, 1000.0, "#FF0000", "Drop"), memory(2000.0)};
+    const std::vector<CuePoint> aligned = movedBy(dj, 4.0);
+    const CueOrigins once = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "engine", dj, aligned,
+                                                 "align-cues", 100);
+    std::vector<CuePoint> played = aligned;
+    played[0].positionMs = 1500.0;  // moved on the player
+    const domain::CueOriginsRestore untouched = domain::restoredCues(once, "engine", played);
+    check(near(untouched.cues[0].positionMs, 1500.0),
+          "a restore leaves the cue the DJ moved since: " + describe(untouched.cues));
+    check(near(untouched.cues[1].positionMs, 2000.0), "and puts the other back: " + describe(untouched.cues));
+    check(untouched.restored == 1, "one goes back: " + std::to_string(untouched.restored));
+
+    const std::vector<CuePoint> again = movedBy(played, 3.0);
+    const CueOrigins twice = domain::withCueMoves(once, "engine", played, again, "align-cues", 200);
+    const domain::CueOriginsRestore back = domain::restoredCues(twice, "engine", again);
+    check(near(back.cues[0].positionMs, 1500.0),
+          "the player's place is the new first one: " + describe(back.cues) + " from " + describe(twice));
+    check(back.cues[0].color == "#FF0000" && back.cues[0].comment == "Drop", "with its colour and name");
+    check(near(back.cues[1].positionMs, 2000.0), "the memory cue keeps its first place: " + describe(back.cues));
+    // The older line stays as history: nothing is lost.
+    bool history = false;
+    for (const CueOrigin &line : twice.cues) {
+        history = history || (line.origin.kind == CuePoint::Kind::Hot && near(line.origin.positionMs, 1000.0));
+    }
+    check(history, "the first line of the hot cue is still in the record: " + describe(twice));
+}
+
+void unmoved()
+{
+    const std::vector<CuePoint> cues = {hot(1, 1000.0), memory(2000.0)};
+    const CueOrigins record = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", cues,
+                                                   movedBy(cues, 0.4), "align-cues", 100);
+    check(record.cues.empty(), "a move within a millisecond is no move: " + describe(record));
+}
+
+// ---- the file ---------------------------------------------------------------
+
+std::string readAll(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void file()
+{
+    CueOrigins record{"contents/a\tb\\c.mp3", "/Contents/A\tB\\c.mp3", {}};
+    record = domain::withCueMoves(record, "rekordbox",
+                                  {hot(1, 1000.125, "#FF0000", "Tab\there\nand\\"), memory(2000.0), loop(3, 3000.0, 5000.5)},
+                                  {hot(1, 1004.0, "#FF0000", ""), memory(2003.0), loop(3, 3002.0, 5002.5)}, "align-cues",
+                                  1764000000);
+    check(record.cues.size() == 3, "three lines to write: " + describe(record));
+    const std::string text = local::serializeCueOrigins(record);
+    const local::CueOriginsLookup back = local::parseCueOrigins(text);
+    check(back.status == local::CueOriginsLookup::Status::Found && back.record == record,
+          "the record reads back as written: " + back.error + "\n" + text);
+
+    std::string damaged = text;
+    if (damaged.size() > 40) {
+        damaged[30] = damaged[30] == 'x' ? 'y' : 'x';
+    }
+    check(local::parseCueOrigins(damaged).status == local::CueOriginsLookup::Status::Damaged, "a changed byte is refused");
+    check(local::parseCueOrigins(text.substr(0, text.size() / 2)).status == local::CueOriginsLookup::Status::Damaged,
+          "a file cut short is refused");
+
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_file";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    local::StickCueOriginsStore store(root);
+    check(store.find(record.pathKey).status == local::CueOriginsLookup::Status::None, "nothing recorded yet");
+    std::vector<std::string> hooked;
+    store.setBeforeChange([&](const std::string &f) {
+        check(!fs::exists(pathFromUtf8(f)), "the hook runs before the file is written");
+        hooked.push_back(f);
+    });
+    store.keep(record);
+    const fs::path where = local::cueOriginsFile(root, record.pathKey);
+    check(hooked.size() == 1 && hooked.front() == pathToUtf8(where), "the hook was told the file");
+    check(where.parent_path() == root / "Seabass" / "cue-origins", "under Seabass/cue-origins: " + pathToUtf8(where));
+    const local::CueOriginsLookup found = store.find(record.pathKey);
+    check(found.status == local::CueOriginsLookup::Status::Found && found.record == record, "the store reads it back");
+    check(readAll(where) == text, "the file is the serialised text");
+
+    local::StickCueOriginsStore refusing(root);
+    refusing.setBeforeChange([](const std::string &) { throw std::runtime_error("no backup"); });
+    CueOrigins other = record;
+    other.pathKey = "contents/other.mp3";
+    bool threw = false;
+    try {
+        refusing.keep(other);
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    check(threw && !fs::exists(local::cueOriginsFile(root, other.pathKey)), "a hook that throws leaves no file");
+}
+
+// ---- the paths that move cues, on the fixture --------------------------------
+
+struct Stick
+{
+    fs::path root;
+    std::string pioneer() const { return pathToUtf8(root / "PIONEER"); }
+    std::string engine() const { return pathToUtf8(root / "Engine Library"); }
+    QString pioneerQ() const { return pathToQString(root / "PIONEER"); }
+    QString engineQ() const { return pathToQString(root / "Engine Library"); }
+};
+
+Stick freshStick(const std::string &name)
+{
+    Stick stick{testing::scratchRoot() / ("seabass_cue_origins_" + name)};
+    std::error_code ec;
+    fs::remove_all(stick.root, ec);
+    fs::create_directories(stick.root.parent_path());
+    fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "cue-offsets" / "stick", stick.root,
+             fs::copy_options::recursive);
+    return stick;
+}
+
+// The fixture's row for a file the cue-offset cases leave alone, with
+// rekordbox's pad A and a memory cue, Engine's pad 1.
+const char *const File = "beats-C-badcrc-44100.mp3";
+
+std::optional<Track> rowOf(const std::vector<Track> &rows, const std::string &file)
+{
+    for (const Track &row : rows) {
+        if (pathFromUtf8(row.filePath).filename() == pathFromUtf8(file)) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Track> rekordboxRow(const Stick &stick)
+{
+    infrastructure::rekordbox::KaitaiRekordboxReader reader(stick.pioneer());
+    std::vector<Track> rows = reader.readTracks();
+    reader.fillCues(rows);
+    return rowOf(rows, File);
+}
+
+// On Engine's own timeline, as Align Cue Points writes it.
+std::optional<Track> engineRow(const Stick &stick)
+{
+    infrastructure::engine::LibdjinteropEngineReader reader(stick.engine());
+    reader.setCorrectMp3CueTiming(false);
+    return rowOf(reader.readAll(), File);
+}
+
+SaveLoopResult save(const Stick &stick, std::vector<std::shared_ptr<PendingChange>> changes)
+{
+    LibraryCatalogCache::instance().invalidate("rekordbox", stick.pioneer());
+    LibraryCatalogCache::instance().invalidate("onelibrary", stick.pioneer());
+    application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerQ(), stick.engineQ());
+    SaveLoopResult result = runSaveLoop(changes, ctx);
+    if (!result.error.isEmpty()) {
+        std::cerr << "save: " << result.error.toStdString() << "\n";
+    }
+    return result;
+}
+
+// The record of the row's file as the stick holds it.
+std::optional<CueOrigins> recordOf(const std::string &catalogPath, const Track &row)
+{
+    const std::string file = cueOriginsFileOf(catalogPath, row);
+    if (file.empty() || !fs::exists(pathFromUtf8(file))) {
+        return std::nullopt;
+    }
+    const local::CueOriginsLookup found = local::parseCueOrigins(readAll(pathFromUtf8(file)));
+    if (found.status != local::CueOriginsLookup::Status::Found) {
+        std::cerr << "the record cannot be read: " << found.error << "\n";
+        return std::nullopt;
+    }
+    return found.record;
+}
+
+// The first cue moved by `deltaMs`: what the page hands the change.
+std::vector<CuePoint> firstMoved(std::vector<CuePoint> cues, double deltaMs)
+{
+    cues.front().positionMs += deltaMs;
+    return cues;
+}
+
+// Align twice, the DJ's move on the player, align again: through the save
+// loop each time, the record read from the stick after each.
+//
+// `read` reads the row as the page would, `playerMoves` writes the row's
+// cues as a player would, `library` names the record's lines.
+template <class Read, class PlayerMoves>
+void alignTwiceThenPlayer(const Stick &stick, const QString &catalog, const std::string &library, Read read,
+                          PlayerMoves playerMoves)
+{
+    const std::string catalogPath = catalog.toStdString();
+    const std::optional<Track> dj = read();
+    if (!dj || dj->cues.empty()) {
+        return check(false, library + ": the fixture's row of " + std::string(File) + " with cues");
+    }
+    check(!recordOf(catalogPath, *dj), library + ": no record before the first move");
+
+    // The first move.
+    auto result = save(stick, {std::make_shared<AlignCuesChange>(catalog, *dj, firstMoved(dj->cues, 3.0), 0.0, 1)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), library + ": the first alignment saves");
+    const std::optional<Track> once = read();
+    check(once && near(once->cues.front().positionMs, dj->cues.front().positionMs + 3.0),
+          library + ": the cue moved: " + (once ? describe(once->cues) : std::string("unread")));
+    const std::optional<CueOrigins> afterOnce = recordOf(catalogPath, *dj);
+    check(afterOnce.has_value(), library + ": the first move wrote the record");
+    if (afterOnce) {
+        check(afterOnce->cues.size() == 1 && afterOnce->cues.front().library == library
+                  && near(afterOnce->cues.front().origin.positionMs, dj->cues.front().positionMs)
+                  && afterOnce->cues.front().movedBy == "align-cues",
+              library + ": one line, the cue's first place: " + describe(*afterOnce));
+    }
+    if (!once) {
+        return;
+    }
+
+    // The second move: the first place stays.
+    result = save(stick, {std::make_shared<AlignCuesChange>(catalog, *once, firstMoved(once->cues, 3.0), 0.0, 1)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), library + ": the second alignment saves");
+    const std::optional<Track> twice = read();
+    const std::optional<CueOrigins> afterTwice = recordOf(catalogPath, *dj);
+    check(afterTwice && afterTwice->cues.size() == 1
+              && near(afterTwice->cues.front().origin.positionMs, dj->cues.front().positionMs),
+          library + ": the second move keeps the first place: " + (afterTwice ? describe(*afterTwice) : "no record"));
+    if (twice && afterTwice) {
+        const domain::CueOriginsRestore back = domain::restoredCues(*afterTwice, library, twice->cues);
+        check(back.restored == 1 && exactly(back.cues, dj->cues),
+              library + ": a restore from the stick gives the DJ's cues: " + describe(back.cues) + " against "
+                  + describe(dj->cues));
+    }
+    if (!twice) {
+        return;
+    }
+
+    // The DJ moves the cue on a player, then Seabass moves it again: the
+    // player's place is the first one now.
+    std::vector<CuePoint> played = twice->cues;
+    played.front().positionMs += 500.0;
+    playerMoves(*twice, played);
+    const std::optional<Track> onPlayer = read();
+    if (!onPlayer || !near(onPlayer->cues.front().positionMs, played.front().positionMs)) {
+        return check(false, library + ": the player's move is on the stick");
+    }
+    result = save(stick, {std::make_shared<AlignCuesChange>(catalog, *onPlayer, firstMoved(onPlayer->cues, 3.0), 0.0, 1)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), library + ": the alignment after the player saves");
+    const std::optional<Track> thrice = read();
+    const std::optional<CueOrigins> afterPlayer = recordOf(catalogPath, *dj);
+    if (thrice && afterPlayer) {
+        const domain::CueOriginsRestore back = domain::restoredCues(*afterPlayer, library, thrice->cues);
+        check(back.restored == 1 && near(back.cues.front().positionMs, played.front().positionMs),
+              library + ": the player's place is the new first one: " + describe(back.cues) + " from "
+                  + describe(*afterPlayer));
+    } else {
+        check(false, library + ": the record after the player's move");
+    }
+}
+
+void alignRekordbox()
+{
+    const Stick stick = freshStick("align_rekordbox");
+    alignTwiceThenPlayer(
+        stick, stick.pioneerQ(), "rekordbox", [&] { return rekordboxRow(stick); },
+        [&](const Track &row, const std::vector<CuePoint> &cues) {
+            infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row.analysisFile, cues);
+        });
+}
+
+void alignEngine()
+{
+    const Stick stick = freshStick("align_engine");
+    alignTwiceThenPlayer(
+        stick, stick.engineQ(), "engine", [&] { return engineRow(stick); },
+        [&](const Track &row, const std::vector<CuePoint> &cues) {
+            infrastructure::engine::LibdjinteropEngineCueWriter(stick.engine()).writeEngineStoredCues(row.sourceId, cues);
+        });
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: cue_origins_test CASE\n";
+        return 2;
+    }
+    const std::string which = argv[1];
+    if (which == "first-wins") {
+        firstWins();
+    } else if (which == "player-edit") {
+        playerEdit();
+    } else if (which == "unmoved") {
+        unmoved();
+    } else if (which == "file") {
+        file();
+    } else if (which == "align-rekordbox") {
+        alignRekordbox();
+    } else if (which == "align-engine") {
+        alignEngine();
+    } else {
+        std::cerr << "no case " << which << "\n";
+        return 2;
+    }
+    if (failures > 0) {
+        std::cerr << which << ": " << failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << which << ": OK\n";
+    return 0;
+}

@@ -31,6 +31,9 @@
 //   mixed     a known cue keeps its side; only the unknown one waits for
 //             the pick
 //   pairing   a hot cue pairs only with its own pad
+//   origins   the repair records where each cue it moves was first
+//             (#192), before it moves it: Engine's on Engine's timeline,
+//             rekordbox's as its analysis file holds it
 //
 // usage: cue_offset_repair_test FIXTURE_DIR CASE
 
@@ -43,6 +46,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -56,6 +60,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/changes/cue_offset_repair_change.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -63,6 +68,7 @@
 #include "gui/sync_controller.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -982,11 +988,85 @@ void testSync()
 
 }  // namespace
 
+// 11. The repair records each cue's first place before it moves it
+// (#192): the record of the moved row's file holds the place the cue had
+// before the save, on the side it moved, and a second save that moves
+// nothing leaves it as it is.
+std::optional<seabass::domain::CueOrigins> cueOriginsOf(const std::string &catalogPath, const Track &row)
+{
+    const std::string file = seabass::gui::cueOriginsFileOf(catalogPath, row);
+    if (file.empty() || !fs::exists(pathFromUtf8(file))) {
+        return std::nullopt;
+    }
+    const auto found = seabass::infrastructure::local::parseCueOrigins(testing::fileBytes(pathFromUtf8(file)));
+    if (found.status != seabass::infrastructure::local::CueOriginsLookup::Status::Found) {
+        std::cerr << "  the record cannot be read: " << found.error << "\n";
+        return std::nullopt;
+    }
+    return found.record;
+}
+
+bool recordsFirstPlace(const std::optional<seabass::domain::CueOrigins> &record, const std::string &library,
+                       double firstMs, const std::string &what)
+{
+    if (!record) {
+        std::cout << "  " << what << ": no record\n";
+        return false;
+    }
+    for (const auto &line : record->cues) {
+        std::cout << "  " << what << ": " << line.library << " pad " << line.origin.hotCueNumber << " origin "
+                  << line.origin.positionMs << " last " << line.lastMs << " by " << line.movedBy << "\n";
+        if (line.library == library && line.origin.kind == CuePoint::Kind::Hot && line.origin.hotCueNumber == 1
+            && std::abs(line.origin.positionMs - firstMs) <= 0.5 && line.movedBy == "cue-offset") {
+            return true;
+        }
+    }
+    return false;
+}
+
+void testOrigins()
+{
+    const Stick stick = copyStick("cue_offsets_origins");
+    SyncController controller;
+    analyze(controller, stick);
+    const auto engineBefore = readEngine(stick, false);
+    const auto rekordboxBefore = readRekordbox(stick);
+    assert(controller.stageKnownCueOffsets() == 3);
+    saveAndWait(stick, controller);
+
+    bool ok = true;
+    for (const auto *file : {"beats-D-lame-48000.mp3", "beats-B-lavc-44100.mp3"}) {
+        const Track &row = trackOf(engineBefore, file);
+        const auto pad = hotCue(row, 1);
+        assert(pad);
+        ok = recordsFirstPlace(cueOriginsOf(pathToUtf8(stick.engine), row), "engine", pad->positionMs,
+                               std::string(file) + " Engine") && ok;
+    }
+    {
+        const Track &row = trackOf(rekordboxBefore, "beats-B-noencoder-44100.mp3");
+        const auto pad = hotCue(row, 1);
+        assert(pad);
+        ok = recordsFirstPlace(cueOriginsOf(pathToUtf8(stick.pioneer), row), "rekordbox", pad->positionMs,
+                               "beats-B-noencoder-44100.mp3 rekordbox") && ok;
+    }
+    for (const auto *file : {"beats-ref-44100.wav", "beats-C-badcrc-44100.mp3", "beats-D-lame-44100.mp3"}) {
+        const bool none = !cueOriginsOf(pathToUtf8(stick.engine), trackOf(engineBefore, file))
+            && !cueOriginsOf(pathToUtf8(stick.pioneer), trackOf(rekordboxBefore, file));
+        std::cout << "  " << file << ": " << (none ? "no record" : "a record") << "\n";
+        ok = none && ok;
+    }
+    if (!ok) {
+        std::cerr << "FAIL: origins: the repair did not record every moved cue's first place\n";
+        std::exit(1);
+    }
+    std::cout << "origins: each moved cue's first place recorded, no record for the rows left alone OK\n";
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: cue_offset_repair_test FIXTURE_DIR classify|repair|unknown|player|loops|order|handles|mixed|pairing|sync\n";
+        std::cerr << "usage: cue_offset_repair_test FIXTURE_DIR classify|repair|unknown|player|loops|order|handles|mixed|pairing|sync|origins\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -1019,6 +1099,8 @@ int main(int argc, char **argv)
         testPairing();
     } else if (which == "sync") {
         testSync();
+    } else if (which == "origins") {
+        testOrigins();
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

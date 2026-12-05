@@ -195,6 +195,9 @@ fs::path stickKeptEngineAnalysisDir(const fs::path &stickRoot);
 // (local/kept_rekordbox_analysis_file.hpp), so Restore original analysis
 // can put them back. One file per track, beside the Engine ones.
 fs::path stickKeptRekordboxAnalysisDir(const fs::path &stickRoot);
+// Where the DJ first put every cue Seabass moved (#192,
+// local/cue_origins_file.hpp): one small file per audio file.
+fs::path stickCueOriginsDir(const fs::path &stickRoot);
 fs::path stickDurationCache(const fs::path &stickRoot);
 // Where the music starts and stops inside each file, once measured.
 // Separate from the duration cache because it costs a full decode to

@@ -415,6 +415,11 @@ fs::path stickKeptRekordboxAnalysisDir(const fs::path &stickRoot)
     return stickDir(stickRoot) / "rekordbox-analysis";
 }
 
+fs::path stickCueOriginsDir(const fs::path &stickRoot)
+{
+    return stickDir(stickRoot) / "cue-origins";
+}
+
 fs::path stickDurationCache(const fs::path &stickRoot)
 {
     return stickCachesDir(stickRoot) / "durations.jsonl";

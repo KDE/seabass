@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "domain/track.hpp"
+
+// Where the DJ first put each cue point of a track, before any path of
+// Seabass's moved it (#192): Align Cue Points, Sync Cue Points' few-ms fix,
+// Analyse again, Restore original analysis. A move writes the record before
+// it writes the cues, in the same save, so a cue's placement is never lost
+// to a second save that Undo Last Save no longer reaches.
+//
+// One record per audio file on the stick, its cues each of one library:
+//
+// - "rekordbox": DeviceLibrary's analysis files (export.pdb's rows), with
+//   the OneLibrary rows naming the same files, whose cue tables mirror them;
+// - "onelibrary": a OneLibrary row with analysis files of its own;
+// - "engine": Engine's m.db, positions as Engine stores them (its own
+//   timeline, no lead-in taken off).
+//
+// Positions are compared within CueOriginWithinMs: rekordbox keeps whole
+// milliseconds, Engine samples, OneLibrary's cue table microseconds.
+namespace seabass::domain
+{
+
+inline constexpr double CueOriginWithinMs = 1.0;
+
+// One cue's first place and where Seabass last put it.
+struct CueOrigin
+{
+    std::string library;
+    // The cue as it was before Seabass first moved it: kind, pad, start,
+    // loop flag and loop end, colour and name.
+    CuePoint origin;
+    // Where Seabass last wrote it (a loop's end in lastEndMs, 0 otherwise).
+    double lastMs = 0.0;
+    double lastEndMs = 0.0;
+    // The path that first moved it ("align-cues", "cue-offset",
+    // "analyse-again", ...) and when, and when it was last moved.
+    std::string movedBy;
+    std::int64_t firstUnix = 0;
+    std::int64_t lastUnix = 0;
+
+    friend bool operator==(const CueOrigin &, const CueOrigin &);
+};
+
+struct CueOrigins
+{
+    std::string pathKey;
+    // The audio file from the stick's root ("/Contents/..."), for a person
+    // reading the file and for a listing.
+    std::string stickPath;
+    // Oldest first. A line is never removed by a move: one whose cue the
+    // DJ moved since stays as history and never matches again.
+    std::vector<CueOrigin> cues;
+
+    friend bool operator==(const CueOrigins &, const CueOrigins &) = default;
+};
+
+// `record` with one library's move added: `before` is the library's whole
+// cue list as read just before the write, `after` the list written, both
+// on the library's own timeline (see above). For every cue that moves
+// (start or loop end by more than CueOriginWithinMs):
+//
+// - a line of that library with the cue's kind, pad and loop flag whose
+//   last place is where the cue is now is Seabass's own earlier move: only
+//   its last place changes, the origin stays (first position wins);
+// - otherwise nobody recorded the place the cue has now, or the cue is no
+//   longer where Seabass left it (moved on a player, by a new rekordbox
+//   export, by a sync): that place is the DJ's, and a new line starts
+//   there.
+//
+// Cues that do not move change nothing. `nowUnix` stamps the lines.
+CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &before,
+                        const std::vector<CuePoint> &after, const std::string &movedBy, std::int64_t nowUnix);
+
+// What putting a library's cues back where the DJ set them gives.
+struct CueOriginsRestore
+{
+    // `now` with every cue the record knows at its last place put back at
+    // its origin: start, loop end, colour and name; kind and pad as matched.
+    std::vector<CuePoint> cues;
+    // How many went back.
+    int restored = 0;
+};
+CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now);
+
+}  // namespace seabass::domain
