@@ -375,7 +375,11 @@ bool OriginalAnalysisController::restoreOriginalAnalysisOfTrack(const QString &r
     request.rekordboxPath = rekordboxPath;
     request.enginePath = enginePath;
     request.filePath = filePath.toStdString();
-    return startRestore(std::move(request), {}, pathToQString(pathFromUtf8(request.filePath).filename()));
+    // Named before the request is moved: the order a call's arguments are
+    // evaluated in is the compiler's, and clang moves the request first
+    // (#227).
+    const QString track = pathToQString(pathFromUtf8(request.filePath).filename());
+    return startRestore(std::move(request), {}, track);
 }
 
 bool OriginalAnalysisController::startRestore(AnalysisRestoreRequest request, const QString &playlist,
