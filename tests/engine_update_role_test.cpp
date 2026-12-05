@@ -138,7 +138,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, pathToQString(scratch / "config"));
     {
         QSettings probe = seabass::gui::openSeabassSettings();
-        assert(probe.fileName().toStdString().rfind(pathToGenericUtf8(scratch / "config"), 0) == 0);
+        assert(seabass::testing::settingsFileIsSandboxed(probe.fileName().toStdString(), scratch / "config"));
     }
 
     // The real passes, counted.

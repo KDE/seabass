@@ -125,8 +125,8 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, pathToQString(g_scratch / "config"));
     {
         QSettings probe = seabass::gui::openSeabassSettings();
-        assert(probe.fileName().toStdString().rfind(seabass::pathToGenericUtf8(g_scratch / "config"), 0) == 0
-               && "QSettings must resolve inside the test's scratch tree");
+        assert(seabass::testing::settingsFileIsSandboxed(probe.fileName().toStdString(), g_scratch / "config")
+               && "QSettings must resolve inside the test's scratch tree, or SEABASS_HOME's");
     }
 
     // The checker the app constructs speaks for this binary, and says so.

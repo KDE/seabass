@@ -147,8 +147,8 @@ int main(int argc, char **argv)
         // QDir/QFile), regardless of platform, so comparing against
         // fs::path's native (backslash, on Windows) form failed this
         // assert even once the path itself resolved correctly.
-        assert(where.rfind(pathToGenericUtf8(scratch / "config"), 0) == 0
-               && "QSettings must resolve inside the test's scratch tree");
+        assert(seabass::testing::settingsFileIsSandboxed(where, scratch / "config")
+               && "QSettings must resolve inside the test's scratch tree, or SEABASS_HOME's");
     }
 
     const fs::path both = scratch / "restored-backup";

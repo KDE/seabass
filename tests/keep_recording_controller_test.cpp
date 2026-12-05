@@ -1114,7 +1114,7 @@ int main(int argc, char **argv)
     {
         const QSettings probe = seabass::gui::openSeabassSettings();
         const QString where = QDir::cleanPath(QDir::fromNativeSeparators(probe.fileName()));
-        if (!where.startsWith(QDir::cleanPath(seabass::gui::pathToQString(settingsHome)) + QLatin1Char('/'))) {
+        if (!seabass::testing::settingsFileIsSandboxed(where.toStdString(), settingsHome)) {
             std::cerr << "FAILED: the settings store is not the scratch one: " << where.toStdString() << "\n";
             return 1;
         }

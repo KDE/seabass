@@ -12,6 +12,10 @@
 
 #include "../src/infrastructure/paths/utf8_path.hpp"
 
+#if defined(QT_CORE_LIB)
+#include <QString>
+#endif
+
 #if defined(_WIN32)
 #include <process.h>
 #else
@@ -145,7 +149,11 @@ inline void sandboxSeabassHome(const std::filesystem::path &home)
     detail::setPathEnv("SEABASS_HOME", home);
 }
 
-// The settings store, which SEABASS_HOME does NOT cover.
+// The settings store. Under SEABASS_HOME, gui/seabass_settings.hpp keeps
+// it in config/seabass.ini there, on every platform, and ctest sets
+// SEABASS_HOME for every test (#201). What follows is the second belt, for
+// a QSettings made some other way, and for a run by hand with no
+// SEABASS_HOME set.
 //
 // QSettings("seabass", "seabass") resolves through the platform's own
 // config location, so a test that merely constructs a controller writes
@@ -180,6 +188,31 @@ inline void sandboxSettings(const std::filesystem::path &configHome)
 #else
     detail::setPathEnv("XDG_CONFIG_HOME", configHome);
 #endif
+}
+
+// Whether the settings file openSeabassSettings() resolved to is a sandbox
+// of this process: config/seabass.ini under SEABASS_HOME when that is set
+// (where ctest's per-test home puts it), or under the configHome the test
+// handed sandboxSettings(). `fileName` as QSettings::fileName() gives it,
+// forward slashes on every platform, so compare with the generic form.
+// UTF-8 throughout (utf8_path.hpp): on Windows generic_string() and a path
+// made from a narrow char* go through the ANSI code page, as does
+// std::getenv(), so the variable is read through Qt where Qt is linked.
+inline bool settingsFileIsSandboxed(const std::string &fileName, const std::filesystem::path &configHome)
+{
+    if (fileName.rfind(seabass::pathToGenericUtf8(configHome), 0) == 0) {
+        return true;
+    }
+#if defined(QT_CORE_LIB)
+    const std::string home = qEnvironmentVariable("SEABASS_HOME").toStdString();
+#else
+    const char *raw = std::getenv("SEABASS_HOME");
+    const std::string home = raw != nullptr ? raw : "";
+#endif
+    if (home.empty()) {
+        return false;
+    }
+    return fileName == seabass::pathToGenericUtf8(seabass::pathFromUtf8(home) / "config" / "seabass.ini");
 }
 
 // Bytes Deflate cannot shrink, for tests that need an archive really as
