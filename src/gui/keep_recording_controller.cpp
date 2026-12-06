@@ -227,6 +227,29 @@ QString fieldName(const QString &field)
     return QObject::tr("The genre");
 }
 
+// A job's message as the page shows it: the job's paths in it in this
+// system's own spelling, as the outcome's folder and files are given. The
+// job spells them as the form hands them over, with "/", so on Windows a
+// message said "C:/Music/Left.flac" on the row that says "C:\Music".
+// Each path also as the folder of a name after it, and the longest
+// first, so that a path inside another one (the folder in its FLAC's
+// path) is spelled over once. Nothing changes where "/" is the system's.
+QString withNativePaths(QString text, const QStringList &paths)
+{
+    QStringList spellings;
+    for (const QString &path : paths) {
+        if (!path.isEmpty()) {
+            spellings << path << (path.endsWith(QLatin1Char('/')) ? QString() : path + QLatin1Char('/'));
+        }
+    }
+    spellings.removeAll(QString());
+    std::sort(spellings.begin(), spellings.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    for (const QString &spelling : spellings) {
+        text.replace(spelling, QDir::toNativeSeparators(spelling));
+    }
+    return text;
+}
+
 }  // namespace
 
 void WorkerEnd::markEnded()
@@ -844,9 +867,12 @@ void KeepRecordingController::onJobFinished()
 
     const QString folder = QDir::toNativeSeparators(QString::fromStdString(job.request.folder));
     const bool kept = result.status == KeepRecordingResult::Status::Kept;
+    const QStringList jobPaths{QString::fromStdString(job.request.folder), QString::fromStdString(job.request.wavPath),
+                               QString::fromStdString(job.request.stickRoot), QString::fromStdString(result.flacPath),
+                               QString::fromStdString(result.leftBehind)};
     QStringList notes;
     for (const std::string &note : result.notes) {
-        notes << QString::fromStdString(note);
+        notes << withNativePaths(QString::fromStdString(note), jobPaths);
     }
     const QString flacPath = kept ? QDir::toNativeSeparators(QString::fromStdString(result.flacPath)) : QString();
     const QVariantMap outcome{
@@ -858,7 +884,7 @@ void KeepRecordingController::onJobFinished()
         {"folder", folder},
         {"flacPath", flacPath},
         {"leftBehind", QDir::toNativeSeparators(QString::fromStdString(result.leftBehind))},
-        {"message", QString::fromStdString(result.message)},
+        {"message", withNativePaths(QString::fromStdString(result.message), jobPaths)},
         {"notes", notes},
         {"unfinished", result.unfinished},
         {"keptSeconds", result.keptSeconds},

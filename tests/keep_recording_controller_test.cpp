@@ -57,6 +57,10 @@
 #include "recording_test_support.hpp"
 #include "scratch_path.hpp"
 
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "folder_link.hpp"
+
 using seabass::gui::KeepRecordingController;
 using seabass::gui::KeepRecordingParts;
 namespace fs = std::filesystem;
@@ -624,9 +628,20 @@ void folderOnTheStick(const QString &scratch)
     check(refused(stick + QStringLiteral("/Sessions/../Kept")), "another spelling of a folder on the stick is refused");
     check(refused(QDir::toNativeSeparators(stick + QStringLiteral("/Sessions"))), "the native spelling too");
     check(refused(QUrl::fromLocalFile(stick + QStringLiteral("/Sessions")).toString()), "and a file: URL");
+    // A link the filesystem follows: on Windows a junction, not the
+    // shortcut file QFile::link() makes there, which no path goes through.
     const QString link = scratch + QStringLiteral("/link to the stick");
-    check(QFile::link(stick, link), "a link to the stick is made");
-    check(refused(link + QStringLiteral("/Own Recordings")), "a folder reached through a link to the stick is refused");
+    const std::string notLinked = seabass::testing::linkFolder(seabass::gui::pathFromQString(stick),
+                                                               seabass::gui::pathFromQString(link));
+    check(notLinked.empty(), "a link to the stick is made (" + notLinked + ")");
+    check(refused(link + QStringLiteral("/Own Recordings")), "a folder reached through a link to the stick is refused: "
+                                                                 + controller.folderProblem(link + QStringLiteral("/Own Recordings")).toStdString());
+    // Taken away at once: the scratch folder's removal is not to go
+    // through it into the stick.
+    if (notLinked.empty()) {
+        const std::string notUnlinked = seabass::testing::unlinkFolder(seabass::gui::pathFromQString(link));
+        check(notUnlinked.empty(), "the link is taken away (" + notUnlinked + ")");
+    }
     check(controller.folderProblem(stick + QStringLiteral("/Sessions")).contains(QStringLiteral("onto this computer")),
           "and the form says where the FLAC goes: " + controller.folderProblem(stick).toStdString());
     const QString beside = scratch + QStringLiteral("/STICK2/Own Recordings");

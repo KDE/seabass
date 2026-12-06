@@ -53,7 +53,8 @@
 //     the declared data of a finished file is audio like any other;
 //   - the temporary file is named "<FLAC>.<16 hex>.seabass-encode-tmp",
 //     and the recorder writes under that name (no extension added);
-//   - a temporary name too long for the filesystem: refused, saying so;
+//   - a temporary name too long for the filesystem: refused, saying so
+//     (on Windows by the media libraries' MAX_PATH, which comes first);
 //   - a rename through a hard link whose old name could not be removed:
 //     the second name is removed again, and when that is not possible, its
 //     path is said and reported as a leftover;
@@ -1056,9 +1057,21 @@ void temporaryNames(const std::string &dir)
         QtFlacRecordingEncoder encoder;
         const std::string flac = dir + "/" + std::string(230, 'n') + ".flac";
         const Run run = encode(encoder, wav, flac);
+#if defined(_WIN32)
+        // On Windows the media libraries' MAX_PATH is met first, in any
+        // folder: a name past the filesystem's 255 units has no room left
+        // under 259 for even "C:\". Refused by that rule, saying how long
+        // the path would be and how long it may be.
+        check(!run.result.encoded && run.result.error.find("characters long") != std::string::npos
+                  && run.result.error.find("at most " + std::to_string(infrastructure::audio::MaxMediaPathUnits))
+                         != std::string::npos
+                  && run.result.error.find("recording itself") == std::string::npos,
+              "a temporary name too long: refused, saying so (" + run.result.error + ")");
+#else
         check(!run.result.encoded && run.result.error.find("too long") != std::string::npos
                   && run.result.error.find("recording itself") == std::string::npos,
               "a temporary name too long: refused, saying so (" + run.result.error + ")");
+#endif
         check(!exists(flac), "a temporary name too long: nothing written");
     }
 #if !defined(_WIN32)
