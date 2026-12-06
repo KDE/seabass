@@ -80,7 +80,8 @@ std::string cueOriginsFileOf(const std::string &catalogPath, const domain::Track
 
 void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     const std::string &library, const std::vector<domain::CuePoint> &before,
-                    const std::vector<domain::CuePoint> &after, const std::string &movedBy)
+                    const std::vector<domain::CuePoint> &after, const std::string &movedBy,
+                    domain::CueOriginLines lines)
 {
     const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(catalogPath);
     const std::string key = cueOriginsKeyOf(catalogPath, row);
@@ -99,13 +100,24 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
         : domain::CueOrigins{key, relative.empty() ? row.analysisFile : "/" + relative, {}};
     const std::int64_t now =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    const domain::CueOrigins updated = domain::withCueMoves(record, library, before, after, movedBy, now);
+    const domain::CueOrigins updated = domain::withCueMoves(record, library, before, after, movedBy, now, lines);
     if (updated == record) {
         return;
     }
     store.keep(updated);
     ctx.log().record(std::string(Label) + ": recorded " + library + " cue origins of " + record.stickPath + " ("
                      + std::to_string(updated.cues.size()) + " line(s)) before " + movedBy);
+}
+
+std::vector<domain::CuePoint> onEngineTimeline(std::vector<domain::CuePoint> cues, double shiftMs)
+{
+    for (domain::CuePoint &cue : cues) {
+        cue.positionMs -= shiftMs;
+        if (cue.isLoop) {
+            cue.loopEndMs -= shiftMs;
+        }
+    }
+    return cues;
 }
 
 }  // namespace seabass::gui

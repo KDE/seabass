@@ -5158,7 +5158,7 @@ if(TARGET seabass_edit)
     if(NOT WIN32)
         target_link_libraries(cue_origins_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine)
+    foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 

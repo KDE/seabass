@@ -60,6 +60,13 @@
 //     and the save's summary says why.
 // 14b. The same for two tracks of one playlist in one save: the plural
 //      form of the note.
+//
+// The cue origins record (#192) along the way: case 1's Analyse again
+// records the hot cue's first place in rekordbox and Engine before it
+// moves it, nothing for "k three" (no cue); case 4's restore with the
+// switch off leaves the record as it was; case 5's Undo puts it back
+// byte for byte; case 6's restore with the switch on brings each line's
+// last place back to its first and starts no line.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -110,6 +117,7 @@
 #include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
 
 #include "engine_change_fixture.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -590,6 +598,32 @@ int main(int argc, char **argv)
                      "alone analysed) OK\n";
     }
     const double seabassCue = hotCueOf(pdbRow("k one.wav"));
+    // The cue origins record of a track, as the stick holds it (#192).
+    const auto originsOf = [&](const std::string &name) {
+        return local::StickCueOriginsStore(stick.root).find(keyOf(name));
+    };
+    const auto originsBytes = [&](const std::string &name) {
+        const fs::path file = local::cueOriginsFile(stick.root, keyOf(name));
+        return fs::exists(file) ? bytesOf(file) : std::string("absent");
+    };
+    {
+        const auto record = originsOf("k one.wav");
+        require(record.status == local::CueOriginsLookup::Status::Found, "1: Analyse again wrote k one's cue origins");
+        bool rekordbox = false;
+        bool engineLine = false;
+        for (const auto &line : record.record.cues) {
+            std::cerr << "  origin " << line.library << " pad " << line.origin.hotCueNumber << " at "
+                      << line.origin.positionMs << ", last " << line.lastMs << " by " << line.movedBy << std::endl;
+            const bool first = line.origin.kind == domain::CuePoint::Kind::Hot && line.movedBy == "analyse-again"
+                && std::abs(line.lastMs - line.origin.positionMs) > 20.0;
+            rekordbox = rekordbox || (first && line.library == "rekordbox" && std::abs(line.origin.positionMs - onBeat) < 1.0);
+            engineLine = engineLine || (first && line.library == "engine" && std::abs(line.origin.positionMs - onBeat) < 1.5);
+        }
+        require(rekordbox && engineLine, "1: the hot cue's first place, on rekordbox's beat, in rekordbox and Engine");
+        require(originsOf("k three.wav").status == local::CueOriginsLookup::Status::None,
+                "1: no record for k three, which has no cue");
+    }
+    const std::string originsAfterAnalyse = originsBytes("k one.wav");
 
     // 2. Analyse again once more: the kept original stays.
     {
@@ -638,6 +672,7 @@ int main(int argc, char **argv)
                 "4: the cue review starts off");
         const AnlzFile datNow = AnlzFile::readRaw(pathToUtf8(anlzOf("k one.wav", "DAT")));
         require(saveNow().value("error").toString().isEmpty(), "4: the restore is saved");
+        require(originsBytes("k one.wav") == originsAfterAnalyse, "4: no cue moved back, the cue origins as they were");
         require(restorer.cachedKeptCount(pioneer, engine, QStringLiteral("Kept")) == 0,
                 "4: after the save the cached answer follows what the save put back, with no new count asked");
         // The rule: every section the original's, the cue lists the
@@ -704,6 +739,7 @@ int main(int argc, char **argv)
         require(engineGrid("k one.wav") == seabassEngineGrid && pdbTempoKey("k one.wav").tempo != 11950,
                 "5: Engine and export.pdb hold Seabass's analysis again");
         require(keptCount(QStringLiteral("Kept")) == 2, "5: the restore is offered again");
+        require(originsBytes("k one.wav") == originsAfterAnalyse, "5: the cue origins as before the restore");
         std::cout << "case 5 (Undo Last Save of a restore puts everything back, kept entries too) OK\n";
     }
 
@@ -819,6 +855,19 @@ int main(int argc, char **argv)
             }
         }
         require(engineGrid("k one.wav") == originalEngineGrid["k one.wav"], "6: Engine's grid back");
+        {
+            const auto before = local::parseCueOrigins(originsAfterAnalyse);
+            const auto after = originsOf("k one.wav");
+            require(after.status == local::CueOriginsLookup::Status::Found
+                        && after.record.cues.size() == before.record.cues.size(),
+                    "6: the restore starts no line in the cue origins");
+            for (const auto &line : after.record.cues) {
+                if (line.library == "rekordbox" || line.library == "engine") {
+                    require(std::abs(line.lastMs - line.origin.positionMs) < 1.5,
+                            "6: " + line.library + "'s line: its last place is its first again");
+                }
+            }
+        }
         std::cout << "case 6 (restore with the cue switch on: the cue moves back with the grid in every library) OK\n";
     }
 

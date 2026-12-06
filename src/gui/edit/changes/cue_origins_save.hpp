@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/cue_origins.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::gui
@@ -38,6 +39,12 @@ std::string cueOriginsFileOf(const std::string &catalogPath, const domain::Track
 // cannot be written.
 void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     const std::string &library, const std::vector<domain::CuePoint> &before,
-                    const std::vector<domain::CuePoint> &after, const std::string &movedBy);
+                    const std::vector<domain::CuePoint> &after, const std::string &movedBy,
+                    domain::CueOriginLines lines = domain::CueOriginLines::StartNew);
+
+// Engine's cues as a writer is given them (rekordbox's timeline) moved onto
+// Engine's own, as the record keeps them: `shiftMs` (the writer's
+// cueTimelineShiftMs()) taken off every start and loop end.
+std::vector<domain::CuePoint> onEngineTimeline(std::vector<domain::CuePoint> cues, double shiftMs);
 
 }  // namespace seabass::gui

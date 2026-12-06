@@ -31,6 +31,20 @@ namespace seabass::domain
 
 inline constexpr double CueOriginWithinMs = 1.0;
 
+// The decisions #192 leaves to Sebastian, each in one place so it is easy
+// to turn (see the design note):
+//
+// - A restore puts back the colour and the name the record holds (the
+//   issue's "exactly": a writer can drop a rekordbox cue's name when it
+//   encodes the cue afresh), not the ones the cue has now.
+inline constexpr bool CueOriginRestoresColourAndName = true;
+
+// Whether a move may start a line. A move onto a place Seabass knows from
+// elsewhere (Restore original analysis puts cues back where Analyse again
+// found them) only continues lines: a line it started would call Analyse
+// again's place the DJ's.
+enum class CueOriginLines { StartNew, ContinueOnly };
+
 // One cue's first place and where Seabass last put it.
 struct CueOrigin
 {
@@ -77,8 +91,11 @@ struct CueOrigins
 //   there.
 //
 // Cues that do not move change nothing. `nowUnix` stamps the lines.
+//
+// With CueOriginLines::ContinueOnly a cue no line knows adds none.
 CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &before,
-                        const std::vector<CuePoint> &after, const std::string &movedBy, std::int64_t nowUnix);
+                        const std::vector<CuePoint> &after, const std::string &movedBy, std::int64_t nowUnix,
+                        CueOriginLines lines = CueOriginLines::StartNew);
 
 // What putting a library's cues back where the DJ set them gives.
 struct CueOriginsRestore

@@ -20,6 +20,11 @@
 //                    record before the cues: two moves, a player edit, the
 //                    restore from what the stick holds
 //   align-engine     the same on an Engine row, on Engine's own timeline
+//   continue-only    a move onto a place Seabass knows from elsewhere
+//                    (Restore original analysis) continues the lines that
+//                    left the cues where they are and starts none
+//   align-onelibrary the same as align-rekordbox on a OneLibrary row with
+//                    analysis files of its own, its lines "onelibrary"
 //
 // One ctest per case: the case is the first argument.
 
@@ -52,6 +57,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -233,6 +239,25 @@ void unmoved()
     const CueOrigins record = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", cues,
                                                    movedBy(cues, 0.4), "align-cues", 100);
     check(record.cues.empty(), "a move within a millisecond is no move: " + describe(record));
+}
+
+// Restore original analysis moves cues back to where Analyse again found
+// them: the line Analyse again started is continued (its last place is
+// the first one again), and a cue no line knows starts none, since the
+// place it goes to is not the DJ's for all this change can tell.
+void continueOnly()
+{
+    const std::vector<CuePoint> dj = {hot(1, 1000.0, "#FF0000", "Drop"), hot(2, 4000.0)};
+    std::vector<CuePoint> analysed = movedBy(dj, 30.0);
+    const CueOrigins once = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox",
+                                                 {dj[0]}, {analysed[0]}, "analyse-again", 100);
+    check(once.cues.size() == 1, "Analyse again recorded pad 1 only: " + describe(once));
+    const CueOrigins back = domain::withCueMoves(once, "rekordbox", analysed, dj, "restore-analysis", 200,
+                                                 domain::CueOriginLines::ContinueOnly);
+    check(back.cues.size() == 1, "the restore starts no line for pad 2: " + describe(back));
+    check(back.cues.size() == 1 && near(back.cues[0].lastMs, 1000.0) && near(back.cues[0].origin.positionMs, 1000.0)
+              && back.cues[0].movedBy == "analyse-again" && back.cues[0].lastUnix == 200,
+          "pad 1's line: last place the first one again: " + describe(back));
 }
 
 // ---- the file ---------------------------------------------------------------
@@ -468,6 +493,42 @@ void alignRekordbox()
         });
 }
 
+// A OneLibrary row with analysis files of its own (the export keeps the
+// two formats' analysis apart): its own lines, "onelibrary", in the record
+// of the same audio file, beside nothing of DeviceLibrary's.
+void alignOneLibrary()
+{
+    const Stick stick = freshStick("align_onelibrary");
+    const std::optional<Track> device = rekordboxRow(stick);
+    if (!device) {
+        return check(false, "the fixture's DeviceLibrary row of " + std::string(File));
+    }
+    const auto rows = testing::giveOneLibraryItsOwnAnalysis(pathToUtf8(stick.root), device->sourceId, false);
+    if (!rows || rows->own.empty()) {
+        return check(false, "the OneLibrary row of " + std::string(File) + " got analysis files of its own");
+    }
+    const std::string own = rows->own;
+    alignTwiceThenPlayer(
+        stick, stick.pioneerQ(), "onelibrary",
+        [&] {
+            auto row = testing::oneLibraryRowWithCues(pathToUtf8(stick.root), own);
+            if (row) {
+                row->format = "onelibrary";
+            }
+            return row;
+        },
+        [&](const Track &row, const std::vector<CuePoint> &cues) {
+            infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row.analysisFile, cues);
+        });
+    const std::optional<Track> deviceAfter = rekordboxRow(stick);
+    check(deviceAfter && exactly(deviceAfter->cues, device->cues), "DeviceLibrary's own files are not touched");
+    if (const auto record = recordOf(stick.pioneer(), *device)) {
+        for (const CueOrigin &line : record->cues) {
+            check(line.library == "onelibrary", "every line is OneLibrary's: " + describe(*record));
+        }
+    }
+}
+
 void alignEngine()
 {
     const Stick stick = freshStick("align_engine");
@@ -499,6 +560,10 @@ int main(int argc, char **argv)
         alignRekordbox();
     } else if (which == "align-engine") {
         alignEngine();
+    } else if (which == "continue-only") {
+        continueOnly();
+    } else if (which == "align-onelibrary") {
+        alignOneLibrary();
     } else {
         std::cerr << "no case " << which << "\n";
         return 2;

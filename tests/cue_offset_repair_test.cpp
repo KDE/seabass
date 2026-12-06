@@ -33,7 +33,8 @@
 //   pairing   a hot cue pairs only with its own pad
 //   origins   the repair records where each cue it moves was first
 //             (#192), before it moves it: Engine's on Engine's timeline,
-//             rekordbox's as its analysis file holds it
+//             rekordbox's as its analysis file holds it; Undo Last Save
+//             takes the new records away
 //
 // usage: cue_offset_repair_test FIXTURE_DIR CASE
 
@@ -1060,6 +1061,19 @@ void testOrigins()
         std::exit(1);
     }
     std::cout << "origins: each moved cue's first place recorded, no record for the rows left alone OK\n";
+
+    // Undo Last Save: the records the save made are gone again.
+    saveAndWait(stick, controller, true);
+    for (const auto *file : {"beats-D-lame-48000.mp3", "beats-B-lavc-44100.mp3", "beats-B-noencoder-44100.mp3"}) {
+        const bool gone = !cueOriginsOf(pathToUtf8(stick.engine), trackOf(engineBefore, file))
+            && !cueOriginsOf(pathToUtf8(stick.pioneer), trackOf(rekordboxBefore, file));
+        std::cout << "  undo: " << file << ": " << (gone ? "no record" : "a record") << "\n";
+        if (!gone) {
+            std::cerr << "FAIL: origins: Undo Last Save left the record of " << file << "\n";
+            std::exit(1);
+        }
+    }
+    std::cout << "origins: Undo Last Save takes the new records away OK\n";
 }
 
 int main(int argc, char **argv)

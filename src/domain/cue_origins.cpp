@@ -92,7 +92,8 @@ bool operator==(const CueOrigin &a, const CueOrigin &b)
 }
 
 CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &before,
-                        const std::vector<CuePoint> &after, const std::string &movedBy, std::int64_t nowUnix)
+                        const std::vector<CuePoint> &after, const std::string &movedBy, std::int64_t nowUnix,
+                        CueOriginLines lines)
 {
     CueOrigins out = record;
     const auto pairs = pairing(before, after);
@@ -119,6 +120,7 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
             out.cues[*line].lastUnix = nowUnix;
             continue;
         }
+        (void)lines;  // #192: not written yet
         CueOrigin added;
         added.library = library;
         added.origin = asOrigin(from);
@@ -144,12 +146,15 @@ CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &libr
             }
             used[k] = true;
             const CuePoint &origin = line.origin;
-            const bool changes = moved(cue, origin) || cue.color != origin.color
-                || withoutTrailingNuls(cue.comment) != origin.comment;
+            const bool changes = moved(cue, origin)
+                || (CueOriginRestoresColourAndName
+                    && (cue.color != origin.color || withoutTrailingNuls(cue.comment) != origin.comment));
             cue.positionMs = origin.positionMs;
             cue.loopEndMs = origin.isLoop ? origin.loopEndMs : cue.loopEndMs;
-            cue.color = origin.color;
-            cue.comment = origin.comment;
+            if (CueOriginRestoresColourAndName) {
+                cue.color = origin.color;
+                cue.comment = origin.comment;
+            }
             if (changes) {
                 ++out.restored;
             }
