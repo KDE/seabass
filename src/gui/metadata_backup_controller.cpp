@@ -24,7 +24,9 @@
 #include "gui/metadata_row_text.hpp"
 #include "application/phased_progress.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/seabass_settings.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::gui
@@ -48,6 +50,21 @@ std::function<void()> &storeGate()
     return gate;
 }
 
+
+// What a backup keeps of the analyses (#149): the preference, defaulting
+// to everything (BackUpDetailedWaveformsByDefault). Read on the GUI thread.
+infrastructure::local::AnalysisBackupOptions analysisBackupOptions()
+{
+    infrastructure::local::AnalysisBackupOptions options;
+    const QSettings settings = openSeabassSettings();
+    options.analyses = settings.value(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), true).toBool();
+    options.detailedWaveforms =
+        settings
+            .value(QStringLiteral("metadataBackup/detailedWaveforms"),
+                   infrastructure::local::BackUpDetailedWaveformsByDefault)
+            .toBool();
+    return options;
+}
 
 // Reads every catalog on the stick, folds them into files, and works out
 // what storing them would change. Runs entirely on a background thread --
@@ -185,12 +202,16 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
 // itself. The result carries the bar for the re-read to continue.
 MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::Track> wholeStick,
                                        QString libraryPath, QString libraryId, QString stickLabel,
+                                       infrastructure::local::AnalysisBackupOptions analysisOptions,
                                        std::shared_ptr<QtProgressReporter> reporter,
                                        application::CancellationToken cancel)
 {
     MetadataBackupTaskResult result;
     const auto refreshUnits = plannedUnitsForAllStickCatalogs(libraryPath.toStdString());
-    const size_t total = refreshUnits ? tracks.size() + *refreshUnits + 1 : 0;
+    // The store, then each track's beat grids and waveforms (#149), then
+    // the re-read.
+    const size_t analysisUnits = analysisOptions.analyses ? tracks.size() : 0;
+    const size_t total = refreshUnits ? tracks.size() + analysisUnits + *refreshUnits + 1 : 0;
     application::PhasedProgress progress(*reporter, "Storing", total, 0, true, /*endsOperation=*/false);
     try {
         MetadataSource source;
@@ -206,6 +227,16 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
 
         MetadataStore store;
         result.summary = store.store(tracks, source, progress, cancel);
+        // Beside the rows just stored: each library's beat grid and
+        // waveforms of every track (#149). After the rows, since they are
+        // keyed on them; a cancel between the two keeps the rows.
+        if (analysisOptions.analyses && !result.summary.cancelled) {
+            progress.start("Storing beat grids and waveforms", tracks.size());
+            result.analyses = infrastructure::local::backUpAnalyses(store, tracks, result.summary.rowIds,
+                                                                    source.stickRoot, analysisOptions, progress, cancel);
+            progress.finish();
+            result.summary.cancelled = result.analyses.cancelled;
+        }
         result.succeeded = true;
     } catch (const application::OperationCancelled &) {
         result.succeeded = true;
@@ -811,12 +842,13 @@ void MetadataBackupController::beginSave()
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up metadata to this computer"));
     m_saveWatcher.setFuture(QtConcurrent::run(
         [keepAwake, tracks, wholeStick = m_stickTracks, libraryPath = m_sourceLibraryPath,
-         libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, reporter = makeReporter(),
-         cancel = m_cancel, gate = storeGate()]() {
+         libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = analysisBackupOptions(),
+         reporter = makeReporter(), cancel = m_cancel, gate = storeGate()]() {
             if (gate) {
                 gate();
             }
-            return runStoreTask(tracks, wholeStick, libraryPath, libraryId, stickLabel, reporter, cancel);
+            return runStoreTask(tracks, wholeStick, libraryPath, libraryId, stickLabel, analysisOptions, reporter,
+                                cancel);
         }));
 }
 
@@ -855,6 +887,12 @@ void MetadataBackupController::onSaveFinished()
         {"artworkFilesAdded", summary.artworkFilesAdded},
         {"artworkBytesAdded", static_cast<qint64>(summary.artworkBytesAdded)},
         {"cancelled", summary.cancelled},
+        {"analysesRead", result.analyses.analysesRead},
+        {"analysesAdded", result.analyses.analysesAdded},
+        {"analysesUnchanged", result.analyses.analysesUnchanged},
+        {"analysisFilesAdded", result.analyses.filesAdded},
+        {"analysisBytesAdded", static_cast<qint64>(result.analyses.bytesAdded)},
+        {"analysesUnreadable", result.analyses.unreadable},
         // No catalog lists here. A save reads no catalogs -- the scan
         // did that, and the tracks came with it -- so reporting the
         // empty ones would be answering a question this run never

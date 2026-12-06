@@ -3,9 +3,16 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // Metadata Backup keeps a track's beat grid and waveforms, per library,
-// and puts them back (#149), on copies of the anonymised fixture stick:
+// and puts them back (#149), on copies of a fixture stick:
 //
 //   metadata_analysis_backup_test <tests/fixtures/anonymized_library>
+//   metadata_analysis_backup_test <tests/fixtures/cue-offsets/stick> --detailed
+//
+// The first is the anonymised library (rekordbox/ and engine/, no audio);
+// the second a whole small stick with rekordbox's own detailed and colour
+// waveforms and the audio files, where every case must see a detailed
+// waveform of real columns (--detailed), so the waveform checks compare
+// something.
 //
 // For each of rekordbox (export.pdb's rows), OneLibrary (exportLibrary.db's
 // rows) and Engine (m.db):
@@ -23,7 +30,24 @@
 // 4. A second, different analysis of the same track kept beside the
 //    first: the store gives the newer back, and the first is still there
 //    to be asked for after it.
+// 5. The review's cases (#149 review 1-17): the cue lists changed on the
+//    stick after the backup stay; the stick's PPTH stays (put back onto
+//    another track's set); a stick with an .EXT the backup has not is
+//    refused, nothing written; a damaged part is reported and written
+//    again; parts no record names are swept, and a failed record leaves
+//    none; a store written as an older Seabass writes it (schema 4, no
+//    analyses tables) gains the tables, its rows intact; the audio size
+//    joins a record kept without one; Engine put back onto another row
+//    (its own overview place), an overview file deleted on the stick put
+//    back, and one the backup has not refused; the rekordbox-import mark
+//    kept with the record; a OneLibrary row naming other analysis files
+//    than export.pdb's gets its own record (backUpAnalyses()), the
+//    detailed waveforms left out when switched off, and a second run skips
+//    what did not change.
 
+#include <sqlite3.h>
+
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -46,7 +70,9 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
@@ -67,6 +93,7 @@ namespace
 {
 
 int failures = 0;
+bool detailedRequired = false;
 
 void check(bool ok, const std::string &what)
 {
@@ -141,13 +168,22 @@ Stick makeStick(const fs::path &fixture, const std::string &name)
     s.pioneer = s.root / "PIONEER";
     s.engine = s.root / "Engine Library";
     std::error_code ec;
-    seabass::testing::copyPioneerFixture(fixture / "rekordbox", s.pioneer, ec);
+    // A whole stick (PIONEER, Engine Library, Contents) or the anonymised
+    // library's two folders.
+    const bool wholeStick = fs::exists(fixture / "PIONEER");
+    seabass::testing::copyPioneerFixture(wholeStick ? fixture / "PIONEER" : fixture / "rekordbox", s.pioneer, ec);
     if (ec) {
         throw std::runtime_error("cannot copy the rekordbox fixture: " + ec.message());
     }
-    fs::copy(fixture / "engine", s.engine, fs::copy_options::recursive, ec);
+    fs::copy(wholeStick ? fixture / "Engine Library" : fixture / "engine", s.engine, fs::copy_options::recursive, ec);
     if (ec) {
         throw std::runtime_error("cannot copy the Engine fixture: " + ec.message());
+    }
+    if (wholeStick && fs::exists(fixture / "Contents")) {
+        fs::copy(fixture / "Contents", s.root / "Contents", fs::copy_options::recursive, ec);
+        if (ec) {
+            throw std::runtime_error("cannot copy the audio of the fixture: " + ec.message());
+        }
     }
     return s;
 }
@@ -188,9 +224,18 @@ StoredRow storeTrack(const Stick &s, const domain::Track &track, const std::stri
     return row;
 }
 
+// The audio file's size on disk, as a backup run reads it; 0 where the
+// fixture has no audio.
 uint64_t audioBytesOf(const domain::Track &track)
 {
-    return track.catalogFileBytes ? track.catalogFileBytes : track.fileSizeBytes;
+    std::error_code ec;
+    const auto size = fs::file_size(pathFromUtf8(track.filePath), ec);
+    return ec ? 0 : size;
+}
+
+local::MetadataStore::AnalysisLookup::Status found()
+{
+    return local::MetadataStore::AnalysisLookup::Status::Found;
 }
 
 // ---- rekordbox and OneLibrary ------------------------------------------
@@ -201,6 +246,71 @@ fs::path anlzFile(const Stick &s, const std::string &analyzePath, const std::str
 {
     return s.pioneer
         / pathFromUtf8(infrastructure::rekordbox::anlzSiblingRelativePath(analyzePath, "." + extension));
+}
+
+constexpr std::uint32_t Ppth = 0x50505448;  // "PPTH"
+
+// Writes `bytes` as a new file at `path`: the copied fixture's analysis
+// files are hard links to the committed ones (fixture_copy.hpp), and a
+// write in place would change those.
+void replaceFile(const fs::path &path, const std::string &bytes)
+{
+    std::error_code ec;
+    fs::remove(path, ec);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
+}
+
+// The file's own copy, its link to the fixture broken, so its time can
+// be set.
+void ownCopy(const fs::path &path)
+{
+    replaceFile(path, readFile(path));
+}
+
+std::string sectionBytes(const std::string &file, std::uint32_t fourcc)
+{
+    for (const auto &section : AnlzFile::fromBytes(file, "a file").sections) {
+        if (section.fourcc == fourcc) {
+            return section.rawBytes;
+        }
+    }
+    return {};
+}
+
+std::map<std::string, std::optional<std::string>> setOnStick(const Stick &s, const std::string &analyzePath)
+{
+    std::map<std::string, std::optional<std::string>> files;
+    for (const char *extension : AnlzExtensions) {
+        const fs::path path = anlzFile(s, analyzePath, extension);
+        files[extension] = fs::exists(path) ? std::optional<std::string>(readFile(path)) : std::nullopt;
+    }
+    return files;
+}
+
+// The DJ's edit since the backup: in each file, the cue lists of one kind
+// (PCOB, PCO2: hot cues, then memory cues) swapped, so each list sits
+// where the other was.
+void changeCueLists(const Stick &s, const std::string &analyzePath)
+{
+    for (const char *extension : AnlzExtensions) {
+        const fs::path target = anlzFile(s, analyzePath, extension);
+        if (!fs::exists(target)) {
+            continue;
+        }
+        AnlzFile file = AnlzFile::readRaw(pathToUtf8(target));
+        std::map<std::uint32_t, std::vector<std::size_t>> at;
+        for (std::size_t i = 0; i < file.sections.size(); ++i) {
+            if (infrastructure::rekordbox::isCueListSection(file.sections[i].fourcc)) {
+                at[file.sections[i].fourcc].push_back(i);
+            }
+        }
+        for (const auto &[fourcc, places] : at) {
+            if (places.size() >= 2) {
+                std::swap(file.sections[places[0]].rawBytes, file.sections[places[1]].rawBytes);
+            }
+        }
+        file.writeRaw(pathToUtf8(target));
+    }
 }
 
 struct AnlzState
@@ -301,7 +411,8 @@ std::optional<TwoRows> twoAnalysedRows(const Stick &s, const std::vector<domain:
             continue;
         }
         const AnlzState state = anlzStateOnStick(s, row.analysisFile);
-        if (state.beats.size() < 8 || state.overview.empty() || !state.bytes.count("EXT")) {
+        if (state.beats.size() < 8 || state.overview.empty() || !state.bytes.count("EXT")
+            || (detailedRequired && state.detail.columns.empty())) {
             continue;
         }
         if (!first) {
@@ -328,6 +439,352 @@ void replaceAnlzAnalysis(const Stick &s, const std::string &analyzePath, const s
         const AnlzFile built = AnlzFile::readRaw(pathToUtf8(source));
         infrastructure::rekordbox::mergeAnlzAnalysis(old, built, false).writeRaw(pathToUtf8(target));
     }
+}
+
+// ---- the review's cases (#149) -------------------------------------------
+
+bool sqlExec(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
+        sqlite3_close(handle);
+        return false;
+    }
+    char *message = nullptr;
+    const bool ok = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
+    if (!ok) {
+        std::cerr << sql << ": " << (message ? message : "") << std::endl;
+    }
+    sqlite3_free(message);
+    sqlite3_close(handle);
+    return ok;
+}
+
+std::string sqlText(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    std::string out;
+    if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(handle, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const auto *text = sqlite3_column_text(stmt, 0);
+                out += (out.empty() ? "" : ",") + std::string(text ? reinterpret_cast<const char *>(text) : "<null>");
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(handle);
+    return out;
+}
+
+void writeSet(const Stick &s, const std::string &analyzePath, const std::map<std::string, std::optional<std::string>> &set)
+{
+    for (const auto &[extension, bytes] : set) {
+        const fs::path path = anlzFile(s, analyzePath, extension);
+        if (bytes) {
+            replaceFile(path, *bytes);
+        } else {
+            fs::remove(path);
+        }
+    }
+}
+
+std::map<std::string, std::optional<std::string>> setOf(const local::BackedUpAnalysis &analysis)
+{
+    std::map<std::string, std::optional<std::string>> set;
+    for (const char *extension : AnlzExtensions) {
+        const auto it = analysis.anlzFiles.find(extension);
+        set[extension] = it == analysis.anlzFiles.end() ? std::nullopt : std::optional<std::string>(it->second);
+    }
+    return set;
+}
+
+void reviewAnlzCases(const Stick &s, const std::string &library, const TwoRows &pick, const StoredRow &,
+                     const local::BackedUpAnalysis &kept)
+{
+    const std::string &path = pick.track.analysisFile;
+    const std::string &otherPath = pick.other.analysisFile;
+    const auto originalSet = setOnStick(s, path);
+    const AnlzState keptState = anlzStateOfBackup(kept, path);
+    std::string error;
+
+    // 14. The DJ changed the cue lists after the backup: they stay.
+    changeCueLists(s, path);
+    replaceAnlzAnalysis(s, path, otherPath);
+    const AnlzState changed = anlzStateOnStick(s, path);
+    if (require(changed.cueLists != keptState.cueLists, library + ": the cue lists on the stick changed")) {
+        const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error);
+        const AnlzState restored = anlzStateOnStick(s, path);
+        check(back && restored.cueLists == changed.cueLists,
+              library + ": the cue lists changed since the backup stay as the DJ left them " + error);
+        check(sameBeats(restored.beats, keptState.beats), library + ": with the kept grid under them");
+    }
+    writeSet(s, path, originalSet);
+
+    // 4/G. The stick's PPTH stays: the record put back onto another
+    // track's set keeps that set's audio path.
+    {
+        const auto otherSet = setOnStick(s, otherPath);
+        const std::string otherPpth = sectionBytes(*otherSet.at("DAT"), Ppth);
+        if (require(!otherPpth.empty() && otherPpth != sectionBytes(kept.anlzFiles.at("DAT"), Ppth),
+                    library + ": the two tracks' PPTH differ")) {
+            const bool back = local::writeBackAnlzAnalysis(s.pioneer, otherPath, kept, &error);
+            if (require(back, library + ": put back onto the other set: " + error)) {
+                const auto after = setOnStick(s, otherPath);
+                for (const auto &[extension, bytes] : after) {
+                    if (bytes) {
+                        check(sectionBytes(*bytes, Ppth) == otherPpth,
+                              library + ": the ." + extension + " keeps the stick's PPTH");
+                    }
+                }
+                check(sameBeats(anlzStateOnStick(s, otherPath).beats, keptState.beats),
+                      library + ": and has the kept grid");
+            }
+        }
+        writeSet(s, otherPath, otherSet);
+    }
+
+    // 5/16. The stick has an .EXT the backup has not: refused, nothing
+    // written.
+    {
+        local::BackedUpAnalysis datOnly = kept;
+        datOnly.anlzFiles = {{"DAT", kept.anlzFiles.at("DAT")}};
+        replaceAnlzAnalysis(s, path, otherPath);
+        const auto before = setOnStick(s, path);
+        const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, datOnly, &error);
+        check(!back && error.find(".EXT") != std::string::npos,
+              library + ": a backup without the stick's .EXT is refused (" + error + ")");
+        check(setOnStick(s, path) == before, library + ": and nothing is written");
+        writeSet(s, path, originalSet);
+    }
+
+    // 5. A failure part way through the moves puts back what moved: the
+    // .EXT cannot be moved aside (a folder where it would go).
+    {
+        replaceAnlzAnalysis(s, path, otherPath);
+        const auto before = setOnStick(s, path);
+        fs::path blocker = anlzFile(s, path, "EXT");
+        blocker += ".seabass-old";
+        fs::create_directories(blocker / "in-the-way");
+        const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error);
+        check(!back, library + ": a set that cannot be moved into place whole is refused");
+        check(setOnStick(s, path) == before, library + ": and the files moved are put back (" + error + ")");
+        fs::path staged = anlzFile(s, path, "DAT");
+        staged += ".seabass-new";
+        check(!fs::exists(staged), library + ": and nothing staged is left beside");
+        fs::remove_all(blocker);
+        // Staging fails (a folder where the .2EX's new file would go).
+        fs::path stagedBlock = anlzFile(s, path, "2EX");
+        stagedBlock += ".seabass-new";
+        if (fs::exists(anlzFile(s, path, "2EX"))) {
+            fs::create_directories(stagedBlock / "in-the-way");
+            check(!local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error) && setOnStick(s, path) == before,
+                  library + ": a file that cannot be staged writes nothing (" + error + ")");
+            fs::remove_all(stagedBlock);
+        }
+        writeSet(s, path, originalSet);
+    }
+
+    // Q6. Files gone, cue lists not asked for: planned without them.
+    {
+        for (const char *extension : AnlzExtensions) {
+            fs::remove(anlzFile(s, path, extension));
+        }
+        const auto plan = local::planAnlzPutBack(s.pioneer, path, kept, false);
+        bool cueLists = false;
+        for (const auto &file : plan.files) {
+            for (const auto &section : AnlzFile::fromBytes(file.bytes, "planned").sections) {
+                cueLists = cueLists || infrastructure::rekordbox::isCueListSection(section.fourcc);
+            }
+        }
+        check(plan.refusal.empty() && plan.files.size() == kept.anlzFiles.size() && !cueLists,
+              library + ": a set put back where there is none comes without the kept cue lists");
+        writeSet(s, path, originalSet);
+    }
+
+    // 11. A path that is not a .DAT names no set.
+    {
+        bool threw = false;
+        try {
+            (void)local::anlzSetFile(s.pioneer, "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.EXT", "EXT");
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        check(threw, library + ": an .EXT path names no set (never the .DAT for its .EXT)");
+    }
+}
+
+void storeCases(const Stick &s, const domain::Track &track, const local::BackedUpAnalysis &kept)
+{
+    const std::string name = "store";
+    // 7/6. A damaged part is reported, and written again.
+    {
+        const StoredRow row = storeTrack(s, track, "damaged");
+        local::MetadataStore store(row.databasePath);
+        store.storeAnalysis(row.id, kept);
+        const std::string sha = infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(kept.anlzFiles.at("DAT")));
+        const fs::path part = store.analysisDir() / sha.substr(0, 2) / (sha + ".z");
+        if (require(fs::exists(part), "store: the .DAT's part is where its name says")) {
+            std::ofstream(part, std::ios::binary | std::ios::trunc) << "12\nnot zlib at all";
+            const auto lookup = store.analysisFor(row.id, kept.library);
+            check(lookup.status == local::MetadataStore::AnalysisLookup::Status::Damaged && !lookup.error.empty(),
+                  "store: a damaged part makes the record Damaged, saying why: " + lookup.error);
+            const auto history = store.analysisHistory(row.id, kept.library);
+            check(history.size() == 1 && history[0].status == local::MetadataStore::AnalysisLookup::Status::Damaged,
+                  "store: and the history says so too");
+            const auto again = store.storeAnalysis(row.id, kept);
+            check(again.filesRepaired == 1, "store: keeping it again writes the damaged part again");
+            const auto repaired = store.analysisFor(row.id, kept.library);
+            check(repaired.status == found() && repaired.analysis == kept, "store: and the record reads whole again");
+            fs::remove(part);
+            check(store.analysisFor(row.id, kept.library).status
+                      == local::MetadataStore::AnalysisLookup::Status::Damaged,
+                  "store: a missing part is Damaged too");
+        }
+    }
+    // 13. The audio size: taken when first known, a record of its own when
+    // it differs.
+    {
+        const StoredRow row = storeTrack(s, track, "audio-size");
+        local::MetadataStore store(row.databasePath);
+        local::BackedUpAnalysis unknown = kept;
+        unknown.audioBytes = 0;
+        check(store.storeAnalysis(row.id, unknown).added, "store: kept with the audio size not known");
+        local::BackedUpAnalysis known = kept;
+        known.audioBytes = 1234;
+        check(!store.storeAnalysis(row.id, known).added, "store: the size known later is no record of its own");
+        check(store.analysisFor(row.id, kept.library).analysis.audioBytes == 1234, "store: the record takes it");
+        local::BackedUpAnalysis another = kept;
+        another.audioBytes = 5678;
+        check(store.storeAnalysis(row.id, another).added && store.analysisHistory(row.id, kept.library).size() == 2,
+              "store: another size is another record");
+        local::BackedUpAnalysis tempo = known;
+        tempo.rowTempo = 12345;
+        check(store.storeAnalysis(row.id, tempo).added, "store: another row tempo is another record");
+    }
+    // 8. Parts no record names are swept; a record that fails leaves none.
+    {
+        const StoredRow row = storeTrack(s, track, "sweep");
+        local::MetadataStore store(row.databasePath);
+        store.storeAnalysis(row.id, kept);
+        const fs::path dir = store.analysisDir();
+        const int named = filesUnder(dir);
+        const auto old = fs::file_time_type::clock::now() - std::chrono::hours(2);
+        const std::string strayOld(64, 'a');
+        const std::string strayNew(64, 'b');
+        fs::create_directories(dir / "aa");
+        fs::create_directories(dir / "bb");
+        std::ofstream(dir / "aa" / (strayOld + ".z")) << "x";
+        std::ofstream(dir / "aa" / (strayOld + ".z.tmp-1-2")) << "x";
+        std::ofstream(dir / "bb" / (strayNew + ".z")) << "x";
+        fs::last_write_time(dir / "aa" / (strayOld + ".z"), old);
+        fs::last_write_time(dir / "aa" / (strayOld + ".z.tmp-1-2"), old);
+        check(store.sweepAnalysisParts() == 2, "store: the old part no record names and the leftover are swept");
+        check(fs::exists(dir / "bb" / (strayNew + ".z")), "store: a new one is left for a run that may be writing it");
+        check(store.sweepAnalysisParts(std::chrono::seconds(0)) == 1, "store: and swept once old enough");
+        check(filesUnder(dir) == named && store.analysisFor(row.id, kept.library).status == found(),
+              "store: every part a record names stays");
+        local::BackedUpAnalysis fresh = kept;
+        fresh.anlzFiles["DAT"] += "a part no store has";
+        bool threw = false;
+        try {
+            store.storeAnalysis(row.id + 1000, fresh);
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        check(threw && filesUnder(dir) == named, "store: a record for no row fails, and leaves no part behind");
+    }
+    // 1. A store as an older Seabass writes it (schema 4, no analyses
+    // tables) gains the tables, its rows intact, its version kept.
+    {
+        const StoredRow row = storeTrack(s, track, "v4");
+        check(sqlExec(row.databasePath, "DROP TABLE analysis_parts; DROP TABLE analyses;"),
+              "store: the analyses tables taken away, as a store 1.0.x wrote");
+        check(sqlText(row.databasePath, "SELECT version FROM schema_version") == "4", "store: the store is at 4");
+        {
+            local::MetadataStore store(row.databasePath);
+            check(store.readAll().size() == 1, "store: its row is still there when opened");
+            check(store.storeAnalysis(row.id, kept).added, "store: and an analysis can be kept for it");
+        }
+        check(sqlText(row.databasePath, "SELECT version FROM schema_version") == "4", "store: still at 4");
+        check(sqlText(row.databasePath,
+                      "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'analys%' ORDER BY name")
+                  == "analyses,analysis_parts",
+              "store: with the tables added");
+        int beside = 0;
+        for (const auto &entry : fs::directory_iterator(row.databasePath.parent_path())) {
+            const std::string file = pathToUtf8(entry.path().filename());
+            beside += file.find("before-schema") != std::string::npos || file.find("superseded") != std::string::npos;
+        }
+        check(beside == 0, "store: nothing moved aside");
+    }
+    (void)name;
+}
+
+// backUpAnalyses(): a track whose OneLibrary row names other analysis
+// files than its export.pdb row gets a record of each; a second run skips
+// them; a changed file is read again; the detailed waveforms switched off.
+void runCases(const Stick &s, const TwoRows &pick)
+{
+    domain::Track track = pick.track;
+    track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, pick.track.analysisFile, 120.0},
+                         {local::AnalysisLibraryOneLibrary, "1", {}, pick.other.analysisFile, 121.0}};
+    application::NullProgressReporter progress;
+    application::CancellationToken cancel;
+    const StoredRow row = storeTrack(s, track, "run");
+    local::MetadataStore store(row.databasePath);
+    local::AnalysisBackupOptions options;
+    auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    check(summary.analysesRead == 2 && summary.analysesAdded == 2 && summary.unreadable == 0,
+          "run: both libraries read and kept, " + std::to_string(summary.analysesRead));
+    const auto rekordbox = store.analysisFor(row.id, local::AnalysisLibraryRekordbox);
+    const auto oneLibrary = store.analysisFor(row.id, local::AnalysisLibraryOneLibrary);
+    check(rekordbox.status == found() && setOf(rekordbox.analysis) == setOnStick(s, pick.track.analysisFile)
+              && rekordbox.analysis.rowTempo == 12000,
+          "run: export.pdb's row's files and tempo");
+    check(oneLibrary.status == found() && setOf(oneLibrary.analysis) == setOnStick(s, pick.other.analysisFile)
+              && oneLibrary.analysis.rowTempo == 12100,
+          "run: exportLibrary.db's row's own files and tempo");
+    check(rekordbox.analysis.audioBytes == audioBytesOf(track), "run: the audio's size on disk");
+
+    summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0 && summary.analysesAdded == 0,
+          "run: a second run reads nothing that did not change");
+    const fs::path dat = anlzFile(s, pick.track.analysisFile, "DAT");
+    ownCopy(dat);
+    fs::last_write_time(dat, fs::last_write_time(dat) + std::chrono::seconds(10));
+    summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    check(summary.analysesRead == 1 && summary.analysesUnchanged == 1 && summary.analysesAdded == 0,
+          "run: a file touched since is read again, and is no new record");
+    fs::last_write_time(dat, fs::last_write_time(dat) + std::chrono::seconds(1));
+    summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0,
+          "run: a time within FAT's 2 s of the last run's is the same time (" + std::to_string(summary.analysesUnchanged)
+              + " unchanged, " + std::to_string(summary.analysesRead) + " read)");
+
+    const StoredRow off = storeTrack(s, track, "run-off");
+    local::MetadataStore offStore(off.databasePath);
+    options.detailedWaveforms = false;
+    summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, options, progress, cancel);
+    const auto datOnly = offStore.analysisFor(off.id, local::AnalysisLibraryRekordbox);
+    check(datOnly.status == found() && datOnly.analysis.anlzFiles.size() == 1 && datOnly.analysis.anlzFiles.count("DAT"),
+          "run: the detailed waveforms switched off keep the .DAT alone");
+    options.analyses = false;
+    summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, options, progress, cancel);
+    check(summary.analysesRead == 0 && summary.tracks == 0, "run: the analyses switched off read nothing");
+
+    // 12. A damaged .EXT: the .DAT is still kept, the .EXT named.
+    const fs::path ext = anlzFile(s, pick.track.analysisFile, "EXT");
+    const std::string extBytes = readFile(ext);
+    replaceFile(ext, "not an analysis file");
+    std::vector<std::string> leftOut;
+    std::string error;
+    const auto read = local::readAnlzAnalysisForBackup(s.pioneer, "rekordbox", pick.track.analysisFile, 0, &error, true,
+                                                       &leftOut);
+    check(read && read->anlzFiles.count("DAT") && !read->anlzFiles.count("EXT") && leftOut.size() == 1,
+          "run: a damaged .EXT is left out and named, the .DAT kept");
+    replaceFile(ext, extBytes);
 }
 
 void anlzLibraryCases(const fs::path &fixture, const std::string &library)
@@ -389,10 +846,16 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
     std::optional<local::BackedUpAnalysis> kept;
     {
         local::MetadataStore store(row.databasePath);
-        kept = store.analysisFor(row.id, library);
+        const auto lookup = store.analysisFor(row.id, library);
+        if (lookup.status == found()) {
+            kept = lookup.analysis;
+        }
     }
     if (!require(kept.has_value(), library + ": a store opened afresh gives the analysis back")) {
         return;
+    }
+    if (detailedRequired) {
+        check(!original.detail.columns.empty(), library + ": the fixture's track has a detailed waveform");
     }
     check(*kept == *read, library + ": as it was read");
     const AnlzState fromBackup = anlzStateOfBackup(*kept, analyzePath);
@@ -402,7 +865,8 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
           library + ": the kept detailed waveform is the stick's");
     {
         local::MetadataStore store(row.databasePath);
-        check(!store.analysisFor(row.id, library == "rekordbox" ? "engine" : "rekordbox").has_value(),
+        check(store.analysisFor(row.id, library == "rekordbox" ? "engine" : "rekordbox").status
+                  == local::MetadataStore::AnalysisLookup::Status::None,
               library + ": nothing kept for another library");
     }
 
@@ -446,8 +910,18 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
         local::MetadataStore store(row.databasePath);
         check(store.storeAnalysis(row.id, *second).added, library + ": the second analysis is kept");
         const auto newest = store.analysisFor(row.id, library);
-        check(newest.has_value() && *newest == *second, library + ": the store gives the newer one back");
-        check(store.analysisHistory(row.id, library).size() == 2, library + ": and still holds the first");
+        check(newest.status == found() && newest.analysis == *second, library + ": the store gives the newer one back");
+        const auto history = store.analysisHistory(row.id, library);
+        check(history.size() == 2 && history[1].status == found() && history[1].analysis == *kept,
+              library + ": and still holds the first");
+    }
+    // Back to the original for what follows.
+    check(local::writeBackAnlzAnalysis(s.pioneer, analyzePath, *kept, &error), library + ": back again: " + error);
+
+    reviewAnlzCases(s, library, *pick, row, *kept);
+    if (library == local::AnalysisLibraryRekordbox) {
+        storeCases(s, track, *kept);
+        runCases(s, *pick);
     }
 }
 
@@ -480,6 +954,82 @@ EngineState engineStateOnStick(const Stick &s, std::int64_t id)
     return state;
 }
 
+void reviewEngineCases(const Stick &s, std::int64_t id, std::int64_t otherId, const local::BackedUpAnalysis &kept,
+                       const EngineState &original, const StoredRow &row)
+{
+    std::string error;
+    const fs::path db = engineDatabase(s);
+    // 16. Onto another row: its own overview place.
+    {
+        const EngineState before = engineStateOnStick(s, otherId);
+        const bool back = local::writeBackEngineAnalysis(s.engine, otherId, kept, &error);
+        if (require(back, "engine: put back onto another row: " + error)) {
+            const EngineState after = engineStateOnStick(s, otherId);
+            check(after.columns.beatData == kept.engineColumns->beatData
+                      && after.columns.overviewFile == kept.engineColumns->overviewFile
+                      && after.columns.overviewFileRelativePath.find("/" + std::to_string(otherId) + ".rgb")
+                             != std::string::npos,
+                  "engine: the other row has the grid, and the overview file at its own place");
+            check(engineStateOnStick(s, id).columns == original.columns, "engine: the first row is untouched");
+        }
+        check(infrastructure::engine::writeEngineAnalysisColumns(db, otherId, before.columns, &error),
+              "engine: the other row as it was");
+        replaceFile(s.engine / pathFromUtf8(before.columns.overviewFileRelativePath), *before.columns.overviewFile);
+    }
+    // 16. The overview file deleted on the stick: put back.
+    {
+        fs::remove(s.engine / pathFromUtf8(original.columns.overviewFileRelativePath));
+        const bool back = local::writeBackEngineAnalysis(s.engine, id, kept, &error);
+        check(back && engineStateOnStick(s, id).columns == original.columns,
+              "engine: an overview file gone from the stick is put back " + error);
+    }
+    // 5/D. The backup has no overview file and the stick has one: refused.
+    {
+        local::BackedUpAnalysis none = kept;
+        none.engineColumns->overviewFile.reset();
+        const EngineState other = engineStateOnStick(s, otherId);
+        check(infrastructure::engine::writeEngineAnalysisColumns(db, id, other.columns, &error), "engine: row replaced");
+        const EngineState before = engineStateOnStick(s, id);
+        const bool back = local::writeBackEngineAnalysis(s.engine, id, none, &error);
+        check(!back && engineStateOnStick(s, id).columns == before.columns,
+              "engine: a backup without the stick's overview file is refused, nothing written (" + error + ")");
+        check(local::writeBackEngineAnalysis(s.engine, id, kept, &error), "engine: back again " + error);
+    }
+    // 2. The rekordbox-import mark is kept with the record, and decides.
+    {
+        check(sqlExec(db, "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = " + std::to_string(id)),
+              "engine: the row marked as Engine's rekordbox import leaves it");
+        const auto marked = local::readEngineAnalysisForBackup(s.engine, id, kept.audioBytes, &error);
+        check(marked && marked->engineOnRekordboxTimeline, "engine: the mark is read with the analysis " + error);
+        if (marked) {
+            local::MetadataStore store(row.databasePath);
+            check(store.storeAnalysis(row.id, *marked).added, "engine: a marked analysis is a record of its own");
+            const auto lookup = store.analysisFor(row.id, local::AnalysisLibraryEngine);
+            check(lookup.status == found() && lookup.analysis.engineOnRekordboxTimeline,
+                  "engine: and comes back marked");
+            // The player has loaded the row since (the mark gone): the
+            // grid would have to move by the file's lead-in, which this
+            // fixture, without its audio, cannot say.
+            const EngineState other = engineStateOnStick(s, otherId);
+            check(sqlExec(db, "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = " + std::to_string(id)),
+                  "engine: the mark taken off");
+            check(infrastructure::engine::writeEngineAnalysisColumns(db, id, other.columns, &error), "engine: replaced");
+            const EngineState before = engineStateOnStick(s, id);
+            const bool back = local::writeBackEngineAnalysis(s.engine, id, lookup.analysis, &error);
+            check(!back && engineStateOnStick(s, id).columns == before.columns,
+                  "engine: a grid on rekordbox's timeline onto an unmarked row, the shift unknown, is refused ("
+                      + error + ")");
+            check(sqlExec(db, "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = " + std::to_string(id)),
+                  "engine: marked again");
+            const bool onMarked = local::writeBackEngineAnalysis(s.engine, id, lookup.analysis, &error);
+            check(onMarked && engineStateOnStick(s, id).columns.beatData == kept.engineColumns->beatData
+                      && sqlText(db, "SELECT thirdPartySourceId FROM PerformanceData WHERE trackId = " + std::to_string(id))
+                             == "1",
+                  "engine: onto a row still marked it goes as it is, the mark left on " + error);
+        }
+    }
+}
+
 void engineCases(const fs::path &fixture)
 {
     const Stick s = makeStick(fixture, "seabass_149_engine");
@@ -494,6 +1044,13 @@ void engineCases(const fs::path &fixture)
             continue;
         }
         const std::int64_t rowId = std::stoll(row.sourceId);
+        // Rows on Engine's own timeline: the mark of Engine's rekordbox
+        // import is set by the cases that ask about it.
+        if (sqlText(engineDatabase(s), "SELECT quote(thirdPartySourceId) FROM PerformanceData WHERE trackId = "
+                                           + std::to_string(rowId))
+            != "NULL") {
+            continue;
+        }
         const EngineState state = engineStateOnStick(s, rowId);
         if (state.analysis.beats.size() < 8 || state.analysis.waveform.empty() || !state.columns.overviewFile) {
             continue;
@@ -526,7 +1083,10 @@ void engineCases(const fs::path &fixture)
         return;
     }
     check(read->library == local::AnalysisLibraryEngine, "engine: the analysis says which library it is");
-    check(*read->engineColumns == original.columns, "engine: the columns and the overview file as stored");
+    application::EngineAnalysisColumns originalKept = original.columns;
+    originalKept.overviewFileRelativePath.clear();
+    check(*read->engineColumns == originalKept,
+          "engine: the columns and the overview file as stored, the row's place for the file not kept");
     {
         local::MetadataStore store(row.databasePath);
         const auto intake = store.storeAnalysis(row.id, *read);
@@ -536,19 +1096,30 @@ void engineCases(const fs::path &fixture)
     std::optional<local::BackedUpAnalysis> kept;
     {
         local::MetadataStore store(row.databasePath);
-        kept = store.analysisFor(row.id, local::AnalysisLibraryEngine);
+        const auto lookup = store.analysisFor(row.id, local::AnalysisLibraryEngine);
+        if (lookup.status == found()) {
+            kept = lookup.analysis;
+        }
     }
     if (!require(kept.has_value() && kept->engineColumns.has_value(),
                  "engine: a store opened afresh gives the analysis back")) {
         return;
     }
     check(*kept == *read, "engine: as it was read");
-    // Decoded from the columns both: readBeatGrid() ends the grid at the
-    // row's Track.length, which is not part of the analysis.
+    // Against the reader's grid (readBeatGrid(), through readTrackAnalysis()),
+    // not the same decoder twice: it fits the grid to the row's
+    // Track.length, which is not part of the analysis, so the two are
+    // compared as far as both go.
     const auto keptGrid = infrastructure::engine::beatGridOfColumns(*kept->engineColumns).beats;
-    check(keptGrid.size() >= 8
-              && sameBeats(keptGrid, infrastructure::engine::beatGridOfColumns(original.columns).beats),
-          "engine: the kept grid is the stick's");
+    const auto &readerGrid = original.analysis.beats;
+    const std::size_t prefix = std::min(keptGrid.size(), readerGrid.size());
+    const bool prefixSame = prefix >= 8 && sameBeats(std::vector<domain::Beat>(keptGrid.begin(), keptGrid.begin() + prefix),
+                                         std::vector<domain::Beat>(readerGrid.begin(), readerGrid.begin() + prefix));
+    check(prefixSame, "engine: the kept grid is the reader's grid of the stick, as far as it goes (kept "
+                          + std::to_string(keptGrid.size()) + " beats, reader " + std::to_string(readerGrid.size())
+                          + (prefix ? ", first " + std::to_string(keptGrid[0].timeMs) + " / "
+                                          + std::to_string(readerGrid[0].timeMs) + " ms" : std::string())
+                          + ")");
 
     // 2. Round trip: another row's analysis put on the row, then ours back.
     const EngineState other = engineStateOnStick(s, otherId);
@@ -556,11 +1127,7 @@ void engineCases(const fs::path &fixture)
     if (!require(replacedRow, "engine: another row's analysis written over the row: " + error)) {
         return;
     }
-    {
-        std::ofstream out(s.engine / pathFromUtf8(original.columns.overviewFileRelativePath),
-                          std::ios::binary | std::ios::trunc);
-        out << *other.columns.overviewFile;
-    }
+    replaceFile(s.engine / pathFromUtf8(original.columns.overviewFileRelativePath), *other.columns.overviewFile);
     const EngineState replaced = engineStateOnStick(s, id);
     if (!require(!sameBeats(replaced.analysis.beats, original.analysis.beats), "engine: the row's grid was replaced")) {
         return;
@@ -574,21 +1141,29 @@ void engineCases(const fs::path &fixture)
     check(sameColumns(restored.analysis.waveform, original.analysis.waveform),
           "engine: the overview is the original's again");
     check(restored.columns == original.columns, "engine: the columns and the overview file byte for byte");
+
+    reviewEngineCases(s, id, otherId, *kept, original, row);
 }
 
 }  // namespace
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        std::cerr << "usage: metadata_analysis_backup_test <tests/fixtures/anonymized_library>\n";
+    if (argc < 2 || argc > 3 || (argc == 3 && std::string(argv[2]) != "--detailed")) {
+        std::cerr << "usage: metadata_analysis_backup_test <fixture stick> [--detailed]\n";
         return 2;
     }
+    detailedRequired = argc == 3;
     const fs::path fixture = pathFromUtf8(argv[1]);
     try {
         anlzLibraryCases(fixture, local::AnalysisLibraryRekordbox);
         anlzLibraryCases(fixture, local::AnalysisLibraryOneLibrary);
-        engineCases(fixture);
+        // The detailed variant is rekordbox's waveforms; its stick's
+        // Engine rows (Engine 2.x) have no overview files to put back,
+        // and the staged change's test covers them.
+        if (!detailedRequired) {
+            engineCases(fixture);
+        }
     } catch (const std::exception &e) {
         std::cerr << "FAILED: threw: " << e.what() << std::endl;
         ++failures;

@@ -2327,6 +2327,102 @@ EngineAnalysisRestoreResult LibdjinteropEngineCueWriter::restoreEngineAnalysis(c
     return result;
 }
 
+LibdjinteropEngineCueWriter::BackedUpAnalysisPutBack
+LibdjinteropEngineCueWriter::putBackAnalysis(const std::string &trackSourceId, const EngineAnalysisColumns &kept,
+                                             bool onRekordboxTimeline, bool previewOnly)
+{
+    using Outcome = BackedUpAnalysisPutBack::Outcome;
+    BackedUpAnalysisPutBack result;
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        throw std::runtime_error("no Engine track with id=" + trackSourceId);
+    }
+    if (!m_tables) {
+        result.outcome = Outcome::UnsupportedSchema;
+        return result;
+    }
+    const std::int64_t id = track->id();
+    const RowNow now = readRowNow(id, true);
+    std::string error;
+    const auto blobs = rowAccess().readCueBlobs(id, &error);
+    if (!blobs) {
+        result.reason = "the row's cues cannot be read, so whether it carries the mark of Engine's rekordbox import "
+                        "is not known: "
+                        + error;
+        return result;
+    }
+    const bool marked = blobs->rekordboxImportMark;
+    if (now.columns.overviewFile && !kept.overviewFile) {
+        result.reason = "the row has an overview file and the backup none: putting back the rest would leave two "
+                        "analyses mixed";
+        return result;
+    }
+    EngineAnalysisColumns columns = kept;
+    const std::optional<double> shift = knownShiftMsOf(*track);
+    if (onRekordboxTimeline && !marked) {
+        // The player has loaded the row since and moved what it had onto
+        // Engine's timeline: the grid kept goes the same way.
+        if (!shift || !std::isfinite(*shift)) {
+            result.reason = "the grid kept is on rekordbox's timeline (Engine's rekordbox import), the row is not "
+                            "any more, and the shift between them for this file is not known";
+            return result;
+        }
+        auto beatData = decoded<BeatDataBlob>(columns.beatData);
+        if (!beatData || !(beatData->sample_rate > 0.0) || !std::isfinite(beatData->sample_rate)) {
+            result.reason = "the grid kept cannot be read to move it onto Engine's timeline";
+            return result;
+        }
+        const double samples = *shift / 1000.0 * beatData->sample_rate;
+        for (auto *grid : {&beatData->default_beat_grid, &beatData->adjusted_beat_grid}) {
+            for (GridMarkerBlob &marker : *grid) {
+                marker.sample_offset -= samples;
+            }
+        }
+        columns.beatData = EngineSqlValue::ofBlob(textOf(beatData->to_blob()));
+        result.shiftedMs = *shift;
+    }
+    const EngineAnalysisColumns &before = now.columns;
+    const bool columnsSame = before.isAnalyzed == columns.isAnalyzed && before.isBeatGridLocked == columns.isBeatGridLocked
+                             && before.bpm == columns.bpm && before.bpmAnalyzed == columns.bpmAnalyzed
+                             && before.key == columns.key && before.trackData == columns.trackData
+                             && before.overviewWaveFormData == columns.overviewWaveFormData
+                             && before.beatData == columns.beatData;
+    const bool fileSame = before.overviewFile == columns.overviewFile;
+    if (columnsSame && fileSame) {
+        result.outcome = Outcome::AlreadyThere;
+        return result;
+    }
+    result.outcome = Outcome::Written;
+    if (previewOnly) {
+        return result;
+    }
+    beforeWrite();
+    const std::string relative = overviewFileRelativePath(now.libraryUuid, id);
+    if (!fileSame) {
+        putOverviewFile(relative, columns.overviewFile);
+    }
+    try {
+        if (!columnsSame) {
+            if (onRekordboxTimeline && marked) {
+                // On rekordbox's timeline, as the row's cues and its mark
+                // are: the mark stays, and the player moves them all on its
+                // first load.
+                if (!rowAccess().write(id, columns, &error)) {
+                    throw std::runtime_error("could not put the backed-up analysis on the row: " + error);
+                }
+            } else {
+                writeColumns(id, before, columns, shift);
+            }
+        }
+    } catch (...) {
+        if (!fileSame) {
+            putOverviewFile(relative, before.overviewFile);
+        }
+        throw;
+    }
+    return result;
+}
+
 std::string LibdjinteropEngineCueWriter::gridFingerprintOf(const std::string &trackSourceId)
 {
     auto track = database().track_by_id(std::stoll(trackSourceId));

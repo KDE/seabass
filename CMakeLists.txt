@@ -697,6 +697,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/metadata_cache.cpp
     src/infrastructure/local/metadata_store.cpp
     src/infrastructure/local/analysis_backup.cpp
+    src/infrastructure/local/metadata_analysis_backup.cpp
 )
 # generated/ alongside src/: seabass_version.hpp is written there at
 # configure time, and everything that links the core can ask what it is.
@@ -2255,7 +2256,7 @@ target_link_libraries(metadata_store_test PRIVATE seabass_core SQLite::SQLite3)
 add_test(NAME metadata_store_test COMMAND metadata_store_test)
 
 # Metadata Backup keeps beat grids and waveforms per library and puts them
-# back (#149), on copies of the anonymised fixture stick.
+# back (#149), on copies of fixture sticks.
 add_executable(metadata_analysis_backup_test tests/metadata_analysis_backup_test.cpp)
 target_include_directories(metadata_analysis_backup_test PRIVATE src tests)
 target_link_libraries(metadata_analysis_backup_test PRIVATE seabass_core SQLite::SQLite3)
@@ -2264,6 +2265,10 @@ if(NOT WIN32)
 endif()
 add_test(NAME metadata_analysis_backup_test COMMAND metadata_analysis_backup_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+# The same on a whole small stick with rekordbox's real detailed and colour
+# waveforms and the audio files: every waveform check compares columns.
+add_test(NAME metadata_analysis_backup_detailed_test COMMAND metadata_analysis_backup_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick --detailed)
 
 add_executable(engine_import_probe_compare_test tests/engine_import_probe_compare_test.cpp)
 target_include_directories(engine_import_probe_compare_test PRIVATE tools)

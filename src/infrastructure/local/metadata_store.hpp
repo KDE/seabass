@@ -4,11 +4,13 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -64,6 +66,10 @@ struct MetadataBackupSummary
     // Cues at 0:00 the preference ignores (domain::isJunkCue), left out of
     // the store on the way in. Counted so the summary can say so.
     int cuesAtStartLeftOut = 0;
+    // The store's row of each track handed in, by its place in the list;
+    // 0 for one not stored (no identity, or a run cancelled before it).
+    // What a run keeps beside the row (the analyses, #149) is keyed on it.
+    std::vector<std::int64_t> rowIds;
     int artworkFilesAdded = 0;
     std::uint64_t artworkBytesAdded = 0;
     bool cancelled = false;
@@ -195,30 +201,111 @@ public:
     std::uint64_t artworkBytesOnDisk() const;
 
     // ---- beat grids and waveforms (#149) ------------------------------
-    // What keeping one library's analysis of a stored track did.
+    //
+    // Each different analysis of a library seen for a stored row is a
+    // record (table analyses), never overwritten: a backup taken after
+    // Analyse again or Copy Beat Grids replaced the DJ's grid must not cost
+    // the grid an earlier backup kept. Its parts (each analysis file, or
+    // Engine's columns) are files under analysisDir(), deflated, named by
+    // the SHA-256 of their bytes (table analysis_parts says which record
+    // names which), so a part is written once however many tracks, sticks
+    // and runs carry it. Added to the schema without a version of its own:
+    // a store an older Seabass wrote gains the tables, and an older Seabass
+    // opening this one leaves them alone.
+
+    // What keeping analyses did.
     struct AnalysisIntake
     {
         // A record the store did not hold yet (an analysis it holds already
-        // only has its turn moved: it is the newest again).
+        // only has its turn moved: it is the newest again), and how many.
         bool added = false;
-        // Files written under analysisDir(), and their bytes on disk.
+        int recordsAdded = 0;
+        // Files written under analysisDir(), and their bytes on disk; of
+        // them, files that were there and did not read back as their name
+        // says, written again.
         int filesAdded = 0;
         std::uint64_t bytesAdded = 0;
+        int filesRepaired = 0;
     };
-    // Keeps `analysis` for stored row `trackId`, beside every different
-    // analysis of the same library kept for it before: a backup taken
-    // after Analyse again or Copy Beat Grids replaced the DJ's grid must
-    // not cost the grid an earlier backup kept. Its parts (each analysis
-    // file, or Engine's columns) are kept deflated under analysisDir() by
-    // the SHA-256 of their bytes, so a part is written once however many
-    // tracks, sticks and runs carry it. Throws where the row is not stored
-    // or a file cannot be written.
-    AnalysisIntake storeAnalysis(std::int64_t trackId, const BackedUpAnalysis &analysis);
-    // The newest analysis of `library` kept for the row; nullopt where
-    // there is none, or its parts cannot be read back whole.
-    std::optional<BackedUpAnalysis> analysisFor(std::int64_t trackId, const std::string &library);
-    // Every analysis of `library` kept for the row, the newest first.
-    std::vector<BackedUpAnalysis> analysisHistory(std::int64_t trackId, const std::string &library);
+
+    // One run's analyses, kept together: each part is written as it comes
+    // (not yet made durable), and commit() makes every part durable at
+    // once (one flush of the filesystem, else one per file) and then
+    // writes every record in one transaction. Parts written by a run that
+    // is not committed, or whose commit fails, and that no record names,
+    // are taken away again. Memory holds only the records' names, never
+    // the parts.
+    class AnalysisRun
+    {
+    public:
+        explicit AnalysisRun(MetadataStore &store);
+        ~AnalysisRun();
+        AnalysisRun(const AnalysisRun &) = delete;
+        AnalysisRun &operator=(const AnalysisRun &) = delete;
+
+        // `sourceStamp`: what the run compares next time to tell the files
+        // unchanged (anlzSetStamp()), kept with the record.
+        void add(std::int64_t trackId, const BackedUpAnalysis &analysis, const std::string &sourceStamp = {});
+        // Throws where the row is not stored or a part cannot be made
+        // durable; nothing of the run is then kept.
+        AnalysisIntake commit();
+        std::size_t pending() const;
+
+    private:
+        struct Pending;
+        void dropUnnamedParts();
+        MetadataStore &m_store;
+        std::vector<Pending> m_pending;
+        std::vector<std::filesystem::path> m_written;
+        std::vector<std::string> m_writtenShas;
+        std::map<std::string, bool> m_checked;
+        AnalysisIntake m_intake;
+        bool m_committed = false;
+    };
+
+    // One record kept. `rowTempo`, `audioBytes` and the mark are in the
+    // record's identity: the same files with another tempo or for another
+    // encoding of the audio are another record. A record kept while the
+    // audio's size was not known (0) takes the size on the first run that
+    // knows it.
+    AnalysisIntake storeAnalysis(std::int64_t trackId, const BackedUpAnalysis &analysis,
+                                 const std::string &sourceStamp = {});
+
+    // A record read back: Damaged where a part is missing or does not read
+    // back as its name says (`error` says which); never an older record in
+    // its place.
+    struct AnalysisLookup
+    {
+        enum class Status { None, Found, Damaged };
+        Status status = Status::None;
+        BackedUpAnalysis analysis;
+        std::string error;
+    };
+    // The newest record of `library` for the row.
+    AnalysisLookup analysisFor(std::int64_t trackId, const std::string &library);
+    // Every record of `library` for the row, the newest first, each Found
+    // or Damaged.
+    std::vector<AnalysisLookup> analysisHistory(std::int64_t trackId, const std::string &library);
+
+    // The newest record of each row and library, as a run compares it to
+    // skip what did not change (SkipAnalysisFilesUnchangedSinceLastRun).
+    struct NewestAnalysis
+    {
+        std::string sourceStamp;
+        std::optional<std::int64_t> rowTempo;
+        std::uint64_t audioBytes = 0;
+    };
+    std::map<std::pair<std::int64_t, std::string>, NewestAnalysis> newestAnalyses();
+
+    // Takes away the part files no record names (records go with their
+    // row, ON DELETE CASCADE) and leftovers of writes that never finished,
+    // each only once older than `minimumAge`, so a run still writing in
+    // another process keeps its own. Returns how many it took away.
+    int sweepAnalysisParts(std::chrono::seconds minimumAge = std::chrono::hours(1));
+
+    // Bytes of the analyses' parts on disk, for the page that says what the
+    // feature costs.
+    std::uint64_t analysisBytesOnDisk() const;
     // Where the analyses' parts live, derived from the database path.
     std::filesystem::path analysisDir() const;
 

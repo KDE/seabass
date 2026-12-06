@@ -121,6 +121,12 @@ struct CatalogRowRef
     // on a row that genuinely has no cues, and on anything that was
     // never collapsed, where Track::cues IS the row's own set.
     std::vector<CuePoint> cues;
+    // This row's own analysis file (Track::analysisFile) and tempo
+    // (Track::bpm), as its catalog holds them: Metadata Backup keeps each
+    // library's beat grid and waveforms (#149), and the folded Track
+    // carries only the first row's. Filled by collapseCatalogRows().
+    std::string analysisFile;
+    double bpm = 0.0;
 };
 
 // A track as read from either a rekordbox USB export or an Engine Library,

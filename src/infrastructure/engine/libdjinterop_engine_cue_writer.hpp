@@ -221,6 +221,39 @@ public:
                                                       const EngineAnalysisRestoreOptions &options = {}) override;
     LetPlayerAnalyseResult letPlayerAnalyseAgain(const std::string &trackSourceId, const std::string &keepKey,
                                                  bool previewOnly = false) override;
+
+    // Puts an analysis Metadata Backup kept (#149) on the row: the
+    // overview file at the row's own place first, then the columns in one
+    // transaction, so a failure leaves the row as it was (a column write
+    // that fails after the file is written puts the file back). The hook
+    // (setBeforeBeatGridWrite) is called before the first byte. Refused,
+    // nothing written, where the row has an overview file and the backup
+    // none: one is never taken away to make them match.
+    //
+    // `onRekordboxTimeline`: the backup was read off a row that carried the
+    // mark of Engine's rekordbox import (EngineCueBlobs::rekordboxImportMark),
+    // so its grid is on rekordbox's timeline (#50). The two marks decide:
+    // - a grid on Engine's timeline is written as any grid this writer
+    //   writes (writeColumns()): a marked row loses its mark and its cues
+    //   move onto Engine's timeline in the same transaction;
+    // - a grid on rekordbox's timeline onto a row that still carries the
+    //   mark is written as it is, the mark left on: the player then moves
+    //   grid and cues together on the first load, as it would have;
+    // - a grid on rekordbox's timeline onto a row without the mark (the
+    //   player has loaded it since) is moved onto Engine's timeline first,
+    //   by the shift the row's cues are moved by (knownShiftMsOf()); where
+    //   that shift is not known it is Refused.
+    struct BackedUpAnalysisPutBack
+    {
+        enum class Outcome { Written, AlreadyThere, Refused, UnsupportedSchema };
+        Outcome outcome = Outcome::Refused;
+        std::string reason;
+        // The grid was moved onto Engine's timeline by this many ms.
+        double shiftedMs = 0.0;
+    };
+    BackedUpAnalysisPutBack putBackAnalysis(const std::string &trackSourceId,
+                                            const application::EngineAnalysisColumns &columns,
+                                            bool onRekordboxTimeline, bool previewOnly = false);
     EngineAnalysisFacts engineAnalysisFacts(const std::string &trackSourceId, const std::string &keepKey) override;
 
     // The fingerprint of the row's grid as it stands, the one

@@ -8,7 +8,18 @@
 
 #include <sqlite3.h>
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <set>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -55,10 +66,12 @@ constexpr const char *Context = "metadata store";
 // Cues from an Engine row that carries the mark of Engine's rekordbox
 // import (Track::engineCuesOnRekordboxTimeline) are on rekordbox's
 // timeline as stored, and are NULL like any other catalog's.
-// 5 added the analyses table (#149): beat grids and waveforms, per
-// library, their parts kept under analysisDir(). Nothing to migrate: the
-// table is created empty like any other.
-constexpr int SchemaVersion = 5;
+// The analyses tables (#149) came later without a version of their own:
+// they are only added (CREATE TABLE IF NOT EXISTS), so every Seabass at 4
+// opens a store that has them, and this one gives them to a store that
+// has not. A new version would have every shipped Seabass move the store
+// aside.
+constexpr int SchemaVersion = 4;
 
 // Whether `table` has `column`, so a migration adds it only once: a
 // store whose version was put back by hand (or by a test) may have it.
@@ -614,25 +627,40 @@ void MetadataStore::openAndMigrate()
             position INTEGER NOT NULL DEFAULT -1
         );
     )sql");
-    // One row per distinct analysis of a library seen for a track (#149):
-    // never overwritten, so a backup taken after Seabass replaced a grid
-    // keeps the grid an earlier backup took. `parts` names each part by
-    // the SHA-256 of its bytes ("DAT=<sha> EXT=<sha>", "engine=<sha>"),
-    // record_sha is the SHA-256 of `parts`, seen_order says which was seen
-    // last (larger is later, across the whole table).
+    // Beat grids and waveforms (#149), see the header. One record per
+    // distinct analysis of a library seen for a track; content_sha is the
+    // SHA-256 of its parts' names and shas and of the row tempo and the
+    // mark beside them (row_tempo: hundredths of a BPM, NULL unknown;
+    // engine_rekordbox_timeline: Engine's grid on rekordbox's timeline);
+    // audio_bytes the audio file's size (0 unknown); seen_order says which
+    // was seen last (larger is later, across the whole table);
+    // source_stamp what the run compares to skip unchanged files.
     exec(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS analyses (
+            id INTEGER PRIMARY KEY,
             track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
             library TEXT NOT NULL,
-            record_sha TEXT NOT NULL,
-            parts TEXT NOT NULL,
+            content_sha TEXT NOT NULL,
             audio_bytes INTEGER NOT NULL DEFAULT 0,
+            row_tempo INTEGER,
+            engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
+            source_stamp TEXT NOT NULL DEFAULT '',
             first_seen TEXT NOT NULL,
             last_seen TEXT NOT NULL,
             seen_order INTEGER NOT NULL,
-            PRIMARY KEY (track_id, library, record_sha)
+            UNIQUE (track_id, library, content_sha, audio_bytes)
         );
     )sql");
+    exec(m_db, R"sql(
+        CREATE TABLE IF NOT EXISTS analysis_parts (
+            analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            sha TEXT NOT NULL,
+            PRIMARY KEY (analysis_id, name)
+        );
+    )sql");
+    exec(m_db, "CREATE INDEX IF NOT EXISTS analyses_by_track ON analyses(track_id, library, seen_order);");
+    exec(m_db, "CREATE INDEX IF NOT EXISTS analysis_parts_by_sha ON analysis_parts(sha);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_match_key ON tracks(match_key);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_fallback_key ON tracks(fallback_key);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS cues_by_track ON cues(track_id);");
@@ -757,6 +785,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
     const fs::path artwork = artworkDir();
 
     progress.start("Storing metadata", tracks.size());
+    summary.rowIds.assign(tracks.size(), 0);
     exec(m_db, "BEGIN IMMEDIATE");
     // Any throw between here and COMMIT must not leave the database in a
     // transaction; a ROLLBACK on an already-finished transaction is
@@ -1240,6 +1269,8 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             }
         }
 
+        summary.rowIds[i] = id;
+
         if (exists) {
             // Mutually exclusive, so the four counts add up to the
             // tracks seen. A track that both took something new and kept
@@ -1394,71 +1425,99 @@ fs::path MetadataStore::analysisDir() const
 namespace
 {
 
+// A part bigger than this is not one: an .EXT of an hour-long track is a
+// few MB. Checked before a damaged header asks for gigabytes.
+constexpr std::size_t MaxPartBytes = std::size_t(64) << 20;
+
+bool isSha(const std::string &sha)
+{
+    return sha.size() == 64
+           && std::all_of(sha.begin(), sha.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
 // A part's file: <sha>.z in a folder named by the sha's first two digits,
 // holding the part's length in bytes on the first line and then the bytes
 // deflated (zlib). Named by the SHA-256 of the bytes as they were, so a
-// part read back is checked against its own name.
+// part read back is checked against its own name. Throws on a name that is
+// not a sha: it goes into a path.
 fs::path analysisPartPath(const fs::path &dir, const std::string &sha)
 {
+    if (!isSha(sha)) {
+        throw std::runtime_error(std::string(Context) + ": \"" + sha + "\" does not name an analysis part");
+    }
     return dir / pathFromUtf8(sha.substr(0, 2)) / pathFromUtf8(sha + ".z");
 }
 
-struct PartIntake
+// The part's bytes, checked against its name; nullopt with *why where it
+// is not there or does not read back whole.
+std::optional<std::string> readAnalysisPart(const fs::path &dir, const std::string &sha, std::string *why)
 {
-    std::string sha;
-    bool written = false;
-    std::uint64_t bytesOnDisk = 0;
-};
-
-PartIntake keepAnalysisPart(const fs::path &dir, const std::string &bytes)
-{
-    PartIntake intake;
-    intake.sha = hashing::toHex(hashing::Sha256::of(bytes));
-    const fs::path path = analysisPartPath(dir, intake.sha);
-    std::error_code ec;
-    if (fs::exists(path, ec)) {
-        return intake;
-    }
-    fs::create_directories(path.parent_path(), ec);
-    const std::string file = std::to_string(bytes.size()) + "\n" + compression::compress(bytes);
-    if (!writeFileDurablyAtomic(pathToUtf8(path), file)) {
-        throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path));
-    }
-    intake.written = true;
-    intake.bytesOnDisk = file.size();
-    return intake;
-}
-
-std::optional<std::string> readAnalysisPart(const fs::path &dir, const std::string &sha)
-{
-    if (sha.size() != 64) {
+    if (!isSha(sha)) {
+        *why = "a part named \"" + sha + "\", which is no sha";
         return std::nullopt;
     }
-    const std::string file = readWholeFile(analysisPartPath(dir, sha));
+    const fs::path path = analysisPartPath(dir, sha);
+    std::error_code ec;
+    if (!fs::exists(path, ec)) {
+        *why = "part " + sha + " is missing";
+        return std::nullopt;
+    }
+    const std::string file = readWholeFile(path);
     const std::size_t newline = file.find('\n');
-    if (newline == std::string::npos || newline == 0) {
+    if (newline == std::string::npos || newline == 0 || newline > 9) {
+        *why = "part " + sha + " has no length it could hold";
         return std::nullopt;
     }
     std::size_t size = 0;
     for (std::size_t i = 0; i < newline; ++i) {
         if (file[i] < '0' || file[i] > '9') {
+            *why = "part " + sha + " has no length it could hold";
             return std::nullopt;
         }
         size = size * 10 + static_cast<std::size_t>(file[i] - '0');
     }
+    if (size > MaxPartBytes) {
+        *why = "part " + sha + " says it is " + std::to_string(size) + " bytes, more than any part is";
+        return std::nullopt;
+    }
     std::string bytes;
     try {
         bytes = size == 0 ? std::string() : compression::decompress(file.substr(newline + 1), size);
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        *why = "part " + sha + " cannot be inflated (" + e.what() + ")";
         return std::nullopt;
     }
     if (bytes.size() != size || hashing::toHex(hashing::Sha256::of(bytes)) != sha) {
+        *why = "part " + sha + " does not read back as its name says";
         return std::nullopt;
     }
     return bytes;
 }
 
-// The part name of Engine's columns in `parts`.
+// Makes the file's bytes durable where the filesystem as a whole cannot be
+// flushed (Windows).
+bool syncFile(const fs::path &path)
+{
+#if defined(_WIN32)
+    const int fd = ::_wopen(path.wstring().c_str(), _O_RDWR | _O_BINARY);
+    if (fd < 0) {
+        return false;
+    }
+    const bool ok = ::_commit(fd) == 0;
+    ::_close(fd);
+    return ok;
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    const bool ok = ::fsync(fd) == 0;
+    ::close(fd);
+    return ok;
+#endif
+}
+
+// The part name of Engine's columns.
 constexpr const char *EnginePart = "engine";
 // What the kept Engine analysis format asks of an entry it holds, which
 // says nothing here: the store keeps the columns, not a stick's entry.
@@ -1475,162 +1534,429 @@ std::vector<std::pair<std::string, std::string>> partsOf(const BackedUpAnalysis 
         application::KeptEngineAnalysis entry;
         entry.pathKey = EnginePartKey;
         entry.original = *analysis.engineColumns;
+        // The row's place for its overview file is the row's, not the
+        // analysis's: kept, the same analysis of another row would be a
+        // record of its own.
+        entry.original.overviewFileRelativePath.clear();
         parts.emplace_back(EnginePart, serializeKeptEngineAnalysis(entry));
     }
     return parts;
 }
 
-std::optional<BackedUpAnalysis> analysisFromParts(const fs::path &dir, const std::string &library,
-                                                  const std::string &parts, std::uint64_t audioBytes)
+std::string contentShaOf(const std::vector<std::pair<std::string, std::string>> &named,
+                         const BackedUpAnalysis &analysis)
 {
-    BackedUpAnalysis analysis;
-    analysis.library = library;
-    analysis.audioBytes = audioBytes;
-    std::size_t at = 0;
-    while (at < parts.size()) {
-        std::size_t end = parts.find(' ', at);
-        if (end == std::string::npos) {
-            end = parts.size();
-        }
-        const std::string item = parts.substr(at, end - at);
-        at = end + 1;
-        const std::size_t equals = item.find('=');
-        if (equals == std::string::npos) {
-            return std::nullopt;
-        }
-        const std::string name = item.substr(0, equals);
-        const auto bytes = readAnalysisPart(dir, item.substr(equals + 1));
+    std::string identity;
+    for (const auto &[name, sha] : named) {
+        identity += name + "=" + sha + "\n";
+    }
+    identity += "tempo=" + (analysis.rowTempo ? std::to_string(*analysis.rowTempo) : std::string("-")) + "\n";
+    identity += std::string("rekordboxTimeline=") + (analysis.engineOnRekordboxTimeline ? "1" : "0");
+    return hashing::toHex(hashing::Sha256::of(identity));
+}
+
+// The record `id` read back, its parts checked.
+MetadataStore::AnalysisLookup lookupRecord(sqlite3 *db, const fs::path &dir, std::int64_t id,
+                                           const std::string &library, Stmt &row)
+{
+    using Status = MetadataStore::AnalysisLookup::Status;
+    MetadataStore::AnalysisLookup lookup;
+    lookup.analysis.library = library;
+    lookup.analysis.audioBytes = static_cast<std::uint64_t>(row.columnInt64(1));
+    if (!row.columnIsNull(2)) {
+        lookup.analysis.rowTempo = row.columnInt64(2);
+    }
+    lookup.analysis.engineOnRekordboxTimeline = row.columnInt(3) != 0;
+    const auto damaged = [&](const std::string &why) {
+        lookup.status = Status::Damaged;
+        lookup.error = why;
+        return lookup;
+    };
+    Stmt parts(db, "SELECT name, sha FROM analysis_parts WHERE analysis_id = ? ORDER BY name");
+    parts.bindInt64(1, id);
+    bool any = false;
+    while (parts.step()) {
+        any = true;
+        const std::string name = parts.columnText(0);
+        std::string why;
+        const auto bytes = readAnalysisPart(dir, parts.columnText(1), &why);
         if (!bytes) {
-            return std::nullopt;
+            return damaged(name + ": " + why);
         }
         if (name == EnginePart) {
             const auto found = parseKeptEngineAnalysis(*bytes);
             if (found.status != application::KeptEngineAnalysisLookup::Status::Found) {
-                return std::nullopt;
+                return damaged(name + ": the columns kept cannot be read");
             }
-            analysis.engineColumns = found.entry.original;
+            lookup.analysis.engineColumns = found.entry.original;
         } else {
-            analysis.anlzFiles[name] = *bytes;
+            lookup.analysis.anlzFiles[name] = *bytes;
         }
     }
-    if (analysis.anlzFiles.empty() && !analysis.engineColumns) {
-        return std::nullopt;
+    if (!any) {
+        return damaged("the record names no part");
     }
-    return analysis;
+    lookup.status = Status::Found;
+    return lookup;
 }
 
 }  // namespace
 
-MetadataStore::AnalysisIntake MetadataStore::storeAnalysis(std::int64_t trackId, const BackedUpAnalysis &analysis)
+struct MetadataStore::AnalysisRun::Pending
 {
-    AnalysisIntake intake;
-    {
-        Stmt row(m_db, "SELECT 1 FROM tracks WHERE id = ?");
-        row.bindInt64(1, trackId);
-        if (!row.step()) {
-            throw std::runtime_error(std::string(Context) + ": no stored track " + std::to_string(trackId)
-                                     + " to keep an analysis for");
+    std::int64_t trackId = 0;
+    std::string library;
+    std::vector<std::pair<std::string, std::string>> parts;  // name, sha
+    std::string contentSha;
+    std::uint64_t audioBytes = 0;
+    std::optional<std::int64_t> rowTempo;
+    bool rekordboxTimeline = false;
+    std::string sourceStamp;
+};
+
+MetadataStore::AnalysisRun::AnalysisRun(MetadataStore &store) : m_store(store) {}
+
+std::size_t MetadataStore::AnalysisRun::pending() const
+{
+    return m_pending.size();
+}
+
+MetadataStore::AnalysisRun::~AnalysisRun()
+{
+    if (!m_committed) {
+        try {
+            dropUnnamedParts();
+        } catch (...) {
+            // The sweep takes them later.
         }
     }
+}
+
+void MetadataStore::AnalysisRun::dropUnnamedParts()
+{
+    for (std::size_t i = 0; i < m_written.size(); ++i) {
+        Stmt named(m_store.m_db, "SELECT 1 FROM analysis_parts WHERE sha = ? LIMIT 1");
+        named.bind(1, m_writtenShas[i]);
+        if (!named.step()) {
+            std::error_code ec;
+            fs::remove(m_written[i], ec);
+        }
+    }
+    m_written.clear();
+    m_writtenShas.clear();
+}
+
+void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysis &analysis,
+                                     const std::string &sourceStamp)
+{
     if (analysis.library.empty()) {
         throw std::runtime_error(std::string(Context) + ": an analysis of no library");
     }
-    const fs::path dir = analysisDir();
-    std::string parts;
+    const fs::path dir = m_store.analysisDir();
+    Pending pending;
+    pending.trackId = trackId;
+    pending.library = analysis.library;
+    pending.audioBytes = analysis.audioBytes;
+    pending.rowTempo = analysis.rowTempo;
+    pending.rekordboxTimeline = analysis.engineOnRekordboxTimeline;
+    pending.sourceStamp = sourceStamp;
+    static std::atomic<std::uint64_t> serial{0};
     for (const auto &[name, bytes] : partsOf(analysis)) {
-        const PartIntake part = keepAnalysisPart(dir, bytes);
-        if (part.written) {
-            intake.filesAdded++;
-            intake.bytesAdded += part.bytesOnDisk;
+        const std::string sha = hashing::toHex(hashing::Sha256::of(bytes));
+        pending.parts.emplace_back(name, sha);
+        if (m_checked.count(sha)) {
+            continue;
         }
-        parts += (parts.empty() ? "" : " ") + name + "=" + part.sha;
-    }
-    if (parts.empty()) {
-        return intake;
-    }
-    const std::string recordSha = hashing::toHex(hashing::Sha256::of(parts));
-    const std::string now = isoTimestampUtc();
-
-    std::string newestRecord;
-    {
-        Stmt newest(m_db, "SELECT record_sha FROM analyses WHERE track_id = ? AND library = ? "
-                          "ORDER BY seen_order DESC LIMIT 1");
-        newest.bindInt64(1, trackId);
-        newest.bind(2, analysis.library);
-        if (newest.step()) {
-            newestRecord = newest.columnText(0);
+        const fs::path path = analysisPartPath(dir, sha);
+        std::error_code ec;
+        const bool there = fs::exists(path, ec);
+        std::string why;
+        // A part already there is trusted only once it reads back as its
+        // name says: a record naming a damaged one would be damaged too.
+        if (there && readAnalysisPart(dir, sha, &why)) {
+            m_checked[sha] = true;
+            continue;
         }
-    }
-    if (newestRecord == recordSha) {
-        // The newest already: nothing to say about it that it does not say.
-        return intake;
-    }
-    std::int64_t order = 1;
-    {
-        Stmt next(m_db, "SELECT COALESCE(MAX(seen_order), 0) + 1 FROM analyses");
-        if (next.step()) {
-            order = next.columnInt64(0);
+        fs::create_directories(path.parent_path(), ec);
+        const std::string file = std::to_string(bytes.size()) + "\n" + compression::compress(bytes);
+        // Written under a name of its own, then renamed: two runs writing
+        // the same part never write one file.
+        fs::path temporary = path;
+        temporary += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-"
+                     + std::to_string(serial++);
+        {
+            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+            out.write(file.data(), static_cast<std::streamsize>(file.size()));
+            out.close();
+            if (!out) {
+                fs::remove(temporary, ec);
+                throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(temporary));
+            }
         }
+        fs::rename(temporary, path, ec);
+        if (ec) {
+            // Windows will not rename onto a file that is there.
+            std::error_code removeEc;
+            fs::remove(path, removeEc);
+            ec.clear();
+            fs::rename(temporary, path, ec);
+            if (ec) {
+                fs::remove(temporary, removeEc);
+                throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path) + ": "
+                                         + ec.message());
+            }
+        }
+        m_written.push_back(path);
+        m_writtenShas.push_back(sha);
+        m_checked[sha] = true;
+        m_intake.filesAdded++;
+        m_intake.bytesAdded += file.size();
+        m_intake.filesRepaired += there ? 1 : 0;
     }
-    Stmt existing(m_db, "SELECT 1 FROM analyses WHERE track_id = ? AND library = ? AND record_sha = ?");
-    existing.bindInt64(1, trackId);
-    existing.bind(2, analysis.library);
-    existing.bind(3, recordSha);
-    if (existing.step()) {
-        Stmt seen(m_db, "UPDATE analyses SET last_seen = ?, seen_order = ? WHERE track_id = ? AND library = ? "
-                        "AND record_sha = ?");
-        seen.bind(1, now);
-        seen.bindInt64(2, order);
-        seen.bindInt64(3, trackId);
-        seen.bind(4, analysis.library);
-        seen.bind(5, recordSha);
-        seen.run();
-        return intake;
+    if (pending.parts.empty()) {
+        return;
     }
-    Stmt insert(m_db, "INSERT INTO analyses (track_id, library, record_sha, parts, audio_bytes, first_seen, "
-                      "last_seen, seen_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-    insert.bindInt64(1, trackId);
-    insert.bind(2, analysis.library);
-    insert.bind(3, recordSha);
-    insert.bind(4, parts);
-    insert.bindInt64(5, static_cast<sqlite3_int64>(analysis.audioBytes));
-    insert.bind(6, now);
-    insert.bind(7, now);
-    insert.bindInt64(8, order);
-    insert.run();
-    intake.added = true;
-    return intake;
+    pending.contentSha = contentShaOf(pending.parts, analysis);
+    m_pending.push_back(std::move(pending));
 }
 
-std::optional<BackedUpAnalysis> MetadataStore::analysisFor(std::int64_t trackId, const std::string &library)
+MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
 {
-    Stmt newest(m_db, "SELECT parts, audio_bytes FROM analyses WHERE track_id = ? AND library = ? "
-                      "ORDER BY seen_order DESC LIMIT 1");
+    sqlite3 *db = m_store.m_db;
+    try {
+        // Every part durable before a record names it: one flush of the
+        // filesystem, or one per file where there is no such call.
+        if (!m_written.empty() && !flushFilesystemOf(pathToUtf8(m_store.analysisDir()))) {
+            std::set<fs::path> dirs;
+            for (const fs::path &path : m_written) {
+                if (!syncFile(path)) {
+                    throw std::runtime_error(std::string(Context) + ": cannot make " + pathToUtf8(path) + " durable");
+                }
+                dirs.insert(path.parent_path());
+            }
+            for (const fs::path &dir : dirs) {
+                fsyncDirectoryContaining(pathToUtf8(dir / "x"));
+            }
+        }
+        exec(db, "BEGIN IMMEDIATE");
+        struct RollbackGuard
+        {
+            sqlite3 *db;
+            bool committed = false;
+            ~RollbackGuard()
+            {
+                if (!committed) {
+                    sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+                }
+            }
+        } guard{db};
+        const std::string now = isoTimestampUtc();
+        std::int64_t order = 1;
+        {
+            Stmt next(db, "SELECT COALESCE(MAX(seen_order), 0) + 1 FROM analyses");
+            if (next.step()) {
+                order = next.columnInt64(0);
+            }
+        }
+        for (const Pending &p : m_pending) {
+            {
+                Stmt row(db, "SELECT 1 FROM tracks WHERE id = ?");
+                row.bindInt64(1, p.trackId);
+                if (!row.step()) {
+                    throw std::runtime_error(std::string(Context) + ": no stored track " + std::to_string(p.trackId)
+                                             + " to keep an analysis for");
+                }
+            }
+            std::int64_t newestId = 0;
+            {
+                Stmt newest(db, "SELECT id FROM analyses WHERE track_id = ? AND library = ? "
+                                "ORDER BY seen_order DESC LIMIT 1");
+                newest.bindInt64(1, p.trackId);
+                newest.bind(2, p.library);
+                if (newest.step()) {
+                    newestId = newest.columnInt64(0);
+                }
+            }
+            // The record this is: the same content for the same audio; else
+            // one kept while the audio's size was not known, which takes it
+            // now; else, with no size known now, the newest of the same
+            // content.
+            std::int64_t sameId = 0;
+            std::uint64_t sameBytes = 0;
+            {
+                Stmt same(db, "SELECT id, audio_bytes FROM analyses WHERE track_id = ? AND library = ? "
+                              "AND content_sha = ? ORDER BY (audio_bytes = ?) DESC, (audio_bytes = 0) DESC, "
+                              "seen_order DESC");
+                same.bindInt64(1, p.trackId);
+                same.bind(2, p.library);
+                same.bind(3, p.contentSha);
+                same.bindInt64(4, static_cast<sqlite3_int64>(p.audioBytes));
+                while (same.step()) {
+                    const auto bytes = static_cast<std::uint64_t>(same.columnInt64(1));
+                    if (bytes == p.audioBytes || bytes == 0 || p.audioBytes == 0) {
+                        sameId = same.columnInt64(0);
+                        sameBytes = bytes;
+                        break;
+                    }
+                }
+            }
+            if (sameId != 0) {
+                Stmt seen(db, "UPDATE analyses SET last_seen = ?, source_stamp = ?, audio_bytes = ?, "
+                              "seen_order = CASE WHEN id = ? THEN seen_order ELSE ? END WHERE id = ?");
+                seen.bind(1, now);
+                seen.bind(2, p.sourceStamp);
+                seen.bindInt64(3, static_cast<sqlite3_int64>(p.audioBytes != 0 ? p.audioBytes : sameBytes));
+                seen.bindInt64(4, newestId);
+                seen.bindInt64(5, order++);
+                seen.bindInt64(6, sameId);
+                seen.run();
+                continue;
+            }
+            Stmt insert(db, "INSERT INTO analyses (track_id, library, content_sha, audio_bytes, row_tempo, "
+                            "engine_rekordbox_timeline, source_stamp, first_seen, last_seen, seen_order) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            insert.bindInt64(1, p.trackId);
+            insert.bind(2, p.library);
+            insert.bind(3, p.contentSha);
+            insert.bindInt64(4, static_cast<sqlite3_int64>(p.audioBytes));
+            if (p.rowTempo) {
+                insert.bindInt64(5, *p.rowTempo);
+            } else {
+                insert.bindNull(5);
+            }
+            insert.bind(6, p.rekordboxTimeline ? 1 : 0);
+            insert.bind(7, p.sourceStamp);
+            insert.bind(8, now);
+            insert.bind(9, now);
+            insert.bindInt64(10, order++);
+            insert.run();
+            const std::int64_t id = sqlite3_last_insert_rowid(db);
+            for (const auto &[name, sha] : p.parts) {
+                Stmt part(db, "INSERT INTO analysis_parts (analysis_id, name, sha) VALUES (?, ?, ?)");
+                part.bindInt64(1, id);
+                part.bind(2, name);
+                part.bind(3, sha);
+                part.run();
+            }
+            m_intake.added = true;
+            m_intake.recordsAdded++;
+        }
+        exec(db, "COMMIT");
+        guard.committed = true;
+    } catch (...) {
+        dropUnnamedParts();
+        m_pending.clear();
+        m_committed = true;
+        throw;
+    }
+    m_committed = true;
+    m_pending.clear();
+    m_written.clear();
+    m_writtenShas.clear();
+    return m_intake;
+}
+
+MetadataStore::AnalysisIntake MetadataStore::storeAnalysis(std::int64_t trackId, const BackedUpAnalysis &analysis,
+                                                           const std::string &sourceStamp)
+{
+    AnalysisRun run(*this);
+    run.add(trackId, analysis, sourceStamp);
+    return run.commit();
+}
+
+std::uint64_t MetadataStore::analysisBytesOnDisk() const
+{
+    std::error_code ec;
+    std::uint64_t total = 0;
+    for (auto it = fs::recursive_directory_iterator(analysisDir(), ec); !ec && it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        std::error_code sizeEc;
+        if (it->is_regular_file(sizeEc)) {
+            total += it->file_size(sizeEc);
+        }
+    }
+    return total;
+}
+
+MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library)
+{
+    Stmt newest(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline FROM analyses "
+                      "WHERE track_id = ? AND library = ? ORDER BY seen_order DESC LIMIT 1");
     newest.bindInt64(1, trackId);
     newest.bind(2, library);
     if (!newest.step()) {
-        return std::nullopt;
+        return {};
     }
     // Not an older one where the newest cannot be read: that would put
     // back a grid the DJ has since replaced, without saying so.
-    return analysisFromParts(analysisDir(), library, newest.columnText(0),
-                             static_cast<std::uint64_t>(newest.columnInt64(1)));
+    return lookupRecord(m_db, analysisDir(), newest.columnInt64(0), library, newest);
 }
 
-std::vector<BackedUpAnalysis> MetadataStore::analysisHistory(std::int64_t trackId, const std::string &library)
+std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::int64_t trackId,
+                                                                          const std::string &library)
 {
-    std::vector<BackedUpAnalysis> history;
-    Stmt all(m_db, "SELECT parts, audio_bytes FROM analyses WHERE track_id = ? AND library = ? "
-                   "ORDER BY seen_order DESC");
+    std::vector<AnalysisLookup> history;
+    Stmt all(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline FROM analyses "
+                   "WHERE track_id = ? AND library = ? ORDER BY seen_order DESC");
     all.bindInt64(1, trackId);
     all.bind(2, library);
     while (all.step()) {
-        if (auto analysis = analysisFromParts(analysisDir(), library, all.columnText(0),
-                                              static_cast<std::uint64_t>(all.columnInt64(1)))) {
-            history.push_back(std::move(*analysis));
-        }
+        history.push_back(lookupRecord(m_db, analysisDir(), all.columnInt64(0), library, all));
     }
     return history;
+}
+
+std::map<std::pair<std::int64_t, std::string>, MetadataStore::NewestAnalysis> MetadataStore::newestAnalyses()
+{
+    std::map<std::pair<std::int64_t, std::string>, NewestAnalysis> newest;
+    Stmt all(m_db, "SELECT a.track_id, a.library, a.source_stamp, a.row_tempo, a.audio_bytes FROM analyses a "
+                   "WHERE a.seen_order = (SELECT MAX(b.seen_order) FROM analyses b WHERE b.track_id = a.track_id "
+                   "AND b.library = a.library)");
+    while (all.step()) {
+        NewestAnalysis one;
+        one.sourceStamp = all.columnText(2);
+        if (!all.columnIsNull(3)) {
+            one.rowTempo = all.columnInt64(3);
+        }
+        one.audioBytes = static_cast<std::uint64_t>(all.columnInt64(4));
+        newest[{all.columnInt64(0), all.columnText(1)}] = std::move(one);
+    }
+    return newest;
+}
+
+int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
+{
+    std::set<std::string> named;
+    {
+        Stmt all(m_db, "SELECT DISTINCT sha FROM analysis_parts");
+        while (all.step()) {
+            named.insert(all.columnText(0));
+        }
+    }
+    const auto cutoff = fs::file_time_type::clock::now() - minimumAge;
+    int removed = 0;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(analysisDir(), ec); !ec && it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        std::error_code entryEc;
+        if (!it->is_regular_file(entryEc)) {
+            continue;
+        }
+        const std::string name = pathToUtf8(it->path().filename());
+        const bool part = name.size() == 66 && name.compare(64, 2, ".z") == 0 && isSha(name.substr(0, 64));
+        const bool leftover = name.find(".z.tmp-") != std::string::npos;
+        if (!(part && !named.count(name.substr(0, 64))) && !leftover) {
+            continue;
+        }
+        const auto time = it->last_write_time(entryEc);
+        if (entryEc || time > cutoff) {
+            continue;
+        }
+        if (fs::remove(it->path(), entryEc)) {
+            removed++;
+        }
+    }
+    return removed;
 }
 
 std::vector<Track> MetadataStore::readAll()

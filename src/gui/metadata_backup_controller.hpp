@@ -23,6 +23,7 @@
 #include "domain/metadata_backup_plan.hpp"
 #include "gui/metadata_backup_proposal_model.hpp"
 #include "gui/qt_progress_reporter.hpp"
+#include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 
 namespace seabass::gui
@@ -125,6 +126,8 @@ struct MetadataBackupTaskResult
     bool succeeded = false;
     QString errorMessage;
     infrastructure::local::MetadataBackupSummary summary;
+    // The beat grids and waveforms kept beside the rows (#149).
+    infrastructure::local::AnalysisBackupSummary analyses;
     // The store's bar, for the re-read that follows to continue.
     std::optional<ContinuedBar> bar;
     // Catalogs that were read, and catalogs present but unreadable. A

@@ -1156,7 +1156,7 @@ int main()
         }
 
         fs::path beside = oldDb;
-        beside += ".before-schema-5";
+        beside += ".before-schema-4";
         fs::create_symlink(oldDb.parent_path() / "no-such-folder" / "somewhere.db", beside);
 
         bool refused = false;
@@ -1237,7 +1237,7 @@ int main()
             sqlite3 *raw = nullptr;
             assert(sqlite3_open(pathToUtf8(newerDb).c_str(), &raw) == SQLITE_OK);
             assert(sqlite3_exec(raw, "CREATE TABLE schema_version (version INTEGER NOT NULL);"
-                                     "INSERT INTO schema_version (version) VALUES (6);"
+                                     "INSERT INTO schema_version (version) VALUES (5);"
                                      "CREATE TABLE future_things (x TEXT);"
                                      "INSERT INTO future_things (x) VALUES ('from a later build');",
                                 nullptr, nullptr, nullptr)
@@ -1253,7 +1253,7 @@ int main()
         int superseded = 0;
         for (const auto &entry : fs::directory_iterator(newerDb.parent_path())) {
             const std::string name = pathToUtf8(entry.path().filename());
-            if (name.rfind("metadata.db.superseded-6-", 0) == 0) {
+            if (name.rfind("metadata.db.superseded-5-", 0) == 0) {
                 ++superseded;
                 std::ifstream aside(entry.path(), std::ios::binary);
                 const std::string asideBytes((std::istreambuf_iterator<char>(aside)),
@@ -1386,7 +1386,7 @@ int main()
         assert(version == 2 && "the version bump was rolled back with the rest");
         assert(cueRows == 2 && "and so was every deletion");
         fs::path beside = oldDb;
-        beside += ".before-schema-5";
+        beside += ".before-schema-4";
         assert(fs::exists(beside));
 
         MetadataStore reopened(oldDb);
