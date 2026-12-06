@@ -123,17 +123,83 @@ std::optional<BackedUpAnalysis> readEngineAnalysisForBackup(const fs::path &engi
     }
 }
 
-// Not written yet: the tests say what these do.
-bool writeBackAnlzAnalysis(const fs::path &, const std::string &, const BackedUpAnalysis &, std::string *error)
+bool writeBackAnlzAnalysis(const fs::path &pioneerRoot, const std::string &analyzePath,
+                           const BackedUpAnalysis &analysis, std::string *error)
 {
-    *error = "not written yet";
-    return false;
+    error->clear();
+    if (analyzePath.empty() || analysis.anlzFiles.empty()) {
+        *error = "nothing to put back";
+        return false;
+    }
+    try {
+        for (const char *extension : AnlzExtensions) {
+            const auto kept = analysis.anlzFiles.find(extension);
+            if (kept == analysis.anlzFiles.end()) {
+                continue;
+            }
+            const fs::path path = anlzPath(pioneerRoot, analyzePath, extension);
+            const std::string file = pathToUtf8(path);
+            const rekordbox::AnlzFile original = rekordbox::AnlzFile::fromBytes(kept->second, file);
+            std::error_code ec;
+            if (fs::exists(path, ec)) {
+                const rekordbox::AnlzFile current = rekordbox::AnlzFile::readRaw(file);
+                rekordbox::restoreAnlzAnalysis(original, current).writeRaw(file);
+            } else {
+                fs::create_directories(path.parent_path(), ec);
+                if (ec) {
+                    throw std::runtime_error("cannot make " + pathToUtf8(path.parent_path()) + ": " + ec.message());
+                }
+                original.writeRaw(file);
+            }
+        }
+        return true;
+    } catch (const std::exception &e) {
+        *error = e.what();
+        return false;
+    }
 }
 
-bool writeBackEngineAnalysis(const fs::path &, std::int64_t, const BackedUpAnalysis &, std::string *error)
+bool writeBackEngineAnalysis(const fs::path &engineLibraryDir, std::int64_t trackId, const BackedUpAnalysis &analysis,
+                             std::string *error)
 {
-    *error = "not written yet";
-    return false;
+    error->clear();
+    if (!analysis.engineColumns) {
+        *error = "nothing to put back";
+        return false;
+    }
+    const application::EngineAnalysisColumns &columns = *analysis.engineColumns;
+    try {
+        // The row's own place for its overview file, not the one the
+        // backup was read from: a new export can give the track another id.
+        const auto row = engine::readEngineAnalysisRow(engineDatabase(engineLibraryDir), trackId, error);
+        if (!row) {
+            return false;
+        }
+        if (!engine::writeEngineAnalysisColumns(engineDatabase(engineLibraryDir), trackId, columns, error)) {
+            return false;
+        }
+        const fs::path overview =
+            engineLibraryDir / pathFromUtf8(engine::engineOverviewFileRelativePath(row->libraryUuid, trackId));
+        if (columns.overviewFile) {
+            std::error_code ec;
+            fs::create_directories(overview.parent_path(), ec);
+            if (!writeFileDurablyAtomic(pathToUtf8(overview), *columns.overviewFile)) {
+                *error = "cannot write " + pathToUtf8(overview);
+                return false;
+            }
+        } else {
+            std::error_code ec;
+            fs::remove(overview, ec);
+            if (ec) {
+                *error = "cannot remove " + pathToUtf8(overview) + ": " + ec.message();
+                return false;
+            }
+        }
+        return true;
+    } catch (const std::exception &e) {
+        *error = e.what();
+        return false;
+    }
 }
 
 }  // namespace seabass::infrastructure::local
