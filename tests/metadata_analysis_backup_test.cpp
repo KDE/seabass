@@ -413,8 +413,8 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
         return;
     }
     check(replaced.cueLists == original.cueLists, library + ": the replacement left the cue lists alone");
-    if (!require(local::writeBackAnlzAnalysis(s.pioneer, analyzePath, *kept, &error),
-                 library + ": the analysis is put back: " + error)) {
+    const bool putBack = local::writeBackAnlzAnalysis(s.pioneer, analyzePath, *kept, &error);
+    if (!require(putBack, library + ": the analysis is put back: " + error)) {
         return;
     }
     const AnlzState restored = anlzStateOnStick(s, analyzePath);
@@ -431,8 +431,8 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
             fs::remove(anlzFile(s, analyzePath, extension));
         }
         check(anlzStateOnStick(s, analyzePath).beats.empty(), library + ": the files are gone");
-        if (require(local::writeBackAnlzAnalysis(s.pioneer, analyzePath, *kept, &error),
-                    library + ": the analysis is put back where there was none: " + error)) {
+        const bool putBackWhole = local::writeBackAnlzAnalysis(s.pioneer, analyzePath, *kept, &error);
+        if (require(putBackWhole, library + ": the analysis is put back where there was none: " + error)) {
             const AnlzState whole = anlzStateOnStick(s, analyzePath);
             check(whole.bytes == original.bytes, library + ": every file as it was kept");
             check(sameBeats(whole.beats, original.beats), library + ": with the original grid");
@@ -543,14 +543,17 @@ void engineCases(const fs::path &fixture)
         return;
     }
     check(*kept == *read, "engine: as it was read");
-    check(sameBeats(infrastructure::engine::beatGridOfColumns(*kept->engineColumns).beats,
-                    infrastructure::engine::readBeatGrid(pathToUtf8(s.engine), std::to_string(id))),
+    // Decoded from the columns both: readBeatGrid() ends the grid at the
+    // row's Track.length, which is not part of the analysis.
+    const auto keptGrid = infrastructure::engine::beatGridOfColumns(*kept->engineColumns).beats;
+    check(keptGrid.size() >= 8
+              && sameBeats(keptGrid, infrastructure::engine::beatGridOfColumns(original.columns).beats),
           "engine: the kept grid is the stick's");
 
     // 2. Round trip: another row's analysis put on the row, then ours back.
     const EngineState other = engineStateOnStick(s, otherId);
-    if (!require(infrastructure::engine::writeEngineAnalysisColumns(engineDatabase(s), id, other.columns, &error),
-                 "engine: another row's analysis written over the row: " + error)) {
+    const bool replacedRow = infrastructure::engine::writeEngineAnalysisColumns(engineDatabase(s), id, other.columns, &error);
+    if (!require(replacedRow, "engine: another row's analysis written over the row: " + error)) {
         return;
     }
     {
@@ -562,8 +565,8 @@ void engineCases(const fs::path &fixture)
     if (!require(!sameBeats(replaced.analysis.beats, original.analysis.beats), "engine: the row's grid was replaced")) {
         return;
     }
-    if (!require(local::writeBackEngineAnalysis(s.engine, id, *kept, &error),
-                 "engine: the analysis is put back: " + error)) {
+    const bool putBack = local::writeBackEngineAnalysis(s.engine, id, *kept, &error);
+    if (!require(putBack, "engine: the analysis is put back: " + error)) {
         return;
     }
     const EngineState restored = engineStateOnStick(s, id);

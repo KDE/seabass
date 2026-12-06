@@ -21,7 +21,10 @@
 #include "domain/junk_cue.hpp"
 #include "domain/metadata_merge.hpp"
 #include "domain/track_matching.hpp"
+#include "infrastructure/compression/zlib_compressor.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -52,7 +55,10 @@ constexpr const char *Context = "metadata store";
 // Cues from an Engine row that carries the mark of Engine's rekordbox
 // import (Track::engineCuesOnRekordboxTimeline) are on rekordbox's
 // timeline as stored, and are NULL like any other catalog's.
-constexpr int SchemaVersion = 4;
+// 5 added the analyses table (#149): beat grids and waveforms, per
+// library, their parts kept under analysisDir(). Nothing to migrate: the
+// table is created empty like any other.
+constexpr int SchemaVersion = 5;
 
 // Whether `table` has `column`, so a migration adds it only once: a
 // store whose version was put back by hand (or by a test) may have it.
@@ -606,6 +612,25 @@ void MetadataStore::openAndMigrate()
             track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
             position INTEGER NOT NULL DEFAULT -1
+        );
+    )sql");
+    // One row per distinct analysis of a library seen for a track (#149):
+    // never overwritten, so a backup taken after Seabass replaced a grid
+    // keeps the grid an earlier backup took. `parts` names each part by
+    // the SHA-256 of its bytes ("DAT=<sha> EXT=<sha>", "engine=<sha>"),
+    // record_sha is the SHA-256 of `parts`, seen_order says which was seen
+    // last (larger is later, across the whole table).
+    exec(m_db, R"sql(
+        CREATE TABLE IF NOT EXISTS analyses (
+            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            library TEXT NOT NULL,
+            record_sha TEXT NOT NULL,
+            parts TEXT NOT NULL,
+            audio_bytes INTEGER NOT NULL DEFAULT 0,
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            seen_order INTEGER NOT NULL,
+            PRIMARY KEY (track_id, library, record_sha)
         );
     )sql");
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_match_key ON tracks(match_key);");
@@ -1366,20 +1391,246 @@ fs::path MetadataStore::analysisDir() const
     return m_databasePath.parent_path() / "analysis";
 }
 
-// Not written yet: the tests say what these do.
-MetadataStore::AnalysisIntake MetadataStore::storeAnalysis(std::int64_t, const BackedUpAnalysis &)
+namespace
 {
-    return {};
+
+// A part's file: <sha>.z in a folder named by the sha's first two digits,
+// holding the part's length in bytes on the first line and then the bytes
+// deflated (zlib). Named by the SHA-256 of the bytes as they were, so a
+// part read back is checked against its own name.
+fs::path analysisPartPath(const fs::path &dir, const std::string &sha)
+{
+    return dir / pathFromUtf8(sha.substr(0, 2)) / pathFromUtf8(sha + ".z");
 }
 
-std::optional<BackedUpAnalysis> MetadataStore::analysisFor(std::int64_t, const std::string &)
+struct PartIntake
 {
-    return std::nullopt;
+    std::string sha;
+    bool written = false;
+    std::uint64_t bytesOnDisk = 0;
+};
+
+PartIntake keepAnalysisPart(const fs::path &dir, const std::string &bytes)
+{
+    PartIntake intake;
+    intake.sha = hashing::toHex(hashing::Sha256::of(bytes));
+    const fs::path path = analysisPartPath(dir, intake.sha);
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+        return intake;
+    }
+    fs::create_directories(path.parent_path(), ec);
+    const std::string file = std::to_string(bytes.size()) + "\n" + compression::compress(bytes);
+    if (!writeFileDurablyAtomic(pathToUtf8(path), file)) {
+        throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path));
+    }
+    intake.written = true;
+    intake.bytesOnDisk = file.size();
+    return intake;
 }
 
-std::vector<BackedUpAnalysis> MetadataStore::analysisHistory(std::int64_t, const std::string &)
+std::optional<std::string> readAnalysisPart(const fs::path &dir, const std::string &sha)
 {
-    return {};
+    if (sha.size() != 64) {
+        return std::nullopt;
+    }
+    const std::string file = readWholeFile(analysisPartPath(dir, sha));
+    const std::size_t newline = file.find('\n');
+    if (newline == std::string::npos || newline == 0) {
+        return std::nullopt;
+    }
+    std::size_t size = 0;
+    for (std::size_t i = 0; i < newline; ++i) {
+        if (file[i] < '0' || file[i] > '9') {
+            return std::nullopt;
+        }
+        size = size * 10 + static_cast<std::size_t>(file[i] - '0');
+    }
+    std::string bytes;
+    try {
+        bytes = size == 0 ? std::string() : compression::decompress(file.substr(newline + 1), size);
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+    if (bytes.size() != size || hashing::toHex(hashing::Sha256::of(bytes)) != sha) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+// The part name of Engine's columns in `parts`.
+constexpr const char *EnginePart = "engine";
+// What the kept Engine analysis format asks of an entry it holds, which
+// says nothing here: the store keeps the columns, not a stick's entry.
+constexpr const char *EnginePartKey = "metadata-store";
+
+// The analysis's parts as named bytes, in a fixed order.
+std::vector<std::pair<std::string, std::string>> partsOf(const BackedUpAnalysis &analysis)
+{
+    std::vector<std::pair<std::string, std::string>> parts;
+    for (const auto &[extension, bytes] : analysis.anlzFiles) {
+        parts.emplace_back(extension, bytes);
+    }
+    if (analysis.engineColumns) {
+        application::KeptEngineAnalysis entry;
+        entry.pathKey = EnginePartKey;
+        entry.original = *analysis.engineColumns;
+        parts.emplace_back(EnginePart, serializeKeptEngineAnalysis(entry));
+    }
+    return parts;
+}
+
+std::optional<BackedUpAnalysis> analysisFromParts(const fs::path &dir, const std::string &library,
+                                                  const std::string &parts, std::uint64_t audioBytes)
+{
+    BackedUpAnalysis analysis;
+    analysis.library = library;
+    analysis.audioBytes = audioBytes;
+    std::size_t at = 0;
+    while (at < parts.size()) {
+        std::size_t end = parts.find(' ', at);
+        if (end == std::string::npos) {
+            end = parts.size();
+        }
+        const std::string item = parts.substr(at, end - at);
+        at = end + 1;
+        const std::size_t equals = item.find('=');
+        if (equals == std::string::npos) {
+            return std::nullopt;
+        }
+        const std::string name = item.substr(0, equals);
+        const auto bytes = readAnalysisPart(dir, item.substr(equals + 1));
+        if (!bytes) {
+            return std::nullopt;
+        }
+        if (name == EnginePart) {
+            const auto found = parseKeptEngineAnalysis(*bytes);
+            if (found.status != application::KeptEngineAnalysisLookup::Status::Found) {
+                return std::nullopt;
+            }
+            analysis.engineColumns = found.entry.original;
+        } else {
+            analysis.anlzFiles[name] = *bytes;
+        }
+    }
+    if (analysis.anlzFiles.empty() && !analysis.engineColumns) {
+        return std::nullopt;
+    }
+    return analysis;
+}
+
+}  // namespace
+
+MetadataStore::AnalysisIntake MetadataStore::storeAnalysis(std::int64_t trackId, const BackedUpAnalysis &analysis)
+{
+    AnalysisIntake intake;
+    {
+        Stmt row(m_db, "SELECT 1 FROM tracks WHERE id = ?");
+        row.bindInt64(1, trackId);
+        if (!row.step()) {
+            throw std::runtime_error(std::string(Context) + ": no stored track " + std::to_string(trackId)
+                                     + " to keep an analysis for");
+        }
+    }
+    if (analysis.library.empty()) {
+        throw std::runtime_error(std::string(Context) + ": an analysis of no library");
+    }
+    const fs::path dir = analysisDir();
+    std::string parts;
+    for (const auto &[name, bytes] : partsOf(analysis)) {
+        const PartIntake part = keepAnalysisPart(dir, bytes);
+        if (part.written) {
+            intake.filesAdded++;
+            intake.bytesAdded += part.bytesOnDisk;
+        }
+        parts += (parts.empty() ? "" : " ") + name + "=" + part.sha;
+    }
+    if (parts.empty()) {
+        return intake;
+    }
+    const std::string recordSha = hashing::toHex(hashing::Sha256::of(parts));
+    const std::string now = isoTimestampUtc();
+
+    std::string newestRecord;
+    {
+        Stmt newest(m_db, "SELECT record_sha FROM analyses WHERE track_id = ? AND library = ? "
+                          "ORDER BY seen_order DESC LIMIT 1");
+        newest.bindInt64(1, trackId);
+        newest.bind(2, analysis.library);
+        if (newest.step()) {
+            newestRecord = newest.columnText(0);
+        }
+    }
+    if (newestRecord == recordSha) {
+        // The newest already: nothing to say about it that it does not say.
+        return intake;
+    }
+    std::int64_t order = 1;
+    {
+        Stmt next(m_db, "SELECT COALESCE(MAX(seen_order), 0) + 1 FROM analyses");
+        if (next.step()) {
+            order = next.columnInt64(0);
+        }
+    }
+    Stmt existing(m_db, "SELECT 1 FROM analyses WHERE track_id = ? AND library = ? AND record_sha = ?");
+    existing.bindInt64(1, trackId);
+    existing.bind(2, analysis.library);
+    existing.bind(3, recordSha);
+    if (existing.step()) {
+        Stmt seen(m_db, "UPDATE analyses SET last_seen = ?, seen_order = ? WHERE track_id = ? AND library = ? "
+                        "AND record_sha = ?");
+        seen.bind(1, now);
+        seen.bindInt64(2, order);
+        seen.bindInt64(3, trackId);
+        seen.bind(4, analysis.library);
+        seen.bind(5, recordSha);
+        seen.run();
+        return intake;
+    }
+    Stmt insert(m_db, "INSERT INTO analyses (track_id, library, record_sha, parts, audio_bytes, first_seen, "
+                      "last_seen, seen_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    insert.bindInt64(1, trackId);
+    insert.bind(2, analysis.library);
+    insert.bind(3, recordSha);
+    insert.bind(4, parts);
+    insert.bindInt64(5, static_cast<sqlite3_int64>(analysis.audioBytes));
+    insert.bind(6, now);
+    insert.bind(7, now);
+    insert.bindInt64(8, order);
+    insert.run();
+    intake.added = true;
+    return intake;
+}
+
+std::optional<BackedUpAnalysis> MetadataStore::analysisFor(std::int64_t trackId, const std::string &library)
+{
+    Stmt newest(m_db, "SELECT parts, audio_bytes FROM analyses WHERE track_id = ? AND library = ? "
+                      "ORDER BY seen_order DESC LIMIT 1");
+    newest.bindInt64(1, trackId);
+    newest.bind(2, library);
+    if (!newest.step()) {
+        return std::nullopt;
+    }
+    // Not an older one where the newest cannot be read: that would put
+    // back a grid the DJ has since replaced, without saying so.
+    return analysisFromParts(analysisDir(), library, newest.columnText(0),
+                             static_cast<std::uint64_t>(newest.columnInt64(1)));
+}
+
+std::vector<BackedUpAnalysis> MetadataStore::analysisHistory(std::int64_t trackId, const std::string &library)
+{
+    std::vector<BackedUpAnalysis> history;
+    Stmt all(m_db, "SELECT parts, audio_bytes FROM analyses WHERE track_id = ? AND library = ? "
+                   "ORDER BY seen_order DESC");
+    all.bindInt64(1, trackId);
+    all.bind(2, library);
+    while (all.step()) {
+        if (auto analysis = analysisFromParts(analysisDir(), library, all.columnText(0),
+                                              static_cast<std::uint64_t>(all.columnInt64(1)))) {
+            history.push_back(std::move(*analysis));
+        }
+    }
+    return history;
 }
 
 std::vector<Track> MetadataStore::readAll()
