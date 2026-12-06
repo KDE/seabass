@@ -2791,8 +2791,9 @@ Page {
         return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
     }
 
-    // The track search in the header (searchField): asked for with its
-    // icon, and open for as long as it holds text whoever put it there.
+    // The track search in the header's second row (searchField): asked for
+    // with its icon, and open for as long as it holds text whoever put it
+    // there.
     property bool searchOpen: false
     readonly property bool searchExpanded: root.searchOpen || searchField.text.length > 0
     function openSearch() {
@@ -2908,13 +2909,25 @@ Page {
             }
 
             RowLayout {
+                id: headerControlsRow
                 Layout.fillWidth: true
                 spacing: 12
                 ToolButton {
+                    id: sidebarButton
                     objectName: "playlistSidebarButton"
                     text: root.currentPlaylistLabel
                     icon.source: Theme.iconUrl(root.playlistSidebarOpen ? "sidebar-collapse-left" : "sidebar-expand-left")
                     icon.color: Theme.text
+                    // A playlist named wider than the sidebar pane would
+                    // push the search button past the track list's left
+                    // edge (#106): while the sidebar is open, the button
+                    // never gets wider than where the list's column
+                    // begins, and the label elides. Closed, the full
+                    // name shows.
+                    readonly property real iconOnlyWidth: leftPadding + rightPadding + icon.width + spacing
+                    Layout.maximumWidth: root.playlistSidebarOpen
+                                         ? Math.max(iconOnlyWidth, browseColumn.x - headerControlsRow.spacing)
+                                         : implicitWidth
                     ToolTip.visible: hovered
                     ToolTip.text: root.playlistSidebarOpen ? "Collapse the playlist sidebar" : "Show the playlist sidebar"
                     onClicked: root.playlistSidebarOpen = !root.playlistSidebarOpen
@@ -2925,9 +2938,19 @@ Page {
                 // searchExpanded), so a narrowed list always shows what
                 // narrows it. The sidebar's playlists have their own filter
                 // (playlistFilterField).
+                //
+                // It starts at the track list's left edge, not over the
+                // sidebar (#106): with the sidebar open that is the pane's
+                // width plus the split handle, which is exactly where the
+                // list's column (browseColumn) begins, so the margin below
+                // follows the sidebar when the handle resizes it. Closed,
+                // the column starts at this row's own left line, the margin
+                // clamps to zero, and the search sits right after the
+                // sidebar button.
                 IconToolButton {
                     id: searchButton
                     objectName: "searchButton"
+                    Layout.leftMargin: Math.max(0, browseColumn.x - sidebarButton.width - headerControlsRow.spacing)
                     iconName: "edit-find"
                     text: root.searchExpanded ? "Close the search" : "Search tracks"
                     ToolTip.visible: hovered
@@ -3156,6 +3179,7 @@ Page {
             orientation: Qt.Horizontal
 
             handle: Rectangle {
+                objectName: "splitHandle"
                 implicitWidth: 4
                 // An open import or save panel reaches across the handle,
                 // which is drawn over the panes: the line would cut it.

@@ -1387,9 +1387,9 @@ TestCase {
     // Six held tracks ("Held Track 1000" on, albums "Even Side" and "Odd
     // Side") in "Held Playlist" and "Held Reversed". ----
 
-    function makeFilterPage() {
+    function makeFilterPage(extraPlaylist) {
         realAppSettings.lastPlaylistName = "";
-        browseFixture.holdCues(6, true, false);
+        browseFixture.holdCues(6, true, false, "", extraPlaylist || "");
         const page = makePage();
         const controller = findChild(page, "scanController");
         const tracks = findChild(page, "trackListView");
@@ -1402,7 +1402,7 @@ TestCase {
                    playlistFilter: findChild(page, "playlistFilterField"),
                    search: findChild(page, "searchField")};
         verify(t.playlists !== null && t.playlistFilter !== null && t.search !== null);
-        tryCompare(t.playlists, "count", 3);
+        tryCompare(t.playlists, "count", extraPlaylist ? 4 : 3);
         waitForRendering(page);
         return t;
     }
@@ -1537,25 +1537,25 @@ TestCase {
         tryCompare(searchClear, "visible", false);
     }
 
-    // The track search is an icon in the header, left of the Sort by
-    // combo's side, and no row over the list: clicked, it grows into the
-    // field and takes the keyboard.
+    // The track search is an icon in the header's second row, the one
+    // with the sidebar button and Sort by, starting at the track list's
+    // left edge: clicked, it grows into the field and takes the keyboard.
     function test_theTrackSearchIsAnIconUntilAskedFor() {
         const t = makeFilterPage();
         const button = findChild(t.page, "searchButton");
         verify(button !== null && button.visible);
         compare(t.search.visible, false, "folded away until asked for");
         compare(t.page.searchExpanded, false);
-        // In the header, on the sidebar button's row and right of it.
-        const sidebarButton = findChild(t.page, "playlistSidebarButton");
-        compare(button.parent, sidebarButton.parent);
-        verify(button.x > sidebarButton.x);
-        verify(button.x < findChild(t.page, "sortCombo").x);
-        // And nothing between the top of the list's column and its headers.
-        const title = findChild(t.page, "sortHeader_title");
-        const column = t.tracks.parent;
-        verify(title.mapToItem(column, 0, 0).y < Theme.compactControlHeight,
-               "the column headers start the column: " + title.mapToItem(column, 0, 0).y);
+        // In the header's second row with the sidebar button, starting at
+        // the track list's left edge (not over the sidebar).
+        const pill = findChild(t.page, "playlistSidebarButton");
+        const listAt = t.tracks.mapToItem(t.page, 0, 0);
+        const buttonAt = button.mapToItem(t.page, 0, 0);
+        const pillAt = pill.mapToItem(t.page, 0, 0);
+        verify(buttonAt.y < pillAt.y + pill.height && pillAt.y < buttonAt.y + button.height,
+               "in the sidebar button's row");
+        compare(Math.round(buttonAt.x), Math.round(listAt.x), "at the track list's left edge");
+        verify(buttonAt.y + button.height <= listAt.y, "in the header, above the list");
 
         mouseClick(button);
         compare(t.page.searchExpanded, true);
@@ -1690,8 +1690,8 @@ TestCase {
     }
 
     // The playlist filter stands over the sidebar it filters; the track
-    // search is in the header, on the Sort by combo's row and as tall, so
-    // the track list's columns start its column.
+    // search stands in the header's second row, starting at the track
+    // list's left edge, over the list it narrows.
     function test_eachFilterSitsWithItsOwnList() {
         const t = makeFilterPage();
         openSearch(t.page);
@@ -1706,15 +1706,142 @@ TestCase {
                "the playlist filter within the sidebar: " + filterAt.x + " in " + sidebarLeft + ".." + (sidebarLeft + sidebar.width));
         verify(filterAt.y + t.playlistFilter.height <= t.playlists.mapToItem(t.page, 0, 0).y + 1, "over the playlists");
 
-        const combo = findChild(t.page, "sortCombo");
-        const comboAt = combo.mapToItem(t.page, 0, 0);
-        const bodyTop = t.tracks.parent.mapToItem(t.page, 0, 0).y;
-        verify(searchAt.y + t.search.height <= bodyTop + 1,
-               "in the header, over the page's body: " + (searchAt.y + t.search.height) + " above " + bodyTop);
-        compare(t.search.height, combo.height);
-        compare(Math.round(searchAt.y), Math.round(comboAt.y));
-        verify(searchAt.x + t.search.width <= comboAt.x, "left of Sort by");
+        const column = t.tracks.parent;
+        const columnAt = column.mapToItem(t.page, 0, 0);
+        const button = findChild(t.page, "searchButton");
+        const buttonAt = button.mapToItem(t.page, 0, 0);
+        compare(Math.round(buttonAt.x), Math.round(columnAt.x), "at the list's left edge");
+        verify(searchAt.x >= columnAt.x && searchAt.x + t.search.width <= columnAt.x + column.width,
+               "the search within the track list's column: " + searchAt.x + " in " + columnAt.x + ".." + (columnAt.x + column.width));
+        const pill = findChild(t.page, "playlistSidebarButton");
+        const pillAt = pill.mapToItem(t.page, 0, 0);
+        verify(buttonAt.y < pillAt.y + pill.height && pillAt.y < buttonAt.y + button.height,
+               "in the sidebar button's row");
+        const listTop = t.tracks.mapToItem(t.page, 0, 0).y;
+        verify(searchAt.y + t.search.height <= listTop + 1,
+               "in the header, above the list: " + (searchAt.y + t.search.height) + " above " + listTop);
         compare(t.playlistFilter.height, t.search.height);
+    }
+
+    // The search button stays in the header's second row and follows the
+    // track list, not the sidebar: open, its x in window coordinates is
+    // the track list's x; resized by the sidebar's handle, it follows;
+    // closed, it sits in the same row right after the sidebar button
+    // (#106).
+    function test_theSearchButtonSitsWithTheTrackListAcrossTheSidebar() {
+        const t = makeFilterPage();
+        openSearch(t.page);
+        const window = t.page.Window.window;
+        const scene = window.contentItem;
+        waitForPolish(window);
+        const button = findChild(t.page, "searchButton");
+        const sidebar = findChild(t.page, "playlistSidebar");
+        const pill = findChild(t.page, "playlistSidebarButton");
+        verify(button !== null && sidebar !== null && pill !== null);
+
+        // Open: at the track list's x in window coordinates, right of the
+        // sidebar's pane (its width plus the split handle).
+        compare(Math.round(button.mapToItem(scene, 0, 0).x), Math.round(t.tracks.mapToItem(scene, 0, 0).x));
+        verify(button.mapToItem(scene, 0, 0).x >= sidebar.mapToItem(scene, 0, 0).x + sidebar.width,
+               "right of the sidebar: " + button.mapToItem(scene, 0, 0).x + " vs "
+               + (sidebar.mapToItem(scene, 0, 0).x + sidebar.width));
+        const buttonAtOpen = button.mapToItem(scene, 0, 0);
+        const pillAtOpen = pill.mapToItem(scene, 0, 0);
+        verify(buttonAtOpen.y < pillAtOpen.y + pill.height && pillAtOpen.y < buttonAtOpen.y + button.height,
+               "in the sidebar button's row");
+
+        // Resized by its handle, the search follows the list.
+        const handle = findChild(t.page, "splitHandle");
+        verify(handle !== null, "the split handle between the panes");
+        mousePress(handle, handle.width / 2, handle.height / 2);
+        mouseMove(handle, handle.width / 2 + 80, handle.height / 2, 20);
+        mouseRelease(handle, handle.width / 2 + 80, handle.height / 2);
+        waitForPolish(window);
+        waitForRendering(t.page);
+        verify(sidebar.width > 240, "the sidebar actually grew: " + sidebar.width);
+        compare(Math.round(button.mapToItem(scene, 0, 0).x), Math.round(t.tracks.mapToItem(scene, 0, 0).x),
+                "after a resize, still at the list's x");
+
+        // Closed: the list starts at the page's left line, where the
+        // sidebar button is, and the search button sits right after it,
+        // in the same row.
+        t.page.playlistSidebarOpen = false;
+        waitForPolish(window);
+        waitForRendering(t.page);
+        compare(sidebar.visible, false);
+        const buttonAt = button.mapToItem(scene, 0, 0);
+        const pillAt = pill.mapToItem(scene, 0, 0);
+        verify(buttonAt.y < pillAt.y + pill.height && pillAt.y < buttonAt.y + button.height,
+               "in the sidebar button's row");
+        compare(Math.round(buttonAt.x), Math.round(pillAt.x + pill.width + button.parent.spacing),
+                "right after the sidebar button");
+
+        // Open again, back at the list's x.
+        t.page.playlistSidebarOpen = true;
+        waitForPolish(window);
+        waitForRendering(t.page);
+        compare(Math.round(button.mapToItem(scene, 0, 0).x), Math.round(t.tracks.mapToItem(scene, 0, 0).x));
+    }
+
+    // A playlist named wider than the sidebar pane: the sidebar button's
+    // label elides and the button never outgrows the pane, so the search
+    // button still starts at the track list's left edge; closed, the full
+    // label shows again (#106).
+    function test_theSearchButtonSitsWithTheTrackListForALongPlaylistName() {
+        const longName = "Warehouse Sessions After The Very Long Closing Set";
+        const t = makeFilterPage(longName);
+        const index = t.controller.playlistNames.indexOf(longName);
+        verify(index >= 0, "the long-named playlist is listed");
+        t.page.selectPlaylist(index + 1, longName, false);
+        waitForRendering(t.page);
+        compare(t.page.currentPlaylistLabel, longName);
+        const window = t.page.Window.window;
+        const scene = window.contentItem;
+        waitForPolish(window);
+        const button = findChild(t.page, "searchButton");
+        const pill = findChild(t.page, "playlistSidebarButton");
+        const sidebar = findChild(t.page, "playlistSidebar");
+        verify(button !== null && pill !== null && sidebar !== null);
+
+        // Open: the sidebar button is capped to the pane -- its label
+        // elided -- and the search button sits at the track list's x in
+        // window coordinates, right of the sidebar's pane.
+        verify(pill.width < pill.implicitWidth,
+               "the long label is elided: " + pill.width + " < " + pill.implicitWidth);
+        compare(Math.round(button.mapToItem(scene, 0, 0).x), Math.round(t.tracks.mapToItem(scene, 0, 0).x));
+        verify(button.mapToItem(scene, 0, 0).x >= sidebar.mapToItem(scene, 0, 0).x + sidebar.width,
+               "right of the sidebar: " + button.mapToItem(scene, 0, 0).x + " vs "
+               + (sidebar.mapToItem(scene, 0, 0).x + sidebar.width));
+
+        // Closed: the sidebar button shows its full label again, and the
+        // search button sits right after it, in the same row.
+        t.page.playlistSidebarOpen = false;
+        waitForPolish(window);
+        waitForRendering(t.page);
+        compare(sidebar.visible, false);
+        verify(pill.width >= pill.implicitWidth - 0.5, "closed, the full label shows: "
+               + pill.width + " vs " + pill.implicitWidth);
+        const buttonAt = button.mapToItem(scene, 0, 0);
+        const pillAt = pill.mapToItem(scene, 0, 0);
+        verify(buttonAt.y < pillAt.y + pill.height && pillAt.y < buttonAt.y + button.height,
+               "in the sidebar button's row");
+        compare(Math.round(buttonAt.x), Math.round(pillAt.x + pill.width + button.parent.spacing),
+                "right after the sidebar button");
+    }
+
+    // Tab runs along the header's second row: from the sidebar button to
+    // the search button to Sort by (#106).
+    function test_theTabOrderRunsAlongTheHeaderRow() {
+        const t = makeFilterPage();
+        const pill = findChild(t.page, "playlistSidebarButton");
+        const button = findChild(t.page, "searchButton");
+        const combo = findChild(t.page, "sortCombo");
+        pill.forceActiveFocus();
+        tryCompare(pill, "activeFocus", true);
+        keyClick(Qt.Key_Tab);
+        verify(button.activeFocus, "Tab from the sidebar button goes to the search button");
+        keyClick(Qt.Key_Tab);
+        verify(combo.activeFocus, "Tab from the search button goes to Sort by");
     }
 
     // The pane is where the playing track is shown. A track played from
