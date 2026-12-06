@@ -40,6 +40,7 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -1189,7 +1190,9 @@ int main(int argc, char **argv)
             fs::create_directories(dir / "rekordbox");
         }
         for (const auto &dir : {stale, other, live}) {
-            fs::last_write_time(dir, infrastructure::readCopiesSince() - std::chrono::hours(1));
+            // Through Windows under MinGW, whose last_write_time() cannot set a
+            // folder's time ("Permission denied", #218).
+            infrastructure::setLastWriteTime(dir, infrastructure::readCopiesSince() - std::chrono::hours(1));
         }
         (void)buildStickPathIndex(s.pioneerQ(), s.engineQ());
         assert(!fs::exists(stale) && "an untagged copy older than this process is removed");
