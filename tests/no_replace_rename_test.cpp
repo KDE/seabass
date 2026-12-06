@@ -96,7 +96,7 @@ const char *wayName(NoReplaceRename::Way way)
     return "?";
 }
 
-void run(const fs::path &root, NoReplaceRenameWays ways, const std::string &label)
+void run(const fs::path &root, NoReplaceRenameWays ways, const std::string &label, const std::string &expectedWay)
 {
     setNoReplaceRenameWaysForTests(ways);
     const fs::path dir = root / label;
@@ -109,8 +109,7 @@ void run(const fs::path &root, NoReplaceRenameWays ways, const std::string &labe
         const NoReplaceRename result = renameNoReplace(from, to);
         check(result.status == NoReplaceRename::Status::Renamed, label + ": a free name is taken (" + result.error + ")");
         check(!fs::exists(from) && readFile(to) == "the checked file", label + ": the file has its new name only");
-        // The label is the way expected.
-        check(wayName(result.way) == label, label + ": says the way taken: " + wayName(result.way));
+        check(wayName(result.way) == expectedWay, label + ": says the way taken: " + wayName(result.way));
         check(!result.oldNameRemains, label + ": no second name is left");
     }
     {
@@ -303,9 +302,17 @@ int main()
     const fs::path root = seabass::testing::scratchRoot() / "no-replace-rename-test";
     fs::remove_all(root);
     fs::create_directories(root);
-    run(root, NoReplaceRenameWays::All, "atomic");
-    run(root, NoReplaceRenameWays::WithoutAtomicRename, "hard-link");
-    run(root, NoReplaceRenameWays::CheckThenRenameOnly, "check-then-rename");
+    run(root, NoReplaceRenameWays::All, "atomic", "atomic");
+#if defined(_WIN32)
+    // Windows has no hard-link way: MoveFileExW without
+    // MOVEFILE_REPLACE_EXISTING refuses an existing name on every
+    // filesystem, FAT and exFAT included, so a filesystem without the
+    // atomic call is a Linux and macOS case. The atomic way is taken (#213).
+    run(root, NoReplaceRenameWays::WithoutAtomicRename, "hard-link", "atomic");
+#else
+    run(root, NoReplaceRenameWays::WithoutAtomicRename, "hard-link", "hard-link");
+#endif
+    run(root, NoReplaceRenameWays::CheckThenRenameOnly, "check-then-rename", "check-then-rename");
     setNoReplaceRenameWaysForTests(NoReplaceRenameWays::All);
 #if !defined(_WIN32)
     seams(root);
