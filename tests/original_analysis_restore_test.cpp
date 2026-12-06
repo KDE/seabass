@@ -64,11 +64,17 @@
 // The cue origins record (#192) along the way: case 1's Analyse again
 // records the hot cue's first place in rekordbox and Engine before it
 // moves it, nothing for "k three" (no cue); case 4's restore with the
-// switch off leaves the record as it was; case 5's Undo puts it back
-// byte for byte; case 6's restore with the switch on brings each line's
-// last place back to its first and starts no line.
+// switch off moves no cue and writes no record, and case 5's Undo of it
+// leaves the record as it was (Undo of a save that moved cues is
+// cue_offset_repair_test's origins-undo); case 6's restore with the switch
+// on, first over a damaged record, goes on without it and leaves it as it
+// is, then over the record brings each line's last place back to its
+// first and starts no line.
+// 16. Analyse again of a file whose DeviceLibrary row and a OneLibrary row
+//     with analysis files of its own hold its cues (#192 review item 13).
 
 #include <QCoreApplication>
+#include <QJsonDocument>
 #include <QSignalSpy>
 
 #include <algorithm>
@@ -118,6 +124,7 @@
 
 #include "engine_change_fixture.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
+#include "onelibrary_rows_apart.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -616,7 +623,8 @@ int main(int argc, char **argv)
                       << line.origin.positionMs << ", last " << line.lastMs << " by " << line.movedBy << std::endl;
             const bool first = line.origin.kind == domain::CuePoint::Kind::Hot && line.movedBy == "analyse-again"
                 && std::abs(line.lastMs - line.origin.positionMs) > 20.0;
-            rekordbox = rekordbox || (first && line.library == "rekordbox" && std::abs(line.origin.positionMs - onBeat) < 1.0);
+            const bool ofRekordbox = line.library.rfind("rekordbox:", 0) == 0;
+            rekordbox = rekordbox || (first && ofRekordbox && std::abs(line.origin.positionMs - onBeat) < 1.0);
             engineLine = engineLine || (first && line.library == "engine" && std::abs(line.origin.positionMs - onBeat) < 1.5);
         }
         require(rekordbox && engineLine, "1: the hot cue's first place, on rekordbox's beat, in rekordbox and Engine");
@@ -739,7 +747,8 @@ int main(int argc, char **argv)
         require(engineGrid("k one.wav") == seabassEngineGrid && pdbTempoKey("k one.wav").tempo != 11950,
                 "5: Engine and export.pdb hold Seabass's analysis again");
         require(keptCount(QStringLiteral("Kept")) == 2, "5: the restore is offered again");
-        require(originsBytes("k one.wav") == originsAfterAnalyse, "5: the cue origins as before the restore");
+        require(originsBytes("k one.wav") == originsAfterAnalyse,
+                "5: the cue origins as they were (the restore undone wrote none)");
         std::cout << "case 5 (Undo Last Save of a restore puts everything back, kept entries too) OK\n";
     }
 
@@ -837,6 +846,29 @@ int main(int argc, char **argv)
     }
 
     // 6. Restore with the cue switch on: the cue back on rekordbox's beat.
+    // First over a damaged record: the restore never waits on it.
+    {
+        const fs::path record = local::cueOriginsFile(stick.root, keyOf("k one.wav"));
+        const std::string damaged = "seabass-cue-origins\t1\nnot a record\n";
+        { std::ofstream(record, std::ios::binary | std::ios::trunc) << damaged; }
+        const std::size_t logBefore = logText().size();
+        restore(QStringLiteral("Kept"));
+        require(restorer.setMoveCuesBack(changeIdOf("k one.wav"), true), "6: the switch is set");
+        const QVariantMap summary = saveNow();
+        require(summary.value("error").toString().isEmpty(), "6: the restore over a damaged record is saved");
+        require(std::abs(hotCueOf(pdbRow("k one.wav")) - onBeat) < 1.0
+                    && std::abs(hotCueOf(engineRow("k one.wav")) - onBeat) < 1.5,
+                "6: over a damaged record, the cue back on rekordbox's beat all the same");
+        require(bytesOf(record) == damaged, "6: the damaged record left as it is");
+        require(logText().substr(logBefore).find("went on without the cue origins") != std::string::npos,
+                "6: the log says the restore went on without the record");
+        undoNow();
+        invalidate();
+        require(bytesOf(record) == damaged && std::abs(hotCueOf(pdbRow("k one.wav")) - seabassCue) < 1.0,
+                "6: undone");
+        { std::ofstream(record, std::ios::binary | std::ios::trunc) << originsAfterAnalyse; }
+        std::cout << "case 6a (a restore over a damaged cue origins record goes on without it) OK\n";
+    }
     {
         restore(QStringLiteral("Kept"));
         require(restorer.setMoveCuesBack(changeIdOf("k one.wav"), true), "6: the switch is set");
@@ -862,7 +894,7 @@ int main(int argc, char **argv)
                         && after.record.cues.size() == before.record.cues.size(),
                     "6: the restore starts no line in the cue origins");
             for (const auto &line : after.record.cues) {
-                if (line.library == "rekordbox" || line.library == "engine") {
+                if (line.library.rfind("rekordbox:", 0) == 0 || line.library == "engine") {
                     require(std::abs(line.lastMs - line.origin.positionMs) < 1.5,
                             "6: " + line.library + "'s line: its last place is its first again");
                 }
@@ -1324,6 +1356,65 @@ int main(int argc, char **argv)
                 "15: nothing said in rekordbox's details");
         std::cout << "case 15 (a restore that leaves Engine Seabass's grid: the entry stays, the remark on the "
                      "audio with it) OK\n";
+    }
+
+    // 16. A file whose DeviceLibrary row and a OneLibrary row with analysis
+    //     files of its own hold the cues: Analyse again with the cues.
+    {
+        const std::string name = "k one.wav";
+        // rekordbox's analysis back, as the setup made it: Analyse again
+        // has a grid to change and the cue to move.
+        std::ofstream(anlzOf(name, "DAT"), std::ios::binary | std::ios::trunc) << original[name]["DAT"];
+        std::ofstream(anlzOf(name, "EXT"), std::ios::binary | std::ios::trunc) << original[name]["EXT"];
+        fs::remove(anlzOf(name, "2EX"));
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            rows.setTrackTempoAndKey(static_cast<std::uint32_t>(std::stoul(pdbRow(name).sourceId)), 119.5, "");
+            require(rows.commit(), "16: export.pdb takes rekordbox's tempo");
+        }
+        infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+            .setTempoAndKeyForPath(pathToUtf8(onStick / name), 119.5, "");
+        {
+            local::AnalysisLedger without = ledger();
+            without.erase(keyOf(name));
+            std::string error;
+            require(local::writeAnalysisLedger(stick.root, without, [](const std::string &) {}, &error), error);
+            local::BeatGridLedger lines = gridLedger();
+            lines.erase(keyOf(name));
+            require(local::writeBeatGridLedger(stick.root, lines, &error), error);
+        }
+        const auto rows = testing::giveOneLibraryItsOwnAnalysisApart(pathToUtf8(stick.root), pdbRow(name).sourceId, false);
+        require(rows && !rows->own.empty(), "16: OneLibrary's row given files of its own");
+        invalidate();
+        const auto ownBefore = testing::oneLibraryRowWithCuesApart(pathToUtf8(stick.root), rows->own);
+        require(ownBefore && !ownBefore->cues.empty(), "16: OneLibrary's row holds the cues");
+        const double deviceBefore = hotCueOf(pdbRow(name));
+        const double ownCueBefore = hotCueOf(*ownBefore);
+        analyseAgain(QStringLiteral("Kept"), true);
+        const QVariantMap summary = saveNow();
+        invalidate();
+        require(summary.value("error").toString().isEmpty(), "16: Analyse again is saved");
+        const auto ownAfter = testing::oneLibraryRowWithCuesApart(pathToUtf8(stick.root), rows->own);
+        const double deviceAfter = hotCueOf(pdbRow(name));
+        require(std::abs(deviceAfter - deviceBefore) > 20.0, "16: DeviceLibrary's cue moved");
+        require(ownAfter && std::abs(hotCueOf(*ownAfter) - deviceAfter) < 1.0,
+                "16: the OneLibrary row with files of its own moved with it");
+        const auto record = originsOf(name);
+        require(record.status == local::CueOriginsLookup::Status::Found, "16: the record reads");
+        const std::string ownLibrary = "onelibrary:" + application::normalizedPathKey(ownBefore->analysisFile.substr(1));
+        int ownLines = 0;
+        for (const auto &line : record.record.cues) {
+            std::cerr << "  16: " << line.library << " pad " << line.origin.hotCueNumber << " at "
+                      << line.origin.positionMs << ", last " << line.lastMs << " by " << line.movedBy << std::endl;
+            if (line.library == ownLibrary) {
+                ++ownLines;
+                require(std::abs(line.origin.positionMs - ownCueBefore) < 1.0
+                            && std::abs(line.lastMs - hotCueOf(*ownAfter)) < 1.0 && line.movedBy == "analyse-again",
+                        "16: its line holds where its cue was and where it went");
+            }
+        }
+        require(ownLines == 1, "16: one line of the OneLibrary row's own (" + ownLibrary + ")");
+        std::cout << "case 16 (a OneLibrary row with files of its own moves with DeviceLibrary's and gets lines of its own) OK\n";
     }
 
     // 11. A stick that goes takes its counts along, told by the

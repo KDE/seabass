@@ -35,6 +35,17 @@
 //             (#192), before it moves it: Engine's on Engine's timeline,
 //             rekordbox's as its analysis file holds it; Undo Last Save
 //             takes the new records away
+//   origins-left-alone  a repair Sync leaves alone (OneLibrary lists the
+//             file under a row with analysis files of its own) writes no
+//             record either
+//   origins-refused  a folder where one row's record goes: that row is
+//             left alone, cues untouched, the summary says so; a damaged
+//             record of another row: set aside, a new one, the cue moved
+//   origins-undo  Align Cue Points twice in two saves, Undo Last Save of
+//             the second: the record byte for byte as the first left it
+//   origins-shift  an MP3 Engine row with a lead-in shift: the repair, then
+//             Align Cue Points given the row on rekordbox's timeline: one
+//             line, its first place the repair's
 //
 // usage: cue_offset_repair_test FIXTURE_DIR CASE
 
@@ -49,6 +60,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -61,7 +73,9 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/changes/cue_offset_repair_change.hpp"
+#include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/save_loop.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -75,6 +89,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "nothing_else_running.hpp"
+#include "onelibrary_rows_apart.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -1017,7 +1032,8 @@ bool recordsFirstPlace(const std::optional<seabass::domain::CueOrigins> &record,
     for (const auto &line : record->cues) {
         std::cout << "  " << what << ": " << line.library << " pad " << line.origin.hotCueNumber << " origin "
                   << line.origin.positionMs << " last " << line.lastMs << " by " << line.movedBy << "\n";
-        if (line.library == library && line.origin.kind == CuePoint::Kind::Hot && line.origin.hotCueNumber == 1
+        const bool ofLibrary = line.library == library || line.library.rfind(library + ":", 0) == 0;
+        if (ofLibrary && line.origin.kind == CuePoint::Kind::Hot && line.origin.hotCueNumber == 1
             && std::abs(line.origin.positionMs - firstMs) <= 0.5 && line.movedBy == "cue-offset") {
             return true;
         }
@@ -1076,11 +1092,200 @@ void testOrigins()
     std::cout << "origins: Undo Last Save takes the new records away OK\n";
 }
 
+void fail(const std::string &what)
+{
+    std::cerr << "FAIL: " << what << "\n";
+    std::exit(1);
+}
+
+// 12. A repair Sync leaves alone records nothing: OneLibrary lists the
+// noencoder file under a row with analysis files of its own, which Sync
+// cannot know the cues of.
+void testOriginsLeftAlone()
+{
+    const Stick stick = copyStick("cue_offsets_origins_left_alone");
+    SyncController controller;
+    analyze(controller, stick);
+    const auto rekordboxBefore = readRekordbox(stick);
+    const Track &row = trackOf(rekordboxBefore, "beats-B-noencoder-44100.mp3");
+    const auto rows = testing::giveOneLibraryItsOwnAnalysisApart(pathToUtf8(stick.root), row.sourceId, true);
+    if (!rows || rows->own.empty()) {
+        fail("origins-left-alone: the noencoder file got a OneLibrary row with files of its own");
+    }
+    assert(controller.stageKnownCueOffsets() == 3);
+    const QVariantMap summary = saveAndWait(stick, controller);
+    const auto padA = hotCue(trackOf(readRekordbox(stick), "beats-B-noencoder-44100.mp3"), 1);
+    const auto padABefore = hotCue(row, 1);
+    std::cout << "  notes: " << summary.value("notes").toString().toStdString() << "\n";
+    if (!padA || !padABefore || padA->positionMs != padABefore->positionMs) {
+        fail("origins-left-alone: rekordbox's pad A moved");
+    }
+    if (cueOriginsOf(pathToUtf8(stick.pioneer), row)) {
+        const auto record = cueOriginsOf(pathToUtf8(stick.pioneer), row);
+        for (const auto &line : record->cues) {
+            if (line.library != "engine") {
+                fail("origins-left-alone: a " + line.library + " line for a repair left alone");
+            }
+        }
+    }
+    std::cout << "origins-left-alone: no line for the repair Sync left alone OK\n";
+}
+
+// 13. Something planted where two rows' records go before the repair.
+void testOriginsRefused()
+{
+    const Stick stick = copyStick("cue_offsets_origins_refused");
+    SyncController controller;
+    analyze(controller, stick);
+    const auto rekordboxBefore = readRekordbox(stick);
+    const auto engineBefore = readEngine(stick, false);
+    const Track &blocked = trackOf(rekordboxBefore, "beats-B-noencoder-44100.mp3");
+    const Track &damaged = trackOf(engineBefore, "beats-D-lame-48000.mp3");
+    const fs::path blockedFile = pathFromUtf8(seabass::gui::cueOriginsFileOf(pathToUtf8(stick.pioneer), blocked));
+    const fs::path damagedFile = pathFromUtf8(seabass::gui::cueOriginsFileOf(pathToUtf8(stick.engine), damaged));
+    fs::create_directories(blockedFile);
+    fs::create_directories(damagedFile.parent_path());
+    const std::string garbage = "seabass-cue-origins\t1\nnot a record\n";
+    std::ofstream(damagedFile, std::ios::binary) << garbage;
+    assert(controller.stageKnownCueOffsets() == 3);
+    const QVariantMap summary = saveAndWait(stick, controller);
+    const std::string notes = summary.value("notes").toString().toStdString();
+    std::cout << "  notes: " << notes << "\n";
+    const auto padA = hotCue(trackOf(readRekordbox(stick), "beats-B-noencoder-44100.mp3"), 1);
+    if (!padA || padA->positionMs != hotCue(blocked, 1)->positionMs) {
+        fail("origins-refused: the row whose record could not be written moved");
+    }
+    if (notes.find("could not be recorded") == std::string::npos) {
+        fail("origins-refused: the summary does not say the row was left alone");
+    }
+    if (!fs::is_directory(blockedFile)) {
+        fail("origins-refused: the folder is not as it was");
+    }
+    const Expected &e = expectedFor("beats-D-lame-48000.mp3");
+    const auto pad = hotCue(trackOf(readEngine(stick, false), "beats-D-lame-48000.mp3"), 1);
+    if (!pad || std::abs(pad->positionMs - e.moveToMs) > 1000.0 / e.rate) {
+        fail("origins-refused: the row with a damaged record did not move");
+    }
+    if (!recordsFirstPlace(cueOriginsOf(pathToUtf8(stick.engine), damaged), "engine", hotCue(damaged, 1)->positionMs,
+                           "beats-D-lame-48000.mp3 Engine")) {
+        fail("origins-refused: no new record for the row with a damaged record");
+    }
+    bool aside = false;
+    for (const auto &entry : fs::directory_iterator(damagedFile.parent_path())) {
+        if (pathToUtf8(entry.path().filename()).find(".damaged-") != std::string::npos) {
+            aside = testing::fileBytes(entry.path()) == garbage;
+        }
+    }
+    if (!aside || notes.find("set aside") == std::string::npos) {
+        fail("origins-refused: the damaged record is not kept aside, or the summary does not say so");
+    }
+    std::cout << "origins-refused: the blocked row left alone and said; the damaged record set aside OK\n";
+}
+
+// 14. Undo Last Save of the second of two moves: the first's record.
+void testOriginsUndo()
+{
+    const Stick stick = copyStick("cue_offsets_origins_undo");
+    SyncController controller;
+    analyze(controller, stick);
+    LibraryEditSession *session = sessionOf(stick);
+    const auto alignOnce = [&]() {
+        const Track row = trackOf(readEngine(stick, false), "beats-C-badcrc-44100.mp3");
+        std::vector<CuePoint> aligned = row.cues;
+        aligned.front().positionMs += 3.0;
+        assert(session->stage(std::make_unique<seabass::gui::AlignCuesChange>(stick.enginePath(), row, aligned, 0.0, 1)));
+        saveAndWait(stick, controller);
+        return row;
+    };
+    const Track first = alignOnce();
+    const fs::path file = pathFromUtf8(seabass::gui::cueOriginsFileOf(pathToUtf8(stick.engine), first));
+    if (!fs::exists(file)) {
+        fail("origins-undo: the first move wrote no record");
+    }
+    const std::string afterFirst = testing::fileBytes(file);
+    alignOnce();
+    const std::string afterSecond = testing::fileBytes(file);
+    if (afterSecond == afterFirst) {
+        fail("origins-undo: the second move left the record as it was (its last place did not change)");
+    }
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->undoLastSave();
+    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
+        finished.wait(100);
+    }
+    if (finished.isEmpty() || !fs::exists(file) || testing::fileBytes(file) != afterFirst) {
+        fail("origins-undo: Undo Last Save did not put the record back as the first save left it");
+    }
+    std::cout << "origins-undo: Undo of the second move gives the first save's record byte for byte OK\n";
+}
+
+// 15. An MP3 Engine row with a lead-in shift: the repair moves pad 1 and
+// records its first place; Align Cue Points, given the row as its page
+// reads it (rekordbox's timeline, the shift as gridShiftMs), moves it again:
+// still one line, the repair's first place.
+void testOriginsShift()
+{
+    const Stick stick = copyStick("cue_offsets_origins_shift");
+    SyncController controller;
+    analyze(controller, stick);
+    const Track raw = trackOf(readEngine(stick, false), "beats-D-lame-48000.mp3");
+    const double first = hotCue(raw, 1)->positionMs;
+    assert(controller.stageKnownCueOffsets() == 3);
+    saveAndWait(stick, controller);
+    if (!recordsFirstPlace(cueOriginsOf(pathToUtf8(stick.engine), raw), "engine", first, "after the repair")) {
+        fail("origins-shift: the repair recorded no first place");
+    }
+    const Track read = trackOf(readEngine(stick, true), "beats-D-lame-48000.mp3");
+    for (const CuePoint &cue : trackOf(readEngine(stick, false), "beats-D-lame-48000.mp3").cues) {
+        std::cout << "  stored " << (cue.kind == CuePoint::Kind::Hot ? "hot " : "memory ") << cue.hotCueNumber << " at "
+                  << cue.positionMs << (cue.isLoop ? " loop" : "") << "\n";
+    }
+    const double shift =
+        seabass::infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine)).cueTimelineShiftMs(read.sourceId);
+    std::cout << "  shift " << shift << " ms\n";
+    if (std::abs(shift) < 1.0) {
+        fail("origins-shift: the row has no lead-in shift");
+    }
+    std::vector<CuePoint> aligned = read.cues;
+    for (CuePoint &cue : aligned) {
+        cue.positionMs -= shift;
+        if (cue.isLoop) {
+            cue.loopEndMs -= shift;
+        }
+        if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == 1 && !cue.isLoop) {
+            cue.positionMs += 3.0;
+        }
+    }
+    seabass::application::CancellationToken token;
+    seabass::gui::SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), {}, stick.pioneerPath(),
+                                  stick.enginePath());
+    const auto result = seabass::gui::runSaveLoop(
+        {std::make_shared<seabass::gui::AlignCuesChange>(stick.enginePath(), read, aligned, shift, 1)}, ctx);
+    if (!result.error.isEmpty() || !result.skippedIds.isEmpty()) {
+        fail("origins-shift: Align did not save: " + result.error.toStdString());
+    }
+    const auto record = cueOriginsOf(pathToUtf8(stick.engine), raw);
+    int lines = 0;
+    bool kept = false;
+    for (const auto &line : record ? record->cues : std::vector<seabass::domain::CueOrigin>{}) {
+        std::cout << "  " << line.library << " pad " << line.origin.hotCueNumber << " origin " << line.origin.positionMs
+                  << " last " << line.lastMs << " by " << line.movedBy << "\n";
+        if (line.library == "engine" && line.origin.hotCueNumber == 1 && !line.origin.isLoop) {
+            ++lines;
+            kept = std::abs(line.origin.positionMs - first) <= 0.5 && line.movedBy == "cue-offset";
+        }
+    }
+    if (lines != 1 || !kept) {
+        fail("origins-shift: pad 1 has " + std::to_string(lines) + " line(s), or its first place is not the repair's");
+    }
+    std::cout << "origins-shift: one line across the repair and Align on a shifted row OK\n";
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: cue_offset_repair_test FIXTURE_DIR classify|repair|unknown|player|loops|order|handles|mixed|pairing|sync|origins\n";
+        std::cerr << "usage: cue_offset_repair_test FIXTURE_DIR classify|repair|unknown|player|loops|order|handles|mixed|pairing|sync|origins|origins-left-alone|origins-refused|origins-undo|origins-shift\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -1115,6 +1320,14 @@ int main(int argc, char **argv)
         testSync();
     } else if (which == "origins") {
         testOrigins();
+    } else if (which == "origins-left-alone") {
+        testOriginsLeftAlone();
+    } else if (which == "origins-refused") {
+        testOriginsRefused();
+    } else if (which == "origins-undo") {
+        testOriginsUndo();
+    } else if (which == "origins-shift") {
+        testOriginsShift();
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

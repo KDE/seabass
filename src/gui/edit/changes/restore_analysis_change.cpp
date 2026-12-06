@@ -229,6 +229,8 @@ struct RowCues
     std::string sourceId;
     std::vector<domain::CuePoint> cues;
     bool unreadable = false;
+    // The analysis file the row names, as its catalog spells it.
+    std::string analysisFile;
 };
 
 // One analysis file to put back: the kept bytes, or none (a file Analyse
@@ -536,8 +538,8 @@ std::vector<BackupTarget> RestoreAnalysisChange::filesToBackup(SaveContext &) co
         domain::Track file;
         file.filePath = m_audioFile;
         const std::string catalog = pioneer.empty() ? m_enginePath.toStdString() : pioneer;
-        if (const std::string origins = cueOriginsFileOf(catalog, file); !origins.empty()) {
-            targets.push_back({origins, Label, true});
+        if (auto origins = cueOriginsBackupTarget(catalog, file, Label)) {
+            targets.push_back(*origins);
         }
     }
     if (auto ledger = analysisLedgerBackupTarget(stickRoot, Label)) {
@@ -671,7 +673,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                         return refuse("its rows name other analysis files now (" + *analyzePath
                                       + ") than the ones kept");
                     }
-                    RowCues cues{std::to_string(row), {}, false};
+                    RowCues cues{std::to_string(row), {}, false, *analyzePath};
                     try {
                         cues.cues = infrastructure::rekordbox::readAnalysisFileCues(*source, *analyzePath)
                                         .value_or(std::vector<domain::CuePoint>{});
@@ -702,8 +704,9 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                     }
                 }
                 for (const std::int64_t row : ids) {
-                    RowCues cues{std::to_string(row), {}, false};
+                    RowCues cues{std::to_string(row), {}, false, {}};
                     try {
+                        cues.analysisFile = writer.analysisPathOf(row).value_or(std::string());
                         cues.cues = writer.analysisFileCuesOf(row).value_or(std::vector<domain::CuePoint>{});
                     } catch (const std::exception &) {
                         cues.unreadable = true;
@@ -1223,22 +1226,42 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             try {
                 domain::Track file;
                 file.filePath = m_audioFile;
-                const auto cuesOfRow = [](const std::vector<RowCues> &rows, const std::string &id) {
-                    for (const RowCues &row : rows) {
-                        if (row.sourceId == id) {
-                            return std::optional<std::vector<domain::CuePoint>>(row.cues);
+                if (!deviceLibraryCues.empty()) {
+                    for (const RowCues &row : deviceLibraryRows) {
+                        if (row.sourceId == deviceLibraryCues.front().first) {
+                            recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("rekordbox", row.analysisFile),
+                                           row.cues, deviceLibraryCues.front().second, "restore-analysis",
+                                           domain::CueOriginLines::ContinueOnly);
+                            break;
                         }
                     }
-                    return std::optional<std::vector<domain::CuePoint>>();
-                };
-                if (!deviceLibraryCues.empty()) {
-                    if (const auto before = cuesOfRow(deviceLibraryRows, deviceLibraryCues.front().first)) {
-                        recordCueMoves(ctx, pioneer, file, "rekordbox", *before, deviceLibraryCues.front().second,
-                                       "restore-analysis", domain::CueOriginLines::ContinueOnly);
+                    // OneLibrary rows with files of their own put back too:
+                    // the mirror moves their cues with the others.
+                    if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer)) {
+                        std::vector<std::string> device;
+                        for (const RowCues &row : deviceLibraryRows) {
+                            device.push_back(row.analysisFile);
+                        }
+                        std::vector<std::string> own;
+                        for (const RowCues &row : oneLibraryRows) {
+                            own.push_back(row.analysisFile);
+                        }
+                        for (const std::string &dat : oneLibraryFilesMovedAlong(own, device, written)) {
+                            for (const RowCues &row : oneLibraryRows) {
+                                if (row.analysisFile == dat) {
+                                    recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("onelibrary", dat),
+                                                   row.cues, deviceLibraryCues.front().second, "restore-analysis",
+                                                   domain::CueOriginLines::ContinueOnly);
+                                    break;
+                                }
+                            }
+                        }
                     }
                 } else if (oneLibraryCues && !oneLibraryRows.empty()) {
-                    recordCueMoves(ctx, pioneer, file, "onelibrary", oneLibraryRows.front().cues, *oneLibraryCues,
-                                   "restore-analysis", domain::CueOriginLines::ContinueOnly);
+                    recordCueMoves(ctx, pioneer, file,
+                                   cueOriginsLibraryOf("onelibrary", oneLibraryRows.front().analysisFile),
+                                   oneLibraryRows.front().cues, *oneLibraryCues, "restore-analysis",
+                                   domain::CueOriginLines::ContinueOnly);
                 }
                 for (const auto &[row, moved] : engineCues) {
                     for (const EngineCues &before : engineRows) {
@@ -1253,10 +1276,9 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                     }
                 }
             } catch (const std::exception &e) {
-                return ChangeOutcome::failure(
-                    QStringLiteral("Could not record where the cue points of %1 were first: %2. The save stops here "
-                                   "and puts back what it wrote.")
-                        .arg(subject(), QString::fromUtf8(e.what())));
+                // A restore never waits on the record: it goes on without it.
+                ctx.log().record(std::string(Label) + ": went on without the cue origins of " + m_stickPath + ": "
+                                 + e.what());
             }
             if (!deviceLibraryCues.empty()) {
                 infrastructure::rekordbox::RekordboxCueWriter writer(pioneer, sharedAnlzPathIndex(ctx, m_pioneerRoot));

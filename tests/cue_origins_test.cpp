@@ -24,15 +24,26 @@
 //                    (Restore original analysis) continues the lines that
 //                    left the cues where they are and starts none
 //   align-onelibrary the same as align-rekordbox on a OneLibrary row with
-//                    analysis files of its own, its lines "onelibrary"
+//                    analysis files of its own, its lines "onelibrary:<its
+//                    analysis file>"
+//   read-back        a record that does not read back as written is put
+//                    back as it was (or taken away again), and keep() throws
+//   align-refused    a folder where the record goes: Align leaves the track
+//                    alone, cues untouched, and the summary says so
+//   align-damaged    a damaged record: moved aside, a new one started, the
+//                    cue moved, and the summary says so
+//   time-align DIR   (by hand, not a ctest) Align every DeviceLibrary row
+//                    with cues of the stick copy at DIR in one save, timed
 //
 // One ctest per case: the case is the first argument.
 
 #include <QString>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -196,9 +207,18 @@ void firstWins()
     const domain::CueOriginsRestore back = domain::restoredCues(twice, "rekordbox", second);
     check(back.restored == 3, "all three go back: " + std::to_string(back.restored));
     check(exactly(back.cues, dj), "the first places, exactly: " + describe(back.cues) + " against " + describe(dj));
-    // Another library's lines are not this one's.
+    // Another library's lines are not this one's, nor another analysis
+    // file's of the same library.
     const domain::CueOriginsRestore engine = domain::restoredCues(twice, "engine", second);
     check(engine.restored == 0 && exactly(engine.cues, second), "Engine's cues are not put back by rekordbox's lines");
+    const CueOrigins qualified = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}},
+                                                      "rekordbox:pioneer/usbanlz/p001/a/anlz0000.dat", dj, first,
+                                                      "align-cues", 100);
+    const domain::CueOriginsRestore other =
+        domain::restoredCues(qualified, "rekordbox:pioneer/usbanlz/p002/b/anlz0000.dat", first);
+    check(other.restored == 0, "another analysis file's cues are not put back by these lines");
+    check(domain::restoredCues(qualified, "rekordbox:pioneer/usbanlz/p001/a/anlz0000.dat", first).restored == 3,
+          "the lines' own analysis file's are");
 }
 
 // The DJ moved the hot cue on a player after Seabass's first move: that
@@ -303,7 +323,9 @@ void file()
     store.keep(record);
     const fs::path where = local::cueOriginsFile(root, record.pathKey);
     check(hooked.size() == 1 && hooked.front() == pathToUtf8(where), "the hook was told the file");
-    check(where.parent_path() == root / "Seabass" / "cue-origins", "under Seabass/cue-origins: " + pathToUtf8(where));
+    check(where.parent_path().parent_path() == root / "Seabass" / "cue-origins"
+              && pathToUtf8(where.parent_path().filename()).size() == 2 && pathToUtf8(where.filename()).size() == 34,
+          "under Seabass/cue-origins/<2 hex>/<30 hex>.tsv: " + pathToUtf8(where));
     const local::CueOriginsLookup found = store.find(record.pathKey);
     check(found.status == local::CueOriginsLookup::Status::Found && found.record == record, "the store reads it back");
     check(readAll(where) == text, "the file is the serialised text");
@@ -412,16 +434,20 @@ std::vector<CuePoint> firstMoved(std::vector<CuePoint> cues, double deltaMs)
 // loop each time, the record read from the stick after each.
 //
 // `read` reads the row as the page would, `playerMoves` writes the row's
-// cues as a player would, `library` names the record's lines.
+// cues as a player would, `format` names the library, whose lines are of
+// the row's analysis file (cueOriginsLibraryOf()).
 template <class Read, class PlayerMoves>
-void alignTwiceThenPlayer(const Stick &stick, const QString &catalog, const std::string &library, Read read,
+void alignTwiceThenPlayer(const Stick &stick, const QString &catalog, const std::string &format, Read read,
                           PlayerMoves playerMoves)
 {
     const std::string catalogPath = catalog.toStdString();
     const std::optional<Track> dj = read();
     if (!dj || dj->cues.empty()) {
-        return check(false, library + ": the fixture's row of " + std::string(File) + " with cues");
+        return check(false, format + ": the fixture's row of " + std::string(File) + " with cues");
     }
+    const std::string library = cueOriginsLibraryOf(format, dj->analysisFile);
+    check(format == "engine" ? library == "engine" : library.rfind(format + ":pioneer/usbanlz/", 0) == 0,
+          format + ": the lines are of the row's analysis file: " + library);
     check(!recordOf(catalogPath, *dj), library + ": no record before the first move");
 
     // The first move.
@@ -524,9 +550,172 @@ void alignOneLibrary()
     check(deviceAfter && exactly(deviceAfter->cues, device->cues), "DeviceLibrary's own files are not touched");
     if (const auto record = recordOf(stick.pioneer(), *device)) {
         for (const CueOrigin &line : record->cues) {
-            check(line.library == "onelibrary", "every line is OneLibrary's: " + describe(*record));
+            check(line.library.rfind("onelibrary:", 0) == 0, "every line is OneLibrary's: " + describe(*record));
         }
     }
+}
+
+// A write that does not read back: the file as it was before, or none.
+void readBack()
+{
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_read_back";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    local::StickCueOriginsStore store(root);
+    CueOrigins first = domain::withCueMoves(CueOrigins{"contents/a.mp3", "/Contents/a.mp3", {}}, "engine",
+                                            {hot(1, 1000.0)}, {hot(1, 1003.0)}, "align-cues", 100);
+    store.keep(first);
+    const fs::path where = local::cueOriginsFile(root, first.pathKey);
+    const std::string before = readAll(where);
+    local::setCueOriginsAfterWriteHookForTesting([](const std::string &f) {
+        std::ofstream(pathFromUtf8(f), std::ios::binary | std::ios::trunc) << "not a record\n";
+    });
+    CueOrigins second = domain::withCueMoves(first, "engine", {hot(1, 1003.0)}, {hot(1, 1006.0)}, "align-cues", 200);
+    bool threw = false;
+    try {
+        store.keep(second);
+    } catch (const std::exception &e) {
+        threw = true;
+        std::cout << "  " << e.what() << "\n";
+    }
+    check(threw, "a write that does not read back throws");
+    check(readAll(where) == before, "and the record is put back as it was");
+    CueOrigins fresh = first;
+    fresh.pathKey = "contents/b.mp3";
+    threw = false;
+    try {
+        store.keep(fresh);
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    local::setCueOriginsAfterWriteHookForTesting({});
+    check(threw && !fs::exists(local::cueOriginsFile(root, fresh.pathKey)),
+          "a new record that does not read back is taken away again");
+    check(store.find(first.pathKey).status == local::CueOriginsLookup::Status::Found, "the old one still reads");
+}
+
+// The fixture's rekordbox row, its first cue moved 3 ms by Align with
+// something planted where its record goes first.
+struct PlantedAlign
+{
+    Stick stick;
+    std::optional<Track> before;
+    std::optional<Track> after;
+    SaveLoopResult result;
+    fs::path record;
+};
+
+PlantedAlign alignOver(const std::string &name, const std::function<void(const fs::path &record)> &plant)
+{
+    PlantedAlign out{freshStick(name), {}, {}, {}, {}};
+    out.before = rekordboxRow(out.stick);
+    if (!out.before || out.before->cues.empty()) {
+        check(false, "the fixture's row with cues");
+        return out;
+    }
+    out.record = pathFromUtf8(cueOriginsFileOf(out.stick.pioneer(), *out.before));
+    fs::create_directories(out.record.parent_path());
+    plant(out.record);
+    out.result = save(out.stick, {std::make_shared<AlignCuesChange>(out.stick.pioneerQ(), *out.before,
+                                                                     firstMoved(out.before->cues, 3.0), 0.0, 1)});
+    out.after = rekordboxRow(out.stick);
+    return out;
+}
+
+bool notesSay(const SaveLoopResult &result, const QString &words)
+{
+    return result.notes.join(QLatin1Char(' ')).contains(words);
+}
+
+// A folder where the record goes: nothing can be recorded, so the track's
+// cues stay where they are, and the summary says why.
+void alignRefused()
+{
+    const PlantedAlign a = alignOver("align_refused", [](const fs::path &record) { fs::create_directories(record); });
+    check(a.result.error.isEmpty(), "the save itself goes through");
+    check(a.result.skippedIds.size() == 1, "the track is left alone: " + std::to_string(a.result.skippedIds.size()));
+    check(a.before && a.after && exactly(a.after->cues, a.before->cues), "its cues are untouched");
+    check(notesSay(a.result, QStringLiteral("could not be recorded")),
+          "the summary says so: " + a.result.notes.join(QLatin1Char('|')).toStdString());
+    check(fs::is_directory(a.record), "the folder is left as it was");
+}
+
+// A damaged record: moved aside beside where it was, bytes kept; a new
+// record started with the move; the cue moved; the summary says so.
+void alignDamaged()
+{
+    const std::string garbage = "seabass-cue-origins\t1\nthis is not a record\n";
+    const PlantedAlign a = alignOver("align_damaged", [&](const fs::path &record) {
+        std::ofstream(record, std::ios::binary) << garbage;
+    });
+    check(a.result.error.isEmpty() && a.result.skippedIds.empty(), "the alignment saves");
+    check(a.before && a.after && near(a.after->cues.front().positionMs, a.before->cues.front().positionMs + 3.0),
+          "the cue moved");
+    const local::CueOriginsLookup now = local::parseCueOrigins(readAll(a.record));
+    check(now.status == local::CueOriginsLookup::Status::Found && now.record.cues.size() == 1
+              && a.before && near(now.record.cues.front().origin.positionMs, a.before->cues.front().positionMs),
+          "a new record with the cue's first place: " + now.error);
+    int aside = 0;
+    for (const auto &entry : fs::directory_iterator(a.record.parent_path())) {
+        const std::string n = pathToUtf8(entry.path().filename());
+        if (n.find(".damaged-") != std::string::npos) {
+            ++aside;
+            check(readAll(entry.path()) == garbage, "the damaged record is kept aside byte for byte");
+        }
+    }
+    check(aside == 1, "one record set aside: " + std::to_string(aside));
+    check(notesSay(a.result, QStringLiteral("set aside")),
+          "the summary says so: " + a.result.notes.join(QLatin1Char('|')).toStdString());
+}
+
+// By hand: every DeviceLibrary row with cues of the stick copy at `dir`
+// (a whole stick: PIONEER and Engine Library under it), its first cue 3 ms
+// later, in one save; the time per track with the record.
+void timeAlign(const fs::path &dir)
+{
+    const Stick stick{dir};
+    infrastructure::rekordbox::KaitaiRekordboxReader reader(stick.pioneer());
+    std::vector<Track> rows = reader.readTracks();
+    reader.fillCues(rows);
+    std::vector<std::shared_ptr<PendingChange>> changes;
+    for (const Track &row : rows) {
+        if (!row.cues.empty() && !row.analysisFile.empty()) {
+            changes.push_back(std::make_shared<AlignCuesChange>(stick.pioneerQ(), row, firstMoved(row.cues, 3.0), 0.0, 1));
+        }
+    }
+    const auto started = std::chrono::steady_clock::now();
+    const SaveLoopResult result = save(stick, changes);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    std::size_t records = 0;
+    if (fs::exists(stick.root / "Seabass" / "cue-origins")) {
+        for (const auto &entry : fs::recursive_directory_iterator(stick.root / "Seabass" / "cue-origins")) {
+            records += entry.is_regular_file() ? 1 : 0;
+        }
+    }
+    std::cout << "time-align: " << changes.size() << " tracks, " << result.appliedIds.size() << " applied, "
+              << result.skippedIds.size() << " skipped, " << records << " records, " << seconds << " s, "
+              << (changes.empty() ? 0.0 : 1000.0 * seconds / changes.size()) << " ms per track; error \""
+              << result.error.toStdString() << "\"\n";
+    // The record alone, for 1000 tracks: found (none yet) and kept, as a
+    // save does for each, on the same disk, in a folder of its own.
+    const fs::path alone = stick.root / "time-records";
+    std::error_code ec;
+    fs::remove_all(alone, ec);
+    fs::create_directories(alone);
+    local::StickCueOriginsStore store(alone);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 1000; ++i) {
+        const std::string key = "contents/track " + std::to_string(i) + ".mp3";
+        (void)store.find(key);
+        store.keep(domain::withCueMoves(CueOrigins{key, "/" + key, {}}, "engine",
+                                        {hot(1, 1000.0), hot(2, 2000.0), hot(3, 3000.0)},
+                                        {hot(1, 1003.0), hot(2, 2003.0), hot(3, 3003.0)}, "align-cues", 100));
+    }
+    const double recordSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << "time-align: 1000 records found and kept in " << recordSeconds << " s, " << recordSeconds
+              << " ms per record\n";
+    fs::remove_all(alone, ec);
 }
 
 void alignEngine()
@@ -564,6 +753,14 @@ int main(int argc, char **argv)
         continueOnly();
     } else if (which == "align-onelibrary") {
         alignOneLibrary();
+    } else if (which == "read-back") {
+        readBack();
+    } else if (which == "align-refused") {
+        alignRefused();
+    } else if (which == "align-damaged") {
+        alignDamaged();
+    } else if (which == "time-align" && argc > 2) {
+        timeAlign(pathFromUtf8(argv[2]));
     } else {
         std::cerr << "no case " << which << "\n";
         return 2;

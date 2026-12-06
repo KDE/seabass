@@ -5,6 +5,8 @@
 #include "infrastructure/local/cue_origins_file.hpp"
 
 #include <charconv>
+#include <functional>
+#include <optional>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -102,10 +104,21 @@ std::optional<std::string> readWholeFile(const fs::path &file, std::string *prob
 
 }  // namespace
 
+static std::function<void(const std::string &)> &afterWriteHook()
+{
+    static std::function<void(const std::string &)> hook;
+    return hook;
+}
+
 fs::path cueOriginsFile(const fs::path &stickRoot, const std::string &pathKey)
 {
     const std::string hex = hashing::toHex(hashing::Sha256::of(std::string_view(pathKey)));
-    return paths::stickCueOriginsDir(stickRoot) / (hex.substr(0, 32) + std::string(Suffix));
+    return paths::stickCueOriginsDir(stickRoot) / hex.substr(0, 2) / (hex.substr(2, 30) + std::string(Suffix));
+}
+
+void setCueOriginsAfterWriteHookForTesting(std::function<void(const std::string &file)> hook)
+{
+    afterWriteHook() = std::move(hook);
 }
 
 std::string serializeCueOrigins(const CueOrigins &record)
@@ -230,7 +243,10 @@ CueOriginsLookup StickCueOriginsStore::find(const std::string &pathKey) const
         return damaged("cannot be read (" + ec.message() + ")");
     }
     if (status.type() != fs::file_type::regular) {
-        return damaged("is not a file");
+        out = {};
+        out.status = CueOriginsLookup::Status::Blocked;
+        out.error = name + ": something other than a file is where the record goes";
+        return out;
     }
     std::string problem;
     const std::optional<std::string> text = readWholeFile(file, &problem);
@@ -259,6 +275,19 @@ void StickCueOriginsStore::keep(const CueOrigins &record)
     if (!fs::is_directory(m_stickRoot, ec)) {
         throw std::runtime_error(pathToUtf8(m_stickRoot) + " is not a directory");
     }
+    const fs::file_status was = fs::symlink_status(file, ec);
+    if (was.type() != fs::file_type::not_found && was.type() != fs::file_type::regular) {
+        throw std::runtime_error(name + ": something other than a file is where the record goes");
+    }
+    // What is there now, to put back if the write does not read back.
+    std::optional<std::string> before;
+    if (was.type() == fs::file_type::regular) {
+        std::string problem;
+        before = readWholeFile(file, &problem);
+        if (!before) {
+            throw std::runtime_error(name + " " + problem);
+        }
+    }
     if (m_beforeChange) {
         m_beforeChange(name);
     }
@@ -269,11 +298,47 @@ void StickCueOriginsStore::keep(const CueOrigins &record)
     if (!writeFileDurablyAtomic(name, serializeCueOrigins(record))) {
         throw std::runtime_error("cannot write " + name);
     }
+    if (afterWriteHook()) {
+        afterWriteHook()(name);
+    }
     const CueOriginsLookup back = find(record.pathKey);
     if (back.status != CueOriginsLookup::Status::Found || !(back.record == record)) {
+        std::string undone;
+        if (before) {
+            undone = writeFileDurablyAtomic(name, *before) ? "put back as it was" : "could not be put back as it was";
+        } else {
+            std::error_code removeEc;
+            fs::remove(file, removeEc);
+            fsyncDirectoryContaining(name);
+            undone = removeEc ? "could not be taken away again" : "taken away again";
+        }
         throw std::runtime_error(name + " does not read back as it was written"
-                                 + (back.error.empty() ? std::string() : " (" + back.error + ")"));
+                                 + (back.error.empty() ? std::string() : " (" + back.error + ")") + "; " + undone);
     }
+}
+
+std::string StickCueOriginsStore::moveAside(const std::string &pathKey, std::int64_t nowUnix)
+{
+    const fs::path file = cueOriginsFile(m_stickRoot, pathKey);
+    const std::string name = pathToUtf8(file);
+    std::error_code ec;
+    if (fs::symlink_status(file, ec).type() != fs::file_type::regular) {
+        throw std::runtime_error(name + " is not a file to move aside");
+    }
+    std::string aside = name + ".damaged-" + std::to_string(nowUnix);
+    for (int n = 2; fs::symlink_status(pathFromUtf8(aside), ec).type() != fs::file_type::not_found; ++n) {
+        aside = name + ".damaged-" + std::to_string(nowUnix) + "-" + std::to_string(n);
+    }
+    if (m_beforeChange) {
+        m_beforeChange(aside);
+        m_beforeChange(name);
+    }
+    fs::rename(file, pathFromUtf8(aside), ec);
+    if (ec) {
+        throw std::runtime_error("cannot move " + name + " aside (" + ec.message() + ")");
+    }
+    fsyncDirectoryContaining(name);
+    return aside;
 }
 
 }  // namespace seabass::infrastructure::local

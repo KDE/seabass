@@ -322,6 +322,10 @@ public:
     // nothing when there is no such row or it stores none. Reads only, as
     // cueTableOf() does: for a save naming a row in what it says.
     std::optional<std::string> storedPathOf(int64_t contentId);
+    // The analysis file the row names (content.analysisDataFilePath, from
+    // the stick's root), as analysisFileCuesOf() finds it; nothing when it
+    // names none. Reads only, as storedPathOf() does.
+    std::optional<std::string> analysisPathOf(int64_t contentId);
     // The content rows whose stored analysis path names the analysis file
     // `analyzePath` or one of its siblings, by rekordbox::analysisFileSetKeys()
     // (normalizedPathKey: any letters, the .DAT, .EXT or .2EX, any prefix

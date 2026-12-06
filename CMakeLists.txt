@@ -4509,6 +4509,7 @@ if(TARGET seabass_edit)
         # Restore original analysis and Free Up Space's kept originals, on a
         # copy of the fixture stick with the real edit session.
         add_executable(original_analysis_restore_test
+            tests/onelibrary_rows_apart.cpp
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
             src/gui/track_import_analysis.cpp
@@ -4679,6 +4680,7 @@ if(TARGET seabass_edit)
     # Cues a few milliseconds off (#121) on tests/fixtures/cue-offsets:
     # Sync Cue Points' section and its repair through the edit session.
     add_executable(cue_offset_repair_test
+        tests/onelibrary_rows_apart.cpp
         src/gui/rekordbox_export_sync_controller.hpp
         src/gui/rekordbox_export_sync_controller.cpp
         src/gui/rekordbox_export_sync_list_model.hpp
@@ -4701,7 +4703,8 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(cue_offset_repair_test PRIVATE seabass_taglib)
     endif()
-    foreach(_cue_offset_case classify repair unknown player loops order handles mixed pairing sync origins)
+    foreach(_cue_offset_case classify repair unknown player loops order handles mixed pairing sync origins
+            origins-left-alone origins-refused origins-undo origins-shift)
         add_test(NAME cue_offset_repair_${_cue_offset_case}_test COMMAND cue_offset_repair_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cue_offset_case})
         set_tests_properties(cue_offset_repair_${_cue_offset_case}_test PROPERTIES LABELS "integration"
@@ -5158,7 +5161,8 @@ if(TARGET seabass_edit)
     if(NOT WIN32)
         target_link_libraries(cue_origins_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary)
+    foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary
+        read-back align-refused align-damaged)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 

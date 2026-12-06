@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <type_traits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -297,8 +298,8 @@ std::vector<BackupTarget> SyncPlanChange::filesToBackup(SaveContext &ctx) const
         targets.push_back({file, "sync"});
     }
     if (!cueOriginsMovedBy().empty()) {
-        if (const std::string origins = cueOriginsFileOf(path.toStdString(), tgt); !origins.empty()) {
-            targets.push_back({origins, "sync", true});
+        if (auto origins = cueOriginsBackupTarget(path.toStdString(), tgt, "sync")) {
+            targets.push_back(*origins);
         }
     }
     // The rider's (its kept analysis and the ledger), each file once: the
@@ -390,11 +391,17 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
     }
 
     // A change that moves the DJ's cues records where they were first
-    // (#192) before it writes: the target's cues as the catalog holds them
+    // (#192), just before the writer writes, after every refusal that
+    // leaves the track alone: the target's cues as the catalog holds them
     // now and the plan's, both on the target's own timeline (Engine's
     // stored positions, the file's shift taken off the plan's as the
-    // writer takes it off). Unrecorded, nothing is written.
-    if (const std::string movedBy = cueOriginsMovedBy(); !movedBy.empty()) {
+    // writer takes it off). Unrecorded, nothing is written: the track is
+    // left alone and the summary says so.
+    const auto recordFirst = [&]() -> std::optional<ChangeOutcome> {
+        const std::string movedBy = cueOriginsMovedBy();
+        if (movedBy.empty()) {
+            return std::nullopt;
+        }
         try {
             const auto before = cuesNow(ctx, tgt, catalogPath);
             if (!before) {
@@ -402,15 +409,10 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             }
             std::vector<domain::CuePoint> after = m_plan.cuesToApply;
             if (targetFormat == "engine") {
-                const double shift = writer.engine->cueTimelineShiftMs(tgt.sourceId);
-                for (domain::CuePoint &cue : after) {
-                    cue.positionMs -= shift;
-                    if (cue.isLoop) {
-                        cue.loopEndMs -= shift;
-                    }
-                }
+                after = onEngineTimeline(std::move(after), writer.engine->cueTimelineShiftMs(tgt.sourceId));
             }
-            recordCueMoves(ctx, catalogPath, tgt, targetFormat, *before, after, movedBy);
+            recordCueMoves(ctx, catalogPath, tgt, cueOriginsLibraryOf(targetFormat, tgt.analysisFile), *before, after,
+                           movedBy);
         } catch (const std::exception &e) {
             const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
             ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "
@@ -419,7 +421,8 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
                              + " alone: its cue origins could not be recorded: " + e.what());
             return ChangeOutcome::skip();
         }
-    }
+        return std::nullopt;
+    };
 
     if (targetFormat == "rekordbox") {
         const auto *pathIndex = sharedAnlzPathIndex(ctx, path);
@@ -448,6 +451,9 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             if (!ofTheirOwn.empty()) {
                 return leftAloneAsUnknown(ctx, tgt, "OneLibrary lists its file under a row with analysis files of its own");
             }
+        }
+        if (auto refused = recordFirst()) {
+            return *refused;
         }
         for (const auto &file : written) {
             ctx.backupOnce(file, "sync");
@@ -497,6 +503,9 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             }
         }
     } else if (targetFormat == "engine") {
+        if (auto refused = recordFirst()) {
+            return *refused;
+        }
         writer.engine->writeHotCues(tgt.sourceId, m_plan.cuesToApply);
     } else {
         // The row planned (its sourceId is its content id) and the rows of
@@ -513,6 +522,9 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         }
         if (!namingOther.empty()) {
             return leftAloneAsUnknown(ctx, tgt, "OneLibrary lists its file under another row naming other analysis files");
+        }
+        if (auto refused = recordFirst()) {
+            return *refused;
         }
         writer.oneLibrary->writeCuesForContents(rows, m_plan.cuesToApply);
         recordCuesLeftOut(ctx, tgt.filePath, tgt.sourceId, m_plan.cuesToApply);

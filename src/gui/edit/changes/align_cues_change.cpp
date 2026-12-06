@@ -199,8 +199,8 @@ std::vector<BackupTarget> AlignCuesChange::filesToBackup(SaveContext &ctx) const
     }
     // Where the cues were first (#192), written before they move: a new
     // record goes again on Undo, an older one comes back.
-    if (const std::string origins = cueOriginsFileOf(m_path.toStdString(), m_track); !origins.empty()) {
-        targets.push_back({origins, Label, true});
+    if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), m_track, Label)) {
+        targets.push_back(*origins);
     }
     return targets;
 }
@@ -253,12 +253,13 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
     }
 
     // Where each cue was before Seabass first moved it (#192), recorded
-    // before a cue moves: the list as read (which the stick still holds,
-    // checked above) and the list written, on the same timeline. A record
+    // before a cue moves: the list the stick holds now (checked above to
+    // be the one read) and the list written, on the same timeline. A record
     // that cannot be read or written leaves the track alone: its cues are
     // never moved without it.
     try {
-        recordCueMoves(ctx, root, m_track, m_track.format, asRead, m_aligned, Label);
+        recordCueMoves(ctx, root, m_track, cueOriginsLibraryOf(m_track.format, m_track.analysisFile), *now,
+                       m_aligned, Label);
     } catch (const std::exception &e) {
         m_written = 0;
         const QString title = QString::fromStdString(m_track.title.empty() ? m_track.filename : m_track.title);

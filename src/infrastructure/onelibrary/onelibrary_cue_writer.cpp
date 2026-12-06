@@ -1223,6 +1223,13 @@ std::optional<std::string> OneLibraryCueWriter::storedPathOf(int64_t contentId)
     return path.empty() ? std::nullopt : std::optional<std::string>(std::move(path));
 }
 
+std::optional<std::string> OneLibraryCueWriter::analysisPathOf(int64_t contentId)
+{
+    SqlCipherDb &db = writeConnection();
+    const auto files = analysisFilesOf(db, {contentId}, hasAnalysisPathColumn(db));
+    return files.empty() ? std::nullopt : std::optional<std::string>(files.front());
+}
+
 std::optional<std::vector<CuePoint>> OneLibraryCueWriter::analysisFileCuesOf(int64_t contentId)
 {
     SqlCipherDb &db = writeConnection();

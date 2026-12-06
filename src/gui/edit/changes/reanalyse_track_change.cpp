@@ -271,8 +271,8 @@ std::vector<BackupTarget> ReanalyseTrackChange::filesToBackup(SaveContext &) con
         domain::Track file;
         file.filePath = m_audioFile;
         const std::string catalog = pioneer.empty() ? m_enginePath.toStdString() : pioneer;
-        if (const std::string origins = cueOriginsFileOf(catalog, file); !origins.empty()) {
-            targets.push_back({origins, Label, true});
+        if (auto origins = cueOriginsBackupTarget(catalog, file, Label)) {
+            targets.push_back(*origins);
         }
     }
     // The analysis ledger, which the save adds this track's analysis to.
@@ -965,6 +965,8 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             std::string sourceId;
             std::vector<domain::CuePoint> cues;
             bool unreadable = false;
+            // The analysis file the row names, as its catalog spells it.
+            std::string analysisFile;
         };
         std::vector<RowCues> deviceLibraryRows;
         // export.pdb's rows of the file whose analysis files were looked
@@ -1014,7 +1016,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 for (const std::uint32_t id : ids) {
                     const std::optional<std::string> analyzePath =
                         index ? index->pathFor(id) : infrastructure::rekordbox::findAnlzPathForTrackId(pioneer, id);
-                    RowCues row{std::to_string(id), {}, false};
+                    RowCues row{std::to_string(id), {}, false, analyzePath.value_or(std::string())};
                     if (analyzePath && !analyzePath->empty()) {
                         for (const std::string &file : anlzFilesOf(*analyzePath)) {
                             if (isFile(file) && declaredFiles.count(application::normalizedPathKey(file)) == 0) {
@@ -1048,8 +1050,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 }
             }
             for (const std::int64_t id : ids) {
-                RowCues row{std::to_string(id), {}, false};
+                RowCues row{std::to_string(id), {}, false, {}};
                 try {
+                    row.analysisFile = writer.analysisPathOf(id).value_or(std::string());
                     row.cues = writer.analysisFileCuesOf(id).value_or(std::vector<domain::CuePoint>{});
                 } catch (const std::exception &) {
                     row.unreadable = true;
@@ -1222,6 +1225,78 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                         break;
                     }
                 }
+            }
+        }
+
+        if (cuesMove) {
+            // Where each cue was before Seabass first moved it (#192),
+            // recorded before anything is written, beside the kept
+            // entry's moves (which Restore original analysis reads):
+            // rekordbox's as its files hold them, Engine's on its own
+            // timeline. A record that cannot be written leaves this track
+            // alone, never the rest of the save.
+            try {
+                domain::Track file;
+                file.filePath = m_audioFile;
+                if (!deviceLibraryCues.empty()) {
+                    for (const RowCues &row : deviceLibraryRows) {
+                        if (row.sourceId == deviceLibraryCues.front().sourceId) {
+                            recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("rekordbox", row.analysisFile),
+                                           row.cues, deviceLibraryCues.front().moved,
+                                           "analyse-again");
+                            break;
+                        }
+                    }
+                    // OneLibrary rows with files of their own that this
+                    // writes: the mirror moves their cues too.
+                    if (toOneLibrary) {
+                        std::vector<std::string> device;
+                        for (const RowCues &row : deviceLibraryRows) {
+                            device.push_back(row.analysisFile);
+                        }
+                        std::vector<std::string> own;
+                        for (const RowCues &row : oneLibraryRows) {
+                            own.push_back(row.analysisFile);
+                        }
+                        std::vector<std::string> writes;
+                        for (const MergedFiles &m : toWrite) {
+                            writes.push_back(m.datPath);
+                        }
+                        for (const std::string &dat : oneLibraryFilesMovedAlong(own, device, writes)) {
+                            for (const RowCues &row : oneLibraryRows) {
+                                if (row.analysisFile == dat) {
+                                    recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("onelibrary", dat), row.cues,
+                                                   deviceLibraryCues.front().moved, "analyse-again");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else if (oneLibraryCues && !oneLibraryRows.empty()) {
+                    recordCueMoves(ctx, pioneer, file,
+                                   cueOriginsLibraryOf("onelibrary", oneLibraryRows.front().analysisFile),
+                                   oneLibraryRows.front().cues, *oneLibraryCues,
+                                   "analyse-again");
+                }
+                for (const auto &[row, moved] : engineCues) {
+                    const auto before = std::find_if(engineRows.begin(), engineRows.end(),
+                                                      [&](const EngineRow &r) { return r.id == row; });
+                    if (before == engineRows.end()) {
+                        continue;
+                    }
+                    const double shift =
+                        engineAnalysisWriterFor(ctx, *engineSession, stickRoot).cueTimelineShiftMs(std::to_string(row));
+                    recordCueMoves(ctx, m_enginePath.toStdString(), file, "engine",
+                                   onEngineTimeline(before->track.cues, shift), onEngineTimeline(moved, shift),
+                                   "analyse-again");
+                }
+            } catch (const std::exception &e) {
+                // Before anything is written: the track alone is left as it is.
+                leftAlone(std::string("left as it is, nothing written: where its cue points were first could not be "
+                                      "recorded (") + e.what() + ")");
+                ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "
+                                                  "recorded.").arg(subject()));
+                return ChangeOutcome::skip();
             }
         }
 
@@ -1640,43 +1715,6 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         }
 
         if (cuesMove) {
-            // Where each cue was before Seabass first moved it (#192),
-            // recorded before any cue moves, beside the kept entry's moves
-            // (which Restore original analysis reads): rekordbox's as its
-            // files hold them, Engine's on its own timeline.
-            try {
-                domain::Track file;
-                file.filePath = m_audioFile;
-                if (!deviceLibraryCues.empty()) {
-                    for (const RowCues &row : deviceLibraryRows) {
-                        if (row.sourceId == deviceLibraryCues.front().sourceId) {
-                            recordCueMoves(ctx, pioneer, file, "rekordbox", row.cues, deviceLibraryCues.front().moved,
-                                           "analyse-again");
-                            break;
-                        }
-                    }
-                } else if (oneLibraryCues && !oneLibraryRows.empty()) {
-                    recordCueMoves(ctx, pioneer, file, "onelibrary", oneLibraryRows.front().cues, *oneLibraryCues,
-                                   "analyse-again");
-                }
-                for (const auto &[row, moved] : engineCues) {
-                    const auto before = std::find_if(engineRows.begin(), engineRows.end(),
-                                                      [&](const EngineRow &r) { return r.id == row; });
-                    if (before == engineRows.end()) {
-                        continue;
-                    }
-                    const double shift =
-                        engineAnalysisWriterFor(ctx, *engineSession, stickRoot).cueTimelineShiftMs(std::to_string(row));
-                    recordCueMoves(ctx, m_enginePath.toStdString(), file, "engine",
-                                   onEngineTimeline(before->track.cues, shift), onEngineTimeline(moved, shift),
-                                   "analyse-again");
-                }
-            } catch (const std::exception &e) {
-                return ChangeOutcome::failure(
-                    QStringLiteral("Could not record where the cue points of %1 were first: %2. The save stops here "
-                                   "and puts back what it wrote.")
-                        .arg(subject(), QString::fromUtf8(e.what())));
-            }
             // A move the threshold turned on, not the person, is said to
             // be one.
             if (const int under = std::max(cueSwitch, 0); under > 0) {
