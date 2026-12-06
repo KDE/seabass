@@ -547,6 +547,20 @@ int main(int argc, char **argv)
             LibraryEditSession *session = registry.openSession(id, QStringLiteral("A3"),
                                                                seabass::gui::pathToQString(mount / "PIONEER"),
                                                                seabass::gui::pathToQString(mount / "Engine Library"));
+            // Opening the session measures the stick's free space on a
+            // worker thread, walking PIONEER/USBANLZ. Windows refuses to
+            // rename a folder while a directory under it is open, so the
+            // rename that stands in for the pull below failed while that
+            // walk was still going, and the uncaught filesystem_error
+            // aborted the test (issue #215). The stick is pulled once the
+            // measurement is in, as it is when a page has opened. A real
+            // pull does not wait; the walk then reports nothing measured.
+            if (session->stickBytesCapacity() == 0) {
+                QSignalSpy measured(session, &LibraryEditSession::stickSpaceChanged);
+                const bool measuredInTime = measured.wait(120000);
+                assert(measuredInTime && session->stickBytesCapacity() > 0);
+                (void)measuredInTime;
+            }
             assert(session->stage(makeChange(mount)));
 
             // X pulled and kept away; Y mounted where X was.
