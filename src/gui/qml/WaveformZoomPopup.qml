@@ -46,8 +46,15 @@ SeabassDialog {
     parent: Overlay.overlay
     width: parent ? Math.round(parent.width * 0.92) : 1000
     // Tight around what it holds, so the waveform has the room: Theme's
-    // tight spacing, not the dialog's card padding.
+    // tight spacing, not the dialog's card padding. Each side named: a
+    // style can set a side of its own, which `padding` does not reach
+    // (FluentWinUI3, Windows's, gives a dialog 12 at the top and 23 at
+    // the bottom).
     padding: Theme.tightSpacing
+    topPadding: Theme.tightSpacing
+    bottomPadding: Theme.tightSpacing
+    leftPadding: Theme.tightSpacing
+    rightPadding: Theme.tightSpacing
     // As tall as what it holds, also when that grows while it is open
     // (both sides, stacked): the dialog does not follow on its own.
     contentHeight: popupBody.implicitHeight

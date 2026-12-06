@@ -543,22 +543,68 @@ TestCase {
     }
 
     // A stronger mark near the end has its number left of its tick, not
-    // cut off at the edge.
+    // cut off at the edge; one whose number still fits before the end
+    // keeps it on the right. Where it stops fitting depends on how wide
+    // the number is in the font this system gives the ruler (Windows's
+    // fonts are not Linux's), so the width is measured as the ruler
+    // measures it, on its own context in its own font, and the last
+    // stronger mark (bar 29, at 56 s) is put two pixels either side of
+    // that point on the 600 px view.
     function test_aNumberAtTheEndIsNotCutOff() {
-        // 57 s on 600 px: bar 29 at 56 s is a stronger mark at 589.5 px,
-        // and its number would run past 600.
-        const host = makeView({trackDurationMs: 57000, beatData: grid(500, 0, 57000)});
-        const tick = host.view.beatTicks.filter((t) => t.bar === 29)[0];
-        verify(tick.strong && tick.x > 585, "bar 29 is a stronger mark at the end, at " + tick.x);
-        const image = grabImage(host);
-        const lane = PixelScale.pixel(image, host, 575, 13);
-        let leftInk = 0;
-        for (let x = 572; x < 588; ++x) {
-            for (let y = 2; y < 10; ++y) {
-                leftInk = Math.max(leftInk, distance(PixelScale.pixel(image, host, x, y), lane));
+        const measured = makeView({trackDurationMs: 60000, beatData: grid(500, 0, 60000)});
+        const layer = findChild(measured.view, "beatGridLayer");
+        const ctx = layer.getContext("2d");
+        ctx.save();
+        ctx.font = layer.numberFont;
+        const width = ctx.measureText("29").width;
+        ctx.restore();
+        verify(width > 0 && width < 100, "29 in " + layer.numberFont + " is " + width + " px wide");
+        const inset = Theme.beatRulerNumberInset;
+        // A tick at x keeps its number on the right while x + inset +
+        // width is at most 600.
+        const lastFitting = 600 - inset - width;
+        const numberRows = [2, 10];
+        const inkBetween = (host, image, from, to) => {
+            // The lane's own ground: its top row, left of the tick, where
+            // only a stronger mark's tick would draw.
+            const lane = PixelScale.pixel(image, host, Math.floor(from) - 30, 1);
+            let ink = 0;
+            for (let x = Math.floor(from); x < Math.ceil(to); ++x) {
+                for (let y = numberRows[0]; y < numberRows[1]; ++y) {
+                    ink = Math.max(ink, distance(PixelScale.pixel(image, host, x, y), lane));
+                }
             }
-        }
-        verify(leftInk > 0.4, "its number left of the tick, ink " + leftInk);
+            return ink;
+        };
+        const barAt = (x) => {
+            const span = 56000 * 600 / x;
+            const host = makeView({trackDurationMs: span, beatData: grid(500, 0, span)});
+            const tick = host.view.beatTicks.filter((t) => t.bar === 29)[0];
+            verify(tick !== undefined && tick.strong, "bar 29 is a stronger mark, " + span + " ms on 600 px");
+            fuzzyCompare(tick.x, x, 1e-6, "bar 29 at " + x);
+            return host;
+        };
+
+        // Two pixels too far right: the number would run two pixels past
+        // the end, so it is left of the tick, whole, and nothing of it is
+        // right of the tick.
+        const past = lastFitting + 2;
+        const late = barAt(past);
+        const lateImage = grabImage(late);
+        const leftInk = inkBetween(late, lateImage, past - inset - width, past - inset);
+        verify(leftInk > 0.4, "its number left of the tick at " + past + ", ink " + leftInk + " (29 is " + width + " px)");
+        const rightOfLate = inkBetween(late, lateImage, past + 1, 600);
+        verify(rightOfLate < 0.02, "nothing of it right of the tick, ink " + rightOfLate);
+
+        // Two pixels short of that point: it fits, right of the tick, and
+        // nothing is drawn left of it.
+        const fits = lastFitting - 2;
+        const early = barAt(fits);
+        const earlyImage = grabImage(early);
+        const rightInk = inkBetween(early, earlyImage, fits + inset, fits + inset + width);
+        verify(rightInk > 0.4, "its number right of the tick at " + fits + ", ink " + rightInk + " (29 is " + width + " px)");
+        const leftOfEarly = inkBetween(early, earlyImage, fits - inset - width, fits);
+        verify(leftOfEarly < 0.02, "nothing of it left of the tick, ink " + leftOfEarly);
     }
 
     // Columns a little narrower than a pixel do not overwrite each other:

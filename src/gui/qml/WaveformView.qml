@@ -696,6 +696,10 @@ Canvas {
         // its end, where a tile of the zoomed popup can lie.
         readonly property real trackFrom: root.xAt(0)
         readonly property real trackTo: root.xAt(root.trackDurationMs > 0 ? root.trackDurationMs : root.shownSpanMs)
+        // The bar numbers' font, as the context is given it: what they are
+        // drawn in and what they are measured by, here and in the tests.
+        readonly property string numberFont: "600 " + Math.max(Theme.beatRulerNumberMinimumSize,
+            Math.min(Theme.beatRulerNumberMaximumSize, Math.round(lane * Theme.beatRulerNumberRatio))) + "px sans-serif"
         onTicksChanged: requestPaint()
         onLaneChanged: requestPaint()
         onGroundColorChanged: requestPaint()
@@ -734,8 +738,6 @@ Canvas {
             // The numbers sit above the short ticks, left-aligned a little
             // right of their own tick.
             const baseline = lane - shortTick - 1;
-            const size = Math.max(Theme.beatRulerNumberMinimumSize,
-                                  Math.min(Theme.beatRulerNumberMaximumSize, Math.round(lane * Theme.beatRulerNumberRatio)));
             // Where the track ends: a number that would run past it is set
             // left of its tick instead. Not the view's own edge: a tile of
             // the popup leaves a number running over its edge to the next
@@ -743,7 +745,7 @@ Canvas {
             const end = beatGridLayer.trackTo;
             ctx.fillStyle = String(beatGridLayer.strongColor);
             ctx.globalAlpha = Theme.beatRulerStrongTickOpacity;
-            ctx.font = "600 " + size + "px sans-serif";
+            ctx.font = beatGridLayer.numberFont;
             ctx.textBaseline = "alphabetic";
             for (let i = 0; i < ticks.length; ++i) {
                 if (ticks[i].strong === true) {
