@@ -142,11 +142,14 @@ public:
     struct Refusal
     {
         // NotTheStick: the stick at the write's place is not the one the
-        // page read (writeRefusalFor); `message` says so.
-        enum class Kind { Locked, ReadOnly, NotTheStick };
+        // page read (writeRefusalFor); `message` says so. HeldInProcess:
+        // this process already holds the library's direct-write hold, or
+        // the library's own save is writing, so the write is refused
+        // beside it (#170); `message` says so.
+        enum class Kind { Locked, ReadOnly, NotTheStick, HeldInProcess };
         Kind kind = Kind::Locked;
         QVariantMap holder;  // Locked only, and may still be empty -- see below
-        QString message;     // NotTheStick only
+        QString message;     // NotTheStick and HeldInProcess only
 
         // True only when there is a holder to name. A lock attempt can
         // fail with nobody to report: an unparseable cookie, a lock
@@ -156,14 +159,26 @@ public:
         // button for a lock nobody holds is worse than saying nothing,
         // which is what these paths did before.
         bool showsLockedDialog() const { return kind == Kind::Locked && !holder.isEmpty(); }
-        // ReadOnly refusals have already shown their own dialog, from
-        // reportReadOnlyRefusal() -- callers show nothing more.
+        // A ReadOnly refusal has already shown its own dialog, from
+        // reportReadOnlyRefusal(). (A HeldInProcess one has too, from the
+        // directWriteRefused emission in enterDirectWrite().) Callers show
+        // nothing more for either.
         bool isReadOnly() const { return kind == Kind::ReadOnly; }
     };
 
     // Takes the direct-write hold, or says why not; nullopt means the
-    // write may proceed.
-    std::optional<Refusal> enterDirectWrite(const QString &libraryId, const QString &stickLabel);
+    // write may proceed. `exclusive` (every DirectWriteHold::acquire
+    // takes it) keeps every other write of the same library out of this
+    // process while held (#170): a request is refused while an exclusive
+    // holder has the id, and an exclusive request is refused while anyone
+    // has it, and while the library's own save is writing.
+    std::optional<Refusal> enterDirectWrite(const QString &libraryId, const QString &stickLabel,
+                                            bool exclusive = false);
+    // Why a save of this library must not run now: a direct write holds
+    // it in this process (a backup, a restore, a clone, ...), and the
+    // sentence to refuse with. Empty when no direct write has the
+    // library. LibraryEditSession::save() refuses with it (#170).
+    QString directWriteHoldRefusal(const QString &libraryId) const;
     // What is known of the stick at a root: an id, and whether that id
     // tells one stick from every other. Strong: a filesystem UUID, a
     // hardware serial, or an opened folder's own id, as the stick list has
@@ -226,8 +241,11 @@ signals:
     void quitAfterSaveChanged();
     // Forwarded from every session, for the window's quit flow.
     void saveFinished(const QString &libraryId, const QVariantMap &summary);
-    // tryEnterDirectWrite() refused a browsed backup. Main.qml shows it.
-    void directWriteRefused(const QString &libraryId, const QString &reason);
+    // enterDirectWrite() refused a browsed backup or a library another
+    // direct write of this process already holds. Main.qml shows it.
+    // `kind` says which refusal it was, so the dialog can give each its
+    // own words: "readOnly" or "held".
+    void directWriteRefused(const QString &libraryId, const QString &reason, const QString &kind);
 
 private:
     EditSessionRegistry();
@@ -235,13 +253,25 @@ private:
     LibraryEditSession *ensureSession(const QString &libraryId, const QString &stickLabel);
     void onStickRemoved(const QString &libraryId, const QString &label);
     void onStickReturned(const QString &libraryId, const QString &identityStrength, const QString &mountPoint);
+    // The sentence for a refusal because this process already holds the
+    // library's direct-write hold: another stick operation is writing to
+    // the library right now. The label when one is known, else the id.
+    QString heldByDirectWriteSentence(const QString &libraryId, const QString &stickLabel) const;
 
     std::unique_ptr<application::LibraryEditLockStore> m_store;
     std::string m_instanceId;
     std::string m_hostName;
     std::map<QString, LibraryEditSession *> m_sessions;
     std::map<QString, KeptSave> m_keptSaves;
-    std::map<QString, int> m_directWrites;  // libraryId -> nesting count
+    // libraryId -> the direct-write hold: how many holds are nested on
+    // it, and whether they are exclusive (every DirectWriteHold::acquire
+    // takes them exclusive, #170).
+    struct DirectWriteHolds
+    {
+        int count = 0;
+        bool exclusive = false;
+    };
+    std::map<QString, DirectWriteHolds> m_directWrites;
     QStringList m_lockedByOther;
     QPointer<MediaController> m_mediaController;
     QPointer<LibraryEditSession> m_stickRemovedSession;

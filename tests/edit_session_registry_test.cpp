@@ -379,10 +379,14 @@ int main(int argc, char **argv)
         assert(refusal.has_value() && refusal->isReadOnly() && !refusal->showsLockedDialog());
         assert(!registry.anyWriting());
         assert(refused.count() == 1);
-        const QString withoutLabel = refused.takeFirst().at(1).toString();
+        const auto firstRefusal = refused.takeFirst();
+        assert(firstRefusal.at(2).toString() == QStringLiteral("readOnly") && "said as read-only");
+        const QString withoutLabel = firstRefusal.at(1).toString();
         assert(withoutLabel.toStdString() == seabass::infrastructure::local::browsedBackupRefusal("lib-ro"));
         assert(!registry.tryEnterDirectWrite(QStringLiteral("lib-ro"), QStringLiteral("Friday set")));
-        const QString withLabel = refused.takeFirst().at(1).toString();
+        const auto secondRefusal = refused.takeFirst();
+        assert(secondRefusal.at(2).toString() == QStringLiteral("readOnly") && "said as read-only");
+        const QString withLabel = secondRefusal.at(1).toString();
         assert(withLabel.toStdString() == seabass::infrastructure::local::browsedBackupRefusal("Friday set"));
         std::cout << "case 9 (a browsed backup refuses a direct write, named) OK\n";
     }
@@ -837,6 +841,128 @@ int main(int argc, char **argv)
         registry.closeSession(id);
         fs::remove_all(folder);
         std::cout << "case 19 (a damaged-row skip is counted apart from the other skips) OK\n";
+    }
+
+    // Case 20 (#170): a direct write's hold keeps every other write of the
+    // same library out of this process. Every DirectWriteHold::acquire
+    // takes the hold exclusive: an exclusive request is refused while
+    // anyone has the id, any request is refused while an exclusive holder
+    // has it, and a Save is refused while a direct write holds the
+    // library. Each refusal says so, and once the hold is left the writes
+    // go through again. Written against the registry's plain enterDirectWrite
+    // and DirectWriteHold::acquire only, so it fails before the fix.
+    {
+        const fs::path stick = scratch / "stick-exclusive";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        // The singleton: DirectWriteHold::acquire enters it, not a local
+        // registry, so the holds and the session must share this one.
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const QString id = QStringLiteral("lib-exclusive");
+        QSignalSpy refusedSpy(registry, &EditSessionRegistry::directWriteRefused);
+
+        // A plain (non-exclusive) hold refuses an exclusive request beside
+        // it, which is what DirectWriteHold::acquire makes.
+        assert(!registry->enterDirectWrite(id, QStringLiteral("EX")).has_value());
+        seabass::gui::DirectWriteHold exclBesidePlain;
+        const auto refused1 = exclBesidePlain.acquire({id}, QStringLiteral("EX"));
+        assert(refused1.has_value() && !refused1->message.isEmpty() && "refused, with the sentence");
+        assert(refused1->message.contains(QStringLiteral("writing to")));
+        assert(!exclBesidePlain.held() && "nothing taken");
+        assert(refusedSpy.count() == 1 && "the refusal was said");
+        assert(refusedSpy.first().at(2).toString() == QStringLiteral("held") && "said as held");
+        assert(registry->anyWriting());  // still just the one hold
+        registry->leaveDirectWrite(id);
+        assert(!registry->anyWriting());
+
+        // An exclusive hold refuses any further request, and the
+        // registry's own enterDirectWrite too.
+        seabass::gui::DirectWriteHold first;
+        assert(!first.acquire({id}, QStringLiteral("EX")).has_value());
+        assert(first.held());
+        seabass::gui::DirectWriteHold second;
+        const auto refused2 = second.acquire({id}, QStringLiteral("EX"));
+        assert(refused2.has_value() && refused2->message.contains(QStringLiteral("writing to")));
+        assert(!second.held() && "nothing taken");
+        assert(registry->enterDirectWrite(id, QStringLiteral("EX")).has_value());
+        assert(refusedSpy.count() == 3);
+
+        // A Save of the library is refused while the direct write holds
+        // it, with the sentence, and writes nothing.
+        LibraryEditSession *session = registry->openSession(id, QStringLiteral("EX"),
+                                                            seabass::gui::pathToQString(stick / "PIONEER"));
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:exclusive"))));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(finished.count() == 1 && "refused at once, like the other save refusals");
+        QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("written").toInt() == 0);
+        assert(summary.value("error").toString().contains(QStringLiteral("Another Seabass task is writing to")));
+        assert(!session->writing());
+        assert(session->pendingCount() == 1 && "the change stays staged, to be saved later");
+
+        // Once the hold is left, the save goes through.
+        first.release();
+        assert(!registry->anyWriting());
+        session->save();
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        summary = finished.takeFirst().at(0).toMap();
+        if (!summary.value("error").toString().isEmpty()) {
+            std::cerr << "the save after the hold was left reported: " << summary.value("error").toString().toStdString()
+                      << "\n";
+            assert(false);
+        }
+        assert(summary.value("written").toInt() == 1);
+        registry->closeSession(id);
+        fs::remove_all(stick);
+        std::cout << "case 20 (#170: an exclusive direct-write hold keeps other writes and Save out) OK\n";
+    }
+
+    // Case 21 (#170): the other direction: a save in progress counts as
+    // anyone having the library, so an exclusive direct write is refused
+    // while the library's own save is writing, with the sentence, and is
+    // granted once the save has finished.
+    {
+        const fs::path stick = scratch / "stick-save-writing";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        // The singleton, as in case 20: DirectWriteHold::acquire enters it.
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const QString id = QStringLiteral("lib-save-writing");
+        QSignalSpy refusedSpy(registry, &EditSessionRegistry::directWriteRefused);
+
+        LibraryEditSession *session = registry->openSession(id, QStringLiteral("SW"),
+                                                            seabass::gui::pathToQString(stick / "PIONEER"));
+        std::atomic<bool> release{false};
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:save-writing"), &release)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(session->writing() && "the save is really running");
+
+        seabass::gui::DirectWriteHold hold;
+        const auto refused = hold.acquire({id}, QStringLiteral("SW"));
+        assert(refused.has_value() && refused->kind == EditSessionRegistry::Refusal::Kind::HeldInProcess
+               && "refused while the save writes");
+        assert(refused->message.contains(QStringLiteral("Another Seabass task is writing to"))
+               && "with the sentence");
+        assert(!hold.held() && "nothing taken");
+        assert(refusedSpy.count() == 1 && "the refusal was said");
+        assert(refusedSpy.takeFirst().at(2).toString() == QStringLiteral("held") && "said as held");
+
+        release = true;
+        assert(finished.wait(60000));
+        assert(!session->writing() && "the save has finished");
+
+        // Once the save has finished, the exclusive hold is granted.
+        assert(!hold.acquire({id}, QStringLiteral("SW")).has_value());
+        assert(hold.held());
+        hold.release();
+        registry->closeSession(id);
+        fs::remove_all(stick);
+        std::cout << "case 21 (#170: a save in progress keeps an exclusive direct write out) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

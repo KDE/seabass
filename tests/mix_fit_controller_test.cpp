@@ -617,6 +617,29 @@ void anotherStickThanTheScannedOneIsRefused(Fixture &f)
     fs::remove_all(stick.root);
 }
 
+// Another stick operation taking the library's hold after listen()'s
+// anyWriting() check but before the acquire: a race the single-threaded
+// test stages through the controller's testing hook. The refusal is
+// HeldInProcess, the directWriteRefused dialog has already said it, and
+// `problem` stays empty here rather than saying it twice.
+void aHeldInProcessRefusalStaysSilentHere(Fixture &f)
+{
+    const Stick stick = makeStick("seabass_mix_fit_controller_held");
+    auto controller = f.controller(stick, always(40.0));
+    controller->setHoldAcquireForTesting([] {
+        return std::optional<seabass::gui::DirectWriteHold::Refusal>(
+            seabass::gui::DirectWriteHold::Refusal{
+                seabass::gui::DirectWriteHold::Refusal::Kind::HeldInProcess,
+                {},
+                QStringLiteral("Another Seabass task is writing to T right now. Nothing was written.")});
+    });
+    controller->listen();
+    check(!controller->busy(), "no pass");
+    check(controller->problem().isEmpty(), "nothing said here: " + controller->problem().toStdString());
+    check(!f.registry->anyWriting(), "nothing held");
+    fs::remove_all(stick.root);
+}
+
 // A pulled stick whose mount folder stays behind, empty, with no event
 // said: no save, nothing pruned, no Seabass folder made in its place.
 void aMountFolderLeftBehindIsNoStick(Fixture &f)
@@ -741,6 +764,7 @@ int main(int argc, char **argv)
     aFileChangedDuringItsDecodeIsNotKept(f);
     noLibraryIdIsRefused(f);
     anotherStickThanTheScannedOneIsRefused(f);
+    aHeldInProcessRefusalStaysSilentHere(f);
     aMountFolderLeftBehindIsNoStick(f);
     aGridThatCannotBeReadIsUnreadable(f);
     theWindowKnowsAPassRuns(f);

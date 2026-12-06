@@ -128,6 +128,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/TransferOverlay.qml
     qml/common/PageScrollView.qml
     qml/common/DjSoftwareRunningDialog.qml
+    qml/common/DirectWriteRefusedDialog.qml
     qml/common/EjectHeldDialog.qml
     qml/common/SeabassBusyIndicator.qml
     qml/common/SaveOverlayButton.qml

@@ -37,8 +37,10 @@ public:
     using Refusal = EditSessionRegistry::Refusal;
 
     // Takes the edit lock of every id (empty ids are skipped: a blank
-    // drive has no library). On the first refusal every lock taken so
-    // far is given back and the refusal is returned; nothing is held.
+    // drive has no library), each exclusive: while one is held, no other
+    // direct write of the same library runs in this process (#170). On
+    // the first refusal every lock taken so far is given back and the
+    // refusal is returned; nothing is held.
     // `retry` is kept for retryLockedAction().
     // `writePaths` and `expectedStrongIds`, when given, pair with
     // `libraryIds` by index: where the write goes on that library's stick,

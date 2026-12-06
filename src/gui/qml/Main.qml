@@ -179,27 +179,13 @@ ApplicationWindow {
         }
     }
 
-    // A direct writer (backup, clone, restore, format, ...) was refused
-    // because the library is a stick backup being browsed. Shown here,
-    // registry-level, because the refusal can come from any page.
-    MessageDialog {
-        id: directWriteRefusedDialog
-        objectName: "directWriteRefusedDialog"
-        property string reason: ""
-        severity: SeabassDialog.Warning
-        closePolicy: Popup.NoAutoClose
-        title: "This library is read-only"
-        headline: directWriteRefusedDialog.reason
-        detailText: "Nothing was changed."
-        showReject: false
-        acceptText: "Understood"
-    }
+    // A direct writer (backup, clone, restore, format, ...) was refused,
+    // because the library is a stick backup being browsed or another
+    // task of this window is writing to it. Shown here, registry-level,
+    // because the refusal can come from any page.
+    DirectWriteRefusedDialog {}
     Connections {
         target: EditSessionRegistry
-        function onDirectWriteRefused(libraryId, reason) {
-            directWriteRefusedDialog.reason = reason;
-            directWriteRefusedDialog.open();
-        }
         function onSaveFinished(libraryId, summary) {
             // The save may have rewritten the stick's analysis ledger: the
             // damaged-audio patches on the rows open now are asked again.

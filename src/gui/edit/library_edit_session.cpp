@@ -561,6 +561,11 @@ void LibraryEditSession::save()
                           .arg(m_stickLabel.isEmpty() ? QStringLiteral("this stick") : "USB Stick " + m_stickLabel);
         }
     }
+    // A direct write holding this library in this process (a backup, a
+    // restore, a clone, ...) keeps a save out too (#170).
+    if (refusal.isEmpty()) {
+        refusal = m_registry->directWriteHoldRefusal(m_libraryId);
+    }
     if (!refusal.isEmpty()) {
         m_lastSummary = {{"written", 0},
                          {"total", pendingUnits()},

@@ -224,6 +224,11 @@ public:
     static int listenJobsFor(CpuCores cores, int threads);
     void setSaverForTesting(Saver saver);
     void setSaveIntervalForTesting(std::chrono::milliseconds interval);
+    // Tests: stands in for the hold's acquire() when set. Stages the
+    // refusal the race between listen()'s anyWriting() check and the
+    // acquire would produce: another stick operation taking the library's
+    // hold in between, refused HeldInProcess.
+    void setHoldAcquireForTesting(std::function<std::optional<DirectWriteHold::Refusal>()> acquire);
 
     // What a pass is told, and shares with this controller, from another
     // thread.
@@ -294,6 +299,7 @@ private:
     QFutureWatcher<Ended> m_passWatcher;
     std::shared_ptr<Shared> m_shared;
     DirectWriteHold m_hold;
+    std::function<std::optional<DirectWriteHold::Refusal>()> m_holdAcquireForTesting;
     std::uint64_t m_generation = 0;
     std::uint64_t m_passGeneration = 0;
     bool m_running = false;

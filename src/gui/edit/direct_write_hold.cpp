@@ -35,7 +35,9 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         if (id.isEmpty() || m_held.contains(id)) {
             continue;
         }
-        if (auto refusal = registry->enterDirectWrite(id, stickLabel)) {
+        // Exclusive (#170): while this hold has the library, no other
+        // direct write of it, and no save, runs in this process.
+        if (auto refusal = registry->enterDirectWrite(id, stickLabel, true)) {
             release();
             m_refusedLibraryId = id;
             m_retry = std::move(retry);

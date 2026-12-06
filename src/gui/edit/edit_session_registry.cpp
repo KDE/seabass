@@ -59,8 +59,8 @@ EditSessionRegistry::EditSessionRegistry(std::unique_ptr<application::LibraryEdi
         for (auto &[id, session] : m_sessions) {
             session->heartbeat();
         }
-        for (auto &[id, count] : m_directWrites) {
-            if (count > 0) {
+        for (auto &[id, holds] : m_directWrites) {
+            if (holds.count > 0) {
                 m_store->heartbeat(id.toStdString(), m_instanceId);
             }
         }
@@ -82,8 +82,8 @@ EditSessionRegistry::~EditSessionRegistry()
     // reports as "mutex lock failed" and, in a destructor, terminates
     // (#188). Nothing is told about the state of a registry going away.
     disconnect(this, nullptr, nullptr, nullptr);
-    for (auto &[id, count] : m_directWrites) {
-        if (count > 0) {
+    for (auto &[id, holds] : m_directWrites) {
+        if (holds.count > 0) {
             m_store->release(id.toStdString(), m_instanceId);
         }
     }
@@ -109,8 +109,8 @@ bool EditSessionRegistry::anyWriting() const
             return true;
         }
     }
-    for (const auto &[id, count] : m_directWrites) {
-        if (count > 0) {
+    for (const auto &[id, holds] : m_directWrites) {
+        if (holds.count > 0) {
             return true;
         }
     }
@@ -123,8 +123,8 @@ int EditSessionRegistry::writesRunning() const
     for (const auto &[id, session] : m_sessions) {
         running += session->writing() ? 1 : 0;
     }
-    for (const auto &[id, count] : m_directWrites) {
-        running += std::max(count, 0);
+    for (const auto &[id, holds] : m_directWrites) {
+        running += std::max(holds.count, 0);
     }
     return running;
 }
@@ -326,7 +326,8 @@ void EditSessionRegistry::reportReadOnlyRefusal(const QString &libraryId, const 
         name = libraryId;
     }
     emit directWriteRefused(libraryId,
-                            QString::fromStdString(infrastructure::local::browsedBackupRefusal(name.toStdString())));
+                            QString::fromStdString(infrastructure::local::browsedBackupRefusal(name.toStdString())),
+                            QStringLiteral("readOnly"));
 }
 
 namespace
@@ -485,8 +486,39 @@ bool EditSessionRegistry::tryEnterDirectWrite(const QString &libraryId, const QS
     return !enterDirectWrite(libraryId, stickLabel).has_value();
 }
 
+QString EditSessionRegistry::heldByDirectWriteSentence(const QString &libraryId, const QString &stickLabel) const
+{
+    // As in reportReadOnlyRefusal(): the label is often empty, so resolve
+    // it from the session or the stick list, and fall back to the id.
+    QString name = stickLabel;
+    if (name.isEmpty()) {
+        if (const LibraryEditSession *session = findSession(libraryId)) {
+            name = session->stickLabel();
+        }
+    }
+    if (name.isEmpty() && m_mediaController) {
+        if (const auto stick = m_mediaController->stickForLibraryId(libraryId)) {
+            name = QString::fromStdString(stick->label);
+        }
+    }
+    if (name.isEmpty()) {
+        name = libraryId;
+    }
+    return QStringLiteral("Another Seabass task is writing to %1 right now. Nothing was written.").arg(name);
+}
+
+QString EditSessionRegistry::directWriteHoldRefusal(const QString &libraryId) const
+{
+    const auto it = m_directWrites.find(libraryId);
+    if (it == m_directWrites.end() || it->second.count == 0) {
+        return {};
+    }
+    return heldByDirectWriteSentence(libraryId, QString());
+}
+
 std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrite(const QString &libraryId,
-                                                                                  const QString &stickLabel)
+                                                                                  const QString &stickLabel,
+                                                                                  bool exclusive)
 {
     if (libraryId.isEmpty()) {
         return std::nullopt;  // nothing to lock against (a blank drive)
@@ -496,7 +528,19 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
         return Refusal{Refusal::Kind::ReadOnly, {}};
     }
     LibraryEditSession *session = findSession(libraryId);
-    bool ownsAlready = (session && session->lockHeld()) || m_directWrites[libraryId] > 0;
+    // An exclusive hold keeps every other write of this library out of
+    // this process (#170): any request is refused while an exclusive
+    // holder has the id, an exclusive request is refused while anyone
+    // has it, and while the library's own save is writing (a save in
+    // progress counts as anyone having it).
+    const auto heldIt = m_directWrites.find(libraryId);
+    const bool heldHere = heldIt != m_directWrites.end() && heldIt->second.count > 0;
+    if ((heldHere && (exclusive || heldIt->second.exclusive)) || (exclusive && session && session->writing())) {
+        const QString sentence = heldByDirectWriteSentence(libraryId, stickLabel);
+        emit directWriteRefused(libraryId, sentence, QStringLiteral("held"));
+        return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
+    }
+    bool ownsAlready = (session && session->lockHeld()) || heldHere;
     if (!ownsAlready) {
         QString mountPoint;
         if (session) {
@@ -506,7 +550,8 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
             return Refusal{Refusal::Kind::Locked, lockHolder(libraryId)};
         }
     }
-    ++m_directWrites[libraryId];
+    ++m_directWrites[libraryId].count;
+    m_directWrites[libraryId].exclusive = m_directWrites[libraryId].exclusive || exclusive;
     emit stateChanged();
     return std::nullopt;
 }
@@ -514,10 +559,11 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
 void EditSessionRegistry::leaveDirectWrite(const QString &libraryId)
 {
     auto it = m_directWrites.find(libraryId);
-    if (it == m_directWrites.end() || it->second == 0) {
+    if (it == m_directWrites.end() || it->second.count == 0) {
         return;
     }
-    if (--it->second == 0) {
+    if (--it->second.count == 0) {
+        it->second.exclusive = false;
         LibraryEditSession *session = findSession(libraryId);
         if (!(session && session->lockHeld())) {
             m_store->release(libraryId.toStdString(), m_instanceId);

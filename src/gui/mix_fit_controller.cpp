@@ -388,6 +388,11 @@ void MixFitController::setSaveIntervalForTesting(std::chrono::milliseconds inter
     m_saveInterval = interval;
 }
 
+void MixFitController::setHoldAcquireForTesting(std::function<std::optional<DirectWriteHold::Refusal>()> acquire)
+{
+    m_holdAcquireForTesting = std::move(acquire);
+}
+
 QString MixFitController::unavailableReason() const
 {
     if (m_library.stickRoot.empty()) {
@@ -704,10 +709,16 @@ void MixFitController::listen()
     }
     // The stick at the place is the one scanned, or the scan's ids and
     // grids would be read from another one's library.
-    if (const auto refusal = m_hold.acquire({m_library.libraryId}, QString(), {},
-                                            {QString::fromStdString(m_library.stickRoot)}, {m_library.scannedStrongId})) {
+    const auto refusal = m_holdAcquireForTesting
+                             ? m_holdAcquireForTesting()
+                             : m_hold.acquire({m_library.libraryId}, QString(), {},
+                                              {QString::fromStdString(m_library.stickRoot)}, {m_library.scannedStrongId});
+    if (refusal) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
             setProblem(QStringLiteral("The stick here is not the one that was read. Read it again, then listen."));
+        } else if (refusal->kind == DirectWriteHold::Refusal::Kind::HeldInProcess) {
+            // Main.qml already shows this one, from the directWriteRefused
+            // emission; setProblem would say it twice.
         } else {
             setProblem(refusal->isReadOnly()
                            ? QStringLiteral("This stick can only be read here, so nothing could be kept.")
