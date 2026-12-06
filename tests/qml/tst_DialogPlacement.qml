@@ -120,6 +120,21 @@ TestCase {
         verifyCentred(dialog, row.tag + ", grown");
     }
 
+    // The same room on every side of the body, under any style: Windows'
+    // FluentWinUI3 sets a Dialog's top and bottom padding itself (12 and
+    // 23), which a plain `padding` does not reach (#230). The suite runs
+    // under the app's own style, so on Windows this is FluentWinUI3.
+    function test_theSameRoomOnEverySide() {
+        const dialog = createTemporaryObject(dialogComponent, corner);
+        verify(dialog !== null);
+        openSettled(dialog);
+        verify(dialog.padding > 0);
+        compare(dialog.topPadding, dialog.padding, "top");
+        compare(dialog.bottomPadding, dialog.padding, "bottom");
+        compare(dialog.leftPadding, dialog.padding, "left");
+        compare(dialog.rightPadding, dialog.padding, "right");
+    }
+
     // Dragged by its title and by its empty padding it moves by the
     // distance dragged; never out of the window; and it stays where it
     // was put until it closes. Opened again, it is centred.

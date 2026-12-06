@@ -92,7 +92,16 @@ Dialog {
 
     modal: true
     width: 520
+    // All four sides follow `padding`: FluentWinUI3, the Windows style,
+    // sets a Dialog's top and bottom padding itself (12 and 23), and a
+    // side a style sets is not reached by `padding` (#230). Bound to it
+    // rather than set, so a dialog that sets only `padding` (the zoomed
+    // waveform's tight one) still gets it on every side.
     padding: Theme.cardPadding
+    topPadding: root.padding
+    bottomPadding: root.padding
+    leftPadding: root.padding
+    rightPadding: root.padding
 
     // --- Where it sits ---
     //
