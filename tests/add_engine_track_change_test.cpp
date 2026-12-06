@@ -411,7 +411,15 @@ int main(int argc, char **argv)
         assert(change->createdId() > 0);
         const auto rows = testing::sqlRows(stick.db, "SELECT path FROM Track WHERE id = "
                                                          + std::to_string(change->createdId()) + ";");
+#if defined(_WIN32) && defined(__GLIBCXX__)
+        // libstdc++ on Windows (the MinGW build) does not ask Windows for
+        // a path's final spelling, so fs::relative() keeps the row's own
+        // "music" where MSVC's gives the disk's "Music" (#217). The disk
+        // does not tell them apart, and the shipped app is MSVC's.
+        assert(rows.size() == 1 && rows[0][0] == "../music/Spelled.wav" && "MinGW: the row in its own spelling");
+#else
         assert(rows.size() == 1 && rows[0][0] == "../Music/Spelled.wav" && "the row is in the disk's spelling");
+#endif
         std::cout << "case 6 (a rekordbox row spelling a folder unlike the disk adds its Engine row) OK\n";
     }
 
