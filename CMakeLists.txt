@@ -2309,6 +2309,13 @@ add_executable(no_large_temp_files_test tests/no_large_temp_files_test.cpp)
 target_compile_definitions(no_large_temp_files_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_large_temp_files_test COMMAND no_large_temp_files_test)
 
+# Source guard: every OneLibraryCueWriter made in src/ has someone
+# listening for a write whose read-back could not be made (#161), or is
+# the save shared writer, or is listed in the test as read-only.
+add_executable(onelibrary_writer_readback_handled_test tests/onelibrary_writer_readback_handled_test.cpp)
+target_compile_definitions(onelibrary_writer_readback_handled_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME onelibrary_writer_readback_handled_test COMMAND onelibrary_writer_readback_handled_test)
+
 # Source guard: no double goes through std::to_chars, std::from_chars or
 # std::format in src/ and lib/. Apple's libc++ has them for a double only
 # from macOS 13.3 and 26, and the macOS package is built for macOS 12:
