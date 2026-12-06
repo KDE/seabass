@@ -1399,6 +1399,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/kept_analysis_save.cpp
         src/gui/edit/changes/restore_analysis_change.hpp
         src/gui/edit/changes/restore_analysis_change.cpp
+        src/gui/edit/changes/restore_backed_up_analysis_change.hpp
+        src/gui/edit/changes/restore_backed_up_analysis_change.cpp
         src/gui/edit/changes/remove_engine_track_change.hpp
         src/gui/edit/changes/remove_engine_track_change.cpp
         src/gui/edit/changes/engine_playlist_changes.hpp
@@ -2265,6 +2267,20 @@ if(NOT WIN32)
 endif()
 add_test(NAME metadata_analysis_backup_test COMMAND metadata_analysis_backup_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+# Metadata Restore's beat grids and waveforms as a staged change, through
+# the save and Undo (#149), on the cue-offsets stick.
+if(TARGET seabass_edit)
+    add_executable(restore_backed_up_analysis_change_test tests/restore_backed_up_analysis_change_test.cpp)
+    target_include_directories(restore_backed_up_analysis_change_test PRIVATE src tests)
+    target_link_libraries(restore_backed_up_analysis_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop
+        SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(restore_backed_up_analysis_change_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME restore_backed_up_analysis_change_test COMMAND restore_backed_up_analysis_change_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick)
+endif()
+
 # The same on a whole small stick with rekordbox's real detailed and colour
 # waveforms and the audio files: every waveform check compares columns.
 add_test(NAME metadata_analysis_backup_detailed_test COMMAND metadata_analysis_backup_test
