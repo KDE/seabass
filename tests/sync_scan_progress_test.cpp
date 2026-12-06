@@ -28,6 +28,10 @@
 //              included.
 //   rekordbox  the rekordbox tree alone (DeviceLibrary and OneLibrary).
 //   engine     the Engine library alone.
+//   noanalysis both catalogs with the analysis switches off: the cue
+//              offset search (#121) still runs after the last counted
+//              stretch, and has a stretch of its own (#163), the last
+//              of the scan.
 //
 // In every case the total is announced once and never changes, the bar
 // never goes back, every stretch begins before the total (a plan short of
@@ -295,8 +299,9 @@ void fullCase(const fs::path &fixture, const fs::path &stick)
     print(s);
     checkOneBar(s, "full");
     // The bar's label, the catalogs' stretches, the two comparisons (one
-    // label, so one stretch here), the analysis check.
-    check(s.stretches.size() == 1 + expected.size() + 2, "full: every stretch of the scan is on the bar");
+    // label, so one stretch here), the cue offset search, the analysis
+    // check.
+    check(s.stretches.size() == 1 + expected.size() + 3, "full: every stretch of the scan is on the bar");
     for (size_t i = 0; i < expected.size() && i + 1 < s.stretches.size(); ++i) {
         const Stretch &seen = s.stretches[i + 1];
         check(seen.label == expected[i].label && seen.units == expected[i].units,
@@ -308,10 +313,13 @@ void fullCase(const fs::path &fixture, const fs::path &stick)
     // than a unit a track.
     check(weights.weightOf("Reading rekordbox cues") > weights.weightOf("Checking files"),
           "full: a cue read weighs more than a file check");
-    if (s.stretches.size() == 1 + expected.size() + 2) {
-        const Stretch &comparing = s.stretches[s.stretches.size() - 2];
+    if (s.stretches.size() == 1 + expected.size() + 3) {
+        const Stretch &comparing = s.stretches[s.stretches.size() - 3];
+        const Stretch &offsets = s.stretches[s.stretches.size() - 2];
         check(comparing.label == "Comparing cues" && comparing.units % weights.weightOf("Comparing cues") == 0,
               "full: the comparisons take a multiple of their weight");
+        check(offsets.label == "Checking cue offsets" && offsets.units % weights.weightOf("Checking cue offsets") == 0,
+              "full: the cue offset search takes a multiple of its weight");
         check(s.stretches.back().label == "Checking beat grids and waveforms", "full: the analysis check comes last");
     }
 }
@@ -363,12 +371,20 @@ void playlistCase(const fs::path &fixture, const fs::path &stick)
           "playlist: the catalogs are read again");
     const StretchWeights &weights = SyncController::scanWeights();
     const size_t n = static_cast<size_t>(smallest);
-    if (scoped.stretches.size() >= 2) {
-        const Stretch &comparing = scoped.stretches[scoped.stretches.size() - 2];
+    if (scoped.stretches.size() >= 4) {
+        // The end of the bar, in the order the scan runs the stages: the
+        // two comparisons, then the cue offset search (#163), then the
+        // analysis check. Read from the end by the stage, not by a count
+        // of stages: a stage added at the end moves every index.
+        const Stretch &comparing = scoped.stretches[scoped.stretches.size() - 3];
+        const Stretch &offsets = scoped.stretches[scoped.stretches.size() - 2];
         const Stretch &analysis = scoped.stretches.back();
         check(comparing.label == "Comparing cues" && comparing.units == 2 * weights.unitsOf("Comparing cues", n),
               "playlist: the two comparisons are planned at the playlist's " + std::to_string(n) + " tracks ("
                   + std::to_string(comparing.units) + " units)");
+        check(offsets.label == "Checking cue offsets" && offsets.units == weights.unitsOf("Checking cue offsets", n),
+              "playlist: the cue offset search is planned at the playlist's size ("
+                  + std::to_string(offsets.units) + " units)");
         check(analysis.label == "Checking beat grids and waveforms"
                   && analysis.units == weights.unitsOf("Checking beat grids and waveforms", n),
               "playlist: the analysis check is planned at the playlist's size (" + std::to_string(analysis.units)
@@ -511,12 +527,53 @@ void partialCase(const fs::path &fixture, const fs::path &stick)
           "partial: the unheld catalogs are read again");
     const StretchWeights &weights = SyncController::scanWeights();
     const size_t n = static_cast<size_t>(smallest);
-    if (scoped.stretches.size() >= 2) {
-        const Stretch &comparing = scoped.stretches[scoped.stretches.size() - 2];
+    if (scoped.stretches.size() >= 4) {
+        // The end of the bar, in the order the scan runs the stages: the
+        // two comparisons, then the cue offset search (#163), then the
+        // analysis check. Read from the end by the stage, not by a count
+        // of stages: a stage added at the end moves every index.
+        const Stretch &comparing = scoped.stretches[scoped.stretches.size() - 3];
+        const Stretch &offsets = scoped.stretches[scoped.stretches.size() - 2];
+        const Stretch &analysis = scoped.stretches.back();
         check(comparing.label == "Comparing cues" && comparing.units == 2 * weights.unitsOf("Comparing cues", n),
               "partial: the comparisons are planned at the remembered playlist size of " + std::to_string(n)
                   + " tracks (" + std::to_string(comparing.units) + " units, "
                       + std::to_string(2 * weights.unitsOf("Comparing cues", n)) + " planned)");
+        check(offsets.label == "Checking cue offsets" && offsets.units == weights.unitsOf("Checking cue offsets", n),
+              "partial: the cue offset search is planned at the remembered playlist size of " + std::to_string(n)
+                  + " tracks (" + std::to_string(offsets.units) + " units)");
+        check(analysis.label == "Checking beat grids and waveforms", "partial: the analysis check comes last");
+    }
+}
+
+// Both catalogs with the analysis switches off: nothing of the analysis
+// is planned, read or run, and the cue offset search (#121) is the last
+// counted work of the scan. It has a stretch of its own on the bar,
+// planned and weighted like the comparisons (#163): without one the bar
+// sits at its total while the search works, invisible.
+void noAnalysisCase(const fs::path &fixture, const fs::path &stick)
+{
+    fs::create_directories(stick);
+    fs::copy(fixture / "rekordbox", stick / "PIONEER", fs::copy_options::recursive);
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    seabass::application::SyncAnalysisPolicy::set(false, false);
+    const Scan s =
+        scan(seabass::gui::pathToQString(stick / "PIONEER"), seabass::gui::pathToQString(stick / "Engine Library"));
+    print(s);
+    checkOneBar(s, "noanalysis");
+    const StretchWeights &weights = SyncController::scanWeights();
+    check(!s.stretches.empty() && s.stretches.back().label == "Checking cue offsets",
+          "noanalysis: the cue offset search is the last stretch of the scan, on the bar");
+    if (s.stretches.size() >= 2) {
+        const Stretch &comparing = s.stretches[s.stretches.size() - 2];
+        const Stretch &offsets = s.stretches.back();
+        check(comparing.label == "Comparing cues", "noanalysis: the offset search runs after the comparisons");
+        check(offsets.units > weights.weightOf("Checking cue offsets"),
+              "noanalysis: the offset search takes more than one unit of the bar ("
+                  + std::to_string(offsets.units) + " units)");
+        check(offsets.start < static_cast<size_t>(s.total),
+              "noanalysis: the bar is not full yet while the offset search works (starts at "
+                  + std::to_string(offsets.start) + " of " + std::to_string(s.total) + ")");
     }
 }
 
@@ -526,7 +583,7 @@ int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: sync_scan_progress_test FIXTURE_DIR full|playlist|stale|partial|empty|rekordbox|engine\n";
+        std::cerr << "usage: sync_scan_progress_test FIXTURE_DIR full|playlist|stale|partial|empty|rekordbox|engine|noanalysis\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -557,9 +614,10 @@ int main(int argc, char **argv)
             scan(seabass::gui::pathToQString(stick / "PIONEER"), seabass::gui::pathToQString(stick / "Engine Library"));
         print(s);
         checkOneBar(s, "empty", false);
-        // Four stretches a catalog, three catalogs, two comparisons and the
-        // analysis check: 15, a unit each, weighed or not.
-        check(s.total == 15, "empty: each stretch is planned at 1, the comparisons and the analysis check included");
+        // Four stretches a catalog, three catalogs, two comparisons, the
+        // cue offset search and the analysis check: 16, a unit each,
+        // weighed or not.
+        check(s.total == 16, "empty: each stretch is planned at 1, the comparisons, the offset search and the analysis check included");
     } else if (which == "rekordbox") {
         fs::create_directories(stick);
         fs::copy(fixture / "rekordbox", stick / "PIONEER", fs::copy_options::recursive);
@@ -572,6 +630,8 @@ int main(int argc, char **argv)
         const Scan s = scan(QString(), seabass::gui::pathToQString(stick / "Engine Library"));
         print(s);
         checkOneBar(s, "engine");
+    } else if (which == "noanalysis") {
+        noAnalysisCase(fixture, stick);
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

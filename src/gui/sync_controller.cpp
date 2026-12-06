@@ -365,9 +365,13 @@ bool mayHoldCueOffsets(const domain::SyncMatch &pair)
 // are read, and only rows with cues on both sides. The lead-ins come from
 // the stick's metadata cache, where the Engine reader's pass left them
 // (CachedSampleRates::leadInOf): an analysis after every save must not read
-// the start of every MP3 on the stick again.
+// the start of every MP3 on the stick again. Announced on the scan's bar
+// as a stretch of its own (#163): with the analysis switches off this is
+// the last counted work of the scan, and the bar would sit at its total
+// while it runs.
 std::vector<domain::CueOffsetFinding> findCueOffsetsIn(const std::vector<domain::SyncMatch> &pairs,
                                                       const QString &rekordboxPath, const std::string &stickRoot,
+                                                      application::ProgressReporter &progress,
                                                       const application::CancellationToken &cancel)
 {
     std::vector<domain::CueOffsetFinding> findings;
@@ -377,23 +381,26 @@ std::vector<domain::CueOffsetFinding> findCueOffsetsIn(const std::vector<domain:
     if (!stickRoot.empty() && probe) {
         rates.emplace(stickRoot, *probe);
     }
-    for (const domain::SyncMatch &pair : pairs) {
+    progress.start("Checking cue offsets", pairs.size());
+    for (size_t i = 0; i < pairs.size(); ++i) {
+        const domain::SyncMatch &pair = pairs[i];
         cancel.throwIfCancelled();
         const bool engineIsB = pair.trackB.format == "engine";
         const domain::Track &engine = engineIsB ? pair.trackB : pair.trackA;
         const domain::Track &other = engineIsB ? pair.trackA : pair.trackB;
-        if (!mayHoldCueOffsets(pair)) {
-            continue;
+        if (mayHoldCueOffsets(pair)) {
+            if (!log) {
+                log = readLoggedCueCopies(rekordboxPath);
+            }
+            const auto leadIn = rates ? rates->leadInOf(engine.filePath)
+                                      : infrastructure::audio::readMp3LeadIn(engine.filePath);
+            if (auto finding = domain::findCueOffsets(other, engine, leadIn, *log)) {
+                findings.push_back(std::move(*finding));
+            }
         }
-        if (!log) {
-            log = readLoggedCueCopies(rekordboxPath);
-        }
-        const auto leadIn = rates ? rates->leadInOf(engine.filePath)
-                                  : infrastructure::audio::readMp3LeadIn(engine.filePath);
-        if (auto finding = domain::findCueOffsets(other, engine, leadIn, *log)) {
-            findings.push_back(std::move(*finding));
-        }
+        progress.tick(i + 1);
     }
+    progress.finish();
     if (rates) {
         rates->save();  // a read-only or full stick costs a read next time, never the pass
     }
@@ -509,8 +516,9 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
         auto &catalogCache = LibraryCatalogCache::instance();
 
         // One bar for the whole analysis (#58): the reads the cache still
-        // has to make, then "Comparing cues" per pair, which is at most
-        // one tick per track of the smaller catalog. Counted from the
+        // has to make, then "Comparing cues" per pair and the cue offset
+        // search after them, each at most one tick per track of the
+        // smaller catalog. Counted from the
         // catalogs' row counts before the first read; a catalog that
         // cannot be counted leaves the bar sweeping. Each catalog is
         // counted once: the cache remembers its count for plannedUnits()
@@ -575,6 +583,13 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
         }
         if (hasEngine && hasOneLibrary) {
             addUnits(stretchOf("Comparing cues", engineRows, oneLibraryRows));
+        }
+        // The cue offset search (#121) runs after the last comparison,
+        // with the analysis switches off as well: planned like them, at
+        // most one candidate per track of the smaller catalog, so the bar
+        // is not already full while it works (#163).
+        if (hasRekordbox && hasEngine) {
+            addUnits(stretchOf("Checking cue offsets", rekordboxRows, engineRows));
         }
         // With an analysis switch on, "Checking beat grids and waveforms":
         // at most one tick per track rekordbox and Engine share. With both
@@ -701,7 +716,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
             }
         }
         if (hasEngine && hasRekordbox) {
-            result.cueOffsets = findCueOffsetsIn(offsetCandidates, rekordboxPath, stickRoot, cancel);
+            result.cueOffsets = findCueOffsetsIn(offsetCandidates, rekordboxPath, stickRoot, progress, cancel);
         }
         // rekordbox <-> OneLibrary is deliberately NOT planned as a pair.
         // For cues they are one source, not two: a OneLibrary row's cues
@@ -787,7 +802,12 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
 // tracks" 22 us, "Reading rekordbox cues" 89 (0.133 s over the 1501 rows
 // planned; the pass reads the 1161 tracks), "Scanning Engine tracks" 79,
 // "Reading OneLibrary" 15, "Reading OneLibrary cues" 111, "Comparing
-// cues" 16 (0.050 s over the 3065 pairs planned), "Checking beat grids and
+// cues" 16 (0.050 s over the 3065 pairs planned), "Checking cue offsets"
+// the same as "Comparing cues" (per candidate it pairs the two cue lists
+// alike, and the lead-in is a lookup in the stick's metadata cache on a
+// warm stick; on the fixture, which has no audio files, it measured 0.123 s
+// over the 1501 candidates planned, where "Comparing cues" measured 0.242 s
+// over its 3065), "Checking beat grids and
 // waveforms" 145 (0.218 s over the 1501 planned; 1153 tracks are
 // checked), and "Reading Engine cues", "Checking files" and "Checking
 // cover files" 0 to 10. Warm, because that is how the scan
@@ -810,7 +830,7 @@ const application::StretchWeights &SyncController::scanWeights()
     static const application::StretchWeights weights{
         {"Scanning rekordbox tracks", 4},  {"Reading rekordbox cues", 18}, {"Scanning Engine tracks", 16},
         {"Reading OneLibrary", 3},         {"Reading OneLibrary cues", 22}, {"Comparing cues", 3},
-        {"Checking beat grids and waveforms", 29},
+        {"Checking cue offsets", 3},       {"Checking beat grids and waveforms", 29},
     };
     return weights;
 }

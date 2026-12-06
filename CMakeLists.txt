@@ -4539,7 +4539,8 @@ if(TARGET seabass_edit)
 
     # Sync Cue Points' scan on its one weighed bar, through SyncController:
     # each stretch its count times its weight, forward only, ending at its
-    # total, on the fixture, on catalogs with no track and on one format.
+    # total, on the fixture, on catalogs with no track, on one format and
+    # with the analysis switches off (the cue offset search's stretch).
     add_executable(sync_scan_progress_test
         src/gui/rekordbox_export_sync_controller.hpp
         src/gui/rekordbox_export_sync_controller.cpp
@@ -4563,7 +4564,7 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(sync_scan_progress_test PRIVATE seabass_taglib)
     endif()
-    foreach(_sync_scan_case full playlist stale partial empty rekordbox engine)
+    foreach(_sync_scan_case full playlist stale partial empty rekordbox engine noanalysis)
         add_test(NAME sync_scan_progress_${_sync_scan_case}_test COMMAND sync_scan_progress_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${_sync_scan_case})
         set_tests_properties(sync_scan_progress_${_sync_scan_case}_test PROPERTIES LABELS "integration"
