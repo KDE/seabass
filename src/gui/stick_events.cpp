@@ -4,6 +4,8 @@
 
 #include "gui/stick_events.hpp"
 
+#include "application/prefetch_registry.hpp"
+
 namespace seabass::gui
 {
 
@@ -11,6 +13,18 @@ StickEvents &StickEvents::instance()
 {
     static StickEvents events;
     return events;
+}
+
+void StickEvents::announceStickGone(const QString &mountPoint)
+{
+    application::PrefetchRegistry::instance().stickGone(mountPoint.toStdString());
+    emit stickGone(mountPoint);
+}
+
+void StickEvents::announceStickBack(const QString &mountPoint, const QString &identityStrength)
+{
+    const bool same = identityStrength == QLatin1String("hardware") || identityStrength == QLatin1String("filesystem");
+    application::PrefetchRegistry::instance().stickBack(mountPoint.toStdString(), same);
 }
 
 }  // namespace seabass::gui

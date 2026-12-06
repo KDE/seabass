@@ -668,6 +668,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/clone_stick.cpp
     src/application/use_cases/fill_missing_durations.cpp
     src/application/path_key.cpp
+    src/application/prefetch_registry.cpp
     src/application/use_cases/collapse_catalog_rows.cpp
     src/application/use_cases/export_rekordbox_xml.cpp
     src/application/use_cases/real_file_sizes.cpp
@@ -737,6 +738,7 @@ target_link_libraries(seabass_core PUBLIC rekordbox_format DjInterop ZLIB::ZLIB 
 # and this is a library. Do not rely on a name to do it.
 add_library(seabass_core_testing STATIC
     src/application/path_key.cpp
+    src/application/prefetch_registry.cpp
     src/application/ports/progress_reporter.cpp
     src/application/phased_progress.cpp
     src/application/use_cases/backup_stick.cpp
@@ -1347,6 +1349,9 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/save_context.cpp
         src/gui/edit/save_loop.hpp
         src/gui/edit/save_loop.cpp
+        src/gui/edit/carry_on_check.hpp
+        src/gui/edit/carry_on_check.cpp
+        src/gui/edit/carry_on_check_sqlite.cpp
         src/gui/edit/track_import_staging.cpp
         src/gui/edit/rekordbox_baseline_ledger.hpp
         src/gui/edit/rekordbox_baseline_ledger.cpp
@@ -3883,7 +3888,7 @@ if(TARGET seabass_edit)
     # and the core-only tests link seabass_edit. Each library here holds
     # one layer and links the one beneath it:
     #
-    #   seabass_gui_stick_events_testing   StickEvents; Qt Core only
+    #   seabass_gui_stick_events_testing   StickEvents; Qt Core and seabass_core (PrefetchRegistry)
     #   seabass_gui_media_testing          MediaController, LibraryAccess
     #   seabass_gui_edit_session_testing   the edit session, its registry,
     #                                      the write guard, the direct-write
@@ -3903,7 +3908,7 @@ if(TARGET seabass_edit)
     # seabass_edit's, which every test that compiled it linked.
     add_library(seabass_gui_stick_events_testing STATIC src/gui/stick_events.cpp)
     target_include_directories(seabass_gui_stick_events_testing PUBLIC src)
-    target_link_libraries(seabass_gui_stick_events_testing PUBLIC Qt6::Core)
+    target_link_libraries(seabass_gui_stick_events_testing PUBLIC seabass_core Qt6::Core)
     target_compile_options(seabass_gui_stick_events_testing PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
 
     add_library(seabass_gui_media_testing STATIC
@@ -4060,6 +4065,21 @@ if(TARGET seabass_edit)
     target_link_libraries(edit_session_registry_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME edit_session_registry_test COMMAND edit_session_registry_test)
     set_tests_properties(edit_session_registry_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    # A save stops the background prefetches on its stick and replaces no
+    # file one of them still has open; one asked for meanwhile starts once
+    # the save is over (#229). Waiting, Cancel and a pulled stick too.
+    # The registry on its own: quitting, Cancel, an owner gone, a stick
+    # gone and back while a task waits.
+    add_executable(prefetch_registry_test tests/prefetch_registry_test.cpp)
+    target_include_directories(prefetch_registry_test PRIVATE src)
+    target_link_libraries(prefetch_registry_test PRIVATE seabass_core_testing Threads::Threads)
+    add_test(NAME prefetch_registry_test COMMAND prefetch_registry_test)
+    add_executable(prefetch_yield_test tests/prefetch_yield_test.cpp)
+    target_include_directories(prefetch_yield_test PRIVATE src tests)
+    target_link_libraries(prefetch_yield_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME prefetch_yield_test COMMAND prefetch_yield_test ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(prefetch_yield_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
 
     # The registry instance() makes, holding a lock as the process exits:
     # it goes with the statics, after StickReadSnapshots, and must not lock

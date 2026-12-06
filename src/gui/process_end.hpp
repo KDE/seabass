@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "application/prefetch_registry.hpp"
 #include "gui/async_request.hpp"
 #include "gui/detached_completion.hpp"
 
@@ -36,6 +37,10 @@ namespace seabass::gui
 inline int endProcess(int result, std::chrono::milliseconds readBound = std::chrono::milliseconds(2000))
 {
     AsyncWorkers::instance().beginShutdown();
+    // A write still waiting for background reads to let go of its stick
+    // (#229) stops there, having written nothing, rather than holding the
+    // wait for writes below on a read stuck on a pulled stick.
+    application::PrefetchRegistry::instance().beginShutdown();
     while (!QThreadPool::globalInstance()->waitForDone(15000)) {
         qWarning("Seabass is still finishing a write to a stick; it will quit when the write is done.");
     }

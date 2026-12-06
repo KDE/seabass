@@ -1,0 +1,109 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gui/edit/carry_on_check.hpp"
+
+#include <exception>
+#include <filesystem>
+#include <system_error>
+
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/media/filesystem_health.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+
+namespace seabass::gui
+{
+
+namespace
+{
+
+namespace fs = std::filesystem;
+
+bool endsWith(const std::string &text, const std::string &end)
+{
+    return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
+}
+
+// What an interrupted write leaves beside the catalogs in `dir`.
+void leftovers(const fs::path &dir, std::vector<std::string> &found)
+{
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return;
+    }
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = pathToUtf8(it->path().filename());
+        std::error_code sizeEc;
+        if (endsWith(name, ".tmp-seabass-write")) {
+            found.push_back("an interrupted write left " + name + " behind");
+        } else if (endsWith(name, "-journal") && it->is_regular_file(sizeEc) && it->file_size(sizeEc) > 0 && !sizeEc) {
+            found.push_back("an unfinished database write left " + name + " behind");
+        }
+    }
+}
+
+}  // namespace
+
+std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekordboxPath, const std::string &enginePath)
+{
+    std::vector<std::string> found;
+    const std::string any = rekordboxPath.empty() ? enginePath : rekordboxPath;
+    if (any.empty()) {
+        return found;
+    }
+    const std::string root = infrastructure::paths::normalStickRootForCatalogPath(any);
+    if (infrastructure::media::isMountedReadOnly(root)) {
+        found.push_back("the system now has it mounted read-only, which it does with a filesystem it found damaged");
+        return found;
+    }
+    std::error_code ec;
+    if (!rekordboxPath.empty()) {
+        const fs::path pioneer = pathFromUtf8(rekordboxPath);
+        leftovers(pioneer / "rekordbox", found);
+        if (fs::exists(pioneer / "rekordbox" / "export.pdb", ec)) {
+            try {
+                infrastructure::rekordbox::KaitaiRekordboxReader(rekordboxPath).readTracks();
+            } catch (const std::exception &e) {
+                found.push_back(std::string("export.pdb does not read (") + e.what() + ")");
+            }
+        }
+        if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(rekordboxPath)) {
+            try {
+                const infrastructure::StickDatabaseRead read =
+                    infrastructure::onelibrary::oneLibraryDatabaseRead(rekordboxPath);
+                infrastructure::onelibrary::SqlCipherLibrary lib;
+                infrastructure::onelibrary::SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
+                db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(read.pathUtf8()));
+                infrastructure::onelibrary::SqlCipherStatement check(db, "PRAGMA quick_check(1)");
+                if (!check.step() || check.columnText(0) != "ok") {
+                    found.push_back("exportLibrary.db failed SQLite's quick check");
+                }
+            } catch (const std::exception &e) {
+                found.push_back(std::string("exportLibrary.db could not be checked (") + e.what() + ")");
+            }
+        }
+    }
+    if (!enginePath.empty()) {
+        const fs::path database = pathFromUtf8(enginePath) / "Database2";
+        leftovers(database, found);
+        if (fs::exists(database / "m.db", ec)) {
+            try {
+                const infrastructure::StickDatabaseRead read = infrastructure::StickDatabaseRead::engine(enginePath);
+                if (const std::string problem = plainSqliteQuickCheck(read.pathUtf8()); !problem.empty()) {
+                    found.push_back("m.db failed SQLite's quick check (" + problem + ")");
+                }
+            } catch (const std::exception &e) {
+                found.push_back(std::string("m.db could not be checked (") + e.what() + ")");
+            }
+        }
+    }
+    return found;
+}
+
+}  // namespace seabass::gui

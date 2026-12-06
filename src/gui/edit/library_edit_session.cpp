@@ -15,11 +15,15 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <set>
+#include <utility>
 
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "application/path_key.hpp"
+#include "application/prefetch_registry.hpp"
+#include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -603,9 +607,16 @@ void LibraryEditSession::save()
     QString rekordboxPath = m_rekordboxPath;
     QString enginePath = m_enginePath;
     application::CancellationToken cancel = m_writeCancel;
+    // The stick as the save names it mid sentence, and to begin one.
+    const QString stickName = m_stickLabel.isEmpty() ? QStringLiteral("the stick") : "USB Stick " + m_stickLabel;
+    const QString StickName = m_stickLabel.isEmpty() ? QStringLiteral("The stick") : "USB Stick " + m_stickLabel;
+    auto waitedForStick = std::make_shared<std::atomic<bool>>(false);
+    m_waitedForStick = waitedForStick;
+    m_discardAfterWrite = false;
 
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
-    m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge]() {
+    m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
+                                           waitedForStick]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -619,6 +630,51 @@ void LibraryEditSession::save()
                 {infrastructure::backup::backupDirForCatalogPath(any.toStdString())});
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             qCInfo(lcSave) << "worker: stick locked";
+            // The background prefetches on this stick stop, and the save
+            // replaces nothing until the last of them has let go of its
+            // files (#229). Waited for on their own signal, as long as it
+            // takes; the page says so after a moment, and Cancel, the
+            // stick going and not coming back, or the end of the process
+            // end the wait with nothing written.
+            application::PrefetchRegistry::WaitOptions wait;
+            wait.cancel = cancel;
+            wait.onWaiting = [status, stickName] { status("Waiting for Seabass to finish reading " + stickName + "..."); };
+            wait.onStickGone = [status, StickName, waitedForStick] {
+                waitedForStick->store(true);
+                status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");
+            };
+            wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
+            const application::PrefetchRegistry::WriteScope reads = application::PrefetchRegistry::instance().beginWrite(
+                infrastructure::backup::stickRootForCatalogPath(any.toStdString()), wait);
+            switch (reads.entered()) {
+            case application::PrefetchRegistry::Entered::Cancelled:
+            case application::PrefetchRegistry::Entered::Quitting:
+                qCInfo(lcSave) << "worker: stopped while waiting for the background reads";
+                result.cancelled = true;
+                return result;
+            case application::PrefetchRegistry::Entered::StickGone:
+                result.error = StickName
+                               + " was removed; nothing was changed. What was plugged back in could not be verified "
+                                 "as the same stick.";
+                return result;
+            case application::PrefetchRegistry::Entered::Clear:
+                break;
+            }
+            if (reads.stickCameBack()) {
+                // Nobody knows what happened to it while it was away.
+                const std::vector<std::string> problems =
+                    stickProblemsBeforeCarryingOn(rekordboxPath.toStdString(), enginePath.toStdString());
+                if (!problems.empty()) {
+                    QStringList found;
+                    for (const std::string &problem : problems) {
+                        found << QString::fromStdString(problem);
+                    }
+                    result.error = StickName + " was removed and is back, but " + found.join(QStringLiteral("; "))
+                                   + ". Nothing was changed. Run Check and Repair on the stick, or restore it from a "
+                                     "backup.";
+                    return result;
+                }
+            }
             SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
             result = runSaveLoop(changes, ctx);
         } catch (const std::exception &e) {
@@ -776,12 +832,22 @@ void LibraryEditSession::onSaveFinished()
     m_registry->sessionStateChanged();
     qCInfo(lcSave) << "session: emitting saveFinished";
     emit saveFinished(m_lastSummary);
+    if (std::exchange(m_discardAfterWrite, false)) {
+        // Discard Changes while the save waited for its stick (#229).
+        discard();
+    }
     releaseLockIfUnneeded();
 }
 
 void LibraryEditSession::discard()
 {
     if (m_writing) {
+        // A save waiting for its pulled stick (#229) has written nothing:
+        // it stops, and the changes go once it has.
+        if (m_waitedForStick && m_waitedForStick->load()) {
+            m_discardAfterWrite = true;
+            cancelWrite();
+        }
         return;
     }
     bool hadChanges = !m_changes.empty();
@@ -806,6 +872,9 @@ void LibraryEditSession::cancelWrite()
     }
     m_cancelRequested = true;
     m_writeCancel.cancel();
+    // A save waiting for background reads to let go of the stick sees it
+    // at once (#229).
+    application::PrefetchRegistry::instance().wakeWriters();
     setWriteProgress(QStringLiteral("Stopping after the current item"), m_writeCurrent, m_writeTotal);
 }
 
@@ -845,6 +914,13 @@ void LibraryEditSession::setStickPresent(bool present, const QString &identitySt
     if (present && !elsewhere) {
         adoptInterruptedSave();
     }
+}
+
+bool LibraryEditSession::carriesOnAfterReturn() const
+{
+    return m_writing && m_waitedForStick && m_waitedForStick->load() && m_stickPresent && !m_stickBackElsewhere
+           && (m_stickIdentityStrength == QLatin1String("hardware")
+               || m_stickIdentityStrength == QLatin1String("filesystem"));
 }
 
 QString LibraryEditSession::stickRoot() const

@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/async_request.hpp"
+
+#include "application/prefetch_registry.hpp"
 #include "gui/backup_changelog_text.hpp"
 #include "gui/local_file_url.hpp"
 #include "gui/sleep_inhibitor.hpp"
@@ -565,6 +567,8 @@ void RestoreStickBackupController::restoreAnyway(const QString &targetRoot, bool
 void RestoreStickBackupController::cancel()
 {
     m_cancel.cancel();
+    // A restore waiting for background reads to let go sees it at once.
+    application::PrefetchRegistry::instance().wakeWriters();
 }
 
 void RestoreStickBackupController::clearResult()

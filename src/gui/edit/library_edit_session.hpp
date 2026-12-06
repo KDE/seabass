@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -116,6 +117,11 @@ public:
     const std::vector<std::shared_ptr<PendingChange>> &pendingChanges() const { return m_changes; }
     int playlistsEdited() const;
     QString writeLabel() const { return m_writeLabel; }
+    // The save running now waited while the stick was away, and the same
+    // stick (verified by its hardware or filesystem identity) is back
+    // where it was: the save carries on by itself (#229), so the "stick
+    // removed" notice has nothing left to ask.
+    bool carriesOnAfterReturn() const;
     int writeCurrent() const { return m_writeCurrent; }
     int writeTotal() const { return m_writeTotal; }
     bool cancelRequested() const { return m_cancelRequested; }
@@ -308,6 +314,12 @@ private:
     QString m_savingVerb;
     bool m_savingUndo = false;
     int m_refs = 0;
+    // The save running now waited for its stick to come back (#229): set
+    // by its worker when the stick went.
+    std::shared_ptr<std::atomic<bool>> m_waitedForStick;
+    // Discard Changes came while that save waited: the changes go once it
+    // has stopped.
+    bool m_discardAfterWrite = false;
 };
 
 }  // namespace seabass::gui

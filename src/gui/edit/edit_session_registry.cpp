@@ -640,6 +640,10 @@ void EditSessionRegistry::onStickReturned(const QString &libraryId, const QStrin
         return;
     }
     session->setStickPresent(true, identityStrength, mountPoint);
+    if (session == m_stickRemovedSession && session->carriesOnAfterReturn()) {
+        // Its save carries on by itself (#229): no notice left to dismiss.
+        acknowledgeStickReturned();
+    }
 }
 
 void EditSessionRegistry::setQuitAfterSave(bool value)

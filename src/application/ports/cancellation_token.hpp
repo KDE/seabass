@@ -41,7 +41,20 @@ public:
     static CancellationToken none() { return CancellationToken(); }
 
     void cancel() { m_flag->store(true, std::memory_order_relaxed); }
-    bool cancelled() const { return m_flag->load(std::memory_order_relaxed); }
+    bool cancelled() const
+    {
+        return m_flag->load(std::memory_order_relaxed) || (m_also && m_also->load(std::memory_order_relaxed));
+    }
+
+    // A token set when either is: for a read that two parties may stop
+    // (its page, and a task that needs the stick's files, #229).
+    // cancel() on it sets `a`'s flag.
+    static CancellationToken either(const CancellationToken &a, const CancellationToken &b)
+    {
+        CancellationToken both = a;
+        both.m_also = b.m_flag;
+        return both;
+    }
 
     // For read paths, where there is nothing to keep consistent and
     // unwinding is the simplest way out. Write paths poll cancelled()
@@ -55,6 +68,7 @@ public:
 
 private:
     std::shared_ptr<std::atomic_bool> m_flag;
+    std::shared_ptr<std::atomic_bool> m_also;
 };
 
 }  // namespace seabass::application

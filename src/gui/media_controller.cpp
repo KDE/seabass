@@ -41,6 +41,7 @@
 #include "gui/future_result.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_events.hpp"
+#include "application/prefetch_registry.hpp"
 #include "gui/qt_path.hpp"
 
 namespace seabass::gui
@@ -400,6 +401,7 @@ MediaController::MediaController(QObject *parent) : QObject(parent)
 
 MediaController::~MediaController()
 {
+    application::PrefetchRegistry::instance().forgetOwner(this);
     if (m_monitor) {
         m_monitor->stop();
     }
@@ -581,8 +583,30 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
     const std::string enginePath = qtPathFromUtf8(*stick.enginePath).toStdString();
     const QString key = qtPathFromUtf8(stick.mountPoint);
     const std::string mountPoint = stick.mountPoint;
-    auto work = [rekordboxPath, enginePath](application::CancellationToken cancel) {
-        return readEngineUpdate(rekordboxPath, enginePath, cancel);
+    // A read nobody asked for (a stick appeared, a save landed, a catalog
+    // changed), so a prefetch: a save, an undo or a restore of the stick
+    // stops it, it does not start while one runs, and it is asked again
+    // once that is over (#229). The rerun comes on the thread the task
+    // ends on, so it is posted here.
+    application::CancellationToken yield;
+    auto ticket = std::make_shared<application::PrefetchRegistry::Ticket>(application::PrefetchRegistry::instance().begin(
+        rekordboxPath, yield, this, "engine-update\n" + mountPoint, [this, mountPoint] {
+            QMetaObject::invokeMethod(
+                this,
+                [this, mountPoint] {
+                    for (const application::DetectedStick &known : m_model.sticks()) {
+                        if (known.mountPoint == mountPoint) {
+                            requestEngineUpdate(known, true);
+                        }
+                    }
+                },
+                Qt::QueuedConnection);
+        }));
+    if (!ticket->admitted()) {
+        return;
+    }
+    auto work = [rekordboxPath, enginePath, ticket, yield](application::CancellationToken cancel) {
+        return readEngineUpdate(rekordboxPath, enginePath, application::CancellationToken::either(cancel, yield));
     };
     AsyncRequest<EngineUpdateReading>::Ending ending{
         [this, mountPoint](EngineUpdateReading &&reading) {
@@ -711,15 +735,20 @@ void MediaController::detect()
                            qtPathFromUtf8(mountPointFor(identity)));
         auto awaited = application::findAwaited(m_awaitedIdentities, identity);
         if (!awaited) {
+            // Not one that went: a task that waited for the stick at this
+            // place does not write to this one (#229).
+            StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), QString());
             continue;
         }
         m_awaitedIdentities.erase(std::remove_if(m_awaitedIdentities.begin(), m_awaitedIdentities.end(),
                                                  [&](const application::StickIdentity &a) { return a.isSameStick(identity); }),
                                   m_awaitedIdentities.end());
-        emit stickReturned(QString::fromStdString(awaited->libraryId()),
-                           QString::fromUtf8(application::StickIdentity::strengthName(
-                               application::matchStrength(*awaited, identity))),
-                           qtPathFromUtf8(mountPointFor(identity)));
+        const QString strength = QString::fromUtf8(
+            application::StickIdentity::strengthName(application::matchStrength(*awaited, identity)));
+        // Before stickReturned: a save waiting for this stick has carried
+        // on by the time the edit session hears it is back.
+        StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), strength);
+        emit stickReturned(QString::fromStdString(awaited->libraryId()), strength, qtPathFromUtf8(mountPointFor(identity)));
     }
     queueAutoMounts();
 }

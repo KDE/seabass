@@ -4,6 +4,8 @@
 
 #include "gui/library_catalog_cache.hpp"
 
+#include "application/prefetch_registry.hpp"
+
 #include "gui/running_reads.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
@@ -645,6 +647,7 @@ void LibraryCatalogCache::stopPrefetching()
 
 LibraryCatalogCache::~LibraryCatalogCache()
 {
+    application::PrefetchRegistry::instance().forgetOwner(this);
     RunningReads::instance().removeShutdownHook(this);
     stopPrefetching();
     if (m_prefetchThread.joinable()) {
@@ -908,7 +911,10 @@ void LibraryCatalogCache::prefetch(const std::string &format, const std::string 
     }
     const std::string key = keyFor(format, path);
     const auto sameCatalog = [&](const PrefetchJob &job) { return keyFor(job.format, job.path) == key; };
-    if ((m_prefetchCurrent && sameCatalog(*m_prefetchCurrent))
+    // The one in flight counts, unless it has been told to stop: a save
+    // stopped it and asks for it again once it is over (#229), maybe
+    // before the stopped pass has even returned.
+    if ((m_prefetchCurrent && sameCatalog(*m_prefetchCurrent) && !m_prefetchCancel.cancelled())
         || std::any_of(m_prefetchQueue.begin(), m_prefetchQueue.end(), sameCatalog)) {
         return;
     }
@@ -943,14 +949,24 @@ void LibraryCatalogCache::prefetchLoop()
         const application::CancellationToken cancel = m_prefetchCancel;
         lock.unlock();
 
-        try {
-            tracksFor(job.format, job.path, Detail::Full, application::NullProgressReporter::instance(), cancel);
-        } catch (...) {
-            // A pulled stick, a cancel, a catalog that does not parse:
-            // nothing is cached for the stage that failed, and whoever
-            // asks for it next reads it in the foreground and sees the
-            // error for itself.
+        // A prefetch, so it gives way to a task writing the stick (#229):
+        // held while the pass may have a file open, and not taken at all
+        // while such a task runs; the registry asks for it again once the
+        // task is over.
+        application::PrefetchRegistry::Ticket ticket = application::PrefetchRegistry::instance().begin(
+            job.path, cancel, this, "catalog\n" + keyFor(job.format, job.path),
+            [this, job] { prefetch(job.format, job.path); });
+        if (ticket.admitted()) {
+            try {
+                tracksFor(job.format, job.path, Detail::Full, application::NullProgressReporter::instance(), cancel);
+            } catch (...) {
+                // A pulled stick, a cancel, a catalog that does not parse:
+                // nothing is cached for the stage that failed, and whoever
+                // asks for it next reads it in the foreground and sees the
+                // error for itself.
+            }
         }
+        ticket.release();
         RunningReads::instance().leave();
 
         lock.lock();

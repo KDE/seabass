@@ -4,6 +4,8 @@
 
 #include "application/use_cases/restore_stick_backup.hpp"
 
+#include "application/prefetch_registry.hpp"
+
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -781,6 +783,25 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     if (!fs::is_directory(options.targetRoot, ec)) {
         summary.message = "the restore target is not a directory: " + seabass::pathToUtf8(options.targetRoot);
         return summary;
+    }
+    // The background prefetches reading the target stop, and nothing is
+    // replaced until they have let go of its files (#229): Windows refuses
+    // to replace a file that is open. Held to the end of the restore, so
+    // none starts on a half restored stick.
+    PrefetchRegistry::WaitOptions wait;
+    wait.cancel = options.cancel;
+    const PrefetchRegistry::WriteScope reads =
+        PrefetchRegistry::instance().beginWrite(seabass::pathToUtf8(options.targetRoot), wait);
+    switch (reads.entered()) {
+    case PrefetchRegistry::Entered::Cancelled:
+    case PrefetchRegistry::Entered::Quitting:
+        summary.message = "cancelled; nothing was changed";
+        return summary;
+    case PrefetchRegistry::Entered::StickGone:
+        summary.message = "the stick was removed; nothing was changed";
+        return summary;
+    case PrefetchRegistry::Entered::Clear:
+        break;
     }
 
     RestoreProgress progress;

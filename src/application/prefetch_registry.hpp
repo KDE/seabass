@@ -1,0 +1,237 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+
+namespace seabass::application
+{
+
+// Background prefetches give way to the tasks that write a library (#229).
+//
+// A prefetch is a read Seabass starts on its own to warm a cache or count
+// something (the catalog cache's prefetch, the kept analysis counts after
+// a save), never one the user asked for. Each holds a Ticket for as long
+// as it may have a file of the stick open. A task that is about to replace
+// or rewrite the library's files (a save, an undo, a restore) enters a
+// WriteScope first: every prefetch on that stick is cancelled, the task
+// goes on once the last of them has let go of its files, and no prefetch
+// starts on the stick until the task is over. The ones it stopped or kept
+// from starting are run again when it is (their `rerun`).
+//
+// Why: Windows refuses to replace a file another handle has open, and a
+// prefetch reading m.db in place made Undo Last Save fail right after a
+// save. Linux and macOS allow the replace, so the rule is kept everywhere:
+// nothing is replaced while a prefetch has it open.
+//
+// Reads the user asked for take no ticket and are never stopped by this.
+// The stick write lock is not involved: no ticket ever waits for it, and
+// the registry's own mutex is never held while anybody reads or waits for
+// I/O, so a read stuck on a pulled stick blocks nothing but the task that
+// waits for it, and that one ends as soon as the stick is reported gone,
+// the user cancels it, or the process quits.
+class PrefetchRegistry
+{
+public:
+    static PrefetchRegistry &instance();
+
+    PrefetchRegistry() = default;
+    PrefetchRegistry(const PrefetchRegistry &) = delete;
+    PrefetchRegistry &operator=(const PrefetchRegistry &) = delete;
+
+    // A prefetch's hold on its stick. Move only; let go on destruction.
+    class Ticket
+    {
+    public:
+        Ticket() = default;
+        Ticket(Ticket &&other) noexcept { *this = std::move(other); }
+        Ticket &operator=(Ticket &&other) noexcept;
+        ~Ticket() { release(); }
+        Ticket(const Ticket &) = delete;
+        Ticket &operator=(const Ticket &) = delete;
+
+        // False when a task was writing the stick: the prefetch must not
+        // start; it is run again (its rerun) once the task is over.
+        bool admitted() const { return m_registry != nullptr; }
+        // The prefetch has closed every file it opened.
+        void release();
+
+    private:
+        friend class PrefetchRegistry;
+        Ticket(PrefetchRegistry *registry, std::uint64_t id) : m_registry(registry), m_id(id) {}
+        PrefetchRegistry *m_registry = nullptr;
+        std::uint64_t m_id = 0;
+    };
+
+    // A prefetch on `path` (a catalog path, or anything else on the stick)
+    // asks to start. `cancel` is the token its reads check: cancelled when
+    // a task starts writing the stick. `owner` and `key` name it, so a
+    // prefetch stopped twice is run again once; `rerun` starts it again.
+    // A rerun is called on the thread a task ends on, and never after
+    // forgetOwner(owner) has returned: an owner bound to a thread posts
+    // itself there.
+    Ticket begin(const std::string &path, CancellationToken cancel, const void *owner, std::string key,
+                 std::function<void()> rerun);
+
+    // An owner that goes away: none of its reruns is called after this
+    // returns (it waits for one being called right now).
+    void forgetOwner(const void *owner);
+
+    enum class Entered {
+        Clear,      // no prefetch holds the stick: write
+        Cancelled,  // the task's own token was set while it waited
+        StickGone,  // the stick went while it waited, and what came back is not it
+        Quitting,   // the process is ending
+    };
+
+    // A task's hold on the stick, from before its first write to after
+    // its last. Move only; on destruction prefetches may start again on
+    // the stick, and the ones it stopped or kept out are run again.
+    class WriteScope
+    {
+    public:
+        WriteScope() = default;
+        WriteScope(WriteScope &&other) noexcept { *this = std::move(other); }
+        WriteScope &operator=(WriteScope &&other) noexcept;
+        ~WriteScope() { leave(); }
+        WriteScope(const WriteScope &) = delete;
+        WriteScope &operator=(const WriteScope &) = delete;
+
+        Entered entered() const { return m_entered; }
+        bool clear() const { return m_entered == Entered::Clear; }
+        // Clear, after the stick went away and the same one came back
+        // while the task waited: nobody knows what happened to it in
+        // between, so the task checks what it will touch before it writes.
+        bool stickCameBack() const { return m_cameBack; }
+        void leave();
+
+    private:
+        friend class PrefetchRegistry;
+        WriteScope(PrefetchRegistry *registry, std::uint64_t id, Entered entered, bool cameBack)
+            : m_registry(registry), m_id(id), m_entered(entered), m_cameBack(cameBack)
+        {
+        }
+        PrefetchRegistry *m_registry = nullptr;
+        std::uint64_t m_id = 0;
+        Entered m_entered = Entered::Clear;
+        bool m_cameBack = false;
+    };
+
+    // How long a task waits for its prefetches before it says so.
+    static constexpr std::chrono::milliseconds WaitingShownAfter{2000};
+
+    struct WaitOptions
+    {
+        // The task's own token: set (and wakeWriters() called), the wait
+        // ends with Entered::Cancelled.
+        CancellationToken cancel = CancellationToken::none();
+        // Called once, on the waiting thread, when the prefetches have not
+        // let go after `waitingShownAfter`: the task says it is waiting.
+        std::function<void()> onWaiting;
+        std::chrono::milliseconds waitingShownAfter = WaitingShownAfter;
+        // Called on the waiting thread when the stick goes away while the
+        // task waits (it waits on, for the same stick to come back), and
+        // when it is back and the task carries on.
+        std::function<void()> onStickGone;
+        std::function<void()> onStickBack;
+    };
+
+    // Called on the task's own (worker) thread, never the GUI's: it may
+    // wait for as long as a prefetch keeps a file of the stick open. Woken
+    // by the prefetches' release, the task's cancel, the stick going and
+    // coming back, or the end of the process; never by a timer. A stick
+    // that goes away while the task waits drops its prefetches (a read
+    // stuck on the dead device is waited for no more), and the task waits
+    // for it to come back: the same stick, and it carries on; another
+    // stick or one that cannot be told apart from another, and it ends
+    // (StickGone). Check entered(): anything but Clear means nothing may
+    // be written.
+    WriteScope beginWrite(const std::string &stickRoot, const WaitOptions &options);
+    WriteScope beginWrite(const std::string &stickRoot);
+
+    // The task's token was set: wakes the tasks waiting, so the one it
+    // belongs to sees it at once.
+    void wakeWriters();
+
+    // The stick at `mountPoint` went away: the tickets on it count no more
+    // (a read stuck on the dead device keeps its thread, and nothing waits
+    // for it), a task waiting on it waits for it to come back, and the
+    // reruns owed on it are kept until it does.
+    void stickGone(const std::string &mountPoint);
+    // A stick is at `mountPoint` again. `sameStick`: verified to be the one
+    // that went (its hardware or filesystem identity): a task waiting for
+    // it carries on, and the reruns kept for it are run. Otherwise a task
+    // waiting for it ends, and the reruns are dropped: they were for the
+    // stick that went.
+    void stickBack(const std::string &mountPoint, bool sameStick);
+
+    // The process is ending: every waiting task ends with Quitting, and no
+    // prefetch starts any more.
+    void beginShutdown();
+
+    // For tests.
+    int liveTicketsForTesting();
+    int owedForTesting();
+    std::uint64_t admittedForTesting();
+    void resetForTesting();
+
+private:
+    struct Live
+    {
+        std::string path;
+        CancellationToken cancel;
+        const void *owner = nullptr;
+        std::string key;
+        std::function<void()> rerun;
+    };
+    struct Owed
+    {
+        std::string path;
+        const void *owner = nullptr;
+        std::string key;
+        std::function<void()> rerun;
+    };
+    struct Writer
+    {
+        std::string root;
+        bool gone = false;      // away right now
+        bool notIt = false;     // what came back is not the stick that went
+        bool cameBack = false;  // went and came back
+    };
+
+    void releaseTicket(std::uint64_t id);
+    void leaveWrite(std::uint64_t id);
+    void oweLocked(const std::string &path, const void *owner, const std::string &key,
+                   const std::function<void()> &rerun, bool parked);
+    bool writerOnLocked(const std::string &path) const;
+    bool ticketOnLocked(const std::string &root) const;
+    // Calls, outside m_mutex and under m_runMutex, every owed rerun `take`
+    // picks.
+    void runOwed(const std::function<bool(const Owed &)> &take);
+
+    std::mutex m_runMutex;  // taken before m_mutex, never after
+    std::mutex m_mutex;
+    std::condition_variable m_released;
+    std::uint64_t m_nextId = 1;
+    std::map<std::uint64_t, Live> m_live;
+    std::map<std::uint64_t, Writer> m_writers;
+    std::vector<Owed> m_owed;
+    // Owed on a stick that went away, until it is mounted again.
+    std::vector<Owed> m_parked;
+    bool m_quitting = false;
+    std::uint64_t m_admitted = 0;
+};
+
+}  // namespace seabass::application

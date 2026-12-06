@@ -23,7 +23,14 @@ class StickEvents : public QObject
 public:
     static StickEvents &instance();
 
-    void announceStickGone(const QString &mountPoint) { emit stickGone(mountPoint); }
+    // Also tells the background prefetches and the tasks waiting on them
+    // (application::PrefetchRegistry, #229).
+    void announceStickGone(const QString &mountPoint);
+    // A stick appeared at `mountPoint`. `identityStrength` is how surely
+    // it is one that went away before ("hardware", "filesystem", "weak";
+    // empty for a stick nobody was waiting for). A task that waited for
+    // the stick there carries on only when it is verifiably the same one.
+    void announceStickBack(const QString &mountPoint, const QString &identityStrength);
     // A write rewrote what is on a stick after the page that made it had
     // gone, so nobody was left to ask for a re-detect. MediaController
     // listens.

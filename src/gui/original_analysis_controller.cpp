@@ -13,6 +13,7 @@
 #include <set>
 
 #include "application/path_key.hpp"
+#include "application/prefetch_registry.hpp"
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/analysis_settings.hpp"
@@ -118,6 +119,8 @@ OriginalAnalysisController::OriginalAnalysisController(QObject *parent) : QObjec
 
 OriginalAnalysisController::~OriginalAnalysisController()
 {
+    // No warm is asked for again once this is going (#229).
+    application::PrefetchRegistry::instance().forgetOwner(this);
     // The workers write nothing of the controller's and hold their own
     // copies of what they read: told to stop, waited for one moment, all
     // of them together, then let go. The warms too: one blocked in a read
@@ -271,10 +274,28 @@ void OriginalAnalysisController::warmKeptCounts(const QString &rekordboxPath, co
     m_warmPaths[QString::fromStdString(request.stickId)] = {rekordboxPath, enginePath};
     std::erase_if(m_warmFutures, [](const QFuture<bool> &f) { return f.isFinished(); });
     const QString id = QString::fromStdString(request.stickId);
-    if (m_warmCancels.find(id) == m_warmCancels.end()) {
-        m_warmCancels.emplace(id, application::CancellationToken());
+    auto token = m_warmCancels.find(id);
+    if (token == m_warmCancels.end()) {
+        token = m_warmCancels.emplace(id, application::CancellationToken()).first;
+    } else if (token->second.cancelled()) {
+        // Stopped by a save on the stick (#229): this warm starts afresh.
+        token->second = application::CancellationToken();
     }
-    m_warmFutures.push_back(runRead([request, cancel = m_warmCancels.at(id)]() {
+    // A prefetch: Browse warms the counts on its own, so a save, an undo
+    // or a restore of the stick stops it and has it run again once it is
+    // over, and while one runs it does not start (#229). The rerun comes
+    // on the thread the task ends on, so it is posted here.
+    const std::string catalog = (rekordboxPath.isEmpty() ? enginePath : rekordboxPath).toStdString();
+    auto ticket = std::make_shared<application::PrefetchRegistry::Ticket>(application::PrefetchRegistry::instance().begin(
+        catalog, token->second, this, "kept-counts\n" + request.stickId, [this, rekordboxPath, enginePath] {
+            QMetaObject::invokeMethod(
+                this, [this, rekordboxPath, enginePath] { warmKeptCounts(rekordboxPath, enginePath); },
+                Qt::QueuedConnection);
+        }));
+    if (!ticket->admitted()) {
+        return;
+    }
+    m_warmFutures.push_back(runRead([request, cancel = token->second, ticket]() {
         try {
             seabass::gui::warmKeptCounts(request, cancel);
             return true;
