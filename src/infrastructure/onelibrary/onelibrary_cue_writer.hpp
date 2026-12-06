@@ -56,6 +56,25 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Thrown inside this class when a write's read-back could not be MADE:
+// the verify connection could not be opened or keyed, or its statement
+// could not be prepared or stepped, for a reason that is not the
+// database being damaged -- BUSY, LOCKED, CANTOPEN or IOERR (the codes
+// readBackConnection()/the ReadBackStatement helper treat as "could not
+// be made"; anything else, CORRUPT or NOTADB above all, is a failed
+// check and is thrown on, not converted). The write itself had already
+// committed by the time every read-back runs, so this is not a failed
+// write: it is "written, could not be checked". runReadBack() catches it
+// at every read-back site and records the outcome instead of letting it
+// escape a write method, so no write method throws it; a read-back that
+// ran and found the wrong rows is a failed write and still throws
+// std::runtime_error.
+class OneLibraryReadBackNotMade : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // Thrown when OneLibrary simply does not list a file.
 //
 // Not a failure of the write, and usually not a fault at all: a stick's
@@ -207,9 +226,12 @@ public:
     // root); throws if no matching row is found, if the file changed
     // since this writer was constructed (staleness guard, see .cpp),
     // or if the post-commit read-back doesn't match what was written.
-    // Callers should treat any exception here as failure of a
-    // *secondary*, best-effort write, never roll back a primary
-    // export.pdb/m.db write that already succeeded because of it.
+    // A read-back that cannot be made at all (locked, unreadable) does
+    // NOT throw: the write had already committed, so the method records
+    // it in unmadeReadBacks() and returns normally (#161). Callers
+    // should treat any exception here as failure of a *secondary*,
+    // best-effort write, never roll back a primary export.pdb/m.db
+    // write that already succeeded because of it.
     //
     // Writes two places, the analysis file first. A OneLibrary player
     // takes a track's cues from the analysis file its row names
@@ -323,6 +345,26 @@ public:
     // was written (and puts back any written before it). Empty to turn
     // off.
     void setBeforeCueFileWrite(std::function<void(const std::string &file)> hook);
+
+    // Test hook, run when a read-back's verify connection is asked for:
+    // throwing a SqlCipherError from it (e.g. SQLITE_BUSY) forces that
+    // read-back's outcome without touching the database file. Empty to
+    // turn off.
+    void setReadBackHook(std::function<void()> hook) { m_readBackHook = std::move(hook); }
+
+    // "Written, could not be checked" (#161): every post-commit read-back
+    // that could not be made is recorded here instead of thrown, because
+    // the write had already committed when the read-back ran. The
+    // messages say why the read-back could not be made. A read-back that
+    // ran and found the wrong rows still throws std::runtime_error.
+    const std::vector<std::string> &unmadeReadBacks() const { return m_unmadeReadBacks; }
+    // Called with each unmade read-back's message as it happens, so a save
+    // can collect them while a change applies and say so in its summary
+    // once apply() has returned (the writer returns normally either way).
+    void setUnmadeReadBackHandler(std::function<void(const std::string &detail)> handler)
+    {
+        m_unmadeReadBackHandler = std::move(handler);
+    }
 
     // Removes a track's row entirely, along with its dependent cue/
     // playlist-membership rows, for cleanup call sites that just
@@ -700,6 +742,42 @@ private:
     // own duration.
     SqlCipherDb &writeConnection();
     SqlCipherDb &verifyConnection();
+    // The verify connection for a read-back after a committed write. Only
+    // a SQLite error that means the check could not be made -- BUSY,
+    // LOCKED, CANTOPEN, IOERR (and their extended codes) -- becomes a
+    // OneLibraryReadBackNotMade, because the write had already committed
+    // and this is "written, could not be checked", not a failed write.
+    // Any other SQLite error (CORRUPT, NOTADB, ...) right after our own
+    // write means the database is damaged: a failed check, thrown on as
+    // the SqlCipherError, so the existing rollback path runs.
+    SqlCipherDb &readBackConnection();
+
+    // Runs a post-commit read-back section, wrapped around every one of
+    // them. Returns whether the read-back was made: when it could not be
+    // (OneLibraryReadBackNotMade from readBackConnection()/the
+    // ReadBackStatement helper), the outcome is recorded -- the write had
+    // already committed, so this is "written, could not be checked"
+    // (#161), not a failed write -- and false is returned for the rest of
+    // the read-back to be skipped and the method to carry on and return
+    // normally, instead of an exception cutting a change mid-apply
+    // short. The caller refreshes the staleness baseline after this call
+    // whichever way it went: the write committed either way, and a
+    // baseline left behind would make the next write on this writer
+    // refuse itself, taking this committed write for an outside change.
+    // A read-back that ran and found the wrong rows still throws
+    // std::runtime_error out of `readBack`, untouched.
+    template <typename F>
+    bool runReadBack(F &&readBack)
+    {
+        try {
+            readBack();
+            return true;
+        } catch (const OneLibraryReadBackNotMade &e) {
+            noteUnmadeReadBack(e.what());
+            return false;
+        }
+    }
+    void noteUnmadeReadBack(const std::string &detail);
 
     // writeCuesForPath() and writeCuesForContents(): the analysis files
     // the rows name, then the cue table. `what` names the rows in a
@@ -772,11 +850,16 @@ private:
     // itself, or realStickRoot/PIONEER when the database is a copy.
     std::string m_anlzRoot;
     std::function<void(const std::string &file)> m_beforeCueFileWrite;
+    std::function<void()> m_readBackHook;
     std::string m_dbPath;
     std::filesystem::path m_dbFile;  // m_dbPath, decoded once for the fs:: calls
     std::uintmax_t m_originalFileSize = 0;
     std::filesystem::file_time_type m_originalMtime;
     std::uint32_t m_originalChecksum = 0;
+    // "Written, could not be checked" outcomes (#161): one message per
+    // post-commit read-back that could not be made, in order.
+    std::vector<std::string> m_unmadeReadBacks;
+    std::function<void(const std::string &detail)> m_unmadeReadBackHandler;
 };
 
 }  // namespace seabass::infrastructure::onelibrary

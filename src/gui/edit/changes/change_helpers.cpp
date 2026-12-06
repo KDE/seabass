@@ -163,6 +163,9 @@ std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
     if (!backupLabel.empty()) {
         ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot), backupLabel);
     }
+    // A read-back that cannot be made does not throw out of here: the
+    // writer records it (unmadeReadBacks(), and the handler below) and
+    // returns normally, so the change carries on (#161).
     mirror.writeCuesForContents(sharing, cues, moved);
     return sharing;
 }
@@ -182,6 +185,9 @@ std::vector<std::int64_t> writeOneLibraryRow(infrastructure::onelibrary::OneLibr
     // colour indices where its table had a cue at the slot
     // (writeCueRows()). A row naming another file is never among these.
     const std::vector<std::int64_t> rows = writer.contentIdsWithAnalysisOf(contentId);
+    // A read-back that cannot be made is recorded on the writer and this
+    // returns normally (#161); the save loop reads the note after apply()
+    // and says it in the summary.
     writer.writeCuesForContents(rows, cues, moved);
     return rows;
 }
@@ -510,6 +516,13 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
         // a rolled-back change put it back with the rest. A file a
         // DeviceLibrary write already covered is not copied twice.
         writer.setBeforeCueFileWrite([&ctx](const std::string &file) { ctx.backupOnce(file, "onelibrary-cues"); });
+        // A write whose read-back could not be made is "written, could not
+        // be checked" (#161): the writer records it and returns normally,
+        // and the save loop reads these notes after apply() and puts them
+        // in the summary.
+        writer.setUnmadeReadBackHandler([&ctx](const std::string &detail) {
+            ctx.noteOneLibraryWrittenUnchecked(QString::fromStdString(detail));
+        });
         // So a rolled-back save folds THIS database, whatever the change
         // that failed happened to touch.
         ctx.noteWalDatabase(

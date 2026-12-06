@@ -38,6 +38,7 @@
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "cli/console.hpp"
+#include "cli/onelibrary_write_report.hpp"
 #include "cli/terminal_progress_reporter.hpp"
 #include "domain/cue_list_count.hpp"
 #include "domain/cross_source_sync_conflict.hpp"
@@ -2186,6 +2187,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
         size_t rekordboxCuesCopied = 0;
         size_t rekordboxSynced = 0;
+        size_t mirrorUnchecked = 0;
         if (!toRekordbox.empty()) {
             seabass::infrastructure::rekordbox::RekordboxCueWriter writer(*resolved.rekordboxPath);
             std::optional<seabass::infrastructure::onelibrary::OneLibraryCueWriter> mirror;
@@ -2224,7 +2226,14 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                             rekordboxLogOpt->record("sync: no OneLibrary row of track id=" + target->sourceId
                                                     + " names its analysis files; nothing mirrored");
                         } else {
+                            const size_t readBacksBefore = mirror->unmadeReadBacks().size();
                             mirror->writeCuesForContents(sharing, plan->cuesToApply);
+                            // A read-back that could not be made is "written,
+                            // but not checked" (#161): warned about and counted
+                            // separately, and still counted as a synced track
+                            // above, since the rows were written.
+                            mirrorUnchecked += seabass::cli::reportUncheckedReadBacks(
+                                *mirror, target->filename, readBacksBefore, &*rekordboxLogOpt, "sync: ");
                             rekordboxLogOpt->record("sync: also wrote cues to the OneLibrary copy of track id="
                                                     + target->sourceId);
                         }
@@ -2243,6 +2252,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         size_t oneLibraryCuesCopied = 0;
         size_t oneLibrarySynced = 0;
         size_t oneLibraryUnwritten = 0;
+        size_t oneLibraryUnchecked = 0;
         if (!toOneLibrary.empty()) {
             seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(*resolved.rekordboxPath);
             for (const auto *plan : toOneLibrary) {
@@ -2256,6 +2266,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                     continue;
                 }
                 const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(target->sourceId));
+                const size_t readBacksBefore = writer.unmadeReadBacks().size();
                 try {
                     writer.writeCuesForContents(rows, plan->cuesToApply);
                 } catch (const std::exception &e) {
@@ -2270,6 +2281,12 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                                             + "\" (id=" + target->sourceId + "): " + e.what());
                     continue;
                 }
+                // A read-back that could not be made is "written, but not
+                // checked" (#161): warned about with the file and counted
+                // separately, and still counted as a synced track below,
+                // since the rows were written.
+                oneLibraryUnchecked += seabass::cli::reportUncheckedReadBacks(
+                    writer, target->filename, readBacksBefore, &*rekordboxLogOpt, "sync: ");
                 oneLibraryCuesCopied += plan->cuesToApply.size();
                 ++oneLibrarySynced;
                 rekordboxLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) + ") from "
@@ -2297,10 +2314,17 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         if (!toRekordbox.empty()) {
             Console::info("  synced " + std::to_string(rekordboxSynced) + " track(s) to rekordbox: copied " +
                            std::to_string(rekordboxCuesCopied) + " cue(s) total");
+            if (mirrorUnchecked > 0) {
+                Console::warn("  " + std::to_string(mirrorUnchecked)
+                              + " of them written to OneLibrary but not checked");
+            }
         }
         if (!toOneLibrary.empty()) {
             Console::info("  synced " + std::to_string(oneLibrarySynced) + " track(s) to OneLibrary: copied " +
                            std::to_string(oneLibraryCuesCopied) + " cue(s) total");
+            if (oneLibraryUnchecked > 0) {
+                Console::warn("  " + std::to_string(oneLibraryUnchecked) + " of them written but not checked");
+            }
             if (oneLibraryUnwritten > 0) {
                 Console::warn("  left " + std::to_string(oneLibraryUnwritten)
                               + " track(s) unwritten to OneLibrary");
@@ -3615,9 +3639,24 @@ int main(int argc, char **argv)
             using seabass::infrastructure::onelibrary::OneLibraryCueWriter;
             const bool hasOneLibrary = OneLibraryCueWriter::existsFor(pioneerRoot);
             std::unique_ptr<OneLibraryCueWriter> oneLibrary;
+            // #161: OneLibrary writes whose read-back could not be made are
+            // counted here, so the section can say "N written but not
+            // checked" instead of counting them as plain successes. The file
+            // name the writer's handler warns with: the copy being mirrored.
+            size_t oneLibraryUnchecked = 0;
+            std::string mirrorFileName;
             auto oneLibraryWriter = [&]() -> OneLibraryCueWriter & {
                 if (!oneLibrary) {
                     oneLibrary = std::make_unique<OneLibraryCueWriter>(pioneerRoot);
+                    // The writer hears an unchecked write from the moment it
+                    // is made (#161): the handler warns with the file, records
+                    // the detail in the log, and counts it. The warning is
+                    // indented like the other lines of this section ("  also
+                    // wrote them to the OneLibrary copy" below).
+                    oneLibrary->setUnmadeReadBackHandler([&](const std::string &detail) {
+                        seabass::cli::uncheckedReadBackHandler(
+                            mirrorFileName, detail, &log, "rekordbox: ", oneLibraryUnchecked, "  ");
+                    });
                 }
                 return *oneLibrary;
             };
@@ -3671,6 +3710,11 @@ int main(int argc, char **argv)
                     const std::vector<int64_t> sharing =
                         oneLibraryWriter().contentIdsSharingFiles(copy.filePath, written, &ofTheirOwn);
                     if (!sharing.empty()) {
+                        // The writer's handler reports a read-back that could
+                        // not be made from the moment it is made (#161); it
+                        // takes the file name from here, so each event is
+                        // reported once.
+                        mirrorFileName = copy.filename;
                         oneLibraryWriter().writeCuesForContents(sharing, cues);
                         Console::info("  also wrote them to the OneLibrary copy");
                         log.record("rekordbox: also wrote cues to the OneLibrary copy of track id=" + copy.sourceId);
@@ -3692,6 +3736,11 @@ int main(int argc, char **argv)
             };
             handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, &backupStore, &log,
                              filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy);
+            if (oneLibraryUnchecked > 0) {
+                Console::warn(std::to_string(oneLibraryUnchecked) + " written but not checked (to OneLibrary)");
+                log.record("rekordbox: " + std::to_string(oneLibraryUnchecked)
+                           + " OneLibrary write(s) landed but could not be read back to check");
+            }
         }
 
         bool multipleEngine = scanTargets.engineTargets.size() > 1;

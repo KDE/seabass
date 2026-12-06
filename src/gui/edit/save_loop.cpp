@@ -419,6 +419,25 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         } catch (const std::exception &e) {
             outcome = ChangeOutcome::failure(QString::fromStdString(e.what()));
         }
+        // A OneLibrary write whose read-back could not be made recorded
+        // itself on the context while this change applied (#161): the
+        // write had committed, so the writer returned normally instead of
+        // throwing out of the middle of the change, and the change lands
+        // whole. The summary says the check could not be made, in plain
+        // words; the technical detail is for the log line only.
+        const QStringList writtenUnchecked = ctx.takeOneLibraryWrittenUnchecked();
+        if (!writtenUnchecked.isEmpty()) {
+            for (const QString &detail : writtenUnchecked) {
+                ctx.log().record("save: \"" + change->description().toStdString()
+                                 + "\" wrote into Device Library Plus, but the read-back could not be made: "
+                                 + detail.toStdString());
+            }
+            if (outcome.ok) {
+                ctx.addSummaryNote(
+                    QStringLiteral("Written in Device Library Plus, but could not be read back to check: %1")
+                        .arg(change->description()));
+            }
+        }
         if (!outcome.ok) {
             result.failedId = change->id();
             result.error = outcome.error.isEmpty() ? QStringLiteral("failed") : outcome.error;

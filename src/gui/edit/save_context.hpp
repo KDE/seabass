@@ -347,6 +347,19 @@ public:
     // save with its toast.
     void addSummaryNote(const QString &note) { m_summaryNotes << note; }
 
+    // "Written, could not be checked" notes from OneLibrary writes whose
+    // post-commit read-back could not be made (#161): recorded through the
+    // shared writer's handler while a change applies -- the writer returns
+    // normally, it does not throw out of the change -- and read by the
+    // save loop after apply() returns, to say so in the summary.
+    void noteOneLibraryWrittenUnchecked(const QString &detail) { m_oneLibraryWrittenUnchecked << detail; }
+    QStringList takeOneLibraryWrittenUnchecked()
+    {
+        QStringList taken;
+        taken.swap(m_oneLibraryWrittenUnchecked);
+        return taken;
+    }
+
     // How many of this save's changes write `format` (PendingChange::
     // formatsTouched()), set by the save loop before the first change. A
     // format's write session decides once, for the whole save, whether
@@ -463,6 +476,7 @@ private:
     bool m_afterCommitRan = false;
     bool m_baselineRecordedBySave = false;
     QStringList m_summaryNotes;
+    QStringList m_oneLibraryWrittenUnchecked;
     QStringList m_summaryInfo;
     QStringList m_summaryInfoClauses;
     std::map<std::string, int> m_changesWriting;

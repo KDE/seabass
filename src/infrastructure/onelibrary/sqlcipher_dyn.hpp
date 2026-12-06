@@ -41,6 +41,29 @@ constexpr int SQLITE_OPEN_READWRITE = 0x00000002;
 constexpr int SQLITE_OPEN_CREATE = 0x00000004;
 constexpr int SQLITE_INTEGER = 1;
 constexpr int SQLITE_NULL = 5;
+// Result codes a caller may need to tell apart; an extended code keeps
+// its primary code in the low byte (SQLITE_IOERR_READ & 0xff == SQLITE_IOERR).
+constexpr int SQLITE_BUSY = 5;
+constexpr int SQLITE_LOCKED = 6;
+constexpr int SQLITE_IOERR = 10;
+constexpr int SQLITE_CORRUPT = 11;
+constexpr int SQLITE_CANTOPEN = 14;
+constexpr int SQLITE_NOTADB = 26;
+
+// A failed call into the library, carrying its SQLite result code so a
+// caller can tell WHY it failed (SQLITE_BUSY, SQLITE_CORRUPT,
+// SQLITE_NOTADB, ...). Thrown by SqlCipherDb/SqlCipherStatement wherever
+// a call returns an error; still a std::runtime_error, so every existing
+// handler keeps catching it.
+class SqlCipherError : public std::runtime_error
+{
+public:
+    SqlCipherError(const std::string &what, int code) : std::runtime_error(what), m_code(code) {}
+    int code() const { return m_code; }
+
+private:
+    int m_code;
+};
 
 // Loads the first SQLCipher 4 library among the platform's candidate names
 // (libsqlcipher-0.dll/libsqlcipher.dll, libsqlcipher.0.dylib,

@@ -21,6 +21,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "domain/track.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/changes/repair_artwork_change.hpp"
@@ -30,6 +31,9 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/sleep_inhibitor.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "engine_information_fixture.hpp"
@@ -797,6 +801,194 @@ int main()
         assert(seabass::testing::engineTrackAlbumArtId(database, 1) == 9);
         assert(seabass::testing::engineTrackArtworkHash(database, 1) == "934a576ac3a4a0ab6d66478652b9bb8b7ac68b82");
         std::cout << "case 19 (an unreadable image kept in the database is replaced in place, after a backup) OK\n";
+    }
+
+    // 20. #161, through the save: a OneLibrary write whose post-commit
+    //     read-back cannot be made -- the read-back hook forces the verify
+    //     connection's failure with SQLITE_BUSY, the result a lock held past
+    //     the read's wait gives -- is "written, could not be checked". (A
+    //     database that does not read as one at all is not "could not be
+    //     made": case 21 below rolls that back.) The save must land (no
+    //     rollback), the summary note must say the check could not be made
+    //     in plain words, the change's own work after the OneLibrary write
+    //     must still run, and a second OneLibrary write in the same save
+    //     must still succeed: its staleness check must not take the first
+    //     write for an outside change.
+    {
+        const fs::path stickRoot = root / "onelibrary-readback";
+        const fs::path pioneerRoot = makeStick(stickRoot);
+        const std::string dbPath =
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+        {
+            seabass::infrastructure::onelibrary::SqlCipherLibrary lib;
+            seabass::infrastructure::onelibrary::SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("PRAGMA journal_mode=WAL;");
+            db.exec("CREATE TABLE content(content_id integer primary key, title varchar, path varchar, "
+                    "analysisDataFilePath varchar, rating integer, djComment varchar);");
+            db.exec("CREATE TABLE cue(cue_id integer primary key, content_id integer, kind integer, "
+                    "colorTableIndex integer, cueComment varchar, isActiveLoop integer, inUsec integer, "
+                    "outUsec integer);");
+            db.exec("CREATE TABLE hotCueBankList_cue(hotCueBankList_id integer, cue_id integer, sequenceNo integer);");
+            db.exec("INSERT INTO content (content_id, title, path, analysisDataFilePath) VALUES (1, 'Test Track', "
+                    "'/Contents/Test Track.mp3', '/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT');");
+        }
+        // A real analysis file holding other cues than the ones written
+        // below, so the write changes it and the hook runs.
+        const fs::path extPath = pioneerRoot / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.EXT";
+        fs::create_directories(extPath.parent_path());
+        fs::copy_file(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox"
+                          / "USBANLZ" / "P009" / "00029C89" / "ANLZ0000.EXT",
+                      extPath);
+        const std::string filePath = pathToUtf8(stickRoot / "Contents" / "Test Track.mp3");
+        const std::vector<seabass::domain::CuePoint> cues = {
+            {seabass::domain::CuePoint::Kind::Hot, 1, 1000.0, "#FF0000", "drop"},
+            {seabass::domain::CuePoint::Kind::Hot, 2, 5500.5, "#00FF00", ""},
+            {seabass::domain::CuePoint::Kind::Memory, 0, 12345.0, "#0000FF", "breakdown"},
+        };
+
+        bool afterCueWrite = false;
+        bool afterAnnotationWrite = false;
+        const auto cueWrite = [&](SaveContext &c) {
+            auto &writer = sharedOneLibraryWriter(c, pathToUtf8(pioneerRoot));
+            // A read-back whose verify connection fails with SQLITE_BUSY,
+            // as a lock held past the read's wait leaves it: the check
+            // could not be made.
+            writer.setReadBackHook([] {
+                throw seabass::infrastructure::onelibrary::SqlCipherError(
+                    "onelibrary: database is locked", seabass::infrastructure::onelibrary::SQLITE_BUSY);
+            });
+            writer.setBeforeCueFileWrite([&c](const std::string &file) { c.backupOnce(file, "onelibrary-cues"); });
+            writer.writeCuesForPath(filePath, cues);
+            // Reached only when the writer returns normally instead of
+            // throwing out of the middle of this change.
+            afterCueWrite = true;
+        };
+        const auto annotationWrite = [&](SaveContext &c) {
+            sharedOneLibraryWriter(c, pathToUtf8(pioneerRoot)).writeAnnotationForPath(filePath, 5, "checked");
+            afterAnnotationWrite = true;
+        };
+
+        Log log;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, pathToQString(pioneerRoot), {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<FakeChange>("onelibrary:cue", Behavior::Ok, log, cueWrite),
+            std::make_shared<FakeChange>("onelibrary:annotation", Behavior::Ok, log, annotationWrite),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        assert(result.error.isEmpty() && !result.rolledBack
+               && "the save lands: the write committed, so it is not rolled back");
+        assert(result.appliedIds == (QStringList{"onelibrary:cue", "onelibrary:annotation"})
+               && "the second OneLibrary write of the same save succeeds too");
+        assert(afterCueWrite && afterAnnotationWrite && "each change ran to its end");
+        assert(result.notes.size() == 2);
+        for (const QString &note : result.notes) {
+            assert(note.contains(QStringLiteral("Device Library Plus"))
+                   && note.contains(QStringLiteral("could not be read back to check"))
+                   && "the note says it in plain words, without the technical detail");
+        }
+        // The cue write is on the stick: read the committed rows through
+        // an independent connection.
+        {
+            seabass::infrastructure::onelibrary::SqlCipherLibrary lib;
+            seabass::infrastructure::onelibrary::SqlCipherDb db(lib, dbPath, /*readOnly=*/true);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            seabass::infrastructure::onelibrary::SqlCipherStatement count(
+                db, "SELECT count(*) FROM cue WHERE content_id = 1");
+            assert(count.step());
+            assert(count.columnInt64(0) == 3 && "the cue rows landed");
+            seabass::infrastructure::onelibrary::SqlCipherStatement rating(
+                db, "SELECT rating, djComment FROM content WHERE content_id = 1");
+            assert(rating.step());
+            assert(rating.columnInt64(0) == 5 && rating.columnText(1) == "checked"
+                   && "the second write landed too");
+        }
+        std::cout << "case 20 (#161: a read-back that cannot be made lands the save, unchecked, and the next "
+                     "OneLibrary write still goes through) OK\n";
+    }
+
+    //     Issue #161, the other half of the split: a database damaged right
+    //     after our own write -- the path swapped for unreadable bytes from
+    //     the before-cue-file-write hook, which runs after the staleness
+    //     check and the write connection's open, before the transaction, so
+    //     the write commits while the verify connection gets SQLITE_NOTADB
+    //     -- is a FAILED check, not a read-back that could not be made. The
+    //     change throws, the save loop rolls the whole save back from its
+    //     backup and reports the failure, as before #161. Red without the
+    //     code split: the NOTADB was treated as "could not be made", so the
+    //     save landed unchecked instead of failing.
+    {
+        const fs::path stickRoot = root / "onelibrary-damaged";
+        const fs::path pioneerRoot = makeStick(stickRoot);
+        const std::string dbPath =
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+        {
+            seabass::infrastructure::onelibrary::SqlCipherLibrary lib;
+            seabass::infrastructure::onelibrary::SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("PRAGMA journal_mode=WAL;");
+            db.exec("CREATE TABLE content(content_id integer primary key, title varchar, path varchar, "
+                    "analysisDataFilePath varchar, rating integer, djComment varchar);");
+            db.exec("CREATE TABLE cue(cue_id integer primary key, content_id integer, kind integer, "
+                    "colorTableIndex integer, cueComment varchar, isActiveLoop integer, inUsec integer, "
+                    "outUsec integer);");
+            db.exec("CREATE TABLE hotCueBankList_cue(hotCueBankList_id integer, cue_id integer, sequenceNo integer);");
+            db.exec("INSERT INTO content (content_id, title, path, analysisDataFilePath) VALUES (1, 'Test Track', "
+                    "'/Contents/Test Track.mp3', '/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT');");
+        }
+        const fs::path extPath = pioneerRoot / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.EXT";
+        fs::create_directories(extPath.parent_path());
+        fs::copy_file(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox"
+                          / "USBANLZ" / "P009" / "00029C89" / "ANLZ0000.EXT",
+                      extPath);
+        const std::string filePath = pathToUtf8(stickRoot / "Contents" / "Test Track.mp3");
+        const std::vector<seabass::domain::CuePoint> cues = {
+            {seabass::domain::CuePoint::Kind::Hot, 1, 1000.0, "#FF0000", "drop"},
+            {seabass::domain::CuePoint::Kind::Memory, 0, 12345.0, "#0000FF", "breakdown"},
+        };
+        const std::string dbBefore = [&] {
+            std::ifstream in(pathFromUtf8(dbPath), std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }();
+
+        bool swapped = false;
+        const auto cueWrite = [&](SaveContext &c) {
+            auto &writer = sharedOneLibraryWriter(c, pathToUtf8(pioneerRoot));
+            c.backupOnce(dbPath, "onelibrary-db");
+            writer.setBeforeCueFileWrite([&dbPath, &swapped](const std::string &) {
+                if (swapped) {
+                    return;
+                }
+                swapped = true;
+                // The path no longer names this database: what opens it
+                // now reads it as NOTADB, not as a lock.
+                fs::rename(pathFromUtf8(dbPath), pathFromUtf8(dbPath + ".kept"));
+                std::ofstream out(pathFromUtf8(dbPath), std::ios::binary | std::ios::trunc);
+                out << "not the database this writer opened";
+            });
+            writer.writeCuesForPath(filePath, cues);
+        };
+
+        Log log;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, pathToQString(pioneerRoot), {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<FakeChange>("onelibrary:cue", Behavior::Ok, log, cueWrite),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        assert(!result.error.isEmpty() && "the save reports the failure");
+        assert(result.rolledBack && "the save is rolled back from its backup");
+        assert(result.appliedIds.isEmpty() && "no change is reported as landed");
+        assert(result.notes.isEmpty() && "nothing is reported as written-but-unchecked");
+        // The rollback put the database back: the file at the path is the
+        // one the save started from.
+        const std::string dbAfter = [&] {
+            std::ifstream in(pathFromUtf8(dbPath), std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }();
+        assert(dbAfter == dbBefore && "the damaged database file was restored from the backup");
+        std::cout << "case 21 (#161: a database damaged right after the write fails the save and is rolled back) OK\n";
     }
 
     fs::remove_all(root);

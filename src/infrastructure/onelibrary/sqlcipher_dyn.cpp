@@ -155,6 +155,20 @@ Fn resolve(void *mod, const char *name)
     return fn;
 }
 
+// The result code to carry off a failed call: the connection's extended
+// code when it reports one of the same family (extended codes keep the
+// primary code in their low byte), else the code the call returned.
+int resultCode(const SqlCipherLibrary &lib, sqlite3 *db, int rc)
+{
+    if (db) {
+        const int extended = lib.extendedErrcode(db);
+        if (extended != SQLITE_OK && (extended & 0xff) == (rc & 0xff)) {
+            return extended;
+        }
+    }
+    return rc;
+}
+
 }  // namespace
 
 struct SqlCipherLibrary::Fns
@@ -386,12 +400,14 @@ SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, b
     // open goes through.
     WorkCounters::instance().noteEncryptedDatabaseOpen();
     int flags = readOnly ? 0x00000001 /* SQLITE_OPEN_READONLY */ : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
-    if (lib.open(path.c_str(), &m_db, flags) != SQLITE_OK) {
+    const int rc = lib.open(path.c_str(), &m_db, flags);
+    if (rc != SQLITE_OK) {
+        const int code = resultCode(lib, m_db, rc);
         std::string message = m_db ? lib.errmsg(m_db) : "failed to open database";
         if (m_db) {
             lib.close(m_db);
         }
-        throw std::runtime_error("onelibrary: failed to open " + path + ": " + message);
+        throw SqlCipherError("onelibrary: failed to open " + path + ": " + message, code);
     }
     if (readOnly) {
         // A read waits for a lock, it does not fail on it. Reads share one
@@ -416,15 +432,18 @@ SqlCipherDb::~SqlCipherDb()
 
 void SqlCipherDb::exec(const std::string &sql) const
 {
-    if (m_lib.exec(m_db, sql.c_str()) != SQLITE_OK) {
-        throw std::runtime_error("onelibrary: statement failed: " + m_lib.errmsg(m_db));
+    const int rc = m_lib.exec(m_db, sql.c_str());
+    if (rc != SQLITE_OK) {
+        throw SqlCipherError("onelibrary: statement failed: " + m_lib.errmsg(m_db), resultCode(m_lib, m_db, rc));
     }
 }
 
 SqlCipherStatement::SqlCipherStatement(const SqlCipherDb &db, const std::string &sql) : m_db(db)
 {
-    if (db.lib().prepare(db.handle(), sql.c_str(), &m_stmt) != SQLITE_OK) {
-        throw std::runtime_error("onelibrary: failed to prepare statement: " + db.lib().errmsg(db.handle()));
+    const int rc = db.lib().prepare(db.handle(), sql.c_str(), &m_stmt);
+    if (rc != SQLITE_OK) {
+        throw SqlCipherError("onelibrary: failed to prepare statement: " + db.lib().errmsg(db.handle()),
+                             resultCode(db.lib(), db.handle(), rc));
     }
 }
 
@@ -448,22 +467,24 @@ void SqlCipherStatement::bindNull(int index)
 
 void SqlCipherStatement::run()
 {
-    int rc = m_db.lib().step(m_stmt);
+    const int rc = m_db.lib().step(m_stmt);
     if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
-        throw std::runtime_error("onelibrary: statement failed: " + m_db.lib().errmsg(m_db.handle()));
+        throw SqlCipherError("onelibrary: statement failed: " + m_db.lib().errmsg(m_db.handle()),
+                             resultCode(m_db.lib(), m_db.handle(), rc));
     }
 }
 
 bool SqlCipherStatement::step()
 {
-    int rc = m_db.lib().step(m_stmt);
+    const int rc = m_db.lib().step(m_stmt);
     if (rc == SQLITE_ROW) {
         return true;
     }
     if (rc == SQLITE_DONE) {
         return false;
     }
-    throw std::runtime_error("onelibrary: statement failed: " + m_db.lib().errmsg(m_db.handle()));
+    throw SqlCipherError("onelibrary: statement failed: " + m_db.lib().errmsg(m_db.handle()),
+                         resultCode(m_db.lib(), m_db.handle(), rc));
 }
 
 int64_t SqlCipherStatement::columnInt64(int index)

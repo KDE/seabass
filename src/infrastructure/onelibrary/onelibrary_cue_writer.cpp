@@ -517,6 +517,130 @@ SqlCipherDb &OneLibraryCueWriter::verifyConnection()
     return *m_verifyDb;
 }
 
+namespace
+{
+
+// Whether a SQLite result code means a read-back could not be MADE: the
+// connection was busy or locked past its wait, could not open the file,
+// or hit an I/O error reading it. Only these are "written, could not be
+// checked" (#161). Anything else -- SQLITE_CORRUPT, SQLITE_NOTADB, ...
+// -- seen right after our own committed write means the database is
+// damaged, which is a FAILED check and takes the existing rollback
+// path, as before #161. Extended codes keep the primary code in their
+// low byte, so masking covers them.
+bool isReadBackNotMadeCode(int code)
+{
+    switch (code & 0xff) {
+    case SQLITE_BUSY:
+    case SQLITE_LOCKED:
+    case SQLITE_CANTOPEN:
+    case SQLITE_IOERR:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// The read-back outcome of a failed SQLite call: OneLibraryReadBackNotMade
+// when the code says the check could not be made, the SqlCipherError
+// itself (a failed check) otherwise.
+[[noreturn]] void throwReadBackOutcome(const SqlCipherError &e)
+{
+    if (isReadBackNotMadeCode(e.code())) {
+        throw OneLibraryReadBackNotMade(std::string("onelibrary: the read-back could not be made: ") + e.what());
+    }
+    throw;
+}
+
+}  // namespace
+
+SqlCipherDb &OneLibraryCueWriter::readBackConnection()
+{
+    // A read-back runs after the write committed, so a check that could
+    // not be made (busy, locked, cannot open, I/O) is not a failed write
+    // (#161) -- but a database that opens and then does not read as one
+    // right after our own write is damaged: that is a failed check and
+    // is thrown on, so the save rolls back as it did before #161.
+    try {
+        if (m_readBackHook) {
+            m_readBackHook();
+        }
+        return verifyConnection();
+    } catch (const SqlCipherError &e) {
+        throwReadBackOutcome(e);
+    } catch (const std::exception &e) {
+        throw OneLibraryReadBackNotMade(std::string("onelibrary: the read-back could not be made: ") + e.what());
+    }
+}
+
+void OneLibraryCueWriter::noteUnmadeReadBack(const std::string &detail)
+{
+    m_unmadeReadBacks.push_back(detail);
+    if (m_unmadeReadBackHandler) {
+        m_unmadeReadBackHandler(detail);
+    }
+}
+
+namespace
+{
+
+// A statement on the read-back connection, for a read-back after a
+// committed write. Only a way the read can fail to be MADE -- BUSY,
+// LOCKED, CANTOPEN, IOERR on prepare, step() or run(): a lock held past
+// the read's wait, a file that cannot be opened -- throws
+// OneLibraryReadBackNotMade, because the write had already committed and
+// this is "written, could not be checked", not a failed write (#161).
+// Any other SQLite error (CORRUPT, NOTADB, ...) right after our own
+// write means the database is damaged: a failed check, thrown on as the
+// SqlCipherError so the save rolls back as before #161. What the read
+// finds when it runs is the caller's to judge; a mismatch still throws
+// the caller's own std::runtime_error, untouched.
+class ReadBackStatement
+{
+public:
+    ReadBackStatement(SqlCipherDb &db, const std::string &sql)
+    {
+        try {
+            m_stmt = std::make_unique<SqlCipherStatement>(db, sql);
+        } catch (const SqlCipherError &e) {
+            throwReadBackOutcome(e);
+        } catch (const std::exception &e) {
+            throw OneLibraryReadBackNotMade(std::string("onelibrary: the read-back could not be made: ") + e.what());
+        }
+    }
+    void bindInt64(int index, int64_t value) { m_stmt->bindInt64(index, value); }
+    void bindText(int index, const std::string &value) { m_stmt->bindText(index, value); }
+    void bindNull(int index) { m_stmt->bindNull(index); }
+    void run()
+    {
+        try {
+            m_stmt->run();
+        } catch (const SqlCipherError &e) {
+            throwReadBackOutcome(e);
+        } catch (const std::exception &e) {
+            throw OneLibraryReadBackNotMade(std::string("onelibrary: the read-back could not be made: ") + e.what());
+        }
+    }
+    bool step()
+    {
+        try {
+            return m_stmt->step();
+        } catch (const SqlCipherError &e) {
+            throwReadBackOutcome(e);
+        } catch (const std::exception &e) {
+            throw OneLibraryReadBackNotMade(std::string("onelibrary: the read-back could not be made: ") + e.what());
+        }
+    }
+    int64_t columnInt64(int index) { return m_stmt->columnInt64(index); }
+    std::string columnText(int index) { return m_stmt->columnText(index); }
+    bool columnIsNull(int index) { return m_stmt->columnIsNull(index); }
+
+private:
+    std::unique_ptr<SqlCipherStatement> m_stmt;
+};
+
+}  // namespace
+
 void OneLibraryCueWriter::writeCuesForPath(const std::string &filePath, const std::vector<CuePoint> &requested,
                                            const std::vector<rekordbox::MovedCue> &moved)
 {
@@ -804,6 +928,10 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
                 moved);
         }
         writeCueRows(db, contentIds, cues);
+        // A read-back that cannot be made does not reach here as an
+        // exception: writeCueRows() records it and returns normally, and
+        // putting the analysis files back beside a committed table write
+        // would leave the two disagreeing (#161).
     } catch (...) {
         putBack();
         throw;
@@ -927,24 +1055,26 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     // PdbRowWriter::commit()'s "re-parse the edited result before
     // trusting it" check, adapted to "re-read the committed result
     // before trusting it" for a SQL store.
-    SqlCipherDb &verifyDb = verifyConnection();
-    for (int64_t contentId : contentIds) {
-        SqlCipherStatement row(verifyDb, "SELECT count(*) FROM content WHERE content_id = ?");
-        row.bindInt64(1, contentId);
-        row.step();
-        if (row.columnInt64(0) != 1) {
-            throw std::runtime_error("onelibrary: post-write verification failed, content row vanished");
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement row(verifyDb, "SELECT count(*) FROM content WHERE content_id = ?");
+            row.bindInt64(1, contentId);
+            row.step();
+            if (row.columnInt64(0) != 1) {
+                throw std::runtime_error("onelibrary: post-write verification failed, content row vanished");
+            }
+            ReadBackStatement verify(verifyDb, "SELECT count(*) FROM cue WHERE content_id = ?");
+            verify.bindInt64(1, contentId);
+            verify.step();
+            auto actualCount = static_cast<size_t>(verify.columnInt64(0));
+            if (actualCount != cues.size()) {
+                throw std::runtime_error("onelibrary: post-write verification failed, expected " +
+                                          std::to_string(cues.size()) + " cue row(s), found " +
+                                          std::to_string(actualCount));
+            }
         }
-        SqlCipherStatement verify(verifyDb, "SELECT count(*) FROM cue WHERE content_id = ?");
-        verify.bindInt64(1, contentId);
-        verify.step();
-        auto actualCount = static_cast<size_t>(verify.columnInt64(0));
-        if (actualCount != cues.size()) {
-            throw std::runtime_error("onelibrary: post-write verification failed, expected " +
-                                      std::to_string(cues.size()) + " cue row(s), found " +
-                                      std::to_string(actualCount));
-        }
-    }
+    });
 
     // Rows written as one name one analysis file, and their tables are
     // copies of it no player reads: one that held other cues than the
@@ -1021,29 +1151,31 @@ void OneLibraryCueWriter::removeCueRows(const std::vector<std::pair<int64_t, int
 
     // Read back on the other connection: those rows and their links gone,
     // every other cue row of those content rows still there.
-    SqlCipherDb &verifyDb = verifyConnection();
     std::map<int64_t, int64_t> removed;
-    for (const auto &[contentId, cueId] : contentAndCueIds) {
-        ++removed[contentId];
-        SqlCipherStatement gone(verifyDb, "SELECT (SELECT count(*) FROM cue WHERE cue_id = ?) + "
-                                          "(SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?)");
-        gone.bindInt64(1, cueId);
-        gone.bindInt64(2, cueId);
-        gone.step();
-        if (gone.columnInt64(0) != 0) {
-            throw std::runtime_error("onelibrary: post-write verification failed, cue " + std::to_string(cueId)
-                                     + " or its bank link is still there");
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        for (const auto &[contentId, cueId] : contentAndCueIds) {
+            ++removed[contentId];
+            ReadBackStatement gone(verifyDb, "SELECT (SELECT count(*) FROM cue WHERE cue_id = ?) + "
+                                              "(SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?)");
+            gone.bindInt64(1, cueId);
+            gone.bindInt64(2, cueId);
+            gone.step();
+            if (gone.columnInt64(0) != 0) {
+                throw std::runtime_error("onelibrary: post-write verification failed, cue " + std::to_string(cueId)
+                                         + " or its bank link is still there");
+            }
         }
-    }
-    for (const auto &[contentId, count] : before) {
-        SqlCipherStatement left(verifyDb, "SELECT count(*) FROM cue WHERE content_id = ?");
-        left.bindInt64(1, contentId);
-        left.step();
-        if (left.columnInt64(0) != count - removed[contentId]) {
-            throw std::runtime_error("onelibrary: post-write verification failed, content row "
-                                     + std::to_string(contentId) + " lost cues it was meant to keep");
+        for (const auto &[contentId, count] : before) {
+            ReadBackStatement left(verifyDb, "SELECT count(*) FROM cue WHERE content_id = ?");
+            left.bindInt64(1, contentId);
+            left.step();
+            if (left.columnInt64(0) != count - removed[contentId]) {
+                throw std::runtime_error("onelibrary: post-write verification failed, content row "
+                                         + std::to_string(contentId) + " lost cues it was meant to keep");
+            }
         }
-    }
+    });
     refreshStalenessBaseline();
 }
 
@@ -1304,15 +1436,17 @@ void OneLibraryCueWriter::removeTracksByContentIds(const std::vector<int64_t> &c
     // result before trusting it" convention as writeCuesForPath(). By
     // the rows removed rather than by the path asked about, which can be
     // spelled in another letter case than theirs.
-    SqlCipherDb &verifyDb = verifyConnection();
-    for (int64_t contentId : contentIds) {
-        SqlCipherStatement verify(verifyDb, "SELECT count(*) FROM content WHERE content_id = ?");
-        verify.bindInt64(1, contentId);
-        verify.step();
-        if (verify.columnInt64(0) != 0) {
-            throw std::runtime_error("onelibrary: post-removal verification failed, content row still present");
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement verify(verifyDb, "SELECT count(*) FROM content WHERE content_id = ?");
+            verify.bindInt64(1, contentId);
+            verify.step();
+            if (verify.columnInt64(0) != 0) {
+                throw std::runtime_error("onelibrary: post-removal verification failed, content row still present");
+            }
         }
-    }
+    });
 
     // Refresh the staleness baseline, see writeCuesForPath()'s own
     // comment for why this matters when one writer instance is reused
@@ -1446,6 +1580,23 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
     }
 }
 
+namespace
+{
+
+// Whether the content row exists, read through `db` with a statement of
+// type `Statement`: a ReadBackStatement where the read is a read-back
+// after a committed write (#161).
+template <typename Statement = SqlCipherStatement>
+bool rowExists(SqlCipherDb &db, int64_t contentId)
+{
+    Statement count(db, "SELECT count(*) FROM content WHERE content_id = ?");
+    count.bindInt64(1, contentId);
+    count.step();
+    return count.columnInt64(0) == 1;
+}
+
+}  // namespace
+
 void OneLibraryCueWriter::removeTrackByIdReplacingWith(int64_t doomedContentId, int64_t survivorContentId)
 {
     checkNotStale();
@@ -1453,13 +1604,6 @@ void OneLibraryCueWriter::removeTrackByIdReplacingWith(int64_t doomedContentId, 
         throw OneLibrarySameRow("onelibrary: refusing to replace content row id=" + std::to_string(doomedContentId)
                                 + " with itself");
     }
-
-    auto rowExists = [](SqlCipherDb &db, int64_t contentId) {
-        SqlCipherStatement count(db, "SELECT count(*) FROM content WHERE content_id = ?");
-        count.bindInt64(1, contentId);
-        count.step();
-        return count.columnInt64(0) == 1;
-    };
 
     SqlCipherDb &db = writeConnection();
     if (!rowExists(db, doomedContentId)) {
@@ -1537,13 +1681,15 @@ void OneLibraryCueWriter::removeTrackByIdReplacingWith(int64_t doomedContentId, 
     // instead of moving them). By id, never by path: a path can name
     // more than one row, and counting by it failed a removal that had
     // worked.
-    SqlCipherDb &verifyDb = verifyConnection();
-    if (rowExists(verifyDb, doomedContentId)) {
-        throw std::runtime_error("onelibrary: post-removal verification failed, content row still present");
-    }
-    if (!rowExists(verifyDb, survivorContentId)) {
-        throw std::runtime_error("onelibrary: post-removal verification failed, survivor content row missing");
-    }
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        if (rowExists<ReadBackStatement>(verifyDb, doomedContentId)) {
+            throw std::runtime_error("onelibrary: post-removal verification failed, content row still present");
+        }
+        if (!rowExists<ReadBackStatement>(verifyDb, survivorContentId)) {
+            throw std::runtime_error("onelibrary: post-removal verification failed, survivor content row missing");
+        }
+    });
 
     refreshStalenessBaseline();
 }
@@ -1552,7 +1698,10 @@ namespace
 {
 
 // The playlist (not folder) at a full path, walking parents the way the
-// reader builds names. Nothing when no playlist has that path.
+// reader builds names. Nothing when no playlist has that path. The
+// statement type is ReadBackStatement where the read is a read-back after
+// a committed write (#161).
+template <typename Statement = SqlCipherStatement>
 std::optional<int64_t> playlistIdAtPath(SqlCipherDb &db, const std::string &path)
 {
     struct Node
@@ -1563,7 +1712,7 @@ std::optional<int64_t> playlistIdAtPath(SqlCipherDb &db, const std::string &path
     };
     std::map<int64_t, Node> nodes;
     {
-        SqlCipherStatement read(db, "SELECT playlist_id, name, playlist_id_parent, attribute FROM playlist");
+        Statement read(db, "SELECT playlist_id, name, playlist_id_parent, attribute FROM playlist");
         while (read.step()) {
             nodes[read.columnInt64(0)] = Node{read.columnText(1), read.columnInt64(2),
                                               static_cast<int>(read.columnInt64(3))};
@@ -1591,11 +1740,12 @@ std::optional<int64_t> playlistIdAtPath(SqlCipherDb &db, const std::string &path
     return std::nullopt;
 }
 
+template <typename Statement = SqlCipherStatement>
 int64_t membershipRows(SqlCipherDb &db, int64_t playlistId, const std::vector<int64_t> &contentIds)
 {
     int64_t rows = 0;
     for (const int64_t contentId : contentIds) {
-        SqlCipherStatement count(db, "SELECT count(*) FROM playlist_content WHERE playlist_id = ? AND content_id = ?");
+        Statement count(db, "SELECT count(*) FROM playlist_content WHERE playlist_id = ? AND content_id = ?");
         count.bindInt64(1, playlistId);
         count.bindInt64(2, contentId);
         count.step();
@@ -1666,10 +1816,11 @@ std::vector<int64_t> levelIds(const std::vector<PlaylistRow> &rows, int64_t pare
     return ids;
 }
 
+template <typename Statement = SqlCipherStatement>
 std::vector<int64_t> contentOrder(SqlCipherDb &db, int64_t playlistId)
 {
     std::vector<int64_t> ids;
-    SqlCipherStatement read(db, "SELECT content_id FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo, rowid");
+    Statement read(db, "SELECT content_id FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo, rowid");
     read.bindInt64(1, playlistId);
     while (read.step()) {
         ids.push_back(read.columnInt64(0));
@@ -1717,10 +1868,12 @@ bool OneLibraryCueWriter::addToPlaylist(const std::string &playlistPath, const s
         }
         throw;
     }
-    if (membershipRows(verifyConnection(), *playlistId, contentIds) == 0) {
-        throw std::runtime_error("onelibrary: post-write verification failed, " + filePath + " is not in \""
-                                 + playlistPath + "\"");
-    }
+    (void)runReadBack([&] {
+        if (membershipRows<ReadBackStatement>(readBackConnection(), *playlistId, contentIds) == 0) {
+            throw std::runtime_error("onelibrary: post-write verification failed, " + filePath + " is not in \""
+                                     + playlistPath + "\"");
+        }
+    });
     refreshStalenessBaseline();
     return true;
 }
@@ -1758,10 +1911,12 @@ bool OneLibraryCueWriter::removeFromPlaylist(const std::string &playlistPath, co
         }
         throw;
     }
-    if (membershipRows(verifyConnection(), *playlistId, contentIds) != 0) {
-        throw std::runtime_error("onelibrary: post-write verification failed, " + filePath + " is still in \""
-                                 + playlistPath + "\"");
-    }
+    (void)runReadBack([&] {
+        if (membershipRows<ReadBackStatement>(readBackConnection(), *playlistId, contentIds) != 0) {
+            throw std::runtime_error("onelibrary: post-write verification failed, " + filePath + " is still in \""
+                                     + playlistPath + "\"");
+        }
+    });
     refreshStalenessBaseline();
     return true;
 }
@@ -2258,9 +2413,9 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
         std::to_string(countBefore + 1),
     };
     bool asWritten = false;
-    {
-        SqlCipherStatement readBack(
-            verifyConnection(),
+    const bool readBackMade = runReadBack([&] {
+        ReadBackStatement readBack(
+            readBackConnection(),
             "SELECT c.title, c.path, c.fileName, c.bpmx100, c.length, c.trackNo, c.discNo, c.releaseYear, c.djComment, "
             "c.dateCreated, c.dateAdded, c.fileSize, c.fileType, c.bitrate, c.bitDepth, c.samplingRate, "
             "c.analysisDataFilePath, coalesce(a.name, ''), coalesce(r.name, ''), coalesce(co.name, ''), "
@@ -2276,8 +2431,10 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
         for (size_t i = 0; asWritten && i < written.size(); ++i) {
             asWritten = readBack.columnText(static_cast<int>(i)) == written[i];
         }
-    }
-    if (!asWritten) {
+    });
+    // An unmade read-back is not a mismatch: the row stays, "written,
+    // could not be checked" (#161).
+    if (readBackMade && !asWritten) {
         // Not left for a player to find: the row goes again, the count
         // with it, and the lookup rows this call made, newest first (an
         // album before the artist it names). Nothing else names those:
@@ -2360,9 +2517,11 @@ int64_t OneLibraryCueWriter::createPlaylist(const std::string &parentPath, const
         throw;
     }
     const std::string path = parentPath.empty() ? name : parentPath + "/" + name;
-    if (playlistIdAtPath(verifyConnection(), path) != id) {
-        throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is not there");
-    }
+    (void)runReadBack([&] {
+        if (playlistIdAtPath<ReadBackStatement>(readBackConnection(), path) != id) {
+            throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is not there");
+        }
+    });
     refreshStalenessBaseline();
     return id;
 }
@@ -2407,9 +2566,11 @@ bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::str
     }
     const size_t slash = path.rfind('/');
     const std::string renamed = slash == std::string::npos ? name : path.substr(0, slash + 1) + name;
-    if (playlistIdAtPath(verifyConnection(), renamed) != id) {
-        throw std::runtime_error("onelibrary: post-write verification failed, \"" + renamed + "\" is not there");
-    }
+    (void)runReadBack([&] {
+        if (playlistIdAtPath<ReadBackStatement>(readBackConnection(), renamed) != id) {
+            throw std::runtime_error("onelibrary: post-write verification failed, \"" + renamed + "\" is not there");
+        }
+    });
     refreshStalenessBaseline();
     return true;
 }
@@ -2463,9 +2624,11 @@ size_t OneLibraryCueWriter::deletePlaylist(const std::string &path)
         }
         throw;
     }
-    if (playlistIdAtPath(verifyConnection(), path)) {
-        throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is still there");
-    }
+    (void)runReadBack([&] {
+        if (playlistIdAtPath<ReadBackStatement>(readBackConnection(), path)) {
+            throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is still there");
+        }
+    });
     refreshStalenessBaseline();
     return doomed.size();
 }
@@ -2533,9 +2696,12 @@ bool OneLibraryCueWriter::reorderPlaylistContent(const std::string &playlistPath
         }
         throw;
     }
-    if (contentOrder(verifyConnection(), *id) != wanted) {
-        throw std::runtime_error("onelibrary: post-write verification failed, \"" + playlistPath + "\" is not in the new order");
-    }
+    (void)runReadBack([&] {
+        if (contentOrder<ReadBackStatement>(readBackConnection(), *id) != wanted) {
+            throw std::runtime_error("onelibrary: post-write verification failed, \"" + playlistPath
+                                     + "\" is not in the new order");
+        }
+    });
     refreshStalenessBaseline();
     return true;
 }
@@ -2599,27 +2765,29 @@ void OneLibraryCueWriter::writeAnnotationForPath(const std::string &filePath, co
     // land would still advance the staleness baseline below, so this
     // writer would record the file as its own successful change and the
     // page would tell the DJ the rating went back.
-    SqlCipherDb &verifyDb = verifyConnection();
-    for (int64_t contentId : contentIds) {
-    if (stars) {
-        SqlCipherStatement verify(verifyDb, "SELECT rating FROM content WHERE content_id = ?");
-        verify.bindInt64(1, contentId);
-        verify.step();
-        if (verify.columnIsNull(0) || verify.columnInt64(0) != *stars) {
-            throw std::runtime_error("onelibrary: post-write verification failed, rating did not land for "
-                                     + contentPath);
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        for (int64_t contentId : contentIds) {
+            if (stars) {
+                ReadBackStatement verify(verifyDb, "SELECT rating FROM content WHERE content_id = ?");
+                verify.bindInt64(1, contentId);
+                verify.step();
+                if (verify.columnIsNull(0) || verify.columnInt64(0) != *stars) {
+                    throw std::runtime_error("onelibrary: post-write verification failed, rating did not land for "
+                                             + contentPath);
+                }
+            }
+            if (comment) {
+                ReadBackStatement verify(verifyDb, "SELECT djComment FROM content WHERE content_id = ?");
+                verify.bindInt64(1, contentId);
+                verify.step();
+                if (verify.columnText(0) != *comment) {
+                    throw std::runtime_error("onelibrary: post-write verification failed, comment did not land for "
+                                             + contentPath);
+                }
+            }
         }
-    }
-    if (comment) {
-        SqlCipherStatement verify(verifyDb, "SELECT djComment FROM content WHERE content_id = ?");
-        verify.bindInt64(1, contentId);
-        verify.step();
-        if (verify.columnText(0) != *comment) {
-            throw std::runtime_error("onelibrary: post-write verification failed, comment did not land for "
-                                     + contentPath);
-        }
-    }
-    }
+    });
 
     refreshStalenessBaseline();
 }
@@ -2654,15 +2822,17 @@ void OneLibraryCueWriter::writePlayCountForPath(const std::string &filePath, int
 
     // Read back through the verify connection before the staleness
     // baseline moves, for the reason writeAnnotationForPath gives.
-    for (int64_t contentId : contentIds) {
-        SqlCipherStatement verify(verifyConnection(), "SELECT djPlayCount FROM content WHERE content_id = ?");
-        verify.bindInt64(1, contentId);
-        verify.step();
-        if (verify.columnIsNull(0) || verify.columnInt64(0) != count) {
-            throw std::runtime_error("onelibrary: post-write verification failed, play count did not land for "
-                                     + contentPath);
+    (void)runReadBack([&] {
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement verify(readBackConnection(), "SELECT djPlayCount FROM content WHERE content_id = ?");
+            verify.bindInt64(1, contentId);
+            verify.step();
+            if (verify.columnIsNull(0) || verify.columnInt64(0) != count) {
+                throw std::runtime_error("onelibrary: post-write verification failed, play count did not land for "
+                                         + contentPath);
+            }
         }
-    }
+    });
 
     refreshStalenessBaseline();
 }
@@ -2733,17 +2903,19 @@ int OneLibraryCueWriter::setTempoAndKeyForPath(const std::string &filePath, doub
 
     // Read back through the verify connection before the staleness
     // baseline moves, for the reason writeAnnotationForPath gives.
-    for (int64_t contentId : contentIds) {
-        SqlCipherStatement verify(verifyConnection(), "SELECT c.bpmx100, k.name FROM content c LEFT JOIN key k ON "
-                                                      "k.key_id = c.key_id WHERE c.content_id = ?");
-        verify.bindInt64(1, contentId);
-        const bool withKey = keyId && keyless.count(contentId) > 0;
-        if (!verify.step() || verify.columnIsNull(0) || verify.columnInt64(0) != bpmx100
-            || (withKey && verify.columnText(1) != key)) {
-            throw std::runtime_error("onelibrary: post-write verification failed, tempo or key did not land for "
-                                     + contentPath);
+    (void)runReadBack([&] {
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement verify(readBackConnection(), "SELECT c.bpmx100, k.name FROM content c LEFT JOIN key k ON "
+                                                          "k.key_id = c.key_id WHERE c.content_id = ?");
+            verify.bindInt64(1, contentId);
+            const bool withKey = keyId && keyless.count(contentId) > 0;
+            if (!verify.step() || verify.columnIsNull(0) || verify.columnInt64(0) != bpmx100
+                || (withKey && verify.columnText(1) != key)) {
+                throw std::runtime_error("onelibrary: post-write verification failed, tempo or key did not land for "
+                                         + contentPath);
+            }
         }
-    }
+    });
 
     refreshStalenessBaseline();
     if (keysWritten && keyId) {
@@ -2849,25 +3021,27 @@ int OneLibraryCueWriter::putBackTempoAndKey(const std::vector<int64_t> &contentI
         }
         throw;
     }
-    for (const int64_t contentId : written) {
-        SqlCipherStatement verify(verifyConnection(), "SELECT c.bpmx100, c.key_id, k.name FROM content c LEFT JOIN "
-                                                      "key k ON k.key_id = c.key_id WHERE c.content_id = ?");
-        verify.bindInt64(1, contentId);
-        const auto same = [&](int column, const std::optional<int64_t> &wanted) {
-            return wanted ? !verify.columnIsNull(column) && verify.columnInt64(column) == *wanted
-                          : verify.columnIsNull(column);
-        };
-        bool landed = verify.step() && same(0, values.bpmx100);
-        if (landed && values.key == Key::Raw) {
-            landed = same(1, keyId);
-        } else if (landed && values.key == Key::Named) {
-            landed = !verify.columnIsNull(2) && verify.columnText(2) == values.keyName;
+    (void)runReadBack([&] {
+        for (const int64_t contentId : written) {
+            ReadBackStatement verify(readBackConnection(), "SELECT c.bpmx100, c.key_id, k.name FROM content c LEFT JOIN "
+                                                          "key k ON k.key_id = c.key_id WHERE c.content_id = ?");
+            verify.bindInt64(1, contentId);
+            const auto same = [&](int column, const std::optional<int64_t> &wanted) {
+                return wanted ? !verify.columnIsNull(column) && verify.columnInt64(column) == *wanted
+                              : verify.columnIsNull(column);
+            };
+            bool landed = verify.step() && same(0, values.bpmx100);
+            if (landed && values.key == Key::Raw) {
+                landed = same(1, keyId);
+            } else if (landed && values.key == Key::Named) {
+                landed = !verify.columnIsNull(2) && verify.columnText(2) == values.keyName;
+            }
+            if (!landed) {
+                throw std::runtime_error("onelibrary: post-write verification failed, the tempo and key put back did "
+                                         "not land for content row " + std::to_string(contentId));
+            }
         }
-        if (!landed) {
-            throw std::runtime_error("onelibrary: post-write verification failed, the tempo and key put back did not "
-                                     "land for content row " + std::to_string(contentId));
-        }
-    }
+    });
     refreshStalenessBaseline();
     return static_cast<int>(written.size());
 }
@@ -2909,16 +3083,18 @@ int OneLibraryCueWriter::setTrackPath(const std::string &filePath, const std::st
 
     // Read back through the verify connection before the staleness
     // baseline moves, for the reason writeAnnotationForPath gives.
-    for (int64_t contentId : contentIds) {
-        SqlCipherStatement verify(verifyConnection(), "SELECT path, fileName FROM content WHERE content_id = ?");
-        verify.bindInt64(1, contentId);
-        verify.step();
-        if (verify.columnIsNull(0) || verify.columnText(0) != newContentPath || verify.columnIsNull(1)
-            || verify.columnText(1) != newFileName) {
-            throw std::runtime_error("onelibrary: post-write verification failed, the new path did not land for "
-                                     + contentPath);
+    (void)runReadBack([&] {
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement verify(readBackConnection(), "SELECT path, fileName FROM content WHERE content_id = ?");
+            verify.bindInt64(1, contentId);
+            verify.step();
+            if (verify.columnIsNull(0) || verify.columnText(0) != newContentPath || verify.columnIsNull(1)
+                || verify.columnText(1) != newFileName) {
+                throw std::runtime_error("onelibrary: post-write verification failed, the new path did not land for "
+                                         + contentPath);
+            }
         }
-    }
+    });
 
     refreshStalenessBaseline();
     return static_cast<int>(contentIds.size());

@@ -3840,6 +3840,8 @@ add_test(NAME library_edit_lock_store_test COMMAND library_edit_lock_store_test)
 if(TARGET seabass_edit)
     add_executable(edit_session_save_loop_test tests/edit_session_save_loop_test.cpp tests/engine_information_fixture.cpp)
     target_include_directories(edit_session_save_loop_test PRIVATE src)
+    # Case 20 (#161) copies the analysis-file fixture by its source path.
+    target_compile_definitions(edit_session_save_loop_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     # engine_information_fixture.cpp #includes <sqlite3.h> directly, which
     # needs the PUBLIC SQLite::SQLite3 alias on Windows -- see
     # make_engine_library's comment above for why seabass_edit alone
@@ -6041,6 +6043,24 @@ if(NOT WIN32)
 endif()
 target_compile_definitions(onelibrary_cue_writer_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME onelibrary_cue_writer_test COMMAND onelibrary_cue_writer_test)
+
+# The CLI's own OneLibrary writers (sync, scan's cue consolidation) report a
+# read-back that could not be made as "written but not checked" (#161):
+# warning, log line, separate count. Console and the log come from the CLI's
+# own sources, compiled in here the way seabass-cli links them.
+add_executable(cli_onelibrary_write_report_test
+    tests/cli_onelibrary_write_report_test.cpp
+    src/cli/console.cpp
+    src/infrastructure/logging/file_operation_log.cpp
+)
+target_link_libraries(cli_onelibrary_write_report_test PRIVATE seabass_core_testing)
+target_include_directories(cli_onelibrary_write_report_test PRIVATE src tests "${CMAKE_BINARY_DIR}/generated")
+target_link_libraries(cli_onelibrary_write_report_test PRIVATE ZLIB::ZLIB)
+if(NOT WIN32)
+    target_link_libraries(cli_onelibrary_write_report_test PRIVATE ${CMAKE_DL_LIBS})
+endif()
+target_compile_definitions(cli_onelibrary_write_report_test PRIVATE SEABASS_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\")
+add_test(NAME cli_onelibrary_write_report_test COMMAND cli_onelibrary_write_report_test)
 
 add_executable(onelibrary_playlist_tree_test tests/onelibrary_playlist_tree_test.cpp)
 target_link_libraries(onelibrary_playlist_tree_test PRIVATE seabass_core_testing ZLIB::ZLIB)

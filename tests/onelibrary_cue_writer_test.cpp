@@ -1207,6 +1207,201 @@ int main()
                      "numberOfContents OK\n";
     }
 
+    // Issue #161: a read-back that cannot be MADE after the write
+    // committed is not a failed write. Here the read-back's verify
+    // connection is forced to fail with SQLITE_BUSY through the read-back
+    // hook -- the same result a lock held past the read's wait gives --
+    // so the write commits while the check cannot be made. (A database
+    // that does not read as one at all is NOT "could not be made": that
+    // is the damaged-database case below.) The writer must record
+    // "written, could not be checked" and return normally -- not throw,
+    // which would cut a change mid-apply short -- must move its staleness
+    // baseline with the committed write so a second write on the same
+    // writer still goes through, and must not put the analysis file back
+    // beside a committed table write.
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        fs::create_directories(pioneerRoot / "rekordbox");
+        const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("PRAGMA journal_mode=WAL;");
+            db.exec(
+                "CREATE TABLE content(content_id integer primary key, title varchar, path varchar, "
+                "analysisDataFilePath varchar, rating integer, djComment varchar);");
+            db.exec(
+                "CREATE TABLE cue(cue_id integer primary key, content_id integer, kind integer, "
+                "colorTableIndex integer, cueComment varchar, isActiveLoop integer, inUsec integer, "
+                "outUsec integer);");
+            db.exec("CREATE TABLE hotCueBankList_cue(hotCueBankList_id integer, cue_id integer, sequenceNo integer);");
+            db.exec("INSERT INTO content (content_id, title, path, analysisDataFilePath) VALUES (1, 'Test Track', "
+                    "'/Contents/Test Track.mp3', '/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT');");
+        }
+        // A real analysis file holding other cues than the ones written
+        // below, so the write changes it and the hook runs.
+        const fs::path extPath = pioneerRoot / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.EXT";
+        fs::create_directories(extPath.parent_path());
+        fs::copy_file(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox"
+                          / "USBANLZ" / "P009" / "00029C89" / "ANLZ0000.EXT",
+                      extPath);
+        const std::string extBefore = readWholeFile(extPath);
+
+        const std::string filePath = pathToUtf8(scratch / "Contents" / "Test Track.mp3");
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        writer.setReadBackHook([] {
+            // As a lock held past the read's wait leaves it: the check
+            // could not be made.
+            throw SqlCipherError("onelibrary: database is locked", SQLITE_BUSY);
+        });
+        bool threw = false;
+        std::string what;
+        try {
+            writer.writeCuesForPath(filePath, sampleCues());
+        } catch (const std::exception &e) {
+            threw = true;
+            what = e.what();
+        }
+        if (threw || writer.unmadeReadBacks().size() != 1) {
+            std::cerr << "FAIL: #161: a read-back that could not be made "
+                      << (threw ? std::string("threw (\"") + what + "\")" : "was not recorded")
+                      << ", not recorded as written-but-unchecked\n";
+            return 1;
+        }
+        // A second write on the same writer must still go through: the
+        // staleness baseline moved with the committed first write, and did
+        // not leave the next write refusing itself over an outside change.
+        try {
+            writer.writeAnnotationForPath(filePath, 5, "checked");
+        } catch (const std::exception &e) {
+            std::cerr << "FAIL: #161: a second write after an unmade read-back threw: " << e.what() << "\n";
+            return 1;
+        }
+        if (writer.unmadeReadBacks().size() != 2) {
+            std::cerr << "FAIL: #161: the second write's unmade read-back was not recorded\n";
+            return 1;
+        }
+        // The writes had landed: read the committed rows through an
+        // independent connection.
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/true);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            SqlCipherStatement count(db, "SELECT count(*) FROM cue WHERE content_id = 1");
+            assert(count.step());
+            if (count.columnInt64(0) != 3) {
+                std::cerr << "FAIL: #161: the committed write did not land, cue rows: " << count.columnInt64(0)
+                          << "\n";
+                return 1;
+            }
+            SqlCipherStatement rating(db, "SELECT rating, djComment FROM content WHERE content_id = 1");
+            assert(rating.step());
+            if (rating.columnInt64(0) != 5 || rating.columnText(1) != "checked") {
+                std::cerr << "FAIL: #161: the second committed write did not land\n";
+                return 1;
+            }
+        }
+        // And the analysis file was not put back: the table write had
+        // committed, so undoing the file beside it would leave the two
+        // disagreeing.
+        if (readWholeFile(extPath) == extBefore) {
+            std::cerr << "FAIL: #161: the analysis file was put back although the table write had committed\n";
+            return 1;
+        }
+        std::cout << "case #161 (a read-back that cannot be made is recorded, the write lands, and the next write "
+                     "still goes through) OK\n";
+    }
+
+    // Issue #161, the other half of the split: a database damaged right
+    // after our own write is a FAILED check, not a read-back that could
+    // not be made. The database at the path is swapped for unreadable
+    // bytes from the before-cue-file-write hook -- after the staleness
+    // check and the write connection's open, before the transaction -- so
+    // the write commits while the verify connection gets SQLITE_NOTADB
+    // when it keys the path. The write method must throw that error (so
+    // the save loop rolls the save back from its backup and reports the
+    // failure, as before #161) with the result code carried on it, and
+    // must NOT record an unmade read-back. Red without the code split:
+    // every SQLite error during the check was treated as "could not be
+    // made", so this threw nothing and recorded the write as unchecked.
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        fs::create_directories(pioneerRoot / "rekordbox");
+        const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("PRAGMA journal_mode=WAL;");
+            db.exec(
+                "CREATE TABLE content(content_id integer primary key, title varchar, path varchar, "
+                "analysisDataFilePath varchar, rating integer, djComment varchar);");
+            db.exec(
+                "CREATE TABLE cue(cue_id integer primary key, content_id integer, kind integer, "
+                "colorTableIndex integer, cueComment varchar, isActiveLoop integer, inUsec integer, "
+                "outUsec integer);");
+            db.exec("CREATE TABLE hotCueBankList_cue(hotCueBankList_id integer, cue_id integer, sequenceNo integer);");
+            db.exec("INSERT INTO content (content_id, title, path, analysisDataFilePath) VALUES (1, 'Test Track', "
+                    "'/Contents/Test Track.mp3', '/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT');");
+        }
+        const fs::path extPath = pioneerRoot / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.EXT";
+        fs::create_directories(extPath.parent_path());
+        fs::copy_file(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox"
+                          / "USBANLZ" / "P009" / "00029C89" / "ANLZ0000.EXT",
+                      extPath);
+
+        const std::string filePath = pathToUtf8(scratch / "Contents" / "Test Track.mp3");
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        writer.setBeforeCueFileWrite([&dbPath](const std::string &) {
+            // The path no longer names this database: what opens it now
+            // reads it as NOTADB, not as a lock.
+            fs::rename(pathFromUtf8(dbPath), pathFromUtf8(dbPath + ".kept"));
+            std::ofstream out(pathFromUtf8(dbPath), std::ios::binary | std::ios::trunc);
+            out << "not the database this writer opened";
+        });
+        bool threwNotadb = false;
+        std::string what;
+        try {
+            writer.writeCuesForPath(filePath, sampleCues());
+        } catch (const OneLibraryReadBackNotMade &e) {
+            what = std::string("recorded as unmade instead of thrown: ") + e.what();
+        } catch (const SqlCipherError &e) {
+            threwNotadb = (e.code() & 0xff) == SQLITE_NOTADB;
+            what = e.what();
+        } catch (const std::exception &e) {
+            what = e.what();
+        }
+        if (!threwNotadb || !writer.unmadeReadBacks().empty()) {
+            std::cerr << "FAIL: #161 damaged database: a database that does not read as one right after the write "
+                      << (writer.unmadeReadBacks().empty() ? "threw without the NOTADB code (" + what + ")"
+                                                          : "was recorded as an unmade read-back")
+                      << ", not thrown as a failed check\n";
+            return 1;
+        }
+        // The write had committed before the check failed -- the rollback
+        // is the save loop's to make from its backup, not the writer's to
+        // assume nothing landed.
+        fs::remove(pathFromUtf8(dbPath));
+        fs::rename(pathFromUtf8(dbPath + ".kept"), pathFromUtf8(dbPath));
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/true);
+            db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            SqlCipherStatement count(db, "SELECT count(*) FROM cue WHERE content_id = 1");
+            assert(count.step());
+            if (count.columnInt64(0) != 3) {
+                std::cerr << "FAIL: #161 damaged database: the committed write did not land, cue rows: "
+                          << count.columnInt64(0) << "\n";
+                return 1;
+            }
+        }
+        std::cout << "case #161 (a database damaged right after the write throws as a failed check with the NOTADB "
+                     "code, recorded nowhere as unchecked) OK\n";
+    }
+
     std::cout << "All onelibrary_cue_writer_test cases passed.\n";
     return 0;
 }
