@@ -535,6 +535,10 @@ int main(int argc, char **argv)
         finished.clear();
         session->undoLastSave();
         require(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }), "undo ends");
+        // An undo that failed leaves the stick as the save made it: every
+        // check after it would then fail far from the cause.
+        const QString error = finished.first().at(0).toMap().value("error").toString();
+        require(error.isEmpty(), "the undo is done: " + error.toStdString());
     };
     const auto analyseAgain = [&](const QString &playlist) {
         require(importer.analyseAgain(pioneer, engine, playlist), "Analyse again starts");
