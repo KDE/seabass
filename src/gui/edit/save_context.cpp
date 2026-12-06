@@ -779,8 +779,18 @@ void SaveContext::redirectWrites(const std::string &liveFile, const std::string 
     }
 }
 
-void SaveContext::endChange()
+void SaveContext::runThisChangeEnd(bool done)
 {
+    std::vector<std::function<void(bool)>> hooks;
+    hooks.swap(m_thisChangeEndHooks);
+    for (auto &hook : hooks) {
+        hook(done);
+    }
+}
+
+void SaveContext::endChange(bool done)
+{
+    runThisChangeEnd(done);
     for (auto &hook : m_changeEndHooks) {
         hook(true);
     }
@@ -990,6 +1000,7 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
                                       + " had written");
     }
 
+    runThisChangeEnd(false);
     for (auto &hook : m_changeEndHooks) {
         hook(false);
     }
@@ -1014,6 +1025,7 @@ std::optional<QString> SaveContext::rollBackSave()
     // Their hooks point into the sessions, and nothing after a failed save
     // is a change or a finish to call them for.
     m_changeEndHooks.clear();
+    m_thisChangeEndHooks.clear();
     m_finishHooks.clear();
     // The held writes go too: landed after the stick went back, they would
     // write the failed save's rows onto it. A landing after this has
@@ -1072,6 +1084,11 @@ std::optional<QString> SaveContext::rollBackSave()
     m_saveProtected.clear();
     m_saveCheckpointDir.reset();
     return firstError;
+}
+
+void SaveContext::onThisChangeEnd(std::function<void(bool)> hook)
+{
+    m_thisChangeEndHooks.push_back(std::move(hook));
 }
 
 void SaveContext::onChangeEnd(std::function<void(bool)> hook)

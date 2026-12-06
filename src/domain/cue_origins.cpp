@@ -88,7 +88,7 @@ bool operator==(const CueOrigin &a, const CueOrigin &b)
         && a.origin.positionMs == b.origin.positionMs && a.origin.color == b.origin.color
         && a.origin.comment == b.origin.comment && a.origin.isLoop == b.origin.isLoop
         && a.origin.loopEndMs == b.origin.loopEndMs && a.lastMs == b.lastMs && a.lastEndMs == b.lastEndMs
-        && a.movedBy == b.movedBy && a.firstUnix == b.firstUnix && a.lastUnix == b.lastUnix;
+        && a.movedBy == b.movedBy && a.lastBy == b.lastBy && a.firstUnix == b.firstUnix && a.lastUnix == b.lastUnix;
 }
 
 CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &before,
@@ -118,6 +118,7 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
             out.cues[*line].lastMs = to.positionMs;
             out.cues[*line].lastEndMs = to.isLoop ? to.loopEndMs : 0.0;
             out.cues[*line].lastUnix = nowUnix;
+            out.cues[*line].lastBy = movedBy;
             continue;
         }
         if (lines == CueOriginLines::ContinueOnly) {
@@ -129,6 +130,7 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
         added.lastMs = to.positionMs;
         added.lastEndMs = to.isLoop ? to.loopEndMs : 0.0;
         added.movedBy = movedBy;
+        added.lastBy = movedBy;
         added.firstUnix = nowUnix;
         added.lastUnix = nowUnix;
         out.cues.push_back(std::move(added));

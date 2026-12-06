@@ -1226,42 +1226,52 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             try {
                 domain::Track file;
                 file.filePath = m_audioFile;
-                if (!deviceLibraryCues.empty()) {
-                    for (const RowCues &row : deviceLibraryRows) {
-                        if (row.sourceId == deviceLibraryCues.front().first) {
-                            recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("rekordbox", row.analysisFile),
-                                           row.cues, deviceLibraryCues.front().second, "restore-analysis",
-                                           domain::CueOriginLines::ContinueOnly);
-                            break;
-                        }
+                // The files put back, spelled as the catalogs spell a row's
+                // analysis file (from the stick's root).
+                std::vector<std::string> writtenOnStick;
+                for (const std::string &written1 : written) {
+                    writtenOnStick.push_back(stickRelativeAnalysisFile(stickRoot, written1));
+                }
+                std::vector<std::string> own;
+                for (const RowCues &row : oneLibraryRows) {
+                    own.push_back(row.analysisFile);
+                }
+                // The OneLibrary rows with files of their own the mirror
+                // writes into: `cues` over theirs.
+                const auto oneLibraryLines = [&](const std::vector<std::string> &device,
+                                                 const std::vector<domain::CuePoint> &cues) {
+                    if (!infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer)) {
+                        return;
                     }
-                    // OneLibrary rows with files of their own put back too:
-                    // the mirror moves their cues with the others.
-                    if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer)) {
-                        std::vector<std::string> device;
-                        for (const RowCues &row : deviceLibraryRows) {
-                            device.push_back(row.analysisFile);
-                        }
-                        std::vector<std::string> own;
+                    for (const std::string &dat : oneLibraryFilesMovedAlong(own, device, writtenOnStick)) {
                         for (const RowCues &row : oneLibraryRows) {
-                            own.push_back(row.analysisFile);
-                        }
-                        for (const std::string &dat : oneLibraryFilesMovedAlong(own, device, written)) {
-                            for (const RowCues &row : oneLibraryRows) {
-                                if (row.analysisFile == dat) {
-                                    recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("onelibrary", dat),
-                                                   row.cues, deviceLibraryCues.front().second, "restore-analysis",
-                                                   domain::CueOriginLines::ContinueOnly);
-                                    break;
-                                }
+                            if (row.analysisFile == dat) {
+                                recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("onelibrary", dat), row.cues,
+                                               cues, "restore-analysis", domain::CueOriginLines::ContinueOnly);
+                                break;
                             }
                         }
                     }
-                } else if (oneLibraryCues && !oneLibraryRows.empty()) {
-                    recordCueMoves(ctx, pioneer, file,
-                                   cueOriginsLibraryOf("onelibrary", oneLibraryRows.front().analysisFile),
-                                   oneLibraryRows.front().cues, *oneLibraryCues, "restore-analysis",
-                                   domain::CueOriginLines::ContinueOnly);
+                };
+                if (!deviceLibraryCues.empty()) {
+                    std::vector<std::string> device;
+                    for (const RowCues &row : deviceLibraryRows) {
+                        device.push_back(row.analysisFile);
+                    }
+                    // Every row written: lines of its own analysis file.
+                    for (const auto &[id, moved] : deviceLibraryCues) {
+                        for (const RowCues &row : deviceLibraryRows) {
+                            if (row.sourceId == id) {
+                                recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("rekordbox", row.analysisFile),
+                                               row.cues, moved, "restore-analysis",
+                                               domain::CueOriginLines::ContinueOnly);
+                                break;
+                            }
+                        }
+                    }
+                    oneLibraryLines(device, deviceLibraryCues.front().second);
+                } else if (oneLibraryCues) {
+                    oneLibraryLines({}, *oneLibraryCues);
                 }
                 for (const auto &[row, moved] : engineCues) {
                     for (const EngineCues &before : engineRows) {

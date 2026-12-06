@@ -32,6 +32,11 @@
 //                    alone, cues untouched, and the summary says so
 //   align-damaged    a damaged record: moved aside, a new one started, the
 //                    cue moved, and the summary says so
+//   shard            three records in one file: one damaged is set aside
+//                    alone; a file damaged whole is set aside whole; an I/O
+//                    error is not damage; set-aside names run out at 100
+//   align-unreadable an I/O error reading the record: the track is left
+//                    alone, nothing set aside
 //   time-align DIR   (by hand, not a ctest) Align every DeviceLibrary row
 //                    with cues of the stick copy at DIR in one save, timed
 //
@@ -46,6 +51,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -58,6 +64,7 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -296,7 +303,7 @@ void file()
                                   {hot(1, 1004.0, "#FF0000", ""), memory(2003.0), loop(3, 3002.0, 5002.5)}, "align-cues",
                                   1764000000);
     check(record.cues.size() == 3, "three lines to write: " + describe(record));
-    const std::string text = local::serializeCueOrigins(record);
+    const std::string text = local::serializeCueOriginsFile({record});
     const local::CueOriginsLookup back = local::parseCueOrigins(text);
     check(back.status == local::CueOriginsLookup::Status::Found && back.record == record,
           "the record reads back as written: " + back.error + "\n" + text);
@@ -323,9 +330,8 @@ void file()
     store.keep(record);
     const fs::path where = local::cueOriginsFile(root, record.pathKey);
     check(hooked.size() == 1 && hooked.front() == pathToUtf8(where), "the hook was told the file");
-    check(where.parent_path().parent_path() == root / "Seabass" / "cue-origins"
-              && pathToUtf8(where.parent_path().filename()).size() == 2 && pathToUtf8(where.filename()).size() == 34,
-          "under Seabass/cue-origins/<2 hex>/<30 hex>.tsv: " + pathToUtf8(where));
+    check(where.parent_path() == root / "Seabass" / "cue-origins" && pathToUtf8(where.filename()).size() == 6,
+          "Seabass/cue-origins/<2 hex>.tsv, one file a shard: " + pathToUtf8(where));
     const local::CueOriginsLookup found = store.find(record.pathKey);
     check(found.status == local::CueOriginsLookup::Status::Found && found.record == record, "the store reads it back");
     check(readAll(where) == text, "the file is the serialised text");
@@ -340,7 +346,117 @@ void file()
     } catch (const std::exception &) {
         threw = true;
     }
-    check(threw && !fs::exists(local::cueOriginsFile(root, other.pathKey)), "a hook that throws leaves no file");
+    check(threw && store.find(other.pathKey).status == local::CueOriginsLookup::Status::None,
+          "a hook that throws writes nothing");
+}
+
+// Keys whose records share one file (the first two hex digits of their
+// hash): `count` of them, "contents/<n>.mp3".
+std::vector<std::string> keysOfOneShard(const fs::path &root, std::size_t count)
+{
+    std::map<std::string, std::vector<std::string>> byFile;
+    for (int n = 0;; ++n) {
+        const std::string key = "contents/" + std::to_string(n) + ".mp3";
+        auto &keys = byFile[pathToUtf8(local::cueOriginsFile(root, key))];
+        keys.push_back(key);
+        if (keys.size() == count) {
+            return keys;
+        }
+    }
+}
+
+CueOrigins oneLine(const std::string &key, double firstMs)
+{
+    return domain::withCueMoves(CueOrigins{key, "/" + key, {}}, "engine", {hot(1, firstMs)}, {hot(1, firstMs + 3.0)},
+                                "align-cues", 100);
+}
+
+// One file, three tracks' records: each its own checksum. One damaged is
+// damaged alone and set aside alone; the others stay byte for byte. A
+// file damaged whole is set aside whole. An I/O error is not damage.
+void shard()
+{
+    using Status = local::CueOriginsLookup::Status;
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_shard";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    local::StickCueOriginsStore store(root);
+    const std::vector<std::string> keys = keysOfOneShard(root, 3);
+    const fs::path file = local::cueOriginsFile(root, keys[0]);
+    store.write(file, {{oneLine(keys[0], 1000.0), oneLine(keys[1], 2000.0), oneLine(keys[2], 3000.0)}, {}, {}});
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        check(store.find(keys[i]).status == Status::Found, "record " + std::to_string(i) + " of the file reads");
+    }
+    // A byte of the second record changed.
+    std::string bytes = readAll(file);
+    const std::size_t second = bytes.find("record\t" + keys[1]);
+    const std::size_t at = bytes.find("2003", second);
+    bytes[at] = '7';
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+    const local::CueOriginsFileContent content = local::parseCueOriginsFile(bytes);
+    check(!content.damagedWhole && content.blocks.size() == 3, "the file reads, three records in it");
+    check(store.find(keys[0]).status == Status::Found && store.find(keys[2]).status == Status::Found,
+          "the others still read");
+    const local::CueOriginsLookup damaged = store.find(keys[1]);
+    check(damaged.status == Status::Damaged && !damaged.wholeFile, "the changed one is damaged alone: " + damaged.error);
+    bool threw = false;
+    try {
+        store.write(file, {{oneLine(keys[1], 2000.0)}, {}, {}});
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    check(threw && readAll(file) == bytes, "a damaged record is not written over unless set aside");
+    const std::string aside = store.asideNameFor(file, 500);
+    store.write(file, {{oneLine(keys[1], 2500.0)}, {keys[1]}, aside});
+    const std::string firstBlock = content.blocks[0].raw;
+    const std::string thirdBlock = content.blocks[2].raw;
+    const std::string now = readAll(file);
+    check(now.find(firstBlock) != std::string::npos && now.find(thirdBlock) != std::string::npos,
+          "the other records stay byte for byte");
+    check(store.find(keys[1]).status == Status::Found && near(store.find(keys[1]).record.cues[0].origin.positionMs, 2500.0),
+          "a new record in its place");
+    check(readAll(pathFromUtf8(aside)) == "seabass-cue-origins\t1\n" + content.blocks[1].raw,
+          "the damaged one set aside alone, byte for byte");
+    // Damaged whole: set aside whole.
+    const std::string garbage = "seabass-cue-origins\t1\nnot a record line\n";
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << garbage;
+    for (const std::string &key : keys) {
+        const auto found = store.find(key);
+        check(found.status == Status::Damaged && found.wholeFile, "a file damaged whole: every record of it damaged");
+    }
+    const std::string asideWhole = store.asideNameFor(file, 600);
+    store.write(file, {{oneLine(keys[0], 1000.0)}, {keys[0]}, asideWhole});
+    check(readAll(pathFromUtf8(asideWhole)) == garbage && store.find(keys[0]).status == Status::Found
+              && store.find(keys[1]).status == Status::None,
+          "the whole file set aside, a new one started");
+    // An I/O error reading it: Unreadable, never set aside or written.
+    const std::string before = readAll(file);
+    local::setCueOriginsReadHookForTesting([&](const std::string &f) -> std::optional<std::string> {
+        return f == pathToUtf8(file) ? std::optional<std::string>("Input/output error") : std::nullopt;
+    });
+    check(store.find(keys[0]).status == Status::Unreadable, "an I/O error is Unreadable, not damage");
+    threw = false;
+    try {
+        store.write(file, {{oneLine(keys[0], 900.0)}, {keys[0]}, store.asideNameFor(file, 700)});
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    local::setCueOriginsReadHookForTesting({});
+    check(threw && readAll(file) == before, "and nothing is written over it");
+    // No free name to set aside after 100 taken.
+    const std::string base = pathToUtf8(file) + ".damaged-800";
+    std::ofstream(pathFromUtf8(base)) << "x";
+    for (int n = 2; n <= 100; ++n) {
+        std::ofstream(pathFromUtf8(base + "-" + std::to_string(n))) << "x";
+    }
+    threw = false;
+    try {
+        (void)store.asideNameFor(file, 800);
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    check(threw, "a hundred names taken: no name is made up, it throws");
 }
 
 // ---- the paths that move cues, on the fixture --------------------------------
@@ -395,6 +511,20 @@ std::optional<Track> engineRow(const Stick &stick)
     return rowOf(reader.readAll(), File);
 }
 
+std::vector<UndoableBackup> &lastBackups()
+{
+    static std::vector<UndoableBackup> backups;
+    return backups;
+}
+
+SaveLoopResult save(const Stick &stick, std::vector<std::shared_ptr<PendingChange>> changes);
+
+// Undo Last Save of the last save().
+SaveLoopResult undoLastSave(const Stick &stick)
+{
+    return save(stick, {std::make_shared<RestoreBackupsChange>(lastBackups())});
+}
+
 SaveLoopResult save(const Stick &stick, std::vector<std::shared_ptr<PendingChange>> changes)
 {
     LibraryCatalogCache::instance().invalidate("rekordbox", stick.pioneer());
@@ -402,6 +532,7 @@ SaveLoopResult save(const Stick &stick, std::vector<std::shared_ptr<PendingChang
     application::CancellationToken token;
     SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerQ(), stick.engineQ());
     SaveLoopResult result = runSaveLoop(changes, ctx);
+    lastBackups() = result.backups;
     if (!result.error.isEmpty()) {
         std::cerr << "save: " << result.error.toStdString() << "\n";
     }
@@ -415,7 +546,8 @@ std::optional<CueOrigins> recordOf(const std::string &catalogPath, const Track &
     if (file.empty() || !fs::exists(pathFromUtf8(file))) {
         return std::nullopt;
     }
-    const local::CueOriginsLookup found = local::parseCueOrigins(readAll(pathFromUtf8(file)));
+    const local::CueOriginsLookup found =
+        local::lookupCueOrigins(local::parseCueOriginsFile(readAll(pathFromUtf8(file))), cueOriginsKeyOf(catalogPath, row));
     if (found.status != local::CueOriginsLookup::Status::Found) {
         std::cerr << "the record cannot be read: " << found.error << "\n";
         return std::nullopt;
@@ -590,7 +722,7 @@ void readBack()
         threw = true;
     }
     local::setCueOriginsAfterWriteHookForTesting({});
-    check(threw && !fs::exists(local::cueOriginsFile(root, fresh.pathKey)),
+    check(threw && store.find(fresh.pathKey).status == local::CueOriginsLookup::Status::None,
           "a new record that does not read back is taken away again");
     check(store.find(first.pathKey).status == local::CueOriginsLookup::Status::Found, "the old one still reads");
 }
@@ -667,6 +799,45 @@ void alignDamaged()
     check(aside == 1, "one record set aside: " + std::to_string(aside));
     check(notesSay(a.result, QStringLiteral("set aside")),
           "the summary says so: " + a.result.notes.join(QLatin1Char('|')).toStdString());
+    // Undo Last Save: the damaged record back, the set-aside one gone, the
+    // cues back.
+    const SaveLoopResult undone = undoLastSave(a.stick);
+    check(undone.error.isEmpty(), "Undo Last Save goes through: " + undone.error.toStdString());
+    check(readAll(a.record) == garbage, "Undo puts the damaged record back byte for byte");
+    int left = 0;
+    for (const auto &entry : fs::directory_iterator(a.record.parent_path())) {
+        left += pathToUtf8(entry.path().filename()).find(".damaged-") != std::string::npos ? 1 : 0;
+    }
+    check(left == 0, "and takes the set-aside copy away");
+    const auto back = rekordboxRow(a.stick);
+    check(a.before && back && exactly(back->cues, a.before->cues), "and the cues back where they were");
+}
+
+// The record cannot be read (an I/O error): never set aside; the track is
+// left alone, cues untouched, record untouched, the summary says so.
+void alignUnreadable()
+{
+    const std::string damaged = "seabass-cue-origins\t1\nthis is not a record\n";
+    std::string recordFile;
+    local::setCueOriginsReadHookForTesting([&](const std::string &f) -> std::optional<std::string> {
+        return f == recordFile ? std::optional<std::string>("Input/output error") : std::nullopt;
+    });
+    const PlantedAlign a = alignOver("align_unreadable", [&](const fs::path &record) {
+        std::ofstream(record, std::ios::binary) << damaged;
+        recordFile = pathToUtf8(record);
+    });
+    local::setCueOriginsReadHookForTesting({});
+    check(a.result.error.isEmpty(), "the save itself goes through");
+    check(a.result.skippedIds.size() == 1, "the track is left alone");
+    check(a.before && a.after && exactly(a.after->cues, a.before->cues), "its cues are untouched");
+    check(readAll(a.record) == damaged, "the record is not touched");
+    int aside = 0;
+    for (const auto &entry : fs::directory_iterator(a.record.parent_path())) {
+        aside += pathToUtf8(entry.path().filename()).find(".damaged-") != std::string::npos ? 1 : 0;
+    }
+    check(aside == 0, "nothing is set aside");
+    check(notesSay(a.result, QStringLiteral("could not be recorded")),
+          "the summary says so: " + a.result.notes.join(QLatin1Char('|')).toStdString());
 }
 
 // By hand: every DeviceLibrary row with cues of the stick copy at `dir`
@@ -684,6 +855,31 @@ void timeAlign(const fs::path &dir)
             changes.push_back(std::make_shared<AlignCuesChange>(stick.pioneerQ(), row, firstMoved(row.cues, 3.0), 0.0, 1));
         }
     }
+    // Engine's rows (on its own timeline) up to 1000 tracks in all; rows
+    // without a cue given one first (setup, not timed), as a player would.
+    {
+        infrastructure::engine::LibdjinteropEngineReader setupReader(stick.engine());
+        setupReader.setCorrectMp3CueTiming(false);
+        std::size_t cued = changes.size();
+        std::vector<std::string> bare;
+        for (const Track &row : setupReader.readAll()) {
+            (row.cues.empty() ? bare.push_back(row.sourceId) : (void)++cued);
+        }
+        infrastructure::engine::LibdjinteropEngineCueWriter writer(stick.engine());
+        for (std::size_t i = 0; i < bare.size() && cued < 1000; ++i, ++cued) {
+            writer.writeEngineStoredCues(bare[i], {hot(1, 1000.0)});
+        }
+    }
+    infrastructure::engine::LibdjinteropEngineReader engineReader(stick.engine());
+    engineReader.setCorrectMp3CueTiming(false);
+    for (const Track &row : engineReader.readAll()) {
+        if (changes.size() >= 1000) {
+            break;
+        }
+        if (!row.cues.empty()) {
+            changes.push_back(std::make_shared<AlignCuesChange>(stick.engineQ(), row, firstMoved(row.cues, 3.0), 0.0, 1));
+        }
+    }
     const auto started = std::chrono::steady_clock::now();
     const SaveLoopResult result = save(stick, changes);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -693,29 +889,26 @@ void timeAlign(const fs::path &dir)
             records += entry.is_regular_file() ? 1 : 0;
         }
     }
+    const local::CueOriginsWriteCounts counts = local::cueOriginsWriteCounts(true);
+    std::cout << "time-align: record files written " << counts.files << " (each one durable write: fsync, "
+              << "rename, fsync of the folder), " << records << " file(s) on the stick\n";
     std::cout << "time-align: " << changes.size() << " tracks, " << result.appliedIds.size() << " applied, "
               << result.skippedIds.size() << " skipped, " << records << " records, " << seconds << " s, "
               << (changes.empty() ? 0.0 : 1000.0 * seconds / changes.size()) << " ms per track; error \""
               << result.error.toStdString() << "\"\n";
-    // The record alone, for 1000 tracks: found (none yet) and kept, as a
-    // save does for each, on the same disk, in a folder of its own.
-    const fs::path alone = stick.root / "time-records";
-    std::error_code ec;
-    fs::remove_all(alone, ec);
-    fs::create_directories(alone);
-    local::StickCueOriginsStore store(alone);
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 1000; ++i) {
-        const std::string key = "contents/track " + std::to_string(i) + ".mp3";
-        (void)store.find(key);
-        store.keep(domain::withCueMoves(CueOrigins{key, "/" + key, {}}, "engine",
-                                        {hot(1, 1000.0), hot(2, 2000.0), hot(3, 3000.0)},
-                                        {hot(1, 1003.0), hot(2, 2003.0), hot(3, 3003.0)}, "align-cues", 100));
+    std::uintmax_t bytes = 0;
+    std::size_t files = 0;
+    if (fs::exists(stick.root / "Seabass" / "cue-origins")) {
+        for (const auto &entry : fs::recursive_directory_iterator(stick.root / "Seabass" / "cue-origins")) {
+            if (entry.is_regular_file()) {
+                bytes += entry.file_size();
+                ++files;
+            }
+        }
     }
-    const double recordSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::cout << "time-align: 1000 records found and kept in " << recordSeconds << " s, " << recordSeconds
-              << " ms per record\n";
-    fs::remove_all(alone, ec);
+    std::cout << "time-align: records " << bytes << " bytes in " << files << " file(s): at least "
+              << files * 16 << " kB on FAT32 with 16 kB clusters, " << files * 128
+              << " kB on exFAT with 128 kB clusters\n";
 }
 
 void alignEngine()
@@ -759,6 +952,10 @@ int main(int argc, char **argv)
         alignRefused();
     } else if (which == "align-damaged") {
         alignDamaged();
+    } else if (which == "align-unreadable") {
+        alignUnreadable();
+    } else if (which == "shard") {
+        shard();
     } else if (which == "time-align" && argc > 2) {
         timeAlign(pathFromUtf8(argv[2]));
     } else {

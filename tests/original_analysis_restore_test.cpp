@@ -1390,6 +1390,33 @@ int main(int argc, char **argv)
         require(ownBefore && !ownBefore->cues.empty(), "16: OneLibrary's row holds the cues");
         const double deviceBefore = hotCueOf(pdbRow(name));
         const double ownCueBefore = hotCueOf(*ownBefore);
+        // 16c. Skipped after Analyse again planned the cue move: what it
+        // kept of rekordbox's analysis cannot be read. No line, the record
+        // byte for byte as it was.
+        {
+            const fs::path kept = keptFile(name);
+            const bool had = fs::exists(kept);
+            const std::string keptBytes = had ? bytesOf(kept) : std::string();
+            fs::create_directories(kept.parent_path());
+            { std::ofstream(kept, std::ios::binary | std::ios::trunc) << "not a kept analysis\n"; }
+            const std::string recordBefore = originsBytes(name);
+            const std::size_t logBefore = logText().size();
+            analyseAgain(QStringLiteral("Kept"), true);
+            const QVariantMap skipped = saveNow();
+            invalidate();
+            require(skipped.value("error").toString().isEmpty(), "16c: the save lands");
+            require(logText().substr(logBefore).find("cannot be read") != std::string::npos,
+                    "16c: Analyse again left the track alone for the kept analysis it cannot read");
+            require(std::abs(hotCueOf(pdbRow(name)) - deviceBefore) < 1.0, "16c: the cue is not moved");
+            require(originsBytes(name) == recordBefore, "16c: the cue origins byte for byte as they were");
+            if (had) {
+                std::ofstream(kept, std::ios::binary | std::ios::trunc) << keptBytes;
+            } else {
+                fs::remove(kept);
+            }
+            invalidate();
+            std::cout << "case 16c (a skip after the cue move was planned leaves the cue origins as they were) OK\n";
+        }
         analyseAgain(QStringLiteral("Kept"), true);
         const QVariantMap summary = saveNow();
         invalidate();
@@ -1415,6 +1442,29 @@ int main(int argc, char **argv)
         }
         require(ownLines == 1, "16: one line of the OneLibrary row's own (" + ownLibrary + ")");
         std::cout << "case 16 (a OneLibrary row with files of its own moves with DeviceLibrary's and gets lines of its own) OK\n";
+
+        // 16b. Restore original analysis with the cues: the OneLibrary
+        // row's line follows its cue back.
+        restore(QStringLiteral("Kept"));
+        require(restorer.setMoveCuesBack(changeIdOf(name), true), "16b: the switch is set");
+        require(saveNow().value("error").toString().isEmpty(), "16b: the restore is saved");
+        invalidate();
+        const auto ownBack = testing::oneLibraryRowWithCuesApart(pathToUtf8(stick.root), rows->own);
+        std::cerr << "  16b: DeviceLibrary " << hotCueOf(pdbRow(name)) << ", OneLibrary own "
+                  << (ownBack ? hotCueOf(*ownBack) : -1.0) << ", Engine " << hotCueOf(engineRow(name)) << std::endl;
+        require(std::abs(hotCueOf(pdbRow(name)) - deviceBefore) < 1.0, "16b: DeviceLibrary's cue back");
+        require(ownBack && std::abs(hotCueOf(*ownBack) - ownCueBefore) < 1.0, "16b: the OneLibrary row's cue back");
+        int back = 0;
+        for (const auto &line : originsOf(name).record.cues) {
+            std::cerr << "  16b: " << line.library << " pad " << line.origin.hotCueNumber << " at "
+                      << line.origin.positionMs << ", last " << line.lastMs << " by " << line.movedBy << " then "
+                      << line.lastBy << std::endl;
+            if (line.library == ownLibrary) {
+                back += std::abs(line.lastMs - line.origin.positionMs) < 1.0 && line.lastBy == "restore-analysis" ? 1 : 0;
+            }
+        }
+        require(back == 1, "16b: the OneLibrary row's line: its last place its first again, by the restore");
+        std::cout << "case 16b (the restore brings the OneLibrary row's line back with its cue) OK\n";
     }
 
     // 11. A stick that goes takes its counts along, told by the

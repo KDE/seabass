@@ -1014,7 +1014,9 @@ std::optional<seabass::domain::CueOrigins> cueOriginsOf(const std::string &catal
     if (file.empty() || !fs::exists(pathFromUtf8(file))) {
         return std::nullopt;
     }
-    const auto found = seabass::infrastructure::local::parseCueOrigins(testing::fileBytes(pathFromUtf8(file)));
+    const auto found = seabass::infrastructure::local::lookupCueOrigins(
+        seabass::infrastructure::local::parseCueOriginsFile(testing::fileBytes(pathFromUtf8(file))),
+        seabass::gui::cueOriginsKeyOf(catalogPath, row));
     if (found.status != seabass::infrastructure::local::CueOriginsLookup::Status::Found) {
         std::cerr << "  the record cannot be read: " << found.error << "\n";
         return std::nullopt;

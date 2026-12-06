@@ -20,13 +20,15 @@ class SaveContext;
 // The cue origins record (domain/cue_origins.hpp,
 // local/cue_origins_file.hpp) as a save writes it.
 
-// What a move does with a record that cannot be read (#192 Q8, Sebastian
-// decides; one switch): with it on, the damaged record is moved aside
-// (backed up with the save, so Undo puts it back) and a new one started,
-// which the save's summary says; off, the move is refused. One bad record
-// never stops a whole playlist either way: a refused move leaves only its
-// own track alone. Restore original analysis never waits on the record
-// (CueOriginLines::ContinueOnly): it goes on without it, logging why.
+// What a move does with a record whose content is damaged (#192 Q8,
+// Sebastian decides; one switch): with it on, the damaged record is set
+// aside (backed up with the save, so Undo puts it back) and a new one
+// started, which the save's summary says; off, the move is refused. A
+// record that cannot be read at all (an I/O error) or has a folder in its
+// place is never set aside: the move is refused. A refused move leaves
+// only its own track alone, never the save. Restore original analysis
+// never waits on the record (CueOriginLines::ContinueOnly): it goes on
+// without it, logging why.
 inline constexpr bool CueOriginsDamagedMovedAside = true;
 
 // The key of a catalog row's record on the stick of the catalog at
@@ -54,6 +56,11 @@ std::vector<std::string> oneLibraryFilesMovedAlong(const std::vector<std::string
                                                    const std::vector<std::string> &deviceLibraryFiles,
                                                    const std::vector<std::string> &written);
 
+// An analysis file path as a writer spells it (absolute, under the stick)
+// made the catalog's way, from the stick's root ("/PIONEER/..."); as it
+// was when it is not under the stick.
+std::string stickRelativeAnalysisFile(const std::string &stickRoot, const std::string &file);
+
 // The record's file of a catalog row (above); empty without a key. A change
 // that moves cues declares it in filesToBackup(), noted absent where it is
 // not there, so Undo Last Save takes a new one away and puts an older one
@@ -68,16 +75,27 @@ std::string cueOriginsFileOf(const std::string &catalogPath, const domain::Track
 std::optional<BackupTarget> cueOriginsBackupTarget(const std::string &catalogPath, const domain::Track &row,
                                                    const std::string &label);
 
-// Before a change writes `after` over `before` (one library's whole cue
-// list as the stick holds it, on its own timeline) for the catalog row
-// `row`: the row's record brought up to date (domain::withCueMoves) and
-// written, backed up first. Nothing is written when no cue moves.
+// Just before a change writes `after` over `before` (one library's whole
+// cue list as the stick holds it, on its own timeline) for the catalog row
+// `row`, after every check that could still leave the track alone: the
+// row's record brought up to date (domain::withCueMoves) and kept for the
+// end of the save. Nothing when no cue moves.
+//
+// All of a change's lines or none: what a change records joins the save
+// only when the change ends having done what it was for
+// (SaveContext::onThisChangeEnd); a change skipped or left alone, by a
+// check after it recorded or by a record that failed, leaves no line. The
+// save writes each file it touched once, after the last change (a finish
+// hook; a save that goes back writes none), read back and compared; a
+// file that cannot be written fails the save, which puts everything
+// back. Each file is backed up (Undo Last Save) and protected when a
+// change first records into it.
 //
 // A damaged record: see CueOriginsDamagedMovedAside. With
-// CueOriginLines::ContinueOnly a record that cannot be read or written is
-// logged and passed over, never thrown for. Otherwise throws, so the
-// change writes no cue, when the row has no key, something other than a
-// file is where the record goes, or the record cannot be written.
+// CueOriginLines::ContinueOnly a record that cannot be read is logged and
+// passed over, never thrown for. Otherwise throws, so the change writes
+// no cue, when the row has no key, the record cannot be read (an I/O
+// error, a folder in its place) or is damaged with the switch off.
 void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     const std::string &library, const std::vector<domain::CuePoint> &before,
                     const std::vector<domain::CuePoint> &after, const std::string &movedBy,

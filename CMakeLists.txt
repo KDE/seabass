@@ -5162,7 +5162,7 @@ if(TARGET seabass_edit)
         target_link_libraries(cue_origins_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary
-        read-back align-refused align-damaged)
+        read-back align-refused align-damaged align-unreadable shard)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 

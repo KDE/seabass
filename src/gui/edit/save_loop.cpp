@@ -465,7 +465,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // A change skipped over a damaged row was rolled back already, which
         // ended it.
         if (!damagedRowSkipped) {
-            ctx.endChange();
+            ctx.endChange(!outcome.skipped && !outcome.leftAlone);
         }
         if (change->sharesHeldWrites()) {
             holding.push_back(index);

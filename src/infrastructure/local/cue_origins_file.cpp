@@ -5,14 +5,11 @@
 #include "infrastructure/local/cue_origins_file.hpp"
 
 #include <charconv>
-#include <functional>
-#include <optional>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
-#include <vector>
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/exact_double_text.hpp"
@@ -36,9 +33,36 @@ using stick_backup::unescapeManifestField;
 
 constexpr std::string_view Magic = "seabass-cue-origins";
 constexpr std::string_view Suffix = ".tsv";
-// A line per cue moved, a few hundred bytes: a record of megabytes is not
-// one of these.
-constexpr std::uintmax_t MaxBytes = 4u * 1024u * 1024u;
+constexpr std::string_view RecordTag = "record\t";
+constexpr std::string_view SumTag = "#sha256\t";
+// A few hundred bytes a cue moved, a few hundred tracks a file on a stick
+// of 100 000: a file of more than this is not one of these.
+constexpr std::uintmax_t MaxBytes = 32u * 1024u * 1024u;
+// Names tried for a file set aside before giving up.
+constexpr int AsideNamesTried = 100;
+
+std::function<void(const std::string &)> &afterWriteHook()
+{
+    static std::function<void(const std::string &)> hook;
+    return hook;
+}
+
+std::function<std::optional<std::string>(const std::string &)> &readHook()
+{
+    static std::function<std::optional<std::string>(const std::string &)> hook;
+    return hook;
+}
+
+CueOriginsWriteCounts &writeCounts()
+{
+    static CueOriginsWriteCounts counts;
+    return counts;
+}
+
+std::string header()
+{
+    return std::string(Magic) + "\t" + std::to_string(CueOriginsFormatVersion) + "\n";
+}
 
 std::vector<std::string_view> splitTabs(std::string_view line)
 {
@@ -61,11 +85,6 @@ bool parseNumber(std::string_view text, T &into)
     return !text.empty() && ec == std::errc() && end == text.data() + text.size();
 }
 
-bool parseMs(std::string_view text, double &into)
-{
-    return parseExactDouble(text, into);
-}
-
 std::string cueLine(const CueOrigin &line)
 {
     const CuePoint &o = line.origin;
@@ -74,45 +93,101 @@ std::string cueLine(const CueOrigin &line)
         + "\t" + exactDoubleText(o.positionMs) + "\t" + exactDoubleText(o.isLoop ? o.loopEndMs : 0.0) + "\t"
         + escapeManifestField(o.color) + "\t" + escapeManifestField(o.comment) + "\t" + exactDoubleText(line.lastMs)
         + "\t" + exactDoubleText(line.lastEndMs) + "\t" + escapeManifestField(line.movedBy) + "\t"
-        + std::to_string(line.firstUnix) + "\t" + std::to_string(line.lastUnix) + "\n";
+        + escapeManifestField(line.lastBy) + "\t" + std::to_string(line.firstUnix) + "\t"
+        + std::to_string(line.lastUnix) + "\n";
 }
 
-std::optional<std::string> readWholeFile(const fs::path &file, std::string *problem)
+// One cue line's fields, or why not.
+std::optional<std::string> parseCueLine(const std::vector<std::string_view> &f, CueOrigin &line)
 {
-    std::error_code ec;
-    const std::uintmax_t size = fs::file_size(file, ec);
-    if (ec) {
-        *problem = "cannot be read (" + ec.message() + ")";
-        return std::nullopt;
+    if (f.size() != 15 || f[0] != "cue") {
+        return "not a cue line";
     }
-    if (size > MaxBytes) {
-        *problem = "is " + std::to_string(size) + " bytes, far more than a record holds";
-        return std::nullopt;
+    const auto library = unescapeManifestField(f[1]);
+    if (!library || library->empty()) {
+        return "a bad library";
     }
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        *problem = "cannot be opened";
-        return std::nullopt;
+    line.library = *library;
+    if (f[2] != "hot" && f[2] != "memory") {
+        return "a bad kind";
     }
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad() || bytes.size() != size) {
-        *problem = "cannot be read whole";
-        return std::nullopt;
+    line.origin.kind = f[2] == "hot" ? CuePoint::Kind::Hot : CuePoint::Kind::Memory;
+    if (!parseNumber(f[3], line.origin.hotCueNumber) || line.origin.hotCueNumber < 0
+        || (line.origin.kind == CuePoint::Kind::Memory) != (line.origin.hotCueNumber == 0)) {
+        return "a bad pad";
     }
-    return bytes;
+    if (f[4] != "0" && f[4] != "1") {
+        return "a bad loop flag";
+    }
+    line.origin.isLoop = f[4] == "1";
+    const auto colour = unescapeManifestField(f[7]);
+    const auto name = unescapeManifestField(f[8]);
+    const auto movedBy = unescapeManifestField(f[11]);
+    const auto lastBy = unescapeManifestField(f[12]);
+    if (!parseExactDouble(f[5], line.origin.positionMs) || !parseExactDouble(f[6], line.origin.loopEndMs) || !colour
+        || !name || !parseExactDouble(f[9], line.lastMs) || !parseExactDouble(f[10], line.lastEndMs) || !movedBy
+        || movedBy->empty() || !lastBy || lastBy->empty() || !parseNumber(f[13], line.firstUnix)
+        || !parseNumber(f[14], line.lastUnix)) {
+        return "a bad field";
+    }
+    line.origin.color = *colour;
+    line.origin.comment = *name;
+    line.movedBy = *movedBy;
+    line.lastBy = *lastBy;
+    return std::nullopt;
+}
+
+// One block (its record line first), its key read already.
+void parseBlock(CueOriginsBlock &block, const std::vector<std::string_view> &recordFields)
+{
+    const std::string &raw = block.raw;
+    const auto damaged = [&](const std::string &why) {
+        block.record.reset();
+        block.error = why;
+    };
+    if (raw.back() != '\n') {
+        return damaged("does not end with a newline: it was cut short");
+    }
+    const std::size_t lastLine = raw.rfind('\n', raw.size() - 2);
+    if (lastLine == std::string::npos) {
+        return damaged("has no #sha256 line");
+    }
+    const std::string_view sumLine(raw.data() + lastLine + 1, raw.size() - lastLine - 2);
+    if (sumLine.substr(0, SumTag.size()) != SumTag) {
+        return damaged("has no #sha256 line at its end");
+    }
+    const std::string_view body(raw.data(), lastLine + 1);
+    if (hashing::toHex(hashing::Sha256::of(body)) != sumLine.substr(SumTag.size())) {
+        return damaged("its #sha256 does not match: it was changed or damaged");
+    }
+    CueOrigins record;
+    record.pathKey = block.key;
+    const auto stickPath = unescapeManifestField(recordFields[2]);
+    if (!stickPath) {
+        return damaged("a bad stickPath");
+    }
+    record.stickPath = *stickPath;
+    std::size_t start = body.find('\n') + 1;
+    for (int n = 2; start < body.size(); ++n) {
+        const std::size_t end = body.find('\n', start);
+        CueOrigin line;
+        if (const auto why = parseCueLine(splitTabs(body.substr(start, end - start)), line)) {
+            return damaged("line " + std::to_string(n) + " of the record: " + *why);
+        }
+        record.cues.push_back(std::move(line));
+        start = end + 1;
+    }
+    block.record = std::move(record);
 }
 
 }  // namespace
 
-static std::function<void(const std::string &)> &afterWriteHook()
-{
-    static std::function<void(const std::string &)> hook;
-    return hook;
-}
-
 fs::path cueOriginsFile(const fs::path &stickRoot, const std::string &pathKey)
 {
     const std::string hex = hashing::toHex(hashing::Sha256::of(std::string_view(pathKey)));
+    if constexpr (CueOriginsFileLayout == CueOriginsLayout::FilePerShard) {
+        return paths::stickCueOriginsDir(stickRoot) / (hex.substr(0, 2) + std::string(Suffix));
+    }
     return paths::stickCueOriginsDir(stickRoot) / hex.substr(0, 2) / (hex.substr(2, 30) + std::string(Suffix));
 }
 
@@ -121,117 +196,149 @@ void setCueOriginsAfterWriteHookForTesting(std::function<void(const std::string 
     afterWriteHook() = std::move(hook);
 }
 
+void setCueOriginsReadHookForTesting(std::function<std::optional<std::string>(const std::string &file)> hook)
+{
+    readHook() = std::move(hook);
+}
+
+CueOriginsWriteCounts cueOriginsWriteCounts(bool reset)
+{
+    const CueOriginsWriteCounts now = writeCounts();
+    if (reset) {
+        writeCounts() = {};
+    }
+    return now;
+}
+
 std::string serializeCueOrigins(const CueOrigins &record)
 {
-    std::string text = std::string(Magic) + "\t" + std::to_string(CueOriginsFormatVersion) + "\n";
-    text += "pathKey\t" + escapeManifestField(record.pathKey) + "\n";
-    text += "stickPath\t" + escapeManifestField(record.stickPath) + "\n";
+    std::string text = std::string(RecordTag) + escapeManifestField(record.pathKey) + "\t"
+        + escapeManifestField(record.stickPath) + "\n";
     for (const CueOrigin &line : record.cues) {
         text += cueLine(line);
     }
-    text += "#sha256\t" + hashing::toHex(hashing::Sha256::of(std::string_view(text))) + "\n";
+    text += std::string(SumTag) + hashing::toHex(hashing::Sha256::of(std::string_view(text))) + "\n";
     return text;
+}
+
+std::string serializeCueOriginsFile(const std::vector<CueOrigins> &records)
+{
+    std::string text = header();
+    for (const CueOrigins &record : records) {
+        text += serializeCueOrigins(record);
+    }
+    return text;
+}
+
+CueOriginsFileContent parseCueOriginsFile(const std::string &text)
+{
+    CueOriginsFileContent out;
+    const auto whole = [&](const std::string &why) {
+        out = {};
+        out.damagedWhole = true;
+        out.error = why;
+        return out;
+    };
+    const std::size_t headerEnd = text.find('\n');
+    if (headerEnd == std::string::npos) {
+        return whole("has no header line: not a Seabass record of cue origins, or cut short");
+    }
+    const auto headerFields = splitTabs(std::string_view(text).substr(0, headerEnd));
+    if (headerFields.size() != 2 || headerFields[0] != Magic) {
+        return whole("not a Seabass record of cue origins");
+    }
+    if (headerFields[1] != std::to_string(CueOriginsFormatVersion)) {
+        return whole("format version " + std::string(headerFields[1]) + ", this Seabass reads "
+                     + std::to_string(CueOriginsFormatVersion));
+    }
+    // Where each block starts: a line beginning "record<TAB>".
+    std::vector<std::size_t> starts;
+    for (std::size_t at = headerEnd + 1; at < text.size();) {
+        if (std::string_view(text).substr(at, RecordTag.size()) == RecordTag) {
+            starts.push_back(at);
+        } else if (starts.empty()) {
+            return whole("a line after the header that belongs to no record");
+        }
+        const std::size_t end = text.find('\n', at);
+        at = end == std::string::npos ? text.size() : end + 1;
+    }
+    for (std::size_t i = 0; i < starts.size(); ++i) {
+        CueOriginsBlock block;
+        block.raw = text.substr(starts[i], (i + 1 < starts.size() ? starts[i + 1] : text.size()) - starts[i]);
+        const std::size_t lineEnd = block.raw.find('\n');
+        const auto fields = splitTabs(std::string_view(block.raw).substr(0, lineEnd));
+        const auto key = fields.size() == 3 ? unescapeManifestField(fields[1]) : std::nullopt;
+        if (!key || key->empty()) {
+            // Whose it is cannot be told: any record of the file may be it.
+            return whole("record " + std::to_string(i + 1) + " does not say whose it is");
+        }
+        block.key = *key;
+        parseBlock(block, fields);
+        out.blocks.push_back(std::move(block));
+    }
+    return out;
+}
+
+CueOriginsLookup lookupCueOrigins(const CueOriginsFileContent &file, const std::string &pathKey)
+{
+    CueOriginsLookup out;
+    if (file.damagedWhole) {
+        out.status = CueOriginsLookup::Status::Damaged;
+        out.wholeFile = true;
+        out.error = file.error;
+        return out;
+    }
+    int found = 0;
+    for (const CueOriginsBlock &block : file.blocks) {
+        if (block.key != pathKey) {
+            continue;
+        }
+        ++found;
+        if (!block.record) {
+            out.status = CueOriginsLookup::Status::Damaged;
+            out.error = "the track's record " + block.error;
+            out.record = {};
+            return out;
+        }
+        out.status = CueOriginsLookup::Status::Found;
+        out.record = *block.record;
+    }
+    if (found > 1) {
+        out = {};
+        out.status = CueOriginsLookup::Status::Damaged;
+        out.error = "holds " + std::to_string(found) + " records of the track";
+    }
+    return out;
 }
 
 CueOriginsLookup parseCueOrigins(const std::string &text)
 {
+    const CueOriginsFileContent file = parseCueOriginsFile(text);
     CueOriginsLookup out;
-    const auto refuse = [&](const std::string &why) {
-        out = {};
-        out.status = CueOriginsLookup::Status::Damaged;
-        out.error = why;
-        return out;
-    };
-    if (text.size() < 2 || text.back() != '\n') {
-        return refuse("does not end with a newline: it was cut short");
+    out.status = CueOriginsLookup::Status::Damaged;
+    if (file.damagedWhole) {
+        out.wholeFile = true;
+        out.error = file.error;
+    } else if (file.blocks.size() != 1) {
+        out.error = "holds " + std::to_string(file.blocks.size()) + " records, not one";
+    } else if (!file.blocks.front().record) {
+        out.error = file.blocks.front().error;
+    } else {
+        out.status = CueOriginsLookup::Status::Found;
+        out.record = *file.blocks.front().record;
     }
-    const std::size_t lastLine = text.rfind('\n', text.size() - 2);
-    const std::size_t sumStart = lastLine == std::string::npos ? 0 : lastLine + 1;
-    const std::string_view sumLine(text.data() + sumStart, text.size() - 1 - sumStart);
-    constexpr std::string_view SumTag = "#sha256\t";
-    if (sumLine.substr(0, SumTag.size()) != SumTag) {
-        return refuse("has no #sha256 line at its end");
-    }
-    const std::string_view body(text.data(), sumStart);
-    if (hashing::toHex(hashing::Sha256::of(body)) != sumLine.substr(SumTag.size())) {
-        return refuse("its #sha256 does not match: it was changed or damaged");
-    }
-    std::vector<std::vector<std::string_view>> lines;
-    for (std::size_t start = 0; start < body.size();) {
-        const std::size_t end = body.find('\n', start);
-        lines.push_back(splitTabs(body.substr(start, end - start)));
-        start = end + 1;
-    }
-    if (lines.size() < 3 || lines[0].size() != 2 || lines[0][0] != Magic) {
-        return refuse("not a Seabass record of cue origins");
-    }
-    if (lines[0][1] != std::to_string(CueOriginsFormatVersion)) {
-        return refuse("format version " + std::string(lines[0][1]) + ", this Seabass reads "
-                      + std::to_string(CueOriginsFormatVersion));
-    }
-    CueOrigins record;
-    const auto key = lines[1].size() == 2 && lines[1][0] == "pathKey" ? unescapeManifestField(lines[1][1]) : std::nullopt;
-    if (!key || key->empty()) {
-        return refuse("line 2: a bad pathKey");
-    }
-    record.pathKey = *key;
-    const auto stickPath =
-        lines[2].size() == 2 && lines[2][0] == "stickPath" ? unescapeManifestField(lines[2][1]) : std::nullopt;
-    if (!stickPath) {
-        return refuse("line 3: a bad stickPath");
-    }
-    record.stickPath = *stickPath;
-    for (std::size_t i = 3; i < lines.size(); ++i) {
-        const auto &f = lines[i];
-        const std::string where = "line " + std::to_string(i + 1) + ": ";
-        if (f.size() != 14 || f[0] != "cue") {
-            return refuse(where + "not a cue line");
-        }
-        CueOrigin line;
-        const auto library = unescapeManifestField(f[1]);
-        if (!library || library->empty()) {
-            return refuse(where + "a bad library");
-        }
-        line.library = *library;
-        if (f[2] != "hot" && f[2] != "memory") {
-            return refuse(where + "a bad kind");
-        }
-        line.origin.kind = f[2] == "hot" ? CuePoint::Kind::Hot : CuePoint::Kind::Memory;
-        if (!parseNumber(f[3], line.origin.hotCueNumber) || line.origin.hotCueNumber < 0
-            || (line.origin.kind == CuePoint::Kind::Memory) != (line.origin.hotCueNumber == 0)) {
-            return refuse(where + "a bad pad");
-        }
-        if (f[4] != "0" && f[4] != "1") {
-            return refuse(where + "a bad loop flag");
-        }
-        line.origin.isLoop = f[4] == "1";
-        const auto colour = unescapeManifestField(f[7]);
-        const auto name = unescapeManifestField(f[8]);
-        const auto movedBy = unescapeManifestField(f[11]);
-        if (!parseMs(f[5], line.origin.positionMs) || !parseMs(f[6], line.origin.loopEndMs) || !colour || !name
-            || !parseMs(f[9], line.lastMs) || !parseMs(f[10], line.lastEndMs) || !movedBy || movedBy->empty()
-            || !parseNumber(f[12], line.firstUnix) || !parseNumber(f[13], line.lastUnix)) {
-            return refuse(where + "a bad field");
-        }
-        line.origin.color = *colour;
-        line.origin.comment = *name;
-        line.movedBy = *movedBy;
-        record.cues.push_back(std::move(line));
-    }
-    out.status = CueOriginsLookup::Status::Found;
-    out.record = std::move(record);
     return out;
 }
 
-CueOriginsLookup StickCueOriginsStore::find(const std::string &pathKey) const
+StickCueOriginsStore::File StickCueOriginsStore::load(const fs::path &file) const
 {
-    const fs::path file = cueOriginsFile(m_stickRoot, pathKey);
+    using Status = CueOriginsLookup::Status;
+    File out;
     const std::string name = pathToUtf8(file);
-    CueOriginsLookup out;
-    const auto damaged = [&](const std::string &why) {
+    const auto unreadable = [&](const std::string &why) {
         out = {};
-        out.status = CueOriginsLookup::Status::Damaged;
-        out.error = name + ": " + why;
+        out.status = Status::Unreadable;
+        out.error = name + " cannot be read (" + why + ")";
         return out;
     };
     std::error_code ec;
@@ -239,106 +346,194 @@ CueOriginsLookup StickCueOriginsStore::find(const std::string &pathKey) const
     if (status.type() == fs::file_type::not_found) {
         return out;
     }
-    if (ec) {
-        return damaged("cannot be read (" + ec.message() + ")");
+    if (ec || status.type() == fs::file_type::none || status.type() == fs::file_type::unknown) {
+        return unreadable(ec ? ec.message() : std::string("what is there cannot be told"));
     }
     if (status.type() != fs::file_type::regular) {
-        out = {};
-        out.status = CueOriginsLookup::Status::Blocked;
-        out.error = name + ": something other than a file is where the record goes";
+        out.status = Status::Blocked;
+        out.error = name + ": something other than a file is where the records go";
         return out;
     }
-    std::string problem;
-    const std::optional<std::string> text = readWholeFile(file, &problem);
-    if (!text) {
-        return damaged(problem);
+    if (readHook()) {
+        if (const auto injected = readHook()(name)) {
+            return unreadable(*injected);
+        }
     }
-    out = parseCueOrigins(*text);
-    if (out.status == CueOriginsLookup::Status::Damaged) {
-        out.error = name + ": " + out.error;
+    const std::uintmax_t size = fs::file_size(file, ec);
+    if (ec) {
+        return unreadable(ec.message());
+    }
+    out.status = Status::Found;
+    if (size > MaxBytes) {
+        out.content.damagedWhole = true;
+        out.content.error = "is " + std::to_string(size) + " bytes, far more than records of cue origins take";
         return out;
     }
-    if (out.record.pathKey != pathKey) {
-        return damaged("holds the record of another track");
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return unreadable("it cannot be opened");
+    }
+    out.bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad() || out.bytes.size() != size) {
+        return unreadable("it could not be read whole");
+    }
+    out.content = parseCueOriginsFile(out.bytes);
+    return out;
+}
+
+CueOriginsLookup StickCueOriginsStore::find(const std::string &pathKey) const
+{
+    const fs::path file = cueOriginsFile(m_stickRoot, pathKey);
+    const File loaded = load(file);
+    if (loaded.status != CueOriginsLookup::Status::Found) {
+        CueOriginsLookup out;
+        out.status = loaded.status;
+        out.error = loaded.error;
+        return out;
+    }
+    CueOriginsLookup out = lookupCueOrigins(loaded.content, pathKey);
+    if (!out.error.empty()) {
+        out.error = pathToUtf8(file) + ": " + out.error;
     }
     return out;
 }
 
-void StickCueOriginsStore::keep(const CueOrigins &record)
+std::string StickCueOriginsStore::asideNameFor(const fs::path &file, std::int64_t nowUnix) const
 {
-    if (record.pathKey.empty()) {
-        throw std::invalid_argument("a record of cue origins needs the track's key");
+    const std::string base = pathToUtf8(file) + ".damaged-" + std::to_string(nowUnix);
+    for (int n = 1; n <= AsideNamesTried; ++n) {
+        const std::string name = n == 1 ? base : base + "-" + std::to_string(n);
+        std::error_code ec;
+        const fs::file_type type = fs::symlink_status(pathFromUtf8(name), ec).type();
+        if (type == fs::file_type::not_found) {
+            return name;
+        }
+        if (ec || type == fs::file_type::none || type == fs::file_type::unknown) {
+            throw std::runtime_error("cannot tell whether " + name + " is free ("
+                                     + (ec ? ec.message() : std::string("unknown file type")) + ")");
+        }
     }
-    const fs::path file = cueOriginsFile(m_stickRoot, record.pathKey);
+    throw std::runtime_error("no free name to set " + pathToUtf8(file) + " aside: " + std::to_string(AsideNamesTried)
+                             + " taken");
+}
+
+void StickCueOriginsStore::write(const fs::path &file, const Update &update)
+{
+    using Status = CueOriginsLookup::Status;
     const std::string name = pathToUtf8(file);
+    const File was = load(file);
+    if (was.status == Status::Blocked || was.status == Status::Unreadable) {
+        throw std::runtime_error(was.error);
+    }
+    std::vector<CueOriginsBlock> blocks = was.status == Status::Found ? was.content.blocks : std::vector<CueOriginsBlock>{};
+    std::string asideBytes;
+    if (!update.asideKeys.empty() && was.status == Status::Found) {
+        if (was.content.damagedWhole) {
+            asideBytes = was.bytes;
+            blocks.clear();
+        } else {
+            std::string moved;
+            std::erase_if(blocks, [&](const CueOriginsBlock &block) {
+                if (update.asideKeys.count(block.key) == 0) {
+                    return false;
+                }
+                moved += block.raw;
+                return true;
+            });
+            if (!moved.empty()) {
+                asideBytes = header() + moved;
+            }
+        }
+    }
+    if (was.status == Status::Found && was.content.damagedWhole && asideBytes.empty()) {
+        throw std::runtime_error(name + " is damaged (" + was.content.error + "); it is not written over");
+    }
+    for (const CueOrigins &record : update.records) {
+        if (record.pathKey.empty()) {
+            throw std::invalid_argument("a record of cue origins needs the track's key");
+        }
+        bool placed = false;
+        for (CueOriginsBlock &block : blocks) {
+            if (block.key != record.pathKey) {
+                continue;
+            }
+            if (!block.record || placed) {
+                throw std::runtime_error(name + ": the record of " + record.pathKey + " is damaged; not written over");
+            }
+            block.raw = serializeCueOrigins(record);
+            block.record = record;
+            placed = true;
+        }
+        if (!placed) {
+            blocks.push_back({record.pathKey, serializeCueOrigins(record), record, {}});
+        }
+    }
+    std::string text = header();
+    for (const CueOriginsBlock &block : blocks) {
+        text += block.raw;
+    }
+    if (!asideBytes.empty() && update.asideName.empty()) {
+        throw std::invalid_argument("a record set aside needs a name to go to");
+    }
     std::error_code ec;
     if (!fs::is_directory(m_stickRoot, ec)) {
         throw std::runtime_error(pathToUtf8(m_stickRoot) + " is not a directory");
     }
-    const fs::file_status was = fs::symlink_status(file, ec);
-    if (was.type() != fs::file_type::not_found && was.type() != fs::file_type::regular) {
-        throw std::runtime_error(name + ": something other than a file is where the record goes");
-    }
-    // What is there now, to put back if the write does not read back.
-    std::optional<std::string> before;
-    if (was.type() == fs::file_type::regular) {
-        std::string problem;
-        before = readWholeFile(file, &problem);
-        if (!before) {
-            throw std::runtime_error(name + " " + problem);
-        }
-    }
     if (m_beforeChange) {
+        if (!asideBytes.empty()) {
+            m_beforeChange(update.asideName);
+        }
         m_beforeChange(name);
     }
     fs::create_directories(file.parent_path(), ec);
     if (ec) {
         throw std::runtime_error("cannot create " + pathToUtf8(file.parent_path()) + " (" + ec.message() + ")");
     }
-    if (!writeFileDurablyAtomic(name, serializeCueOrigins(record))) {
+    const auto removeAside = [&]() {
+        if (!asideBytes.empty()) {
+            std::error_code removeEc;
+            fs::remove(pathFromUtf8(update.asideName), removeEc);
+            fsyncDirectoryContaining(update.asideName);
+        }
+    };
+    if (!asideBytes.empty()) {
+        const fs::file_type there = fs::symlink_status(pathFromUtf8(update.asideName), ec).type();
+        if (there != fs::file_type::not_found) {
+            throw std::runtime_error(update.asideName + " is taken; nothing was set aside");
+        }
+        if (!writeFileDurablyAtomic(update.asideName, asideBytes)) {
+            throw std::runtime_error("cannot write " + update.asideName);
+        }
+        ++writeCounts().asides;
+    }
+    if (!writeFileDurablyAtomic(name, text)) {
+        removeAside();
         throw std::runtime_error("cannot write " + name);
     }
+    ++writeCounts().files;
     if (afterWriteHook()) {
         afterWriteHook()(name);
     }
-    const CueOriginsLookup back = find(record.pathKey);
-    if (back.status != CueOriginsLookup::Status::Found || !(back.record == record)) {
+    const File back = load(file);
+    if (back.status != Status::Found || back.bytes != text) {
         std::string undone;
-        if (before) {
-            undone = writeFileDurablyAtomic(name, *before) ? "put back as it was" : "could not be put back as it was";
+        if (was.status == Status::Found) {
+            undone = writeFileDurablyAtomic(name, was.bytes) ? "put back as it was" : "could not be put back as it was";
         } else {
             std::error_code removeEc;
             fs::remove(file, removeEc);
             fsyncDirectoryContaining(name);
             undone = removeEc ? "could not be taken away again" : "taken away again";
         }
+        removeAside();
         throw std::runtime_error(name + " does not read back as it was written"
                                  + (back.error.empty() ? std::string() : " (" + back.error + ")") + "; " + undone);
     }
 }
 
-std::string StickCueOriginsStore::moveAside(const std::string &pathKey, std::int64_t nowUnix)
+void StickCueOriginsStore::keep(const CueOrigins &record)
 {
-    const fs::path file = cueOriginsFile(m_stickRoot, pathKey);
-    const std::string name = pathToUtf8(file);
-    std::error_code ec;
-    if (fs::symlink_status(file, ec).type() != fs::file_type::regular) {
-        throw std::runtime_error(name + " is not a file to move aside");
-    }
-    std::string aside = name + ".damaged-" + std::to_string(nowUnix);
-    for (int n = 2; fs::symlink_status(pathFromUtf8(aside), ec).type() != fs::file_type::not_found; ++n) {
-        aside = name + ".damaged-" + std::to_string(nowUnix) + "-" + std::to_string(n);
-    }
-    if (m_beforeChange) {
-        m_beforeChange(aside);
-        m_beforeChange(name);
-    }
-    fs::rename(file, pathFromUtf8(aside), ec);
-    if (ec) {
-        throw std::runtime_error("cannot move " + name + " aside (" + ec.message() + ")");
-    }
-    fsyncDirectoryContaining(name);
-    return aside;
+    write(cueOriginsFile(m_stickRoot, record.pathKey), Update{{record}, {}, {}});
 }
 
 }  // namespace seabass::infrastructure::local

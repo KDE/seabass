@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -29,28 +30,84 @@ namespace seabass::gui
 namespace
 {
 
+namespace fs = std::filesystem;
+using infrastructure::local::CueOriginsLookup;
+using infrastructure::local::StickCueOriginsStore;
 constexpr const char *Label = "cue-origins";
 
-// The save's store on the stick at `stickRoot`: every record it writes or
-// moves aside is backed up first (noted absent when new) and protected for
-// the change, so a change or a save that fails puts it back as it was, and
-// Undo Last Save takes it back.
-infrastructure::local::StickCueOriginsStore &saveStore(SaveContext &ctx, const std::string &stickRoot)
+// One save's records on one stick (see recordCueMoves()): what the changes
+// that landed moved, written at the end of the save, each file once.
+struct SaveCueOrigins
 {
-    const std::string key = std::string(Label) + ":" + application::normalizedPathKey(stickRoot);
-    return ctx.shared<infrastructure::local::StickCueOriginsStore>(key, [&]() {
-        auto made = std::make_unique<infrastructure::local::StickCueOriginsStore>(pathFromUtf8(stickRoot));
-        made->setBeforeChange([&ctx](const std::string &file) {
-            BackupTarget target;
-            target.file = file;
-            target.label = Label;
-            target.removeOnRestoreIfAbsent = true;
-            ctx.backupAllNow({target});
-            ctx.protectForThisChange(file);
-        });
-        return made;
-    });
-}
+    explicit SaveCueOrigins(const std::string &root) : stickRoot(root), store(pathFromUtf8(root)) {}
+
+    struct Staged
+    {
+        domain::CueOrigins record;
+        std::string file;
+        // The record on the stick is damaged: set aside when written.
+        bool aside = false;
+        std::string asideError;
+        // The libraries this change recorded (one line set each).
+        std::set<std::string> libraries;
+        std::vector<std::string> logs;
+        QString title;
+    };
+
+    std::string stickRoot;
+    StickCueOriginsStore store;
+    // Each file as the save found it, read once.
+    std::map<std::string, StickCueOriginsStore::File> files;
+    // Where each file's damaged records go, chosen when first staged.
+    std::map<std::string, std::string> asideNames;
+    std::map<std::string, Staged> landed;
+    std::map<std::string, Staged> thisChange;
+    bool changeHooked = false;
+    bool finishHooked = false;
+
+    const StickCueOriginsStore::File &fileAt(const std::string &file)
+    {
+        auto it = files.find(file);
+        if (it == files.end()) {
+            it = files.emplace(file, store.load(pathFromUtf8(file))).first;
+        }
+        return it->second;
+    }
+
+    void flush(SaveContext &ctx)
+    {
+        std::map<std::string, StickCueOriginsStore::Update> updates;
+        for (const auto &[key, staged] : landed) {
+            StickCueOriginsStore::Update &update = updates[staged.file];
+            update.records.push_back(staged.record);
+            if (staged.aside) {
+                update.asideKeys.insert(key);
+                update.asideName = asideNames.at(staged.file);
+            }
+        }
+        for (const auto &[file, update] : updates) {
+            try {
+                store.write(pathFromUtf8(file), update);
+            } catch (const std::exception &e) {
+                ctx.log().record(std::string(Label) + ": could not write " + file + ": " + e.what());
+                throw std::runtime_error(std::string("Could not write where the cue points were first: ") + e.what());
+            }
+        }
+        for (const auto &[key, staged] : landed) {
+            for (const std::string &line : staged.logs) {
+                ctx.log().record(line);
+            }
+            if (staged.aside) {
+                ctx.log().record(std::string(Label) + ": " + staged.asideError + "; set aside in "
+                                 + asideNames.at(staged.file) + ", a new record started");
+                ctx.addSummaryNote(QStringLiteral("The record of where the cue points of \"%1\" were first could "
+                                                  "not be read. It was set aside and a new one started.")
+                                       .arg(staged.title));
+            }
+        }
+        landed.clear();
+    }
+};
 
 std::string withoutLeadingSlashes(std::string path)
 {
@@ -69,6 +126,19 @@ QString titleOf(const domain::Track &row)
         return QString::fromStdString(row.filename);
     }
     return pathToQString(pathFromUtf8(row.filePath).filename());
+}
+
+// Backed up (noted absent when new) and protected the first time a change
+// stages into it: Undo Last Save puts it back, and a save that fails after
+// it was written puts it back too.
+void protectFile(SaveContext &ctx, const std::string &file)
+{
+    BackupTarget target;
+    target.file = file;
+    target.label = Label;
+    target.removeOnRestoreIfAbsent = true;
+    ctx.backupAllNow({target});
+    ctx.protectForThisChange(file);
 }
 
 }  // namespace
@@ -96,6 +166,12 @@ std::string cueOriginsLibraryOf(const std::string &format, const std::string &an
     }
     const std::string anlz = withoutLeadingSlashes(analysisFile);
     return anlz.empty() ? format : format + ":" + application::normalizedPathKey(anlz);
+}
+
+std::string stickRelativeAnalysisFile(const std::string &stickRoot, const std::string &file)
+{
+    const std::string relative = application::stickRelativePathOf(file, stickRoot);
+    return relative.empty() ? file : "/" + relative;
 }
 
 std::vector<std::string> oneLibraryFilesMovedAlong(const std::vector<std::string> &oneLibraryFiles,
@@ -142,8 +218,8 @@ std::optional<BackupTarget> cueOriginsBackupTarget(const std::string &catalogPat
         return std::nullopt;
     }
     std::error_code ec;
-    const auto type = std::filesystem::symlink_status(pathFromUtf8(file), ec).type();
-    if (type != std::filesystem::file_type::regular && type != std::filesystem::file_type::not_found) {
+    const auto type = fs::symlink_status(pathFromUtf8(file), ec).type();
+    if (type != fs::file_type::regular && type != fs::file_type::not_found) {
         return std::nullopt;
     }
     BackupTarget target;
@@ -158,50 +234,100 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
                     const std::vector<domain::CuePoint> &after, const std::string &movedBy,
                     domain::CueOriginLines lines)
 {
-    using Status = infrastructure::local::CueOriginsLookup::Status;
+    using Status = CueOriginsLookup::Status;
     const bool passOver = lines == domain::CueOriginLines::ContinueOnly;
     const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(catalogPath);
     const std::string key = cueOriginsKeyOf(catalogPath, row);
-    if (key.empty()) {
-        if (passOver) {
-            return;
-        }
-        throw std::runtime_error("the track names neither an audio file nor an analysis file on the stick, so "
-                                 "where its cue points were first cannot be recorded");
-    }
-    const std::int64_t now =
-        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    auto &store = saveStore(ctx, stickRoot);
     try {
-        const infrastructure::local::CueOriginsLookup found = store.find(key);
-        const std::string relative = application::stickRelativePathOf(row.filePath, stickRoot);
-        domain::CueOrigins record{key, relative.empty() ? row.analysisFile : "/" + relative, {}};
-        if (found.status == Status::Found) {
-            record = found.record;
-        } else if (found.status == Status::Blocked) {
-            throw std::runtime_error(found.error);
-        } else if (found.status == Status::Damaged) {
-            if (passOver || !CueOriginsDamagedMovedAside) {
-                throw std::runtime_error("it cannot be read: " + found.error);
-            }
-            const domain::CueOrigins updated = domain::withCueMoves(record, library, before, after, movedBy, now, lines);
-            if (updated.cues.empty()) {
-                return;  // nothing moves: the damaged record is left as it is
-            }
-            const std::string aside = store.moveAside(key, now);
-            ctx.addSummaryNote(QStringLiteral("The record of where the cue points of \"%1\" were first could not be "
-                                              "read. It was set aside and a new one started.")
-                                   .arg(titleOf(row)));
-            ctx.log().record(std::string(Label) + ": " + found.error + "; moved aside to " + aside
-                             + ", a new record started");
+        if (key.empty()) {
+            throw std::runtime_error("the track names neither an audio file nor an analysis file on the stick, so "
+                                     "where its cue points were first cannot be recorded");
         }
-        const domain::CueOrigins updated = domain::withCueMoves(record, library, before, after, movedBy, now, lines);
-        if (updated == record) {
-            return;
+        const std::int64_t now =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count();
+        auto &save = ctx.sharedForWholeSave<SaveCueOrigins>(
+            std::string(Label) + ":" + application::normalizedPathKey(stickRoot),
+            [&]() { return std::make_unique<SaveCueOrigins>(stickRoot); });
+        if (!save.finishHooked) {
+            save.finishHooked = true;
+            // Written once the changes are done, unless the save goes
+            // back. A cancel keeps the changes that landed, and theirs.
+            ctx.onFinish([&ctx, s = &save](bool) {
+                if (!ctx.saveFailed()) {
+                    s->flush(ctx);
+                }
+            });
         }
-        store.keep(updated);
-        ctx.log().record(std::string(Label) + ": recorded " + library + " cue origins of " + record.stickPath + " ("
-                         + std::to_string(updated.cues.size()) + " line(s)) before " + movedBy);
+        if (!save.changeHooked) {
+            save.changeHooked = true;
+            ctx.onThisChangeEnd([s = &save](bool done) {
+                s->changeHooked = false;
+                if (done) {
+                    for (auto &[k, staged] : s->thisChange) {
+                        s->landed[k] = std::move(staged);
+                    }
+                }
+                s->thisChange.clear();
+            });
+        }
+
+        // The record as this change sees it: as staged by it, as an
+        // earlier change of the save left it, or as the stick holds it.
+        SaveCueOrigins::Staged staged;
+        if (const auto it = save.thisChange.find(key); it != save.thisChange.end()) {
+            staged = it->second;
+            if (staged.libraries.count(library) != 0) {
+                // A second row of one library and analysis file (two Engine
+                // rows of the file): its cues are the same list.
+                ctx.log().record(std::string(Label) + ": " + library + " lines of " + key
+                                 + " recorded already by this change");
+                return;
+            }
+        } else if (const auto landed = save.landed.find(key); landed != save.landed.end()) {
+            staged = landed->second;
+            staged.libraries.clear();
+            staged.logs.clear();
+        } else {
+            staged.file = pathToUtf8(infrastructure::local::cueOriginsFile(pathFromUtf8(stickRoot), key));
+            const std::string relative = application::stickRelativePathOf(row.filePath, stickRoot);
+            staged.record = domain::CueOrigins{key, relative.empty() ? row.analysisFile : "/" + relative, {}};
+            const StickCueOriginsStore::File &file = save.fileAt(staged.file);
+            if (file.status == Status::Blocked || file.status == Status::Unreadable) {
+                throw std::runtime_error(file.error);
+            }
+            if (file.status == Status::Found) {
+                const CueOriginsLookup found = infrastructure::local::lookupCueOrigins(file.content, key);
+                if (found.status == Status::Found) {
+                    staged.record = found.record;
+                } else if (found.status == Status::Damaged) {
+                    if (passOver || !CueOriginsDamagedMovedAside) {
+                        throw std::runtime_error(staged.file + " cannot be read: " + found.error);
+                    }
+                    staged.aside = true;
+                    staged.asideError = staged.file + ": " + found.error;
+                }
+            }
+        }
+        const domain::CueOrigins updated = domain::withCueMoves(staged.record, library, before, after, movedBy, now, lines);
+        if (updated == staged.record) {
+            return;  // nothing moves (a damaged record is then left as it is)
+        }
+        protectFile(ctx, staged.file);
+        if (staged.aside) {
+            auto name = save.asideNames.find(staged.file);
+            if (name == save.asideNames.end()) {
+                name = save.asideNames.emplace(staged.file, save.store.asideNameFor(pathFromUtf8(staged.file), now)).first;
+            }
+            protectFile(ctx, name->second);
+        }
+        staged.record = updated;
+        staged.libraries.insert(library);
+        staged.title = titleOf(row);
+        staged.logs.push_back(std::string(Label) + ": recorded " + library + " cue origins of "
+                              + staged.record.stickPath + " (" + std::to_string(updated.cues.size())
+                              + " line(s)) before " + movedBy);
+        save.thisChange[key] = std::move(staged);
     } catch (const std::exception &e) {
         if (!passOver) {
             throw;

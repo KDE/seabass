@@ -262,7 +262,9 @@ public:
     // -- has to ask, or it writes the live file behind the redirect and
     // the scratch lands on top of its work at the end of the save.
     std::string writeTargetFor(const std::string &liveFile) const;
-    void endChange();
+    // `done`: the change landed and did what it was for (not skipped, not
+    // left alone); the save loop says which (onThisChangeEnd()).
+    void endChange(bool done = true);
     // Closes every shared() writer, then puts back every file this change
     // protected and moves back every file it moved. Returns the first file
     // that could not be put back. `skipped`: the save goes on past this
@@ -271,6 +273,12 @@ public:
     // hook(true) once a change has landed, hook(false) once it was rolled
     // back.
     void onChangeEnd(std::function<void(bool landed)> hook);
+    // For the change running now only: hook(true) when it ends having done
+    // what it was for, hook(false) when it was skipped, left alone or
+    // rolled back. Run once, then dropped. What a change keeps for the
+    // end of the save (the cue origins records, cue_origins_save.hpp)
+    // joins it only when the change was done.
+    void onThisChangeEnd(std::function<void(bool done)> hook);
 
     // This save is going back whole: from here no scratch copy commits
     // (FormatWriteSession asks), and the save loop calls rollBackSave()
@@ -541,6 +549,8 @@ private:
     std::set<std::string> m_protected;               // normalizedPathKey, this change
     std::map<std::string, std::string> m_redirects;  // normalizedPathKey(live) -> written
     std::vector<std::function<void(bool)>> m_changeEndHooks;
+    std::vector<std::function<void(bool)>> m_thisChangeEndHooks;
+    void runThisChangeEnd(bool done);
 };
 
 }  // namespace seabass::gui

@@ -1228,55 +1228,65 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             }
         }
 
-        if (cuesMove) {
-            // Where each cue was before Seabass first moved it (#192),
-            // recorded before anything is written, beside the kept
-            // entry's moves (which Restore original analysis reads):
-            // rekordbox's as its files hold them, Engine's on its own
-            // timeline. A record that cannot be written leaves this track
-            // alone, never the rest of the save.
+        // Where each cue was before Seabass first moved it (#192), beside
+        // the kept entry's moves (which Restore original analysis reads):
+        // recorded once, just before the first write (the kept entry or
+        // the analysis files), after every check that could leave the
+        // track alone. Every row whose cues move gets lines of its own
+        // analysis file; Engine's on its own timeline. Kept for the end
+        // of the save, and dropped if the change does not land
+        // (recordCueMoves()). A record that cannot be read leaves this
+        // track alone, never the rest of the save.
+        bool originsRecorded = false;
+        const auto recordOrigins = [&]() -> std::optional<ChangeOutcome> {
+            if (!cuesMove || originsRecorded) {
+                return std::nullopt;
+            }
+            originsRecorded = true;
             try {
                 domain::Track file;
                 file.filePath = m_audioFile;
-                if (!deviceLibraryCues.empty()) {
-                    for (const RowCues &row : deviceLibraryRows) {
-                        if (row.sourceId == deviceLibraryCues.front().sourceId) {
-                            recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("rekordbox", row.analysisFile),
-                                           row.cues, deviceLibraryCues.front().moved,
-                                           "analyse-again");
-                            break;
-                        }
-                    }
-                    // OneLibrary rows with files of their own that this
-                    // writes: the mirror moves their cues too.
-                    if (toOneLibrary) {
-                        std::vector<std::string> device;
-                        for (const RowCues &row : deviceLibraryRows) {
-                            device.push_back(row.analysisFile);
-                        }
-                        std::vector<std::string> own;
+                std::vector<std::string> writes;
+                for (const MergedFiles &m : toWrite) {
+                    writes.push_back(m.datPath);
+                }
+                std::vector<std::string> own;
+                for (const RowCues &row : oneLibraryRows) {
+                    own.push_back(row.analysisFile);
+                }
+                // The OneLibrary rows the mirror writes into although no
+                // DeviceLibrary row names their file: `cues` over theirs.
+                const auto oneLibraryLines = [&](const std::vector<std::string> &device,
+                                                 const std::vector<domain::CuePoint> &cues) {
+                    for (const std::string &dat : oneLibraryFilesMovedAlong(own, device, writes)) {
                         for (const RowCues &row : oneLibraryRows) {
-                            own.push_back(row.analysisFile);
-                        }
-                        std::vector<std::string> writes;
-                        for (const MergedFiles &m : toWrite) {
-                            writes.push_back(m.datPath);
-                        }
-                        for (const std::string &dat : oneLibraryFilesMovedAlong(own, device, writes)) {
-                            for (const RowCues &row : oneLibraryRows) {
-                                if (row.analysisFile == dat) {
-                                    recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("onelibrary", dat), row.cues,
-                                                   deviceLibraryCues.front().moved, "analyse-again");
-                                    break;
-                                }
+                            if (row.analysisFile == dat) {
+                                recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("onelibrary", dat), row.cues,
+                                               cues, "analyse-again");
+                                break;
                             }
                         }
                     }
-                } else if (oneLibraryCues && !oneLibraryRows.empty()) {
-                    recordCueMoves(ctx, pioneer, file,
-                                   cueOriginsLibraryOf("onelibrary", oneLibraryRows.front().analysisFile),
-                                   oneLibraryRows.front().cues, *oneLibraryCues,
-                                   "analyse-again");
+                };
+                if (!deviceLibraryCues.empty()) {
+                    std::vector<std::string> device;
+                    for (const RowCues &row : deviceLibraryRows) {
+                        device.push_back(row.analysisFile);
+                    }
+                    for (const RekordboxCues &moved : deviceLibraryCues) {
+                        for (const RowCues &row : deviceLibraryRows) {
+                            if (row.sourceId == moved.sourceId) {
+                                recordCueMoves(ctx, pioneer, file, cueOriginsLibraryOf("rekordbox", row.analysisFile),
+                                               row.cues, moved.moved, "analyse-again");
+                                break;
+                            }
+                        }
+                    }
+                    if (toOneLibrary) {
+                        oneLibraryLines(device, deviceLibraryCues.front().moved);
+                    }
+                } else if (oneLibraryCues) {
+                    oneLibraryLines({}, *oneLibraryCues);
                 }
                 for (const auto &[row, moved] : engineCues) {
                     const auto before = std::find_if(engineRows.begin(), engineRows.end(),
@@ -1291,14 +1301,15 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                                    "analyse-again");
                 }
             } catch (const std::exception &e) {
-                // Before anything is written: the track alone is left as it is.
+                // Nothing written yet: the track alone is left as it is.
                 leftAlone(std::string("left as it is, nothing written: where its cue points were first could not be "
                                       "recorded (") + e.what() + ")");
                 ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "
                                                   "recorded.").arg(subject()));
                 return ChangeOutcome::skip();
             }
-        }
+            return std::nullopt;
+        };
 
         // rekordbox's own analysis, kept on the stick before anything of
         // it is replaced (kept_analysis_save.hpp, keepOriginalDecision()):
@@ -1510,6 +1521,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                         next.seabassGrids.push_back(gridNew);
                     }
                 }
+                if (auto refused = recordOrigins()) {
+                    return *refused;
+                }
                 if (!cueMovesMade.empty()) {
                     infrastructure::local::KeptRekordboxAnalysis entry = *kept;
                     entry.cueMoves = withCueMoves(entry.cueMoves, cueMovesMade);
@@ -1564,6 +1578,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                     saveNotesOf(ctx).noRoom[id()] = true;
                     return ChangeOutcome::skip();
                 }
+                if (auto refused = recordOrigins()) {
+                    return *refused;
+                }
                 keptStore.keep(entry, next);
                 keptRecord = next;
                 done.push_back(next.originKnown ? "rekordbox's analysis kept first"
@@ -1572,6 +1589,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             }
         }
 
+        if (auto refused = recordOrigins()) {
+            return *refused;
+        }
         // The writes, each library told to the catalog cache as it lands.
         for (const MergedFiles &m : toWrite) {
             const auto &files = m.merged.files;

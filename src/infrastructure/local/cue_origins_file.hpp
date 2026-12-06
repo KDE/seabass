@@ -7,94 +7,168 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <optional>
+#include <set>
 #include <string>
+#include <vector>
 
 #include "domain/cue_origins.hpp"
 
 // Where the DJ first put each cue point of a track (domain/cue_origins.hpp),
-// kept on the stick: <stick>/Seabass/cue-origins/<2 hex>/<30 hex>.tsv
-// (paths::stickCueOriginsDir), one file per audio file: the first 32 hex
-// digits of the SHA-256 of the track's ledger key, as for the kept analyses
-// (kept_rekordbox_analysis_file.hpp), the first two naming a folder, so no
-// folder holds more than a few hundred records on a stick of 100 000
-// tracks (FAT32 looks a name up by reading its folder). Keyed by the file,
-// not a row, so it outlives a new export, a rebuilt Engine row, a
-// renumbered OneLibrary row.
+// kept on the stick under <stick>/Seabass/cue-origins
+// (paths::stickCueOriginsDir), keyed by the SHA-256 of the track's ledger
+// key, as the kept analyses are (kept_rekordbox_analysis_file.hpp). Keyed
+// by the audio file, not a row, so it outlives a new export, a rebuilt
+// Engine row, a renumbered OneLibrary row.
 //
-// Format version 1, plain text, every line ending in a newline:
+// Where the records go, one switch (CueOriginsFileLayout):
+// - FilePerShard (the default): <2 hex>.tsv, the first two hex digits of
+//   the key's hash, at most 256 files holding every track's record. A
+//   file a track costs a whole cluster (128 kB on a big exFAT stick: 5000
+//   tracks would take up to 640 MB for a few MB of records), and a save
+//   writes each file it touches once.
+// - FilePerTrack: <2 hex>/<30 hex>.tsv, one file a track.
+//
+// Format version 1, plain text, every line ending in a newline. A file is
+// a header line, then one block per record:
 //
 //   seabass-cue-origins<TAB>1
-//   pathKey<TAB>key                                      (escaped)
-//   stickPath<TAB>/Contents/...                          (escaped)
+//   record<TAB>pathKey<TAB>stickPath                     (escaped)
 //   cue<TAB>library<TAB>kind<TAB>pad<TAB>loop<TAB>originMs<TAB>originEndMs
-//      <TAB>colour<TAB>name<TAB>lastMs<TAB>lastEndMs<TAB>movedBy<TAB>firstUnix<TAB>lastUnix
-//                                                        (one line per cue, oldest first)
-//   #sha256<TAB>hex of every byte above
+//      <TAB>colour<TAB>name<TAB>lastMs<TAB>lastEndMs<TAB>movedBy<TAB>lastBy
+//      <TAB>firstUnix<TAB>lastUnix                       (one line per cue, oldest first)
+//   #sha256<TAB>hex of the block's bytes above, from its record line
 //
 // - library: "engine", or "rekordbox:" or "onelibrary:" and the key of the
 //   analysis file the row names (gui::cueOriginsLibraryOf()), escaped.
 // - kind "hot" or "memory", pad 0 for a memory cue, loop "1" or "0".
 // - originMs/originEndMs: where the cue was before Seabass first moved it,
 //   a loop's end (0 for no loop); colour and name (escaped) as read then.
-// - lastMs/lastEndMs: where Seabass last wrote it.
+// - lastMs/lastEndMs: where Seabass last wrote it; movedBy the path that
+//   first moved it, lastBy the one that last did.
 // - every ms value the shortest decimal that reads back as the same double
 //   (exact_double_text.hpp).
 //
-// A reader that meets another version, a line out of order, a bad field or
-// a checksum that does not match refuses the file: Damaged, nothing in it
-// believed, and a move over it is refused rather than writing a new one.
+// Each record has its own checksum: one whose block does not parse or
+// whose sum does not match is damaged alone, and so are two blocks of one
+// track. A file whose header does not read, of another version, or with a
+// block whose record line does not say whose it is, is damaged whole: no
+// record in it is believed.
 namespace seabass::infrastructure::local
 {
 
 inline constexpr int CueOriginsFormatVersion = 1;
 
+enum class CueOriginsLayout { FilePerShard, FilePerTrack };
+inline constexpr CueOriginsLayout CueOriginsFileLayout = CueOriginsLayout::FilePerShard;
+
 struct CueOriginsLookup
 {
-    // Blocked: something other than a file is where the record goes (a
-    // folder): it is neither read nor written over.
-    enum class Status { None, Found, Damaged, Blocked };
+    // Damaged: the content does not read (see above); a move may set it
+    // aside. Blocked: something other than a file is where the record
+    // goes (a folder). Unreadable: the file is there and could not be read
+    // (an I/O error, cannot be opened, a short read): nothing is known of
+    // it, so it is never set aside or written over.
+    enum class Status { None, Found, Damaged, Blocked, Unreadable };
     Status status = Status::None;
     domain::CueOrigins record;
     std::string error;
+    // Damaged whole: every record of the file is.
+    bool wholeFile = false;
 };
 
+// The file that holds the record of `pathKey` (CueOriginsFileLayout).
 std::filesystem::path cueOriginsFile(const std::filesystem::path &stickRoot, const std::string &pathKey);
 
+// One record's block, and a whole file of records (header, then blocks).
 std::string serializeCueOrigins(const domain::CueOrigins &record);
+std::string serializeCueOriginsFile(const std::vector<domain::CueOrigins> &records);
+
+// A file's blocks, each with its own bytes as read.
+struct CueOriginsBlock
+{
+    std::string key;  // whose record it says it is
+    std::string raw;
+    std::optional<domain::CueOrigins> record;  // nothing when damaged
+    std::string error;
+};
+struct CueOriginsFileContent
+{
+    bool damagedWhole = false;
+    std::string error;
+    std::vector<CueOriginsBlock> blocks;
+};
+CueOriginsFileContent parseCueOriginsFile(const std::string &text);
+// The record of `pathKey` in a parsed file.
+CueOriginsLookup lookupCueOrigins(const CueOriginsFileContent &file, const std::string &pathKey);
+// A file holding exactly one record (a test reading one back): Found, or
+// Damaged.
 CueOriginsLookup parseCueOrigins(const std::string &text);
 
-// The records on one stick. Before a file is created or replaced,
-// `beforeChange` is called with its path (UTF-8): a save backs it up and
-// protects it for the change. If it throws, the file is not touched. A
-// record is read back after it is written and compared with what was meant;
-// a write that does not read back throws. Every write is durable.
+// The records on one stick.
 class StickCueOriginsStore
 {
 public:
     explicit StickCueOriginsStore(std::filesystem::path stickRoot) : m_stickRoot(std::move(stickRoot)) {}
 
+    // Called with a file's path (UTF-8) before it is created, replaced or
+    // moved: a caller backs it up. If it throws, nothing is touched.
     void setBeforeChange(std::function<void(const std::string &file)> hook) { m_beforeChange = std::move(hook); }
 
+    // A file as it is on the stick now: its status (None when absent,
+    // Blocked, Unreadable, else Found with the content parsed).
+    struct File
+    {
+        CueOriginsLookup::Status status = CueOriginsLookup::Status::None;
+        std::string error;
+        std::string bytes;
+        CueOriginsFileContent content;
+    };
+    File load(const std::filesystem::path &file) const;
+
     CueOriginsLookup find(const std::string &pathKey) const;
-    // Written, read back and compared. A file that does not read back as
-    // meant is put back as it was before (or taken away again when there
-    // was none), then keep() throws: a bad write never stays on the stick
-    // to make the track's record unreadable later.
+
+    // Where a damaged record (or a file damaged whole) goes aside, beside
+    // the file: "<file>.damaged-<unix>", a number after it where that is
+    // taken. Throws when the names cannot be looked at, or after 100 taken.
+    std::string asideNameFor(const std::filesystem::path &file, std::int64_t nowUnix) const;
+
+    // One write of one file: `records` put in place of theirs or added,
+    // the blocks of `asideKeys` (the whole file, when it is damaged whole)
+    // written first to `asideName`. Every other block stays byte for byte.
+    // Written durably, read back and compared; a file that does not read
+    // back as meant is put back as it was (or taken away when new), and
+    // the aside file with it, then write() throws. Throws, writing
+    // nothing, when the file is Blocked or Unreadable, or a record to
+    // write has a damaged block not set aside.
+    struct Update
+    {
+        std::vector<domain::CueOrigins> records;
+        std::set<std::string> asideKeys;
+        std::string asideName;
+    };
+    void write(const std::filesystem::path &file, const Update &update);
+    // write() of one record to its file.
     void keep(const domain::CueOrigins &record);
-    // A damaged record moved aside, beside where it was, as
-    // "<name>.tsv.damaged-<unix>" (a number after it where that is taken):
-    // its bytes stay on the stick for a person, and the next keep() starts
-    // a new one. The hook is told both files first. Returns the new name.
-    std::string moveAside(const std::string &pathKey, std::int64_t nowUnix);
 
 private:
     std::filesystem::path m_stickRoot;
     std::function<void(const std::string &)> m_beforeChange;
 };
 
-// Test seam: called with the record's file after it is written and before
-// it is read back; empty, nothing is called. A hook that changes the file
-// stands for a write that did not land as meant.
+// Test seams. After-write: called with the file after it is written and
+// before it is read back; a hook that changes the file stands for a write
+// that did not land as meant. Read: called before a file is read; an error
+// it returns stands for an I/O error reading it. Empty, nothing is called.
 void setCueOriginsAfterWriteHookForTesting(std::function<void(const std::string &file)> hook);
+void setCueOriginsReadHookForTesting(std::function<std::optional<std::string>(const std::string &file)> hook);
+// Counts of what the stores wrote since the last reset (for timing).
+struct CueOriginsWriteCounts
+{
+    int files = 0;
+    int asides = 0;
+};
+CueOriginsWriteCounts cueOriginsWriteCounts(bool reset = false);
 
 }  // namespace seabass::infrastructure::local

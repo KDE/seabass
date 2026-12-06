@@ -56,8 +56,10 @@ struct CueOrigin
     double lastMs = 0.0;
     double lastEndMs = 0.0;
     // The path that first moved it ("align-cues", "cue-offset",
-    // "analyse-again", ...) and when, and when it was last moved.
+    // "analyse-again", ...) and when; the path that last moved it, and
+    // when ("first moved by the cue offset fix, then by Align").
     std::string movedBy;
+    std::string lastBy;
     std::int64_t firstUnix = 0;
     std::int64_t lastUnix = 0;
 
