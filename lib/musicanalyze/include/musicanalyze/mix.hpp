@@ -92,7 +92,10 @@ namespace musicanalyze
 // before), and its offset is the kicks' where loud hats sit near them.
 // 5: the on-beat ratio is measured and kept (gridOnBeatRatio), and a grid
 // whose ratio reads half a beat out is refused.
-inline constexpr int MixRevision = 5;
+// 6: a climb whose peak sits at the end of its 80 ms window is a body
+// still rising there, another attack's, and is no kick's (a hat just
+// before a kick is not given the kick's body behind it).
+inline constexpr int MixRevision = 6;
 
 inline constexpr int MixRate = 22050;
 // The rates taken. Below 22050 Hz the attack band (2 to 8 kHz) is not

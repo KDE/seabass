@@ -896,6 +896,29 @@ void loudThirtySecondsDoNotMoveTheGrid()
               + number(bandCorrelation(m.groove, plain.groove, 0)) + ")");
 }
 
+// The same hats a 32nd before the kicks (62.5 ms at 120 BPM, inside the
+// reach): the climb that says which attacks are kicks looks 80 ms ahead,
+// and there it must not credit the hats with the kick's body behind
+// them, so the offset is the kicks', not the hats', and the picture is
+// not moved.
+void loudThirtySecondsBeforeTheBeatDoNotMoveTheGrid()
+{
+    Recipe recipe;
+    recipe.bpm = 120.0;
+    recipe.clickGain = 0.15;
+    recipe.hatGain = 0.6;
+    recipe.hatAt = 0.875;
+    const MixMeasures m = measured(make(recipe));
+    check(m.error.empty() && std::abs(m.gridOffsetMs) <= 2.0,
+          "soft kicks, loud 32nds before: the grid on the kicks (offset " + number(m.gridOffsetMs) + " ms, "
+              + m.error + ")");
+    recipe.hatGain = 0.0;
+    const MixMeasures plain = measured(make(recipe));
+    check(m.hasGroove && plain.hasGroove && bandCorrelation(m.groove, plain.groove, 0) > 0.95,
+          "and the kicks' picture where it is without the hats ("
+              + number(bandCorrelation(m.groove, plain.groove, 0)) + ")");
+}
+
 // The offset an MP3 decoder can put between a grid and its audio (52 ms
 // measured) and a few ms more are inside the reach: the same as none.
 void aDecoderOffsetIsInsideTheReach()
@@ -1271,6 +1294,8 @@ std::vector<std::pair<std::string, MixMeasures>> resultsNow()
     recipe.hatGain = 0.6;
     recipe.hatAt = 0.125;
     now.emplace_back("soft-kick-loud-32nds", measured(make(recipe)));
+    recipe.hatAt = 0.875;
+    now.emplace_back("soft-kick-loud-32nds-before", measured(make(recipe)));
     recipe = Recipe{};
     recipe.eightOhEight = true;
     now.emplace_back("eight-oh-eight", measured(make(recipe)));
@@ -1469,6 +1494,7 @@ int main(int argc, char **argv)
     theFastRiseBiasByDecay();
     softKicksUnderLoudSixteenthsAreTaken();
     loudThirtySecondsDoNotMoveTheGrid();
+    loudThirtySecondsBeforeTheBeatDoNotMoveTheGrid();
     aDecoderOffsetIsInsideTheReach();
     noBeatIsSaid();
     aSwellingChordIsStillMeasured();

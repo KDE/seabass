@@ -6346,11 +6346,17 @@ if(TARGET seabass_audio_qt)
     # --stats keeps what the grid-fit rules measured on a refused grid, and
     # which refused it, the on-beat ratio among them: a click track (a
     # click every 500 ms from 1 s) on a grid half a beat out of it.
+    # kicks_within_reach may read null there: the grid is half a beat out,
+    # so the 150 ms looked at around each beat holds only the stretch
+    # between the clicks, where the climbAfter edge rule leaves no climb,
+    # and there is nothing to divide by (MixGridFit keeps none then).
+    # kicks_on_the_beat reads 0 there and is allowed null for the same
+    # reason elsewhere.
     add_test(NAME mix_measure_stats_on_a_refused_grid COMMAND mix_measure --stats
         ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick/Contents/UnknownArtist/UnknownAlbum/beats-A-notag-44100.mp3
         ${CMAKE_SOURCE_DIR}/tests/fixtures/mix/clicks_half_beat_out.tsv)
     set_tests_properties(mix_measure_stats_on_a_refused_grid PROPERTIES PASS_REGULAR_EXPRESSION
-        "\"error\":\"grid does not fit\".*\"on_beat\":[0-9][^,]*,\"kicks_within_reach\":[0-9][^,]*,\"kicks_on_the_beat\":[0-9][^,]*,\"low_on_the_beat\":[0-9][^,]*,\"low_in_both_places\":[0-9][^,]*,\"band_on_the_beat\":\\[[^]]*\\],\"refused_by\":\\[[^]]*\"on_beat\""
+        "\"error\":\"grid does not fit\".*\"on_beat\":[0-9][^,]*,\"kicks_within_reach\":(null|[0-9][^,]*),\"kicks_on_the_beat\":(null|[0-9][^,]*),\"low_on_the_beat\":[0-9][^,]*,\"low_in_both_places\":[0-9][^,]*,\"band_on_the_beat\":\\[[^]]*\\],\"refused_by\":\\[[^]]*\"on_beat\""
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 

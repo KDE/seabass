@@ -845,6 +845,10 @@ std::optional<double> lowEndAfter(const std::vector<double> &rise, const std::ve
 
 // How far the level climbs in the `window` values after each of its
 // values, above that value (0 where it does not): a running maximum.
+// Where the window's maximum sits at its very end, the level is still
+// rising there: the climb belongs to a later attack, not this one (a hat
+// just before a kick is not given the kick's body behind it), and is 0
+// (the same edge rule a beat's body is held to, BodyEdgeValues).
 std::vector<double> climbAfter(const std::vector<double> &level, std::ptrdiff_t window)
 {
     const auto n = static_cast<std::ptrdiff_t>(level.size());
@@ -860,8 +864,11 @@ std::vector<double> climbAfter(const std::vector<double> &level, std::ptrdiff_t 
         while (held.front() >= i + window) {
             held.pop_front();
         }
-        climb[static_cast<std::size_t>(i)] =
-            level[static_cast<std::size_t>(held.front())] - level[static_cast<std::size_t>(i)];
+        const std::ptrdiff_t lag = held.front() - i;
+        climb[static_cast<std::size_t>(i)] = lag < window - BodyEdgeValues
+                                                ? level[static_cast<std::size_t>(held.front())]
+                                                      - level[static_cast<std::size_t>(i)]
+                                                : 0.0;
     }
     return climb;
 }
