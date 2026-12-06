@@ -333,7 +333,10 @@ TestCase {
         const paths = [];
         for (let k = 0; k < 2; ++k) {
             const path = String(survivors[k].filePath);
-            verify(stickFixture.makeDirectory(path.substring(0, path.lastIndexOf("/"))));
+            // The row's path is native, with backslashes on Windows (#216).
+            const folderEnd = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+            verify(folderEnd > 0, path);
+            verify(stickFixture.makeDirectory(path.substring(0, folderEnd)));
             verify(stickFixture.touchNew(path), path);
             verify(artworkFixture.makeEngineDuplicate(library, Number(survivors[k].sourceId), Number(doomed[k].sourceId)));
             paths.push(path);
