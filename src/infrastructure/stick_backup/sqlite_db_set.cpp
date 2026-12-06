@@ -11,7 +11,15 @@
 #include <fstream>
 #include <thread>
 
+#if defined(_WIN32) && defined(__GLIBCXX__)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/shared_read_stream.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
@@ -153,6 +161,24 @@ namespace
 // (backup_database_capture_test case 4c on Windows, 2026-11-18).
 // A sidecar that is refused for longer than this is refused for real,
 // and the answer stays the error it was. 63 ms in all.
+// libstdc++ on Windows (the MinGW build) stats through _wstat, which
+// turns the access denied of a file on its way out into "no such file":
+// to it, that journal is gone while Windows still refuses it, and a set
+// being written read as finished (#217). MSVC's library answers
+// permission_denied, as the code here expects. So under libstdc++ a "not
+// there" is checked with Windows itself before it is believed.
+void refusedAsWindowsSaysIt([[maybe_unused]] const fs::path &file, [[maybe_unused]] std::error_code &ec)
+{
+#if defined(_WIN32) && defined(__GLIBCXX__)
+    if (ec == std::errc::no_such_file_or_directory) {
+        const fs::path asked = file.is_absolute() ? longPathSafe(file) : file;
+        if (::GetFileAttributesW(asked.c_str()) == INVALID_FILE_ATTRIBUTES && ::GetLastError() == ERROR_ACCESS_DENIED) {
+            ec = std::make_error_code(std::errc::permission_denied);
+        }
+    }
+#endif
+}
+
 template <typename Ask>
 auto askSidecar(std::error_code &ec, Ask ask)
 {
@@ -169,12 +195,20 @@ auto askSidecar(std::error_code &ec, Ask ask)
 
 bool sidecarIsThere(const fs::path &sidecar, std::error_code &ec)
 {
-    return askSidecar(ec, [&sidecar](std::error_code &asked) { return fs::is_regular_file(sidecar, asked); });
+    return askSidecar(ec, [&sidecar](std::error_code &asked) {
+        const bool there = fs::is_regular_file(sidecar, asked);
+        refusedAsWindowsSaysIt(sidecar, asked);
+        return there;
+    });
 }
 
 std::uintmax_t sidecarSize(const fs::path &sidecar, std::error_code &ec)
 {
-    return askSidecar(ec, [&sidecar](std::error_code &asked) { return fs::file_size(sidecar, asked); });
+    return askSidecar(ec, [&sidecar](std::error_code &asked) {
+        const std::uintmax_t size = fs::file_size(sidecar, asked);
+        refusedAsWindowsSaysIt(sidecar, asked);
+        return size;
+    });
 }
 
 // What listing a set learned about its sidecars.

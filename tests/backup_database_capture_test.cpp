@@ -432,9 +432,12 @@ int main()
             const BOOL marked = ::SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof disposition);
             assert(marked);
             (void)marked;
-            std::error_code ec;
-            (void)fs::is_regular_file(journal, ec);
-            assert(ec == std::errc::permission_denied && "precondition: the journal is refused, not absent");
+            // Windows' own answer: libstdc++ (MinGW) reads a file on its way out
+            // as absent, which the code under test checks with Windows (#217).
+            const bool refused = ::GetFileAttributesW(journal.c_str()) == INVALID_FILE_ATTRIBUTES
+                                 && ::GetLastError() == ERROR_ACCESS_DENIED;
+            assert(refused && "precondition: the journal is refused, not absent");
+            (void)refused;
             return handle;
         };
 
