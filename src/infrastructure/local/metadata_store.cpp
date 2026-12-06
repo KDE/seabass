@@ -1359,6 +1359,29 @@ std::map<std::int64_t, MetadataStore::StickSource> MetadataStore::stickSourcesBy
     return sources;
 }
 
+// ---- beat grids and waveforms (#149) --------------------------------
+
+fs::path MetadataStore::analysisDir() const
+{
+    return m_databasePath.parent_path() / "analysis";
+}
+
+// Not written yet: the tests say what these do.
+MetadataStore::AnalysisIntake MetadataStore::storeAnalysis(std::int64_t, const BackedUpAnalysis &)
+{
+    return {};
+}
+
+std::optional<BackedUpAnalysis> MetadataStore::analysisFor(std::int64_t, const std::string &)
+{
+    return std::nullopt;
+}
+
+std::vector<BackedUpAnalysis> MetadataStore::analysisHistory(std::int64_t, const std::string &)
+{
+    return {};
+}
+
 std::vector<Track> MetadataStore::readAll()
 {
     std::vector<Track> tracks;

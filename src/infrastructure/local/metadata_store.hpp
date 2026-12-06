@@ -15,6 +15,7 @@
 #include "application/ports/library_reader.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
 
 struct sqlite3;
 
@@ -192,6 +193,34 @@ public:
     // Total bytes of copied cover art, for the page that has to say what
     // this feature costs on disk.
     std::uint64_t artworkBytesOnDisk() const;
+
+    // ---- beat grids and waveforms (#149) ------------------------------
+    // What keeping one library's analysis of a stored track did.
+    struct AnalysisIntake
+    {
+        // A record the store did not hold yet (an analysis it holds already
+        // only has its turn moved: it is the newest again).
+        bool added = false;
+        // Files written under analysisDir(), and their bytes on disk.
+        int filesAdded = 0;
+        std::uint64_t bytesAdded = 0;
+    };
+    // Keeps `analysis` for stored row `trackId`, beside every different
+    // analysis of the same library kept for it before: a backup taken
+    // after Analyse again or Copy Beat Grids replaced the DJ's grid must
+    // not cost the grid an earlier backup kept. Its parts (each analysis
+    // file, or Engine's columns) are kept deflated under analysisDir() by
+    // the SHA-256 of their bytes, so a part is written once however many
+    // tracks, sticks and runs carry it. Throws where the row is not stored
+    // or a file cannot be written.
+    AnalysisIntake storeAnalysis(std::int64_t trackId, const BackedUpAnalysis &analysis);
+    // The newest analysis of `library` kept for the row; nullopt where
+    // there is none, or its parts cannot be read back whole.
+    std::optional<BackedUpAnalysis> analysisFor(std::int64_t trackId, const std::string &library);
+    // Every analysis of `library` kept for the row, the newest first.
+    std::vector<BackedUpAnalysis> analysisHistory(std::int64_t trackId, const std::string &library);
+    // Where the analyses' parts live, derived from the database path.
+    std::filesystem::path analysisDir() const;
 
     // How many tracks a store already on disk holds, without creating or
     // migrating anything. 0 when there is no database yet, when it is
