@@ -2302,6 +2302,13 @@ add_executable(no_narrow_path_conversions_test tests/no_narrow_path_conversions_
 target_compile_definitions(no_narrow_path_conversions_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_narrow_path_conversions_test COMMAND no_narrow_path_conversions_test)
 
+# Source guard: nothing large goes into the system temporary folder,
+# which is RAM on most Linux desktops. Every use in src/ is listed in the
+# test with what it holds and why it may be there.
+add_executable(no_large_temp_files_test tests/no_large_temp_files_test.cpp)
+target_compile_definitions(no_large_temp_files_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_large_temp_files_test COMMAND no_large_temp_files_test)
+
 # Source guard: no double goes through std::to_chars, std::from_chars or
 # std::format in src/ and lib/. Apple's libc++ has them for a double only
 # from macOS 13.3 and 26, and the macOS package is built for macOS 12:
