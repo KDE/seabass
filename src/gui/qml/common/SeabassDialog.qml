@@ -154,6 +154,16 @@ Dialog {
     // offscreen the body had no background at all, so the message sat on
     // top of whatever the dialog covered. Only the buttons stay the
     // style's, like every other button in the app.
+    //
+    // FluentWinUI3, the Windows style, insets a Dialog's background by -32
+    // on every side to leave room for its own shadow. With this frame in
+    // its place that made the frame 64 px wider and taller than the
+    // dialog, reaching past where it is placed and kept on screen (#210).
+    // All four sides, since a style may set each one.
+    leftInset: 0
+    topInset: 0
+    rightInset: 0
+    bottomInset: 0
     background: Rectangle {
         color: Theme.surface
         border.color: Theme.border
