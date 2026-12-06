@@ -424,7 +424,9 @@ TestCase {
             const first = browseOn(stick);
             const named = first.list.itemAtIndex(1);
             const filePath = named.filePath;
-            const coverFile = decodeURIComponent(String(named.artworkPath).replace(/^file:\/\//, ""));
+            // "file:///C:/..." on Windows: the drive letter's slash goes too (#209).
+            const coverFile = decodeURIComponent(String(named.artworkPath).replace(/^file:\/\//, "")
+                                                 .replace(/^\/([A-Za-z]:)/, "$1"));
             verify(coverFile.length > 0, "the track names a cover");
             first.page.destroy();
             verify(stickFixture.writeColourImage(coverFile, data.cover));

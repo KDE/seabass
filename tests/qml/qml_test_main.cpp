@@ -1044,7 +1044,10 @@ public:
         for (const QVariant &item : entries) {
             const QVariantMap map = item.toMap();
             seabass::infrastructure::local::AnalysisLedgerEntry e;
-            QString path = map.value(QStringLiteral("path")).toString();
+            // A path cut from a row's own, as the tests do, carries this
+            // system's separators; the ledger keys a stick-relative path
+            // with "/" (#209: on Windows "\Contents\x.mp3" matched nothing).
+            QString path = QDir::fromNativeSeparators(map.value(QStringLiteral("path")).toString());
             while (path.startsWith(QLatin1Char('/'))) {
                 path.remove(0, 1);
             }
