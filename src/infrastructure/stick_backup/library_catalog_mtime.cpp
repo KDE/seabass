@@ -8,6 +8,7 @@
 #include <system_error>
 
 #include "infrastructure/engine/engine_library_layout.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 
 namespace seabass::infrastructure::stick_backup
@@ -37,7 +38,7 @@ std::int64_t libraryCatalogModifiedAt(const fs::path &stickRoot)
     std::int64_t newest = 0;
     for (const fs::path &candidate : candidates) {
         std::error_code ec;
-        const fs::file_time_type time = fs::last_write_time(candidate, ec);
+        const fs::file_time_type time = seabass::infrastructure::lastWriteTime(candidate, ec);
         if (ec) {
             continue;
         }

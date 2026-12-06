@@ -4,6 +4,7 @@
 
 #include "sync_controller.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/paths/file_times.hpp"
 
 #include "gui/stick_path.hpp"
 #include "gui/future_result.hpp"
@@ -82,7 +83,7 @@ struct CatalogStamp
 CatalogStamp catalogStampOf(const std::string &path)
 {
     std::error_code ec;
-    const fs::file_time_type modified = fs::last_write_time(pathFromUtf8(path), ec);
+    const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(pathFromUtf8(path), ec);
     if (ec) {
         return {};
     }

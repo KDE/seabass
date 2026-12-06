@@ -53,6 +53,7 @@
 #include "gui/damaged_audio_view.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -404,7 +405,7 @@ int main(int argc, char **argv)
               "same size: the first ledger's answer");
         std::error_code ec;
         const std::uintmax_t size = fs::file_size(file, ec);
-        const fs::file_time_type written = fs::last_write_time(file, ec);
+        const fs::file_time_type written = seabass::infrastructure::lastWriteTime(file, ec);
         check(!ec, "same size: the ledger's size and time");
         // A rewrite of the same size, with the same time.
         std::string field;
@@ -419,8 +420,8 @@ int main(int argc, char **argv)
             }
         }
         check(!field.empty(), "same size: a rewrite of the same size found");
-        fs::last_write_time(file, written, ec);
-        check(!ec && fs::last_write_time(file, ec) == written, "same size: and the same time");
+        seabass::infrastructure::setLastWriteTime(file, written, ec);
+        check(!ec && seabass::infrastructure::lastWriteTime(file, ec) == written, "same size: and the same time");
         const std::string expected = gui::damagedAudioSentence(*gui::damagedAudioFromLedgerField(field));
         marks.refresh();
         (void)marks.remarkFor(QStringLiteral("rekordbox"), q(stick / "PIONEER"), q(stick / "Contents" / "damaged.flac"));
@@ -454,7 +455,7 @@ int main(int argc, char **argv)
         const fs::path file = infrastructure::paths::stickAnalysisLedger(stick);
         std::error_code ec;
         const std::uintmax_t size = fs::file_size(file, ec);
-        const fs::file_time_type written = fs::last_write_time(file, ec);
+        const fs::file_time_type written = seabass::infrastructure::lastWriteTime(file, ec);
         const QString pioneer = q(stick / "PIONEER");
         const QString damaged = q(stick / "Contents" / "damaged.flac");
         gui::DamagedAudioMarks marks;
@@ -469,8 +470,8 @@ int main(int argc, char **argv)
             write(stick, ledgerOf({{"damaged.flac", "-"}, {"other.flac", "d" + std::to_string(ms)}}));
             twin = fs::file_size(file, ec) == size;
         }
-        fs::last_write_time(file, written, ec);
-        check(twin && !ec && fs::last_write_time(file, ec) == written,
+        seabass::infrastructure::setLastWriteTime(file, written, ec);
+        check(twin && !ec && seabass::infrastructure::lastWriteTime(file, ec) == written,
               "twins: the second stick's ledger has the first's size and time");
         gui::holdDamagedAudioLedgerReadsForTesting(false);
         check(waitUntil([&] { return marks.checksUnderwayForTesting() == 0

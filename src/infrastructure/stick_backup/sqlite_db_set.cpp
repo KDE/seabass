@@ -5,6 +5,7 @@
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 
 #include "infrastructure/stick_backup/file_entry_source.hpp"
+#include "infrastructure/paths/file_times.hpp"
 
 #include <chrono>
 #include <cstring>
@@ -446,7 +447,7 @@ DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relative
         for (std::size_t m = 0; m < members.size(); ++m) {
             const fs::path &member = members[m];
             std::string relative = relativeNameOf(member);
-            fs::file_time_type mtime = fs::last_write_time(member, ec);
+            fs::file_time_type mtime = seabass::infrastructure::lastWriteTime(member, ec);
             FileEntrySource file(member);
             const std::optional<std::uint64_t> limit =
                 readLimitForTesting ? readLimitForTesting(relative) : std::optional<std::uint64_t>{};

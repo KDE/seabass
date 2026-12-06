@@ -16,6 +16,7 @@
 #include <string_view>
 
 #include "application/path_key.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
@@ -354,7 +355,7 @@ bool recordKeptEngine(const fs::path &entry)
     std::error_code sizeEc;
     std::error_code timeEc;
     const std::uintmax_t size = fs::file_size(file, sizeEc);
-    const fs::file_time_type modified = fs::last_write_time(file, timeEc);
+    const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(file, timeEc);
     RecordCache &cache = recordCache();
     std::uint64_t epoch = 0;
     {

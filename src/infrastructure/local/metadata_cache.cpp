@@ -5,6 +5,7 @@
 #include "infrastructure/local/metadata_cache.hpp"
 
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/file_times.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -95,7 +96,7 @@ FileStat statFile(const std::string &path)
     if (ec) {
         return out;
     }
-    auto mtime = std::filesystem::last_write_time(path, ec);
+    auto mtime = seabass::infrastructure::lastWriteTime(path, ec);
     if (ec) {
         return out;
     }

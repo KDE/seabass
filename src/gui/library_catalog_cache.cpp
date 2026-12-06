@@ -5,6 +5,7 @@
 #include "gui/library_catalog_cache.hpp"
 
 #include "gui/running_reads.hpp"
+#include "infrastructure/paths/file_times.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -81,7 +82,7 @@ namespace fs = std::filesystem;
 
 std::chrono::system_clock::time_point realMtime(const std::string &format, const std::string &path)
 {
-    return infrastructure::toSystemClock(fs::last_write_time(LibraryCatalogCache::catalogFile(format, path)));
+    return infrastructure::toSystemClock(seabass::infrastructure::lastWriteTime(LibraryCatalogCache::catalogFile(format, path)));
 }
 
 // The analysis files a cue pass over `tracks` reads: each row's .DAT and
@@ -136,7 +137,7 @@ std::optional<std::uint64_t> analysisStateOf(const std::vector<std::string> &fil
             return std::nullopt;
         }
         std::error_code ec;
-        const auto written = fs::last_write_time(pathFromUtf8(file), ec);
+        const auto written = seabass::infrastructure::lastWriteTime(pathFromUtf8(file), ec);
         if (ec) {
             fold(0);
             continue;

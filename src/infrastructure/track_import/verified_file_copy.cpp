@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -157,7 +158,7 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
 
         // The source's time before the first byte is read, to know
         // afterwards that nothing wrote to it meanwhile.
-        const fs::file_time_type modified = fs::last_write_time(longPathSafe(source), ec);
+        const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(longPathSafe(source), ec);
         if (ec) {
             return fail("could not read the modification time of " + sourceName);
         }
@@ -205,7 +206,7 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         // same size) is not one file's bytes.
         const std::uintmax_t sizeNow = fs::file_size(longPathSafe(source), ec);
         const bool sizeKept = !ec && sizeNow == size;
-        const fs::file_time_type modifiedNow = fs::last_write_time(longPathSafe(source), ec);
+        const fs::file_time_type modifiedNow = seabass::infrastructure::lastWriteTime(longPathSafe(source), ec);
         if (!sizeKept || ec || modifiedNow != modified) {
             return fail(sourceName + " changed while it was copied; not imported");
         }
@@ -229,7 +230,8 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
             return result;
         }
 
-        fs::last_write_time(longPathSafe(temp), modified, ec);
+        // As finely as it was read (#218): MinGW's own setter keeps whole seconds.
+        seabass::infrastructure::setLastWriteTime(longPathSafe(temp), modified, ec);
         ec.clear();
         // Asked again: the copy of a large file takes minutes. Between
         // this and the rename nothing else writes the stick, which the

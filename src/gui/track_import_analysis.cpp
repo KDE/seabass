@@ -17,6 +17,7 @@
 #include <string>
 
 #include "analysis_resources.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "domain/audio_analysis.hpp"
 #include "domain/pcm_source.hpp"
 #include "gui/edit/damaged_audio.hpp"
@@ -71,7 +72,7 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
         if (ec) {
             return std::nullopt;
         }
-        const auto written = std::filesystem::last_write_time(path, ec);
+        const auto written = seabass::infrastructure::lastWriteTime(path, ec);
         if (ec) {
             return std::nullopt;
         }

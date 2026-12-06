@@ -23,6 +23,7 @@
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/process_liveness.hpp"
+#include "infrastructure/paths/file_times.hpp"
 
 namespace seabass::infrastructure
 {
@@ -305,7 +306,7 @@ struct StickDatabaseStamp
         }
         out.present = true;
         out.size = std::filesystem::file_size(file, ec);
-        out.modified = std::filesystem::last_write_time(file, ec);
+        out.modified = seabass::infrastructure::lastWriteTime(file, ec);
         std::ifstream in(file, std::ios::binary);
         std::string head(headBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(headBytes));

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/flat_json.hpp"
@@ -118,7 +119,7 @@ FileStat statFile(const std::string &utf8Path)
     if (ec) {
         return out;
     }
-    const auto mtime = std::filesystem::last_write_time(path, ec);
+    const auto mtime = seabass::infrastructure::lastWriteTime(path, ec);
     if (ec) {
         return out;
     }

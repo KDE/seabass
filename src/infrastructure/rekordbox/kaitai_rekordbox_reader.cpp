@@ -15,6 +15,7 @@
 #include <unordered_map>
 
 #include "domain/local_restore.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
@@ -316,7 +317,7 @@ std::optional<std::int64_t> analysisFileModifiedAt(const std::string &pioneerRoo
     // narrow test targets that list their own sources, and the walker
     // would drag its directory reader in with it.
     std::error_code ec;
-    const auto written = std::filesystem::last_write_time(
+    const auto written = seabass::infrastructure::lastWriteTime(
         pathFromUtf8(pioneerRoot) / pathFromUtf8(anlzRelativePath(analyzePath, /*wantExt=*/true)), ec);
     if (ec) {
         return std::nullopt;

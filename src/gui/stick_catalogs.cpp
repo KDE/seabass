@@ -9,6 +9,7 @@
 #include <filesystem>
 
 #include "gui/library_catalog_cache.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -155,7 +156,7 @@ std::int64_t catalogsLastModified(const std::string &libraryPath)
     const fs::path oneLibrary = root / "PIONEER" / "rekordbox" / "exportLibrary.db";
     for (const fs::path &candidate : {oneLibrary, fs::path(oneLibrary) += "-wal"}) {
         std::error_code ec;
-        const fs::file_time_type written = fs::last_write_time(candidate, ec);
+        const fs::file_time_type written = seabass::infrastructure::lastWriteTime(candidate, ec);
         if (ec) {
             continue;  // absent, or unreadable: not a date, so not an answer
         }

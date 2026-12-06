@@ -4,6 +4,7 @@
 
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/paths/file_times.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -74,7 +75,7 @@ AnlzFile AnlzFile::readRaw(const std::string &path)
     result.m_sourcePath = path;
     std::error_code ec;
     result.m_sourceFileSize = fs::file_size(pathFromUtf8(path), ec);
-    result.m_sourceMtime = fs::last_write_time(pathFromUtf8(path), ec);
+    result.m_sourceMtime = seabass::infrastructure::lastWriteTime(pathFromUtf8(path), ec);
     return result;
 }
 
@@ -116,7 +117,7 @@ void AnlzFile::writeRaw(const std::string &path) const
     if (!m_sourcePath.empty() && path == m_sourcePath) {
         std::error_code ec;
         auto currentSize = fs::file_size(pathFromUtf8(path), ec);
-        auto currentMtime = fs::last_write_time(pathFromUtf8(path), ec);
+        auto currentMtime = seabass::infrastructure::lastWriteTime(pathFromUtf8(path), ec);
         if (ec || currentSize != m_sourceFileSize || currentMtime != m_sourceMtime) {
             throw std::runtime_error(path + " changed on disk since it was read: refusing to overwrite it with a stale copy");
         }

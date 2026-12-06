@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "domain/track.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -641,7 +642,7 @@ int main()
 
         OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
 
-        const auto originalMtime = fs::last_write_time(dbPath);
+        const auto originalMtime = seabass::infrastructure::lastWriteTime(dbPath);
         const auto originalSize = fs::file_size(dbPath);
         const std::string originalBytes = readWholeFile(dbPath);
 
@@ -653,11 +654,11 @@ int main()
             db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(pathToUtf8(dbPath)));
             db.exec("UPDATE content SET title = 'Xest Track' WHERE content_id = 1;");
         }
-        fs::last_write_time(dbPath, originalMtime);
+        seabass::infrastructure::setLastWriteTime(dbPath, originalMtime);
 
         const std::string tamperedBytes = readWholeFile(dbPath);
         assert(fs::file_size(dbPath) == originalSize);            // size blind
-        assert(fs::last_write_time(dbPath) == originalMtime);     // mtime blind
+        assert(seabass::infrastructure::lastWriteTime(dbPath) == originalMtime);     // mtime blind
         assert(tamperedBytes != originalBytes);                   // content genuinely changed
 
         std::string message;

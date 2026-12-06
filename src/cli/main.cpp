@@ -86,6 +86,7 @@
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/utc_timestamp.hpp"
 
 #ifdef SEABASS_HAVE_QT_AUDIO
@@ -1349,7 +1350,10 @@ int runBackupsCommand(bool wantRekordbox, bool wantEngine, const std::optional<s
 
 std::chrono::system_clock::time_point fileMtime(const std::string &path)
 {
-    return seabass::infrastructure::toSystemClock(std::filesystem::last_write_time(path));
+    // As the app reads it (#218): under MinGW finer than whole seconds,
+    // so the CLI's newer-wins decides as the GUI's does.
+    return seabass::infrastructure::toSystemClock(
+        seabass::infrastructure::lastWriteTime(std::filesystem::path(path)));
 }
 
 std::string describeCues(const std::vector<seabass::domain::CuePoint> &cues)

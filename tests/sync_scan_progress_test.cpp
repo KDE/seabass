@@ -65,6 +65,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/sync_controller.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -446,12 +447,13 @@ void staleCase(const fs::path &fixture, const fs::path &stick)
     // export.pdb rewritten with one byte more and its modification time
     // put back: what a quick rewrite looks like on a FAT32 stick.
     const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
-    const fs::file_time_type modified = fs::last_write_time(pdb);
+    const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(pdb);
     {
         std::ofstream extra(pdb, std::ios::binary | std::ios::app);
         extra << ' ';
     }
-    fs::last_write_time(pdb, modified);
+    seabass::infrastructure::setLastWriteTime(pdb, modified);
+    assert(seabass::infrastructure::lastWriteTime(pdb) == modified && "the time is put back exactly");
     // Every catalog to be read again.
     auto &cache = LibraryCatalogCache::instance();
     cache.invalidate("rekordbox", seabass::pathToUtf8(stick / "PIONEER"));

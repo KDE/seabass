@@ -26,6 +26,7 @@
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "domain/library_fingerprint.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
@@ -332,7 +333,7 @@ int main()
         const fs::path db = Fixture::mdb(f.target);
         const std::optional<sb::DbSetFingerprint> before = sb::fingerprintDbSet(db);
         const std::string bytesBefore = readFile(db);
-        const fs::file_time_type mtimeBefore = fs::last_write_time(db);
+        const fs::file_time_type mtimeBefore = seabass::infrastructure::lastWriteTime(db);
         sqlite3 *handle = nullptr;
         assert(sqlite3_open(seabass::pathToUtf8(db).c_str(), &handle) == SQLITE_OK);
         assert(sqlite3_exec(handle, "UPDATE Track SET path = 'Contents/A.mp3' WHERE path = 'Contents/a.mp3'", nullptr,
@@ -347,7 +348,8 @@ int main()
             std::ofstream out(db, std::ios::binary | std::ios::trunc);
             out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         }
-        fs::last_write_time(db, mtimeBefore);
+        seabass::infrastructure::setLastWriteTime(db, mtimeBefore);
+        assert(seabass::infrastructure::lastWriteTime(db) == mtimeBefore && "the time is put back exactly");
         assert(sb::fingerprintDbSet(db) == before && "the fingerprint cannot see this change");
         f.expect(f.target, f.source, State::BehindBackup, Kind::DiskBackup, false, "after a same-size change in place");
         const CloneStickPreview preview = CloneStick::preview(f.options);

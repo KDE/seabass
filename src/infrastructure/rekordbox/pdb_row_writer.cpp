@@ -4,6 +4,7 @@
 
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/pdb_row_encoding.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
@@ -1075,7 +1076,7 @@ PdbRowWriter::PdbRowWriter(std::string pdbPath, Format format)
 {
     validateLooksLikeRealPdb(m_buffer);
     m_originalFileSize = fs::file_size(pathFromUtf8(m_pdbPath));
-    m_originalMtime = fs::last_write_time(pathFromUtf8(m_pdbPath));
+    m_originalMtime = seabass::infrastructure::lastWriteTime(pathFromUtf8(m_pdbPath));
     // Checksummed here, before any edit method mutates m_buffer in
     // place -- this is the pristine baseline commit() re-derives a fresh
     // on-disk read against, never m_buffer's later (edited) state.
@@ -4723,7 +4724,7 @@ bool PdbRowWriter::commit()
     // and catch the common case without reading the whole file again.
     std::error_code statEc;
     auto currentSize = fs::file_size(pathFromUtf8(m_pdbPath), statEc);
-    auto currentMtime = fs::last_write_time(pathFromUtf8(m_pdbPath), statEc);
+    auto currentMtime = seabass::infrastructure::lastWriteTime(pathFromUtf8(m_pdbPath), statEc);
     bool statMismatch = statEc || currentSize != m_originalFileSize || currentMtime != m_originalMtime;
     bool checksumMismatch = true;
     try {

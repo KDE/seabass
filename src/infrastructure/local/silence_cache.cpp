@@ -13,6 +13,7 @@
 #include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -91,7 +92,7 @@ FileStat statFile(const std::string &path)
     if (ec) {
         return out;
     }
-    auto mtime = std::filesystem::last_write_time(path, ec);
+    auto mtime = seabass::infrastructure::lastWriteTime(path, ec);
     if (ec) {
         return out;
     }

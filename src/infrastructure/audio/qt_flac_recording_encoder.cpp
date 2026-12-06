@@ -36,6 +36,7 @@
 #include "infrastructure/audio/ffmpeg_audio_reader.hpp"
 #endif
 #include "infrastructure/audio/flac_stream_info.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/audio/qt_decoder_start.hpp"
 #include "infrastructure/audio/recording_file_steps.hpp"
 #include "infrastructure/audio/wav_pcm_file.hpp"
@@ -366,7 +367,7 @@ private:
             return refuse("there is no QCoreApplication, and the encoder needs an event loop");
         }
         std::error_code ec;
-        m_wavModified = fs::last_write_time(longPathSafe(m_wavPath), ec);
+        m_wavModified = seabass::infrastructure::lastWriteTime(longPathSafe(m_wavPath), ec);
         if (ec) {
             return refuse("it could not be read");
         }
@@ -1071,7 +1072,7 @@ private:
         // The WAV as it is now: one written to meanwhile is not the
         // recording that was compared.
         std::error_code ec;
-        const fs::file_time_type modifiedNow = fs::last_write_time(longPathSafe(m_wavPath), ec);
+        const fs::file_time_type modifiedNow = seabass::infrastructure::lastWriteTime(longPathSafe(m_wavPath), ec);
         if (ec || modifiedNow != m_wavModified) {
             return fail("the WAV changed while it was encoded");
         }

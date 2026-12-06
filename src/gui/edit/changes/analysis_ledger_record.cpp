@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -140,7 +141,7 @@ void setBeforeLedgerGridReadForTesting(std::function<void(const std::string &dat
 std::optional<std::int64_t> fileMtimeUnixOf(const std::string &file)
 {
     std::error_code ec;
-    const auto written = fs::last_write_time(infrastructure::longPathSafe(pathFromUtf8(file)), ec);
+    const auto written = seabass::infrastructure::lastWriteTime(infrastructure::longPathSafe(pathFromUtf8(file)), ec);
     if (ec) {
         return std::nullopt;
     }

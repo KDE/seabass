@@ -650,6 +650,7 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_backup/archive_updater.cpp
     src/infrastructure/stick_backup/archive_recovery.cpp
     src/infrastructure/long_paths.cpp
+    src/infrastructure/paths/file_times.cpp
     src/infrastructure/fs_remove.cpp
     src/infrastructure/no_replace_rename.cpp
     src/infrastructure/stick_backup/stick_tree_walker.cpp
@@ -815,6 +816,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
     src/infrastructure/long_paths.cpp
+    src/infrastructure/paths/file_times.cpp
     src/infrastructure/paths/seabass_paths.cpp
     src/infrastructure/rekordbox/anlz_cue_codec.cpp
     src/infrastructure/rekordbox/anlz_analysis_merge.cpp

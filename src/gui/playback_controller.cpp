@@ -4,6 +4,7 @@
 
 #include "playback_controller.hpp"
 #include "gui/track_analysis_cache.hpp"
+#include "infrastructure/paths/file_times.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -872,7 +873,7 @@ PlaybackController::anlzIndexFor(const QString &pioneerRoot) const
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path pdb = pathFromUtf8(pioneerRoot.toStdString()) / "rekordbox" / "export.pdb";
-    const auto modified = fs::last_write_time(pdb, ec);
+    const auto modified = seabass::infrastructure::lastWriteTime(pdb, ec);
     if (ec) {
         m_anlzIndexes.erase(pioneerRoot);
         return nullptr;

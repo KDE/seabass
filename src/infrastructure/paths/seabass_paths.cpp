@@ -4,6 +4,7 @@
 
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -250,7 +251,7 @@ const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &fold
             // as on FAT32 and exFAT (which fold case, so "one file" is the
             // answer there anyway), the kept listing answers.
             std::error_code ec;
-            const fs::file_time_type modified = fs::last_write_time(folder, ec);
+            const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(folder, ec);
             if (!ec
                 && infrastructure::toSystemClock(modified) + std::chrono::seconds(2) <= known->second.listedAt) {
                 return known->second.names;

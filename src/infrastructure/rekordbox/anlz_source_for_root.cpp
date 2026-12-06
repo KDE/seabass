@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "infrastructure/local/browsed_backup_root.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_anlz_source.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -45,7 +46,7 @@ std::shared_ptr<AnlzByteSource> openArchiveSource(const std::string &archivePath
     if (ec) {
         return nullptr;
     }
-    const auto mtime = fs::last_write_time(archive, ec);
+    const auto mtime = seabass::infrastructure::lastWriteTime(archive, ec);
     if (ec) {
         return nullptr;
     }

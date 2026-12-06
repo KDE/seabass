@@ -14,6 +14,7 @@
 #include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -181,7 +182,7 @@ std::optional<CachedAudioAlignmentProbe::FileState> CachedAudioAlignmentProbe::s
     if (ec) {
         return std::nullopt;
     }
-    const auto mtime = std::filesystem::last_write_time(fsPath, ec);
+    const auto mtime = seabass::infrastructure::lastWriteTime(fsPath, ec);
     if (ec) {
         return std::nullopt;
     }

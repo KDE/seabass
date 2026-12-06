@@ -24,6 +24,7 @@
 #include <stdexcept>
 
 #include "application/path_key.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "domain/import_field_checks.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -439,7 +440,7 @@ OneLibraryCueWriter::OneLibraryCueWriter(std::string pioneerRoot, std::optional<
     m_dbFile = pathFromUtf8(m_dbPath);
     std::error_code ec;
     m_originalFileSize = fs::file_size(m_dbFile, ec);
-    m_originalMtime = fs::last_write_time(m_dbFile, ec);
+    m_originalMtime = seabass::infrastructure::lastWriteTime(m_dbFile, ec);
     if (ec) {
         throw std::runtime_error("onelibrary: " + m_dbPath + " does not exist, check existsFor() first");
     }
@@ -464,7 +465,7 @@ void OneLibraryCueWriter::checkNotStale() const
 {
     std::error_code statEc;
     auto currentSize = fs::file_size(m_dbFile, statEc);
-    auto currentMtime = fs::last_write_time(m_dbFile, statEc);
+    auto currentMtime = seabass::infrastructure::lastWriteTime(m_dbFile, statEc);
     bool statMismatch = statEc || currentSize != m_originalFileSize || currentMtime != m_originalMtime;
     bool checksumMismatch = computeChecksum() != m_originalChecksum;
     if (statMismatch || checksumMismatch) {
@@ -477,7 +478,7 @@ void OneLibraryCueWriter::refreshStalenessBaseline()
 {
     std::error_code refreshEc;
     m_originalFileSize = fs::file_size(m_dbFile, refreshEc);
-    m_originalMtime = fs::last_write_time(m_dbFile, refreshEc);
+    m_originalMtime = seabass::infrastructure::lastWriteTime(m_dbFile, refreshEc);
     m_originalChecksum = computeChecksum();
 }
 

@@ -4,6 +4,7 @@
 
 #include "media_controller.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "library_access.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -534,12 +535,12 @@ MediaController::CatalogStamp MediaController::catalogStampOf(const application:
     std::error_code ec;
     if (stick.rekordboxPath) {
         const std::filesystem::path pdb = pathFromUtf8(*stick.rekordboxPath) / "rekordbox" / "export.pdb";
-        stamp.pdbTime = std::filesystem::last_write_time(pdb, ec);
+        stamp.pdbTime = seabass::infrastructure::lastWriteTime(pdb, ec);
         stamp.pdbSize = ec ? 0 : std::filesystem::file_size(pdb, ec);
     }
     if (stick.enginePath) {
         const std::filesystem::path db = pathFromUtf8(*stick.enginePath) / "Database2" / "m.db";
-        stamp.dbTime = std::filesystem::last_write_time(db, ec);
+        stamp.dbTime = seabass::infrastructure::lastWriteTime(db, ec);
         stamp.dbSize = ec ? 0 : std::filesystem::file_size(db, ec);
     }
     return stamp;

@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "gui/future_result.hpp"
@@ -138,7 +139,7 @@ std::shared_ptr<const DamagedAudioLedgerRead> ledgerOf(const std::string &root, 
     if (ec) {
         return nullptr;
     }
-    const fs::file_time_type written = fs::last_write_time(file, ec);
+    const fs::file_time_type written = seabass::infrastructure::lastWriteTime(file, ec);
     if (ec) {
         return nullptr;
     }
