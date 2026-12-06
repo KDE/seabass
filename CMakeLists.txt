@@ -2281,6 +2281,14 @@ if(TARGET seabass_edit)
         ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick)
 endif()
 
+# Not a test: how long a backup run keeps 5,000 tracks' analyses, and at
+# what cost in memory and disk (#149). Run by hand.
+if(NOT WIN32)
+    add_executable(metadata_analysis_backup_benchmark tests/metadata_analysis_backup_benchmark.cpp)
+    target_include_directories(metadata_analysis_backup_benchmark PRIVATE src tests)
+    target_link_libraries(metadata_analysis_backup_benchmark PRIVATE seabass_core)
+endif()
+
 # The same on a whole small stick with rekordbox's real detailed and colour
 # waveforms and the audio files: every waveform check compares columns.
 add_test(NAME metadata_analysis_backup_detailed_test COMMAND metadata_analysis_backup_test

@@ -44,11 +44,16 @@ library.
 | title, artist, filename, duration, bpm, key | identity, and what a browse view has to show |
 | cover art | asked for explicitly, and it makes the browse view legible |
 | stick-relative path | for display, and to say where a copy was last seen. Nothing is matched on it |
+| each library's beat grid and waveforms (#149) | a grid the DJ set by hand is authored, and Analyse again or Copy Beat Grids can replace it; see "Beat grids and waveforms" |
 
-Deliberately **not** stored: waveforms, beat grids, analysis files,
-audio. All of it is derived from the audio file, all of it is large, and
-none of it is the DJ's work. `docs/anonymized-export.md` draws the same
-line for the same reason.
+Deliberately **not** stored: audio, and anything of an analysis beyond
+what a library's own files and rows hold. The analyses were left out
+until #149: they are derived from the audio file and large, and most of
+them are nobody's work. But the grid a DJ fixed by hand is work, and the
+only copy is on the stick, where Seabass itself may replace it; so they
+are kept now, apart from the rows, as files, and a run can leave the
+large part out (see below). `docs/anonymized-export.md` still leaves
+them out of an anonymised export.
 
 Cover art is content-addressed: the image is copied to
 `~/Seabass/metadata/artwork/<sha256>.<ext>` and the row stores the hash.
@@ -59,8 +64,9 @@ twice.
 ## Where it lives
 
 ```
-~/Seabass/metadata/metadata.db          the store
-~/Seabass/metadata/artwork/<sha>.jpg    cover art, content-addressed
+~/Seabass/metadata/metadata.db              the store
+~/Seabass/metadata/artwork/<sha>.jpg        cover art, content-addressed
+~/Seabass/metadata/analysis/<ab>/<sha>.z    beat grids and waveforms, content-addressed (#149)
 ```
 
 `~/Seabass` is `paths::localRoot()`, which honours the user's preference
@@ -266,12 +272,124 @@ list, the counts and the staging cannot disagree about it
 (`tests/metadata_restore_test.cpp` cases 15 to 17,
 `tests/metadata_restore_proposal_model_test.cpp` case 5).
 
+## Beat grids and waveforms (#149)
+
+What a run keeps, per track and per library, beside the row:
+
+| Library | Kept | Read from |
+|---|---|---|
+| rekordbox (export.pdb) | the .DAT, .EXT and .2EX the row names, whole; the row's tempo | `CatalogRowRef::analysisFile`, `bpm` |
+| OneLibrary (exportLibrary.db) | the same, of the files its own row names (they may be other files than export.pdb's) | the same |
+| Engine (m.db) | the row's analysis columns as SQLite stores them, its overview file, and whether it carries the mark of Engine's rekordbox import (#50) | `EngineAnalysisRowAccess` |
+
+Kept as the stick holds them, not decoded: putting back needs no
+encoder, and every waveform variant goes back, the ones Seabass does not
+draw too. Code: `infrastructure/local/analysis_backup.{hpp,cpp}` (read
+and put back), `metadata_analysis_backup.{hpp,cpp}` (the run),
+`MetadataStore` (the records), `gui/edit/changes/
+restore_backed_up_analysis_change.{hpp,cpp}` (the restore, a staged
+change).
+
+**Records.** Each different analysis of a library seen for a row is a
+record, never overwritten: a backup after Analyse again replaced the
+DJ's grid keeps the grid an earlier one took. A record's identity is its
+parts, the row tempo, the mark and the audio file's size; the same
+analysis seen again only becomes the newest again. A record kept while
+the audio's size was not known takes it on the first run that knows it.
+Parts are files named by the SHA-256 of their bytes (deflated, the
+length first), written once however many tracks, sticks and runs carry
+them, and checked against their name whenever a record is about to name
+one: a damaged part is written again. A record whose part is missing or
+damaged reads back as Damaged (`AnalysisLookup`), never as an older
+record in its place.
+
+**Schema.** Two tables, `analyses` and `analysis_parts`, added with
+`CREATE TABLE IF NOT EXISTS` and no version of their own: the store stays
+at 4, so every shipped Seabass opens a store this one wrote, and this one
+gives a 1.0.x store the tables with its rows intact
+(`metadata_analysis_backup_test`'s store cases). A row deleted takes its
+records with it (ON DELETE CASCADE); the parts no record names any more
+are swept at the end of each run, only once an hour old, so a run in
+another process keeps the parts it has not named yet.
+
+**A run.** After the rows are stored, in the same Save, one tick a track
+(`runStoreTask`). Each part is written as it comes, under a name of its
+own and renamed into place; at the end one flush of the filesystem
+(`flushFilesystemOf`, else one fsync per file) and then every record in
+one transaction. A run that fails or is not committed takes away the
+parts it wrote that no record names. A rekordbox or OneLibrary set whose
+files have the same place, size and modification time (within FAT's
+2 s) as at the newest record, and whose row tempo and audio size are the
+same, is not read again. Nothing is held in memory but the records'
+names.
+
+**Choices, each a constant in `analysis_backup.hpp` so it can turn**
+(the open questions of the design note; Sebastian's answers pending):
+
+| Constant | Default | What it decides |
+|---|---|---|
+| `BackUpDetailedWaveformsByDefault` (setting `metadataBackup/detailedWaveforms`) | on | the .EXT and .2EX, most of the size, are kept; off, a restore onto a track with an .EXT is refused (next row) |
+| `RefuseWhereBackupLacksAPart` | on | a restore never leaves two analyses mixed: a stick file of the set the backup lacks (Engine's overview file too) refuses it; nothing is deleted to make them match |
+| `RestoreKeptCueListsWithoutCues` | off | a set whose files are gone goes back without the kept cue lists unless the cues go back in the same restore |
+| `RestoreOntoAnotherAudioSize` | off | an analysis of another encoding (another size, an ID3 edit too), or of an unknown size, is not put back |
+| `RestoreRowTempoOnlyWhereItFollowsTheGrid` | on | a row's tempo goes back only where it is its current grid's tempo; one set by hand since stays. The key is not kept |
+| `SkipAnalysisFilesUnchangedSinceLastRun` | on | the skip above |
+| `KeepTheDatWhereASiblingIsDamaged` | on | a damaged .EXT or .2EX is left out and named, the .DAT kept |
+
+The whole feature has its own setting too
+(`metadataBackup/beatGridsAndWaveforms`, on).
+
+**Putting back.** rekordbox and OneLibrary: the kept sections with the
+stick's cue lists (the DJ's, restored or not on their own) and the
+stick's PPTH (an export since may have moved the audio), every file of
+the set written beside first and then moved into place, a failure part
+way moving back what moved: all of the set or none. Engine: through
+`LibdjinteropEngineCueWriter::putBackAnalysis()`, the overview file
+first and then the columns in one transaction (a failure puts the file
+back); a grid kept from a marked row onto a row that still carries the
+mark goes as it is, the mark kept; onto a row the player has loaded since
+it is moved onto Engine's timeline by the file's lead-in first (refused
+where that is not known); a grid on Engine's timeline onto a marked row
+takes the mark off and moves its cues, as every grid write does.
+
+The restore is `RestoreBackedUpAnalysisChange`, a staged change: the
+save backs up every analysis file, export.pdb, exportLibrary.db, m.db
+and both ledgers first, so Undo Last Save puts back every byte
+(`restore_backed_up_analysis_change_test`). After the commit the
+analysis ledger keeps a library's grid as Seabass's only where the grid
+put back is the one it records, and the beat grid ledger lets go of the
+track where Engine's grid is not its own any more. The Restore Metadata
+page does not offer it yet.
+
+**What it costs.** `metadata_analysis_backup_benchmark` (built with the
+tests, run by hand) on miro, 6 December 2026, a Release build, the
+machine heavily loaded (load average 50 to 70 on 16 cores): a stick of
+5,000 synthetic six-minute tracks, each a .DAT, .EXT and .2EX built by
+`buildAnlzFiles()` from a random waveform of its own (1,649 MB of
+analysis files, about 330 kB a track), each named by an export.pdb and a
+OneLibrary row, plus the anonymised library's 1,469 Engine rows (257 of
+them analysed).
+
+| | First run | Second run, nothing changed |
+|---|---|---|
+| time | 144 s (101 s CPU) | 0.5 s |
+| records | 10,257 added | 10,000 sets skipped, 257 Engine rows read, none added |
+| parts written | 15,235 files, 1,360 MB | none |
+| metadata.db | 11.8 MB (with the 6,469 rows) | same |
+| peak memory of the process | 43 MB | 43 MB |
+
+Random waveforms are the worst case for deflate (the store is 82% of the
+stick); a real track's waveforms are smoother and keep smaller. The CPU
+goes into deflate and SHA-256: where a first run is too slow, a faster
+deflate level for the waveforms is the lever. A Debug build takes
+about three times as long.
+
 ## Waveforms on the rows
 
 An opened row on either page shows the track's waveform with its cue
 positions on it, which answers "where are these cues" better than a list
-of timestamps. The store holds no waveform and must not start to (see
-"What would make this wrong"), so the picture comes from a stick's own
+of timestamps. The rows draw it from a stick, not the store (the store's
+analyses are for putting back), so the picture comes from a stick's own
 analysis through `PlaybackController::waveformFor()`: the stick being
 backed up on the backup page, the stick being restored to on the restore
 page. The store's own browse list has no stick behind it. Wherever there
@@ -388,8 +506,11 @@ save rather than the log saying so after it:
 
 ## What would make this wrong
 
-- Storing waveforms or analysis files. It is a metadata store; the moment
-  it holds derived binary data it is a slow, partial stick backup.
+- Storing analyses inside the database, or as anything but the stick's
+  own bytes. #149 keeps them as content-addressed files beside it, each
+  read and written once, a run skipping what did not change: the store
+  stays a metadata store that also keeps the grids a DJ may lose, not a
+  slow, partial stick backup.
 - Keying tracks by path. The feature exists so metadata survives the
   stick, and a path is a fact about a stick.
 - Writing to the stick outside the edit session. Every other write path
