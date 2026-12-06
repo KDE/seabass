@@ -22,6 +22,7 @@
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
@@ -264,6 +265,15 @@ std::vector<BackupTarget> ReanalyseTrackChange::filesToBackup(SaveContext &) con
             targets.push_back({kept, Label, true});
         }
         targets.push_back({beatGridLedgerFileOf(stickRoot), Label, true});
+    }
+    // Where the track's cues were first (#192), written before they move.
+    {
+        domain::Track file;
+        file.filePath = m_audioFile;
+        const std::string catalog = pioneer.empty() ? m_enginePath.toStdString() : pioneer;
+        if (const std::string origins = cueOriginsFileOf(catalog, file); !origins.empty()) {
+            targets.push_back({origins, Label, true});
+        }
     }
     // The analysis ledger, which the save adds this track's analysis to.
     if (m_analysis && m_analysis->provenance) {
@@ -1630,6 +1640,43 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         }
 
         if (cuesMove) {
+            // Where each cue was before Seabass first moved it (#192),
+            // recorded before any cue moves, beside the kept entry's moves
+            // (which Restore original analysis reads): rekordbox's as its
+            // files hold them, Engine's on its own timeline.
+            try {
+                domain::Track file;
+                file.filePath = m_audioFile;
+                if (!deviceLibraryCues.empty()) {
+                    for (const RowCues &row : deviceLibraryRows) {
+                        if (row.sourceId == deviceLibraryCues.front().sourceId) {
+                            recordCueMoves(ctx, pioneer, file, "rekordbox", row.cues, deviceLibraryCues.front().moved,
+                                           "analyse-again");
+                            break;
+                        }
+                    }
+                } else if (oneLibraryCues && !oneLibraryRows.empty()) {
+                    recordCueMoves(ctx, pioneer, file, "onelibrary", oneLibraryRows.front().cues, *oneLibraryCues,
+                                   "analyse-again");
+                }
+                for (const auto &[row, moved] : engineCues) {
+                    const auto before = std::find_if(engineRows.begin(), engineRows.end(),
+                                                      [&](const EngineRow &r) { return r.id == row; });
+                    if (before == engineRows.end()) {
+                        continue;
+                    }
+                    const double shift =
+                        engineAnalysisWriterFor(ctx, *engineSession, stickRoot).cueTimelineShiftMs(std::to_string(row));
+                    recordCueMoves(ctx, m_enginePath.toStdString(), file, "engine",
+                                   onEngineTimeline(before->track.cues, shift), onEngineTimeline(moved, shift),
+                                   "analyse-again");
+                }
+            } catch (const std::exception &e) {
+                return ChangeOutcome::failure(
+                    QStringLiteral("Could not record where the cue points of %1 were first: %2. The save stops here "
+                                   "and puts back what it wrote.")
+                        .arg(subject(), QString::fromUtf8(e.what())));
+            }
             // A move the threshold turned on, not the person, is said to
             // be one.
             if (const int under = std::max(cueSwitch, 0); under > 0) {

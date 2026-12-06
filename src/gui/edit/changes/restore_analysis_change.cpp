@@ -19,6 +19,7 @@
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -528,6 +529,16 @@ std::vector<BackupTarget> RestoreAnalysisChange::filesToBackup(SaveContext &) co
             targets.push_back({kept, Label, true});
         }
         targets.push_back({beatGridLedgerFileOf(stickRoot), Label, true});
+    }
+    // The record of where the track's cues were first (#192): the cues
+    // moved back bring its lines up to date.
+    {
+        domain::Track file;
+        file.filePath = m_audioFile;
+        const std::string catalog = pioneer.empty() ? m_enginePath.toStdString() : pioneer;
+        if (const std::string origins = cueOriginsFileOf(catalog, file); !origins.empty()) {
+            targets.push_back({origins, Label, true});
+        }
     }
     if (auto ledger = analysisLedgerBackupTarget(stickRoot, Label)) {
         targets.push_back(*ledger);
@@ -1202,6 +1213,50 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 for (const std::string &file : anlzFilesOf(dat)) {
                     written.push_back(file);
                 }
+            }
+            // The cue origins record (#192) follows the cues back, before
+            // they move: a line of Analyse again's (or of an earlier move)
+            // that left a cue where it is now gets its new last place. It
+            // never starts a line: the place a cue goes back to is the
+            // one Analyse again found, which a line already holds, and
+            // a line started here would call Analyse again's place the DJ's.
+            try {
+                domain::Track file;
+                file.filePath = m_audioFile;
+                const auto cuesOfRow = [](const std::vector<RowCues> &rows, const std::string &id) {
+                    for (const RowCues &row : rows) {
+                        if (row.sourceId == id) {
+                            return std::optional<std::vector<domain::CuePoint>>(row.cues);
+                        }
+                    }
+                    return std::optional<std::vector<domain::CuePoint>>();
+                };
+                if (!deviceLibraryCues.empty()) {
+                    if (const auto before = cuesOfRow(deviceLibraryRows, deviceLibraryCues.front().first)) {
+                        recordCueMoves(ctx, pioneer, file, "rekordbox", *before, deviceLibraryCues.front().second,
+                                       "restore-analysis", domain::CueOriginLines::ContinueOnly);
+                    }
+                } else if (oneLibraryCues && !oneLibraryRows.empty()) {
+                    recordCueMoves(ctx, pioneer, file, "onelibrary", oneLibraryRows.front().cues, *oneLibraryCues,
+                                   "restore-analysis", domain::CueOriginLines::ContinueOnly);
+                }
+                for (const auto &[row, moved] : engineCues) {
+                    for (const EngineCues &before : engineRows) {
+                        if (before.id != row) {
+                            continue;
+                        }
+                        const double shift = engineAnalysisWriterFor(ctx, *engineSession, stickRoot)
+                                                 .cueTimelineShiftMs(std::to_string(row));
+                        recordCueMoves(ctx, m_enginePath.toStdString(), file, "engine",
+                                       onEngineTimeline(before.cues, shift), onEngineTimeline(moved, shift),
+                                       "restore-analysis", domain::CueOriginLines::ContinueOnly);
+                    }
+                }
+            } catch (const std::exception &e) {
+                return ChangeOutcome::failure(
+                    QStringLiteral("Could not record where the cue points of %1 were first: %2. The save stops here "
+                                   "and puts back what it wrote.")
+                        .arg(subject(), QString::fromUtf8(e.what())));
             }
             if (!deviceLibraryCues.empty()) {
                 infrastructure::rekordbox::RekordboxCueWriter writer(pioneer, sharedAnlzPathIndex(ctx, m_pioneerRoot));

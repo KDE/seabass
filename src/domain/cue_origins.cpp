@@ -120,7 +120,9 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
             out.cues[*line].lastUnix = nowUnix;
             continue;
         }
-        (void)lines;  // #192: not written yet
+        if (lines == CueOriginLines::ContinueOnly) {
+            continue;
+        }
         CueOrigin added;
         added.library = library;
         added.origin = asOrigin(from);
