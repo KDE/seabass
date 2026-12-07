@@ -145,6 +145,31 @@ TestCase {
         tryCompare(dialog, "opened", false);
     }
 
+    // Cancel sits under the warning not to remove the stick, not over it,
+    // also where the warning wraps, and both are inside the dialog.
+    function test_writeProgressDialogCancelIsUnderTheWarning_data() {
+        return [{tag: "full width", width: 520}, {tag: "narrow, the warning wraps", width: 240}];
+    }
+    function test_writeProgressDialogCancelIsUnderTheWarning(row) {
+        const session = createTemporaryObject(sessionComponent, testCase);
+        const dialog = createTemporaryObject(writeProgressComponent, testCase, {session: session, width: row.width});
+        session.writeLabel = "The Age Of Love (Charlotte de Witte & Enrico Sangiuliano Remix), The Age Of Love";
+        session.writeCurrent = 5;
+        session.writeTotal = 31;
+        session.writing = true;
+        tryCompare(dialog, "opened", true);
+        waitForPolish(testCase.Window.window);
+        const bottomOf = (item) => item.mapToItem(null, 0, item.height).y;
+        const warning = findByObjectName(dialog, "stickWarning");
+        const cancel = findByObjectName(dialog, "cancelButton");
+        const cancelTop = cancel.mapToItem(null, 0, 0).y;
+        verify(warning.height > 0);
+        verify(cancelTop >= bottomOf(warning), "Cancel from " + cancelTop + ", the warning to " + bottomOf(warning));
+        verify(bottomOf(cancel) <= bottomOf(dialog.background), "Cancel is inside the dialog");
+        session.writing = false;
+        tryCompare(dialog, "visible", false);
+    }
+
     // The dialog keeps its size through a save: one line for what is
     // being written, however long the track's name, and a count line that
     // stays in place when a phase has nothing to count. It used to wrap a

@@ -886,6 +886,7 @@ Page {
         }
 
         StickWriteWarning {
+            objectName: "restoreStickWarning"
             Layout.fillWidth: true
             visible: root.restoring
             text: "Do not remove the drive until this finishes."

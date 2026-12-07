@@ -597,6 +597,27 @@ TestCase {
                   "a short dialog has no scroll bar");
     }
 
+    // Cancel is under the warning not to remove the drive, and both are
+    // inside the card, with everything the progress can say.
+    function test_cancelIsUnderTheWarning_data() {
+        return [{tag: "wide", width: 880}, {tag: "narrow", width: 360}];
+    }
+    function test_cancelIsUnderTheWarning(row) {
+        const page = makePage([makeDisk({})], {busy: true, restoring: true, phase: "writing", filesDone: 1150,
+            filesTotal: 1161, bytesDone: 24 * 1024 * 1024 * 1024, bytesTotal: 25 * 1024 * 1024 * 1024,
+            bytesPerSecond: 30 * 1024 * 1024, etaSeconds: 3400,
+            currentFile: "Contents/" + "A very long artist name/".repeat(8) + "Title.mp3"}, {width: row.width});
+        const overlay = findChild(page, "restoreOverlay");
+        compare(overlay.visible, true);
+        waitForPolish(testCase.Window.window);
+        const bottomOf = (item) => item.mapToItem(page, 0, item.height).y;
+        const warning = findChild(overlay, "restoreStickWarning");
+        const cancel = findChild(overlay, "cancelRestoreButton");
+        verify(warning !== null && warning.height > 0);
+        verify(cancel.mapToItem(page, 0, 0).y >= bottomOf(warning), "Cancel is under the warning");
+        verify(bottomOf(cancel) <= bottomOf(findChild(overlay, "transferOverlayCard")), "and inside the card");
+    }
+
     // A report longer than the card: the scroll bar is docked to the right
     // edge over the full height, and the wheel reaches the last line.
     function test_aLongReportScrollsToItsEnd() {

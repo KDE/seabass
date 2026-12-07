@@ -365,4 +365,32 @@ TestCase {
             grabImage(overlay).save(screenshotDir + "/busy-overlay-cancel.png");
         }
     }
+
+    // The overlays that say not to remove the stick and offer Cancel
+    // (Pending Deletions, Recordings, Create Engine Library): the button
+    // is under that text, however it wraps.
+    Component {
+        id: warningOverlayComponent
+        BusyOverlay {
+            height: 380
+            busy: true
+            current: 3
+            total: 40
+            unitName: "recordings"
+            currentItem: "Contents/" + "A very long folder name/".repeat(8) + "Title.mp3"
+            label: "Deleting recordings. Do not remove your USB stick."
+            cancellable: true
+        }
+    }
+    function test_cancelIsUnderTheWarning_data() {
+        return [{tag: "wide", width: 600}, {tag: "narrow", width: 260}];
+    }
+    function test_cancelIsUnderTheWarning(row) {
+        const overlay = createTemporaryObject(warningOverlayComponent, testCase, {width: row.width});
+        waitForPolish(testCase.Window.window);
+        const bottomOf = (item) => item.mapToItem(overlay, 0, item.height).y;
+        const cancel = findChild(overlay, "cancelButton");
+        verify(cancel.mapToItem(overlay, 0, 0).y >= bottomOf(findChild(overlay, "busyOverlayTitle")));
+        verify(bottomOf(cancel) <= overlay.height, "inside the overlay");
+    }
 }
