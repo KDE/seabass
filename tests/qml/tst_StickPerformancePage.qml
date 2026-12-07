@@ -111,6 +111,58 @@ TestCase {
         return all[0];
     }
 
+    Component {
+        id: lockingControllerComponent
+        QtObject {
+            property int retries: 0
+            property bool busy: false
+            property bool anyBusy: false
+            property bool writeBusy: false
+            property bool wearBusy: false
+            property bool needsScratchFiles: false
+            property string errorMessage: ""
+            property string writeErrorMessage: ""
+            property string wearErrorMessage: ""
+            property string measuredAt: ""
+            property string measureLabel: ""
+            property int measureCurrent: 0
+            property int measureTotal: 0
+            property real wearBytesDone: 0
+            property real wearBytesTotal: 0
+            property real wearFilesDone: 0
+            property real wearFilesTotal: 0
+            property var filesystemInfo: ({})
+            property var measurement: ({})
+            property var score: ({})
+            property var advisories: []
+            property var facts: ({})
+            property var trend: ({})
+            property var writeMeasurement: ({})
+            property var writeEstimate: ({})
+            property var wearCheck: ({})
+            property var wearAssessment: ({})
+            signal lockRefused(var holder, string libraryId)
+            function measure() {}
+            function retryLockedAction() { ++retries; }
+        }
+    }
+
+    // Another Seabass has the stick (#231): the lock dialog, as for every
+    // other write, and Remove Lock runs the refused test.
+    function test_aLockedStickOffersRemoveLock() {
+        const c = createTemporaryObject(lockingControllerComponent, testCase);
+        const page = makePage(c);
+        const dialog = findChild(page, "lockedDialog");
+        verify(dialog !== null);
+        c.lockRefused({hostname: "frame", pid: 1, stickLabel: "T"}, "lib-performance-locked");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.libraryId, "lib-performance-locked");
+        dialog.removeLockRequested();
+        compare(c.retries, 1);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
     function test_measuresOnOpen() {
         var c = fakeController(false, false);
         var page = makePage(c);

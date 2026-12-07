@@ -20,7 +20,8 @@ namespace seabass::gui
 // restore, a clone, a format) holds for its duration. One operation can
 // touch more than one library at once (a clone reads the source stick,
 // whose archive on disk it updates, and writes the target stick), so
-// this holds a list and takes all or none.
+// this holds a list and takes all or none. Also taken shared, by a task
+// that only reads the stick for long (a recording being kept, #231).
 //
 // GUI thread only, like EditSessionRegistry.
 class DirectWriteHold
@@ -35,12 +36,14 @@ public:
     // there is one definition of what a refusal is and one place that
     // decides whether it has anything to show (Refusal::showsLockedDialog).
     using Refusal = EditSessionRegistry::Refusal;
+    using Kind = EditSessionRegistry::HoldKind;
 
     // Takes the edit lock of every id (empty ids are skipped: a blank
-    // drive has no library), each exclusive: while one is held, no other
-    // direct write of the same library runs in this process (#170). On
-    // the first refusal every lock taken so far is given back and the
-    // refusal is returned; nothing is held.
+    // drive has no library), each of `kind`, which says what it keeps out
+    // of this process and is refused beside (EditSessionRegistry::HoldKind;
+    // exclusive unless told otherwise, #170). On the first refusal every
+    // lock taken so far is given back and the refusal is returned; nothing
+    // is held.
     // `retry` is kept for retryLockedAction().
     // `writePaths` and `expectedStrongIds`, when given, pair with
     // `libraryIds` by index: where the write goes on that library's stick,
@@ -53,7 +56,7 @@ public:
     // the key the library's edit session uses.
     std::optional<Refusal> acquire(const QStringList &libraryIds, const QString &stickLabel,
                                    std::function<void()> retry = {}, const QStringList &writePaths = {},
-                                   const QStringList &expectedStrongIds = {});
+                                   const QStringList &expectedStrongIds = {}, Kind kind = Kind::Exclusive);
     void release();
     bool held() const { return !m_held.isEmpty(); }
 
@@ -64,6 +67,7 @@ public:
     {
         auto next = std::make_unique<DirectWriteHold>();
         next->m_held = std::move(m_held);
+        next->m_kind = m_kind;
         m_held.clear();
         return next;
     }
@@ -77,6 +81,7 @@ public:
 
 private:
     QStringList m_held;
+    Kind m_kind = Kind::Exclusive;  // of every lock in m_held
     QString m_refusedLibraryId;
     std::function<void()> m_retry;
 };

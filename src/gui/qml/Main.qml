@@ -187,7 +187,7 @@ ApplicationWindow {
 
     // A direct writer (backup, clone, restore, format, ...) was refused,
     // because the library is a stick backup being browsed or another
-    // task of this window is writing to it. Shown here, registry-level,
+    // task of this window is using it. Shown here, registry-level,
     // because the refusal can come from any page.
     DirectWriteRefusedDialog {}
     Connections {

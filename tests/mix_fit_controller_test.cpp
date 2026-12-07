@@ -658,6 +658,24 @@ void aHeldInProcessRefusalStaysSilentHere(Fixture &f)
     removeStick(stick.root);
 }
 
+// A recording being kept from the stick (a shared hold, #231) does not
+// keep the pass off it, as it did not before the keep held anything.
+void listensWhileARecordingIsKept(Fixture &f)
+{
+    const Stick stick = makeStick("seabass_mix_fit_controller_kept");
+    auto controller = f.controller(stick, always(40.0));
+    seabass::gui::DirectWriteHold keep;
+    check(!keep.acquire({stick.library.libraryId}, QString(), {}, {}, {}, seabass::gui::DirectWriteHold::Kind::Shared)
+               .has_value(),
+          "a recording is being kept");
+    controller->listen();
+    check(controller->busy() && controller->problem().isEmpty(),
+          "the pass starts beside it: " + controller->problem().toStdString());
+    check(waitFor([&] { return !controller->busy(); }), "and ends");
+    keep.release();
+    removeStick(stick.root);
+}
+
 // A pulled stick whose mount folder stays behind, empty, with no event
 // said: no save, nothing pruned, no Seabass folder made in its place.
 void aMountFolderLeftBehindIsNoStick(Fixture &f)
@@ -784,6 +802,7 @@ int main(int argc, char **argv)
     noLibraryIdIsRefused(f);
     anotherStickThanTheScannedOneIsRefused(f);
     aHeldInProcessRefusalStaysSilentHere(f);
+    listensWhileARecordingIsKept(f);
     aMountFolderLeftBehindIsNoStick(f);
     aGridThatCannotBeReadIsUnreadable(f);
     theWindowKnowsAPassRuns(f);

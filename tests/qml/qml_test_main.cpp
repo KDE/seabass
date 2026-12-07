@@ -86,7 +86,9 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "gui/library_consistency_controller.hpp"
 #include "gui/scan_controller.hpp"
+#include "gui/keep_recording_controller.hpp"
 #include "gui/recordings_controller.hpp"
+#include "infrastructure/local/local_keep_recording_files.hpp"
 #include "gui/async_request.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/process_end.hpp"
@@ -2201,6 +2203,8 @@ class BrowseFixture : public QObject
     QTemporaryDir m_artDir;
     std::shared_ptr<std::atomic<bool>> m_deletesReleased;
     std::shared_ptr<std::atomic<int>> m_deletesWaiting;
+    std::shared_ptr<std::atomic<bool>> m_keepsReleased;
+    std::shared_ptr<std::atomic<int>> m_keepsWaiting;
 
 public:
     using QObject::QObject;
@@ -2438,6 +2442,44 @@ public:
         seabass::gui::RecordingsController::setDeleteHooksForTesting({});
     }
 
+    // Every job of a KeepRecordingController waits before its first step
+    // until releaseKeeps(), and then fails: it has no encoder.
+    Q_INVOKABLE void holdKeeps()
+    {
+        auto released = std::make_shared<std::atomic<bool>>(false);
+        auto waiting = std::make_shared<std::atomic<int>>(0);
+        m_keepsReleased = released;
+        m_keepsWaiting = waiting;
+        seabass::gui::KeepRecordingController::setPartsForTesting([released, waiting]() {
+            ++*waiting;
+            for (int i = 0; i < 60000 && !released->load(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            --*waiting;
+            seabass::gui::KeepRecordingParts parts;
+            parts.files = std::make_unique<seabass::infrastructure::LocalKeepRecordingFiles>();
+            parts.encoder = std::make_unique<seabass::application::NullRecordingEncoder>();
+            return parts;
+        });
+    }
+    Q_INVOKABLE int keepsWaiting() const { return m_keepsWaiting ? m_keepsWaiting->load() : 0; }
+    Q_INVOKABLE void releaseKeeps()
+    {
+        if (m_keepsReleased) {
+            *m_keepsReleased = true;
+        }
+    }
+    // The real parts again, once no job is inside the stand-in.
+    Q_INVOKABLE void restoreKeeps()
+    {
+        releaseKeeps();
+        if (m_keepsReleased) {
+            QThreadPool::globalInstance()->waitForDone();
+            seabass::gui::KeepRecordingController::setPartsForTesting({});
+            m_keepsReleased.reset();
+        }
+    }
+
     Q_INVOKABLE bool removeFile(const QString &file)
     {
         std::error_code ec;
@@ -2475,6 +2517,7 @@ public:
     {
         releaseCues();
         releaseRecordingDeletes();
+        restoreKeeps();
         m_gate.reset();
         seabass::gui::ScanController::setCatalogCacheForTesting(nullptr);
         if (!m_refusedPdb.empty()) {

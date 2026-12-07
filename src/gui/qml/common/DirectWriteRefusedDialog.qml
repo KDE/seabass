@@ -10,9 +10,9 @@ import SeabassGui
 // Shown at the window's level, registry-wide, because the refusal can
 // come from any page. The words differ per kind of refusal: a browsed
 // backup is read-only, with "Nothing was changed." under the reason; a
-// library another Seabass task of this window is writing to is busy,
-// and the reason already ends with "Nothing was written.", so no second
-// "nothing" line is added.
+// library another Seabass task of this window is using is busy, and the
+// reason already ends with "Nothing was written.", so no second "nothing"
+// line is added.
 MessageDialog {
     id: dialog
     objectName: "directWriteRefusedDialog"

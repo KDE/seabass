@@ -14,6 +14,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -26,6 +27,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/keep_recording.hpp"
+#include "gui/edit/direct_write_hold.hpp"
 
 namespace seabass::gui
 {
@@ -82,6 +84,12 @@ struct KeepRecordingParts
 // whichever stick either is on. `progress` is the job in hand's, 0 to 1,
 // and never goes back within it.
 //
+// A job holds its stick shared while it runs (DirectWriteHold, #231): no
+// format, restore, backup or delete of that stick starts beside it, while
+// a save, the player and closing the window go on as without it. keep()
+// refuses a stick that is busy. A job that waits and finds its stick busy
+// waits on until it is free; another stick's jobs go ahead of it.
+//
 // The app has one, and every stick's Recordings page uses it: each job,
 // outcome and kept copy carries the root of the stick its recording is
 // on, and what a page asks is asked of its stick (hasWorkFor(),
@@ -119,10 +127,11 @@ struct KeepRecordingParts
 // a spin). The encoder answers a cancel within a fraction of a second; the
 // tag writer, which hashes the audio of a long recording twice, cannot be
 // interrupted, and a worker still in it then is left to finish on its own:
-// it uses nothing of this object, and QCoreApplication waits for it at
-// exit. When the tag writer returns, the job sees the cancel before the
-// placing and takes its temporary file away: nothing is kept. A cancel
-// that comes once the FLAC is placed is too late, and the FLAC stays.
+// it uses nothing of this object, keeps the stick's hold until it returns,
+// and QCoreApplication waits for it at exit. When the tag writer returns,
+// the job sees the cancel before the placing and takes its temporary file
+// away: nothing is kept. A cancel that comes once the FLAC is placed is
+// too late, and the FLAC stays.
 class KeepRecordingController : public QObject
 {
     Q_OBJECT
@@ -235,8 +244,8 @@ public:
     // name), artist, title, album, genre, year, folder, keepUnfinished
     // (the person ticked "Keep the audio the file holds" for a recording
     // the player did not finish)}; the cover is the one picked. Starts at once when nothing runs. False, with
-    // errorMessage, when the form's checks refuse it, or when the
-    // recording is being kept or waits to be kept already.
+    // errorMessage, when the form's checks refuse it, when the recording
+    // is being kept or waits to be kept already, or when its stick is busy.
     Q_INVOKABLE bool keep(const QVariantMap &form);
     // A recording of the stick at `stickRoot` is being kept or waits to be.
     Q_INVOKABLE bool hasWorkFor(const QString &stickRoot) const;
@@ -317,6 +326,10 @@ private:
         QString wavKey;
         QString recording;
         application::KeepRecordingRequest request;
+        // The stick as the hold knows it, and its strong id when the form
+        // was for it ("" when it had none).
+        QString libraryId;
+        QString strongId;
     };
     struct CoverPreview
     {
@@ -327,7 +340,15 @@ private:
         QString error;
     };
 
+    // Starts the first job that waits whose stick can be read.
     void startNext();
+    // Takes `hold` shared on a stick; why not, or nullopt.
+    static std::optional<DirectWriteHold::Refusal> holdStick(DirectWriteHold &hold, const QString &libraryId,
+                                                             const QString &stickRoot, const QString &strongId);
+    // Whether a refusal ends by itself, once whoever has the stick is done.
+    static bool isBusy(const DirectWriteHold::Refusal &refusal);
+    // A refusal in words, for the form or a row.
+    static QString refusalText(const DirectWriteHold::Refusal &refusal, const QString &stickRoot);
     void onJobFinished();
     void onCoverPrepared();
     void setError(const QString &message);
@@ -339,11 +360,17 @@ private:
     QString formProblem(const QVariantMap &form) const;
     // A job that waits, as `queued` lists it.
     static QVariantMap queuedEntry(const Job &job);
+    // How a job that waited ended without starting, as finishedJobs lists it.
+    static QVariantMap notStartedOutcome(const Job &job, const QString &state, const QString &message);
     // The FLAC's path for a job.
     static QString targetOf(const application::KeepRecordingRequest &request);
 
     std::deque<Job> m_queue;
     std::optional<Job> m_running;
+    // The running job's stick.
+    DirectWriteHold m_stickHold;
+    // Asks startNext() again while jobs wait for a busy stick.
+    QTimer m_retry;
     QFutureWatcher<application::KeepRecordingResult> m_watcher;
     QFuture<application::KeepRecordingResult> m_future;
     application::CancellationToken m_cancel;
@@ -357,6 +384,7 @@ private:
     QHash<QString, QVariantMap> m_outcomes;
     QHash<QString, QVariantMap> m_keptCopies;
     QString m_stickRoot;
+    QString m_stickStrongId;
     // stickKey() of each stick whose recordings are being deleted.
     QSet<QString> m_deletingSticks;
     std::shared_ptr<WorkerEnd> m_jobEnd;
@@ -376,6 +404,10 @@ private:
 // How long the destructor waits for a job asked to stop, and for a cover
 // preview under way.
 inline constexpr int KeepRecordingStopWaitMs = 1000;
+
+// How often a job that waits looks whether another Seabass is done with
+// its stick. This process says so itself (EditSessionRegistry).
+inline constexpr int KeepRecordingRetryMs = 2000;
 
 // The settings the form remembers.
 inline constexpr char KeepRecordingArtistKey[] = "ownRecordings/lastArtist";

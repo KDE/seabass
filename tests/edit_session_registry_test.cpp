@@ -388,7 +388,11 @@ int main(int argc, char **argv)
         assert(secondRefusal.at(2).toString() == QStringLiteral("readOnly") && "said as read-only");
         const QString withLabel = secondRefusal.at(1).toString();
         assert(withLabel.toStdString() == seabass::infrastructure::local::browsedBackupRefusal("Friday set"));
-        std::cout << "case 9 (a browsed backup refuses a direct write, named) OK\n";
+        // Reading one is no write (#231): a shared hold is granted, silently.
+        assert(!registry.enterSharedHold(QStringLiteral("lib-ro"), QString()).has_value());
+        assert(refused.isEmpty());
+        registry.leaveSharedHold(QStringLiteral("lib-ro"));
+        std::cout << "case 9 (a browsed backup refuses a direct write, named, and may be read) OK\n";
     }
 
     // Case 10: a stick pulled from under a session. One with work in it
@@ -963,6 +967,88 @@ int main(int argc, char **argv)
         registry->closeSession(id);
         fs::remove_all(stick);
         std::cout << "case 21 (#170: a save in progress keeps an exclusive direct write out) OK\n";
+    }
+
+    // Case 22 (#231): a shared hold is a read. It nests with other readers,
+    // keeps an exclusive direct write out (said as reading), is refused
+    // without a dialog while an exclusive one has the library, and is no
+    // write: not counted, and a save runs beside it. Its cookie stays while
+    // it is held, though the library's session lets go of its own lock, and
+    // goes with the last reader.
+    {
+        using Hold = seabass::gui::DirectWriteHold;
+        const fs::path stick = scratch / "stick-shared";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const QString id = QStringLiteral("lib-shared");
+        QSignalSpy refusedSpy(registry, &EditSessionRegistry::directWriteRefused);
+        EditSessionRegistry other(
+            std::make_unique<FileLibraryEditLockStore>(FileLibraryEditLockStore::defaultDirectory()));
+        const auto cookieThere = [&] { return other.isLockedByOther(id); };
+
+        Hold reader;
+        assert(!reader.acquire({id}, QStringLiteral("SH"), {}, {}, {}, Hold::Kind::Shared).has_value());
+        assert(!registry->anyWriting() && registry->writesRunning() == 0 && !registry->anyEditing());
+        assert(registry->holdingActivity().isEmpty());
+        assert(cookieThere() && "another instance keeps off too");
+        Hold second;
+        assert(!second.acquire({id}, QStringLiteral("SH"), {}, {}, {}, Hold::Kind::Shared).has_value());
+
+        LibraryEditSession *session = registry->openSession(id, QStringLiteral("SH"),
+                                                            seabass::gui::pathToQString(stick / "PIONEER"));
+        // The caller's name for the stick gives way to the known one.
+        Hold writer;
+        const auto refused = writer.acquire({id}, QStringLiteral("NEW NAME"));
+        assert(refused.has_value() && refused->kind == EditSessionRegistry::Refusal::Kind::HeldInProcess);
+        assert(refused->message
+               == QStringLiteral("Another Seabass task is reading from SH right now. Nothing was written."));
+        assert(!writer.held() && refusedSpy.count() == 1);
+        refusedSpy.clear();
+
+        // A write that minds no reader is let in, and lets one in.
+        assert(!writer.acquire({id}, QStringLiteral("SH"), {}, {}, {}, Hold::Kind::ExclusiveOfWrites).has_value());
+        assert(registry->writesRunning() == 1);
+        Hold third;
+        assert(!third.acquire({id}, QStringLiteral("SH"), {}, {}, {}, Hold::Kind::Shared).has_value());
+        third.release();
+        Hold otherWriter;
+        assert(otherWriter.acquire({id}, QStringLiteral("SH"), {}, {}, {}, Hold::Kind::ExclusiveOfWrites).has_value());
+        refusedSpy.clear();
+        writer.release();
+        assert(registry->writesRunning() == 0 && cookieThere() && "the readers still need the cookie");
+
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:shared"))));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1
+               && "a save runs beside a reader");
+
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:shared-again"))));
+        session->discard();
+        registry->closeSession(id);
+        assert(!registry->hasSession(id) && "the session let go of its lock and went");
+        assert(cookieThere() && "the cookie stays: the readers still hold the library");
+        const std::unique_ptr<Hold> handedOver = reader.handOver();
+        second.release();
+        assert(cookieThere());
+        handedOver->release();
+        assert(!cookieThere() && "and goes with the last reader");
+
+        Hold exclusive;
+        assert(!exclusive.acquire({id}, QStringLiteral("SH")).has_value());
+        const auto refusedRead = reader.acquire({id}, QStringLiteral("SH"), {}, {}, {}, Hold::Kind::Shared);
+        assert(refusedRead.has_value() && refusedRead->kind == EditSessionRegistry::Refusal::Kind::HeldInProcess);
+        assert(refusedRead->message == QStringLiteral("Another Seabass task is writing to SH right now."));
+        assert(refusedSpy.isEmpty() && "a refused reader says it itself");
+        exclusive.release();
+        fs::remove_all(stick);
+        std::cout << "case 22 (#231: a shared hold reads: no write, keeps its cookie, keeps exclusive ones out) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

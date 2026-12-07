@@ -15,6 +15,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/async_request.hpp"
+#include "gui/edit/direct_write_hold.hpp"
 
 namespace seabass::gui
 {
@@ -170,20 +171,27 @@ public:
                              const QString &mountPoint, bool alwaysRecord = true);
     // For a stick with nothing to read: runs the write test, keeps its
     // files long enough to read them back, removes them. Both the read
-    // and the write results come out of it. Same refusal as
-    // measureWrites() while DJ software runs.
+    // and the write results come out of it. Same refusals and the same
+    // hold as measureWrites().
     Q_INVOKABLE void measureWithScratchFiles(const QString &stickLabel, const QString &mountPoint);
     Q_INVOKABLE void cancel();
 
     // The optional write test (see StickWriteProbe): throwaway files in a
     // hidden folder under the stick root, removed afterwards. Refused
     // while rekordbox or Engine DJ is running, the same guard every write
-    // path in this app applies, and never on a browsed backup.
+    // path in this app applies, and never on a browsed backup. Holds the
+    // stick exclusive while it runs (DirectWriteHold, #231), and is
+    // refused while another task has it: in the window's dialog
+    // (directWriteRefused) for one of this process, with lockRefused() for
+    // another Seabass.
     Q_INVOKABLE void measureWrites(const QString &rekordboxPath, const QString &enginePath, const QString &mountPoint);
     // Stops after the current file; the scratch folder is removed either way.
     Q_INVOKABLE void cancelWrites();
+    // Runs the write test lockRefused() was about, after "Remove Lock".
+    Q_INVOKABLE void retryLockedAction() { m_stickHold.retryLockedAction(); }
 
 signals:
+    void lockRefused(const QVariantMap &holder, const QString &libraryId);
     void busyChanged();
     void errorMessageChanged();
     void resultsChanged();
@@ -209,6 +217,11 @@ private:
     // Refuses a browsed backup (a folder on this computer), like every
     // other write path; empty when the root is fine.
     static QString refuseBrowsedBackup(const std::string &stickRoot, const QString &stickLabel);
+    // Takes the stick exclusive for a write test. False when refused;
+    // `problem` is then what the page itself has to say, "" when a dialog
+    // says it.
+    bool holdStick(const std::string &stickRoot, const QString &stickLabel, std::function<void()> retry,
+                   QString *problem);
     void setBusy(bool busy);
     void applyResult(StickPerformanceResult &&result);
     void setErrorMessage(const QString &message);
@@ -218,6 +231,12 @@ private:
     // `speaks` says it is still the one the page shows.
     std::shared_ptr<QtProgressReporter> makeMeasureReporter(std::function<bool()> speaks);
     void setMeasureProgress(int current, int total, const QString &label);
+
+    // The stick, while either write test runs.
+    DirectWriteHold m_stickHold;
+    // The root the last read measurement read, and the strong id there.
+    std::string m_readRoot;
+    QString m_strongIdAtRead;
 
     QFutureWatcher<StickPerformanceResult> m_watcher;
     application::CancellationToken m_cancel;  // fresh per measure()

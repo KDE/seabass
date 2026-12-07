@@ -43,6 +43,7 @@ TestCase {
     }
 
     function cleanup() {
+        browseFixture.restoreKeeps();
         catalogGate.restore();
         browseFixture.waitForScans();
     }
@@ -75,6 +76,68 @@ TestCase {
         tryVerify(() => catalogGate.contentsChangedCount() > announced, 5000,
                   "and the stick list is told to look again, as the page would have");
         verify(browseFixture.waitForScans(), "and its worker has returned");
+    }
+
+    Component {
+        id: keepComponent
+        KeepRecordingController {}
+    }
+    // Bound, and closed, as Main.qml has them.
+    Component {
+        id: playerComponent
+        PlaybackController { libraryBusy: EditSessionRegistry.anyWriting }
+    }
+    Component {
+        id: windowComponent
+        Window {
+            width: 100
+            height: 100
+            visible: true
+            onClosing: (close) => {
+                if (EditSessionRegistry.anyWriting) {
+                    close.accepted = false;
+                }
+            }
+        }
+    }
+    Component {
+        id: queueComponent
+        ListModel {}
+    }
+
+    // A recording being saved as FLAC holds its stick, shared (#231), and
+    // is no write: the player goes to the next track and the window closes
+    // while it runs.
+    function test_aRecordingBeingSavedHoldsUpNeitherThePlayerNorTheWindow() {
+        const stick = stickFixture.scratchDirectory();
+        const wav = stick + "/Sessions/Session-0001.wav";
+        verify(browseFixture.writeRecording(wav, 1, false, 1795255200), "a recording");
+        browseFixture.holdKeeps();
+        const keep = createTemporaryObject(keepComponent, testCase);
+        keep.stickRoot = stick;
+        verify(keep.keep({wavPath: wav, title: "Held", folder: stickFixture.scratchDirectory() + "/Kept"}),
+               keep.errorMessage);
+        tryVerify(() => browseFixture.keepsWaiting() === 1, 5000, "the save runs, held");
+        compare(EditSessionRegistry.writesRunning, 0);
+
+        const player = createTemporaryObject(playerComponent, testCase);
+        const queue = createTemporaryObject(queueComponent, testCase);
+        for (const id of ["a", "b"]) {
+            queue.append({sourceId: id, filePath: wav, streamingSource: "", title: id, artist: "", artworkPath: ""});
+        }
+        player.setQueue(queue, "rekordbox", "/lib");
+        player.load("rekordbox", "/lib", "a", wav, "a", "", "", []);
+        player.next();
+        compare(player.currentSourceId, "b", "the player goes to the next track");
+        player.stop();
+
+        const window = createTemporaryObject(windowComponent, testCase);
+        tryCompare(window, "visible", true);
+        window.close();
+        tryCompare(window, "visible", false, 5000, "the window closes");
+        verify(keep.busy && browseFixture.keepsWaiting() === 1, "all while the save still runs");
+        browseFixture.releaseKeeps();
+        tryCompare(keep, "busy", false, 10000);
     }
 
     // A second delete asked for while one runs is done too, and both say

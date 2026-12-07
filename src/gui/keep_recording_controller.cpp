@@ -21,7 +21,8 @@
 #include <iterator>
 #include <string>
 
-#include "gui/detached_completion.hpp"
+#include "gui/detached_write.hpp"
+#include "gui/edit/edit_session_registry.hpp"
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/qt_path.hpp"
@@ -290,6 +291,15 @@ KeepRecordingController::KeepRecordingController(QObject *parent) : QObject(pare
 {
     connect(&m_watcher, &QFutureWatcher<KeepRecordingResult>::finished, this, &KeepRecordingController::onJobFinished);
     connect(&m_coverWatcher, &QFutureWatcher<CoverPreview>::finished, this, &KeepRecordingController::onCoverPrepared);
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, &KeepRecordingController::startNext);
+    // A write let go of its stick, perhaps. From the event loop, not here:
+    // the task that let go may take the stick again at once.
+    connect(EditSessionRegistry::instance(), &EditSessionRegistry::stateChanged, this, [this]() {
+        if (!m_running && !m_queue.empty()) {
+            m_retry.start(0);
+        }
+    });
 }
 
 KeepRecordingController::~KeepRecordingController()
@@ -309,16 +319,19 @@ KeepRecordingController::~KeepRecordingController()
     if (!waitForWorker(*m_jobEnd, "job")) {
         // In the tag writer, which cannot be interrupted: the worker owns
         // all it uses and removes its temporary file when it returns. The
-        // application knows a write is still out (DetachedWrites) and the
-        // global pool is waited for at exit.
-        whenWriteEnds(m_future, {});
+        // application knows a write is still out (DetachedWrites), the
+        // stick stays held until it returns, and the global pool is waited
+        // for at exit.
+        finishWriteDetached(m_future, m_stickHold.handOver());
     }
 }
 
 void KeepRecordingController::setStickRoot(const QString &root)
 {
     // Only which stick the form is for: what is known of every stick's
-    // recordings stays, each record carrying its own stick.
+    // recordings stays, each record carrying its own stick. Its strong id
+    // is asked each time: another stick may be at the same root by now.
+    m_stickStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(root);
     if (m_stickRoot == root) {
         return;
     }
@@ -664,6 +677,16 @@ bool KeepRecordingController::keep(const QVariantMap &form)
         setError(problem);
         return false;
     }
+    // A busy stick is said here, in the form, rather than queued for. Let
+    // go at once: startNext() takes it for the job.
+    const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
+    DirectWriteHold asked;
+    if (const auto refusal = holdStick(asked, libraryId, m_stickRoot, m_stickStrongId)) {
+        setError(refusalText(*refusal, m_stickRoot)
+                 + (isBusy(*refusal) ? tr(" Save this recording as FLAC once that has ended.") : QString()));
+        return false;
+    }
+    asked.release();
     setError({});
 
     const QString wavPath = localPath(form.value("wavPath").toString());
@@ -695,6 +718,8 @@ bool KeepRecordingController::keep(const QVariantMap &form)
     job.request.tempNameExtraBytes = tempNameExtraBytes();
     job.request.keepUnfinished = form.value("keepUnfinished").toBool();
     job.wavKey = wavKey(wavPath);
+    job.libraryId = libraryId;
+    job.strongId = m_stickStrongId;
 
     QSettings settings = openSeabassSettings();
     settings.setValue(QLatin1String(KeepRecordingArtistKey), artist);
@@ -717,13 +742,85 @@ bool KeepRecordingController::keep(const QVariantMap &form)
     return true;
 }
 
+std::optional<DirectWriteHold::Refusal> KeepRecordingController::holdStick(DirectWriteHold &hold,
+                                                                           const QString &libraryId,
+                                                                           const QString &stickRoot,
+                                                                           const QString &strongId)
+{
+    return hold.acquire({libraryId}, QString(), {}, {stickRoot}, {strongId}, DirectWriteHold::Kind::Shared);
+}
+
+bool KeepRecordingController::isBusy(const DirectWriteHold::Refusal &refusal)
+{
+    return refusal.kind == DirectWriteHold::Refusal::Kind::HeldInProcess || refusal.showsLockedDialog();
+}
+
+QString KeepRecordingController::refusalText(const DirectWriteHold::Refusal &refusal, const QString &stickRoot)
+{
+    if (refusal.kind == DirectWriteHold::Refusal::Kind::HeldInProcess) {
+        return refusal.message;
+    }
+    if (refusal.kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
+        return tr("The stick at %1 may not be the one this recording is on any more. Nothing was saved. Open the "
+                  "stick again from the stick list.")
+            .arg(QDir::toNativeSeparators(stickRoot));
+    }
+    if (refusal.showsLockedDialog()) {
+        return tr("Another running Seabass is using this stick right now.");
+    }
+    return tr("The lock that keeps other tasks off this stick could not be made on this computer. Nothing was saved.");
+}
+
 void KeepRecordingController::startNext()
 {
     if (m_running || m_queue.empty()) {
         return;
     }
-    m_running = std::move(m_queue.front());
-    m_queue.pop_front();
+    // Jobs whose stick is busy are passed over and wait on; one whose
+    // stick cannot be read at all ends on its own row.
+    QVariantList failed;
+    bool otherSeabass = false;
+    auto next = m_queue.begin();
+    while (next != m_queue.end()) {
+        const QString root = QString::fromStdString(next->request.stickRoot);
+        const auto refusal = holdStick(m_stickHold, next->libraryId, root, next->strongId);
+        if (!refusal) {
+            break;
+        }
+        if (isBusy(*refusal)) {
+            otherSeabass = otherSeabass || refusal->showsLockedDialog();
+            ++next;
+            continue;
+        }
+        const QVariantMap outcome = notStartedOutcome(*next, QStringLiteral("failed"), refusalText(*refusal, root));
+        m_outcomes.insert(next->wavKey, outcome);
+        m_finishedJobs.append(outcome);
+        failed.append(outcome);
+        next = m_queue.erase(next);
+    }
+    // Said after the queue is settled: whoever listens may ask for more.
+    const auto sayFailed = [this, &failed]() {
+        if (failed.isEmpty()) {
+            return;
+        }
+        emit finishedJobsChanged();
+        bumpRevision();
+        for (const QVariant &outcome : std::as_const(failed)) {
+            emit finished(outcome.toMap());
+        }
+    };
+    if (next == m_queue.end()) {
+        if (otherSeabass) {
+            m_retry.start(KeepRecordingRetryMs);
+        }
+        if (!failed.isEmpty()) {
+            emit queueChanged();
+        }
+        sayFailed();
+        return;
+    }
+    m_running = std::move(*next);
+    m_queue.erase(next);
     m_cancel = application::CancellationToken();
     m_progress = 0.0;
     m_progressStep = QStringLiteral("space");
@@ -774,6 +871,7 @@ void KeepRecordingController::startNext()
     emit progressChanged();
     emit queueChanged();
     bumpRevision();
+    sayFailed();
 }
 
 bool KeepRecordingController::hasWorkFor(const QString &stickRoot) const
@@ -805,6 +903,21 @@ QVariantList KeepRecordingController::finishedJobsFor(const QString &stickRoot) 
     return out;
 }
 
+QVariantMap KeepRecordingController::notStartedOutcome(const Job &job, const QString &state, const QString &message)
+{
+    return {
+        {"state", state},
+        {"stickRoot", job.stickRoot},
+        {"wavPath", job.wavPath},
+        {"recording", job.recording},
+        {"fileName", QString::fromStdString(job.request.fileName)},
+        {"folder", QDir::toNativeSeparators(QString::fromStdString(job.request.folder))},
+        {"flacPath", QString()},
+        {"leftBehind", QString()},
+        {"message", message},
+    };
+}
+
 bool KeepRecordingController::dropQueued(const std::function<bool(const Job &)> &drop)
 {
     bool dropped = false;
@@ -815,19 +928,8 @@ bool KeepRecordingController::dropQueued(const std::function<bool(const Job &)> 
         }
         // A job that waited ends here, never started: its row and the
         // strip say so.
-        const Job &job = *it;
-        const QVariantMap outcome{
-            {"state", QStringLiteral("dropped")},
-            {"stickRoot", job.stickRoot},
-            {"wavPath", job.wavPath},
-            {"recording", job.recording},
-            {"fileName", QString::fromStdString(job.request.fileName)},
-            {"folder", QDir::toNativeSeparators(QString::fromStdString(job.request.folder))},
-            {"flacPath", QString()},
-            {"leftBehind", QString()},
-            {"message", QString()},
-        };
-        m_outcomes.insert(job.wavKey, outcome);
+        const QVariantMap outcome = notStartedOutcome(*it, QStringLiteral("dropped"), QString());
+        m_outcomes.insert(it->wavKey, outcome);
         m_finishedJobs.append(outcome);
         it = m_queue.erase(it);
         dropped = true;
@@ -864,6 +966,7 @@ void KeepRecordingController::onJobFinished()
     }
     const Job job = std::move(*m_running);
     m_running.reset();
+    m_stickHold.release();
 
     const QString folder = QDir::toNativeSeparators(QString::fromStdString(job.request.folder));
     const bool kept = result.status == KeepRecordingResult::Status::Kept;

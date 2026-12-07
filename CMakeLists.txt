@@ -4269,6 +4269,21 @@ if(TARGET seabass_edit)
     add_test(NAME recordings_controller_test COMMAND recordings_controller_test)
     set_tests_properties(recordings_controller_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # Stick Performance's two write tests through their controller, on a
+    # scratch folder as the stick: the stick held while one runs, and each
+    # refusal (#231).
+    add_executable(stick_performance_controller_test
+        src/gui/stick_performance_controller.cpp
+        src/gui/sleep_inhibitor.cpp
+        tests/stick_performance_controller_test.cpp
+    )
+    target_include_directories(stick_performance_controller_test PRIVATE src tests)
+    target_link_libraries(stick_performance_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        storageprobe Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME stick_performance_controller_test COMMAND stick_performance_controller_test)
+    set_tests_properties(stick_performance_controller_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+
     # Free Up Space's old backups through CleanupController: the
     # staleBackups listing, pruneStaleBackups() on the worker, its cancel
     # and a record that will not delete, against a stick in scratch.
@@ -6779,15 +6794,15 @@ if(TARGET seabass_recording_qt)
             src/gui/sleep_inhibitor.cpp
             tests/keep_recording_controller_test.cpp)
         target_include_directories(keep_recording_controller_test PRIVATE src tests)
-        target_link_libraries(keep_recording_controller_test PRIVATE seabass_recording_qt Qt6::Core Qt6::Gui
-            Qt6::Concurrent Qt6::Qml Qt6::Test)
+        target_link_libraries(keep_recording_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_recording_qt Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
         if(UNIX AND NOT APPLE)
             target_link_libraries(keep_recording_controller_test PRIVATE Qt6::DBus)
         endif()
         add_test(NAME keep_recording_controller_test COMMAND keep_recording_controller_test
             ${CMAKE_BINARY_DIR}/test-scratch)
         set_tests_properties(keep_recording_controller_test PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
     endif()
 
     add_executable(recording_tag_writer_test tests/recording_tag_writer_test.cpp)

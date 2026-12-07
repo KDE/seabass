@@ -14,7 +14,8 @@
 // with its path, a folder on the stick refused, a name cut to what the
 // drive and the temporary name leave room for, on a character boundary, text a tag
 // cannot hold refused, and the controller destroyed in the middle of a
-// job, in the encoder and in the tag writer. What is in the target folder
+// job, in the encoder and in the tag writer; the stick held while a job
+// runs, a busy one said in the form, and jobs that wait for one. What is in the target folder
 // afterwards is read from the disk here. The settings store is a scratch
 // file on every platform, proven before anything is written.
 
@@ -47,13 +48,20 @@
 #include <taglib/flacpicture.h>
 #include <taglib/xiphcomment.h>
 
+#include "gui/detached_completion.hpp"
+#include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "gui/keep_recording_controller.hpp"
+#include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "infrastructure/audio/qt_cover_art_preparer.hpp"
 #include "infrastructure/audio/qt_flac_recording_encoder.hpp"
 #include "infrastructure/audio/taglib_recording_tag_writer.hpp"
+#include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/local_keep_recording_files.hpp"
+#include "nothing_else_running.hpp"
 #include "recording_test_support.hpp"
 #include "scratch_path.hpp"
 
@@ -61,6 +69,8 @@
 // above need not meet.
 #include "folder_link.hpp"
 
+using seabass::gui::DirectWriteHold;
+using seabass::gui::EditSessionRegistry;
 using seabass::gui::KeepRecordingController;
 using seabass::gui::KeepRecordingParts;
 namespace fs = std::filesystem;
@@ -1114,8 +1124,283 @@ void twoSticks(const QString &scratch)
           "and the rows still say what happened");
 }
 
+// ---- the stick's hold (#231) ----
+
+// Each job from now on is held in the tag writer until `latch` lets go.
+void holdJobsAt(Latch &latch)
+{
+    KeepRecordingController::setPartsForTesting([&latch]() {
+        KeepRecordingParts parts;
+        parts.files = std::make_unique<seabass::infrastructure::LocalKeepRecordingFiles>();
+        parts.encoder = std::make_unique<seabass::infrastructure::audio::QtFlacRecordingEncoder>();
+        parts.covers = std::make_unique<seabass::infrastructure::audio::QtCoverArtPreparer>();
+        parts.tags = std::make_unique<HeldTags>(&latch);
+        return parts;
+    });
+}
+
+// Another Seabass over the same lock folder.
+std::unique_ptr<EditSessionRegistry> anotherSeabass()
+{
+    using seabass::infrastructure::local::FileLibraryEditLockStore;
+    return std::make_unique<EditSessionRegistry>(
+        std::make_unique<FileLibraryEditLockStore>(FileLibraryEditLockStore::defaultDirectory()));
+}
+
+class NoopChange : public seabass::gui::PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:beside-a-keep"); }
+    QString description() const override { return QStringLiteral("nothing"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::success();
+    }
+};
+
+// A running job keeps direct writes of its stick out, and is no write
+// itself: what the window, the player, Beat Grids and Matching ask
+// (anyWriting, writesRunning) stays as without it, and a save goes through.
+// Left by its controller while it cannot stop, it keeps the hold until it
+// has returned.
+void jobHoldsItsStick(const QString &scratch)
+{
+    const QString stick = makeStick(scratch);
+    QDir().mkpath(stick + QStringLiteral("/PIONEER"));
+    const std::string wav = writeWav(scratch, QStringLiteral("held.wav"), 1);
+    auto *registry = EditSessionRegistry::instance();
+    const QString id = registry->libraryIdForPath(stick);
+    check(!id.isEmpty(), "the scratch stick has a library id");
+    const auto other = anotherSeabass();
+    for (const bool left : {false, true}) {
+        Latch latch;
+        holdJobsAt(latch);
+        auto controller = std::make_unique<KeepRecordingController>();
+        controller->setStickRoot(stick);
+        const QString folder = scratch + (left ? QStringLiteral("/left") : QStringLiteral("/held"));
+        check(controller->keep(form(wav, folder, QString(), QStringLiteral("Held"))), "a job is taken");
+        check(waitUntil([&]() { return latch.entered(); }), "and runs, held in the tag writer");
+        check(registry->hasDirectHold(id) && other->isLockedByOther(id), "it holds its stick, for another Seabass too");
+        check(!registry->anyWriting() && registry->writesRunning() == 0 && !registry->anyEditing(),
+              "and is no write: the window closes, the player goes on");
+        DirectWriteHold format;
+        const auto refused = format.acquire({id}, QStringLiteral("STICK"));
+        check(refused && refused->message.contains(QStringLiteral("reading from"))
+                  && refused->message.contains(QStringLiteral("Nothing was written")),
+              "a format is refused: " + (refused ? refused->message.toStdString() : std::string("not refused")));
+
+        if (!left) {
+            auto *session = registry->openSession(id, QStringLiteral("STICK"), stick + QStringLiteral("/PIONEER"));
+            QSignalSpy saved(session, &seabass::gui::LibraryEditSession::saveFinished);
+            check(session->stage(std::make_unique<NoopChange>()), "a change is staged on that stick");
+            session->save();
+            check(waitUntil([&]() { return saved.count() > 0; }), "the save ends");
+            const QVariantMap summary = saved.isEmpty() ? QVariantMap() : saved.first().first().toMap();
+            check(summary.value("written").toInt() == 1 && summary.value("error").toString().isEmpty(),
+                  "and wrote: " + summary.value("error").toString().toStdString());
+            check(!latch.left(), "while the job still ran");
+            registry->closeSession(id);
+            latch.release();
+            check(waitUntil([&]() { return !controller->busy(); }), "the job ends");
+        } else {
+            controller.reset();
+            check(!latch.left(), "the controller is gone, the worker is not");
+            check(registry->hasDirectHold(id), "and the stick is still held");
+            latch.release();
+            QThreadPool::globalInstance()->waitForDone();
+            seabass::gui::settleDetachedWrites();
+        }
+        check(!registry->hasDirectHold(id) && !other->isLockedByOther(id), "the hold goes with the job");
+        check(!format.acquire({id}, QStringLiteral("STICK")).has_value(), "and a format may start");
+        format.release();
+        KeepRecordingController::setPartsForTesting({});
+    }
+}
+
+// keep() on a stick that cannot be held says why in the form, with no
+// dialog, and queues nothing.
+void busyStickIsSaidInTheForm(const QString &scratch)
+{
+    const QString stick = makeStick(scratch);
+    const std::string wav = writeWav(scratch, QStringLiteral("busy.wav"), 0.5);
+    const QString folder = scratch + QStringLiteral("/busy");
+    auto *registry = EditSessionRegistry::instance();
+    const QString id = registry->libraryIdForPath(stick);
+    QSignalSpy dialogs(registry, &EditSessionRegistry::directWriteRefused);
+    KeepRecordingController controller;
+    controller.setStickRoot(stick);
+    const auto refusedWith = [&](const QString &words) {
+        const bool taken = controller.keep(form(wav, folder, QString(), QStringLiteral("Busy")));
+        const QString said = controller.errorMessage();
+        check(!taken && said.contains(words), "refused in the form: " + said.toStdString());
+        check(!controller.busy() && controller.queued().isEmpty() && controller.finishedJobs().isEmpty()
+                  && controller.outcomeFor(stick, QString::fromStdString(wav)).isEmpty(),
+              "nothing is queued, and no row says it failed");
+        check(dialogs.isEmpty() && !said.contains(QStringLiteral("written")), "said once, and nothing of writing");
+        return said;
+    };
+
+    DirectWriteHold backup;
+    check(!backup.acquire({id}, QStringLiteral("STICK")).has_value(), "a backup has the stick");
+    check(refusedWith(QStringLiteral(" right now. Save this recording as FLAC once"))
+              .startsWith(QStringLiteral("Another Seabass task is writing to STICK")),
+          "by name");
+    backup.release();
+
+    const auto other = anotherSeabass();
+    check(other->tryEnterDirectWrite(id, QStringLiteral("STICK")), "another Seabass has the stick");
+    refusedWith(QStringLiteral("Another running Seabass is using this stick"));
+    other->leaveDirectWrite(id);
+
+    // A file where the lock folder belongs: nobody has the stick, so it is
+    // not called busy.
+    const fs::path locks = seabass::infrastructure::local::FileLibraryEditLockStore::defaultDirectory();
+    fs::remove_all(locks);
+    std::ofstream(locks) << "in the way";
+    const QString said = refusedWith(QStringLiteral("could not be made"));
+    check(!said.contains(QStringLiteral("using")) && !said.contains(QStringLiteral("Save this recording")), "not as busy");
+    fs::remove(locks);
+
+    // Another stick at the same place since the form was for it.
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
+    controller.setStickRoot(stick);
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("two"), true}; });
+    refusedWith(QStringLiteral("may not be the one this recording is on"));
+    // Read again, it is that stick's recording.
+    controller.setStickRoot(stick);
+    check(controller.keep(form(wav, folder, QString(), QStringLiteral("Busy"))), "free, and the stick that was read: taken");
+    check(waitUntil([&]() { return !controller.busy(); }), "and ends");
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+    check(controller.outcomeFor(stick, QString::fromStdString(wav)).value("state").toString() == QStringLiteral("kept"),
+          "and is kept");
+}
+
+// Jobs that wait and find their stick busy wait on, with no dialog and no
+// failure, while another stick's go ahead; they run once it is free,
+// whether a task here or another Seabass had it. One whose stick is
+// another by then fails alone, on its row.
+void queuedJobsWaitForTheirStick(const QString &scratch)
+{
+    // Opened as folders, so that each has a library id of its own.
+    seabass::gui::MediaController media;
+    auto *registry = EditSessionRegistry::instance();
+    registry->setMediaController(&media);
+    const QString stickA = scratch + QStringLiteral("/STICK A");
+    const QString stickB = scratch + QStringLiteral("/STICK B");
+    const auto opened = [&](const QString &stick) {
+        QDir().mkpath(stick + QStringLiteral("/PIONEER/rekordbox"));
+        std::ofstream(seabass::gui::pathFromQString(stick + QStringLiteral("/PIONEER/rekordbox/export.pdb"))) << "x";
+        const QString problem = media.openFolder(stick);
+        check(problem.isEmpty(), "opened: " + problem.toStdString());
+        return registry->libraryIdForPath(stick);
+    };
+    const QString idA = opened(stickA);
+    const QString idB = opened(stickB);
+    check(!idA.isEmpty() && !idB.isEmpty() && idA != idB, "two sticks, two ids");
+    const QString folder = scratch + QStringLiteral("/kept");
+    const auto wavOn = [](const QString &stick, const char *name) {
+        return writeWav(stick + QStringLiteral("/Sessions"), QString::fromLatin1(name), 0.5);
+    };
+    const std::string a1 = wavOn(stickA, "A1.wav");
+    const std::string a2 = wavOn(stickA, "A2.wav");
+    const std::string b1 = wavOn(stickB, "B1.wav");
+    const std::string b2 = wavOn(stickB, "B2.wav");
+    QSignalSpy dialogs(registry, &EditSessionRegistry::directWriteRefused);
+    const auto other = anotherSeabass();
+
+    for (const bool elsewhere : {false, true}) {
+        const std::string round = elsewhere ? "another Seabass: " : "a task here: ";
+        const QString suffix = elsewhere ? QStringLiteral(" 2") : QStringLiteral(" 1");
+        KeepRecordingController controller;
+        QStringList ended;
+        QObject::connect(&controller, &KeepRecordingController::finished, &controller, [&](const QVariantMap &outcome) {
+            ended << outcome.value("state").toString() + QLatin1Char(' ') + outcome.value("recording").toString();
+        });
+        const auto keep = [&](const QString &stick, const std::string &wav) {
+            controller.setStickRoot(stick);
+            const bool taken = controller.keep(
+                form(wav, folder, QString(), QFileInfo(QString::fromStdString(wav)).baseName() + suffix));
+            check(taken, round + "taken: " + wav + " " + controller.errorMessage().toStdString());
+        };
+        Latch latch;
+        holdJobsAt(latch);
+        keep(stickA, a1);
+        check(waitUntil([&]() { return latch.entered(); }), round + "A1 runs, held");
+        KeepRecordingController::setPartsForTesting({});
+        keep(stickB, b1);
+        keep(stickB, b2);
+        keep(stickA, a2);
+        DirectWriteHold backup;
+        check(elsewhere ? other->tryEnterDirectWrite(idB, QStringLiteral("B"))
+                        : !backup.acquire({idB}, QStringLiteral("B")).has_value(),
+              round + "stick B is taken");
+        latch.release();
+        check(waitUntil([&]() { return ended.size() >= 2 && !controller.busy(); }), round + "stick A's jobs end");
+        // The registry's news makes the queue look again: still busy.
+        emit registry->stateChanged();
+        QCoreApplication::processEvents();
+        check(ended == QStringList({QStringLiteral("kept A1.wav"), QStringLiteral("kept A2.wav")}),
+              round + "A2 went ahead, nothing of B failed: " + ended.join(", ").toStdString());
+        check(!controller.busy() && controller.queuedFor(stickB).size() == 2 && controller.hasWorkFor(stickB)
+                  && controller.outcomeFor(stickB, QString::fromStdString(b1)).value("state").toString()
+                         == QStringLiteral("queued"),
+              round + "B's jobs still wait, and their rows say so");
+        check(dialogs.isEmpty(), round + "with no dialog");
+        if (elsewhere) {
+            other->leaveDirectWrite(idB);
+        } else {
+            backup.release();
+        }
+        check(waitUntil([&]() { return ended.size() >= 4; }), round + "free again, B's jobs run");
+        check(ended.mid(2) == QStringList({QStringLiteral("kept B1.wav"), QStringLiteral("kept B2.wav")}),
+              round + "and are kept, in their order: " + ended.join(", ").toStdString());
+        check(controller.queued().isEmpty() && !registry->hasDirectHold(idB), round + "nothing waits or is held after");
+    }
+
+    // Stick B swapped for another at the same place while its job waits.
+    QString atB = QStringLiteral("b");
+    EditSessionRegistry::setStickIdentityProbeForTesting([&](const QString &root) {
+        return EditSessionRegistry::ProbedIdentity{root.startsWith(stickB) ? atB : QStringLiteral("a"), true};
+    });
+    KeepRecordingController controller;
+    QSignalSpy finished(&controller, &KeepRecordingController::finished);
+    Latch latch;
+    holdJobsAt(latch);
+    controller.setStickRoot(stickA);
+    check(controller.keep(form(a1, folder, QString(), QStringLiteral("A1 3"))), "A1 taken");
+    check(waitUntil([&]() { return latch.entered(); }), "and runs, held");
+    KeepRecordingController::setPartsForTesting({});
+    controller.setStickRoot(stickB);
+    check(controller.keep(form(b1, folder, QString(), QStringLiteral("B1 3"))), "B1 waits");
+    controller.setStickRoot(stickA);
+    check(controller.keep(form(a2, folder, QString(), QStringLiteral("A2 3"))), "and A2");
+    atB = QStringLiteral("another");
+    latch.release();
+    check(waitUntil([&]() { return finished.count() >= 3; }), "all three end");
+    const QVariantMap swapped = controller.outcomeFor(stickB, QString::fromStdString(b1));
+    check(swapped.value("state").toString() == QStringLiteral("failed")
+              && swapped.value("message").toString().contains(QStringLiteral("may not be the one")),
+          "B1 fails on its row: " + swapped.value("message").toString().toStdString());
+    check(controller.outcomeFor(stickA, QString::fromStdString(a2)).value("state").toString() == QStringLiteral("kept"),
+          "A2 is kept");
+    check(dialogs.isEmpty(), "with no dialog");
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+    media.closeFolder(stickB);
+    registry->setMediaController(nullptr);
+}
+
 int main(int argc, char **argv)
 {
+    // Never the user's own lock folder, run outside ctest as well.
+    if (qEnvironmentVariableIsEmpty("SEABASS_HOME")) {
+        seabass::testing::sandboxSeabassHome(seabass::testing::scratchRoot() / "keep_recording_controller_test" / "home");
+    }
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    seabass::tests::assumeNothingElseRunning();
     // The settings store, a scratch file on every platform: the
     // environment for Linux, an INI file at a path of the test's own for
     // macOS and Windows, where the environment is not asked (see
@@ -1164,6 +1449,9 @@ int main(int argc, char **argv)
     lateCancelAndLeftFiles(dir + QStringLiteral("/late-cancel"));
     keptCopiesAndIdentity(dir + QStringLiteral("/kept-copies"));
     twoSticks(dir + QStringLiteral("/two-sticks"));
+    jobHoldsItsStick(dir + QStringLiteral("/holds"));
+    busyStickIsSaidInTheForm(dir + QStringLiteral("/busy-stick"));
+    queuedJobsWaitForTheirStick(dir + QStringLiteral("/busy-queue"));
 
     if (failures > 0) {
         std::cout << "keep_recording_controller_test: " << failures << " FAILED\n";

@@ -31,6 +31,25 @@ Page {
         id: realController
     }
 
+    // Another Seabass has the stick the write test would write to;
+    // "Remove Lock" runs the refused test.
+    LockedLibraryDialog {
+        id: lockedDialog
+        objectName: "lockedDialog"
+        onRemoveLockRequested: {
+            EditSessionRegistry.removeLock(lockedDialog.libraryId);
+            root.controller.retryLockedAction();
+        }
+    }
+    Connections {
+        // A plain JS stand-in (tests) has no signals and is not a QObject.
+        target: ("objectName" in root.controller) ? root.controller : null
+        ignoreUnknownSignals: true
+        function onLockRefused(holder, libraryId) {
+            lockedDialog.openFor(libraryId, holder);
+        }
+    }
+
     function megabytesPerSecond(bytesPerSecond) {
         if (!bytesPerSecond || bytesPerSecond <= 0) return "n/a";
         var mb = bytesPerSecond / 1e6;

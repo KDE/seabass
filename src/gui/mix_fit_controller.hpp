@@ -50,10 +50,9 @@ namespace seabass::gui
 // with it the edit lock, which is advisory: a second Seabass or the
 // command line's writers are refused it unless they force it, and only
 // where both sides agree on the stick's id. Inside this process the hold
-// is no barrier (a further
-// direct write is let in beside it, and a Save does not ask for it): what
-// keeps other writes out here is the page's modal dialog, shown for the
-// whole run. It reads audio and
+// keeps every other write of the stick out, and a Save (#170); a
+// recording being kept from the stick goes on beside it
+// (HoldKind::ExclusiveOfWrites). It reads audio and
 // analysis files and writes one file, the stick's mix cache
 // (infrastructure/local/mix_cache.hpp): at most once every SaveInterval
 // and at its end, under a lock of this process for the file and the

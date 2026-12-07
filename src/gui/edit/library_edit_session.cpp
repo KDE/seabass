@@ -302,7 +302,11 @@ void LibraryEditSession::releaseLock()
     if (!m_lockHeld) {
         return;
     }
-    m_registry->lockStore().release(m_libraryId.toStdString(), m_registry->instanceId());
+    // The cookie stays while a direct hold of this process still needs it
+    // (a recording being kept, #231): it goes with that hold.
+    if (!m_registry->hasDirectHold(m_libraryId)) {
+        m_registry->lockStore().release(m_libraryId.toStdString(), m_registry->instanceId());
+    }
     m_lockHeld = false;
     emit stateChanged();
     m_registry->sessionStateChanged();

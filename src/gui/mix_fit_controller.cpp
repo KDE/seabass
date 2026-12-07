@@ -712,7 +712,8 @@ void MixFitController::listen()
     const auto refusal = m_holdAcquireForTesting
                              ? m_holdAcquireForTesting()
                              : m_hold.acquire({m_library.libraryId}, QString(), {},
-                                              {QString::fromStdString(m_library.stickRoot)}, {m_library.scannedStrongId});
+                                              {QString::fromStdString(m_library.stickRoot)}, {m_library.scannedStrongId},
+                                              DirectWriteHold::Kind::ExclusiveOfWrites);
     if (refusal) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
             setProblem(QStringLiteral("The stick here is not the one that was read. Read it again, then listen."));

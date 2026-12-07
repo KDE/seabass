@@ -358,6 +358,10 @@ from day one.
   lives with the window, not the page: the work goes on when the page is
   left and its strip is there again when the page is opened again; taking
   out the stick a recording being kept (or waiting) is on cancels the work.
+  While a recording is read, its stick's direct-write hold is held shared
+  (#231): a format, a restore, a backup or a delete on that stick is
+  refused, a Save is not. A job whose stick is busy waits for it, and
+  another stick's jobs go ahead of it.
   Leftover temporary files (`*.seabass-encode-tmp`) older than a day are
   swept from the target folder at the start of a job. A file a job leaves
   in the folder (a temporary file that could not be removed, or a second
@@ -543,10 +547,10 @@ from day one.
   stick known to be another than the one read (where either has no
   strong id, that check gives way); it holds the stick's direct-write hold
   for its whole run, which keeps other processes off the stick (a second
-  Seabass, the command line) through the edit lock. Inside Seabass that
-  hold lets other direct writes in, and a Save does not ask for it: what
-  keeps them out is the modal dialog the pass runs in, with progress and
-  a Cancel that lets the tracks in hand finish (Escape and a click
+  Seabass, the command line) through the edit lock, and inside Seabass
+  every other write of that stick, a Save included; a recording being
+  saved as FLAC goes on beside it. It runs in a modal dialog with progress
+  and a Cancel that lets the tracks in hand finish (Escape and a click
   outside do not close it). It reads audio and analysis files and
   writes that one cache, at most once a minute and at its end, each save
   under the stick write lock for its own write. A save that fails, a

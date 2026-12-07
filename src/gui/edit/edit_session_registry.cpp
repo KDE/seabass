@@ -59,8 +59,8 @@ EditSessionRegistry::EditSessionRegistry(std::unique_ptr<application::LibraryEdi
         for (auto &[id, session] : m_sessions) {
             session->heartbeat();
         }
-        for (auto &[id, holds] : m_directWrites) {
-            if (holds.count > 0) {
+        for (auto &[id, holds] : m_directHolds) {
+            if (holds.any()) {
                 m_store->heartbeat(id.toStdString(), m_instanceId);
             }
         }
@@ -82,8 +82,8 @@ EditSessionRegistry::~EditSessionRegistry()
     // reports as "mutex lock failed" and, in a destructor, terminates
     // (#188). Nothing is told about the state of a registry going away.
     disconnect(this, nullptr, nullptr, nullptr);
-    for (auto &[id, holds] : m_directWrites) {
-        if (holds.count > 0) {
+    for (auto &[id, holds] : m_directHolds) {
+        if (holds.any()) {
             m_store->release(id.toStdString(), m_instanceId);
         }
     }
@@ -109,8 +109,8 @@ bool EditSessionRegistry::anyWriting() const
             return true;
         }
     }
-    for (const auto &[id, holds] : m_directWrites) {
-        if (holds.count > 0) {
+    for (const auto &[id, holds] : m_directHolds) {
+        if (holds.writes > 0) {
             return true;
         }
     }
@@ -123,8 +123,8 @@ int EditSessionRegistry::writesRunning() const
     for (const auto &[id, session] : m_sessions) {
         running += session->writing() ? 1 : 0;
     }
-    for (const auto &[id, holds] : m_directWrites) {
-        running += std::max(holds.count, 0);
+    for (const auto &[id, holds] : m_directHolds) {
+        running += holds.writes;
     }
     return running;
 }
@@ -478,39 +478,51 @@ bool EditSessionRegistry::tryEnterDirectWrite(const QString &libraryId, const QS
     return !enterDirectWrite(libraryId, stickLabel).has_value();
 }
 
-QString EditSessionRegistry::heldByDirectWriteSentence(const QString &libraryId, const QString &stickLabel) const
+QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, const QString &stickLabel) const
 {
-    // As in reportReadOnlyRefusal(): the label is often empty, so resolve
-    // it from the session or the stick list, and fall back to the id.
-    QString name = stickLabel;
-    if (name.isEmpty()) {
-        if (const LibraryEditSession *session = findSession(libraryId)) {
-            name = session->stickLabel();
-        }
-    }
-    if (name.isEmpty() && m_mediaController) {
+    // The stick list first: what a caller passes can be another name
+    // (Format passes the one the stick is to get), and is often empty.
+    QString name;
+    if (m_mediaController) {
         if (const auto stick = m_mediaController->stickForLibraryId(libraryId)) {
             name = QString::fromStdString(stick->label);
         }
     }
+    const LibraryEditSession *session = findSession(libraryId);
+    if (name.isEmpty() && session) {
+        name = session->stickLabel();
+    }
+    if (name.isEmpty()) {
+        name = stickLabel;
+    }
     if (name.isEmpty()) {
         name = libraryId;
     }
-    return QStringLiteral("Another Seabass task is writing to %1 right now. Nothing was written.").arg(name);
+    const auto it = m_directHolds.find(libraryId);
+    const bool writing = (it != m_directHolds.end() && it->second.writes > 0) || (session && session->writing());
+    return (writing ? QStringLiteral("Another Seabass task is writing to %1 right now.")
+                    : QStringLiteral("Another Seabass task is reading from %1 right now."))
+        .arg(name);
 }
 
 QString EditSessionRegistry::directWriteHoldRefusal(const QString &libraryId) const
 {
-    const auto it = m_directWrites.find(libraryId);
-    if (it == m_directWrites.end() || it->second.count == 0) {
+    const auto it = m_directHolds.find(libraryId);
+    if (it == m_directHolds.end() || it->second.writes == 0) {
         return {};
     }
-    return heldByDirectWriteSentence(libraryId, QString());
+    return heldInProcessSentence(libraryId, QString()) + QStringLiteral(" Nothing was written.");
+}
+
+bool EditSessionRegistry::hasDirectHold(const QString &libraryId) const
+{
+    const auto it = m_directHolds.find(libraryId);
+    return it != m_directHolds.end() && it->second.any();
 }
 
 std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrite(const QString &libraryId,
                                                                                   const QString &stickLabel,
-                                                                                  bool exclusive)
+                                                                                  HoldKind kind)
 {
     if (libraryId.isEmpty()) {
         return std::nullopt;  // nothing to lock against (a blank drive)
@@ -520,19 +532,18 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
         return Refusal{Refusal::Kind::ReadOnly, {}};
     }
     LibraryEditSession *session = findSession(libraryId);
-    // An exclusive hold keeps every other write of this library out of
-    // this process (#170): any request is refused while an exclusive
-    // holder has the id, an exclusive request is refused while anyone
-    // has it, and while the library's own save is writing (a save in
-    // progress counts as anyone having it).
-    const auto heldIt = m_directWrites.find(libraryId);
-    const bool heldHere = heldIt != m_directWrites.end() && heldIt->second.count > 0;
-    if ((heldHere && (exclusive || heldIt->second.exclusive)) || (exclusive && session && session->writing())) {
-        const QString sentence = heldByDirectWriteSentence(libraryId, stickLabel);
+    // See HoldKind. A save in progress counts as a write having the
+    // library (#170).
+    DirectHolds &holds = m_directHolds[libraryId];
+    const bool besideWrite = holds.writes > 0 && (kind != HoldKind::Plain || holds.writeKind != HoldKind::Plain);
+    const bool besideSave = kind != HoldKind::Plain && session && session->writing();
+    const bool besideReader = kind == HoldKind::Exclusive && holds.readers > 0;
+    if (besideWrite || besideSave || besideReader) {
+        const QString sentence = heldInProcessSentence(libraryId, stickLabel) + QStringLiteral(" Nothing was written.");
         emit directWriteRefused(libraryId, sentence, QStringLiteral("held"));
         return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
     }
-    bool ownsAlready = (session && session->lockHeld()) || heldHere;
+    const bool ownsAlready = (session && session->lockHeld()) || holds.any();
     if (!ownsAlready) {
         QString mountPoint;
         if (session) {
@@ -542,26 +553,70 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
             return Refusal{Refusal::Kind::Locked, lockHolder(libraryId)};
         }
     }
-    ++m_directWrites[libraryId].count;
-    m_directWrites[libraryId].exclusive = m_directWrites[libraryId].exclusive || exclusive;
+    ++holds.writes;
+    holds.writeKind = kind;
     emit stateChanged();
     return std::nullopt;
 }
 
 void EditSessionRegistry::leaveDirectWrite(const QString &libraryId)
 {
-    auto it = m_directWrites.find(libraryId);
-    if (it == m_directWrites.end() || it->second.count == 0) {
+    auto it = m_directHolds.find(libraryId);
+    if (it == m_directHolds.end() || it->second.writes == 0) {
         return;
     }
-    if (--it->second.count == 0) {
-        it->second.exclusive = false;
-        LibraryEditSession *session = findSession(libraryId);
-        if (!(session && session->lockHeld())) {
-            m_store->release(libraryId.toStdString(), m_instanceId);
-        }
+    if (--it->second.writes == 0) {
+        it->second.writeKind = HoldKind::Plain;
+        releaseCookieIfUnneeded(libraryId);
     }
     emit stateChanged();
+}
+
+std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterSharedHold(const QString &libraryId,
+                                                                                 const QString &stickLabel)
+{
+    if (libraryId.isEmpty()) {
+        return std::nullopt;
+    }
+    DirectHolds &holds = m_directHolds[libraryId];
+    if (holds.writes > 0 && holds.writeKind == HoldKind::Exclusive) {
+        return Refusal{Refusal::Kind::HeldInProcess, {}, heldInProcessSentence(libraryId, stickLabel)};
+    }
+    const LibraryEditSession *session = findSession(libraryId);
+    if (!(session && session->lockHeld()) && !holds.any()) {
+        const application::LibraryEditLock cookie =
+            lockTemplate(libraryId, stickLabel, session ? session->mountPoint() : QString());
+        if (!m_store->tryAcquire(cookie)) {
+            const QVariantMap holder = lockHolder(libraryId);
+            // Nobody to name: the holder may have let go just now, so once
+            // more before it is called a cookie that cannot be made.
+            if (!holder.isEmpty() || !m_store->tryAcquire(cookie)) {
+                return Refusal{Refusal::Kind::Locked, holder};
+            }
+        }
+    }
+    // No stateChanged(): nothing that asks the registry's state counts a
+    // read.
+    ++holds.readers;
+    return std::nullopt;
+}
+
+void EditSessionRegistry::leaveSharedHold(const QString &libraryId)
+{
+    auto it = m_directHolds.find(libraryId);
+    if (it == m_directHolds.end() || it->second.readers == 0) {
+        return;
+    }
+    --it->second.readers;
+    releaseCookieIfUnneeded(libraryId);
+}
+
+void EditSessionRegistry::releaseCookieIfUnneeded(const QString &libraryId)
+{
+    const LibraryEditSession *session = findSession(libraryId);
+    if (!hasDirectHold(libraryId) && !(session && session->lockHeld())) {
+        m_store->release(libraryId.toStdString(), m_instanceId);
+    }
 }
 
 void EditSessionRegistry::refreshLocks()

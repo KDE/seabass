@@ -22,6 +22,7 @@
 #include "application/phased_progress.hpp"
 #include "gui/future_result.hpp"
 #include "gui/async_request.hpp"
+#include "gui/edit/edit_session_registry.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -938,7 +939,16 @@ void StickPerformanceController::measureWrites(const QString &rekordboxPath, con
         setWriteErrorMessage(refusal);
         return;
     }
-    setWriteErrorMessage({});
+    QString problem;
+    const bool held = holdStick(stickRoot, QString(),
+                                [this, rekordboxPath, enginePath, mountPoint]() {
+                                    measureWrites(rekordboxPath, enginePath, mountPoint);
+                                },
+                                &problem);
+    setWriteErrorMessage(problem);
+    if (!held) {
+        return;
+    }
     setWriteBusy(true);
     m_writeCancel = application::CancellationToken();
     // Awake for the write test: see SleepInhibitor.
@@ -946,6 +956,27 @@ void StickPerformanceController::measureWrites(const QString &rekordboxPath, con
     m_writeWatcher.setFuture(QtConcurrent::run([keepAwake, stickRoot, cancel = m_writeCancel]() {
         return runWriteTask(stickRoot, cancel);
     }));
+}
+
+bool StickPerformanceController::holdStick(const std::string &stickRoot, const QString &stickLabel,
+                                           std::function<void()> retry, QString *problem)
+{
+    const QString root = qtPathFromUtf8(stickRoot);
+    const auto refusal = m_stickHold.acquire({EditSessionRegistry::instance()->libraryIdForPath(root)}, stickLabel,
+                                             std::move(retry), {root},
+                                             {stickRoot == m_readRoot ? m_strongIdAtRead : QString()});
+    if (!refusal) {
+        return true;
+    }
+    if (refusal->showsLockedDialog()) {
+        emit lockRefused(refusal->holder, m_stickHold.refusedLibraryId());
+    } else if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
+        *problem = refusal->message;
+    } else if (refusal->kind == DirectWriteHold::Refusal::Kind::Locked) {
+        *problem = QStringLiteral("The lock that keeps other tasks off this stick could not be made on this computer. "
+                                  "Nothing was written.");
+    }
+    return false;
 }
 
 void StickPerformanceController::cancelWrites()
@@ -962,6 +993,7 @@ void StickPerformanceController::onWriteFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
+    m_stickHold.release();
     setWriteBusy(false);
     if (result.cancelled) {
         return;
@@ -1051,6 +1083,8 @@ void StickPerformanceController::startMeasure(const QString &stickLabel, const Q
         if (m_measure.busy() && m_measure.key() == key) {
             return;  // served by the one running, its bar left as it is
         }
+        m_readRoot = stickRoot;
+        m_strongIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(qtPathFromUtf8(stickRoot));
         setMeasureProgress(0, 0, {});
         auto reporter = makeMeasureReporter(m_measure.speaksForNext());
         m_measure.start(key, qtPathFromUtf8(stickRoot),
@@ -1069,7 +1103,13 @@ void StickPerformanceController::startMeasure(const QString &stickLabel, const Q
         return;
     }
     // With scratch files it writes to the stick: a write, cancelled by
-    // asking and waited for (see the destructor).
+    // asking and waited for (see the destructor), with the stick held.
+    QString problem;
+    if (!holdStick(stickRootFromPaths(rekordboxPath, enginePath, mountPoint), stickLabel,
+                   [this, stickLabel, mountPoint]() { measureWithScratchFiles(stickLabel, mountPoint); }, &problem)) {
+        setErrorMessage(problem);
+        return;
+    }
     setMeasureProgress(0, 0, {});
     const std::uint64_t run = ++m_scratchRun;
     auto reporter = makeMeasureReporter([this, run]() { return m_busy && m_scratchRun == run; });
@@ -1128,6 +1168,7 @@ void StickPerformanceController::onFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
+    m_stickHold.release();
     setBusy(false);
     applyResult(std::move(result));
 }

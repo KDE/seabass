@@ -18,9 +18,10 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
                                                                  const QString &stickLabel,
                                                                  std::function<void()> retry,
                                                                  const QStringList &writePaths,
-                                                                 const QStringList &expectedStrongIds)
+                                                                 const QStringList &expectedStrongIds, Kind kind)
 {
     release();
+    m_kind = kind;
     auto *registry = EditSessionRegistry::instance();
     for (int i = 0; i < libraryIds.size() && i < writePaths.size(); ++i) {
         const QString why = registry->writeRefusalFor(libraryIds[i], writePaths[i],
@@ -35,9 +36,8 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         if (id.isEmpty() || m_held.contains(id)) {
             continue;
         }
-        // Exclusive (#170): while this hold has the library, no other
-        // direct write of it, and no save, runs in this process.
-        if (auto refusal = registry->enterDirectWrite(id, stickLabel, true)) {
+        if (auto refusal = kind == Kind::Shared ? registry->enterSharedHold(id, stickLabel)
+                                                : registry->enterDirectWrite(id, stickLabel, kind)) {
             release();
             m_refusedLibraryId = id;
             m_retry = std::move(retry);
@@ -57,7 +57,11 @@ void DirectWriteHold::release()
     }
     auto *registry = EditSessionRegistry::instance();
     for (const QString &id : m_held) {
-        registry->leaveDirectWrite(id);
+        if (m_kind == Kind::Shared) {
+            registry->leaveSharedHold(id);
+        } else {
+            registry->leaveDirectWrite(id);
+        }
     }
     m_held.clear();
 }

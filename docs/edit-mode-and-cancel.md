@@ -97,7 +97,9 @@ idle ----stage()---- editing ----save()---- writing
    "Remove Lock" is the only way past a live one, and the dialog says so.
 7. **Direct writes hold the same edit lock** (`DirectWriteHold`) for the
    run, so a staged edit and a full-stick restore cannot race; a clone
-   or a restore takes both libraries involved, or neither.
+   or a restore takes both libraries involved, or neither. Saving a
+   recording as FLAC only reads the stick and takes it shared: it keeps
+   the direct writes out, not a save, and does not count as a write.
 8. **Nothing is written while rekordbox or Engine DJ runs.** Every write
    task starts with `refuseIfDjSoftwareRunning()`.
 
