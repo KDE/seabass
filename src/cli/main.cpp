@@ -2153,17 +2153,30 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         const auto recordOrLeaveAlone = [&](const std::string &catalogPath, const seabass::domain::Track &target,
                                             const std::vector<seabass::domain::CuePoint> &before,
                                             const std::vector<seabass::domain::CuePoint> &after,
-                                            seabass::infrastructure::logging::FileOperationLog &log) {
+                                            seabass::infrastructure::logging::FileOperationLog &log)
+            -> std::optional<origins::CueOriginsWritten> {
             try {
-                origins::recordCueMovesNow(catalogPath, target, before, after, "sync");
-                return true;
+                return origins::recordCueMovesNow(catalogPath, target, before, after, "sync");
             } catch (const std::exception &e) {
                 ++leftAloneForOrigins;
                 Console::warn("left \"" + target.filename + "\" alone: where its cue points were first could not be "
                               "recorded: " + e.what());
                 log.record("sync: left " + target.format + " track id=" + target.sourceId
                            + " alone: its cue origins could not be recorded: " + e.what());
-                return false;
+                return std::nullopt;
+            }
+        };
+        // A track's cue write that failed after its record was written:
+        // the record as it was before, so a continued line does not say
+        // the cue is where it never got.
+        const auto putRecordBack = [&](const origins::CueOriginsWritten &written, const seabass::domain::Track &target,
+                                       seabass::infrastructure::logging::FileOperationLog &log) {
+            try {
+                origins::putBackCueOrigins(written);
+            } catch (const std::exception &e) {
+                Console::warn("could not put back where the cue points of \"" + target.filename
+                              + "\" were first: " + e.what());
+                log.record("sync: could not put back the cue origins of track id=" + target.sourceId + ": " + e.what());
             }
         };
 
@@ -2244,13 +2257,19 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                     engineLogOpt->record("sync: left engine track id=" + target->sourceId + " alone: no such row");
                     continue;
                 }
-                if (!recordOrLeaveAlone(*resolved.enginePath, *target, *stored,
-                                        origins::onEngineTimeline(plan->cuesToApply,
-                                                                  writer.cueTimelineShiftMs(target->sourceId)),
-                                        *engineLogOpt)) {
+                const auto recorded = recordOrLeaveAlone(
+                    *resolved.enginePath, *target, *stored,
+                    origins::onEngineTimeline(plan->cuesToApply, writer.cueTimelineShiftMs(target->sourceId)),
+                    *engineLogOpt);
+                if (!recorded) {
                     continue;
                 }
-                writer.writeHotCues(target->sourceId, plan->cuesToApply);
+                try {
+                    writer.writeHotCues(target->sourceId, plan->cuesToApply);
+                } catch (...) {
+                    putRecordBack(*recorded, *target, *engineLogOpt);
+                    throw;
+                }
                 ++engineSynced;
                 engineCuesCopied += plan->cuesToApply.size();
                 engineLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) +
@@ -2308,11 +2327,17 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                         continue;
                     }
                 }
-                if (!recordOrLeaveAlone(*resolved.rekordboxPath, *target, target->cues, plan->cuesToApply,
-                                        *rekordboxLogOpt)) {
+                const auto recorded =
+                    recordOrLeaveAlone(*resolved.rekordboxPath, *target, target->cues, plan->cuesToApply, *rekordboxLogOpt);
+                if (!recorded) {
                     continue;
                 }
-                writer.writeHotCues(target->sourceId, plan->cuesToApply);
+                try {
+                    writer.writeHotCues(target->sourceId, plan->cuesToApply);
+                } catch (...) {
+                    putRecordBack(*recorded, *target, *rekordboxLogOpt);
+                    throw;
+                }
                 rekordboxCuesCopied += plan->cuesToApply.size();
                 ++rekordboxSynced;
                 rekordboxLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) + ") from "
@@ -2370,14 +2395,16 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                     continue;
                 }
                 const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(target->sourceId));
-                if (!recordOrLeaveAlone(*resolved.rekordboxPath, *target, target->cues, plan->cuesToApply,
-                                        *rekordboxLogOpt)) {
+                const auto recorded =
+                    recordOrLeaveAlone(*resolved.rekordboxPath, *target, target->cues, plan->cuesToApply, *rekordboxLogOpt);
+                if (!recorded) {
                     continue;
                 }
                 const size_t readBacksBefore = writer.unmadeReadBacks().size();
                 try {
                     writer.writeCuesForContents(rows, plan->cuesToApply);
                 } catch (const std::exception &e) {
+                    putRecordBack(*recorded, *target, *rekordboxLogOpt);
                     // One track's write failed: that track is left alone with
                     // the reason and the loop goes on, as the two cases above
                     // do, so the summary below says what was written and what

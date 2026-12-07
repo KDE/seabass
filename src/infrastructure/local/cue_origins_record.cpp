@@ -11,6 +11,7 @@
 #include "application/path_key.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "domain/cue_origins.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -77,8 +78,9 @@ std::vector<domain::CuePoint> onEngineTimeline(std::vector<domain::CuePoint> cue
     return cues;
 }
 
-void recordCueMovesNow(const std::string &catalogPath, const domain::Track &row, const std::vector<domain::CuePoint> &before,
-                       const std::vector<domain::CuePoint> &after, const std::string &movedBy)
+CueOriginsWritten recordCueMovesNow(const std::string &catalogPath, const domain::Track &row,
+                                    const std::vector<domain::CuePoint> &before,
+                                    const std::vector<domain::CuePoint> &after, const std::string &movedBy)
 {
     using Status = CueOriginsLookup::Status;
     const std::string key = cueOriginsKeyOf(catalogPath, row);
@@ -88,7 +90,7 @@ void recordCueMovesNow(const std::string &catalogPath, const domain::Track &row,
     if (key.empty()) {
         // No key, so no record can be there: refused only when a cue moves.
         if (domain::withCueMoves(domain::CueOrigins{}, library, before, after, movedBy, now).cues.empty()) {
-            return;
+            return {};
         }
         throw std::runtime_error("the track names neither an audio file nor an analysis file on the stick");
     }
@@ -111,9 +113,29 @@ void recordCueMovesNow(const std::string &catalogPath, const domain::Track &row,
     }
     const domain::CueOrigins updated = domain::withCueMoves(record, library, before, after, movedBy, now);
     if (updated == record) {
+        return {};
+    }
+    CueOriginsWritten written{pathToUtf8(file), found.status == Status::Found, found.bytes};
+    store.write(file, StickCueOriginsStore::Update{{updated}, {}, {}});
+    return written;
+}
+
+void putBackCueOrigins(const CueOriginsWritten &written)
+{
+    if (written.file.empty()) {
         return;
     }
-    store.write(file, StickCueOriginsStore::Update{{updated}, {}, {}});
+    if (written.existed) {
+        if (!writeFileDurablyAtomic(written.file, written.bytes)) {
+            throw std::runtime_error("could not put back " + written.file);
+        }
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::remove(pathFromUtf8(written.file), ec);
+    if (ec) {
+        throw std::runtime_error("could not take away " + written.file + ": " + ec.message());
+    }
 }
 
 }  // namespace seabass::infrastructure::local

@@ -1720,6 +1720,58 @@ void cliSyncRecords()
     }
 }
 
+// An earlier move left a line for Engine's first cue: the DJ's place
+// 22 ms before where the cue is now. The sync moves the cue on (the line
+// continued), but the write fails (another connection holds m.db's write
+// lock): the record is put back byte for byte, the DJ's first place and
+// the earlier last place with it, and the cue stays where it was.
+void cliSyncWriteFails()
+{
+    const Stick stick = freshStick("cli_sync_write_fails");
+    const std::optional<Track> before = onlyCliFileOnEngine(stick);
+    if (!before || before->cues.empty()) {
+        return check(false, "the fixture's Engine row of " + std::string(CliFile) + " with cues");
+    }
+    const std::string key = cueOriginsKeyOf(stick.engine(), *before);
+    const CueOrigins earlier = domain::withCueMoves(CueOrigins{key, "/" + std::string(CliFile), {}}, "engine",
+                                                    firstMoved(before->cues, -22.0), before->cues, "align-cues", 1);
+    if (earlier.cues.size() != 1) {
+        return check(false, "an earlier line: " + describe(earlier));
+    }
+    local::StickCueOriginsStore(stick.root).keep(earlier);
+    const std::optional<Track> afterAlign = before;
+    const fs::path recordFile = pathFromUtf8(cueOriginsFileOf(stick.engine(), *before));
+    if (!fs::exists(recordFile)) {
+        return check(false, "the earlier record on the stick");
+    }
+    const std::string recordBytes = readAll(recordFile);
+
+    sqlite3 *db = nullptr;
+    const std::string mdb = pathToUtf8(stick.root / "Engine Library" / "Database2" / "m.db");
+    if (sqlite3_open(mdb.c_str(), &db) != SQLITE_OK
+        || sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        sqlite3_close(db);
+        return check(false, "the write lock on m.db");
+    }
+    const std::string out = runCli(stick, "cli_sync_write_fails");
+    sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    check(lastExit != 0, "the sync fails at the write");
+    check(out.find("could not be recorded") == std::string::npos, "the record itself was written");
+    check(readAll(recordFile) == recordBytes, "the record is put back byte for byte");
+    const std::optional<Track> after = engineRowOf(stick, CliFile);
+    check(after && exactly(after->cues, afterAlign->cues), "the cue stays where it was");
+
+    // The same sync, the lock gone: it writes, and the record continues the
+    // line (so the failed one above had something to put back).
+    runCli(stick, "cli_sync_write_fails_again");
+    check(lastExit == 0, "without the lock the sync goes through");
+    const std::optional<CueOrigins> continued = recordOf(stick.engine(), *before);
+    check(continued && continued->cues.size() == 1 && continued->cues.front().movedBy == "align-cues"
+              && continued->cues.front().lastBy == "sync",
+          "and the record continues the line then: " + (continued ? describe(*continued) : std::string("none")));
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1787,6 +1839,8 @@ int main(int argc, char **argv)
         codecName();
     } else if (which == "put-back-name") {
         putBackName();
+    } else if (which == "cli-sync-write-fails") {
+        cliSyncWriteFails();
     } else if (which == "cli-sync") {
         cliSyncRecords();
     } else if (which == "time-align" && argc > 2) {

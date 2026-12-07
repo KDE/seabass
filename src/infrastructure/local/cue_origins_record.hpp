@@ -40,6 +40,15 @@ std::string cueOriginsFileOf(const std::string &catalogPath, const domain::Track
 // cueTimelineShiftMs() for the row) taken off every start and loop end.
 std::vector<domain::CuePoint> onEngineTimeline(std::vector<domain::CuePoint> cues, double shiftMs);
 
+// What recordCueMovesNow() wrote, to take it back: the record file as it
+// was before (its bytes, or that it was not there). Nothing written, empty.
+struct CueOriginsWritten
+{
+    std::string file;
+    bool existed = false;
+    std::string bytes;
+};
+
 // One row's cue moves recorded at once, for a writer outside the app's
 // save: `before` the row's cues now, `after` what is about to be written,
 // both on the library's own timeline (row.format; an Engine row's as
@@ -47,8 +56,16 @@ std::vector<domain::CuePoint> onEngineTimeline(std::vector<domain::CuePoint> cue
 // before this returns; nothing is written when no cue moves. Throws,
 // writing nothing, when the row has no key, or its record cannot be read,
 // has a folder in its place or is damaged: the caller then writes no cue
-// of the track.
-void recordCueMovesNow(const std::string &catalogPath, const domain::Track &row, const std::vector<domain::CuePoint> &before,
-                       const std::vector<domain::CuePoint> &after, const std::string &movedBy);
+// of the track. A caller whose cue write then fails puts the record back
+// (putBackCueOrigins()): a continued line would otherwise say the cue is
+// where it never got, and the DJ's first place would stand "moved since".
+CueOriginsWritten recordCueMovesNow(const std::string &catalogPath, const domain::Track &row,
+                                    const std::vector<domain::CuePoint> &before,
+                                    const std::vector<domain::CuePoint> &after, const std::string &movedBy);
+
+// The record file as recordCueMovesNow() found it: its bytes written back
+// (durably), or the file taken away when it was new. Nothing when nothing
+// was written. Throws when it cannot.
+void putBackCueOrigins(const CueOriginsWritten &written);
 
 }  // namespace seabass::infrastructure::local
