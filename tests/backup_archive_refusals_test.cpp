@@ -9,7 +9,9 @@
 // lock file or a link's target that was touched, made or removed shows.
 
 #include <cassert>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -22,9 +24,12 @@
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
 // Last: on Windows it brings in windows.h's macros.
@@ -328,6 +333,56 @@ void deletion()
     std::cout << "deletion checked\n";
 }
 
+// A restore of a backup whose last update did not finish: it restores the
+// last finished state, and leaves the archive and the journal as they are
+// where it rolled the update back in an ordinary one.
+void restoreAfterAnUnfinishedUpdate()
+{
+    using namespace seabass::infrastructure::stick_backup;
+    for (const Kind kind : {Kind::WriteProtected, Kind::FileLink, Kind::LinkUnchecked, Kind::ProtectionUnchecked}) {
+        Fixture f(kind, false);
+        if (!fs::is_regular_file(f.archive)) {
+            // Windows without the file-link right: the fallback junction
+            // is a folder, and no restore takes one.
+            assert(f.label == "junction");
+            std::cout << "restore through a link: no file link here (a junction), so nothing to restore from\n";
+            continue;
+        }
+        const std::string what = "restore, " + f.label;
+        const bool isProtected = kind == Kind::WriteProtected;
+        fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::add);
+        std::uint64_t eocd = 0;
+        {
+            PosixArchiveFile archive(f.real, PosixArchiveFile::OpenMode::ReadOnly);
+            eocd = Zip64Reader::open(archive).layout().endOfCentralDirectoryOffset;
+        }
+        {
+            PosixArchiveFile journalFile(journal::journalPathFor(f.archive), PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, JournalRecord{fs::file_size(f.real), eocd});
+        }
+        std::ofstream(f.real, std::ios::binary | std::ios::app) << std::string(4096, 'x');
+        if (isProtected) {
+            fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::remove);
+        }
+        RestoreOptions options;
+        options.archivePath = f.archive;
+        options.targetRoot = f.root / "restored";
+        options.freeSpaceMarginBytes = 0;
+        fs::create_directories(options.targetRoot);
+        auto before = stateOf(f.root);
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        check(summary.status == RestoreSummary::Status::Restored, what + ": restored (" + summary.message + ")");
+        check(readFile(options.targetRoot / "Contents" / "a.mp3") == pseudoRandom(31'000, 3),
+              what + ": the last finished state");
+        // A restore makes the lock file, and the stick's files.
+        fs::remove_all(options.targetRoot);
+        fs::create_directories(options.targetRoot);
+        fs::remove(journal::lockPathFor(f.archive));
+        checkUntouched(before, f.root, what);
+    }
+    std::cout << "restore after an unfinished update checked\n";
+}
+
 // What must go on working: a first backup, an update of an ordinary
 // archive, and both, with compaction, inside a linked backup folder.
 void stillDone()
@@ -356,6 +411,7 @@ int main()
     update();
     clone();
     deletion();
+    restoreAfterAnUnfinishedUpdate();
     stillDone();
     if (failures > 0) {
         std::cout << failures << " checks failed\n";

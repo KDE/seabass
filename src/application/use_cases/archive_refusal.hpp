@@ -19,6 +19,8 @@ enum class ArchiveAction
     Compact,
     Update,
     Delete,
+    Recover,  // roll an unfinished update back; a restore then only reads
+    Rename,   // to the name stored in it; skipped without a word
 };
 
 // Why `action` is not done to the backup at `archivePath`, as a sentence

@@ -20,6 +20,7 @@
 #include <iostream>
 #include <string>
 
+#include "application/use_cases/archive_refusal.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "gui/qt_path.hpp"
@@ -350,7 +351,51 @@ int main(int argc, char **argv)
         std::cout << "ok: Replace it leaves a write-protected, linked or busy backup alone\n";
     }
 
-    // (more #233 cases go here)
+    // ---- an archive not yet called after its stored name: moved, unless it is refused ----
+    {
+        // B.zip, under the stick's label as older versions wrote it.
+        const QByteArray storedBSha = sha(b);
+        const fs::path elsewhere = scratch / "renamed elsewhere";
+        fs::create_directories(elsewhere);
+        fs::remove(a);
+        fs::rename(b, a);
+        const auto open = [&] {
+            controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
+                                 pathToQString(backups));
+            settle(controller, previews);
+        };
+        const auto stays = [&] {
+            open();
+            assert(endsWith(controller.archivePath(), "MYSTICK.zip"));
+            assert(sha(a) == storedBSha && !fs::exists(b) && "opening the page renamed it");
+        };
+        protect(a, true);
+        stays();
+        protect(a, false);
+        archiveCheckErrorForTesting = [](const fs::path &, ArchiveCheck) {
+            return std::make_error_code(std::errc::io_error);
+        };
+        stays();
+        archiveCheckErrorForTesting = nullptr;
+        fs::rename(a, elsewhere / "REAL.zip");
+        const auto made = seabass::testing::linkFileOrFolder(elsewhere / "REAL.zip", elsewhere, a);
+        assert(made.error.empty());
+        std::cout << "rename: made a " << made.kind << "\n";
+        open();
+        assert(seabass::infrastructure::isSymlinkOrJunction(a, ec) && !fs::exists(b) && "the link keeps its name");
+        assert(sha(elsewhere / "REAL.zip") == storedBSha);
+        if (made.kind == "file symlink") {
+            fs::remove(a);
+        } else {
+            assert(seabass::testing::unlinkFolder(a).empty());
+        }
+        fs::rename(elsewhere / "REAL.zip", a);
+        open();
+        assert(endsWith(controller.archivePath(), "B.zip") && !fs::exists(a) && sha(b) == storedBSha
+               && "an ordinary one is called after its name, as before");
+        std::cout << "ok: opening the page renames no write-protected or linked backup\n";
+    }
+
 
     fs::remove_all(scratch, ec);
     std::cout << "stick_backup_name_test passed\n";

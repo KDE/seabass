@@ -33,6 +33,8 @@ Wording wordingFor(ArchiveAction action)
                 " Remove the write protection, or give this backup another name to start a new one."};
     case ArchiveAction::Delete:
         return {"deleted", "", " Remove the write protection first if you want to delete it."};
+    case ArchiveAction::Recover: return {"rolled back"};
+    case ArchiveAction::Rename: return {"renamed"};
     }
     return {"changed"};
 }

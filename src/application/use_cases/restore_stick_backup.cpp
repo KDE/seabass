@@ -292,6 +292,12 @@ struct Opened
             std::error_code ec;
             const bool journalPresent = fs::exists(journalPath, ec) && fs::file_size(journalPath, ec) > 0;
             bool recovered = false;
+            // Opening a link for writing would change the permissions of
+            // the file it points to, and a rollback would shorten it.
+            if (mode == Journal::Recover && canWrite && journalPresent
+                && !refusalFor(archivePath, ArchiveAction::Recover).empty()) {
+                canWrite = false;
+            }
             if (mode == Journal::Recover && canWrite && journalPresent) {
                 std::unique_ptr<PosixArchiveFile> writableArchive;
                 std::unique_ptr<PosixArchiveFile> writableJournal;

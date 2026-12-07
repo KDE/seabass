@@ -365,7 +365,11 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
             // target and the collided name the same file.
             const bool wouldWalkBackIntoTheCollision =
                 m_archiveAttempt > 1 && target == archivePathForLabel(m_backupDirectory, m_stickLabel, 1);
-            if (!wouldWalkBackIntoTheCollision && target != m_archivePath && renameArchiveTo(target)) {
+            // Nor a write-protected one (the release rig's references) or a
+            // link: those keep the name they were given.
+            if (!wouldWalkBackIntoTheCollision && target != m_archivePath
+                && application::refusalFor(pathFromQString(m_archivePath), application::ArchiveAction::Rename).empty()
+                && renameArchiveTo(target)) {
                 // The archive is called after its name now, so the label
                 // collision this page stepped around is no longer the one
                 // it is in. Left standing, the page kept offering to
