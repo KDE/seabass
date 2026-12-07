@@ -1,0 +1,1137 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Release rig checks A1 to A3 (#245): the analysis features and the DJ's
+// cues, end to end, on a virtual stick (rig_virtual_stick.hpp). No stick,
+// no person.
+//
+//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3
+//
+// The stick is made in a scratch folder under TMPDIR and goes with the
+// process. tools/rig-analysis.sh runs the three for the rig; ctest runs
+// them as rig_analysis_A1 to A3, labelled "integration".
+//
+// A1  Analyse again on two playlists, saved; then Restore original
+//     analysis, saved, cue points moved back. After the first: every cue
+//     has moved with the clicks and kept its name, colour and loop, in the
+//     analysis files' four lists, OneLibrary and Engine. After the second:
+//     .DAT, .EXT and .2EX byte for byte as before, but for the FLAC seek
+//     data of a cue that moved, which is zeros from then on; export.pdb,
+//     exportLibrary.db and m.db row for row (what may differ is said at
+//     each comparison). Engine keeps Seabass's grid where it had none of
+//     its own, by design.
+// A2  Analyse again in a process of its own, killed with SIGKILL
+//     (TerminateProcess on Windows) in the middle of its save, at several
+//     moments read off the stick (why a kill: tools/rig-interrupted-save.sh):
+//     every cue that has moved, in rekordbox and in Engine, has its first
+//     place in the cue-origins record (#241). A fresh process then reads
+//     every library, is offered Undo Last Save, and takes it: everything
+//     as before the save.
+// A3  Sync Cue Points with one conflict, pad 5 of one track a second apart,
+//     settled in Engine's favour. Engine has every other pad 0.02 ms off,
+//     pad 3 in another colour and pad 8 in none. Pad 5 gets Engine's place, in the
+//     analysis files and OneLibrary's cue table; every other cue keeps its
+//     place, name and loop, with Engine's colour where Engine has one, and
+//     Engine stays as it was.
+//
+// What is expected comes from the stick before the operation, or from the
+// audio this tool wrote, never from what Seabass wrote.
+//
+// One "RIG RESULT: A1 <what>: PASS|FAIL" line for each thing asked, all
+// named up front: one that was not reached is a FAIL. The last line is
+// "RIG RESULT: PASS" or "RIG RESULT: FAIL", and the exit code matches.
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QThread>
+#include <QTimer>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "application/path_key.hpp"
+#include "domain/cue_origins.hpp"
+#include "engine_change_fixture.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/original_analysis_controller.hpp"
+#include "gui/process_end.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/sync_controller.hpp"
+#include "gui/track_import_controller.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "nothing_else_running.hpp"
+#include "rig_virtual_stick.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+using rig::StickTrack;
+using rig::VirtualStick;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+// ---- results -----------------------------------------------------------------
+
+class Check
+{
+public:
+    Check(std::string id, std::vector<std::string> names) : m_id(std::move(id)), m_names(std::move(names)) {}
+
+    bool is(const std::string &name, bool ok)
+    {
+        if (std::find(m_names.begin(), m_names.end(), name) == m_names.end()) {
+            throw std::logic_error("\"" + name + "\" was not named up front");
+        }
+        std::cout << "RIG RESULT: " << m_id << " " << name << ": " << (ok ? "PASS" : "FAIL") << std::endl;
+        m_seen.insert(name);
+        m_ok = m_ok && ok;
+        return ok;
+    }
+    // `problems` said first; none is a PASS.
+    bool none(const std::string &name, const std::vector<std::string> &problems)
+    {
+        constexpr std::size_t Said = 12;
+        for (std::size_t i = 0; i < std::min(problems.size(), Said); ++i) {
+            std::cout << "  " << problems[i] << "\n";
+        }
+        if (problems.size() > Said) {
+            std::cout << "  and " << problems.size() - Said << " more\n";
+        }
+        return is(name, problems.empty());
+    }
+    bool finish()
+    {
+        for (const std::string &name : m_names) {
+            if (!m_seen.count(name)) {
+                std::cout << "RIG RESULT: " << m_id << " " << name << ": FAIL (it never ran)\n";
+                m_ok = false;
+            }
+        }
+        return m_ok;
+    }
+
+private:
+    std::string m_id;
+    std::vector<std::string> m_names;
+    std::set<std::string> m_seen;
+    bool m_ok = true;
+};
+
+using Problems = std::vector<std::string>;
+
+void add(Problems &to, const Problems &more)
+{
+    to.insert(to.end(), more.begin(), more.end());
+}
+
+void need(bool ok, const std::string &what)
+{
+    if (!ok) {
+        throw std::runtime_error(what);
+    }
+}
+
+std::string text(double value)
+{
+    std::ostringstream out;
+    out.precision(10);
+    out << value;
+    return out.str();
+}
+
+// ---- the stick as it is ---------------------------------------------------------
+
+// A pad of Engine's, as libdjinterop reads it: in samples.
+struct EnginePad
+{
+    std::string said;  // name and colour
+    double start = 0.0;
+    double end = 0.0;
+};
+
+struct StickState
+{
+    std::map<std::string, std::string> anlz;  // every file under USBANLZ, by its path there
+    std::string pdb;
+    std::map<std::string, std::string> deviceRows;    // a row as the app's reader gives it, by file name
+    std::map<std::string, std::string> oneLibraryRows;
+    testing::DatabaseDump oneLibrary;
+    testing::DatabaseDump engine;
+    // The same without what every save of both libraries changes: a row's
+    // time of the last edit, and how far Engine has read rekordbox's
+    // library (#42). Without the cues too, which samePads() compares: one
+    // moved away and back can differ in the last bit of its double.
+    testing::DatabaseDump engineRows;
+    // OneLibrary's cue table: file name, pad, colour, name, loop, in, out.
+    std::vector<std::vector<std::string>> cueTable;
+    std::map<std::string, std::map<std::string, EnginePad>> pads;  // by track, then "pad 1", "loop 2", "main"
+};
+
+std::string hex(const std::string &bytes)
+{
+    static const char *const Digits = "0123456789abcdef";
+    std::string out;
+    for (const char c : bytes) {
+        out += Digits[static_cast<std::uint8_t>(c) >> 4];
+        out += Digits[static_cast<std::uint8_t>(c) & 0xf];
+    }
+    return out;
+}
+
+// The rows of one of the two rekordbox libraries, cue places included.
+template <typename Reader>
+std::map<std::string, std::string> rowsSaid(Reader &&reader)
+{
+    std::map<std::string, std::string> out;
+    for (const domain::Track &track : reader.readAll()) {
+        std::string said = track.sourceId + " \"" + track.title + "\" by \"" + track.artist + "\" " + track.analysisFile
+            + " " + text(track.bpm) + " BPM, key \"" + track.key + "\", rating " + std::to_string(track.rating.value_or(-1));
+        for (const auto &playlist : track.playlists) {
+            said += ", in " + playlist.name + " at " + std::to_string(playlist.position);
+        }
+        for (const domain::CuePoint &cue : track.cues) {
+            said += (cue.kind == domain::CuePoint::Kind::Hot ? "; pad " + std::to_string(cue.hotCueNumber)
+                                                             : std::string("; memory"))
+                + " " + text(cue.positionMs) + (cue.isLoop ? "-" + text(cue.loopEndMs) : "") + " \"" + cue.comment + "\" "
+                + cue.color;
+        }
+        out[pathToUtf8(pathFromUtf8(track.filePath).filename())] = said;
+    }
+    return out;
+}
+
+// Everything the checks compare, read from a copy of the stick's
+// libraries: a database a killed save left is rolled back in the copy,
+// and stays as it is on the stick.
+StickState stateOf(const VirtualStick &stick)
+{
+    StickState state;
+    const VirtualStick copy{testing::scratchRoot() / "look"};
+    fs::remove_all(copy.root);
+    fs::create_directories(copy.root);
+    fs::copy(stick.pioneer(), copy.pioneer(), fs::copy_options::recursive);
+    fs::copy(stick.engine(), copy.engine(), fs::copy_options::recursive);
+
+    const fs::path anlz = copy.pioneer() / "USBANLZ";
+    for (const auto &entry : fs::recursive_directory_iterator(anlz)) {
+        if (entry.is_regular_file()) {
+            state.anlz[pathToGenericUtf8(entry.path().lexically_relative(anlz))] = rig::readFile(entry.path());
+        }
+    }
+    state.pdb = rig::readFile(copy.pioneer() / "rekordbox" / "export.pdb");
+    state.deviceRows = rowsSaid(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(copy.pioneer())));
+    state.oneLibraryRows = rowsSaid(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(copy.pioneer())));
+    rig::writePlainOneLibrary(copy, copy.root / "plain.db");
+    state.oneLibrary = testing::dumpDatabase(pathToUtf8(copy.root / "plain.db"));
+    state.cueTable = testing::sqlRows(pathToUtf8(copy.root / "plain.db"),
+                                      "SELECT content.path, cue.kind, colorTableIndex, ifnull(cueComment, ''), isActiveLoop, inUsec, "
+                                      "outUsec FROM cue JOIN content USING (content_id) ORDER BY content.path, cue.kind, inUsec;");
+    {
+        auto database = djinterop::engine::load_database(pathToUtf8(copy.engine()));
+        const auto said = [](const std::string &label, const djinterop::pad_color &colour) {
+            return "\"" + label + "\" #" + hex({static_cast<char>(colour.r), static_cast<char>(colour.g),
+                                                 static_cast<char>(colour.b), static_cast<char>(colour.a)});
+        };
+        for (const StickTrack &track : rig::stickTracks()) {
+            const auto row = database.track_by_id(track.engineId);
+            need(row.has_value(), track.name + " has a row in m.db");
+            auto &pads = state.pads[track.name];
+            const auto hot = row->hot_cues();
+            for (std::size_t i = 0; i < hot.size(); ++i) {
+                if (hot[i]) {
+                    pads["pad " + std::to_string(i + 1)] = {said(hot[i]->label, hot[i]->color), hot[i]->sample_offset, 0.0};
+                }
+            }
+            const auto loops = row->loops();
+            for (std::size_t i = 0; i < loops.size(); ++i) {
+                if (loops[i]) {
+                    pads["loop " + std::to_string(i + 1)] = {said(loops[i]->label, loops[i]->color),
+                                                             loops[i]->start_sample_offset, loops[i]->end_sample_offset};
+                }
+            }
+            if (const auto main = row->main_cue()) {
+                pads["main"] = {"", *main, 0.0};
+            }
+        }
+    }
+    state.engine = testing::dumpDatabase(pathToUtf8(copy.mdb()));
+    need(testing::sqlExec(pathToUtf8(copy.mdb()), "UPDATE PerformanceData SET quickCues = NULL, loops = NULL; "
+                                                  "UPDATE Track SET lastEditTime = NULL; "
+                                                  "UPDATE Information SET lastRekordBoxLibraryImportReadCounter = NULL;"),
+         "the copy of m.db takes the changes for the comparison");
+    state.engineRows = testing::dumpDatabase(pathToUtf8(copy.mdb()));
+    fs::remove_all(copy.root);
+    return state;
+}
+
+// ---- comparing -------------------------------------------------------------------
+
+const std::string &anlzOf(const StickState &state, const StickTrack &track, const std::string &extension)
+{
+    const auto it = state.anlz.find(track.anlz + "/ANLZ0000." + extension);
+    need(it != state.anlz.end(), track.name + " has its ." + extension);
+    return it->second;
+}
+
+std::string padOf(const rig::CueEntry &entry)
+{
+    return entry.list + (entry.pad ? " pad " + std::to_string(entry.pad) : std::string()) + (entry.loop ? " loop" : "");
+}
+
+std::string placeOf(const rig::CueEntry &entry)
+{
+    return std::to_string(entry.timeMs) + (entry.loop ? "-" + std::to_string(entry.endMs) : std::string());
+}
+
+// A track's cue in one list of one file, before and now.
+struct CuePair
+{
+    std::string name;  // "B07 .EXT PCO2 hot pad 3"
+    rig::CueEntry was;
+    rig::CueEntry is;
+};
+
+// Every cue of both lists of both files, by its list and pad: the order
+// within a list is not the cue's (the stick has one memory cue and one
+// memory loop on a track). One that is gone or new goes to `problems`.
+std::vector<CuePair> cuePairs(const StickState &before, const StickState &after, const StickTrack &track, Problems &problems)
+{
+    std::vector<CuePair> out;
+    for (const char *extension : {"DAT", "EXT"}) {
+        const auto was = rig::cueEntries(anlzOf(before, track, extension));
+        auto is = rig::cueEntries(anlzOf(after, track, extension));
+        for (const rig::CueEntry &cue : was) {
+            const std::string name = track.name + " ." + extension + " " + padOf(cue);
+            const auto it = std::find_if(is.begin(), is.end(),
+                                         [&](const rig::CueEntry &other) { return padOf(other) == padOf(cue); });
+            if (it == is.end()) {
+                problems.push_back(name + " at " + placeOf(cue) + " is gone");
+                continue;
+            }
+            out.push_back({name, cue, *it});
+            is.erase(it);
+        }
+        for (const rig::CueEntry &cue : is) {
+            problems.push_back(track.name + " ." + extension + " " + padOf(cue) + " at " + placeOf(cue) + " is new");
+        }
+    }
+    return out;
+}
+
+Problems sameMap(const std::map<std::string, std::string> &before, const std::map<std::string, std::string> &after)
+{
+    Problems out;
+    for (const auto &[name, said] : before) {
+        const auto it = after.find(name);
+        if (it == after.end()) {
+            out.push_back(name + " is gone");
+        } else if (it->second != said) {
+            out.push_back(name + " was: " + said);
+            out.push_back(name + " is:  " + it->second);
+        }
+    }
+    for (const auto &[name, said] : after) {
+        if (!before.count(name)) {
+            out.push_back(name + " is new: " + said);
+        }
+    }
+    return out;
+}
+
+// Byte for byte; a file that differs says which of its cues do.
+Problems sameAnalysisFiles(const StickState &before, const StickState &after)
+{
+    Problems out;
+    for (const auto &[name, bytes] : before.anlz) {
+        const auto it = after.anlz.find(name);
+        if (it == after.anlz.end()) {
+            out.push_back(name + " is gone");
+            continue;
+        }
+        if (it->second == bytes) {
+            continue;
+        }
+        out.push_back(name + " differs: " + std::to_string(bytes.size()) + " bytes before, "
+                      + std::to_string(it->second.size()) + " now");
+        const auto was = rig::cueEntries(bytes);
+        const auto is = rig::cueEntries(it->second);
+        for (std::size_t i = 0; i < std::max(was.size(), is.size()); ++i) {
+            if (i >= was.size() || i >= is.size()) {
+                out.push_back("  its lists hold " + std::to_string(was.size()) + " cues before, " + std::to_string(is.size())
+                              + " now");
+                break;
+            }
+            if (was[i].bytes != is[i].bytes) {
+                out.push_back("  " + padOf(was[i]) + " at " + placeOf(was[i]) + " was " + hex(was[i].bytes));
+                out.push_back("  " + padOf(is[i]) + " at " + placeOf(is[i]) + " is  " + hex(is[i].bytes));
+            }
+        }
+    }
+    for (const auto &[name, bytes] : after.anlz) {
+        if (!before.anlz.count(name)) {
+            out.push_back(name + " is new, " + std::to_string(bytes.size()) + " bytes");
+        }
+    }
+    return out;
+}
+
+// Row for row, every table of the database but those in `besides`.
+Problems sameRows(const testing::DatabaseDump &before, const testing::DatabaseDump &after,
+                  const std::set<std::string> &besides = {})
+{
+    Problems out;
+    for (const auto &difference : testing::differences(before, after)) {
+        if (besides.count(difference.table)) {
+            continue;
+        }
+        const auto columnsOf = [](const std::string &row) {
+            std::vector<std::string> columns;
+            std::istringstream in(row);
+            for (std::string column; std::getline(in, column, '\x1f');) {
+                columns.push_back(column);
+            }
+            return columns;
+        };
+        // A row that is still there says which of its columns differ.
+        const std::size_t rows = std::max(difference.onlyBefore.size(), difference.onlyAfter.size());
+        for (std::size_t i = 0; i < rows; ++i) {
+            const auto was = columnsOf(i < difference.onlyBefore.size() ? difference.onlyBefore[i] : std::string());
+            const auto is = columnsOf(i < difference.onlyAfter.size() ? difference.onlyAfter[i] : std::string());
+            const std::string row = difference.table + " row " + (was.empty() ? (is.empty() ? "" : is[0]) : was[0]);
+            for (std::size_t column = 0; column < std::max(was.size(), is.size()); ++column) {
+                const std::string a = column < was.size() ? was[column] : "nothing";
+                const std::string b = column < is.size() ? is[column] : "nothing";
+                if (a != b) {
+                    out.push_back(row + " column " + std::to_string(column) + " was " + a.substr(0, 300));
+                    out.push_back(row + " column " + std::to_string(column) + " is  " + b.substr(0, 300));
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// `dump` without the tracks `ids` in Track and PerformanceData.
+testing::DatabaseDump withoutRows(testing::DatabaseDump dump, const std::set<std::string> &ids)
+{
+    for (const char *table : {"Track", "PerformanceData"}) {
+        std::erase_if(dump[table], [&](const std::string &row) { return ids.count(row.substr(0, row.find('\x1f'))) > 0; });
+    }
+    return dump;
+}
+
+// A track's rows in OneLibrary's cue table against those before: pad,
+// colour, name and loop, the place to the ms. Where there were none, the
+// cues of the track's analysis file, in no colour of the table's. The row
+// of `besidesPad` may differ.
+Problems cueTableAsBefore(const StickState &before, const StickState &after, const StickTrack &track,
+                          const std::string &besidesPad = {})
+{
+    const auto rowsOf = [&](const StickState &state) {
+        std::vector<std::vector<std::string>> rows;
+        std::copy_if(state.cueTable.begin(), state.cueTable.end(), std::back_inserter(rows),
+                     [&](const std::vector<std::string> &row) { return row[0] == "/" + track.path; });
+        return rows;
+    };
+    auto was = rowsOf(before);
+    const auto is = rowsOf(after);
+    if (was.empty() && !is.empty()) {
+        std::vector<rig::DjCue> cues = rig::djCues(rig::beatsOf(anlzOf(before, track, "DAT")));
+        std::stable_sort(cues.begin(), cues.end(), [](const rig::DjCue &a, const rig::DjCue &b) { return a.pad < b.pad; });
+        for (const rig::DjCue &cue : cues) {
+            const std::string in = std::to_string(std::llround(cue.ms * 1000.0));
+            was.push_back({"/" + track.path, std::to_string(cue.pad), "0", cue.nameUtf8, cue.endMs ? "1" : "0", in,
+                           cue.endMs ? std::to_string(cue.endMs) + "000" : in});
+        }
+    }
+    Problems out;
+    if (was.size() != is.size()) {
+        out.push_back(track.name + " has " + std::to_string(is.size()) + " rows in the cue table, expected "
+                      + std::to_string(was.size()));
+        return out;
+    }
+    for (std::size_t i = 0; i < was.size(); ++i) {
+        const bool same = std::equal(was[i].begin(), was[i].begin() + 5, is[i].begin())
+            && std::abs(std::stoll(was[i][5]) - std::stoll(is[i][5])) < 1000
+            && std::abs(std::stoll(was[i][6]) - std::stoll(is[i][6])) < 1000;
+        if (!same && was[i][1] != besidesPad) {
+            const auto said = [](const std::vector<std::string> &row) {
+                return "pad " + row[1] + " colour " + row[2] + " \"" + row[3] + "\" loop " + row[4] + " " + row[5] + "-" + row[6];
+            };
+            out.push_back(track.name + " in the cue table was: " + said(was[i]));
+            out.push_back(track.name + " in the cue table is:  " + said(is[i]));
+        }
+    }
+    return out;
+}
+
+// Every byte of every cue kept but its place.
+Problems sameButPlaces(const StickState &before, const StickState &after, const StickTrack &track)
+{
+    Problems out;
+    for (const CuePair &cue : cuePairs(before, after, track, out)) {
+        if (cue.was.dressed != cue.is.dressed) {
+            out.push_back(cue.name + " was " + hex(cue.was.bytes));
+            out.push_back(cue.name + " is  " + hex(cue.is.bytes));
+        }
+    }
+    return out;
+}
+
+// Every byte of every cue, wherever it is in its list.
+Problems sameCues(const StickState &before, const StickState &after, const StickTrack &track)
+{
+    Problems out;
+    for (const CuePair &cue : cuePairs(before, after, track, out)) {
+        if (cue.was.bytes != cue.is.bytes) {
+            out.push_back(cue.name + " at " + placeOf(cue.was) + " was " + hex(cue.was.bytes));
+            out.push_back(cue.name + " at " + placeOf(cue.is) + " is  " + hex(cue.is.bytes));
+        }
+    }
+    return out;
+}
+
+// How far a pad goes with the new grid, 3 ms either way: Seabass measures
+// its grid from the audio.
+constexpr double GridWithinMs = 3.0;
+double movesBy(const StickTrack &track, std::uint32_t pad)
+{
+    return pad == rig::OffBeatPad ? 0.0 : track.cuesMoveMs;
+}
+
+Problems movedWithTheGrid(const StickState &before, const StickState &after, const StickTrack &track)
+{
+    Problems out;
+    for (const CuePair &cue : cuePairs(before, after, track, out)) {
+        const double wanted = movesBy(track, cue.was.pad);
+        const double moved = double(cue.is.timeMs) - cue.was.timeMs;
+        const double endMoved = cue.was.loop ? double(cue.is.endMs) - cue.was.endMs : moved;
+        if (std::abs(moved - wanted) > (wanted > 0.0 ? GridWithinMs : 0.0) || std::abs(endMoved - moved) > 1.0) {
+            out.push_back(cue.name + " went from " + placeOf(cue.was) + " to " + placeOf(cue.is) + ", expected by "
+                          + text(wanted));
+        }
+    }
+    return out;
+}
+
+// "pad 3" and "loop 3" are 3, "main" is 0.
+std::uint32_t enginePadNumber(const std::string &pad)
+{
+    return pad == "main" ? 0 : static_cast<std::uint32_t>(pad.back() - '0');
+}
+
+// Engine's pads of one track: the same ones with the same names and
+// colours, each moved with the new grid, or where it was.
+constexpr double SamePlaceMs = 0.01;
+Problems samePads(const StickState &before, const StickState &after, const StickTrack &track, bool moved)
+{
+    Problems out;
+    const auto &was = before.pads.at(track.name);
+    const auto &is = after.pads.at(track.name);
+    const auto ms = [&](double samples) { return samples * 1000.0 / track.rate; };
+    for (const auto &[pad, cue] : was) {
+        const auto it = is.find(pad);
+        if (it == is.end()) {
+            out.push_back(track.name + " Engine " + pad + " is gone");
+            continue;
+        }
+        if (it->second.said != cue.said) {
+            out.push_back(track.name + " Engine " + pad + " was " + cue.said + ", is " + it->second.said);
+        }
+        const double wanted = moved ? movesBy(track, enginePadNumber(pad)) : 0.0;
+        const double within = wanted > 0.0 ? GridWithinMs : SamePlaceMs;
+        const double by = ms(it->second.start - cue.start);
+        const double endBy = cue.end > 0.0 ? ms(it->second.end - cue.end) : by;
+        if (std::abs(by - wanted) > within || std::abs(endBy - wanted) > within) {
+            out.push_back(track.name + " Engine " + pad + " went from " + text(ms(cue.start)) + " to "
+                          + text(ms(it->second.start)) + " ms (its end by " + text(endBy) + "), expected by " + text(wanted));
+        }
+    }
+    for (const auto &[pad, cue] : is) {
+        if (!was.count(pad)) {
+            out.push_back(track.name + " Engine " + pad + " is new: " + cue.said);
+        }
+    }
+    return out;
+}
+
+// ---- the app ---------------------------------------------------------------------
+
+bool waitUntil(const std::function<bool()> &done, int seconds = 300)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!done() && clock.elapsed() < seconds * 1000LL) {
+        QEventLoop loop;
+        QTimer::singleShot(5, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    return done();
+}
+
+// The pages' controllers and the stick's edit session.
+struct App
+{
+    explicit App(const VirtualStick &stick) : pioneer(pathToQString(stick.pioneer())), engine(pathToQString(stick.engine()))
+    {
+        auto *registry = EditSessionRegistry::instance();
+        session = registry->sessionFor(registry->libraryIdForPath(pioneer));
+        need(session != nullptr, "the stick has an edit session");
+        QObject::connect(session, &LibraryEditSession::saveFinished, session, [this] { ++finished; });
+        importer.setExperimentalEnabled(true);
+    }
+
+    // Save, or Undo Last Save; what it said that was not all well.
+    std::string write(bool undo)
+    {
+        const int before = finished;
+        if (undo) {
+            session->undoLastSave();
+        } else {
+            session->save();
+        }
+        need(waitUntil([&] { return finished > before; }), "the save ends");
+        const QVariantMap summary = session->lastSummary();
+        const std::string said = summary.value("error").toString().toStdString() + summary.value("warning").toString().toStdString();
+        std::cout << "  " << (undo ? "undone" : "saved") << ": " << summary.value("written").toInt() << " of "
+                  << summary.value("total").toInt() << (said.empty() ? "" : ", but: " + said) << std::endl;
+        return said.empty() && summary.value("written").toInt() == 0 ? "nothing was written" : said;
+    }
+
+    // Analyse again with every track's cues to follow its new grid;
+    // the number of tracks staged.
+    int analyseAgain(const QString &playlist)
+    {
+        need(importer.analyseAgain(pioneer, engine, playlist), "Analyse again starts: " + importer.errorMessage().toStdString());
+        need(waitUntil([&] { return !importer.busy(); }), "Analyse again ends");
+        need(importer.errorMessage().isEmpty(), "Analyse again: " + importer.errorMessage().toStdString());
+        importer.setMoveCuesForAll(true);
+        const QVariantMap again = importer.lastReanalysis();
+        for (const char *what : {"analysed", "leftAlone", "cuesToMove", "autoCues", "askedCues", "gridChangedTooMuch"}) {
+            std::cout << "  " << what << " " << again.value(QLatin1String(what)).toInt();
+        }
+        std::cout << std::endl;
+        return importer.lastReanalysis().value("analysed").toInt();
+    }
+
+    int restoreOriginal(const QString &playlist)
+    {
+        need(restorer.restoreOriginalAnalysis(pioneer, engine, playlist),
+             "the restore starts: " + restorer.errorMessage().toStdString());
+        need(waitUntil([&] { return !restorer.busy(); }), "the restore is prepared");
+        need(restorer.errorMessage().isEmpty(), "the restore: " + restorer.errorMessage().toStdString());
+        restorer.setMoveCuesBackForAll(true);
+        return restorer.lastRestore().value("staged").toInt();
+    }
+
+    void scan(SyncController &sync)
+    {
+        sync.analyze(pioneer, engine, QString());
+        need(waitUntil([&] { return !sync.busy(); }), "the scan ends");
+        need(sync.errorMessage().isEmpty(), "the scan: " + sync.errorMessage().toStdString());
+    }
+
+    QString pioneer;
+    QString engine;
+    LibraryEditSession *session = nullptr;
+    TrackImportController importer;
+    OriginalAnalysisController restorer;
+    int finished = 0;
+};
+
+// The tracks of "T73 Order" that have audio: B11 is in it too, and left
+// alone, its file not being the one its rows describe.
+std::vector<StickTrack> orderTracks()
+{
+    std::vector<StickTrack> out;
+    for (const StickTrack &track : rig::stickTracks()) {
+        if (track.name[0] == 'B') {
+            out.push_back(track);
+        }
+    }
+    return out;
+}
+
+// ---- A1 ----------------------------------------------------------------------------
+
+void analyseAndRestore(Check &check, const fs::path &fixture)
+{
+    const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "stick");
+    const StickState before = stateOf(stick);
+    const auto &tracks = rig::stickTracks();
+    App app(stick);
+
+    // Two that a player analysed, three it did not.
+    const int analysed = app.analyseAgain(QStringLiteral("T73 Folder/T73 New")) + app.analyseAgain(QStringLiteral("T73 Order"));
+    check.is("analysed-again", analysed == static_cast<int>(tracks.size()));
+    if (!check.is("analyse-again-saved", app.write(false).empty())) {
+        return;
+    }
+    // The files as they were, but for the seek data of every cue the new
+    // grid moves: for its old place, so gone for good, Restore or not.
+    StickState expected = before;
+    for (const StickTrack &track : tracks) {
+        std::string &ext = expected.anlz.at(track.anlz + "/ANLZ0000.EXT");
+        ext = rig::withoutSeekData(ext, [&](const rig::CueEntry &cue) { return movesBy(track, cue.pad) > 0.0; });
+    }
+    const StickState between = stateOf(stick);
+    Problems dressed;
+    Problems places;
+    Problems engine;
+    for (const StickTrack &track : tracks) {
+        add(dressed, sameButPlaces(expected, between, track));
+        add(places, movedWithTheGrid(before, between, track));
+        add(engine, samePads(before, between, track, true));
+    }
+    check.none("rekordbox-cues-keep-names-colours-loops", dressed);
+    check.none("rekordbox-cues-moved-with-the-grid", places);
+    check.none("engine-cues-moved-and-nothing-else", engine);
+
+    int restored = app.restoreOriginal(QStringLiteral("T73 Folder/T73 New"));
+    restored += app.restoreOriginal(QStringLiteral("T73 Order"));
+    check.is("restore-staged", restored == static_cast<int>(tracks.size()));
+    if (!check.is("restore-saved", app.write(false).empty())) {
+        return;
+    }
+    const StickState after = stateOf(stick);
+    Problems cues;
+    for (const StickTrack &track : tracks) {
+        add(cues, sameCues(expected, after, track));
+    }
+    check.none("rekordbox-cues-as-before", cues);
+    // And the rest of those files, with the order of their lists.
+    check.none("analysis-files-byte-for-byte", sameAnalysisFiles(expected, after));
+    check.none("export-pdb-as-before", sameMap(before.deviceRows, after.deviceRows));
+    Problems oneLibrary = sameMap(before.oneLibraryRows, after.oneLibraryRows);
+    // Its cue table apart: a save writes a track's rows anew, and fills
+    // the table where rekordbox had left it empty.
+    add(oneLibrary, sameRows(before.oneLibrary, after.oneLibrary, {"cue", "sqlite_sequence"}));
+    for (const StickTrack &track : tracks) {
+        add(oneLibrary, cueTableAsBefore(before, after, track));
+    }
+    check.none("onelibrary-as-before", oneLibrary);
+
+    // Where Engine had no analysis of its own it keeps Seabass's grid, and
+    // its cues stay on that grid (restore_analysis_change.hpp): as they
+    // were after Analyse again, then.
+    Problems pads;
+    std::set<std::string> keepSeabass;
+    for (const StickTrack &track : tracks) {
+        add(pads, samePads(track.playerAnalysed ? before : between, after, track, false));
+        if (!track.playerAnalysed) {
+            keepSeabass.insert(std::to_string(track.engineId));
+        }
+    }
+    check.none("engine-cues-as-before", pads);
+    // Everything else in m.db, the player's grids and waveforms with it.
+    check.none("engine-as-before", sameRows(withoutRows(before.engineRows, keepSeabass), withoutRows(after.engineRows, keepSeabass)));
+}
+
+// ---- A2 ----------------------------------------------------------------------------
+
+// The process that is killed.
+int saveToBeKilled(const VirtualStick &stick)
+{
+    App app(stick);
+    need(app.analyseAgain(QStringLiteral("T73 Order")) == static_cast<int>(orderTracks().size()), "every track is analysed");
+    std::cout << "saving" << std::endl;
+    app.write(false);
+    std::cout << "the save was over before the kill" << std::endl;
+    return 0;
+}
+
+// The session a person opens next.
+int recover(const VirtualStick &stick)
+{
+    App app(stick);
+    SyncController sync;
+    app.scan(sync);
+    std::cout << "  read: rekordbox " << sync.rekordboxTrackCount() << ", OneLibrary " << sync.oneLibraryTrackCount()
+              << ", Engine " << sync.engineTrackCount() << " tracks" << std::endl;
+    need(sync.rekordboxTrackCount() == 11 && sync.oneLibraryTrackCount() == 11 && sync.engineTrackCount() == 11,
+         "all 11 tracks of every library are read");
+    need(waitUntil([&] { return app.session->interruptedSave(); }, 10), "the session knows the last save did not finish");
+    need(app.session->canUndo(), "Undo Last Save is offered");
+    const std::string said = app.write(true);
+    need(said.empty(), "the undo: " + said);
+    need(!app.session->interruptedSave(), "the last save no longer counts as unfinished");
+    return 0;
+}
+
+// Which cues of `now` are not where they were and have no line in the
+// cue-origins record that says where that was. `moved` counts all that
+// are not where they were, by library.
+Problems movedUnrecorded(const VirtualStick &stick, const StickState &before, const StickState &now,
+                         std::map<std::string, int> &moved)
+{
+    Problems out;
+    for (const StickTrack &track : orderTracks()) {
+        const auto found =
+            infrastructure::local::StickCueOriginsStore(stick.root).find(application::normalizedPathKey(track.path));
+        const auto recorded = [&](const std::string &library, bool hot, std::uint32_t pad, bool loop, double ms, double within) {
+            return found.status == infrastructure::local::CueOriginsLookup::Status::Found
+                && std::any_of(found.record.cues.begin(), found.record.cues.end(), [&](const domain::CueOrigin &line) {
+                       return line.library.rfind(library, 0) == 0
+                           && (line.origin.kind == domain::CuePoint::Kind::Hot) == hot
+                           && (!hot || line.origin.hotCueNumber == static_cast<int>(pad)) && line.origin.isLoop == loop
+                           && std::abs(line.origin.positionMs - ms) < within;
+                   });
+        };
+        for (const char *extension : {"DAT", "EXT"}) {
+            const auto was = rig::cueEntries(anlzOf(before, track, extension));
+            const auto is = rig::cueEntries(anlzOf(now, track, extension));
+            for (const rig::CueEntry &cue : was) {
+                const bool there = std::any_of(is.begin(), is.end(), [&](const rig::CueEntry &other) {
+                    return other.list == cue.list && other.pad == cue.pad && other.loop == cue.loop
+                        && other.timeMs == cue.timeMs && other.endMs == cue.endMs;
+                });
+                if (there) {
+                    continue;
+                }
+                ++moved["rekordbox"];
+                if (!recorded("rekordbox:", cue.pad != 0, cue.pad, cue.loop, cue.timeMs, 1.0)) {
+                    out.push_back(track.name + " ." + extension + " " + padOf(cue) + " has left " + placeOf(cue)
+                                  + " ms, and no record says so");
+                }
+            }
+        }
+        for (const auto &[pad, cue] : before.pads.at(track.name)) {
+            const auto &pads = now.pads.at(track.name);
+            const auto it = pads.find(pad);
+            const double within = SamePlaceMs * track.rate / 1000.0;
+            if (it != pads.end() && std::abs(it->second.start - cue.start) < within
+                && std::abs(it->second.end - cue.end) < within) {
+                continue;
+            }
+            ++moved["Engine"];
+            const double ms = cue.start * 1000.0 / track.rate;
+            if (!recorded("engine", pad != "main", enginePadNumber(pad), pad[0] == 'l', ms, 0.1)) {
+                out.push_back(track.name + " Engine " + pad + " has left " + text(ms) + " ms, and no record says so");
+            }
+        }
+    }
+    return out;
+}
+
+void killedMidSave(Check &check, const fs::path &fixture, const std::vector<std::string> &names)
+{
+    const VirtualStick made = rig::makeVirtualStick(fixture, testing::scratchRoot() / "made");
+    const StickState before = stateOf(made);
+    const VirtualStick stick{testing::scratchRoot() / "stick"};
+    const fs::path note = infrastructure::paths::stickBackupsDir(stick.root) / ".save-in-progress";
+
+    const auto stamp = [](const fs::path &file) {
+        std::error_code ec;
+        const auto time = fs::last_write_time(file, ec);
+        return ec ? fs::file_time_type::min() : time;
+    };
+    std::map<fs::path, fs::file_time_type> stamps;  // the analysis files, and m.db, before the save
+    const auto analysisFilesChanged = [&] {
+        int changed = 0;
+        for (const auto &[file, time] : stamps) {
+            changed += file != stick.mdb() && stamp(file) != time ? 1 : 0;
+        }
+        return changed;
+    };
+    const std::map<std::string, std::function<bool()>> moments{
+        // With the record first, no cue has moved here: that must read as
+        // not moved, and be undone like any other.
+        {"record", [&] { return fs::exists(infrastructure::paths::stickCueOriginsDir(stick.root)); }},
+        {"first-analysis-file", [&] { return analysisFilesChanged() >= 1; }},
+        {"fourth-analysis-file", [&] { return analysisFilesChanged() >= 4; }},
+        {"engine", [&] { return stamp(stick.mdb()) != stamps.at(stick.mdb()); }},
+    };
+
+    // A killed process leaves its own temporary files: they go with this
+    // check's scratch folder.
+    const fs::path temporary = testing::scratchRoot() / "tmp";
+    fs::create_directories(temporary);
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    for (const char *variable : {"TMPDIR", "TMP", "TEMP"}) {
+        environment.insert(QString::fromLatin1(variable), pathToQString(temporary));
+    }
+
+    std::map<std::string, int> moved;
+    for (const std::string &name : names) {
+        const auto &reached = moments.at(name);
+        bool cut = false;
+        // A save that is over before the kill lands proves nothing, and is
+        // made again.
+        for (int attempt = 1; attempt <= 5 && !cut; ++attempt) {
+            fs::remove_all(stick.root);
+            fs::copy(made.root, stick.root, fs::copy_options::recursive);
+            stamps.clear();
+            stamps[stick.mdb()] = stamp(stick.mdb());
+            for (const StickTrack &track : orderTracks()) {
+                for (const char *extension : {"DAT", "EXT"}) {
+                    stamps[stick.anlz(track, extension)] = stamp(stick.anlz(track, extension));
+                }
+            }
+            QProcess process;
+            process.setProcessChannelMode(QProcess::MergedChannels);
+            process.setProcessEnvironment(environment);
+            process.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--save"), pathToQString(stick.root)});
+            need(process.waitForStarted(), "the process to kill starts");
+            QByteArray said;
+            while (!said.contains("saving") && process.state() == QProcess::Running) {
+                process.waitForReadyRead(1000);
+                said += process.readAll();
+            }
+            QElapsedTimer clock;
+            clock.start();
+            bool seen = false;
+            // The stick is looked at as fast as it goes; the process only
+            // now and then.
+            for (int i = 0; !(seen = reached()) && clock.elapsed() < 120000; ++i) {
+                if (i % 200 == 0 && (process.state() == QProcess::NotRunning || process.waitForFinished(0))) {
+                    break;
+                }
+                QThread::usleep(20);
+            }
+            process.kill();
+            process.waitForFinished(30000);
+            said += process.readAll();
+            cut = seen && process.exitStatus() == QProcess::CrashExit && fs::exists(note);
+            std::cout << "  " << name << ", attempt " << attempt << ": "
+                      << (cut ? "killed in the middle of the save, " + std::to_string(clock.elapsed()) + " ms into it"
+                              : "no save cut short: " + said.trimmed().toStdString())
+                      << std::endl;
+        }
+        if (!check.is(name + ":save-cut-short", cut)) {
+            continue;
+        }
+        check.none(name + ":moved-cues-are-on-record", movedUnrecorded(stick, before, stateOf(stick), moved));
+
+        QProcess fresh;
+        fresh.setProcessChannelMode(QProcess::ForwardedChannels);
+        fresh.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--recover"), pathToQString(stick.root)});
+        fresh.waitForFinished(300000);
+        if (!check.is(name + ":fresh-process-reads-and-undoes",
+                      fresh.exitStatus() == QProcess::NormalExit && fresh.exitCode() == 0 && !fs::exists(note))) {
+            continue;
+        }
+        const StickState after = stateOf(stick);
+        Problems back = sameAnalysisFiles(before, after);
+        if (after.pdb != before.pdb) {
+            back.push_back("export.pdb differs");
+        }
+        add(back, sameRows(before.oneLibrary, after.oneLibrary));
+        add(back, sameRows(before.engine, after.engine));
+        check.none(name + ":everything-as-before", back);
+    }
+    std::cout << "  cues found moved after a kill: " << moved["rekordbox"] << " in rekordbox's lists, " << moved["Engine"]
+              << " in Engine" << std::endl;
+    // Or the record was never asked about.
+    check.is("a-cue-had-moved-in-both-libraries", moved["rekordbox"] > 0 && moved["Engine"] > 0);
+}
+
+// ---- A3 ----------------------------------------------------------------------------
+
+// A hot cue's colour in a PCO2 entry: the palette code and RGB after the
+// name. Nothing for the others; a memory cue's is in its fixed part.
+std::string colourOf(const rig::CueEntry &cue)
+{
+    return cue.list == "PCO2 hot" ? cue.bytes.substr(44 + rig::getBE(cue.bytes, 40), 4) : std::string();
+}
+
+// The entry but for its place and a hot cue's colour.
+std::string withoutColour(const rig::CueEntry &cue)
+{
+    std::string out = cue.dressed;
+    if (cue.list == "PCO2 hot") {
+        out.replace(44 + rig::getBE(cue.bytes, 40), 4, 4, '.');
+    }
+    return out;
+}
+
+void engineWins(Check &check, const fs::path &fixture)
+{
+    const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "stick");
+    const StickTrack track = orderTracks().front();
+    constexpr std::uint32_t Disputed = 5;
+    const auto cues = rig::djCues(rig::beatsOf(rig::readFile(stick.anlz(track, "DAT"))));
+    rig::setEnginePads(stick, track, cues, {{0, 0.02}, {1, 0.02}, {2, -0.02}, {3, -0.02}, {Disputed, 1000.0}, {8, 0.02}},
+                       {{3, 0x00A0FF}, {8, rig::NoColour}});
+    const StickState before = stateOf(stick);
+    App app(stick);
+    SyncController sync;
+    app.scan(sync);
+    // The other tracks' memory cues, which Sync would put on Engine's free
+    // pads, are offered too, and not taken.
+    std::cout << "  " << sync.conflictCount() << " conflict(s), " << sync.planCount() << " track(s) ready to sync" << std::endl;
+    if (!check.is("one-conflict", sync.conflictCount() == 1 && app.session->pendingCount() == 0)) {
+        return;
+    }
+    sync.resolveConflict(0, false);
+    check.is("engine-picked", sync.conflictCount() == 0 && app.session->pendingCount() == 1);
+    if (!check.is("saved", app.write(false).empty())) {
+        return;
+    }
+    need(waitUntil([&] { return !sync.busy(); }), "the scan after the save ends");
+    const StickState after = stateOf(stick);
+
+    const double enginePlace = before.pads.at(track.name).at("pad 5").start * 1000.0 / track.rate;
+    Problems disputed;
+    Problems others;
+    Problems colours;
+    Problems places;
+    for (const CuePair &cue : cuePairs(before, after, track, others)) {
+        if (cue.was.pad == Disputed) {
+            if (std::abs(cue.is.timeMs - enginePlace) > 1.0) {
+                disputed.push_back(cue.name + " is at " + placeOf(cue.is) + ", in Engine at " + text(enginePlace));
+            }
+            continue;
+        }
+        if (cue.was.timeMs != cue.is.timeMs || cue.was.endMs != cue.is.endMs) {
+            places.push_back(cue.name + " was at " + placeOf(cue.was) + ", is at " + placeOf(cue.is));
+        }
+        // A colour goes along when cues are written and is never compared
+        // (Sebastian): Engine's where Engine has one, else the one stored.
+        if (cue.was.list == "PCO2 hot") {
+            const std::string said = before.pads.at(track.name).at((cue.was.loop ? "loop " : "pad ") + std::to_string(cue.was.pad)).said;
+            const std::string engine = said.substr(said.size() - 8);  // rrggbbaa
+            const std::string stored = hex(colourOf(cue.was));        // code, then rrggbb
+            const std::string is = hex(colourOf(cue.is));
+            const bool none = engine.substr(6) == "00";
+            const bool same = none || engine.substr(0, 6) == stored.substr(2);
+            if (same ? is != stored : is.substr(2) != engine.substr(0, 6)) {
+                colours.push_back(cue.name + " was " + stored + ", in Engine " + engine + ", is " + is);
+            }
+        }
+        if (withoutColour(cue.was) != withoutColour(cue.is)) {
+            others.push_back(cue.name + " was " + hex(cue.was.bytes));
+            others.push_back(cue.name + " is  " + hex(cue.is.bytes));
+        }
+    }
+    check.none("disputed-pad-has-engines-place", disputed);
+    Problems table;
+    int rows = 0;
+    for (const auto &row : after.cueTable) {
+        if (row[0] == "/" + track.path && row[1] == std::to_string(Disputed)) {
+            ++rows;
+            if (std::abs(std::stoll(row[5]) / 1000.0 - enginePlace) > 1.0) {
+                table.push_back(track.name + " pad " + row[1] + " in the cue table is at " + row[5] + " us, in Engine at "
+                                + text(enginePlace) + " ms");
+            }
+        }
+    }
+    if (rows != 1) {
+        table.push_back(track.name + " has " + std::to_string(rows) + " rows for the pad in the cue table");
+    }
+    check.none("disputed-pad-has-engines-place-in-onelibrary", table);
+    check.none("other-cues-keep-names-and-loops", others);
+    check.none("other-cues-colours-carried", colours);
+    check.none("other-cues-keep-places", places);
+    check.none("other-cues-as-before-in-onelibrary", cueTableAsBefore(before, after, track, std::to_string(Disputed)));
+    Problems rest;
+    for (const char *extension : {"DAT", "EXT"}) {
+        if (rig::withoutCueLists(anlzOf(before, track, extension)) != rig::withoutCueLists(anlzOf(after, track, extension))) {
+            rest.push_back(track.name + " ." + extension + " differs outside its cue lists");
+        }
+    }
+    check.none("grid-and-waveforms-as-before", rest);
+    StickState besides = after;
+    for (const char *extension : {"/ANLZ0000.DAT", "/ANLZ0000.EXT"}) {
+        besides.anlz[track.anlz + extension] = before.anlz.at(track.anlz + extension);
+    }
+    check.none("other-tracks-as-before", sameAnalysisFiles(before, besides));
+    check.none("engine-as-before", sameRows(before.engine, after.engine));
+}
+
+int run(const std::string &id, const fs::path &fixture)
+{
+    std::vector<std::string> names;
+    std::function<void(Check &)> body;
+    const std::vector<std::string> moments{"record", "first-analysis-file", "fourth-analysis-file", "engine"};
+    if (id == "A1") {
+        names = {"analysed-again", "analyse-again-saved", "rekordbox-cues-keep-names-colours-loops",
+                 "rekordbox-cues-moved-with-the-grid", "engine-cues-moved-and-nothing-else", "restore-staged",
+                 "restore-saved", "rekordbox-cues-as-before", "analysis-files-byte-for-byte", "export-pdb-as-before", "onelibrary-as-before",
+                 "engine-cues-as-before", "engine-as-before"};
+        body = [&](Check &check) { analyseAndRestore(check, fixture); };
+    } else if (id == "A2") {
+        for (const std::string &moment : moments) {
+            for (const char *what : {":save-cut-short", ":moved-cues-are-on-record", ":fresh-process-reads-and-undoes",
+                                     ":everything-as-before"}) {
+                names.push_back(moment + what);
+            }
+        }
+        names.push_back("a-cue-had-moved-in-both-libraries");
+        body = [&](Check &check) { killedMidSave(check, fixture, moments); };
+    } else if (id == "A3") {
+        names = {"one-conflict", "engine-picked", "saved", "disputed-pad-has-engines-place",
+                 "disputed-pad-has-engines-place-in-onelibrary",
+                 "other-cues-keep-names-and-loops", "other-cues-colours-carried", "other-cues-keep-places",
+                 "other-cues-as-before-in-onelibrary", "grid-and-waveforms-as-before", "other-tracks-as-before", "engine-as-before"};
+        body = [&](Check &check) { engineWins(check, fixture); };
+    } else {
+        std::cerr << "no check is called " << id << "\n";
+        return 2;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    Check check(id, names);
+    try {
+        body(check);
+    } catch (const std::exception &e) {
+        std::cout << "  stopped: " << e.what() << std::endl;
+    }
+    const bool ok = check.finish();
+    std::cout << id << " took " << clock.elapsed() / 1000.0 << " s\nRIG RESULT: " << (ok ? "PASS" : "FAIL") << std::endl;
+    return ok ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    tests::assumeNothingElseRunning();
+    if (argc != 3) {
+        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3\n";
+        return 2;
+    }
+    const std::string first = argv[1];
+    const bool child = first == "--save" || first == "--recover";
+    // Nothing of this reaches a real stick or the person's own Seabass. A
+    // home of its own even where the rig or ctest gives one: every virtual
+    // stick is the same stick to Seabass, and the edit lock kept in a
+    // shared home lets only one run at a time stage anything. The processes
+    // started from here inherit it.
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    if (!child) {
+        testing::detail::setPathEnv("SEABASS_HOME", testing::scratchRoot() / "home");
+        testing::sandboxSettings(testing::scratchRoot() / "config");
+    }
+    QCoreApplication app(argc, argv);
+    int result = 1;
+    if (child) {
+        try {
+            const VirtualStick stick{pathFromUtf8(argv[2])};
+            result = first == "--save" ? saveToBeKilled(stick) : recover(stick);
+        } catch (const std::exception &e) {
+            std::cout << "  stopped: " << e.what() << std::endl;
+        }
+    } else {
+        result = run(argv[2], pathFromUtf8(first));
+    }
+    return endProcess(result);
+}

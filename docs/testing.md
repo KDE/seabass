@@ -1042,6 +1042,20 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   picks the checks (the round runs W10 as a check of its own);
   `RIG_SCRATCH_STICK=1` with `RIG_EDITS_PARTS` naming W10, W11 or both
   runs them against a folder laid out as a stick, with no hardware.
+- `tools/rig-analysis.sh`: checks A1 to A3, issue #245, on a virtual stick
+  that `rig_analysis` lays out in a scratch folder from
+  `tests/fixtures/testshark_t73`: no hardware and nobody needed. The cues
+  (names, non-ASCII ones too, colours, loops, memory cues) are written into
+  the files by `tools/rig_virtual_stick.*`, not by Seabass's own cue
+  writers, and what they are compared with is read before the operation.
+  A1 runs Analyse again and then Restore original analysis, and compares
+  the analysis files, `export.pdb`, `exportLibrary.db` and `m.db` after
+  each. A2 SIGKILLs Analyse again at four moments of its save: every cue
+  that has moved must be in the cue-origins record, and a fresh process
+  must read all three libraries and undo the save. A3 settles one Sync
+  conflict for Engine: that pad moves and every other cue stays as it was.
+  `RIG_ANALYSIS_PARTS` picks the checks. The same three are the ctest
+  cases `rig_analysis_A1` to `rig_analysis_A3`, labelled `integration`.
 - `tools/rig-clones.sh`: the two-stick Backup USB Stick checks.
 - `tools/rig-interrupted-save.sh <stick> <device or ""> [shots] [baseline] [digests]`:
   check F6, issue #48. `tst_LiveInterruptedSave` starts a Sync save and

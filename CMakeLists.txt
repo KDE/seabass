@@ -6976,6 +6976,52 @@ if(TARGET seabass_edit)
     target_link_libraries(rig_engine_update PRIVATE seabass_edit Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
 endif()
 
+# A1 to A3 (#245): Analyse again and Restore original analysis, Analyse
+# again killed in the middle of its save, and Sync Cue Points with Engine
+# winning a conflict, through the pages' controllers on a virtual stick
+# made from tests/fixtures/testshark_t73. tools/rig-analysis.sh runs them
+# in the rig; here they run nightly.
+if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
+    add_executable(rig_analysis
+        tools/rig_analysis.cpp
+        tools/rig_virtual_stick.hpp
+        tools/rig_virtual_stick.cpp
+        src/gui/track_import_controller.hpp
+        src/gui/track_import_controller.cpp
+        src/gui/track_import_analysis.cpp
+        src/gui/analysis_resources.cpp
+        src/gui/track_import_cover.cpp
+        src/gui/edit/track_import_prepare.cpp
+        src/gui/edit/track_reanalysis_prepare.cpp
+        src/gui/edit/analysis_restore_prepare.cpp
+        src/gui/original_analysis_controller.hpp
+        src/gui/original_analysis_controller.cpp
+        src/gui/stick_catalogs.cpp
+        src/gui/damaged_audio_view.hpp
+        src/gui/damaged_audio_view.cpp
+        src/gui/staged_cue_edit_controller.hpp
+        src/gui/staged_cue_edit_controller.cpp
+        src/gui/sync_plan_list_model.hpp
+        src/gui/sync_plan_list_model.cpp
+        src/gui/cue_offset_list_model.hpp
+        src/gui/cue_offset_list_model.cpp
+        src/gui/sync_controller.hpp
+        src/gui/sync_controller.cpp
+    )
+    target_include_directories(rig_analysis PRIVATE src tests tools)
+    target_link_libraries(rig_analysis PRIVATE seabass_gui_edit_session_testing seabass_edit seabass_taglib
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
+    if(TARGET seabass_audio_qt)
+        target_link_libraries(rig_analysis PRIVATE seabass_audio_qt)
+    endif()
+    foreach(_rig_analysis_check A1 A2 A3)
+        add_test(NAME rig_analysis_${_rig_analysis_check} COMMAND rig_analysis
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_rig_analysis_check})
+        set_tests_properties(rig_analysis_${_rig_analysis_check} PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+endif()
+
 # Issue #59 on hardware: plants five tracks on a test stick that say where
 # a OneLibrary player takes its cues from (table or analysis file, PCOB or
 # PCO2, file-only loops, Seabass's own Add Cue, table against file), and

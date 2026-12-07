@@ -255,7 +255,7 @@ ran=""
 # into $RIG_PARTS (tools/rig-parts.sh, tools/rig_parts.hpp) and those
 # lines go into the summary in place of its own single verdict, so the
 # board can say which test failed instead of reddening all of them.
-RIG_BUNDLES="R1-R3-read-A R1-R3-read-B R2-R5-pages W1-W3-W4-F1-F2-F3-live W2-W5-W6-edits F6-interrupted-save FB1-FB2-backup-A C1-C5-backup-usb-stick E1-create-engine-library"
+RIG_BUNDLES="R1-R3-read-A R1-R3-read-B R2-R5-pages W1-W3-W4-F1-F2-F3-live W2-W5-W6-edits F6-interrupted-save FB1-FB2-backup-A C1-C5-backup-usb-stick E1-create-engine-library A1-A3-analysis"
 
 check() {
     local name="$1"; shift
@@ -1216,6 +1216,10 @@ else
     # tell which one was missing.
     pending H1-filesystem-repair "the repair needs administrator rights here; a person runs it (docs/manual-testing.md)"
 fi
+
+# ---- cues through Analyse again, Restore and a conflict (#245) --------
+# On a virtual stick of their own; no test stick is touched.
+check A1-A3-analysis "$root/tools/rig-analysis.sh"
 
 # ---- restores onto the test sticks -----------------------------------
 check B0-clean-sticks clean_sticks || { echo "the test sticks could not be cleaned; stopping"; exit 1; }
