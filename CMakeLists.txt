@@ -1937,12 +1937,14 @@ if(SEABASS_GUI AND Qt6_FOUND)
             tst_WriteAndPreviewRequests)
 
         # seabass_add_qml_test_files(<lane> <dir> LABELS ... ENVIRONMENT ...
-        #     [TIMEOUT <s>] [PROCESSORS <n>] [EXCLUDE <tst_name> ...])
-        # registers <lane>.<tst_name> for every <dir>/tst_*.qml, on the
+        #     [TIMEOUT <s>] [PROCESSORS <n>] [EXCLUDE <tst_name> ...]
+        #     [ONLY <tst_name> ...])
+        # registers <lane>.<tst_name> for every <dir>/tst_*.qml (or only
+        # those ONLY names), on the
         # display xvfb-run gives when there is one, and on whatever the
         # environment names otherwise (offscreen on macOS and Windows).
         function(seabass_add_qml_test_files lane dir)
-            cmake_parse_arguments(ARG "" "TIMEOUT;PROCESSORS" "LABELS;ENVIRONMENT;EXCLUDE" ${ARGN})
+            cmake_parse_arguments(ARG "" "TIMEOUT;PROCESSORS" "LABELS;ENVIRONMENT;EXCLUDE;ONLY" ${ARGN})
             file(GLOB _files CONFIGURE_DEPENDS "${dir}/tst_*.qml")
             if(NOT _files)
                 message(FATAL_ERROR "No tst_*.qml in ${dir}: the ${lane} lane would register nothing.")
@@ -1950,6 +1952,9 @@ if(SEABASS_GUI AND Qt6_FOUND)
             foreach(_file IN LISTS _files)
                 get_filename_component(_name "${_file}" NAME_WE)
                 if(_name IN_LIST ARG_EXCLUDE)
+                    continue()
+                endif()
+                if(ARG_ONLY AND NOT _name IN_LIST ARG_ONLY)
                     continue()
                 endif()
                 set(_test "${lane}.${_name}")
@@ -2042,6 +2047,39 @@ if(SEABASS_GUI AND Qt6_FOUND)
             else()
                 message(STATUS "org.kde.desktop not found: the desktop-style QML lane is not registered. "
                     "Install kf6-qqc2-desktop-style to run the suite under the style the Linux build ships.")
+            endif()
+        endif()
+
+        # The files that check what FluentWinUI3, the Windows style, does
+        # to a dialog's or a popup's sides (#210, #230), again under that
+        # style. Windows runs the whole suite under it already; elsewhere
+        # no lane did, so those checks passed with or without their fix.
+        # Qt ships the style on every platform since 6.8; registered where
+        # it is installed, with the pinned lane's environment but for the
+        # style, and a config and a screenshot directory of its own.
+        if(NOT WIN32)
+            find_path(SEABASS_FLUENT_STYLE_QMLDIR "QtQuick/Controls/FluentWinUI3/qmldir"
+                HINTS ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML} /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/qt6/qml
+                      /usr/lib/qt6/qml
+                NO_CACHE)
+            if(SEABASS_FLUENT_STYLE_QMLDIR)
+                set(_seabass_qml_fluent_env ${_seabass_qml_test_env})
+                list(FILTER _seabass_qml_fluent_env EXCLUDE
+                    REGEX "^(QT_QUICK_CONTROLS_STYLE|XDG_CONFIG_HOME|SEABASS_SCREENSHOT_DIR)=")
+                file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/screenshots-fluent-style")
+                list(APPEND _seabass_qml_fluent_env
+                    "QT_QUICK_CONTROLS_STYLE=FluentWinUI3"
+                    "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/qml-fluent-style-config"
+                    "SEABASS_SCREENSHOT_DIR=${CMAKE_CURRENT_BINARY_DIR}/screenshots-fluent-style")
+                seabass_add_qml_test_files(seabass_qml_fluent_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml"
+                    LABELS qml
+                    ENVIRONMENT ${_seabass_qml_fluent_env}
+                    TIMEOUT ${_seabass_qml_file_timeout}
+                    PROCESSORS 1
+                    ONLY tst_DialogPlacement tst_MatchingPage tst_PlayerBar tst_PlaylistPickerCombo tst_ScanPage
+                         tst_WaveformZoomPopup)
+            else()
+                message(STATUS "FluentWinUI3 not found: the Fluent-style QML lane is not registered.")
             endif()
         endif()
 
