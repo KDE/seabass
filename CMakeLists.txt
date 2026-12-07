@@ -5171,7 +5171,7 @@ if(TARGET seabass_edit)
         read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
         put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
         repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip
-        cleanup-records cli-sync)
+        cleanup-records cli-sync codec-name put-back-name)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 

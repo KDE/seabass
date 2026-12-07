@@ -109,6 +109,102 @@ std::vector<RawHotCueEntry> AnlzCueCodec::decodeHotCues(const std::string &pco2S
     return result;
 }
 
+std::string anlzCommentBytes(const std::string &utf8)
+{
+    if (utf8.empty()) {
+        return {};
+    }
+    std::string out;
+    const auto unit = [&out](uint32_t u) {
+        out.push_back(static_cast<char>((u >> 8) & 0xff));
+        out.push_back(static_cast<char>(u & 0xff));
+    };
+    for (std::size_t i = 0; i < utf8.size();) {
+        const auto c = static_cast<unsigned char>(utf8[i]);
+        uint32_t code = 0xFFFD;
+        std::size_t len = 1;
+        if (c < 0x80) {
+            code = c;
+        } else if ((c & 0xE0) == 0xC0) {
+            len = 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            len = 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            len = 4;
+        }
+        if (len > 1) {
+            if (i + len > utf8.size()) {
+                len = utf8.size() - i;
+            } else {
+                code = c & (0x7F >> len);
+                for (std::size_t k = 1; k < len; ++k) {
+                    const auto cc = static_cast<unsigned char>(utf8[i + k]);
+                    if ((cc & 0xC0) != 0x80) {
+                        code = 0xFFFD;
+                        len = k;
+                        break;
+                    }
+                    code = (code << 6) | (cc & 0x3F);
+                }
+            }
+        }
+        i += len;
+        if (code >= 0x10000 && code <= 0x10FFFF) {
+            code -= 0x10000;
+            unit(0xD800 + (code >> 10));
+            unit(0xDC00 + (code & 0x3FF));
+        } else {
+            unit(code > 0x10FFFF ? 0xFFFD : code);
+        }
+    }
+    unit(0);
+    return out;
+}
+
+RawHotCueEntry withComment(RawHotCueEntry entry, const std::string &utf8)
+{
+    if (entry.rawBytes.empty()) {
+        entry.comment = utf8;
+        return entry;
+    }
+    const std::string &raw = entry.rawBytes;
+    if (raw.size() < NoCommentEntrySize) {
+        throw std::runtime_error("AnlzCueCodec: a cue entry too short to hold a comment");
+    }
+    const uint32_t oldLength = readU32BE(raw, FixedEntrySize);
+    if (oldLength > raw.size() - NoCommentEntrySize) {
+        throw std::runtime_error("AnlzCueCodec: a cue entry whose comment runs past its end");
+    }
+    const std::string comment = anlzCommentBytes(utf8);
+    std::string out = raw.substr(0, FixedEntrySize);
+    appendU32BE(out, static_cast<uint32_t>(comment.size()));
+    out += comment;
+    out += raw.substr(NoCommentEntrySize + oldLength);
+    const uint32_t length = static_cast<uint32_t>(out.size());
+    for (int i = 0; i < 4; ++i) {
+        out[8 + static_cast<std::size_t>(i)] = static_cast<char>((length >> (24 - 8 * i)) & 0xff);
+    }
+    entry.rawBytes = std::move(out);
+    entry.comment = utf8;
+    return entry;
+}
+
+bool hasComment(const RawHotCueEntry &entry, const std::string &utf8)
+{
+    if (entry.rawBytes.empty()) {
+        return entry.comment == utf8;
+    }
+    const std::string &raw = entry.rawBytes;
+    if (raw.size() < NoCommentEntrySize) {
+        return utf8.empty();
+    }
+    const uint32_t length = readU32BE(raw, FixedEntrySize);
+    if (length > raw.size() - NoCommentEntrySize) {
+        return false;
+    }
+    return raw.compare(NoCommentEntrySize, length, anlzCommentBytes(utf8)) == 0;
+}
+
 RawHotCueEntry movedTo(RawHotCueEntry entry, uint32_t timeMs, uint32_t loopEndMs)
 {
     const auto put = [&entry](std::size_t at, uint32_t value) {
@@ -166,7 +262,9 @@ std::string AnlzCueCodec::encodeHotCues(const std::vector<RawHotCueEntry> &cues,
             continue;
         }
         bool hasColor = cue.color.has_value();
-        uint32_t lenEntry = static_cast<uint32_t>(hasColor ? WithColorEntrySize : NoCommentEntrySize);
+        const std::string comment = anlzCommentBytes(cue.comment);
+        uint32_t lenEntry =
+            static_cast<uint32_t>((hasColor ? WithColorEntrySize : NoCommentEntrySize) + comment.size());
 
         std::string entry;
         entry += "PCP2";
@@ -183,7 +281,8 @@ std::string AnlzCueCodec::encodeHotCues(const std::vector<RawHotCueEntry> &cues,
         entry += std::string(4, '\0');
         appendU16BE(entry, 0);  // loop_numerator
         appendU16BE(entry, 0);  // loop_denominator
-        appendU32BE(entry, 0);  // len_comment (v1: no comment support)
+        appendU32BE(entry, static_cast<uint32_t>(comment.size()));  // len_comment: none unless named
+        entry += comment;
         if (hasColor) {
             auto [r, g, b] = *cue.color;
             entry.push_back(static_cast<char>(0));  // color_code: unknown required semantics, RGB is authoritative

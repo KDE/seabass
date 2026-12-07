@@ -95,7 +95,12 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/rekordbox/anlz_cue_codec.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "onelibrary_rows_fixture.hpp"
@@ -1111,6 +1116,164 @@ void putBackMovedSince()
     }
 }
 
+// ---- a cue's name put back -------------------------------------------------
+
+namespace rb = infrastructure::rekordbox;
+
+// The hot cue entries of the row's analysis file (.EXT) as stored.
+std::vector<rb::RawHotCueEntry> hotEntriesOf(const Stick &stick, const Track &row)
+{
+    const rb::AnlzFile file = rb::AnlzFile::readRaw(rb::extAnlzPath(stick.pioneer(), row.analysisFile));
+    for (const auto &section : file.sections) {
+        if (section.fourcc == 0x50434F32u) {  // PCO2
+            auto entries = rb::AnlzCueCodec::decodeHotCues(section.rawBytes, rb::CueListTypeHot);
+            if (!entries.empty()) {
+                return entries;
+            }
+        }
+    }
+    return {};
+}
+
+// A real entry rekordbox wrote with a name: its name taken off and put
+// back gives its bytes back exactly; a fresh entry with a name reads back
+// with it, through the codec and through the reader.
+void codecName()
+{
+    const Stick stick = freshStick("codec_name");
+    const std::optional<Track> row = rekordboxRow(stick);
+    if (!row || row->cues.empty() || row->cues.front().comment.empty()) {
+        return check(false, "the fixture's row with a named hot cue");
+    }
+    const std::string name = row->cues.front().comment;
+    const std::vector<rb::RawHotCueEntry> entries = hotEntriesOf(stick, *row);
+    const rb::RawHotCueEntry *named = nullptr;
+    for (const auto &entry : entries) {
+        if (rb::hasComment(entry, name)) {
+            named = &entry;
+        }
+    }
+    if (!named) {
+        return check(false, "the stored entry named \"" + name + "\" (" + std::to_string(entries.size()) + " entries)");
+    }
+    check(rb::withComment(*named, name).rawBytes == named->rawBytes, "the same name gives the same bytes");
+    const rb::RawHotCueEntry bare = rb::withComment(*named, "");
+    check(rb::hasComment(bare, "") && bare.rawBytes.size() == named->rawBytes.size() - rb::anlzCommentBytes(name).size(),
+          "the name taken off leaves the entry shorter by the comment");
+    check(rb::withComment(bare, name).rawBytes == named->rawBytes, "and put back gives rekordbox's bytes exactly");
+    // The section round trip: the entry without its name, then named again,
+    // reads back with its colour and place.
+    const std::string section = rb::AnlzCueCodec::encodeHotCues({bare}, rb::CueListTypeHot);
+    const auto back = rb::AnlzCueCodec::decodeHotCues(section, rb::CueListTypeHot);
+    check(back.size() == 1 && back.front().color == named->color && back.front().timeMs == named->timeMs,
+          "a nameless entry keeps its colour and place");
+    rb::RawHotCueEntry fresh;
+    fresh.hotCueNumber = 3;
+    fresh.timeMs = 4000;
+    fresh.color = std::make_tuple(uint8_t{0x10}, uint8_t{0x20}, uint8_t{0x30});
+    fresh.comment = "Drop \xc3\xbc \xf0\x9f\x8e\xb5";
+    const auto freshBack =
+        rb::AnlzCueCodec::decodeHotCues(rb::AnlzCueCodec::encodeHotCues({fresh}, rb::CueListTypeHot), rb::CueListTypeHot);
+    check(freshBack.size() == 1 && rb::hasComment(freshBack.front(), fresh.comment) && freshBack.front().color == fresh.color,
+          "a fresh named entry reads back with its name and colour");
+
+    // Through the writer with names on, and the reader.
+    std::vector<CuePoint> cues = row->cues;
+    cues.front().comment = fresh.comment;
+    rb::RekordboxCueWriter writer(stick.pioneer());
+    writer.setWritesCueNames(true);
+    writer.writeCuesToAnalysisFile(row->analysisFile, cues);
+    const std::optional<Track> read = rekordboxRow(stick);
+    check(read && !read->cues.empty() && read->cues.front().comment == fresh.comment
+              && read->cues.front().color == row->cues.front().color,
+          "the reader reads the name written: " + (read ? describe(read->cues) : std::string("unread")));
+    // Off (every other writer): the name is not the writer's to change.
+    cues.front().comment = "not written";
+    rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row->analysisFile, cues);
+    const std::optional<Track> unchanged = rekordboxRow(stick);
+    check(unchanged && !unchanged->cues.empty() && unchanged->cues.front().comment == fresh.comment,
+          "a writer without names keeps the entry's name");
+}
+
+// The cue table comments of the OneLibrary rows of `file`, by kind (0 a
+// memory cue, else the pad), read straight from exportLibrary.db.
+std::vector<std::pair<std::int64_t, std::string>> oneLibraryCommentsOf(const Stick &stick, const std::string &file)
+{
+    namespace ol = infrastructure::onelibrary;
+    std::vector<std::pair<std::int64_t, std::string>> out;
+    for (const Track &row : ol::OneLibraryReader(stick.pioneer()).readTracks()) {
+        if (pathFromUtf8(row.filePath).filename() != pathFromUtf8(file)) {
+            continue;
+        }
+        const std::string db = ol::OneLibraryCueWriter::dbPathFor(stick.pioneer());
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb conn(lib, db, /*readOnly=*/true);
+        conn.exec(ol::oneLibraryKeyPragma(db));
+        ol::SqlCipherStatement query(conn, "SELECT kind, COALESCE(cueComment, '') FROM cue WHERE content_id = ?");
+        query.bindInt64(1, std::stoll(row.sourceId));
+        while (query.step()) {
+            out.emplace_back(query.columnInt64(0), query.columnText(1));
+        }
+    }
+    return out;
+}
+
+// Align moves the named hot cue, another writer then recolours it and
+// its name goes with the fresh entry; Put Back puts place, colour AND
+// name back, the line stands back, and nothing is left to put back. The
+// OneLibrary row sharing the files says the same name in its table.
+void putBackName()
+{
+    const Stick stick = freshStick("put_back_name");
+    const std::optional<Track> dj = rekordboxRow(stick);
+    if (!dj || dj->cues.empty() || dj->cues.front().comment.empty()) {
+        return check(false, "the fixture's row with a named hot cue");
+    }
+    const std::string library = cueOriginsLibraryOf("rekordbox", dj->analysisFile);
+    SaveLoopResult result =
+        save(stick, {std::make_shared<AlignCuesChange>(stick.pioneerQ(), *dj, firstMoved(dj->cues, 3.0), 0.0, 1)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the alignment saves");
+    std::optional<Track> aligned = rekordboxRow(stick);
+    if (!aligned) {
+        return check(false, "the row after the alignment");
+    }
+    std::vector<CuePoint> recoloured = aligned->cues;
+    recoloured.front().color = "#00FF00";
+    rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(aligned->analysisFile, recoloured);
+    const std::optional<Track> nameless = rekordboxRow(stick);
+    check(nameless && !nameless->cues.empty() && nameless->cues.front().comment.empty(),
+          "the recolouring lost the name: " + (nameless ? describe(nameless->cues) : std::string("unread")));
+    const std::optional<CueOrigins> record = recordOf(stick.pioneer(), *dj);
+    if (!nameless || !record) {
+        return check(false, "the row and the record");
+    }
+    const domain::CueOriginsRestore rest = domain::restoredCues(*record, library, nameless->cues);
+    result = save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *nameless, rest.cues, 0.0, rest.restored)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the put-back saves");
+    const std::optional<Track> home = rekordboxRow(stick);
+    check(home && exactly(home->cues, dj->cues),
+          "place, colour and name back: " + (home ? describe(home->cues) : std::string("unread")) + " against "
+              + describe(dj->cues));
+    if (home) {
+        const std::optional<CueOrigins> after = recordOf(stick.pioneer(), *dj);
+        const auto states = after ? domain::cueOriginStandings(*after, library, home->cues)
+                                  : std::vector<domain::CueOriginLineState>{};
+        bool allBack = !states.empty();
+        for (const auto &state : states) {
+            allBack = allBack && state.standing == CueOriginStanding::Back;
+        }
+        check(allBack, "every line stands back: " + describe(states));
+        check(after && domain::restoredCues(*after, library, home->cues).restored == 0, "nothing left to put back");
+    }
+    bool tableNamed = false;
+    std::string table;
+    for (const auto &[kind, comment] : oneLibraryCommentsOf(stick, File)) {
+        table += std::to_string(kind) + ":" + comment + " ";
+        tableNamed = tableNamed || (kind == dj->cues.front().hotCueNumber && comment == dj->cues.front().comment);
+    }
+    check(tableNamed, "the OneLibrary row's table has the name too: " + table);
+}
+
 // ---- every path that writes cues records ----------------------------------
 
 // On rekordbox's timeline, as Sync, Merge Cues and the rest hand a writer
@@ -1593,6 +1756,10 @@ int main(int argc, char **argv)
         restoreMetadataSkip();
     } else if (which == "cleanup-records") {
         cleanupRecords();
+    } else if (which == "codec-name") {
+        codecName();
+    } else if (which == "put-back-name") {
+        putBackName();
     } else if (which == "cli-sync") {
         cliSyncRecords();
     } else if (which == "time-align" && argc > 2) {

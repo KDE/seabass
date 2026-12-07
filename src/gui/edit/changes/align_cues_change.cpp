@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -279,8 +280,32 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
 
+    // Put Back puts a cue's name back with its place and colour: the
+    // analysis files take the names for this change only (the writers are
+    // the save's, shared with other changes). Align moves a cue and leaves
+    // its name to the entry it carries.
+    const bool namesToo = label != AlignLabel;
+    std::vector<std::function<void()>> namesOff;
+    const auto withNames = [&](auto &writer) {
+        if (namesToo && !writer.writesCueNames()) {
+            writer.setWritesCueNames(true);
+            namesOff.push_back([&writer]() { writer.setWritesCueNames(false); });
+        }
+    };
+    struct NamesOff
+    {
+        std::vector<std::function<void()>> &off;
+        ~NamesOff()
+        {
+            for (auto &f : off) {
+                f();
+            }
+        }
+    } namesOffAtEnd{namesOff};
+
     if (format == "rekordbox") {
         const std::vector<infrastructure::rekordbox::MovedCue> moved = infrastructure::rekordbox::movedCues(m_track.cues, m_aligned);
+        withNames(*w.rekordbox);
         const auto *pathIndex = sharedAnlzPathIndex(ctx, m_path);
         const uint32_t trackId = static_cast<uint32_t>(std::stoul(m_track.sourceId));
         const auto analyzePath = pathIndex ? pathIndex->pathFor(trackId)
@@ -312,6 +337,7 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         if (w.hasOneLibrary && !m_track.filePath.empty()) {
             try {
                 auto &oneLibrary = sharedOneLibraryWriter(ctx, root);
+                withNames(oneLibrary);
                 const std::vector<std::string> written =
                     analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
                 mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, m_aligned, moved, label, label);
@@ -334,6 +360,7 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         // naming the very same analysis files, which the page listed as
         // this one (one cue source: their cue tables are kept in step with
         // it). Never a row naming other files, DeviceLibrary's among them.
+        withNames(*w.oneLibrary);
         writeOneLibraryRow(*w.oneLibrary, std::stoll(m_track.sourceId), m_aligned,
                            infrastructure::rekordbox::movedCues(m_track.cues, m_aligned));
     }

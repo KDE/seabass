@@ -370,6 +370,11 @@ public:
         m_unmadeReadBackHandler = std::move(handler);
     }
 
+    // The analysis files' cue names, as RekordboxCueWriter::
+    // setWritesCueNames() says; the cue table always takes the names.
+    void setWritesCueNames(bool on) { m_writesCueNames = on; }
+    bool writesCueNames() const { return m_writesCueNames; }
+
     // Removes a track's row entirely, along with its dependent cue/
     // playlist-membership rows, for cleanup call sites that just
     // deleted this file (and its row) from the primary catalog
@@ -853,6 +858,7 @@ private:
     // The stick's PIONEER folder, where the analysis files are: pioneerRoot
     // itself, or realStickRoot/PIONEER when the database is a copy.
     std::string m_anlzRoot;
+    bool m_writesCueNames = false;
     std::function<void(const std::string &file)> m_beforeCueFileWrite;
     std::function<void()> m_readBackHook;
     std::string m_dbPath;

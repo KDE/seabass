@@ -137,11 +137,20 @@ public:
     // can damage a file there. Empty to turn it off.
     static void setAfterWriteForTesting(std::function<void(const std::string &path)> hook);
 
+    // On: every cue written gets its name (CuePoint::comment) as its
+    // entry's comment, an empty name taking a comment away; the rest of a
+    // carried entry's bytes as they were. Off, the default: a carried
+    // entry keeps the comment it has and a fresh one gets none, whatever
+    // the name. Put Back turns it on, which puts a cue's name back too.
+    void setWritesCueNames(bool on) { m_writesCueNames = on; }
+    bool writesCueNames() const { return m_writesCueNames; }
+
 private:
     std::optional<std::string> analyzePathFor(uint32_t trackId) const;
 
     std::string m_pioneerRoot;
     const AnlzPathIndex *m_pathIndex = nullptr;
+    bool m_writesCueNames = false;
 };
 
 // Why the analysis file at `path` is not what was just written to it, or

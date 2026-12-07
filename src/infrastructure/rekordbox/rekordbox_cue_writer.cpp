@@ -465,14 +465,18 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         entry.color = parseColor(cue.color);
         entry.isLoop = cue.isLoop;
         entry.loopEndMs = cue.isLoop ? static_cast<uint32_t>(cue.loopEndMs) : 0;
+        const auto named = [&](RawHotCueEntry chosen) {
+            return m_writesCueNames && !hasComment(chosen, cue.comment) ? withComment(std::move(chosen), cue.comment)
+                                                                        : chosen;
+        };
         if (cue.kind == domain::CuePoint::Kind::Hot) {
             entry.hotCueNumber = static_cast<uint32_t>(cue.hotCueNumber);
             auto carried = carryOver(entry, existingHot);
-            hotEntries.push_back(carried ? *carried : carryMoved(entry, true, existingHot).value_or(entry));
+            hotEntries.push_back(named(carried ? *carried : carryMoved(entry, true, existingHot).value_or(entry)));
         } else {
             entry.hotCueNumber = 0;  // memory cues carry no hot-cue slot
             auto carried = carryOver(entry, existingMemory);
-            memoryEntries.push_back(carried ? *carried : carryMoved(entry, false, existingMemory).value_or(entry));
+            memoryEntries.push_back(named(carried ? *carried : carryMoved(entry, false, existingMemory).value_or(entry)));
         }
     }
 
