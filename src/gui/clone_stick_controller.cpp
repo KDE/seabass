@@ -13,6 +13,8 @@
 #include <chrono>
 #include <filesystem>
 
+#include "application/find_stick_archive.hpp"
+#include "application/use_cases/archive_refusal.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -95,6 +97,7 @@ struct CloneStickController::PreviewResult
 {
     CloneStickPreview preview;
     QString blockedBy;
+    QString archivePath;
 };
 
 namespace
@@ -111,6 +114,35 @@ infrastructure::system::StickHardwareInfo readSourceStick(const QString &root, c
         return reader(root);
     }
     return infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
+}
+
+// Points the clone at this stick's certain backup when <label>.zip is not
+// that: missing, another stick's, or one that only may be this stick's.
+// Updating the last would drop the other stick's files from it (#243).
+// Without a certain one <label>.zip stays the choice. So it does when it is
+// refused, as on the Full Stick Backup page, and when it is still free and
+// the certain one is refused: a new backup harms neither.
+void takeCertainArchive(application::BackupStickOptions &backup, const infrastructure::system::StickHardwareInfo &stick)
+{
+    using application::ArchiveAction;
+    if (!application::refusalFor(backup.archivePath, ArchiveAction::CloneUpdate).empty()) {
+        return;
+    }
+    std::error_code ec;
+    const bool exists = fs::exists(backup.archivePath, ec);
+    if (exists) {
+        const auto there = application::RestoreStickBackup::describe(backup.archivePath);
+        if (!there.error.empty() || there.stickIdentifier == stick.stickIdentifier) {
+            return;
+        }
+    }
+    const fs::path found =
+        application::findStickArchive(backup.archivePath.parent_path(), stick.stickIdentifier, backup.stickLabel);
+    if (found.empty() || (!exists && !application::refusalFor(found, ArchiveAction::CloneUpdate).empty())) {
+        return;
+    }
+    backup.archivePath = found;
+    backup.currentIdentifierOnly = true;
 }
 }  // namespace
 
@@ -174,6 +206,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     m_sourceIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_sourceRoot);
     m_targetIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
+    m_shownArchivePath = m_archivePath;
     emit configuredChanged();
     refresh();
 }
@@ -204,7 +237,8 @@ void CloneStickController::refreshPreview(bool restart)
     // request for the same thing must not start another.
     CloneStickOptions options = baseOptions();
     const QString key = m_archivePath + QLatin1Char('\n') + m_sourceRoot + QLatin1Char('\n') + m_targetRoot;
-    AsyncRequest<std::shared_ptr<PreviewResult>>::Work work = [options](application::CancellationToken cancel) mutable {
+    AsyncRequest<std::shared_ptr<PreviewResult>>::Work work = [options, root = m_sourceRoot, label = m_sourceLabel](
+                                                                  application::CancellationToken cancel) mutable {
         // Nothing to read for a preview nobody waits for any more, and
         // the source walk inside stops on the same token.
         cancel.throwIfCancelled();
@@ -212,6 +246,9 @@ void CloneStickController::refreshPreview(bool restart)
         options.backup.cancel = cancel;
         auto result = std::make_shared<PreviewResult>();
         result->blockedBy = QString::fromStdString(infrastructure::system::conflictingDjSoftwareName());
+        cancel.throwIfCancelled();
+        takeCertainArchive(options.backup, readSourceStick(root, label));
+        result->archivePath = pathToQString(options.backup.archivePath);
         cancel.throwIfCancelled();
         result->preview = CloneStick::preview(options);
         cancel.throwIfCancelled();
@@ -237,6 +274,10 @@ void CloneStickController::onPreviewFinished(const std::shared_ptr<PreviewResult
         setErrorMessage(QStringLiteral("Could not read the source stick or its backup: ") + thrown);
     }
     if (result) {
+        if (m_shownArchivePath != result->archivePath) {
+            m_shownArchivePath = result->archivePath;
+            emit configuredChanged();
+        }
         const CloneStickPreview &p = result->preview;
         QVariantMap map;
         map["error"] = QString::fromStdString(p.error);
@@ -408,6 +449,7 @@ void CloneStickController::start(bool exact)
         const auto sourceHardware = readSourceStick(sourceRoot, sourceLabel);
         options.backup.stickIdentifier = sourceHardware.stickIdentifier;
         options.backup.legacyStickIdentifier = sourceHardware.legacyStickIdentifier;
+        takeCertainArchive(options.backup, sourceHardware);
         options.backup.stickStillThere = [sourceRoot, sourceLabel, identifier = sourceHardware.stickIdentifier] {
             return readSourceStick(sourceRoot, sourceLabel).stickIdentifier == identifier;
         };

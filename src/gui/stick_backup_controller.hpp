@@ -211,6 +211,8 @@ private:
     // What the last preview said when the stick could not be read, so a
     // stick that is back is looked at again and the message goes.
     QString m_notReadMessage;
+    // A run's refusal to update another stick's backup, without its advice.
+    QString m_anotherSticksMessage;
     // Whether a preview has come back and said what name this stick's
     // backup already carries. Until it has, the default in the field is
     // not something to write down: see baseOptions().

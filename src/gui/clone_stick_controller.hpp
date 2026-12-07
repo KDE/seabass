@@ -83,7 +83,7 @@ public:
     QString sourceRoot() const { return m_sourceRoot; }
     QString targetLabel() const { return m_targetLabel; }
     QString targetRoot() const { return m_targetRoot; }
-    QString archivePath() const { return m_archivePath; }
+    QString archivePath() const { return m_shownArchivePath; }
     QVariantMap preview() const { return m_preview; }
     QString blockedBy() const { return m_blockedBy; }
     bool busy() const { return m_previewRequest.busy() || m_cloning; }
@@ -158,7 +158,10 @@ private:
     QString m_sourceIdAtRead;  // strongStickIdentityAt of each root when configured
     QString m_targetIdAtRead;
     DirectWriteHold m_writeHold;
-    QString m_archivePath;
+    QString m_archivePath;  // <label>.zip
+    // The one the last preview found a clone would update: that, or this
+    // stick's backup under another name.
+    QString m_shownArchivePath;
     QVariantMap m_preview;
     QString m_blockedBy;
     bool m_cloning = false;

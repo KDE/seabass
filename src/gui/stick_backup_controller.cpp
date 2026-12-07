@@ -58,6 +58,8 @@ using infrastructure::stick_backup::BackupStatus;
 namespace
 {
 
+constexpr char UnderAnotherName[] = " Back this stick up under another name.";
+
 StickBackupController::StickReader &stickReaderForTesting()
 {
     static StickBackupController::StickReader reader;
@@ -498,6 +500,11 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         m_deadSpace = dead;
         m_blockedBy = result->blockedBy;
         m_stickReadOnly = result->stickReadOnly;
+        // The page has moved on to a name that is still free.
+        if (!m_anotherSticksMessage.isEmpty() && !p.archiveExists && p.error.empty() && p.updateRefused.empty()
+            && m_errorMessage == m_anotherSticksMessage + QLatin1String(UnderAnotherName)) {
+            setErrorMessage(m_anotherSticksMessage + QStringLiteral(" Press Back Up Now again to make a new one."));
+        }
         if (p.stickNotRead) {
             showNotRead(QString::fromStdString(p.error));
             m_notReadMessage = m_errorMessage;
@@ -990,10 +997,14 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
         break;
     }
     case BackupOutcomeStatus::Failed:
-        setErrorMessage(QString::fromStdString(outcome.message)
-                        + (outcome.anotherSticksBackup ? QStringLiteral(" Back this stick up under another name.")
-                                                       : QString()));
+        setErrorMessage(QString::fromStdString(outcome.message));
         emit actionFeedback(m_errorMessage, true);
+        if (outcome.anotherSticksBackup) {
+            // What helps depends on where the page goes from here: the next
+            // preview may say it better.
+            m_anotherSticksMessage = m_errorMessage;
+            setErrorMessage(m_anotherSticksMessage + QLatin1String(UnderAnotherName));
+        }
         break;
     }
 

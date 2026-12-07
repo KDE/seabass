@@ -261,6 +261,8 @@ A backup under any other file name, "<label> (2).zip" included, is this stick's 
 stick's current identifier. One with the legacy identifier (label plus
 capacity), or with the label and no identifier, may be another stick's: the
 page names it and leaves it alone, and the next run makes a new backup.
+A clone, too, updates the backup with the current identifier, whatever its
+file name, and falls back to `<label>.zip` only when there is none.
 
 A backup can be given a name on the backup page, and the archive file is
 called after it (`<name>.zip`). The name picks the archive; it never moves

@@ -398,6 +398,7 @@ void pulledDuringAClone()
         clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
                         QStringLiteral("TARGET"), pathToQString(f.backups));
         wait();
+        reads = 0;  // the preview's do not count
         clone.start(false);
         wait();
         seabass::gui::CloneStickController::setStickReaderForTesting({});
