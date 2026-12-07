@@ -1256,7 +1256,6 @@ QVariantList TrackImportController::cueReview() const
         tracks << QVariantMap{
             {QStringLiteral("id"), change->id()},
             {QStringLiteral("title"), change->subject()},
-            {QStringLiteral("gridShiftMs"), static_cast<int>(std::lround(change->gridShiftMs()))},
             {QStringLiteral("oldBpm"), review.oldBpm},
             {QStringLiteral("newBpm"), change->analysis()->bpm},
             {QStringLiteral("moveCues"), change->moveCues()},

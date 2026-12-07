@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <map>
 #include <stdexcept>
 
 namespace seabass::application
@@ -37,11 +39,97 @@ double spacingAt(const std::vector<double> &beats, std::size_t i)
     return i + 1 < beats.size() ? beats[i + 1] - beats[i] : beats[i] - beats[i - 1];
 }
 
-// The same beat in the new grid, trusted: there, and within a quarter of
-// a beat of the old one.
-bool trusted(const std::vector<double> &oldBeats, const std::vector<double> &newBeats, std::size_t beat)
+// The beat of `beats` nearest in time to `ms`.
+std::size_t nearestBeat(const std::vector<double> &beats, double ms)
 {
-    return beat < newBeats.size() && std::abs(newBeats[beat] - oldBeats[beat]) <= spacingAt(oldBeats, beat) / 4.0;
+    const auto after = std::lower_bound(beats.begin(), beats.end(), ms);
+    if (after == beats.begin()) {
+        return 0;
+    }
+    if (after == beats.end()) {
+        return beats.size() - 1;
+    }
+    const auto before = after - 1;
+    return static_cast<std::size_t>((ms - *before <= *after - ms ? before : after) - beats.begin());
+}
+
+// What to add to a beat's number in the old grid to find it in the new
+// one. The two grids need not start on the same beat: Analyse again
+// finds the track's first beat where rekordbox's grid began a beat
+// later, or counts one that rekordbox did not (#247), and then every
+// beat is the same beat under another number. Each old beat in the
+// stretch both grids cover says which new beat it is, the nearest within
+// a quarter of a beat, and the difference in number most of them agree
+// on is the track's: at least half of the covered beats, and at least
+// eight of them (a grid with fewer than eight beats in the stretch has
+// to agree on every one; a track that short is a test's). One beat
+// cannot settle it, the first least of all: a first beat 200 ms late,
+// which rekordbox's grids have, would give another number or none, and
+// a grid at half or double the tempo lines up its first beat with one of
+// the other grid's and nothing else. A tie goes to 0 when 0 is among the
+// tied, else to nothing. None when the grids do not line up.
+std::optional<std::ptrdiff_t> beatOffset(const std::vector<double> &oldBeats, const std::vector<double> &newBeats)
+{
+    if (newBeats.size() < 2) {
+        return std::nullopt;
+    }
+    std::map<std::ptrdiff_t, std::size_t> votes;
+    std::size_t covered = 0;
+    for (std::size_t k = 0; k < oldBeats.size(); ++k) {
+        const double quarter = spacingAt(oldBeats, k) / 4.0;
+        if (oldBeats[k] < newBeats.front() - quarter || oldBeats[k] > newBeats.back() + quarter) {
+            continue;
+        }
+        ++covered;
+        const std::size_t nearest = nearestBeat(newBeats, oldBeats[k]);
+        if (std::abs(newBeats[nearest] - oldBeats[k]) <= quarter) {
+            ++votes[static_cast<std::ptrdiff_t>(nearest) - static_cast<std::ptrdiff_t>(k)];
+        }
+    }
+    if (votes.empty()) {
+        return std::nullopt;
+    }
+    std::size_t most = 0;
+    for (const auto &[offset, count] : votes) {
+        most = std::max(most, count);
+    }
+    std::vector<std::ptrdiff_t> tied;
+    for (const auto &[offset, count] : votes) {
+        if (count == most) {
+            tied.push_back(offset);
+        }
+    }
+    std::ptrdiff_t agreed = tied.front();
+    if (tied.size() > 1) {
+        if (std::find(tied.begin(), tied.end(), 0) == tied.end()) {
+            return std::nullopt;
+        }
+        agreed = 0;
+    }
+    const std::size_t needed = std::max((covered + 1) / 2, std::min<std::size_t>(8, covered));
+    if (votes[agreed] < needed) {
+        return std::nullopt;
+    }
+    return agreed;
+}
+
+// The same beat in the new grid, trusted: there, `offset` numbers on, and
+// within a quarter of a beat of the old one.
+std::optional<std::size_t> sameBeat(const std::vector<double> &oldBeats, const std::vector<double> &newBeats,
+                                    std::size_t beat, std::optional<std::ptrdiff_t> offset)
+{
+    if (!offset) {
+        return std::nullopt;
+    }
+    const std::ptrdiff_t at = static_cast<std::ptrdiff_t>(beat) + *offset;
+    if (at < 0 || at >= static_cast<std::ptrdiff_t>(newBeats.size())) {
+        return std::nullopt;
+    }
+    const auto newBeat = static_cast<std::size_t>(at);
+    if (std::abs(newBeats[newBeat] - oldBeats[beat]) > spacingAt(oldBeats, beat) / 4.0) {
+        return std::nullopt;
+    }
+    return newBeat;
 }
 
 }  // namespace
@@ -53,6 +141,7 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
     if (oldBeats.size() < 2) {
         return plan;
     }
+    const std::optional<std::ptrdiff_t> offset = beatOffset(oldBeats, newBeats);
     bool untrusted = false;
     for (std::size_t i = 0; i < cues.size(); ++i) {
         const domain::CuePoint &cue = cues[i];
@@ -61,7 +150,8 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
             ++plan.offBeat;
             continue;
         }
-        if (!trusted(oldBeats, newBeats, *beat)) {
+        const auto newBeat = sameBeat(oldBeats, newBeats, *beat, offset);
+        if (!newBeat) {
             untrusted = true;
             continue;
         }
@@ -73,24 +163,26 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
         move.color = cue.color;
         move.comment = cue.comment;
         move.beat = *beat;
+        move.newBeat = *newBeat;
         move.oldMs = cue.positionMs;
         // A start that would come out before the track's start lands on
         // it: no file can hold a time before 0. Only the amount is held:
         // the cue still belongs to its beat.
-        const double shift = std::max(newBeats[*beat] - oldBeats[*beat], -cue.positionMs);
+        const double shift = std::max(newBeats[*newBeat] - oldBeats[*beat], -cue.positionMs);
         move.newMs = cue.positionMs + shift;
         double endShift = shift;
         if (cue.isLoop) {
             move.oldEndMs = cue.loopEndMs;
             if (const auto end = beatAt(oldBeats, cue.loopEndMs)) {
-                if (!trusted(oldBeats, newBeats, *end)) {
+                const auto newEnd = sameBeat(oldBeats, newBeats, *end, offset);
+                if (!newEnd) {
                     untrusted = true;
                     continue;
                 }
                 // An end on a beat follows its beat, whether the start was
                 // held at the track's start or not.
                 move.endBeat = end;
-                endShift = newBeats[*end] - oldBeats[*end];
+                endShift = newBeats[*newEnd] - oldBeats[*end];
             }
             endShift = std::max(endShift, -cue.loopEndMs);
             move.newEndMs = cue.loopEndMs + endShift;

@@ -12,7 +12,8 @@
 
 // Analyse again gives a track a new beat grid. Cues and loops the DJ put
 // on a beat of the old grid belong to that beat, not to the millisecond,
-// so they can follow the grid to the beat of the same number. Never
+// so they can follow the grid to that beat, wherever the new grid counts
+// it from. Never
 // without the person's word: this plans what would move, and the caller
 // moves only what the person agreed to.
 namespace seabass::application
@@ -35,9 +36,13 @@ struct CueGridMove
     std::string comment;
     double oldMs = 0.0;
     double newMs = 0.0;
-    // The beat both positions are on, counted from the grids' first (0).
+    // The beat the cue is on, counted from the old grid's first (0), and
+    // the same beat as the new grid counts it, from its own first: not
+    // the same number when the grids start on different beats (#247).
     std::size_t beat = 0;
-    // A loop's end, before and after; its beat whenever the end was on
+    std::size_t newBeat = 0;
+    // A loop's end, before and after; its beat of the old grid whenever
+    // the end was on
     // one (and then it follows that beat, even when the start was held at
     // the track's start), none when it moves by the start's amount.
     double oldEndMs = 0.0;
@@ -54,10 +59,11 @@ struct CueGridPlan
         NothingMoves,
         // `moves` would move.
         Moves,
-        // A cue on a beat of the old grid has no beat of the same number
-        // within a quarter of a beat in the new one (another tempo, a
-        // grid started elsewhere, a shorter grid): numbering beats is not
-        // to be trusted between these two grids, so nothing moves.
+        // A cue on a beat of the old grid has no beat within a quarter of
+        // a beat in the new one, the grids' numbering lined up (another
+        // tempo, a grid part of a beat out, one drifting from the other, a
+        // shorter grid): the beats cannot be told apart between these two
+        // grids, so nothing moves.
         GridChangedTooMuch,
     };
     Verdict verdict = Verdict::NoOldGrid;
@@ -78,13 +84,17 @@ struct CueGridPlan
 // read). Per cue:
 // - on a beat when within CueOnBeatToleranceMs of one of the old grid;
 //   the nearest such beat is its beat;
-// - its new place is the new grid's beat of the same number, the cue's
-//   offset from its old beat kept;
+// - its new place is the same beat of the new grid, the cue's offset
+//   from its old beat kept. The grids need not start on the same beat:
+//   what to add to a beat's number is settled once for the track, by the
+//   difference most of the old beats in the stretch both grids cover
+//   agree on (each saying which new beat is nearest, within a quarter of
+//   a beat): at least half of them, and at least eight (#247);
 // - a loop keeps its length in beats: its end follows its own beat when
 //   it was on one, else moves by the start's amount;
-// - trusted only when the new beat is within a quarter of the old grid's
-//   beat spacing there (and so is a loop end's); one untrusted cue makes
-//   the track GridChangedTooMuch and no cue moves;
+// - trusted only when that beat is there, within a quarter of the old
+//   grid's beat spacing of the old one (and so is a loop end's); one
+//   untrusted cue makes the track GridChangedTooMuch and no cue moves;
 // - a start that would come out before 0 lands on 0, the track's start,
 //   and so does an end. The hold changes the amounts only, never which
 //   beat a cue or a loop's end belongs to: a held loop whose end was on a

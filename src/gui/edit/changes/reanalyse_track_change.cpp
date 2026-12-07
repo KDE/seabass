@@ -698,8 +698,8 @@ std::optional<std::vector<domain::CuePoint>> ReanalyseTrackChange::engineCuesOnt
         }
         for (const CueGridMove &shown : review.moves) {
             if (shown.kind == domain::CuePoint::Kind::Memory && !shown.isLoop && near(cue.positionMs, shown.oldMs)
-                && shown.beat < oldBeats.size() && shown.beat < newBeats.size()) {
-                cue.positionMs = std::max(0.0, cue.positionMs + newBeats[shown.beat] - oldBeats[shown.beat]);
+                && shown.beat < oldBeats.size() && shown.newBeat < newBeats.size()) {
+                cue.positionMs = std::max(0.0, cue.positionMs + newBeats[shown.newBeat] - oldBeats[shown.beat]);
                 break;
             }
         }
@@ -1945,22 +1945,6 @@ QVariantMap ReanalyseTrackChange::reviewStrip(const application::CueGridMove &mo
         strip.insert(QStringLiteral("newEndMs"), move.newEndMs - startMs);
     }
     return strip;
-}
-
-// How far the grid moved, as one number: the middle of the beats' moves.
-double ReanalyseTrackChange::gridShiftMs() const
-{
-    const auto &oldBeats = m_cueReview.oldBeats;
-    const auto &newBeats = m_cueReview.newBeats;
-    std::vector<double> shifts;
-    for (std::size_t i = 0; i < std::min(oldBeats.size(), newBeats.size()); ++i) {
-        shifts.push_back(newBeats[i] - oldBeats[i]);
-    }
-    if (shifts.empty()) {
-        return 0.0;
-    }
-    std::nth_element(shifts.begin(), shifts.begin() + static_cast<std::ptrdiff_t>(shifts.size() / 2), shifts.end());
-    return shifts[shifts.size() / 2];
 }
 
 }  // namespace seabass::gui

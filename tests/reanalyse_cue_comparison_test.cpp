@@ -18,6 +18,9 @@
 // 3. A cue on another beat, or another pad, is still another cue.
 // 4. Engine's main cue follows a memory cue by the grid's move at its
 //    beat and is never put before the track's start.
+// 5. The grids start on different beats (#247): the main cue follows by
+//    the move of the beat the review found, not by the beat of the same
+//    number in the new grid, which is a whole beat away.
 
 #include <cmath>
 #include <iostream>
@@ -186,6 +189,35 @@ int main()
             ReanalyseTrackChange::engineCuesOntoNewGrid(later, {memory(1001.5)}, oldBeats, newBeats, tolerance);
         check(follows && near(follows->at(0).positionMs, 999.3), "the main cue follows by the grid's move");
         std::cout << "case 4 (Engine's main cue follows by the grid's move, never before the start) done\n";
+    }
+
+    // 5.
+    {
+        // 500 ms a beat: the old grid from 1100, the new one from 604, so
+        // old beat 2 (2100) is new beat 3 (2104). A memory cue at 2101
+        // moves by +4 in the review; Engine's main cue at 2101 is that
+        // cue and goes to 2105. By the beat of the same number it would
+        // have gone to 1605.
+        std::vector<double> oldGrid;
+        std::vector<double> newGrid;
+        for (int i = 0; i < 40; ++i) {
+            oldGrid.push_back(1100.0 + 500.0 * i);
+            newGrid.push_back(604.0 + 500.0 * i);
+        }
+        newGrid.push_back(604.0 + 500.0 * 40);
+        const CueGridPlan review = application::planCueGridMoves({memory(2101.0), hot(1, 3100.0)}, oldGrid, newGrid);
+        check(review.moves.size() == 2 && review.moves[0].beat == 2 && review.moves[0].newBeat == 3
+                  && near(review.moves[0].newMs, 2105.0),
+              "the review moves the memory cue to the same beat, numbered 3 in the new grid");
+        const auto moved =
+            ReanalyseTrackChange::engineCuesOntoNewGrid(review, {memory(2101.0), hot(1, 3100.0)}, oldGrid, newGrid, tolerance);
+        check(moved.has_value(), "Engine's cues are the review's");
+        if (moved) {
+            check(near(moved->at(0).positionMs, 2105.0),
+                  "the main cue follows the beat the review found, got " + std::to_string(moved->at(0).positionMs));
+            check(near(moved->at(1).positionMs, 3104.0), "the pad moves to its beat too");
+        }
+        std::cout << "case 5 (the grids start on different beats: the main cue follows the beat the review found) done\n";
     }
 
     if (failures > 0) {

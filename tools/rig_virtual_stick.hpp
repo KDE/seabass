@@ -505,10 +505,16 @@ struct StickTrack
     int seconds;
     double bpm;
     double clicksAtMs;  // where Analyse again will find the first beat; rekordbox has it at 0
-    // How far the cues on a beat go with the new grid. Not at all on N3:
-    // rekordbox's grid starts one beat into it, Seabass's on its first
-    // beat, and carry_cues_to_new_grid.cpp counts the beats from the start
-    // of each grid, finds them a beat apart and leaves the cues alone.
+    // How far the cues on a beat go with the new grid: Seabass's first
+    // beat less rekordbox's, for the same click. On N3 rekordbox's grid
+    // starts on the second click (its beat 0 at 468 ms, the 468.75 of a
+    // 128 BPM beat cut to whole ms) and Seabass's on the first, at 6 ms,
+    // so the same click is beat k to rekordbox and k + 1 to Seabass, and
+    // a cue on one moves by 6 + 468.75 (k + 1) - floor(468.75 (k + 1)):
+    // 6.75 ms at every cue beat the rig uses (8, 16, 20, 24, 32, 48, 56,
+    // 64, all of them a .75). Until #247 carry_cues_to_new_grid.cpp
+    // counted the beats from each grid's start, found them a beat apart
+    // and left the cues alone.
     double cuesMoveMs;
     std::size_t fileBytes;
     bool playerAnalysed;  // Engine has an analysis of its own
@@ -521,7 +527,7 @@ inline const std::vector<StickTrack> &stickTracks()
         {"N1", "Contents/Seabass Test/T73/T73-N1-click-48k-120bpm.flac", "P078/0001A792", 13, 48000, 45, 120.0, 30.0,
          30.0, 738898, true, true},
         {"N3", "Contents/Seabass Test/T73/T73-N3-click-44k-128bpm.flac", "P013/00020F27", 14, 44100, 45, 128.0, 6.0,
-         0.0, 832857, true, false},
+         6.75, 832857, true, false},
         {"B07", "Contents/Seabass Test/T73 Base/T73-B07-click-44k-114bpm.flac", "P01E/00009ECC", 1, 44100, 45, 114.0,
          30.0, 30.0, 581513, false, true},
         {"B08", "Contents/Seabass Test/T73 Base/T73-B08-click-44k-116bpm.flac", "P05B/0001C78D", 2, 44100, 45, 116.0,

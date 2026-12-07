@@ -1503,9 +1503,7 @@ int main(int argc, char **argv)
                 onId = track.value("id").toString();
             }
             const auto &[onBeat, offBeat] = placed[isOn ? "r on.wav" : "r off.wav"];
-            std::cerr << "  " << track.value("title").toString().toStdString() << ": grid moved "
-                      << track.value("gridShiftMs").toInt() << " ms" << std::endl;
-            assert(std::abs(track.value("gridShiftMs").toInt() - 40) <= 3);
+            std::cerr << "  " << track.value("title").toString().toStdString() << std::endl;
             assert(!track.value("moveCues").toBool() && track.value("offBeat").toInt() == 1);
             const QVariantList rows = track.value("rows").toList();
             assert(rows.size() == 1);
@@ -2811,7 +2809,7 @@ int main(int argc, char **argv)
         for (const QVariant &beat : strip.value("newBeats").toList()) {
             onBeat = onBeat || std::abs(beat.toDouble() - newCue) < 1e-6;
         }
-        assert(onBeat && std::abs(change.gridShiftMs() - offset) < 1e-6);
+        assert(onBeat);
         std::cout << "case 17 (the strip of an MP3: waveform, grids and cues on rekordbox's timeline, the kick under "
                      "the new beat) OK\n";
     }

@@ -149,7 +149,7 @@ class TrackImportController : public QObject
     Q_PROPERTY(bool saveWriting READ saveWriting NOTIFY saveWritingChanged)
     // The review of the cues on the old grid: one entry per track whose
     // Analyse again change still waits and whose cues would move, of this
-    // run and earlier ones: {id, title (with the artist), gridShiftMs,
+    // run and earlier ones: {id, title (with the artist),
     // oldBpm, newBpm, moveCues (as the list was made: movesCues() says it
     // now), largestMoveMs (the largest move of its cues, a loop's end
     // too, as an amount and as stored in whole ms, the larger: what the

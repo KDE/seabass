@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Cues and loops on a beat of a track's old grid, carried to the beat of
-// the same number in its new one (Analyse again):
+// Cues and loops on a beat of a track's old grid, carried to the same
+// beat of its new one (Analyse again), whatever beat each grid starts on:
 //
 // 1. A cue on a beat moves with it; one off every beat stays; one within
 //    5 ms of a beat moves and keeps its offset from it.
@@ -28,6 +28,27 @@
 // 10. The reviewer's two tracks near the start: an intro loop at 2 ms in
 //    rekordbox and 2.4 ms in Engine, a cue at 1.1 ms and its copy at
 //    0.8 ms, the grid moving by -2.2 ms: the same beats either way.
+// 11. The new grid starts a beat earlier, a beat later, or several beats
+//    off, the beats otherwise a few ms apart (#247): cues and both ends
+//    of loops move along, each beat found by its time, not its number.
+// 12. Still changed too much: half a beat out, double or half the tempo,
+//    another tempo, a drift past the quarter later in the track, and a
+//    beat the new grid no longer has.
+// 13. A cue before the old grid's first beat or after its last is on no
+//    beat and stays, however the new grid starts.
+// 14. The grids are lined up by most of their beats, not by the first: an
+//    old first beat 180 or 300 ms late (as rekordbox's grids have) still
+//    moves the cues on the other beats; a cue on that late beat itself
+//    makes the track changed too much.
+// 15. A lone cue on the first beat at half or double the tempo stays:
+//    one beat cannot line two grids up.
+// 16. A beat missing in the middle of the old grid: the stretch before
+//    it is lined up and its cues move; a cue past the gap is on a beat
+//    the new grid has a whole beat away, and the track is changed too
+//    much.
+// 17. Fewer than eight beats in the stretch both grids cover: every one
+//    has to agree. A beat the new grid no longer has at the start (a
+//    number below 0 once lined up) is changed too much.
 
 #include <cassert>
 #include <cmath>
@@ -310,6 +331,166 @@ int main()
         assert(stays.stayed[0].beat == moves.moves[0].beat && near(stays.stayed[0].newMs, moves.moves[0].newMs));
         std::cout << "case 10 (near the start, the hold at 0 changes amounts only: a loop's end keeps its beat, "
                      "a cue under a millisecond is kept as the move it would make) OK\n";
+    }
+
+    // 11. (#247) rekordbox's grid and Seabass's start on different beats:
+    //     the first of one is the second of the other, or several on.
+    //     Counted from each grid's first, the same beat has two numbers.
+    {
+        // 500 ms a beat from 1100 ms; the new grid 4 ms later and one beat
+        // earlier: its beat 3 is the old grid's beat 2.
+        const std::vector<double> old = grid(1100.0, 500.0, 40);
+        const std::vector<domain::CuePoint> cues{hot(1, 2100.0), loop(2100.0, 4100.0), memory(2350.0),
+                                                 hot(2, 12103.0)};
+        CueGridPlan plan = application::planCueGridMoves(cues, old, grid(604.0, 500.0, 41));
+        assert(plan.verdict == CueGridPlan::Verdict::Moves);
+        assert(plan.moves.size() == 3 && plan.offBeat == 1);
+        assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 3 && near(plan.moves[0].newMs, 2104.0));
+        assert(plan.moves[1].isLoop && plan.moves[1].endBeat == 6u && near(plan.moves[1].newMs, 2104.0)
+               && near(plan.moves[1].newEndMs, 4104.0));
+        assert(plan.moves[2].beat == 22 && plan.moves[2].newBeat == 23 && near(plan.moves[2].newMs, 12107.0));
+        assert(near(application::largestCueMoveMs(plan), 4.0));
+        // One beat later and 3 ms earlier: its beat 1 is the old grid's 2.
+        plan = application::planCueGridMoves(cues, old, grid(1597.0, 500.0, 39));
+        assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 3);
+        assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 1 && near(plan.moves[0].newMs, 2097.0));
+        assert(near(plan.moves[1].newEndMs, 4097.0) && near(plan.moves[2].newMs, 12100.0));
+        // Five beats earlier and 2 ms later.
+        plan = application::planCueGridMoves(cues, old, grid(1102.0 - 2500.0, 500.0, 45));
+        assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 3);
+        assert(plan.moves[0].newBeat == 7 && near(plan.moves[0].newMs, 2102.0));
+        assert(plan.moves[1].endBeat == 6u && near(plan.moves[1].newEndMs, 4102.0));
+        // Three beats later and 2 ms earlier, the cues from beat 4 on.
+        const std::vector<domain::CuePoint> fromFour{hot(1, 3100.0), loop(3100.0, 5100.0), memory(2350.0),
+                                                     hot(2, 12103.0)};
+        plan = application::planCueGridMoves(fromFour, old, grid(1098.0 + 1500.0, 500.0, 37));
+        assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 3 && plan.offBeat == 1);
+        assert(plan.moves[0].beat == 4 && plan.moves[0].newBeat == 1 && near(plan.moves[0].newMs, 3098.0));
+        assert(plan.moves[1].endBeat == 8u && near(plan.moves[1].newEndMs, 5098.0));
+        assert(plan.moves[2].newBeat == 19 && near(plan.moves[2].newMs, 12101.0));
+        // Moved: the cues on a beat; the one off the beats where it was.
+        const std::vector<domain::CuePoint> moved = application::cuesMovedOntoNewGrid(fromFour, plan);
+        assert(near(moved[0].positionMs, 3098.0) && near(moved[1].positionMs, 3098.0)
+               && near(moved[1].loopEndMs, 5098.0) && near(moved[2].positionMs, 2350.0)
+               && near(moved[3].positionMs, 12101.0));
+        std::cout << "case 11 (a grid starting a beat earlier, a beat later, or several beats off: the same beats "
+                     "under other numbers, cues and loops along) OK\n";
+    }
+
+    // 12. Lined up by their first beats or not, the beats must still be
+    //     the same beats at every cue.
+    {
+        const std::vector<double> old = grid(1100.0, 500.0, 40);
+        const std::vector<domain::CuePoint> cues{hot(1, 2100.0), hot(2, 12100.0)};
+        const auto tooMuch = [&](const std::vector<double> &newGrid) {
+            const CueGridPlan plan = application::planCueGridMoves(cues, old, newGrid);
+            return plan.verdict == CueGridPlan::Verdict::GridChangedTooMuch && plan.moves.empty();
+        };
+        assert(tooMuch(grid(1350.0, 500.0, 40)) && "half a beat out");
+        assert(tooMuch(grid(854.0, 500.0, 41)) && "a beat earlier and half a beat out");
+        assert(tooMuch(grid(1100.0, 250.0, 80)) && "double tempo");
+        assert(tooMuch(grid(600.0, 250.0, 82)) && "double tempo, started two of its beats earlier");
+        assert(tooMuch(grid(1100.0, 1000.0, 20)) && "half tempo");
+        assert(tooMuch(grid(1100.0, 430.0, 40)) && "another tempo");
+        // 3% faster: beat 2 is 30 ms off, beat 22 is 330 ms off, past the
+        // quarter. That the new grid has a beat nearer in time to the old
+        // beat 22 makes it no more beat 22.
+        assert(tooMuch(grid(1100.0, 485.0, 40)) && "a drift past the quarter later in the track");
+        assert(tooMuch(grid(604.0, 485.0, 41)) && "the drift, from a beat earlier");
+        // Started three beats later, beat 2 is gone: nothing moves. The
+        // cue on a beat that is still there would, 2 ms earlier.
+        assert(tooMuch(grid(2598.0, 500.0, 37)) && "a beat the new grid no longer has");
+        const CueGridPlan later = application::planCueGridMoves({hot(2, 12100.0)}, old, grid(2598.0, 500.0, 37));
+        assert(later.verdict == CueGridPlan::Verdict::Moves && later.moves.size() == 1);
+        assert(later.moves[0].beat == 22 && later.moves[0].newBeat == 19 && near(later.moves[0].newMs, 12098.0));
+        std::cout << "case 12 (half a beat out, double, half or another tempo, a drift, a beat no longer there: "
+                     "nothing moves) OK\n";
+    }
+
+    // 13. On no beat of the old grid, before its first or after its last:
+    //     stays, however the new grid starts.
+    {
+        const std::vector<double> old = grid(1100.0, 500.0, 40);  // its last at 20600
+        const std::vector<domain::CuePoint> cues{memory(600.0), memory(1094.0), memory(21100.0), memory(20606.0),
+                                                 hot(1, 2100.0)};
+        for (const auto &newGrid : {grid(604.0, 500.0, 41), grid(1597.0, 500.0, 39), grid(104.0, 500.0, 50)}) {
+            const CueGridPlan plan = application::planCueGridMoves(cues, old, newGrid);
+            assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 1 && plan.offBeat == 4);
+            assert(plan.moves[0].cueIndex == 4);
+            const std::vector<domain::CuePoint> moved = application::cuesMovedOntoNewGrid(cues, plan);
+            assert(near(moved[0].positionMs, 600.0) && near(moved[1].positionMs, 1094.0)
+                   && near(moved[2].positionMs, 21100.0) && near(moved[3].positionMs, 20606.0));
+        }
+        std::cout << "case 13 (before the old grid's first beat or after its last: on no beat, stays) OK\n";
+    }
+
+    // 14. rekordbox's grids often have a first beat that is not on the
+    //     tempo: 180 or 300 ms late here, the rest 4 ms before the new grid.
+    {
+        for (const double late : {180.0, 300.0}) {
+            std::vector<double> old = grid(1100.0, 500.0, 40);
+            old[0] += late;
+            const std::vector<double> newGrid = grid(1104.0, 500.0, 40);
+            const CueGridPlan plan = application::planCueGridMoves({hot(1, 2100.0), loop(5100.0, 7100.0)}, old, newGrid);
+            assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 2);
+            assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 2 && near(plan.moves[0].newMs, 2104.0));
+            assert(near(plan.moves[1].newEndMs, 7104.0));
+            // The late beat itself is on no beat of the new grid within a
+            // quarter: a cue on it leaves the track alone.
+            const CueGridPlan onIt = application::planCueGridMoves({hot(1, 2100.0), hot(2, old[0])}, old, newGrid);
+            assert(onIt.verdict == CueGridPlan::Verdict::GridChangedTooMuch && onIt.moves.empty());
+        }
+        std::cout << "case 14 (an old first beat 180 or 300 ms late: the other beats line the grids up; a cue on it "
+                     "stays, and so does the track) OK\n";
+    }
+
+    // 15. A grid at half the tempo (60 BPM against 120) lines its first
+    //     beat up with one of the other's, and every other beat with
+    //     another number: no agreement. A lone cue on that first beat used
+    //     to move by the first beats' distance; it stays. Double tempo too.
+    {
+        const CueGridPlan half = application::planCueGridMoves({hot(1, 350.0)}, grid(350.0, 1000.0, 20), grid(100.0, 500.0, 40));
+        assert(half.verdict == CueGridPlan::Verdict::GridChangedTooMuch && half.moves.empty());
+        const CueGridPlan twice = application::planCueGridMoves({hot(1, 350.0)}, grid(350.0, 500.0, 40), grid(100.0, 1000.0, 20));
+        assert(twice.verdict == CueGridPlan::Verdict::GridChangedTooMuch && twice.moves.empty());
+        // The same first beats, the same tempo: the cue moves by the 250 ms.
+        const CueGridPlan same = application::planCueGridMoves({hot(1, 350.0)}, grid(350.0, 1000.0, 20), grid(100.0, 1000.0, 20));
+        assert(same.verdict == CueGridPlan::Verdict::Moves && near(same.moves[0].newMs, 100.0));
+        std::cout << "case 15 (a lone first-beat cue at half or double the tempo stays) OK\n";
+    }
+
+    // 16. The old grid lacks beat 20: before the gap the beats agree on
+    //     the numbering (20 of 39), after it every beat is one number off.
+    {
+        std::vector<double> old = grid(1100.0, 500.0, 40);
+        old.erase(old.begin() + 20);
+        const std::vector<double> newGrid = grid(1104.0, 500.0, 40);
+        const CueGridPlan before = application::planCueGridMoves({hot(1, 2100.0), loop(5100.0, 7100.0)}, old, newGrid);
+        assert(before.verdict == CueGridPlan::Verdict::Moves && before.moves.size() == 2);
+        assert(near(before.moves[0].newMs, 2104.0) && near(before.moves[1].newEndMs, 7104.0));
+        // Old beat 25 is at 14100, a whole beat from new beat 25 at 13604.
+        const CueGridPlan past = application::planCueGridMoves({hot(1, 2100.0), hot(2, 14100.0)}, old, newGrid);
+        assert(past.verdict == CueGridPlan::Verdict::GridChangedTooMuch && past.moves.empty());
+        std::cout << "case 16 (a beat missing in the middle: cues before it move, one past it leaves the track alone) OK\n";
+    }
+
+    // 17. Six beats: all six have to agree; one astray and the track is
+    //     changed too much. And the lined-up number can fall below 0.
+    {
+        const std::vector<double> six = grid(1100.0, 500.0, 6);
+        const CueGridPlan agree = application::planCueGridMoves({hot(1, 2100.0)}, six, grid(1104.0, 500.0, 6));
+        assert(agree.verdict == CueGridPlan::Verdict::Moves && near(agree.moves[0].newMs, 2104.0));
+        std::vector<double> astray = grid(1104.0, 500.0, 6);
+        astray[5] += 200.0;
+        const CueGridPlan one = application::planCueGridMoves({hot(1, 2100.0)}, six, astray);
+        assert(one.verdict == CueGridPlan::Verdict::GridChangedTooMuch);
+        // A new grid starting one beat later: old beat 0 would be new beat
+        // -1, which is no beat.
+        const CueGridPlan below = application::planCueGridMoves({hot(1, 1100.0)}, grid(1100.0, 500.0, 40), grid(1597.0, 500.0, 39));
+        assert(below.verdict == CueGridPlan::Verdict::GridChangedTooMuch && below.moves.empty());
+        const CueGridPlan next = application::planCueGridMoves({hot(1, 1600.0)}, grid(1100.0, 500.0, 40), grid(1597.0, 500.0, 39));
+        assert(next.verdict == CueGridPlan::Verdict::Moves && next.moves[0].newBeat == 0 && near(next.moves[0].newMs, 1597.0));
+        std::cout << "case 17 (fewer than eight beats agree on every one; a number below 0 is no beat) OK\n";
     }
 
     std::cout << "carry_cues_to_new_grid_test: all cases passed\n";

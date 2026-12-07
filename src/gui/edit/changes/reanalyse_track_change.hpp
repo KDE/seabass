@@ -264,9 +264,6 @@ public:
     // `waveformOffsetMs`, and given in ms from the strip's first column,
     // so the view only draws.
     QVariantMap reviewStrip(const application::CueGridMove &move) const;
-    // How far the grid moved, as one number: the middle of the moves of
-    // the beats both grids have.
-    double gridShiftMs() const;
 
     const std::string &audioFile() const { return m_audioFile; }
     const std::string &stickPath() const { return m_stickPath; }
