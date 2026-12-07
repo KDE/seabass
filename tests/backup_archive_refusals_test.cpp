@@ -67,7 +67,7 @@ void listState(const fs::path &folder, const std::string &prefix, std::map<std::
             listState(entry.path(), name + "/", out);
         } else {
             out[name] = std::to_string(static_cast<unsigned>(fs::status(entry.path()).permissions())) + " "
-                + std::to_string(fs::last_write_time(entry.path()).time_since_epoch().count()) + " "
+                + std::to_string(static_cast<long long>(fs::last_write_time(entry.path()).time_since_epoch().count())) + " "
                 + readFile(entry.path());
         }
     }

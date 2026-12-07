@@ -112,7 +112,7 @@ std::string mainFileRecord(const fs::path &main)
         return {};
     }
     return "seabass-restore-aside-main\t2\n" + std::to_string(size) + "\n"
-           + std::to_string(mtime.time_since_epoch().count()) + "\n"
+           + std::to_string(static_cast<long long>(mtime.time_since_epoch().count())) + "\n"
            + infrastructure::hashing::toHex(hasher.finish()) + "\n";
 }
 
