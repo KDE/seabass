@@ -572,6 +572,19 @@ void growWal(const fs::path &stickDb, const fs::path &scratch, const char *sql)
     sqlite3_close(db);
 }
 
+// The sidecars a persistent-WAL SQLite (Apple's) leaves beside a database
+// after the last connection closes: a 0-byte -wal and the -shm. Removed;
+// a -wal with anything in it is left, it is not what this is for.
+void removeEmptySidecars(const fs::path &mainDb)
+{
+    std::error_code ec;
+    const fs::path wal = fs::path(seabass::pathToUtf8(mainDb) + "-wal");
+    if (fs::exists(wal, ec) && fs::file_size(wal, ec) == 0) {
+        fs::remove(wal, ec);
+    }
+    fs::remove(fs::path(seabass::pathToUtf8(mainDb) + "-shm"), ec);
+}
+
 // A stick whose Engine database is in WAL mode and fully checkpointed:
 // no -wal beside it when it is backed up.
 void makeCheckpointedWalStick(const fs::path &stick)
@@ -583,7 +596,13 @@ void makeCheckpointedWalStick(const fs::path &stick)
     execSql(db, "PRAGMA journal_mode=WAL;");
     execSql(db, "CREATE TABLE t(id INTEGER PRIMARY KEY, payload BLOB);");
     execSql(db, "INSERT INTO t(payload) VALUES('one'), ('two'), ('three');");
-    sqlite3_close(db);  // the last connection checkpoints and removes the -wal
+    sqlite3_close(db);  // the last connection checkpoints the -wal
+    // Checkpointed, not always gone: Apple's SQLite keeps the WAL file
+    // (persistent WAL, emptied to 0 bytes) and the -shm beside the
+    // database after the last connection closes, where SQLite elsewhere
+    // removes both. The stick this makes has neither either way; the
+    // one with an empty -wal is a case of its own below.
+    removeEmptySidecars(dbDir / "m.db");
     assert(!fs::exists(dbDir / "m.db-wal"));
     writeFile(stick / "Tracks" / "song.mp3", std::string(30'000, 't'), 1'700'000'000);
 }
@@ -2323,6 +2342,7 @@ int main()
             sqlite3_close(db);
         }
         fs::last_write_time(main, mtime);
+        removeEmptySidecars(main);  // Apple's SQLite keeps an empty -wal after the close
         const std::string after = readFile(main);
         assert(after.size() == before.size() && after.compare(0, 4096, before, 0, 4096) == 0 && after != before);
         assert(!fs::exists(wal));
@@ -2688,5 +2708,72 @@ int main()
 
     fs::remove_all(root);
     std::cout << "backup_archive_vacuum_test: all cases passed\n";
+    // ---- A checkpointed WAL database with the empty -wal a Mac leaves beside it ----
+    // Every Engine database written in WAL mode on macOS (Engine DJ, or
+    // Seabass there) carries a 0-byte m.db-wal and an m.db-shm after the
+    // last connection closes: Apple's SQLite keeps them. A real stick, so
+    // the backup, the vacuum and the next backup see it too.
+    {
+        const fs::path dir = root / "emptywal";
+        const fs::path stick = dir / "stick";
+        makeCheckpointedWalStick(stick);
+        const fs::path mainDb = stick / "Engine Library" / "Database2" / "m.db";
+        writeFile(fs::path(seabass::pathToUtf8(mainDb) + "-wal"), std::string(), 1'700'000'000);
+        writeFile(fs::path(seabass::pathToUtf8(mainDb) + "-shm"), std::string(32'768, '\0'), 1'700'000'000);
+        assert(fs::file_size(fs::path(seabass::pathToUtf8(mainDb) + "-wal")) == 0);
+
+        seabass::application::BackupStickOptions options;
+        options.stickRoot = stick;
+        options.archivePath = dir / "EMPTYWAL.zip";
+        options.stickIdentifier = "uuid-emptywal";
+        options.stickLabel = "EMPTYWAL";
+        options.readLibraryFingerprint = [] { return std::string(); };
+        const seabass::application::BackupStickOutcome first = seabass::application::BackupStick::execute(options);
+        assert(first.status == seabass::application::BackupOutcomeStatus::Complete);
+        assert(first.databaseCaptured);
+        {
+            PosixArchiveFile onDisk(options.archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+            Zip64Reader reader = Zip64Reader::open(onDisk);
+            assert(reader.findEntry("Engine Library/Database2/m.db"));
+            const auto wal = reader.findEntry("Engine Library/Database2/m.db-wal");
+            std::cout << "  emptywal: the backup holds the -wal: "
+                      << (wal ? "yes, " + std::to_string(reader.entries()[*wal].size) + " bytes" : "no")
+                      << ", the -shm: " << (reader.findEntry("Engine Library/Database2/m.db-shm") ? "yes" : "no") << "\n";
+        }
+        // Nothing to reclaim: no free pages, and an empty -wal holds no
+        // frame to fold in.
+        VacuumStickBackupOptions voptions;
+        voptions.archivePath = options.archivePath;
+        const VacuumPreflight pre = VacuumStickBackup::preflight(options.archivePath);
+        std::cout << "  emptywal: preflight suggested=" << pre.suggested << " sqliteFreeBytes=" << pre.sqliteFreeBytes
+                  << " deadBytes=" << pre.deadBytes << " reclaimable=" << pre.reclaimableBytes << "\n";
+        const VacuumOutcome vacuumed = VacuumStickBackup::execute(voptions);
+        std::cout << "  emptywal: vacuum status=" << static_cast<int>(vacuumed.status) << " databasesVacuumed="
+                  << vacuumed.databasesVacuumed << "\n";
+        // The stick unchanged, the next backup has nothing to do, whatever
+        // the vacuum did: the empty -wal is not a change.
+        const seabass::application::BackupPreview preview = seabass::application::BackupStick::preview(options);
+        assert(preview.error.empty());
+        std::cout << "  emptywal: next backup databaseChanged=" << preview.databaseChanged << " bytesToRead="
+                  << preview.bytesToRead << " added=" << preview.added << " changed=" << preview.changed << "\n";
+        assert(!preview.databaseChanged);
+        assert(preview.bytesToRead == 0 && preview.added == 0 && preview.changed == 0);
+        const seabass::application::BackupStickOutcome second = seabass::application::BackupStick::execute(options);
+        assert(second.status == seabass::application::BackupOutcomeStatus::NothingToDo);
+        // And a second vacuum has nothing left to suggest.
+        const VacuumPreflight again = VacuumStickBackup::preflight(options.archivePath);
+        std::cout << "  emptywal: preflight again suggested=" << again.suggested << " reclaimable=" << again.reclaimableBytes << "\n";
+        assert(!again.suggested);
+        // What the backup restores is whole.
+        const fs::path target = dir / "target";
+        fs::create_directories(target);
+        const seabass::application::RestoreSummary summary = overlayRestore(options.archivePath, target);
+        assert(summary.status != seabass::application::RestoreSummary::Status::Failed);
+        assert(summary.writeErrors.empty());
+        assert(integrityCheck(target / "Engine Library" / "Database2" / "m.db") == "ok");
+        std::cout << "case 46 (a checkpointed WAL database with the 0-byte -wal a Mac leaves: backed up, nothing to "
+                     "reclaim twice, the next backup sees no change, the restore is whole) OK\n";
+    }
+
     return 0;
 }
