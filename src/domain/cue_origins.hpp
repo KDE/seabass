@@ -4,7 +4,10 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -108,6 +111,33 @@ struct CueOriginsRestore
     // How many went back.
     int restored = 0;
 };
-CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now);
+//
+// `chosen`, when given, names the lines (by their index in record.cues)
+// whose cues go back; a cue another line left where it is stays there.
+// Which line left which cue is decided the same either way.
+CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now,
+                               const std::function<bool(std::size_t line)> &chosen = {});
+
+// Where each line of one library stands against the cues the stick holds
+// now (`now`, on the library's own timeline), for a page that lists them:
+//
+// - Away: its cue is where Seabass last left it, and that is not the DJ's
+//   place (or not the DJ's colour or name): restoredCues() puts it back;
+// - Back: its cue is where Seabass last left it, which is the DJ's place
+//   (put back, or moved back onto it): nothing to do;
+// - MovedSince: no cue is where Seabass last left it: the DJ moved it on
+//   a player since (or took it away), and that place is the DJ's again.
+//   Never put back.
+enum class CueOriginStanding { Away, Back, MovedSince };
+struct CueOriginLineState
+{
+    std::size_t line = 0;  // into record.cues
+    CueOriginStanding standing = CueOriginStanding::MovedSince;
+    // The cue of `now` it left, for Away and Back.
+    std::optional<std::size_t> cue;
+};
+// Lines of `library` only, in the record's order.
+std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, const std::string &library,
+                                                   const std::vector<CuePoint> &now);
 
 }  // namespace seabass::domain

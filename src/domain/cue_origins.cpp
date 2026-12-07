@@ -138,32 +138,85 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
     return out;
 }
 
-CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now)
+namespace
+{
+
+// Which line left each cue of `now` where it is: for every cue, the
+// newest line of `library` not yet taken whose last place it is.
+std::vector<std::optional<std::size_t>> linesLeaving(const CueOrigins &record, const std::string &library,
+                                                     const std::vector<CuePoint> &now)
+{
+    std::vector<std::optional<std::size_t>> leftBy(now.size());
+    std::vector<bool> used(record.cues.size(), false);
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        for (std::size_t k = record.cues.size(); k-- > 0;) {
+            if (!used[k] && lastLeftAt(record.cues[k], library, now[i])) {
+                used[k] = true;
+                leftBy[i] = k;
+                break;
+            }
+        }
+    }
+    return leftBy;
+}
+
+// Whether putting `cue` back at `origin` changes it.
+bool awayFrom(const CuePoint &cue, const CuePoint &origin)
+{
+    return moved(cue, origin)
+        || (CueOriginRestoresColourAndName
+            && (cue.color != origin.color || withoutTrailingNuls(cue.comment) != origin.comment));
+}
+
+}  // namespace
+
+CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now,
+                               const std::function<bool(std::size_t line)> &chosen)
 {
     CueOriginsRestore out{now, 0};
-    std::vector<bool> used(record.cues.size(), false);
-    for (CuePoint &cue : out.cues) {
-        for (std::size_t k = record.cues.size(); k-- > 0;) {
-            const CueOrigin &line = record.cues[k];
-            if (used[k] || !lastLeftAt(line, library, cue)) {
-                continue;
-            }
-            used[k] = true;
-            const CuePoint &origin = line.origin;
-            const bool changes = moved(cue, origin)
-                || (CueOriginRestoresColourAndName
-                    && (cue.color != origin.color || withoutTrailingNuls(cue.comment) != origin.comment));
-            cue.positionMs = origin.positionMs;
-            cue.loopEndMs = origin.isLoop ? origin.loopEndMs : cue.loopEndMs;
-            if (CueOriginRestoresColourAndName) {
-                cue.color = origin.color;
-                cue.comment = origin.comment;
-            }
-            if (changes) {
-                ++out.restored;
-            }
-            break;
+    const auto leftBy = linesLeaving(record, library, now);
+    for (std::size_t i = 0; i < out.cues.size(); ++i) {
+        if (!leftBy[i] || (chosen && !chosen(*leftBy[i]))) {
+            continue;
         }
+        CuePoint &cue = out.cues[i];
+        const CuePoint &origin = record.cues[*leftBy[i]].origin;
+        const bool changes = awayFrom(cue, origin);
+        cue.positionMs = origin.positionMs;
+        cue.loopEndMs = origin.isLoop ? origin.loopEndMs : cue.loopEndMs;
+        if (CueOriginRestoresColourAndName) {
+            cue.color = origin.color;
+            cue.comment = origin.comment;
+        }
+        if (changes) {
+            ++out.restored;
+        }
+    }
+    return out;
+}
+
+std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, const std::string &library,
+                                                   const std::vector<CuePoint> &now)
+{
+    const auto leftBy = linesLeaving(record, library, now);
+    std::vector<std::optional<std::size_t>> cueOf(record.cues.size());
+    for (std::size_t i = 0; i < leftBy.size(); ++i) {
+        if (leftBy[i]) {
+            cueOf[*leftBy[i]] = i;
+        }
+    }
+    std::vector<CueOriginLineState> out;
+    for (std::size_t k = 0; k < record.cues.size(); ++k) {
+        if (record.cues[k].library != library) {
+            continue;
+        }
+        CueOriginLineState state;
+        state.line = k;
+        state.cue = cueOf[k];
+        state.standing = !cueOf[k]                                         ? CueOriginStanding::MovedSince
+            : awayFrom(now[*cueOf[k]], record.cues[k].origin) ? CueOriginStanding::Away
+                                                                           : CueOriginStanding::Back;
+        out.push_back(state);
     }
     return out;
 }

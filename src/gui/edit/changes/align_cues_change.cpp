@@ -32,7 +32,7 @@ namespace seabass::gui
 namespace
 {
 
-constexpr const char *Label = "align-cues";
+constexpr const char *AlignLabel = "align-cues";
 
 // The writers of one save's aligned cues for one format, as
 // RemoveJunkCueChange has them for its removals (see its comments for why
@@ -41,23 +41,23 @@ constexpr const char *Label = "align-cues";
 // write session, OneLibrary through the save's shared writer).
 struct AlignCuesWriterContext
 {
-    AlignCuesWriterContext(const QString &format, const QString &path, SaveContext &ctx)
+    AlignCuesWriterContext(const QString &format, const QString &path, SaveContext &ctx, const std::string &label)
     {
         const std::string root = path.toStdString();
         if (format == "rekordbox") {
             rekordbox = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(root, sharedAnlzPathIndex(ctx, path));
             hasOneLibrary = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(root);
             if (hasOneLibrary) {
-                ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), Label);
+                ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), label);
             }
         } else if (format == "engine") {
-            engineSession = &sharedFormatWriteSession(ctx, "engine", root, 0, Label);
+            engineSession = &sharedFormatWriteSession(ctx, "engine", root, 0, label);
             engine = std::make_unique<infrastructure::engine::LibdjinteropEngineCueWriter>(engineSession->writeRoot());
             // The scratch copy holds the database, not the audio.
             engine->setAudioRoot(engineSession->realRoot());
             useSaveLeadIns(ctx, *engine, engineSession->realRoot());
         } else {
-            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), Label);
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), label);
             oneLibrary = &sharedOneLibraryWriter(ctx, root);
         }
     }
@@ -137,8 +137,15 @@ bool sameColoursAndLabels(const std::vector<domain::CuePoint> &asRead, const std
 
 AlignCuesChange::AlignCuesChange(QString path, domain::Track track, std::vector<domain::CuePoint> aligned,
                                  double gridShiftMs, int moved)
-    : m_path(std::move(path)), m_track(std::move(track)), m_aligned(std::move(aligned)), m_gridShiftMs(gridShiftMs),
-      m_moved(moved), m_written(moved)
+    : AlignCuesChange(std::move(path), std::move(track), std::move(aligned), gridShiftMs, moved, AlignLabel,
+                      domain::CueOriginLines::StartNew)
+{
+}
+
+AlignCuesChange::AlignCuesChange(QString path, domain::Track track, std::vector<domain::CuePoint> aligned,
+                                 double gridShiftMs, int moved, std::string label, domain::CueOriginLines lines)
+    : m_label(std::move(label)), m_lines(lines), m_path(std::move(path)), m_track(std::move(track)),
+      m_aligned(std::move(aligned)), m_gridShiftMs(gridShiftMs), m_moved(moved), m_written(moved)
 {
 }
 
@@ -192,14 +199,15 @@ QStringList AlignCuesChange::formatsTouched() const
 std::vector<BackupTarget> AlignCuesChange::filesToBackup(SaveContext &ctx) const
 {
     // Cues only: export.pdb is never written (see RekordboxCueWriter).
+    const std::string &label = m_label;
     std::vector<BackupTarget> targets;
     for (const auto &file : filesWrittenFor(WriteScope{.catalogRows = false, .oneLibraryMirror = true},
                                             {m_track.format, m_track.sourceId}, m_path, ctx)) {
-        targets.push_back({file, Label});
+        targets.push_back({file, label});
     }
     // Where the cues were first (#192), written before they move: a new
     // record goes again on Undo, an older one comes back.
-    if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), m_track, Label)) {
+    if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), m_track, label)) {
         targets.push_back(*origins);
     }
     return targets;
@@ -207,10 +215,11 @@ std::vector<BackupTarget> AlignCuesChange::filesToBackup(SaveContext &ctx) const
 
 ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
 {
+    const std::string &label = m_label;
     const QString format = QString::fromStdString(m_track.format);
     const std::string root = m_path.toStdString();
     AlignCuesWriterContext &w = ctx.shared<AlignCuesWriterContext>(
-        std::string(Label) + ":" + m_track.format, [&]() { return std::make_unique<AlignCuesWriterContext>(format, m_path, ctx); });
+        label + ":" + m_track.format, [&]() { return std::make_unique<AlignCuesWriterContext>(format, m_path, ctx, label); });
     m_written = m_moved;
 
     // The cues the stick holds now, on the timeline `m_aligned` is on, and
@@ -230,11 +239,11 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
             }
         } else if (format == "rekordbox") {
             using Rows = RowsNow<infrastructure::rekordbox::KaitaiRekordboxReader>;
-            now = ctx.shared<Rows>(std::string(Label) + ":now:rekordbox", [&]() { return std::make_unique<Rows>(root); })
+            now = ctx.shared<Rows>(label + ":now:rekordbox", [&]() { return std::make_unique<Rows>(root); })
                       .cuesOf(m_track.sourceId);
         } else if (format == "onelibrary") {
             using Rows = RowsNow<infrastructure::onelibrary::OneLibraryReader>;
-            now = ctx.shared<Rows>(std::string(Label) + ":now:onelibrary", [&]() { return std::make_unique<Rows>(root); })
+            now = ctx.shared<Rows>(label + ":now:onelibrary", [&]() { return std::make_unique<Rows>(root); })
                       .cuesOf(m_track.sourceId);
         } else {
             return ChangeOutcome::failure("Unknown library format: " + format);
@@ -247,7 +256,7 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         const QString title = QString::fromStdString(m_track.title.empty() ? m_track.filename : m_track.title);
         ctx.addSummaryNote(now ? QStringLiteral("\"%1\" was left alone: its cue points changed after they were read.").arg(title)
                                : QStringLiteral("\"%1\" was left alone: its cue points could not be read again.").arg(title));
-        ctx.log().record(std::string(Label) + ": left \"" + m_track.title + "\" (" + m_track.format + ", id=" + m_track.sourceId
+        ctx.log().record(label + ": left \"" + m_track.title + "\" (" + m_track.format + ", id=" + m_track.sourceId
                          + ") alone: " + (now ? "its cues changed after they were read" : "its cues could not be read again"));
         return ChangeOutcome::skip();
     }
@@ -259,13 +268,13 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
     // never moved without it.
     try {
         recordCueMoves(ctx, root, m_track, cueOriginsLibraryOf(m_track.format, m_track.analysisFile), *now,
-                       m_aligned, Label);
+                       m_aligned, label, m_lines);
     } catch (const std::exception &e) {
         m_written = 0;
         const QString title = QString::fromStdString(m_track.title.empty() ? m_track.filename : m_track.title);
         ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "
                                           "recorded.").arg(title));
-        ctx.log().record(std::string(Label) + ": left \"" + m_track.title + "\" (" + m_track.format + ", id="
+        ctx.log().record(label + ": left \"" + m_track.title + "\" (" + m_track.format + ", id="
                          + m_track.sourceId + ") alone: its cue origins could not be recorded: " + e.what());
         return ChangeOutcome::skip();
     }
@@ -278,7 +287,7 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
                                            : infrastructure::rekordbox::findAnlzPathForTrackId(root, trackId);
         if (analyzePath) {
             for (const auto &file : infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath)) {
-                ctx.backupOnce(file, Label);
+                ctx.backupOnce(file, label);
             }
         }
         w.rekordbox->writeHotCuesMoved(m_track.sourceId, m_aligned, moved);
@@ -305,9 +314,9 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
                 auto &oneLibrary = sharedOneLibraryWriter(ctx, root);
                 const std::vector<std::string> written =
                     analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
-                mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, m_aligned, moved, Label, Label);
+                mirrorIntoRowsSharingFiles(ctx, oneLibrary, root, m_track.filePath, written, m_aligned, moved, label, label);
             } catch (const std::exception &e) {
-                ctx.log().record(std::string(Label) + ": OneLibrary cue mirror failed: " + e.what());
+                ctx.log().record(label + ": OneLibrary cue mirror failed: " + e.what());
                 return ChangeOutcome::failure(
                     QStringLiteral("Could not move the cue points in Device Library Plus: %1. The save stops here "
                                    "and puts back what this change wrote, so DeviceLibrary and Device Library "
@@ -328,8 +337,9 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
         writeOneLibraryRow(*w.oneLibrary, std::stoll(m_track.sourceId), m_aligned,
                            infrastructure::rekordbox::movedCues(m_track.cues, m_aligned));
     }
-    ctx.log().record(std::string(Label) + ": moved " + std::to_string(m_moved) + " cue point(s) of \"" + m_track.title
-                     + "\" (" + m_track.format + ", id=" + m_track.sourceId + ") onto the beat grid");
+    ctx.log().record(label + ": moved " + std::to_string(m_moved) + " cue point(s) of \"" + m_track.title
+                     + "\" (" + m_track.format + ", id=" + m_track.sourceId + ")"
+                     + (label == AlignLabel ? " onto the beat grid" : " back where they were first"));
     return ChangeOutcome::success();
 }
 

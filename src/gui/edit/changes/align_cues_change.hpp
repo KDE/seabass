@@ -7,8 +7,10 @@
 #include <QString>
 #include <QStringList>
 
+#include <string>
 #include <vector>
 
+#include "domain/cue_origins.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/pending_change.hpp"
 
@@ -66,7 +68,20 @@ public:
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
+protected:
+    // The same check, record and writes for another path that rewrites a
+    // track's cue list with cues moved (PutBackCuesChange): `label` names
+    // it in the backups, the log and the record's lines, `lines` says
+    // whether its moves may start a line of the record.
+    AlignCuesChange(QString path, domain::Track track, std::vector<domain::CuePoint> aligned, double gridShiftMs,
+                    int moved, std::string label, domain::CueOriginLines lines);
+
+    const domain::Track &track() const { return m_track; }
+    int moved() const { return m_moved; }
+
 private:
+    std::string m_label;
+    domain::CueOriginLines m_lines = domain::CueOriginLines::StartNew;
     QString m_path;
     domain::Track m_track;
     std::vector<domain::CuePoint> m_aligned;

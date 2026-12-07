@@ -37,6 +37,15 @@
 //                    error is not damage; set-aside names run out at 100
 //   align-unreadable an I/O error reading the record: the track is left
 //                    alone, nothing set aside
+//   put-back-rekordbox  every cue of a DeviceLibrary row aligned, then put
+//                    back one line at a time through PutBackCuesChange: the
+//                    cue back at its first place, the line continued by
+//                    "put-back" and standing Back, the others still Away;
+//                    then the rest, and Undo Last Save
+//   put-back-engine  the same on an Engine row, on Engine's own timeline
+//   put-back-moved-since a cue moved on a player after the page read it:
+//                    the row is left alone, cues and record byte for byte,
+//                    and the line stands MovedSince
 //   time-align DIR   (by hand, not a ctest) Align every DeviceLibrary row
 //                    with cues of the stick copy at DIR in one save, timed
 //
@@ -64,6 +73,7 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/put_back_cues_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -921,6 +931,169 @@ void alignEngine()
         });
 }
 
+// ---- putting cues back ------------------------------------------------------
+
+using domain::CueOriginStanding;
+
+std::string describe(const std::vector<domain::CueOriginLineState> &states)
+{
+    std::string out;
+    for (const auto &state : states) {
+        out += std::to_string(state.line) + ":"
+            + (state.standing == CueOriginStanding::Away ? "away" : state.standing == CueOriginStanding::Back ? "back" : "moved-since")
+            + " ";
+    }
+    return out;
+}
+
+// Every cue of the row moved 3 ms by Align Cue Points, then put back the
+// way the page does it: the first line alone (when there are two), then
+// the rest; each save read back, then Undo Last Save of the last one.
+template <class Read>
+void putBack(const Stick &stick, const QString &catalog, const std::string &format, Read read)
+{
+    const std::string catalogPath = catalog.toStdString();
+    const std::optional<Track> dj = read();
+    if (!dj || dj->cues.empty()) {
+        return check(false, format + ": the fixture's row of " + std::string(File) + " with cues");
+    }
+    const std::string library = cueOriginsLibraryOf(format, dj->analysisFile);
+    auto result = save(stick, {std::make_shared<AlignCuesChange>(catalog, *dj, movedBy(dj->cues, 3.0), 0.0,
+                                                                 static_cast<int>(dj->cues.size()))});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), library + ": the alignment saves");
+    const std::optional<Track> aligned = read();
+    const std::optional<CueOrigins> record = recordOf(catalogPath, *dj);
+    if (!aligned || !record || record->cues.size() != dj->cues.size()) {
+        return check(false, library + ": a line a cue after the alignment: " + (record ? describe(*record) : "no record"));
+    }
+    auto states = domain::cueOriginStandings(*record, library, aligned->cues);
+    bool allAway = states.size() == dj->cues.size();
+    for (const auto &state : states) {
+        allAway = allAway && state.standing == CueOriginStanding::Away;
+    }
+    check(allAway, library + ": every line stands away: " + describe(states));
+
+    // The first line alone, where there is a second to leave.
+    std::optional<Track> now = aligned;
+    if (dj->cues.size() > 1) {
+        const domain::CueOriginsRestore one =
+            domain::restoredCues(*record, library, aligned->cues, [](std::size_t line) { return line == 0; });
+        check(one.restored == 1, library + ": the page's list puts one cue back");
+        result = save(stick, {std::make_shared<PutBackCuesChange>(catalog, *aligned, one.cues, 0.0, one.restored)});
+        check(result.error.isEmpty() && result.skippedIds.isEmpty(),
+              library + ": putting one back saves: " + result.error.toStdString());
+        now = read();
+        const std::optional<CueOrigins> afterOne = recordOf(catalogPath, *dj);
+        if (!now || !afterOne) {
+            return check(false, library + ": the row and the record after putting one back");
+        }
+        check(exactly(now->cues.front(), dj->cues.front()), library + ": the first cue is where the DJ set it: "
+                                                                 + describe(now->cues));
+        check(near(now->cues.back().positionMs, dj->cues.back().positionMs + 3.0), library + ": the other stays aligned");
+        check(afterOne->cues.size() == record->cues.size(), library + ": putting back starts no line");
+        check(afterOne->cues.front().lastBy == "put-back" && afterOne->cues.front().movedBy == "align-cues"
+                  && near(afterOne->cues.front().lastMs, dj->cues.front().positionMs),
+              library + ": the first line continued by put-back: " + describe(*afterOne));
+        check(afterOne->cues.back() == record->cues.back(), library + ": the other line untouched");
+        states = domain::cueOriginStandings(*afterOne, library, now->cues);
+        check(states.size() == dj->cues.size() && states.front().standing == CueOriginStanding::Back
+                  && states.back().standing == CueOriginStanding::Away,
+              library + ": the first back, the other away: " + describe(states));
+    }
+
+    // The rest.
+    const std::optional<CueOrigins> before = recordOf(catalogPath, *dj);
+    const std::string recordFile = cueOriginsFileOf(catalogPath, *dj);
+    const std::string recordBytes = readAll(pathFromUtf8(recordFile));
+    const domain::CueOriginsRestore rest = domain::restoredCues(*before, library, now->cues);
+    check(rest.restored == (dj->cues.size() > 1 ? static_cast<int>(dj->cues.size()) - 1 : 1),
+          library + ": the rest to put back: " + std::to_string(rest.restored));
+    result = save(stick, {std::make_shared<PutBackCuesChange>(catalog, *now, rest.cues, 0.0, rest.restored)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), library + ": putting the rest back saves");
+    const std::optional<Track> home = read();
+    check(home && exactly(home->cues, dj->cues), library + ": every cue where the DJ set it: "
+                                                     + (home ? describe(home->cues) : std::string("unread")));
+    const std::optional<CueOrigins> afterAll = recordOf(catalogPath, *dj);
+    if (home && afterAll) {
+        states = domain::cueOriginStandings(*afterAll, library, home->cues);
+        bool allBack = states.size() == dj->cues.size();
+        for (const auto &state : states) {
+            allBack = allBack && state.standing == CueOriginStanding::Back;
+        }
+        check(allBack, library + ": every line stands back: " + describe(states));
+        check(domain::restoredCues(*afterAll, library, home->cues).restored == 0, library + ": nothing left to put back");
+        bool continued = afterAll->cues.size() == dj->cues.size();
+        for (const CueOrigin &line : afterAll->cues) {
+            continued = continued && line.lastBy == "put-back" && line.movedBy == "align-cues";
+        }
+        check(continued, library + ": every line continued by put-back, none started: " + describe(*afterAll));
+    }
+
+    // Undo Last Save: the cues where the last put-back found them, the
+    // record as it was before it.
+    const SaveLoopResult undone = undoLastSave(stick);
+    check(undone.error.isEmpty(), library + ": Undo Last Save goes through: " + undone.error.toStdString());
+    const std::optional<Track> undoneRow = read();
+    check(undoneRow && exactly(undoneRow->cues, now->cues), library + ": Undo puts the cues back where they were: "
+                                                                + (undoneRow ? describe(undoneRow->cues) : std::string("unread")));
+    check(readAll(pathFromUtf8(recordFile)) == recordBytes, library + ": and the record byte for byte");
+}
+
+void putBackRekordbox()
+{
+    const Stick stick = freshStick("put_back_rekordbox");
+    putBack(stick, stick.pioneerQ(), "rekordbox", [&] { return rekordboxRow(stick); });
+}
+
+void putBackEngine()
+{
+    const Stick stick = freshStick("put_back_engine");
+    putBack(stick, stick.engineQ(), "engine", [&] { return engineRow(stick); });
+}
+
+// The page read the row, then the DJ moved the cue on a player: the
+// put-back is left alone, the player's place and the record untouched,
+// and the line no longer stands away.
+void putBackMovedSince()
+{
+    const Stick stick = freshStick("put_back_moved_since");
+    const std::optional<Track> dj = rekordboxRow(stick);
+    if (!dj || dj->cues.empty()) {
+        return check(false, "the fixture's row with cues");
+    }
+    const std::string library = cueOriginsLibraryOf("rekordbox", dj->analysisFile);
+    auto result = save(stick, {std::make_shared<AlignCuesChange>(stick.pioneerQ(), *dj, firstMoved(dj->cues, 3.0), 0.0, 1)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the alignment saves");
+    const std::optional<Track> pageRead = rekordboxRow(stick);
+    const std::optional<CueOrigins> record = recordOf(stick.pioneer(), *dj);
+    if (!pageRead || !record) {
+        return check(false, "the row and the record after the alignment");
+    }
+    const domain::CueOriginsRestore wanted = domain::restoredCues(*record, library, pageRead->cues);
+
+    std::vector<CuePoint> played = pageRead->cues;
+    played.front().positionMs += 500.0;
+    infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(pageRead->analysisFile, played);
+    const std::string recordFile = cueOriginsFileOf(stick.pioneer(), *dj);
+    const std::string recordBytes = readAll(pathFromUtf8(recordFile));
+    const std::optional<Track> onPlayer = rekordboxRow(stick);
+
+    result = save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *pageRead, wanted.cues, 0.0, wanted.restored)});
+    check(result.error.isEmpty(), "the save itself goes through");
+    check(result.skippedIds.size() == 1, "the row is left alone: " + std::to_string(result.skippedIds.size()));
+    check(notesSay(result, QStringLiteral("changed after they were read")),
+          "the summary says so: " + result.notes.join(QLatin1Char('|')).toStdString());
+    const std::optional<Track> after = rekordboxRow(stick);
+    check(after && onPlayer && exactly(after->cues, onPlayer->cues), "the player's cues are untouched");
+    check(readAll(pathFromUtf8(recordFile)) == recordBytes, "the record is untouched byte for byte");
+    if (after) {
+        const auto states = domain::cueOriginStandings(*record, library, after->cues);
+        check(states.size() == 1 && states.front().standing == CueOriginStanding::MovedSince,
+              "the line stands moved since: " + describe(states));
+        check(domain::restoredCues(*record, library, after->cues).restored == 0, "nothing to put back");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -956,6 +1129,12 @@ int main(int argc, char **argv)
         alignUnreadable();
     } else if (which == "shard") {
         shard();
+    } else if (which == "put-back-rekordbox") {
+        putBackRekordbox();
+    } else if (which == "put-back-engine") {
+        putBackEngine();
+    } else if (which == "put-back-moved-since") {
+        putBackMovedSince();
     } else if (which == "time-align" && argc > 2) {
         timeAlign(pathFromUtf8(argv[2]));
     } else {

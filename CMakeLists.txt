@@ -1433,6 +1433,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/remove_junk_cue_change.cpp
         src/gui/edit/changes/align_cues_change.hpp
         src/gui/edit/changes/align_cues_change.cpp
+        src/gui/edit/changes/put_back_cues_change.hpp
+        src/gui/edit/changes/put_back_cues_change.cpp
         src/gui/edit/changes/repair_artwork_change.hpp
         src/gui/edit/changes/repair_artwork_change.cpp
         src/gui/artwork_rescue_sources.hpp
@@ -5162,7 +5164,8 @@ if(TARGET seabass_edit)
         target_link_libraries(cue_origins_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary
-        read-back align-refused align-damaged align-unreadable shard)
+        read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
+        put-back-moved-since)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 
