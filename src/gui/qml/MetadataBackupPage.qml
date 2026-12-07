@@ -236,6 +236,99 @@ Page {
 
     readonly property string saveVerb: root.verbFor(controller.stagedAddCount, controller.stagedForDeletionCount)
 
+    // The line under the list while something is staged: what a Save
+    // would do, the beat grids and waveforms of stored tracks (#149)
+    // among it, and that nothing has happened yet.
+    function stagingLine(toBackUp, toForget, analysesToKeep) {
+        const parts = [];
+        if (toBackUp > 0) {
+            parts.push(toBackUp + " to back up");
+        }
+        if (toForget > 0) {
+            parts.push(toForget + " to forget");
+        }
+        if (analysesToKeep > 0) {
+            parts.push("the beat grids and waveforms of " + analysesToKeep
+                       + (analysesToKeep === 1 ? " track" : " tracks") + " to keep");
+        }
+        const line = parts.join(", ");
+        return line.charAt(0).toUpperCase() + line.slice(1) + ". Nothing has happened yet.";
+    }
+
+    // What a run did to the beat grids and waveforms (#149), a line each:
+    // what was kept, the problems counted with the first twenty named
+    // (the log names every one), and a failure after the rows.
+    function analysisLines(run) {
+        const lines = [];
+        const kept = run.analysisTracksKept || 0;
+        const added = run.analysesAdded || 0;
+        const unchanged = run.analysesUnchanged || 0;
+        if (kept > 0 || unchanged > 0) {
+            lines.push("Beat grids and waveforms: " + kept + (kept === 1 ? " track" : " tracks") + " kept ("
+                       + added + " new), " + unchanged + " already in the backup as the stick has them.");
+        }
+        const count = run.analysisProblemCount || 0;
+        const named = run.analysisProblems || [];
+        if (count > 0) {
+            lines.push(count + (count === 1 ? " problem" : " problems") + " with beat grids and waveforms"
+                       + (count > named.length ? ", the first " + named.length + " named here, every one in the log"
+                                               : "") + ":");
+            for (let i = 0; i < named.length; ++i) {
+                lines.push(named[i]);
+            }
+        }
+        if (run.analysisError && run.analysisError.length > 0) {
+            lines.push("The beat grids and waveforms were not kept: " + run.analysisError);
+        }
+        return lines;
+    }
+
+    // The summary dialog's contents for a run (lastRun). A run that stored
+    // no rows (only beat grids and waveforms were staged) is summed up by
+    // those, not as "0 of 0 tracks stored".
+    function runSummary(run) {
+        if (!(run.tracksSeen > 0)) {
+            const kept = run.analysisTracksKept || 0;
+            return {
+                headline: "Beat grids and waveforms kept",
+                written: kept,
+                total: kept,
+                unit: "tracks",
+                verb: "backed up",
+                cancelled: run.cancelled === true,
+                error: run.analysisError || "",
+                detail: root.analysisLines(run).join("\n")
+            };
+        }
+        const detail = [];
+        if (run.tracksAdded > 0) detail.push(run.tracksAdded + " newly stored");
+        if (run.tracksUpdated > 0) detail.push(run.tracksUpdated + " brought up to date");
+        if (run.tracksSkipped > 0) detail.push(run.tracksSkipped + " where the stored copy won");
+        if (run.tracksUnchanged > 0) detail.push(run.tracksUnchanged + " already current");
+        if (run.tracksWithoutIdentity > 0) detail.push(run.tracksWithoutIdentity + " with too little to go on");
+        const lines = [];
+        if (detail.length > 0) {
+            lines.push(detail.join(", ") + ".");
+        }
+        lines.push(run.cuesStored + (run.cuesStored === 1 ? " cue" : " cues") + " stored"
+                   + (run.artworkFilesAdded > 0
+                       ? ", " + run.artworkFilesAdded + " new cover "
+                         + (run.artworkFilesAdded === 1 ? "image" : "images")
+                       : "") + ".");
+        if (run.cuesAtStartLeftOut > 0) {
+            lines.push(run.cuesAtStartLeftOut + (run.cuesAtStartLeftOut === 1 ? " cue" : " cues")
+                       + " in the first second left out, as Preferences asks (Treat cues in the first second as accidental).");
+        }
+        return {
+            written: run.tracksAdded + run.tracksUpdated,
+            total: run.tracksSeen,
+            unit: "tracks",
+            verb: "stored",
+            cancelled: run.cancelled,
+            detail: lines.concat(root.analysisLines(run)).join("\n")
+        };
+    }
+
     // Set when the user answered the leave dialog with "Back Up". The
     // leaving then waits for saveCompleted rather than happening beside
     // the save: popping this page destroys the controller, whose
@@ -484,8 +577,10 @@ Page {
                     + "Stored: cues and loops, rating, comment, play count, playlist membership, "
                     + "cover art, and enough of the title, artist and length to find the track "
                     + "again later.\n\n"
-                    + "Not stored: waveforms, beat grids, analysis files and audio. All of it is "
-                    + "derived from the audio file, all of it is large, and none of it is your work.\n\n"
+                    + "Also stored: each library's beat grid and waveforms, as the stick has them. A "
+                    + "grid you set by hand is your work, and Analyse again or Copy Beat Grids can "
+                    + "replace it, so every different one seen is kept, not only the newest.\n\n"
+                    + "Not stored: the audio.\n\n"
                     + "## Only what would change\n\n"
                     + "Picking a stick lists the tracks a backup would actually add to or update in "
                     + "the store, and nothing else. A track the store already holds everything for is "
@@ -944,20 +1039,13 @@ Page {
             spacing: Theme.rowSpacing
 
             Label {
+                objectName: "stagingLine"
                 Layout.fillWidth: true
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
                 wrapMode: Text.WordWrap
-                text: {
-                    var parts = [];
-                    if (controller.stagedAddCount > 0) {
-                        parts.push(controller.stagedAddCount + " to back up");
-                    }
-                    if (controller.stagedForDeletionCount > 0) {
-                        parts.push(controller.stagedForDeletionCount + " to forget");
-                    }
-                    return parts.join(", ") + ". Nothing has happened yet.";
-                }
+                text: root.stagingLine(controller.stagedAddCount, controller.stagedForDeletionCount,
+                                       controller.analysesToKeep)
             }
             Button {
                 objectName: "clearStagingButton"
@@ -1085,6 +1173,7 @@ Page {
     // ---- what the run did ---------------------------------------------
     OperationSummaryDialog {
         id: summaryDialog
+        objectName: "summaryDialog"
     }
 
     Connections {
@@ -1093,31 +1182,7 @@ Page {
             if (!controller.hasResult) {
                 return;
             }
-            var run = controller.lastRun;
-            var detail = [];
-            if (run.tracksAdded > 0) detail.push(run.tracksAdded + " newly stored");
-            if (run.tracksUpdated > 0) detail.push(run.tracksUpdated + " brought up to date");
-            if (run.tracksSkipped > 0) detail.push(run.tracksSkipped + " where the stored copy won");
-            if (run.tracksUnchanged > 0) detail.push(run.tracksUnchanged + " already current");
-            if (run.tracksWithoutIdentity > 0) detail.push(run.tracksWithoutIdentity + " with too little to go on");
-            var lines = [detail.join(", ") + "."];
-            lines.push(run.cuesStored + (run.cuesStored === 1 ? " cue" : " cues") + " stored"
-                       + (run.artworkFilesAdded > 0
-                           ? ", " + run.artworkFilesAdded + " new cover "
-                             + (run.artworkFilesAdded === 1 ? "image" : "images")
-                           : "") + ".");
-            if (run.cuesAtStartLeftOut > 0) {
-                lines.push(run.cuesAtStartLeftOut + (run.cuesAtStartLeftOut === 1 ? " cue" : " cues")
-                           + " in the first second left out, as Preferences asks (Treat cues in the first second as accidental).");
-            }
-            summaryDialog.show({
-                written: run.tracksAdded + run.tracksUpdated,
-                total: run.tracksSeen,
-                unit: "tracks",
-                verb: "stored",
-                cancelled: run.cancelled,
-                detail: lines.join("\n")
-            });
+            summaryDialog.show(root.runSummary(controller.lastRun));
         }
     }
 }

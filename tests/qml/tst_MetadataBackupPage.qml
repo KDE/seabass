@@ -944,4 +944,95 @@ TestCase {
         compare(crumb.title, "Metadata Backup");
         saveCrumbShot(page, "metadata-backup");
     }
+
+    // ---- beat grids and waveforms (#149) -------------------------------
+
+    function findByObjectName(item, name) {
+        if (!item) return null;
+        if (item.objectName === name) return item;
+        const kids = [];
+        if (item.contentItem) kids.push(item.contentItem);
+        if (item.footer) kids.push(item.footer);
+        const children = item.children ? item.children : [];
+        for (let i = 0; i < children.length; ++i) kids.push(children[i]);
+        for (let j = 0; j < kids.length; ++j) {
+            const found = findByObjectName(kids[j], name);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    // With only analyses staged the line under the list said ". Nothing has
+    // happened yet.": it names them now, alone and beside the rest.
+    function test_theStagingLineNamesTheAnalysesToKeep() {
+        const page = make();
+        compare(page.stagingLine(0, 0, 3), "The beat grids and waveforms of 3 tracks to keep. Nothing has happened yet.");
+        compare(page.stagingLine(0, 0, 1), "The beat grids and waveforms of 1 track to keep. Nothing has happened yet.");
+        compare(page.stagingLine(2, 1, 5),
+                "2 to back up, 1 to forget, the beat grids and waveforms of 5 tracks to keep. Nothing has happened yet.");
+        compare(page.stagingLine(4, 0, 0), "4 to back up. Nothing has happened yet.");
+        verify(findChild(page, "stagingLine"), "the line is the page's");
+    }
+
+    function analysesOnlyRun() {
+        const names = [];
+        for (let i = 0; i < 20; ++i) {
+            names.push("rekordbox " + (i + 1) + " (track" + (i + 1) + ".mp3): left out /PIONEER/USBANLZ/ANLZ0000.EXT");
+        }
+        return {
+            tracksSeen: 0, tracksAdded: 0, tracksUpdated: 0, tracksSkipped: 0, tracksUnchanged: 0,
+            tracksWithoutIdentity: 0, cuesStored: 0, cuesAtStartLeftOut: 0, artworkFilesAdded: 0, cancelled: false,
+            analysisTracksKept: 4, analysesAdded: 5, analysesUnchanged: 2, analysisProblemCount: 22,
+            analysisProblems: names, analysisError: ""
+        };
+    }
+
+    // A Save with only analyses staged said "0 of 0 tracks stored" with a
+    // "." for its detail. It is summed up by what it kept, the problems
+    // counted, and the first twenty named.
+    function test_anAnalysesOnlySaveIsSummedUpByTheAnalyses() {
+        const page = make();
+        const dialog = findChild(page, "summaryDialog");
+        verify(dialog, "the summary dialog must exist");
+        dialog.show(page.runSummary(analysesOnlyRun()));
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "headlineLabel").text, "Beat grids and waveforms kept");
+        compare(findByObjectName(dialog, "countLabel").text, "4 tracks backed up.");
+        const detail = findByObjectName(dialog, "detailLabel").text;
+        verify(detail.indexOf("Beat grids and waveforms: 4 tracks kept (5 new), 2 already in the backup") === 0, detail);
+        verify(detail.indexOf("22 problems with beat grids and waveforms, the first 20 named here, every one in the log:") > 0,
+               detail);
+        verify(detail.indexOf("rekordbox 1 (track1.mp3): left out") > 0 && detail.indexOf("rekordbox 20 (track20.mp3)") > 0,
+               "the first twenty are named");
+        verify(detail.indexOf("0 of 0") < 0 && detail.indexOf("\n.") < 0 && detail.charAt(0) !== ".", detail);
+        verify(detail.indexOf("--") < 0 && detail.indexOf("\u2014") < 0, "no dashes on screen");
+        dialog.close();
+    }
+
+    // A run that stored rows says what it kept of the analyses after them,
+    // and a failure of the analyses after the rows is said, not lost.
+    function test_aRunWithRowsAddsTheAnalysesAndTheirFailure() {
+        const page = make();
+        const run = analysesOnlyRun();
+        run.tracksSeen = 10;
+        run.tracksAdded = 3;
+        run.cuesStored = 12;
+        run.analysisProblemCount = 1;
+        run.analysisProblems = ["engine 7 (a.mp3): changed on the stick while it was read: kept on the next run"];
+        run.analysisError = "cannot write the part";
+        const summary = page.runSummary(run);
+        compare(summary.written, 3);
+        compare(summary.total, 10);
+        verify(summary.detail.indexOf("3 newly stored.") === 0, summary.detail);
+        verify(summary.detail.indexOf("Beat grids and waveforms: 4 tracks kept (5 new)") > 0, summary.detail);
+        verify(summary.detail.indexOf("1 problem with beat grids and waveforms:\nengine 7 (a.mp3)") > 0, summary.detail);
+        verify(summary.detail.indexOf("The beat grids and waveforms were not kept: cannot write the part") > 0,
+               summary.detail);
+
+        // Alone, the failure is the dialog's error.
+        const alone = page.runSummary({tracksSeen: 0, analysisTracksKept: 0, analysesAdded: 0, analysesUnchanged: 0,
+                                       analysisProblemCount: 0, analysisProblems: [],
+                                       analysisError: "cannot write the part", cancelled: false});
+        compare(alone.error, "cannot write the part");
+    }
 }

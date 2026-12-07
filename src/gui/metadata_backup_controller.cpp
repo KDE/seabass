@@ -959,6 +959,7 @@ void MetadataBackupController::onSaveFinished()
         {"artworkBytesAdded", static_cast<qint64>(summary.artworkBytesAdded)},
         {"cancelled", summary.cancelled},
         {"analysesRead", result.analyses.analysesRead},
+        {"analysisTracksKept", result.analyses.tracksToKeep},
         {"analysesAdded", result.analyses.analysesAdded},
         {"analysesUnchanged", result.analyses.analysesUnchanged},
         {"analysisFilesAdded", result.analyses.filesAdded},
@@ -967,6 +968,7 @@ void MetadataBackupController::onSaveFinished()
         {"analysisPartsLeftOut", result.analyses.partsLeftOut},
         {"analysesDamaged", result.analyses.recordsDamaged},
         {"analysesLeftOut", result.analyses.recordsLeftOut},
+        {"analysesChangedWhileRead", result.analyses.changedWhileRead},
         {"analysisProblemCount", static_cast<int>(result.analyses.problems.size())},
         {"analysisProblems", analysisProblemsForPage(result.analyses.problems)},
         {"analysisError", result.analysisError},
@@ -983,11 +985,16 @@ void MetadataBackupController::onSaveFinished()
     }
     if (!result.analysisError.isEmpty()) {
         qCWarning(lcMetadataBackup).noquote() << "beat grids and waveforms not kept:" << result.analysisError;
-        // The rows are committed: said, so the person does not take the
-        // run for a failure, nor for a whole one.
-        setErrorMessage(QStringLiteral("The tracks were backed up, their beat grids and waveforms were not: %1")
-                            .arg(result.analysisError));
     }
+    // The rows are committed: said on the banner, so the person does not
+    // take the run for a failure, nor for a whole one. Set after any read
+    // this handler starts, which clears the banner for its own errors.
+    const auto sayAnalysisError = [this, error = result.analysisError]() {
+        if (!error.isEmpty()) {
+            setErrorMessage(
+                QStringLiteral("The tracks were backed up, their beat grids and waveforms were not: %1").arg(error));
+        }
+    };
 
     if (summary.cancelled) {
         // Stopped part way. What is still staged is the best description
@@ -999,6 +1006,7 @@ void MetadataBackupController::onSaveFinished()
         if (asked) {
             startScan(asked->libraryPath, asked->libraryId, asked->stickLabel);
         }
+        sayAnalysisError();
         return;
     }
 
@@ -1041,6 +1049,7 @@ void MetadataBackupController::onSaveFinished()
         emit busyChanged();
         emit filterChanged();
     }
+    sayAnalysisError();
 
     // Last, and after the rescan rather than before it. A page waiting
     // to leave pops itself in this handler, which destroys this object;

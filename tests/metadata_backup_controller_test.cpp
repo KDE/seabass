@@ -20,6 +20,9 @@
 // 4. A problem reaches the run's result: a .DAT that cannot be read is
 //    counted and named in lastRun (analysisProblems), while another
 //    track's changed grid is kept in the same Save.
+// 5. The analyses fail after the rows (the store's analysis folder cannot
+//    be written: a file where it would be): the run's result and the
+//    page's banner say so, the rows are kept.
 //
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
@@ -321,6 +324,29 @@ int main(int argc, char **argv)
               "4: the unreadable .DAT reaches the run's result, named ("
                   + problems.join(QStringLiteral("; ")).toStdString() + ")");
         replaceFile(unreadable, unreadableBefore);
+
+        // 5. The analysis phase fails after the rows: said, not swallowed.
+        check(shiftOneBeat(dats[1]), "5: a grid changed again");
+        const fs::path analysisDir = local::MetadataStore().analysisDir();
+        fs::path aside = analysisDir;
+        aside += ".aside";
+        std::error_code moveEc;
+        fs::rename(analysisDir, aside, moveEc);
+        check(!moveEc, "5: the analysis folder moved aside");
+        std::ofstream(analysisDir, std::ios::binary) << "a file where the analysis folder goes";
+        run.scan();
+        check(controller.dirty(), "5: something to keep");
+        if (controller.dirty()) {
+            run.save();
+        }
+        const QVariantMap failed = controller.lastRun();
+        const QString analysisError = failed.value(QStringLiteral("analysisError")).toString();
+        check(!analysisError.isEmpty(), "5: the analyses' failure reaches the run's result");
+        check(controller.errorMessage().contains(QStringLiteral("beat grids and waveforms were not")),
+              "5: and the page's banner (" + controller.errorMessage().toStdString() + ")");
+        fs::remove(analysisDir, moveEc);
+        fs::rename(aside, analysisDir, moveEc);
+        check(!moveEc, "5: the analysis folder back");
     }
 
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep
