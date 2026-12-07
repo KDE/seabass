@@ -41,6 +41,10 @@ struct BackupProgress
     std::string currentFile;
 };
 
+// Tests: stands in for each short sleep while a run waits to ask again
+// which stick is there. Unset in the app.
+extern std::function<void()> stickWaitForTesting;
+
 struct BackupStickOptions
 {
     std::filesystem::path stickRoot;
@@ -49,6 +53,11 @@ struct BackupStickOptions
     // StickHardwareInfo::legacyStickIdentifier: an archive recorded under
     // it is this stick's, and an update records stickIdentifier instead.
     std::string legacyStickIdentifier;
+    // Whether the stick at stickRoot is still the one stickIdentifier was
+    // read from, asked after the walk and again after the reading. A
+    // pulled stick can go on listing folders for a moment, and FAT leaves
+    // out what it can no longer read without an error. Unset: not asked.
+    std::function<bool()> stickStillThere;
     std::string stickLabel;
     // How to read the library's content identity, as
     // domain::LibraryFingerprint::serialize(). Called by the backup ITSELF
@@ -121,6 +130,9 @@ struct BackupPreview
     // The name the existing backup carries, so a page can show it and
     // offer to change it without opening the archive a second time.
     std::string previousUserName;
+    // The stick could not be read (`error` says so), so which stick it is
+    // is not known either: never an identifierMismatch.
+    bool stickNotRead = false;
     bool identifierMismatch = false;  // same archive name, different stick
 
     std::size_t entriesOnStick = 0;
@@ -150,7 +162,7 @@ enum class BackupOutcomeStatus
     Complete,
     NothingToDo,      // stick matches the archive; nothing written
     Cancelled,        // stopped; `pending` (if set) awaits keep()/discard()
-    KeptPartial,      // PendingBackup::keep() committed the partial run
+    KeptPartial,      // PendingBackup::keep() committed the partial run, or the stick went during a first backup
     Discarded,        // PendingBackup::discard() rolled it back
     ConflictAborted,  // Engine DJ / rekordbox appeared; files committed, DB set skipped
     DbTooLarge,       // committed without the DB set (>= 1 GiB)
@@ -179,6 +191,11 @@ struct BackupStickOutcome
     std::size_t changed = 0;
     std::size_t removed = 0;
     std::size_t carried = 0;
+    // Of carried: in the backup, and where the stick could not be read
+    // this time, so not known to be deleted.
+    std::size_t keptUnseen = 0;
+    // That, or a first backup of a root that listed only in part.
+    bool partOfStickNotRead = false;
     std::uint64_t bytesRead = 0;
     std::uint64_t archiveBytes = 0;
     std::uint64_t deadBytes = 0;

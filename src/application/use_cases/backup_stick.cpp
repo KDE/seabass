@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -37,6 +38,8 @@ namespace seabass::application
 namespace fs = std::filesystem;
 using namespace infrastructure::stick_backup;
 namespace engine = infrastructure::engine;
+
+std::function<void()> stickWaitForTesting;
 
 namespace
 {
@@ -271,8 +274,13 @@ struct RunPlan
     std::vector<const TreeEntry *> carried;          // unchanged, including carried DB sets
     std::vector<std::string> dbSetsToCapture;        // main-file relative paths
     std::set<std::string> dbSetMemberPaths;          // every member of every set to capture
+    // In the backup, and where the walk could not look on the stick: kept
+    // as they are, not taken for deleted.
+    std::vector<const ManifestRow *> keptUnseen;
     std::uint64_t bytesToRead = 0;
     bool cancelled = false;
+    // The stick, or what its backup would be compared with, is not known.
+    bool stickNotRead = false;
 };
 
 RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
@@ -283,7 +291,71 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         plan.cancelled = true;
         return plan;
     }
+    // A first backup takes what there is: no file can be lost from it.
+    if (!plan.walk.rootError.empty() || (plan.walk.rootListedInPart && opened.manifest)) {
+        plan.stickNotRead = true;
+        return plan;
+    }
     plan.diff = diffTreeAgainstManifest(plan.walk, opened.manifest ? &*opened.manifest : nullptr);
+
+    // A database and its -wal and -journal are kept together or not at
+    // all: an old log beside a new main file, or the other way round, is a
+    // damaged database.
+    std::set<std::string> keptDbSetMembers;
+    std::map<std::string_view, bool> seenIsDirectory;
+    if (!plan.walk.unreadable.empty()) {
+        for (const TreeEntry &entry : plan.walk.entries) {
+            seenIsDirectory.emplace(entry.relativePath, entry.isDirectory);
+        }
+    }
+    // Not seen, rather than gone. A path that was seen as the other kind,
+    // or is below one that is a file now, is gone.
+    const auto unseen = [&plan, &seenIsDirectory](const std::string &path) {
+        if (!plan.walk.couldNotLookAt(path) || seenIsDirectory.count(path) != 0) {
+            return false;
+        }
+        for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {
+            const auto parent = seenIsDirectory.find(std::string_view(path).substr(0, slash));
+            if (parent != seenIsDirectory.end() && !parent->second) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (const std::string &path : plan.diff.removed) {
+        if (!unseen(path)) {
+            continue;
+        }
+        std::string mainDb = path;
+        for (const std::string_view suffix : {std::string_view("-wal"), std::string_view("-journal")}) {
+            if (engine::endsWith(path, suffix)) {
+                mainDb.resize(path.size() - suffix.size());
+            }
+        }
+        if (engine::isSqliteDatabaseFile(mainDb)) {
+            keptDbSetMembers.insert({mainDb, mainDb + "-wal", mainDb + "-journal"});
+        }
+    }
+    const auto keptUnseen = [&unseen, &keptDbSetMembers](const std::string &path) {
+        return unseen(path) || keptDbSetMembers.count(path) != 0;
+    };
+    for (const std::string &path : plan.diff.removed) {
+        if (keptUnseen(path)) {
+            plan.keptUnseen.push_back(opened.rowsByPath.at(path));
+        }
+    }
+    std::erase_if(plan.diff.removed, keptUnseen);
+    for (std::vector<const TreeEntry *> *group : {&plan.diff.unchanged, &plan.diff.added, &plan.diff.changed}) {
+        std::erase_if(*group, [&](const TreeEntry *entry) {
+            if (keptDbSetMembers.count(entry->relativePath) == 0) {
+                return false;
+            }
+            if (const auto row = opened.rowsByPath.find(entry->relativePath); row != opened.rowsByPath.end()) {
+                plan.keptUnseen.push_back(row->second);
+            }
+            return true;
+        });
+    }
 
     // Classify every SQLite database set: carried only when the header
     // fingerprint and every member's stat are unchanged, otherwise the
@@ -294,7 +366,8 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
     }
     std::set<std::string> removedPaths(plan.diff.removed.begin(), plan.diff.removed.end());
     for (const TreeEntry &entry : plan.walk.entries) {
-        if (entry.isDirectory || !engine::isSqliteDatabaseFile(entry.relativePath)) {
+        if (entry.isDirectory || !engine::isSqliteDatabaseFile(entry.relativePath)
+            || keptDbSetMembers.count(entry.relativePath) != 0) {
             continue;
         }
         fs::path mainDb = options.stickRoot / seabass::pathFromUtf8(entry.relativePath);
@@ -416,6 +489,32 @@ ManifestRow rowForEntry(const TreeEntry &entry, const ArchiveUpdater::AppendedEn
     return row;
 }
 
+// One failed read of the identifier is not a stick that went: with the root
+// still readable it is asked again, three times, two seconds apart. Another
+// stick never matches. False as well when cancelled meanwhile.
+bool stickStillThere(const BackupStickOptions &options)
+{
+    std::error_code ec;
+    for (int retriesLeft = 3; stickRootReadable(options.stickRoot, ec); --retriesLeft) {
+        if (!options.stickStillThere || options.stickStillThere()) {
+            return true;
+        }
+        for (int slept = 0; slept < 20; ++slept) {
+            if (retriesLeft == 0 || options.cancel.cancelled()) {
+                return false;
+            }
+            if (stickWaitForTesting) {
+                stickWaitForTesting();
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+    }
+    return false;
+}
+
+constexpr const char *StickNotRead = "The stick could not be read, so the backup was not changed.";
+
 // Both sides name a stick and they differ. The legacy identifier is this
 // stick's too: see BackupStickOptions.
 bool belongsToAnotherStick(const BackupStickOptions &options, const BackupManifest &manifest)
@@ -446,6 +545,24 @@ struct PendingBackup::Impl
     BackupStickOutcome partial;  // counts so far
     bool firstBackup = false;
     bool decided = false;
+
+    // For a first backup that came to nothing. Removed while the lock is
+    // still held, so nothing can open the archive between its removal and
+    // the release -- and then the lock file too, which would otherwise sit
+    // beside a backup that never came to exist.
+    void removeFirstBackup()
+    {
+        updater.reset();
+        opened.reader.reset();
+        opened.archive.reset();
+        opened.journal.reset();
+        std::error_code ec;
+        fs::remove(options.archivePath, ec);
+        fs::remove(BackupStick::journalPathFor(options.archivePath), ec);
+        if (lock) {
+            lock->releaseAndRemoveFile();
+        }
+    }
 };
 
 PendingBackup::PendingBackup(std::unique_ptr<Impl> impl) : m_impl(std::move(impl))
@@ -517,21 +634,8 @@ BackupStickOutcome PendingBackup::discard()
     outcome.status = BackupOutcomeStatus::Discarded;
     outcome.archiveBytes = m_impl->opened.archive->size();
     if (m_impl->firstBackup) {
-        // Removed while the lock is still held, so nothing can open the
-        // archive between its removal and the release -- and then the lock
-        // file too, which would otherwise sit beside a backup that never
-        // came to exist.
-        m_impl->updater.reset();
-        m_impl->opened.reader.reset();
-        m_impl->opened.archive.reset();
-        m_impl->opened.journal.reset();
-        std::error_code ec;
-        fs::remove(m_impl->options.archivePath, ec);
-        fs::remove(BackupStick::journalPathFor(m_impl->options.archivePath), ec);
+        m_impl->removeFirstBackup();
         outcome.archiveBytes = 0;
-        if (m_impl->lock) {
-            m_impl->lock->releaseAndRemoveFile();
-        }
     }
     m_impl->lock.reset();
     return outcome;
@@ -646,6 +750,12 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
     reporter.start("Scanning stick", 0);
     RunPlan plan = planRun(options, opened);
     reporter.finish();
+    if (plan.stickNotRead) {
+        preview.error = "The stick could not be read.";
+        preview.stickNotRead = true;
+        preview.identifierMismatch = false;
+        return preview;
+    }
     preview.entriesOnStick = plan.walk.entries.size();
     preview.stickBytes = plan.walk.totalFileBytes;
     preview.added = plan.diff.added.size();
@@ -671,6 +781,12 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // Before the lock file, the archive or its journal is touched.
     outcome.message = refusalFor(options.archivePath, ArchiveAction::Update);
     if (!outcome.message.empty()) {
+        return outcome;
+    }
+    // Nor for a stick that is not there: every file would count as deleted.
+    std::error_code rootEc;
+    if (!stickRootReadable(options.stickRoot, rootEc)) {
+        outcome.message = StickNotRead;
         return outcome;
     }
     auto impl = std::make_unique<PendingBackup::Impl>();
@@ -724,6 +840,17 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "cancelled while scanning the stick; nothing was written";
         return outcome;
     }
+    if (plan.stickNotRead || !stickStillThere(options)) {
+        outcome.message = StickNotRead;
+        if (options.cancel.cancelled()) {
+            outcome.status = BackupOutcomeStatus::Cancelled;
+            outcome.message = "Cancelled. The backup was not changed.";
+        }
+        if (impl->firstBackup) {
+            impl->removeFirstBackup();
+        }
+        return outcome;
+    }
     outcome.warnings = plan.walk.skipped;
     // Deliberate skips (symlinks, excluded folders) are warnings the
     // walk explains; anything added after this line is a file the
@@ -732,11 +859,13 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     outcome.added = plan.diff.added.size();
     outcome.changed = plan.diff.changed.size();
     outcome.removed = plan.diff.removed.size();
-    outcome.carried = plan.carried.size();
+    outcome.carried = plan.carried.size() + plan.keptUnseen.size();
+    outcome.keptUnseen = plan.keptUnseen.size();
+    outcome.partOfStickNotRead = outcome.keptUnseen > 0 || plan.walk.rootListedInPart;
 
     const bool previousComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
     if (opened.existedBefore && previousComplete && plan.filesToRead.empty() && plan.directoriesToAdd.empty()
-        && plan.dbSetsToCapture.empty() && plan.diff.removed.empty()) {
+        && plan.dbSetsToCapture.empty() && plan.diff.removed.empty() && plan.keptUnseen.empty()) {
         outcome.status = BackupOutcomeStatus::NothingToDo;
         outcome.archiveBytes = opened.archive->size();
         outcome.deadBytes = deadSpace(*opened.reader).deadBytes;
@@ -794,6 +923,15 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         }
         carriedEntries.push_back(*found->second);
         manifest.rows.push_back(*row->second);
+    }
+    for (const ManifestRow *row : plan.keptUnseen) {
+        auto found = opened.entriesByName.find(row->kind == ManifestRow::Kind::Directory ? row->path + "/" : row->path);
+        if (found == opened.entriesByName.end()) {
+            outcome.message = "internal error: kept entry missing from the archive: " + row->path;
+            return outcome;
+        }
+        carriedEntries.push_back(*found->second);
+        manifest.rows.push_back(*row);
     }
     std::uint64_t priorEocd = opened.reader ? opened.reader->layout().endOfCentralDirectoryOffset : 0;
     impl->updater = std::make_unique<ArchiveUpdater>(*opened.archive, *opened.journal, std::move(carriedEntries), priorEocd,
@@ -1049,12 +1187,38 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "Engine DJ or rekordbox started during the backup; what was copied is kept, the database was not read";
     }
 
+    // A stick that went while it was read: the files it no longer gave are
+    // missing from this run, their old copies with them. A backup that was
+    // there stays as it was. A first one keeps what was copied, as a
+    // cancelled one does, and is never complete.
+    if (!stickStillThere(options)) {
+        if (!impl->firstBackup) {
+            try {
+                updater.abort();
+            } catch (const std::exception &) {
+                // The journal stays, and the next open rolls back.
+            }
+            BackupStickOutcome gone;
+            gone.message = StickNotRead;
+            if (options.cancel.cancelled()) {
+                gone.status = BackupOutcomeStatus::Cancelled;
+                gone.message = "Cancelled. The backup was not changed.";
+            }
+            return gone;
+        }
+        status = BackupStatus::PartialSkipped;
+        outcome.status = BackupOutcomeStatus::KeptPartial;
+        outcome.message = "The stick could not be read to the end. What was copied is kept, and the next backup continues "
+                          "from here.";
+    }
+
     // A file that could not be read, or changed while it was, is not in
     // this backup, and if it was in the previous one it was not carried
     // either. A record with holes must not present itself as complete:
     // the restore page would call it VERIFIED and the advisor would
     // stop asking for a new one.
-    if (status == BackupStatus::Complete && outcome.warnings.size() > walkWarnings) {
+    // Nor is one holding files the stick could not show this time.
+    if (status == BackupStatus::Complete && (outcome.warnings.size() > walkWarnings || outcome.partOfStickNotRead)) {
         status = BackupStatus::PartialSkipped;
     }
     manifest.status = status;

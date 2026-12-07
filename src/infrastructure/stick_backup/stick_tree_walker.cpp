@@ -54,9 +54,28 @@ struct WalkLevel
 {
     std::unique_ptr<DirectoryReader> reader;
     std::string prefix;
+    fs::path folder;
+    bool empty = true;
 };
 
+void meetTestError(WalkStep step, const std::string &relativePath, std::error_code &ec)
+{
+    if (!ec && walkErrorForTesting) {
+        ec = walkErrorForTesting(step, relativePath);
+    }
+}
+
 }  // namespace
+
+std::function<std::error_code(WalkStep, const std::string &)> walkErrorForTesting;
+
+bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
+{
+    return std::any_of(unreadable.begin(), unreadable.end(), [relativePath](const std::string &place) {
+        return relativePath.substr(0, place.size()) == place
+            && (place.back() == '/' || relativePath.size() == place.size() || relativePath[place.size()] == '/');
+    });
+}
 
 bool isRestoreLeftover(std::string_view relativePath)
 {
@@ -103,6 +122,25 @@ std::string archiveNameOf(const fs::path &path)
     return seabass::pathToGenericUtf8(path);
 }
 
+namespace
+{
+bool folderReadable(const fs::path &folder, const std::string &relativePath, std::error_code &ec)
+{
+#if defined(_WIN32)
+    const DirectoryReader reader(folder, ec);
+#else
+    const fs::directory_iterator reader(folder, ec);
+#endif
+    meetTestError(WalkStep::MayRead, relativePath, ec);
+    return !ec;
+}
+}  // namespace
+
+bool stickRootReadable(const fs::path &root, std::error_code &ec)
+{
+    return folderReadable(root, {}, ec);
+}
+
 TreeWalk walkStickTree(const fs::path &root, application::CancellationToken cancel)
 {
     TreeWalk walk;
@@ -131,24 +169,44 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     std::vector<WalkLevel> stack;
     {
         auto reader = std::make_unique<DirectoryReader>(rootNormalized, ec);
+        if (!ec) {
+            stickRootReadable(rootNormalized, ec);
+        }
+        meetTestError(WalkStep::Open, {}, ec);
         if (ec) {
+            walk.rootError = ec.message();
             walk.skipped.push_back(seabass::pathToUtf8(root) + ": " + ec.message());
             return walk;
         }
-        stack.push_back({std::move(reader), std::string()});
+        stack.push_back({std::move(reader), std::string(), rootNormalized});
     }
 
     std::size_t sinceCancelCheck = 0;
     while (!stack.empty()) {
         fs::path childPath;
-        if (!stack.back().reader->next(childPath, ec)) {
+        const bool listed = stack.back().reader->next(childPath, ec);
+        meetTestError(WalkStep::List, stack.back().prefix, ec);
+        if (!listed || ec) {
             if (ec) {
+                if (stack.back().prefix.empty()) {
+                    walk.rootListedInPart = true;
+                } else {
+                    walk.unreadable.push_back(stack.back().prefix);
+                }
                 walk.skipped.push_back(stack.back().prefix + ": " + ec.message());
                 ec.clear();
+            } else if (stack.back().empty && !stack.back().prefix.empty()) {
+                // Not in `skipped`: a healthy stick has such folders too
+                // (lost+found), with nothing of theirs in the backup.
+                if (!folderReadable(stack.back().folder, stack.back().prefix, ec)) {
+                    walk.unreadable.push_back(stack.back().prefix);
+                    ec.clear();
+                }
             }
             stack.pop_back();
             continue;
         }
+        stack.back().empty = false;
         const std::string prefix = stack.back().prefix;
         if (++sinceCancelCheck >= 256) {
             sinceCancelCheck = 0;
@@ -170,7 +228,14 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
 
         std::error_code statusEc;
         fs::file_status linkStatus = fs::symlink_status(full, statusEc);
+        meetTestError(WalkStep::Look, relative, statusEc);
+        const auto couldNotLook = [&walk, &relative, &statusEc] {
+            if (statusEc != std::errc::no_such_file_or_directory) {
+                walk.unreadable.push_back(relative);
+            }
+        };
         if (statusEc) {
+            couldNotLook();
             walk.skipped.push_back(relative + ": " + statusEc.message());
             continue;
         }
@@ -195,6 +260,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         treeEntry.isDirectory = isDirectory;
         fs::file_time_type mtime = fs::last_write_time(full, statusEc);
         if (statusEc) {
+            couldNotLook();
             walk.skipped.push_back(relative + ": " + statusEc.message());
             continue;
         }
@@ -202,6 +268,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         if (!isDirectory) {
             treeEntry.size = fs::file_size(full, statusEc);
             if (statusEc) {
+                couldNotLook();
                 walk.skipped.push_back(relative + ": " + statusEc.message());
                 continue;
             }
@@ -212,11 +279,19 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         if (isDirectory) {
             std::error_code openEc;
             auto child = std::make_unique<DirectoryReader>(full, openEc);
+            meetTestError(WalkStep::Open, relative, openEc);
             if (openEc) {
+                walk.unreadable.push_back(relative + "/");
                 walk.skipped.push_back(relative + ": " + openEc.message());
                 continue;
             }
-            stack.push_back({std::move(child), relative + "/"});
+            stack.push_back({std::move(child), relative + "/", full});
+        }
+    }
+    // A stick pulled during the walk: what was not listed is not gone.
+    if (!walk.cancelled && walk.rootError.empty()) {
+        if (!stickRootReadable(rootNormalized, ec)) {
+            walk.rootError = ec.message();
         }
     }
     std::sort(walk.entries.begin(), walk.entries.end(),
