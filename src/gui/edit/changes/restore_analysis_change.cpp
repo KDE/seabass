@@ -118,14 +118,22 @@ bool sameCueSet(const std::vector<domain::CuePoint> &a, const std::vector<domain
 // the changes that landed.
 struct RestoreNotes
 {
+    // What a restored track came to, as facts of one sentence or two each,
+    // "%1" standing for the tracks it holds for; the number is the fact's
+    // place in the summary. Counted fact by fact, so tracks that share one
+    // and differ in another do not have the shared one said twice.
+    struct Restored
+    {
+        std::set<std::pair<int, QString>> facts;
+        // The DJ has to hear of it. A track whose libraries all went back
+        // with their cue points is only counted along with one that has.
+        bool worthSaying = false;
+    };
     std::map<QString, std::string> refused;
     // The tracks refused because their cue points were to move back and
     // cannot: the reason, in words that fit one track and many.
     std::map<QString, std::string> cuesRefused;
-    // What a restored track's libraries came to, where the summary has
-    // something to say about it: the sentences after "On one restored
-    // track, ", the same words for each track with the same outcome.
-    std::map<QString, QString> restored;
+    std::map<QString, Restored> restored;
     // The tracks refused because a row of another audio file names one of
     // their analysis files: the summary's whole note, naming both tracks.
     std::map<QString, QString> shared;
@@ -134,6 +142,11 @@ struct RestoreNotes
     // known (#176): counted, as every restore of such a save meets it.
     std::map<QString, bool> cannotTell;
 };
+
+QString restoredTracks(int n)
+{
+    return n == 1 ? QStringLiteral("one restored track") : QStringLiteral("%1 restored tracks").arg(n);
+}
 
 RestoreNotes &saveNotesOf(SaveContext &ctx)
 {
@@ -186,37 +199,48 @@ RestoreNotes &saveNotesOf(SaveContext &ctx)
                     ctx.addSummaryNote(text);
                 }
             }
-            // One note per reason, with the number of tracks.
+            // One note per reason, with the number of tracks, and what to
+            // do once after them.
             std::map<std::string, int> cuesRefused;
+            int allCuesRefused = 0;
             for (const auto &[id, why] : notes->cuesRefused) {
-                cuesRefused[why] += after.skippedIds.contains(id) ? 1 : 0;
-            }
-            for (const auto &[why, n] : cuesRefused) {
-                if (n == 1) {
-                    ctx.addSummaryNote(
-                        QStringLiteral("One track kept the analysis it has: its cue points were to move back with the "
-                                       "grid, and they cannot, as %1. To give it its original analysis back without "
-                                       "moving its cue points, restore it again and leave its cue point switch off.")
-                            .arg(QString::fromStdString(why)));
-                } else if (n > 1) {
-                    ctx.addSummaryNote(
-                        QStringLiteral("%1 tracks kept the analysis they have: their cue points were to move back "
-                                       "with the grid, and they cannot, as %2. To give them their original analysis "
-                                       "back without moving their cue points, restore them again and leave their cue "
-                                       "point switches off.")
-                            .arg(n)
-                            .arg(QString::fromStdString(why)));
+                if (after.skippedIds.contains(id)) {
+                    ++cuesRefused[why];
+                    ++allCuesRefused;
                 }
             }
-            std::map<QString, int> restored;
-            for (const auto &[id, text] : notes->restored) {
-                restored[text] += after.appliedIds.contains(id) && !after.skippedIds.contains(id) ? 1 : 0;
+            for (const auto &[why, n] : cuesRefused) {
+                ctx.addSummaryNote(
+                    n == 1 ? QStringLiteral("One track kept the analysis it has: its cue points were to move back "
+                                            "with the grid, and they cannot, as %1.")
+                                 .arg(QString::fromStdString(why))
+                           : QStringLiteral("%1 tracks kept the analysis they have: their cue points were to move "
+                                            "back with the grid, and they cannot, as %2.")
+                                 .arg(n)
+                                 .arg(QString::fromStdString(why)));
             }
-            for (const auto &[text, n] : restored) {
-                if (n == 1) {
-                    ctx.addSummaryNote(QStringLiteral("On one restored track, ") + text);
-                } else if (n > 1) {
-                    ctx.addSummaryNote(QStringLiteral("On %1 restored tracks, ").arg(n) + text);
+            if (allCuesRefused > 0) {
+                ctx.addSummaryNote(
+                    allCuesRefused == 1
+                        ? QStringLiteral("To give it its original analysis back without moving its cue points, "
+                                         "restore it again and leave its cue point switch off.")
+                        : QStringLiteral("To give them their original analysis back without moving their cue "
+                                         "points, restore them again and leave their cue point switches off."));
+            }
+            std::map<std::pair<int, QString>, int> facts;
+            bool worthSaying = false;
+            for (const auto &[id, track] : notes->restored) {
+                if (!after.appliedIds.contains(id) || after.skippedIds.contains(id)) {
+                    continue;
+                }
+                worthSaying = worthSaying || track.worthSaying;
+                for (const auto &fact : track.facts) {
+                    ++facts[fact];
+                }
+            }
+            if (worthSaying) {
+                for (const auto &[fact, n] : facts) {
+                    ctx.addSummaryNote(fact.second.arg(restoredTracks(n)));
                 }
             }
         });
@@ -1395,69 +1419,74 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         } else if (rekordboxRestored) {
             saveKeptRekordboxStore(ctx, stickRoot).drop(key);
         }
-        // The summary's words for the track, made of what this save did:
-        // where Engine keeps the grid it has, or where a library's moved
-        // cue points did not all go back. The same words for every track
-        // with the same outcome, so the summary has one note for them.
-        const bool cuesStayed = rekordboxCues == CueFate::NotAsked || rekordboxCues == CueFate::Gone
-                                || engineCueFate == CueFate::NotAsked || engineCueFate == CueFate::Gone;
-        if ((rekordboxRestored && engineStays != EngineStays::No) || ((rekordboxRestored || engineRestored) && cuesStayed)) {
-            const QString backAndEngineStays =
-                QStringLiteral("rekordbox's libraries have the kept analysis back and Engine keeps the grid it has");
-            QString text;
-            switch (rekordboxRestored ? engineStays : EngineStays::No) {
+        // The summary's facts about the track, made of what this save did:
+        // where Engine keeps the grid it has, and what became of the cue
+        // points Analyse again moved, in each library.
+        if (rekordboxRestored || engineRestored) {
+            RestoreNotes::Restored said;
+            const EngineStays stays = rekordboxRestored ? engineStays : EngineStays::No;
+            const auto engineKeeps = [&](const QString &why) {
+                said.facts.emplace(0, QStringLiteral("On %1, only rekordbox's libraries have the original analysis "
+                                                     "back. Engine keeps its grid: ")
+                                          + why);
+            };
+            switch (stays) {
             case EngineStays::No:
-                text = QStringLiteral("the original analysis is back.");
                 break;
             case EngineStays::CopiedElsewhere:
-                text = backAndEngineStays
-                       + QStringLiteral(": the player's analysis that Copy Beat Grids kept goes back on the Beat "
-                                        "Grids & Waveforms page, with Restore Engine's Analysis.");
+                engineKeeps(QStringLiteral("the player's analysis that Copy Beat Grids kept goes back on the Beat "
+                                           "Grids & Waveforms page, with Restore Engine's Analysis."));
                 if (engineMovesRecorded) {
-                    text += QStringLiteral(" The cue points Analyse again moved in Engine do not follow that "
-                                           "restore: the record of their moves is not kept for it.");
+                    said.facts.emplace(1, QStringLiteral("On %1, the cue points Analyse again moved in Engine will "
+                                                         "not move back with Restore Engine's Analysis."));
                 }
                 break;
             case EngineStays::NothingKept:
-                text = backAndEngineStays + QStringLiteral(", as nothing of the player's analysis was kept.");
+                engineKeeps(QStringLiteral("no analysis of the player's was kept."));
                 break;
             case EngineStays::NotAnalyseAgains:
-                text = backAndEngineStays
-                       + QStringLiteral(", as the player's analysis kept is not the one Analyse again kept.");
+                engineKeeps(QStringLiteral("the player's analysis kept is not the one Analyse again kept."));
                 break;
             case EngineStays::CannotGoBack:
-                text = backAndEngineStays
-                       + QStringLiteral(", as the player's analysis that Analyse again kept cannot go back to the "
-                                        "Engine row; it stays kept.");
+                engineKeeps(QStringLiteral("the player's analysis that Analyse again kept cannot go back to the "
+                                           "Engine row; it stays kept."));
                 break;
             }
-            const auto cueWords = [](CueFate fate, const QString &in) {
+            const auto cueFact = [&](int place, CueFate fate, const QString &in) {
+                const QString moved = QStringLiteral("In ") + in + QStringLiteral(", the cue points Analyse again moved ");
                 switch (fate) {
                 case CueFate::Back:
-                    return QStringLiteral(" In %1, the cue points Analyse again moved that were still where it put "
-                                          "them went back with the grid.")
-                        .arg(in);
+                    said.facts.emplace(place, moved + QStringLiteral("went back with the grid on %1, except any "
+                                                                     "changed since."));
+                    break;
                 case CueFate::NotAsked:
-                    return QStringLiteral(" In %1, the cue points Analyse again moved were not moved back: they stay "
-                                          "where they are and no longer sit on the restored grid.")
-                        .arg(in);
+                    said.facts.emplace(place, moved + QStringLiteral("were not moved back on %1: they no longer sit "
+                                                                     "on the restored grid."));
+                    break;
                 case CueFate::Gone:
-                    return QStringLiteral(" In %1, none of the cue points Analyse again moved is where it put them "
-                                          "any more, so none went back.")
-                        .arg(in);
+                    said.facts.emplace(place, moved + QStringLiteral("were all changed since on %1, so none went "
+                                                                     "back."));
+                    break;
                 case CueFate::OnKeptGrid:
-                    return QStringLiteral(" In %1, the cue points Analyse again moved stay where they are, on the "
-                                          "grid Engine keeps.")
-                        .arg(in);
+                    said.facts.emplace(place, moved + QStringLiteral("stay on Engine's grid on %1."));
+                    break;
                 case CueFate::None:
                     break;
                 }
-                return QString();
             };
-            text += cueWords(rekordboxCues, QStringLiteral("rekordbox's libraries"));
-            text += cueWords(engineCueFate, QStringLiteral("Engine"));
-            saveNotesOf(ctx).restored[id()] = text;
-            ctx.log().record(std::string(Label) + ": " + name + ": for the summary: " + text.toStdString());
+            cueFact(2, rekordboxCues, QStringLiteral("rekordbox's libraries"));
+            cueFact(3, engineCueFate, QStringLiteral("Engine"));
+            const auto stayed = [](CueFate fate) { return fate == CueFate::NotAsked || fate == CueFate::Gone; };
+            said.worthSaying = stays != EngineStays::No || stayed(rekordboxCues) || stayed(engineCueFate);
+            if (said.worthSaying) {
+                QStringList words;
+                for (const auto &fact : said.facts) {
+                    words << fact.second.arg(restoredTracks(1));
+                }
+                ctx.log().record(std::string(Label) + ": " + name + ": for the summary: "
+                                 + words.join(QLatin1Char(' ')).toStdString());
+            }
+            saveNotesOf(ctx).restored[id()] = std::move(said);
         }
         // The analysis ledger after the commit: no entry when no library
         // keeps Seabass's analysis of the track, else the entry without
