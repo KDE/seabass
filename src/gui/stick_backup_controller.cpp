@@ -108,10 +108,11 @@ struct StickBackupController::PreviewResult
     QString adoptedArchivePath;
     QString compactRefusal;
     QString deleteRefusal;
-    // Set when a typed name points at no archive yet while this stick has
-    // one under another name: the backup that stays as it is, for the
-    // page to name. Never adopted, see m_archiveChosenByName.
+    // The backup that stays as it is, for the page to name: this stick's
+    // under another name when a typed name points at no archive yet (see
+    // m_archiveChosenByName), or one that may be another stick's (#243).
     QString keptArchivePath;
+    bool keptMayBeAnotherSticks = false;
     double readMbps = 0.0;  // last measured audio read speed for this stick, 0 = unknown
     QString blockedBy;
     bool stickReadOnly = false;
@@ -164,6 +165,7 @@ void StickBackupController::configure(const QString &stickLabel, const QString &
     m_archiveAttempt = 1;
     m_nameCollidedWith.clear();
     m_archiveChosenByName = false;
+    m_adoptedArchivePath.clear();
     m_retargetAfterRun = false;
     m_archivePath = archivePathForLabel(backupDirectory, stickLabel, m_archiveAttempt);
     // The field starts out holding the stick's name rather than empty: it
@@ -186,6 +188,8 @@ BackupStickOptions StickBackupController::baseOptions() const
     options.archivePath = pathFromQString(m_archivePath);
     options.stickIdentifier = m_stickIdentifier.toStdString();
     options.legacyStickIdentifier = m_legacyStickIdentifier.toStdString();
+    options.currentIdentifierOnly =
+        m_archiveAttempt > 1 || (!m_adoptedArchivePath.isEmpty() && m_archivePath == m_adoptedArchivePath);
     options.stickLabel = m_stickLabel.toStdString();
     options.sourceReadOnly = m_stickReadOnly;
     // Only when it actually changed. Leaving it unset is what tells
@@ -195,9 +199,9 @@ BackupStickOptions StickBackupController::baseOptions() const
     //
     // The default the field starts out holding is not a change until a
     // preview has come back and said this stick's backup has no name of
-    // its own. Nothing stops a backup being started before then -- busy()
-    // covers runs, not previews, so Back Up Now is live the moment the
-    // page opens -- and without this the stick's label would be stamped
+    // its own. The page offers Back Up Now only once a preview has ended,
+    // but that one may have failed, and backUp() itself does not wait for
+    // one; without this the stick's label would be stamped
     // over a name its owner chose, or over every name at all if the
     // preview failed and the stored one was never read.
     if (shouldRecordBackupName(m_backupNameIsDefault, m_previewSettled, m_backupName, m_savedBackupName)) {
@@ -255,18 +259,31 @@ void StickBackupController::refreshPreview(bool restart)
         // the backup found elsewhere is only named, never taken: the
         // next run is a new backup, and that one stays.
         //
+        // Nor is one that may be another stick's: that is named as well.
+        //
         // And never instead of one that is there but refused, such as a
         // dead link, which exists() calls missing: the other may be kept as
         // it is on purpose, or be another stick's under the same label.
+        // One there that only may be this stick's, by its label or the
+        // legacy identifier, gives way to one that certainly is.
         std::error_code archiveEc;
-        if (application::refusalFor(options.archivePath, application::ArchiveAction::Update).empty()
-            && !fs::exists(options.archivePath, archiveEc)) {
+        const bool refused = !application::refusalFor(options.archivePath, application::ArchiveAction::Update).empty();
+        const bool exists = fs::exists(options.archivePath, archiveEc);
+        bool weak = false;
+        if (!refused && exists && !chosenByName) {
+            const application::StickBackupDescription there = application::RestoreStickBackup::describe(options.archivePath);
+            weak = there.error.empty() && there.stickIdentifier != options.stickIdentifier
+                && (there.stickIdentifier.empty() || there.stickIdentifier == options.legacyStickIdentifier);
+        }
+        if (!refused && (!exists || weak)) {
+            fs::path possible;
             const fs::path found = application::findStickArchive(
                 options.archivePath.parent_path(), options.stickIdentifier, label.toStdString(),
-                options.legacyStickIdentifier);
-            if (!found.empty() && chosenByName) {
-                result->keptArchivePath = pathToQString(found);
-            } else if (!found.empty()) {
+                options.legacyStickIdentifier, &possible);
+            if (found.empty() || chosenByName) {
+                result->keptArchivePath = pathToQString(found.empty() ? possible : found);
+                result->keptMayBeAnotherSticks = found.empty();
+            } else {
                 options.archivePath = found;
                 result->adoptedArchivePath = pathToQString(found);
             }
@@ -336,6 +353,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         // rename, replace -- keeps addressing the file that is not there.
         if (!result->adoptedArchivePath.isEmpty() && result->adoptedArchivePath != m_archivePath) {
             m_archivePath = result->adoptedArchivePath;
+            m_adoptedArchivePath = m_archivePath;
             emit configuredChanged();
         }
         const BackupPreview &p = result->preview;
@@ -348,6 +366,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         last["keptArchiveName"] = p.archiveExists || result->keptArchivePath.isEmpty()
                                       ? QString()
                                       : QFileInfo(result->keptArchivePath).fileName();
+        last["keptMayBeAnotherSticks"] = result->keptMayBeAnotherSticks;
         if (p.previousStatus) {
             last["status"] = statusToString(*p.previousStatus);
             last["createdAt"] = QDateTime::fromSecsSinceEpoch(p.previousCreatedAtUnix).toString(Qt::ISODate);
@@ -365,6 +384,17 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         // a directory of same-named archives would otherwise walk forever
         // on a page that looks merely slow.
         static constexpr int MaxNameAttempts = 20;
+        if (p.identifierMismatch && !m_adoptedArchivePath.isEmpty() && m_archivePath == m_adoptedArchivePath) {
+            // Taken for its identifier, which it no longer has: no name
+            // collided, so look again from the first one.
+            m_adoptedArchivePath.clear();
+            m_archiveAttempt = 1;
+            m_nameCollidedWith.clear();
+            m_archivePath = namedArchivePath(m_archiveAttempt);
+            emit configuredChanged();
+            refresh();
+            return;
+        }
         if (p.identifierMismatch && m_archiveAttempt < MaxNameAttempts) {
             // The first one only: further on are other sticks' backups.
             if (m_archiveAttempt == 1) {
@@ -403,8 +433,14 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         // person finds in the folder is the one they named -- and only
         // when the destination is free, since renaming over another
         // backup would destroy it. Never after a typed name: that name
-        // chose this file, and a move would point it at another.
-        if (!p.stickNotRead && !m_archiveChosenByName && !stored.isEmpty() && !busy() && !m_backupDirectory.isEmpty()) {
+        // chose this file, and a move would point it at another. And only
+        // one with this stick's identifier: without it the file may be
+        // another stick's, and the next visit would not know this stick's
+        // own under its new name (#243). The next update that has something
+        // to copy records it.
+        const bool certainlyThisSticks =
+            !p.stickNotRead && !m_stickIdentifier.isEmpty() && p.previousIdentifier == m_stickIdentifier.toStdString();
+        if (certainlyThisSticks && !m_archiveChosenByName && !stored.isEmpty() && !busy() && !m_backupDirectory.isEmpty()) {
             const QString target = archivePathFor(m_backupDirectory, stored, m_stickLabel, 1);
             // Never back onto the plain label when this page stepped off
             // it on purpose: that file is the other stick's backup, and
@@ -425,6 +461,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
                 // become this stick's own.
                 m_archiveAttempt = 1;
                 m_nameCollidedWith.clear();
+                m_adoptedArchivePath = m_archivePath;
                 refresh();
                 return;
             }
@@ -953,7 +990,9 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
         break;
     }
     case BackupOutcomeStatus::Failed:
-        setErrorMessage(QString::fromStdString(outcome.message));
+        setErrorMessage(QString::fromStdString(outcome.message)
+                        + (outcome.anotherSticksBackup ? QStringLiteral(" Back this stick up under another name.")
+                                                       : QString()));
         emit actionFeedback(m_errorMessage, true);
         break;
     }

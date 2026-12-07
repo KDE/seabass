@@ -144,6 +144,14 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         backup = pending->keep();
         backup.status = BackupOutcomeStatus::Cancelled;
     }
+    if (backup.anotherSticksBackup) {
+        // A clone always updates <label>.zip, so there is no other name to
+        // offer: the file has to make way.
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = backup.message
+            + " Give that file another name in the backup folder, then clone again. The target was not touched.";
+        return outcome;
+    }
     outcome.backupStatus = backup.status;
     outcome.backupBytesRead = backup.bytesRead;
     switch (backup.status) {

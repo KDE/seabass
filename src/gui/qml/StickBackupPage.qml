@@ -37,9 +37,10 @@ Page {
     readonly property var since: controller.sinceLastBackup || ({})
     readonly property var dead: controller.deadSpace || ({})
     readonly property bool hasBackup: lastBackup.exists === true
-    // The name in the field points at no backup yet while this stick has
-    // one under another name: Back Up Now starts a second backup, and
-    // this is the file that stays as it is.
+    // The name in the field points at no backup yet while there is one
+    // under another name, of this stick or perhaps of another one with its
+    // name: Back Up Now starts a new backup, and this is the file that
+    // stays as it is.
     readonly property string keptArchiveName: (!root.hasBackup && lastBackup.keptArchiveName) ? lastBackup.keptArchiveName : ""
     readonly property string blockedBy: root.conflictingSoftware.length > 0 ? root.conflictingSoftware : (controller.blockedBy || "")
     // Not while the page is still working out what changed since the last
@@ -546,8 +547,11 @@ Page {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
-                        text: "Back Up Now creates a new backup under this name. " + root.keptArchiveName
-                            + " stays as it is."
+                        text: root.lastBackup.keptMayBeAnotherSticks === true
+                            ? "Back Up Now makes a new full copy of this stick. " + root.keptArchiveName
+                                + " may be of another stick with this name, so it stays as it is."
+                            : "Back Up Now creates a new backup under this name. " + root.keptArchiveName
+                                + " stays as it is."
                     }
                     Label { text: "Archive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     RowLayout {

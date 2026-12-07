@@ -112,26 +112,42 @@ void anEmptyOrMissingFolderIsNotAnError(const fs::path &root)
 }
 
 // Before Linux read a label with a space properly, "Stick 1" was
-// identified as "<label>-<size>". Its backups carry that identifier and
-// must stay this stick's once it is known by its filesystem UUID.
-void aBackupUnderTheLegacyIdentifierIsStillFound(const fs::path &root)
+// identified as "<label>-<size>", which another stick of that name and size
+// shares. And some backups recorded no identifier. Either may be another
+// stick's, so neither is this stick's backup under another file name (#243).
+void aBackupThatMayBeAnotherSticksIsNotTaken(const fs::path &root)
 {
     const fs::path dir = root / "backups";
     fs::create_directories(dir);
-    backUp(makeStick(root, "other"), dir / "another Stick 1.zip", "Stick 1-2000", "Stick 1");
-    const fs::path mine = backUp(makeStick(root, "mine"), dir / "Gig.zip", "Stick 1-1000", "Stick 1");
+    backUp(makeStick(root, "none"), dir / "Before.zip", "", "Stick 1");
+    const fs::path byLabel = findStickArchive(dir, "ABCD-1234", "Stick 1", "Stick 1-1000");
+    std::cout << "  no identifier: took '" << seabass::pathToUtf8(byLabel.filename()) << "'\n";
+    const fs::path legacyDir = root / "legacy";
+    fs::create_directories(legacyDir);
+    backUp(makeStick(root, "legacy"), legacyDir / "Gig.zip", "Stick 1-1000", "Stick 1");
+    const fs::path byLegacy = findStickArchive(legacyDir, "ABCD-1234", "Stick 1", "Stick 1-1000");
+    std::cout << "  the legacy identifier: took '" << seabass::pathToUtf8(byLegacy.filename()) << "'\n";
+    assert(byLabel.empty() && byLegacy.empty());
 
-    const fs::path found = findStickArchive(dir, "ABCD-1234", "Stick 1", "Stick 1-1000");
-    std::cout << "  recorded as Stick 1-1000, now ABCD-1234: found " << seabass::pathToUtf8(found.filename()) << "\n";
-    assert(found == mine);
+    // They are named, for the page to say that they stay.
+    fs::path possible;
+    assert(findStickArchive(dir, "ABCD-1234", "Stick 1", "Stick 1-1000", &possible).empty());
+    assert(possible == dir / "Before.zip");
+    assert(findStickArchive(legacyDir, "ABCD-1234", "Stick 1", "Stick 1-1000", &possible).empty());
+    assert(possible == legacyDir / "Gig.zip");
 
-    // One already recorded under the new identifier wins over the old.
-    const fs::path current = backUp(makeStick(root, "mine2"), dir / "current.zip", "ABCD-1234", "Stick 1");
-    assert(findStickArchive(dir, "ABCD-1234", "Stick 1", "Stick 1-1000") == current);
+    // By the label only: one of a stick with another name is not.
+    assert(findStickArchive(dir, "ABCD-1234", "Stick 2", "Stick 2-1000", &possible).empty());
+    assert(possible.empty());
+
+    // One recorded under the current identifier is.
+    const fs::path current = backUp(makeStick(root, "mine"), legacyDir / "current.zip", "ABCD-1234", "Stick 1");
+    assert(findStickArchive(legacyDir, "ABCD-1234", "Stick 1", "Stick 1-1000", &possible) == current);
+    assert(possible.empty());
 }
 
-// The update of that backup: not refused as another stick's, and it
-// records the new identifier.
+// Under the usual file name a legacy backup is updated: not refused as
+// another stick's, and it records the new identifier.
 void theLegacyBackupIsUpdatedInPlace(const fs::path &root)
 {
     const fs::path stick = makeStick(root, "space");
@@ -147,6 +163,11 @@ void theLegacyBackupIsUpdatedInPlace(const fs::path &root)
     const BackupPreview preview = BackupStick::preview(options);
     std::cout << "  preview says another stick: " << (preview.identifierMismatch ? "yes" : "no") << "\n";
     assert(!preview.identifierMismatch);
+    // But not when it was found by its identifier, under any file name.
+    options.currentIdentifierOnly = true;
+    assert(BackupStick::execute(options).status == BackupOutcomeStatus::Failed);
+    assert(BackupStick::preview(options).previousIdentifier == "Stick 1-1000");
+    options.currentIdentifierOnly = false;
     const BackupStickOutcome outcome = BackupStick::execute(options);
     std::cout << "  update: " << outcome.message << "\n";
     assert(outcome.status == BackupOutcomeStatus::Complete);
@@ -177,7 +198,7 @@ int main()
         {"the right stick when two share a label", theRightStickWhenTwoShareALabel},
         {"nothing for a stick that has no backup", nothingForAStickThatHasNoBackup},
         {"an empty or missing folder is not an error", anEmptyOrMissingFolderIsNotAnError},
-        {"a backup under the legacy identifier is still found", aBackupUnderTheLegacyIdentifierIsStillFound},
+        {"a backup that may be another stick's is not taken", aBackupThatMayBeAnotherSticksIsNotTaken},
         {"the legacy backup is updated in place", theLegacyBackupIsUpdatedInPlace},
     };
     for (const Case &c : cases) {

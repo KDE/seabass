@@ -173,6 +173,12 @@ TestCase {
         compare(notice.text, "Back Up Now creates a new backup under this name. MYSTICK.zip stays as it is.");
         compare(findChild(page, "backUpButton").enabled, true);
 
+        const unsure = makePage({lastBackup: {exists: false, keptArchiveName: "GIG.zip", keptMayBeAnotherSticks: true},
+                                 deadSpace: {deadBytes: 0}});
+        compare(findChild(unsure, "newBackupNotice").text,
+                "Back Up Now makes a new full copy of this stick. GIG.zip may be of another stick with this name, "
+                + "so it stays as it is.");
+
         const first = makePage({lastBackup: {exists: false}, deadSpace: {deadBytes: 0}});
         compare(findChild(first, "lastBackupLabel").text, "No backup of this stick yet.");
         compare(findChild(first, "newBackupNotice").visible, false);

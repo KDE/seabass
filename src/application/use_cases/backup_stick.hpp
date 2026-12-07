@@ -58,6 +58,10 @@ struct BackupStickOptions
     // pulled stick can go on listing folders for a moment, and FAT leaves
     // out what it can no longer read without an error. Unset: not asked.
     std::function<bool()> stickStillThere;
+    // For an archive whose file name does not say it is this stick's: one
+    // found by its identifier, or "<label> (2).zip" and on. It is another
+    // stick's unless it has stickIdentifier, not the legacy one or none.
+    bool currentIdentifierOnly = false;
     std::string stickLabel;
     // How to read the library's content identity, as
     // domain::LibraryFingerprint::serialize(). Called by the backup ITSELF
@@ -187,6 +191,9 @@ struct BackupStickOutcome
 {
     BackupOutcomeStatus status = BackupOutcomeStatus::Failed;
     std::string message;
+    // Failed because the archive is, or may be, another stick's. What to do
+    // about it differs per caller, so `message` does not say.
+    bool anotherSticksBackup = false;
     std::size_t added = 0;
     std::size_t changed = 0;
     std::size_t removed = 0;

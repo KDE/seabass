@@ -516,9 +516,12 @@ bool stickStillThere(const BackupStickOptions &options)
 constexpr const char *StickNotRead = "The stick could not be read, so the backup was not changed.";
 
 // Both sides name a stick and they differ. The legacy identifier is this
-// stick's too: see BackupStickOptions.
+// stick's too, unless currentIdentifierOnly: see BackupStickOptions.
 bool belongsToAnotherStick(const BackupStickOptions &options, const BackupManifest &manifest)
 {
+    if (options.currentIdentifierOnly) {
+        return manifest.stickIdentifier != options.stickIdentifier;
+    }
     if (options.stickIdentifier.empty() || manifest.stickIdentifier.empty()) {
         return false;
     }
@@ -819,8 +822,13 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // archive and record every file of the original as removed, which is
     // the original's backup gone. Refuse; preview flags the same thing.
     if (opened.manifest && belongsToAnotherStick(options, *opened.manifest)) {
-        outcome.message = "this backup belongs to a different stick (" + opened.manifest->stickLabel
-                          + ", id " + opened.manifest->stickIdentifier + "); back this one up under another name";
+        const std::string &recorded = opened.manifest->stickIdentifier;
+        const bool certain = !recorded.empty() && recorded != options.legacyStickIdentifier;
+        outcome.anotherSticksBackup = true;
+        outcome.message = pathToUtf8(options.archivePath.filename())
+            + (certain ? " is the backup of another stick (" + opened.manifest->stickLabel + ")"
+                       : std::string(" may be the backup of another stick"))
+            + ", so it was not updated.";
         return outcome;
     }
 

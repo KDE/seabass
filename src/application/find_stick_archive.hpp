@@ -23,15 +23,16 @@ namespace seabass::application
 // produce a copy of something that was already there.
 //
 // Matched on the stick IDENTIFIER, because the name is the thing that has
-// changed and the label is what a second stick can share. The label is a
-// fallback only for a backup that recorded no identifier, which is every
-// backup written before identifiers existed -- and then only the first
-// such match, since nothing distinguishes two of them.
+// changed and the label is what a second stick can share. And only on the
+// current one, because the caller updates what this returns, and an update
+// with another stick drops that stick's files from its backup (#243).
 //
-// legacyStickIdentifier (StickHardwareInfo::legacyStickIdentifier) is the
-// identifier the stick had before Linux read labels with spaces properly;
-// a backup recorded under it is this stick's too, second to one recorded
-// under the current identifier.
+// `possible`, when given, gets a backup that may be this stick's or that of
+// another one with its label, for the page to name and leave alone: one
+// recorded under legacyStickIdentifier (StickHardwareInfo, label + capacity
+// on Linux), or else one with this label and no identifier. The first of
+// each, since nothing distinguishes two of them. Empty when this stick's
+// own was found.
 //
 // Returns an empty path when nothing matches, which is the ordinary case
 // for a stick that has never been backed up.
@@ -42,8 +43,12 @@ namespace seabass::application
 inline std::filesystem::path findStickArchive(const std::filesystem::path &directory,
                                                 const std::string &stickIdentifier,
                                                 const std::string &stickLabel,
-                                                const std::string &legacyStickIdentifier = {})
+                                                const std::string &legacyStickIdentifier = {},
+                                                std::filesystem::path *possible = nullptr)
 {
+    if (possible != nullptr) {
+        possible->clear();
+    }
     if (directory.empty()) {
         return {};
     }
@@ -68,7 +73,10 @@ inline std::filesystem::path findStickArchive(const std::filesystem::path &direc
             byLabel = d.archivePath;
         }
     }
-    return byLegacy.empty() ? byLabel : byLegacy;
+    if (possible != nullptr) {
+        *possible = byLegacy.empty() ? byLabel : byLegacy;
+    }
+    return {};
 }
 
 }  // namespace seabass::application

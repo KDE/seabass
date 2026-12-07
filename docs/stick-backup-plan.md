@@ -257,6 +257,11 @@ UUID mismatch (same label, different stick -- e.g. after Format USB, which
 issues a new UUID) warns and lets the user continue with this archive or
 pick another file; it never silently mixes two sticks' histories.
 
+A backup under any other file name, "<label> (2).zip" included, is this stick's only if it has the
+stick's current identifier. One with the legacy identifier (label plus
+capacity), or with the label and no identifier, may be another stick's: the
+page names it and leaves it alone, and the next run makes a new backup.
+
 A backup can be given a name on the backup page, and the archive file is
 called after it (`<name>.zip`). The name picks the archive; it never moves
 one. A name no archive carries starts a new full backup under it while the

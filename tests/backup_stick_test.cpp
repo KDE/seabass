@@ -253,7 +253,7 @@ int main()
             auto namesBefore = f.archiveNames();
             BackupStickOutcome refusedOther = BackupStick::execute(other);
             assert(refusedOther.status == BackupOutcomeStatus::Failed
-                   && refusedOther.message.find("different stick") != std::string::npos);
+                   && refusedOther.message.find("is the backup of another stick (") != std::string::npos);
             assert(f.archiveNames() == namesBefore);
         }
         assert(backupStatusFromString("partial-skipped") == BackupStatus::PartialSkipped);

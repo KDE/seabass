@@ -18,11 +18,15 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "application/use_cases/archive_refusal.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/clone_stick_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
@@ -560,6 +564,235 @@ int main(int argc, char **argv)
         assert(endsWith(controller.archivePath(), "B.zip") && !fs::exists(a) && sha(b) == storedBSha
                && "an ordinary one is called after its name, as before");
         std::cout << "ok: opening the page renames no write-protected or linked backup\n";
+    }
+
+    // ---- only a backup that is certainly this stick's is updated or renamed (#243) ----
+    {
+        auto hardware = seabass::infrastructure::system::readStickHardwareInfo(seabass::pathToUtf8(stick), "MYSTICK");
+        const std::string mine = hardware.stickIdentifier;
+        // Linux has no legacy identifier for a scratch folder: the page is
+        // given one. A clone reads the folder itself.
+        const bool cloneKnowsLegacy = !hardware.legacyStickIdentifier.empty();
+        if (!cloneKnowsLegacy) {
+            hardware.legacyStickIdentifier = "MYSTICK-1000";
+        }
+        const std::string legacy = hardware.legacyStickIdentifier;
+        StickBackupController::setStickReaderForTesting([hardware](const QString &) { return hardware; });
+        const fs::path dir = scratch / "Certain";
+        const fs::path usual = dir / "MYSTICK.zip";
+        const fs::path moved = dir / "moved.zip";
+        const fs::path named = dir / "GIG.zip";
+        // `other` is the spare stick here: another library, the same label.
+        const auto make = [&](const fs::path &root, const fs::path &archive, const std::string &identifier,
+                              const std::string &name) {
+            BackupStickOptions options;
+            options.stickRoot = root;
+            options.archivePath = archive;
+            options.stickIdentifier = identifier;
+            options.stickLabel = "MYSTICK";
+            options.userName = name;
+            assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+        };
+        const auto identifierOf = [](const fs::path &archive) {
+            return fs::exists(archive) ? RestoreStickBackup::describe(archive).stickIdentifier : std::string("no such backup");
+        };
+        const auto archives = [&] { return ManageStickBackups::list(dir, {}).size(); };
+        // Every case runs, so a failure says which ones.
+        int failures = 0;
+        const auto expect = [&failures](bool ok, const std::string &what) {
+            std::cout << (ok ? "ok: " : "FAILED: ") << what << "\n";
+            failures += ok ? 0 : 1;
+        };
+        // A page of its own for each visit, as in the app.
+        struct Visit
+        {
+            StickBackupController page;
+            int previews = 0;
+        };
+        const auto visit = [&](bool wait = true) {
+            auto v = std::make_unique<Visit>();
+            QObject::connect(&v->page, &StickBackupController::previewChanged, [count = &v->previews] { ++*count; });
+            v->page.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
+            if (wait) {
+                settle(v->page, v->previews);
+            }
+            return v;
+        };
+        const auto backUp = [](Visit &v) {
+            v.page.backUp();
+            settle(v.page, v.previews);
+        };
+        QString cloneMessage;
+        const auto clone = [&] {
+            const fs::path target = scratch / "CERTAIN TARGET";
+            fs::remove_all(target, ec);
+            fs::create_directories(target);
+            seabass::gui::CloneStickController controller;
+            const auto wait = [&controller] {
+                for (int i = 0; i < 3000 && controller.busy(); ++i) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents);
+                    QThread::msleep(10);
+                }
+                assert(!controller.busy());
+            };
+            controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
+                                 pathToQString(target), QStringLiteral("TARGET"), pathToQString(dir));
+            wait();
+            controller.start(false);
+            wait();
+            cloneMessage = controller.result().value("message").toString();
+            return fs::exists(target / "Contents" / "a.mp3");
+        };
+
+        const std::vector<std::pair<std::string, std::string>> weak{{"no identifier", ""}, {"the old identifier", legacy}};
+        for (const auto &[what, identifier] : weak) {
+            make(other, moved, identifier, "GIG");
+            const QByteArray movedSha = sha(moved);
+            {
+                const auto v = visit();
+                expect(sha(moved) == movedSha && !fs::exists(named), what + ", another file name: not renamed");
+                expect(endsWith(v->page.archivePath(), "MYSTICK.zip") && !v->page.lastBackup().value("exists").toBool()
+                           && v->page.lastBackup().value("keptArchiveName").toString() == QStringLiteral("moved.zip")
+                           && v->page.lastBackup().value("keptMayBeAnotherSticks").toBool(),
+                       what + ", another file name: the page names it and starts a new one");
+                backUp(*v);
+                expect(sha(moved) == movedSha, what + ", another file name: not updated");
+                expect(identifierOf(usual) == mine, what + ", another file name: this stick has its own backup");
+            }
+            expect(endsWith(visit()->page.archivePath(), "MYSTICK.zip") && archives() == 2,
+                   what + ", another file name: the next visit finds the new one");
+            fs::remove_all(dir, ec);
+
+            make(other, moved, identifier, "GIG");
+            const QByteArray beforeClone = sha(moved);
+            expect(clone() && sha(moved) == beforeClone && identifierOf(usual) == mine,
+                   what + ", another file name: a clone leaves it alone");
+            fs::remove_all(dir, ec);
+
+            // This stick's own old backup under the usual file name: updated
+            // as ever. Only then is it called after its name, or the next
+            // visit would not know it.
+            make(stick, usual, identifier, "GIG");
+            writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
+            {
+                const auto v = visit();
+                expect(fs::exists(usual) && !fs::exists(named), what + ", the usual file name: not renamed yet");
+                expect(v->page.sinceLastBackup().value("added").toLongLong() == 1, what + ", the usual file name: an update");
+            }
+            {
+                const auto v = visit();
+                expect(v->page.lastBackup().value("exists").toBool(), what + ", the usual file name: still found a visit later");
+                backUp(*v);
+                expect(identifierOf(named) == mine && archives() == 1,
+                       what + ", the usual file name: updated, and then called after its name");
+            }
+            fs::remove(stick / "Contents" / "new.mp3");
+            fs::remove_all(dir, ec);
+
+            // This stick's certain one beside a <label>.zip that may be
+            // another's: that one is updated.
+            make(other, usual, identifier, "MYSTICK");
+            make(stick, named, mine, "GIG");
+            writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
+            {
+                const QByteArray usualSha = sha(usual);
+                const auto v = visit();
+                expect(endsWith(v->page.archivePath(), "GIG.zip"), what + ", the usual file name: the certain one goes first");
+                backUp(*v);
+                expect(sha(usual) == usualSha && archives() == 2, what + ", the usual file name: not touched beside it");
+            }
+            fs::remove(stick / "Contents" / "new.mp3");
+            fs::remove_all(dir, ec);
+
+            // From "(2)" on, the name says nothing about the stick.
+            make(other, usual, "uuid-SPARE", "MYSTICK");
+            make(other, dir / "MYSTICK (2).zip", identifier, "MYSTICK");
+            {
+                const QByteArray secondSha = sha(dir / "MYSTICK (2).zip");
+                const auto v = visit();
+                expect(endsWith(v->page.archivePath(), "MYSTICK (3).zip")
+                           && v->page.lastBackup().value("keptArchiveName").toString() == QStringLiteral("MYSTICK (2).zip"),
+                       what + ", MYSTICK (2).zip: named, and a new one started");
+                backUp(*v);
+                expect(sha(dir / "MYSTICK (2).zip") == secondSha && identifierOf(dir / "MYSTICK (3).zip") == mine,
+                       what + ", MYSTICK (2).zip: not updated");
+                expect(endsWith(visit()->page.archivePath(), "MYSTICK (3).zip"), what + ", MYSTICK (2).zip: found next visit");
+            }
+            fs::remove_all(dir, ec);
+
+            if (!identifier.empty() && !cloneKnowsLegacy) {
+                continue;
+            }
+            make(stick, usual, identifier, "GIG");
+            writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
+            visit();
+            expect(clone() && archives() == 1 && identifierOf(usual) == mine,
+                   what + ", the usual file name: a clone updates it, also after a visit to this page");
+            fs::remove(stick / "Contents" / "new.mp3");
+            fs::remove_all(dir, ec);
+        }
+
+        // Another stick with this name, and this stick's own beside it.
+        make(other, dir / "another.zip", "uuid-SPARE", "another");
+        make(other, dir / "before.zip", "", "before");
+        const QByteArray anotherSha = sha(dir / "another.zip");
+        const QByteArray beforeSha = sha(dir / "before.zip");
+        make(stick, named, mine, "GIG");
+        writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
+        {
+            const auto v = visit();
+            expect(endsWith(v->page.archivePath(), "GIG.zip"), "this stick's identifier: found under any file name");
+            backUp(*v);
+            expect(v->page.sinceLastBackup().value("added").toLongLong() == 0 && archives() == 3
+                       && sha(dir / "another.zip") == anotherSha && sha(dir / "before.zip") == beforeSha,
+                   "this stick's identifier: updated, the same-named sticks' backups untouched");
+
+            // Another backup has the file by the time of the next run.
+            make(other, moved, "", "GIG");
+            fs::rename(moved, named);
+            const QByteArray swapped = sha(named);
+            backUp(*v);
+            expect(sha(named) == swapped, "found by its identifier, exchanged since: not updated");
+            expect(v->page.errorMessage()
+                       == QStringLiteral("GIG.zip may be the backup of another stick, so it was not updated. "
+                                         "Back this stick up under another name."),
+                   "found by its identifier, exchanged since: said on the page");
+            expect(endsWith(v->page.archivePath(), "MYSTICK.zip") && v->page.nameCollidedWith().isEmpty(),
+                   "found by its identifier, exchanged since: the next run has a name of its own");
+        }
+        fs::remove(stick / "Contents" / "new.mp3");
+        fs::remove_all(dir, ec);
+
+        // Back Up Now before the page has finished looking at the stick.
+        {
+            const auto v = visit(false);
+            backUp(*v);
+            expect(identifierOf(usual) == mine, "started at once: the backup has this stick's identifier");
+        }
+        fs::remove_all(dir, ec);
+        make(other, usual, "uuid-SPARE", "MYSTICK");
+        {
+            const QByteArray spareSha = sha(usual);
+            const auto v = visit(false);
+            backUp(*v);
+            expect(sha(usual) == spareSha, "started at once: another stick's backup is not updated");
+            expect(v->page.errorMessage()
+                       == QStringLiteral("MYSTICK.zip is the backup of another stick (MYSTICK), so it was not updated. "
+                                         "Back this stick up under another name."),
+                   "started at once: said on the page");
+            expect(endsWith(v->page.archivePath(), "MYSTICK (2).zip"), "started at once: the next run has a name of its own");
+        }
+        // The way out a clone offers for that: the file makes way.
+        fs::remove_all(dir, ec);
+        make(other, usual, "uuid-SPARE", "MYSTICK");
+        expect(!clone() && cloneMessage
+                   == QStringLiteral("MYSTICK.zip is the backup of another stick (MYSTICK), so it was not updated. Give that "
+                                     "file another name in the backup folder, then clone again. The target was not touched."),
+               "a clone onto another stick's backup: refused, with what helps");
+        fs::rename(usual, dir / "SPARE.zip");
+        expect(clone() && identifierOf(usual) == mine, "a clone after that: done");
+        StickBackupController::setStickReaderForTesting({});
+        assert(failures == 0);
     }
 
     fs::remove_all(scratch, ec);

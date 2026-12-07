@@ -220,6 +220,10 @@ private:
     QString m_nameCollidedWith;
     QString m_collidedArchivePath;
     std::string m_collidedStickIdentifier;
+    // The archive the page took because it has this stick's identifier,
+    // whatever its file name: see BackupStickOptions::currentIdentifierOnly.
+    // Empty when the path is the stick's label or a typed name.
+    QString m_adoptedArchivePath;
     // True once a name was typed: the archive is then the one that name
     // points at, and nothing else. Until then the page targets the
     // stick's label and adopts this stick's backup wherever the folder
