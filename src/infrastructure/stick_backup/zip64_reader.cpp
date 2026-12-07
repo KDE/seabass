@@ -456,6 +456,26 @@ std::string Zip64Reader::readEntryToString(std::size_t index) const
     return out;
 }
 
+std::size_t Zip64Reader::readEntryData(std::size_t index, std::span<std::byte> out) const
+{
+    const CentralEntry &entry = m_entries.at(index);
+    // A deflated entry's raw bytes are compressed, not the file's header,
+    // so there is nothing to read here: 0, and the caller must not look
+    // at `out` at all.
+    if (entry.method != MethodStore) {
+        return 0;
+    }
+    // Never read past the entry's own data: a short entry must not pull in
+    // the next entry's bytes (or the central directory's) to fill `out`.
+    const std::size_t take =
+        static_cast<std::size_t>(std::min<std::uint64_t>(out.size(), std::min<std::uint64_t>(entry.size, entry.compressedSize)));
+    if (take == 0) {
+        return 0;
+    }
+    m_file->readAt(dataOffset(index), out.subspan(0, take));
+    return take;
+}
+
 bool Zip64Reader::verifyCrc(std::size_t index) const
 {
     std::uint32_t crc = 0;

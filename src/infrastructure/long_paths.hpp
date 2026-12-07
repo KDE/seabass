@@ -111,6 +111,20 @@ bool isRealFolder(const std::filesystem::path &path, std::error_code &ec) noexce
 // regular file.
 bool isLink(const std::filesystem::path &path, std::error_code &ec) noexcept;
 
+// A symlink or a junction, and nothing else: on Windows the reparse tag
+// is read, so a OneDrive placeholder or a deduplicated file, which are
+// reparse points too, is not one; elsewhere a symlink. Never throws;
+// `ec` is set, and the answer false, only when the system could not say
+// (a missing path is not one, without an error).
+bool isSymlinkOrJunction(const std::filesystem::path &path, std::error_code &ec) noexcept;
+
+// Whether this user may not write the file at `path`: on Windows its
+// read-only attribute, elsewhere access(W_OK) (its mode, or a read-only
+// mount). POSIX follows a link; Windows answers for the link itself. Ask
+// isSymlinkOrJunction() first where the link matters. Never throws; `ec` is set, and
+// the answer false, only when the system could not say.
+bool isWriteProtectedFile(const std::filesystem::path &path, std::error_code &ec) noexcept;
+
 // Deletes `path` and everything under it, deepest first, reaching every
 // entry through longPathSafe() and listing through DirectoryReader.
 // Returns how many entries were removed.

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -26,6 +27,23 @@ bool withinWindow(std::int64_t a, std::int64_t b)
 bool plausibleZoneShift(std::int64_t delta)
 {
     return delta != 0 && std::llabs(delta) <= MaxShiftSeconds && delta % ShiftQuantumSeconds == 0;
+}
+
+bool endsWith(std::string_view text, std::string_view suffix)
+{
+    return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// A `-wal` / `-journal` sidecar of `mainName`.
+bool isSidecarOf(std::string_view name, std::string_view mainName)
+{
+    for (const std::string_view suffix : {std::string_view("-wal"), std::string_view("-journal")}) {
+        if (name.size() == mainName.size() + suffix.size() && name.substr(0, mainName.size()) == mainName
+            && name.substr(mainName.size()) == suffix) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // 1980-01-01T00:00:00Z, the FAT epoch: the floor a FAT or exFAT driver
@@ -86,6 +104,15 @@ DiffResult diffTreeAgainstManifest(const TreeWalk &tree, const BackupManifest *p
     for (const ManifestRow &row : previous->rows) {
         rows.emplace(pathCompareKey(row.path), &row);
     }
+    // Mains whose archive entry was rewritten after capture (a vacuum):
+    // their sidecar rows were dropped with the sidecar entries, so a
+    // stick-side `-wal` / `-journal` of one of these is not a new file.
+    std::unordered_set<std::string> rewrittenMains;
+    for (const ManifestRow &row : previous->rows) {
+        if (row.stickSize != 0) {
+            rewrittenMains.insert(pathCompareKey(row.path));
+        }
+    }
 
     // First pass: classify, but hold back size-matched files whose mtime
     // moved so the uniform-shift check can look at them together.
@@ -104,6 +131,24 @@ DiffResult diffTreeAgainstManifest(const TreeWalk &tree, const BackupManifest *p
         seenIsDirectory.emplace(key, entry.isDirectory);
         auto it = rows.find(key);
         if (it == rows.end() || (it->second->kind == ManifestRow::Kind::Directory) != entry.isDirectory) {
+            // A sidecar whose main file's row was rewritten in the archive
+            // (a vacuum folded the log into the main file and dropped the
+            // sidecar entry and its row): not added, and not removed
+            // either -- whether the stick's set is unchanged is the
+            // fingerprint's question, asked where database sets are
+            // classified, not the stat's.
+            bool droppedSidecar = false;
+            if (!entry.isDirectory) {
+                for (const std::string &main : rewrittenMains) {
+                    if (isSidecarOf(key, main)) {
+                        droppedSidecar = true;
+                        break;
+                    }
+                }
+            }
+            if (droppedSidecar) {
+                continue;
+            }
             result.added.push_back(&entry);
             result.bytesToRead += entry.isDirectory ? 0 : entry.size;
             continue;
@@ -113,15 +158,19 @@ DiffResult diffTreeAgainstManifest(const TreeWalk &tree, const BackupManifest *p
             result.unchanged.push_back(&entry);
             continue;
         }
-        if (row.size != entry.size) {
+        // A rewritten row's size and mtime describe the archive's bytes;
+        // the stick is compared against the stick-side stat it carries.
+        const std::uint64_t recordedSize = row.stickSize != 0 ? row.stickSize : row.size;
+        const std::int64_t recordedMtime = row.stickMtimeUnix != 0 ? row.stickMtimeUnix : row.mtimeUnix;
+        if (recordedSize != entry.size) {
             result.changed.push_back(&entry);
             result.bytesToRead += entry.size;
             continue;
         }
-        if (withinWindow(row.mtimeUnix, entry.mtimeUnix)) {
+        if (withinWindow(recordedMtime, entry.mtimeUnix)) {
             ++sizeMatched;
             result.unchanged.push_back(&entry);
-        } else if (mtimeMatchesRecorded(row.mtimeUnix, entry.mtimeUnix)) {
+        } else if (mtimeMatchesRecorded(recordedMtime, entry.mtimeUnix)) {
             // Both stamps at the FAT epoch's floor. Left out of
             // sizeMatched deliberately: a file pinned to the floor
             // cannot move with the rest when a stick crosses a timezone,
@@ -133,7 +182,7 @@ DiffResult diffTreeAgainstManifest(const TreeWalk &tree, const BackupManifest *p
             result.unchanged.push_back(&entry);
         } else {
             ++sizeMatched;
-            sizeMatchedButMoved.push_back({&entry, entry.mtimeUnix - row.mtimeUnix});
+            sizeMatchedButMoved.push_back({&entry, entry.mtimeUnix - recordedMtime});
         }
     }
 

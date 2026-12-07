@@ -4,15 +4,46 @@
 
 #include "infrastructure/stick_backup/archive_recovery.hpp"
 
+#include <optional>
 #include <string>
 
 #include "infrastructure/stick_backup/archive_journal.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 
 namespace seabass::infrastructure::stick_backup
 {
+
+namespace
+{
+
+// Whether the archive, as it stands, carries a manifest in a format
+// version this Seabass does not know. One that cannot be read that far
+// (a torn central directory) answers false: nothing says it is newer.
+bool manifestFromNewerSeabass(const ArchiveFile &archive)
+{
+    std::optional<Zip64Reader> reader = Zip64Reader::tryOpen(archive, nullptr);
+    if (!reader) {
+        return false;
+    }
+    std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);
+    if (!manifestIndex) {
+        return false;
+    }
+    std::string parseError;
+    try {
+        if (BackupManifest::parse(reader->readEntryToString(*manifestIndex), &parseError)) {
+            return false;
+        }
+    } catch (const ArchiveFormatError &) {
+        return false;
+    }
+    return isUnsupportedManifestVersion(parseError);
+}
+
+}  // namespace
 
 RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
 {
@@ -41,9 +72,13 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
         return outcome;
     }
 
+    outcome.detail = error;
+    if (manifestFromNewerSeabass(archive)) {
+        outcome.action = RecoveryOutcome::Action::RefusedNewerVersion;
+        return outcome;
+    }
     outcome.truncatedFrom = archive.size();
     outcome.truncatedTo = record.preLength;
-    outcome.detail = error;
     archive.truncate(record.preLength);
     archive.barrier();
 

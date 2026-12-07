@@ -129,7 +129,8 @@ void ArchiveUpdater::abort()
     m_state = State::Aborted;
 }
 
-bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error)
+bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error,
+                       const application::CancellationToken *cancel)
 {
     auto fail = [error](std::string message) {
         if (error != nullptr) {
@@ -148,6 +149,9 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
     }
     for (std::size_t i = 0; i < reader->entries().size(); ++i) {
         const CentralEntry &entry = reader->entries()[i];
+        if (cancel != nullptr && cancel->cancelled()) {
+            return fail("cancelled");
+        }
         try {
             // Every entry's local header is checked against its CD record
             // (cheap, no data read): the CD is rewritten on every update,

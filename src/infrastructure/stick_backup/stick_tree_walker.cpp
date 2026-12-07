@@ -58,6 +58,12 @@ struct WalkLevel
 
 }  // namespace
 
+bool isRestoreLeftover(std::string_view relativePath)
+{
+    const std::string_view name = lastComponent(relativePath);
+    return engine::endsWith(name, RestoreTempSuffix) || name.find(RestoreAsideSuffix) != std::string_view::npos;
+}
+
 bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory)
 {
     std::string_view first = firstComponent(relativePath);
@@ -72,7 +78,10 @@ bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory)
     if (relativePath == WriteLockPath || relativePath == BrowsedBackupMarker || relativePath == RestoredDatabasesPath) {
         return true;
     }
-    return !isDirectory && engine::isSqliteShmFile(lastComponent(relativePath));
+    if (isDirectory) {
+        return false;
+    }
+    return engine::isSqliteShmFile(lastComponent(relativePath)) || isRestoreLeftover(relativePath);
 }
 
 std::int64_t toUnixSeconds(fs::file_time_type time)
@@ -171,6 +180,9 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         }
         const bool isDirectory = fs::is_directory(linkStatus);
         if (isExcludedFromBackup(relative, isDirectory)) {
+            if (!isDirectory && fs::is_regular_file(linkStatus) && isRestoreLeftover(relative)) {
+                walk.restoreLeftovers.push_back(relative);
+            }
             continue;
         }
         if (!isDirectory && !fs::is_regular_file(linkStatus)) {

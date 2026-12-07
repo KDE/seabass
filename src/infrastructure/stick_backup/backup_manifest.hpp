@@ -79,6 +79,14 @@ struct ManifestRow
     // complete. A restore that writes 4 MB of a 9 MB track over a good
     // copy, silently, is the failure this exists to prevent.
     std::uint64_t salvagedFromSize = 0;
+    // The stick-side size and mtime of a database whose archive entry was
+    // rewritten after capture (by a vacuum): `size` and `mtimeUnix` then
+    // describe the archive's bytes, and these describe the stick's file,
+    // so the stat diff can still carry a stick database that has not
+    // changed since. Zero: the row describes the stick as it was captured,
+    // which is every row except a rewritten one.
+    std::uint64_t stickSize = 0;
+    std::int64_t stickMtimeUnix = 0;
 };
 
 // One run's worth of "what this update did", kept so a backup can say
@@ -113,6 +121,21 @@ struct GenerationRow
 // being present, so losing the tail costs only the display.
 inline constexpr std::size_t MaxGenerationRows = 50;
 
+// What parse() says, at the start of its error, about a manifest written
+// in a format version this Seabass does not know: one a newer Seabass
+// wrote. Not damage, and never to be reported as such.
+inline constexpr std::string_view UnsupportedManifestVersionError = "unsupported manifest version";
+
+inline bool isUnsupportedManifestVersion(std::string_view parseError)
+{
+    return parseError.substr(0, UnsupportedManifestVersionError.size()) == UnsupportedManifestVersionError;
+}
+
+// What a person is told about such a backup, wherever it is opened: it is
+// whole, only too new, so nothing suggests deleting it.
+inline constexpr std::string_view NewerSeabassBackupMessage =
+    "This backup was made by a newer Seabass. Update Seabass to use it.";
+
 // The archive's own index of what it holds, written as the last entry
 // before the central directory on every update. It is the integrity
 // layer ZIP lacks: the central directory has no checksum of its own, so
@@ -123,9 +146,9 @@ inline constexpr std::size_t MaxGenerationRows = 50;
 // Format: tab-separated text, one row per line, so it stays readable via
 // `unzip -p backup.zip SEABASS-MANIFEST.tsv` and needs no JSON library.
 //
-//   seabass-stick-manifest<TAB>1<TAB>stickIdentifier<TAB>label<TAB>status<TAB>createdAtUnix[<TAB>libraryFingerprint[<TAB>sourceReadOnly[<TAB>userName]]]
+//   seabass-stick-manifest<TAB>version<TAB>stickIdentifier<TAB>label<TAB>status<TAB>createdAtUnix[<TAB>libraryFingerprint[<TAB>sourceReadOnly[<TAB>userName]]]
 //   g<TAB>createdAtUnix<TAB>status<TAB>added<TAB>changed<TAB>removed<TAB>bytesRead<TAB>userName
-//   f<TAB>path<TAB>size<TAB>mtimeUnix<TAB>crc32hex<TAB>sha256hex<TAB>extra
+//   f<TAB>path<TAB>size<TAB>mtimeUnix<TAB>crc32hex<TAB>sha256hex<TAB>extra[<TAB>salvagedFromSize[<TAB>stickSize<TAB>stickMtimeUnix]]
 //   d<TAB>path<TAB>0<TAB>mtimeUnix<TAB><TAB><TAB>
 //   ...
 //   #sha256<TAB>hex-of-everything-above
@@ -134,7 +157,16 @@ inline constexpr std::size_t MaxGenerationRows = 50;
 // three characters that could break the row grammar.
 struct BackupManifest
 {
-    static constexpr int FormatVersion = 1;
+    // Version 2 added the stick-side stat (fields nine and ten of an `f`
+    // row) a vacuum writes on the rows it rewrote. A manifest is written
+    // as version 2 only when a row carries it, and as version 1 otherwise,
+    // so a backup that was never vacuumed stays readable by Seabass 1.0.x;
+    // a vacuumed one is refused there as an unsupported version, not as a
+    // malformed manifest. Both versions are read.
+    static constexpr int FormatVersion = 2;
+    static constexpr int FormatVersionWithoutStickStat = 1;
+    // The version serialize() writes for this manifest.
+    int formatVersion() const;
 
     std::string stickIdentifier;
     std::string stickLabel;

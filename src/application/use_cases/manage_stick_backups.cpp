@@ -8,6 +8,7 @@
 #include <memory>
 #include <system_error>
 
+#include "application/use_cases/vacuum_stick_backup.hpp"
 #include "domain/library_fingerprint.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -41,7 +42,9 @@ std::vector<ManagedStickBackup> ManageStickBackups::list(const fs::path &directo
     if (directory.empty()) {
         return backups;
     }
-    for (StickBackupDescription &description : RestoreStickBackup::describeAll(directory)) {
+    // The vacuum figure comes from the archive describeAll() already has
+    // open, through the same settled view, not from a second open.
+    for (StickBackupDescription &description : RestoreStickBackup::describeAll(directory, true)) {
         ManagedStickBackup backup;
         backup.isCurrentStick = samePath(description.archivePath, currentArchive);
         if (description.error.empty()) {
@@ -49,6 +52,8 @@ std::vector<ManagedStickBackup> ManageStickBackups::list(const fs::path &directo
                 backup.trackCount = fingerprint->trackCount;
                 backup.playlistCount = fingerprint->playlistCount;
             }
+            backup.vacuumReclaimableBytes = description.vacuumReclaimableBytes;
+            backup.vacuumSuggested = description.vacuumSuggested;
         }
         backup.description = std::move(description);
         backups.push_back(std::move(backup));
@@ -76,7 +81,7 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
     } catch (const infrastructure::backup::StickBusyError &) {
         result.status = DeleteStickBackupResult::Status::Busy;
         result.message = "Something is writing to " + pathToUtf8(archivePath.filename())
-            + " right now (a backup, a restore or a compaction). Delete it once that has finished.";
+            + " right now (a backup, a restore, a compaction or a vacuum). Delete it once that has finished.";
         return result;
     } catch (const std::exception &e) {
         result.message = std::string("Could not lock the backup to delete it: ") + e.what();
@@ -89,9 +94,13 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
         return result;
     }
     // The journal goes too: left behind, the next backup under this name
-    // would try to recover an archive that is no longer there.
+    // would try to recover an archive that is no longer there. The vacuum's
+    // leftovers go with it: a .vacuuming copy that never got renamed over
+    // and a .vacuum-work folder from a run that stopped part-way.
     std::error_code ignored;
     fs::remove(infrastructure::stick_backup::journal::journalPathFor(archivePath), ignored);
+    fs::remove(VacuumStickBackup::temporaryPathFor(archivePath), ignored);
+    fs::remove_all(VacuumStickBackup::workingPathFor(archivePath), ignored);
     // The lock file stays. Removing a lock file is how two writers end up
     // holding "the" lock at once -- one on the unlinked file, one on a new
     // one -- and on Windows a held lock file cannot be removed at all. The

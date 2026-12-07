@@ -3,13 +3,12 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/local/browsed_backup_root.hpp"
+#include "application/human_bytes.hpp"
 #include "application/use_cases/backup_stick.hpp"
 
 #include <algorithm>
 #include <ctime>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
 #include <map>
 #include <set>
 #include <system_error>
@@ -40,26 +39,6 @@ namespace engine = infrastructure::engine;
 
 namespace
 {
-
-// Byte counts in a message a person reads: "26.0 GiB", not 27917287424.
-std::string humanBytes(std::uint64_t bytes)
-{
-    static constexpr const char *Units[] = {"bytes", "KiB", "MiB", "GiB", "TiB"};
-    double value = static_cast<double>(bytes);
-    int unit = 0;
-    while (value >= 1024.0 && unit < 4) {
-        value /= 1024.0;
-        ++unit;
-    }
-    std::ostringstream out;
-    if (unit == 0) {
-        out << bytes << ' ' << Units[0];
-    } else {
-        out << std::fixed << std::setprecision(1) << value << ' ' << Units[unit];
-    }
-    return out.str();
-}
-
 
 std::int64_t nowUnix()
 {
@@ -259,7 +238,11 @@ struct OpenedArchive
         std::string manifestError;
         manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
         if (!manifest) {
-            error = "the existing backup archive's manifest is damaged: " + manifestError + WayOut;
+            // A newer Seabass's backup is not damaged: deleting it, which
+            // the way out says, would throw a whole backup away.
+            error = isUnsupportedManifestVersion(manifestError)
+                ? std::string(NewerSeabassBackupMessage)
+                : "the existing backup archive's manifest is damaged: " + manifestError + WayOut;
             return false;
         }
         for (const ManifestRow &row : manifest->rows) {
@@ -343,9 +326,17 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         if (row == opened.rowsByPath.end() || row->second->extra != fingerprint->toHex()) {
             carried = false;
         }
+        // A main file whose row the archive rewrote (a vacuum) carries the
+        // stick-side stat and was compared against it by the diff; its
+        // sidecar rows were dropped with the sidecar entries, so they have
+        // no stat of their own to be unchanged by -- the fingerprint above
+        // covers them (the WAL's size and salts are in it).
+        const bool mainRewritten = row != opened.rowsByPath.end() && row->second->stickSize != 0;
         for (const std::string &member : members) {
-            if (unchangedPaths.count(member) == 0) {
-                carried = false;
+            if (!mainRewritten || member == entry.relativePath) {
+                if (unchangedPaths.count(member) == 0) {
+                    carried = false;
+                }
             }
         }
         for (const char *suffix : {"-wal", "-journal"}) {

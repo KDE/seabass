@@ -660,10 +660,13 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_backup/restored_databases.cpp
     src/infrastructure/stick_backup/library_catalog_mtime.cpp
     src/infrastructure/stick_backup/archive_compactor.cpp
+    src/infrastructure/stick_backup/archive_vacuum.cpp
     src/infrastructure/stick_backup/restore_path_sanitizer.cpp
     src/infrastructure/engine/engine_restore_check.cpp
     src/application/use_cases/backup_stick.cpp
+    src/application/use_cases/archive_rewrite.cpp
     src/application/use_cases/compact_stick_backup.cpp
+    src/application/use_cases/vacuum_stick_backup.cpp
     src/application/use_cases/restore_stick_backup.cpp
     src/application/use_cases/clone_stick.cpp
     src/application/use_cases/fill_missing_durations.cpp
@@ -745,7 +748,10 @@ add_library(seabass_core_testing STATIC
     src/application/use_cases/clean_up_recordings.cpp
     src/application/use_cases/keep_recording.cpp
     src/application/use_cases/fill_file_sizes.cpp
+    src/application/use_cases/archive_rewrite.cpp
     src/application/use_cases/compact_stick_backup.cpp
+    src/application/use_cases/vacuum_stick_backup.cpp
+    src/application/use_cases/manage_stick_backups.cpp
     src/application/use_cases/restore_stick_backup.cpp
     src/application/use_cases/plan_engine_update.cpp
     src/application/use_cases/copy_beat_grids.cpp
@@ -772,6 +778,7 @@ add_library(seabass_core_testing STATIC
     src/domain/tracks_in_no_playlist.cpp
     src/domain/cue_beat_alignment.cpp
     src/domain/playlist_tracks_deletion.cpp
+    src/domain/library_fingerprint.cpp
     src/domain/moved_files.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
@@ -834,6 +841,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/rekordbox/pdb_row_writer.cpp
     src/infrastructure/rekordbox/rekordbox_cue_writer.cpp
     src/infrastructure/stick_backup/archive_compactor.cpp
+    src/infrastructure/stick_backup/archive_vacuum.cpp
     src/infrastructure/stick_backup/backup_manifest.cpp
     src/infrastructure/stick_backup/posix_archive_file.cpp
     src/infrastructure/stick_backup/restore_path_sanitizer.cpp
@@ -6069,6 +6077,12 @@ target_link_libraries(backup_archive_compaction_test PRIVATE seabass_core_testin
 target_include_directories(backup_archive_compaction_test PRIVATE src)
 target_link_libraries(backup_archive_compaction_test PRIVATE ZLIB::ZLIB)
 add_test(NAME backup_archive_compaction_test COMMAND backup_archive_compaction_test)
+
+add_executable(backup_archive_vacuum_test tests/backup_archive_vacuum_test.cpp)
+target_link_libraries(backup_archive_vacuum_test PRIVATE seabass_core_testing)
+target_include_directories(backup_archive_vacuum_test PRIVATE src)
+target_link_libraries(backup_archive_vacuum_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_archive_vacuum_test COMMAND backup_archive_vacuum_test)
 
 add_executable(backup_restore_test tests/backup_restore_test.cpp)
 target_link_libraries(backup_restore_test PRIVATE seabass_core_testing)

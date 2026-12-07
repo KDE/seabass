@@ -61,11 +61,13 @@ TestCase {
             totalBytes: 28 * 1024 * 1024 * 1024,
             listing: false,
             deleting: false,
+            vacuuming: false,
             errorMessage: "",
             statusMessage: "",
             calls: [],
             refresh: function() { this.calls.push("refresh"); },
             deleteBackup: function(path) { this.calls.push("delete:" + path); },
+            vacuumBackup: function(path) { this.calls.push("vacuum:" + path); },
             browsedArchiveFor: function(root) { return root === "/cache/main" ? "/home/u/Backups/MAIN.zip" : ""; },
             isOpen: function(path) { return this.openArchivePaths.indexOf(path) >= 0; },
         };
@@ -129,6 +131,23 @@ TestCase {
         compare(findChild(broken, "browseButton").enabled, false, "an unreadable backup cannot be browsed");
         compare(findChild(broken, "deleteButton").enabled, true, "but it can be deleted");
         saveScreenshot(page, "manage-backups");
+    }
+
+    // A backup a newer Seabass wrote is whole: the row says so in its own
+    // words, not "Cannot be read", and not in the colour of damage.
+    function test_newerSeabassBackupIsNotCalledDamaged() {
+        const list = backups();
+        list[2].error = "This backup was made by a newer Seabass. Update Seabass to use it.";
+        list[2].newerVersion = true;
+        const page = makePage(makeController({backups: list}));
+        const newer = findChild(row(page, 2), "backupError");
+        compare(newer.visible, true);
+        verify(newer.text.indexOf("This backup was made by a newer Seabass.") === 0, newer.text);
+        verify(newer.text.indexOf("Cannot be read") < 0, newer.text);
+        verify(!Qt.colorEqual(newer.color, Theme.danger), "not shown as damage");
+        const broken = findChild(row(makePage(makeController()), 2), "backupError");
+        verify(broken.text.indexOf("Cannot be read: no manifest") === 0, broken.text);
+        verify(Qt.colorEqual(broken.color, Theme.danger), "damage is still shown as damage");
     }
 
     // A backup copied under a new name keeps its old stick's label inside:
@@ -259,6 +278,135 @@ TestCase {
         mouseClick(findChild(row(page, 0), "browseButton"));
         compare(spy.count, 1);
         compare(spy.signalArguments[0][0], "/home/u/Backups/MAIN.zip");
+    }
+
+    // Vacuuming is offered only where it gains something: the row names
+    // the reclaimable space next to the size, and the action appears
+    // exactly there, not on a backup with nothing to reclaim. The action
+    // asks first, naming the backup and the size it should reclaim.
+    // A backup that is never vacuumed (write-protected, as the release
+    // rig keeps its references, or a link) offers no Vacuum, and says why
+    // in the warning colour.
+    function test_refusedBackupOffersNoVacuum() {
+        const list = backups();
+        list[0].vacuumReclaimableBytes = 2 * 1024 * 1024 * 1024;
+        list[0].vacuumRefusal = "This backup is write-protected, so it is not vacuumed.";
+        list[1].vacuumReclaimableBytes = 1024 * 1024;
+        list[1].vacuumRefusal = "";
+        const page = makePage(makeController({backups: list}));
+        const refused = row(page, 0);
+        compare(findChild(refused, "vacuumButton").visible, false, "never vacuumed: no action offered");
+        const reason = findChild(refused, "backupVacuumRefusal");
+        verify(reason !== null, "the reason is on the row");
+        compare(reason.visible, true);
+        compare(reason.text, "This backup is write-protected, so it is not vacuumed.");
+        verify(Qt.colorEqual(reason.color, Theme.warnIcon), "in the warning colour");
+        compare(findChild(row(page, 1), "vacuumButton").visible, true, "a writable backup still offers it");
+        compare(findChild(row(page, 1), "backupVacuumRefusal").visible, false);
+    }
+
+    // The real controller lists a linked backup under the file it points
+    // to; a vacuum asked for that row still sees the link, and is refused.
+    // The link is a file symlink, or the junction Windows makes when it
+    // refuses one; the second row forces that fallback through the test
+    // seam, so it runs everywhere (a folder symlink off Windows).
+    function test_realControllerRefusesALinkedBackup_data() {
+        return [{tag: "link", refuseFileLink: false}, {tag: "file link refused", refuseFileLink: true}];
+    }
+    function test_realControllerRefusesALinkedBackup(data) {
+        const made = controllerFixture.linkedBackupFolder(data.refuseFileLink);
+        compare(made.error, "", "could not make the linked folder");
+        console.log("linked backup: a " + made.kind
+                    + (made.fileLinkRefused.length > 0 ? " (file link refused: " + made.fileLinkRefused + ")" : ""));
+        if (data.refuseFileLink) {
+            verify(made.kind !== "file symlink", made.kind);
+        }
+        const link = made.folder + "/LINKED.zip";
+        const controller = createTemporaryObject(realControllerComponent, testCase);
+        let announced = 0;
+        controller.busyChanged.connect(function() { announced += 1; });
+        controller.backupDirectory = made.folder;
+        tryVerify(function() { return announced >= 2 && !controller.listing; }, 10000, "the listing lands");
+        let path = link;
+        if (made.kind === "file symlink") {
+            // The row's path, the file it points to: the case the
+            // controller must not hand on resolved.
+            compare(controller.backups.length, 1);
+            path = controller.backups[0].archivePath;
+        }
+        controller.vacuumBackup(path);
+        tryVerify(function() { return !controller.vacuuming; }, 10000);
+        compare(controller.statusMessage, "This backup is a link to another file, so it is not vacuumed.",
+                controller.errorMessage);
+        verify(controllerFixture.isLink(link), "the link is still a link");
+        compare(controllerFixture.fileText(made.target), "x", "what it points to is as it was");
+        compare(controllerFixture.removeLink(link), "", "the link is taken away");
+        verify(!controllerFixture.isLink(link));
+        compare(controllerFixture.fileText(made.target), "x", "and not what it points to");
+    }
+
+    function test_vacuumOfferedOnlyWhereItGains() {
+        const list = backups();
+        list[0].vacuumReclaimableBytes = 2 * 1024 * 1024 * 1024;
+        list[1].vacuumReclaimableBytes = 0;
+        const page = makePage(makeController({backups: list}));
+        const main = row(page, 0);
+        const spare = row(page, 1);
+        const broken = row(page, 2);
+        verify(findChild(main, "backupDetails").text.indexOf("2.0 GiB free by vacuuming") > 0,
+               findChild(main, "backupDetails").text);
+        verify(findChild(spare, "backupDetails").text.indexOf("vacuuming") < 0,
+               findChild(spare, "backupDetails").text);
+        compare(findChild(main, "vacuumButton").visible, true);
+        compare(findChild(spare, "vacuumButton").visible, false, "nothing to reclaim: no action offered");
+        compare(findChild(broken, "vacuumButton").visible, false, "unreadable: no action offered");
+        // While one vacuum runs, the action is off. (A fresh page: the
+        // plain-object controller cannot notify a binding of the change.)
+        const busy = makePage(makeController({backups: list, vacuuming: true}));
+        compare(findChild(row(busy, 0), "vacuumButton").enabled, false);
+    }
+
+    // "Vacuum..." asks first: the dialog names the backup and what it
+    // should reclaim, and only its accept starts the vacuum.
+    function test_vacuumAsksFirst() {
+        const list = backups();
+        list[0].vacuumReclaimableBytes = 2 * 1024 * 1024 * 1024;
+        const page = makePage(makeController({backups: list}));
+        mouseClick(findChild(row(page, 0), "vacuumButton"));
+        const dialog = findChild(page, "confirmVacuumDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.headline.indexOf("MAIN") >= 0, dialog.headline);
+        verify(dialog.headline.indexOf("2.0 GiB") > 0, "the expected reclaim is named: " + dialog.headline);
+        compare(page.controller.calls.filter(c => c.indexOf("vacuum:") === 0).length, 0,
+                "nothing is vacuumed before the confirmation");
+        saveScreenshot(page, "manage-backups-vacuum-confirm");
+        dialog.accept();
+        verify(page.controller.calls.indexOf("vacuum:/home/u/Backups/MAIN.zip") >= 0,
+               page.controller.calls.join(","));
+    }
+
+    // While a vacuum runs, every action on every row is off, exactly like
+    // a delete: Browse included, which pops the page and would leave the
+    // vacuum running against a browsed library the controller is tearing
+    // down.
+    function test_actionsDisabledWhileVacuuming() {
+        const list = backups();
+        list[0].vacuumReclaimableBytes = 2 * 1024 * 1024 * 1024;
+        const busy = makePage(makeController({backups: list, vacuuming: true}));
+        const main = row(busy, 0);
+        compare(findChild(main, "browseButton").enabled, false, "Browse off while vacuuming");
+        compare(findChild(main, "historyButton").enabled, false, "History off while vacuuming");
+        compare(findChild(main, "restoreButton").enabled, false, "Restore off while vacuuming");
+        compare(findChild(main, "vacuumButton").enabled, false, "a second Vacuum off while one runs");
+        compare(findChild(main, "deleteButton").enabled, false, "Delete off while vacuuming");
+
+        const calm = makePage(makeController({backups: list, vacuuming: false}));
+        const free = row(calm, 0);
+        compare(findChild(free, "browseButton").enabled, true);
+        compare(findChild(free, "historyButton").enabled, true);
+        compare(findChild(free, "restoreButton").enabled, true);
+        compare(findChild(free, "vacuumButton").enabled, true);
+        compare(findChild(free, "deleteButton").enabled, true);
     }
 
     // While the folder is being read the page shows the same overlay as

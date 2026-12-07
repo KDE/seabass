@@ -164,6 +164,12 @@ Page {
         if (backup.playlistCount >= 0) {
             parts.push(backup.playlistCount.toLocaleString(Qt.locale(), "f", 0) + " playlists");
         }
+        // What vacuuming would reclaim (SQLite free pages plus dead space
+        // in the archive), next to the size; only said when there is
+        // something to gain.
+        if (backup.vacuumReclaimableBytes > 0) {
+            parts.push(Theme.humanBytes(backup.vacuumReclaimableBytes) + " free by vacuuming");
+        }
         return parts.join("  ·  ");
     }
 
@@ -186,19 +192,34 @@ Page {
                 // about every stick's backups.
                 stickLabel: root.stickLabel
                 title: "Manage Backups"
-                backEnabled: root.controller.deleting !== true
+                backEnabled: root.controller.deleting !== true && root.controller.vacuuming !== true
                 onHomeRequested: root.StackView.view.pop(null)
                 onBackRequested: root.StackView.view.pop()
             }
             Item { Layout.fillWidth: true }
-            // A delete only; the listing has the overlay below.
+            // A delete or a vacuum only; the listing has the overlay below.
             SeabassBusyIndicator {
-                visible: root.controller.deleting === true
+                visible: root.controller.deleting === true || root.controller.vacuuming === true
                 running: visible
                 implicitWidth: 24
                 implicitHeight: 24
             }
         }
+    }
+
+    MessageDialog {
+        id: confirmVacuumDialog
+        objectName: "confirmVacuumDialog"
+        property var backup: ({})
+        title: "Vacuum This Backup?"
+        // The file by name, and what it should give back, since that is
+        // what is being asked for.
+        headline: "This compacts the databases in " + Theme.backupTitle(confirmVacuumDialog.backup.fileName || "")
+            + " (" + Theme.humanBytes(confirmVacuumDialog.backup.bytes) + ")"
+            + " and should reclaim about " + Theme.humanBytes(confirmVacuumDialog.backup.vacuumReclaimableBytes || 0) + "."
+        detailText: "A new archive is written and verified first, and only then replaces the old one, so the backup stays valid throughout. The stick itself is not touched."
+        acceptText: "Vacuum"
+        onAccepted: root.controller.vacuumBackup(confirmVacuumDialog.backup.archivePath)
     }
 
     MessageDialog {
@@ -376,11 +397,28 @@ Page {
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }
+                        // Something to reclaim, but never vacuumed: a
+                        // write-protected backup (the release rig's
+                        // references) or one reached through a link.
+                        Label {
+                            objectName: "backupVacuumRefusal"
+                            visible: backupRow.readable && (backupRow.modelData.vacuumRefusal || "").length > 0
+                            text: backupRow.modelData.vacuumRefusal || ""
+                            color: Theme.warnIcon
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
                         Label {
                             objectName: "backupError"
                             visible: !backupRow.readable
-                            text: "Cannot be read: " + backupRow.modelData.error + "  ·  " + Theme.humanBytes(backupRow.modelData.bytes)
-                            color: Theme.danger
+                            // A newer Seabass's backup is whole: its own
+                            // sentence, not "Cannot be read", and not in
+                            // the colour of damage.
+                            text: (backupRow.modelData.newerVersion === true
+                                       ? backupRow.modelData.error
+                                       : "Cannot be read: " + backupRow.modelData.error)
+                                  + "  ·  " + Theme.humanBytes(backupRow.modelData.bytes)
+                            color: backupRow.modelData.newerVersion === true ? Theme.warnIcon : Theme.danger
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }
@@ -391,6 +429,7 @@ Page {
                         Layout.alignment: Qt.AlignVCenter
                         text: "Browse"
                         enabled: backupRow.readable && root.controller.deleting !== true
+                                 && root.controller.vacuuming !== true
                         ToolTip.visible: hovered
                         ToolTip.text: "Open this backup in Browse Library, without unpacking it. Read-only; it also stays on the Home page like a stick."
                         onClicked: root.browseRequested(backupRow.modelData.archivePath)
@@ -400,6 +439,7 @@ Page {
                         Layout.alignment: Qt.AlignVCenter
                         text: "History"
                         enabled: backupRow.readable && root.controller.deleting !== true
+                                 && root.controller.vacuuming !== true
                         ToolTip.visible: hovered
                         ToolTip.text: backupRow.readable
                             ? "Open a text file listing every update this backup has had"
@@ -412,6 +452,7 @@ Page {
                         text: "Restore…"
                         icon.source: Theme.iconUrl("document-revert")
                         enabled: backupRow.readable && root.controller.deleting !== true
+                                 && root.controller.vacuuming !== true
                         ToolTip.visible: hovered
                         ToolTip.text: backupRow.readable
                             ? "Write this backup onto a drive. The next page shows exactly what it would do first."
@@ -421,12 +462,34 @@ Page {
                             root.restoreRequested(backupRow.modelData.archivePath, target.mountPoint, target.label);
                         }
                     }
+                    // Offered only where vacuuming gains something: the
+                    // row says the reclaimable space, and this appears when
+                    // it is more than nothing.
+                    Button {
+                        objectName: "vacuumButton"
+                        Layout.alignment: Qt.AlignVCenter
+                        text: "Vacuum…"
+                        icon.source: Theme.iconUrl("edit-clear")
+                        visible: backupRow.readable && backupRow.modelData.vacuumReclaimableBytes > 0
+                                 && (backupRow.modelData.vacuumRefusal || "").length === 0
+                        enabled: backupRow.readable && root.controller.deleting !== true
+                                 && root.controller.vacuuming !== true && !backupRow.open
+                        ToolTip.visible: hovered
+                        ToolTip.text: backupRow.open
+                            ? "Open for browsing: close it on the Home page first"
+                            : "Compact the databases inside this backup, so it takes less room. A new archive is written and verified before the old one is replaced; the stick is not touched."
+                        onClicked: {
+                            confirmVacuumDialog.backup = backupRow.modelData;
+                            confirmVacuumDialog.open();
+                        }
+                    }
                     Button {
                         objectName: "deleteButton"
                         Layout.alignment: Qt.AlignVCenter
                         text: "Delete…"
                         icon.source: Theme.iconUrl("edit-delete")
-                        enabled: root.controller.deleting !== true && !backupRow.open
+                        enabled: root.controller.deleting !== true && root.controller.vacuuming !== true
+                                 && !backupRow.open
                         ToolTip.visible: hovered
                         ToolTip.text: backupRow.open ? "Open for browsing: close it on the Home page first"
                                                      : "Delete this backup from this computer"

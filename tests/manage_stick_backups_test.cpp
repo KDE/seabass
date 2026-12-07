@@ -16,6 +16,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
+#include "application/use_cases/vacuum_stick_backup.hpp"
 #include "domain/library_fingerprint.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -96,6 +97,8 @@ int main()
         const DeleteStickBackupResult refused = ManageStickBackups::remove(main);
         assert(refused.status == DeleteStickBackupResult::Status::Busy);
         assert(!refused.message.empty());
+        assert(refused.message.find("vacuum") != std::string::npos
+               && "the Busy text names a vacuum too, not only backup/restore/compaction");
         assert(fs::exists(main) && "a busy archive is left alone");
     }
     std::cout << "case 2 (an archive something is writing is refused and kept) OK\n";
@@ -103,10 +106,18 @@ int main()
     // ---- deleting ----
     {
         writeFile(journal::journalPathFor(main), "");
+        // A vacuum's leftovers beside the archive: a .vacuuming copy that
+        // never got renamed over, and a .vacuum-work folder.
+        writeFile(seabass::application::VacuumStickBackup::temporaryPathFor(main), "half-written");
+        writeFile(seabass::application::VacuumStickBackup::workingPathFor(main) / "set-0" / "m.db", "unpacked");
         const DeleteStickBackupResult deleted = ManageStickBackups::remove(main);
         assert(deleted.status == DeleteStickBackupResult::Status::Deleted);
         assert(!fs::exists(main));
         assert(!fs::exists(journal::journalPathFor(main)) && "the journal goes with it");
+        assert(!fs::exists(seabass::application::VacuumStickBackup::temporaryPathFor(main))
+               && "the .vacuuming copy goes with it");
+        assert(!fs::exists(seabass::application::VacuumStickBackup::workingPathFor(main))
+               && "the .vacuum-work folder goes with it");
         assert(fs::exists(spare) && "nothing else is touched");
 
         assert(ManageStickBackups::remove(broken).status == DeleteStickBackupResult::Status::Deleted

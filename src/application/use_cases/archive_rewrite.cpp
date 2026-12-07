@@ -1,0 +1,108 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "application/use_cases/archive_rewrite.hpp"
+
+#include <chrono>
+#include <system_error>
+#include <thread>
+
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
+#include "infrastructure/stick_backup/archive_recovery.hpp"
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace seabass::application
+{
+
+namespace fs = std::filesystem;
+
+bool OpenedForRewrite::open(const fs::path &archivePath, bool recover, const char *action)
+{
+    using infrastructure::stick_backup::PosixArchiveFile;
+    try {
+        archive = std::make_unique<PosixArchiveFile>(archivePath, recover ? PosixArchiveFile::OpenMode::ReadWrite
+                                                                          : PosixArchiveFile::OpenMode::ReadOnly);
+        if (recover) {
+            journal = std::make_unique<PosixArchiveFile>(infrastructure::stick_backup::journal::journalPathFor(archivePath),
+                                                         PosixArchiveFile::OpenMode::ReadWrite);
+            infrastructure::stick_backup::recoverOnOpen(*archive, *journal);
+        }
+    } catch (const std::exception &e) {
+        error = std::string("could not open the backup archive: ") + e.what();
+        return false;
+    }
+    if (archive->size() == 0) {
+        error = std::string("there is no backup to ") + action;
+        return false;
+    }
+    std::string openError;
+    reader = infrastructure::stick_backup::Zip64Reader::tryOpen(*archive, &openError);
+    if (!reader) {
+        error = "the backup archive is unreadable: " + openError;
+        return false;
+    }
+    std::optional<std::size_t> manifestIndex = reader->findEntry(infrastructure::stick_backup::ManifestEntryName);
+    std::string manifestError;
+    if (manifestIndex) {
+        manifest = infrastructure::stick_backup::BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+    }
+    if (!manifest) {
+        error = infrastructure::stick_backup::isUnsupportedManifestVersion(manifestError)
+            ? std::string(infrastructure::stick_backup::NewerSeabassBackupMessage)
+            : "the backup archive's manifest is missing or damaged: " + manifestError;
+        return false;
+    }
+    return true;
+}
+
+bool replaceArchive(const fs::path &tempPath, const fs::path &archivePath, std::string &error)
+{
+#if defined(_WIN32)
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (MoveFileExW(tempPath.c_str(), archivePath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return true;
+        }
+        DWORD code = GetLastError();
+        if (code != ERROR_SHARING_VIOLATION && code != ERROR_ACCESS_DENIED) {
+            error = "could not replace the archive (error " + std::to_string(code) + ")";
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200 * (attempt + 1)));
+    }
+    // Not "another program". On Windows the likeliest holder by far is
+    // Seabass itself: a browse session with the archive open, or a scan
+    // of this backup still finishing. Naming an outside culprit sends
+    // somebody hunting through Task Manager for a program that is not
+    // there, and the thing they can actually do -- close the backup they
+    // are looking at -- goes unsaid. Explorer's preview pane is real too,
+    // so it stays in the sentence, second.
+    error = "could not replace the archive: something still has it open. That is usually "
+            "Seabass itself (a backup you are browsing, or a scan of it that has not "
+            "finished), so close it here and try again. Windows Explorer's preview pane "
+            "can hold it too.";
+    return false;
+#else
+    std::error_code ec;
+    fs::rename(tempPath, archivePath, ec);
+    if (ec) {
+        error = "could not replace the archive: " + ec.message();
+        return false;
+    }
+    infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(archivePath));
+    return true;
+#endif
+}
+
+}  // namespace seabass::application

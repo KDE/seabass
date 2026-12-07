@@ -115,12 +115,22 @@ std::optional<std::string> unescapeManifestField(std::string_view escaped)
     return out;
 }
 
+int BackupManifest::formatVersion() const
+{
+    for (const ManifestRow &row : rows) {
+        if (row.stickSize != 0) {
+            return FormatVersion;
+        }
+    }
+    return FormatVersionWithoutStickStat;
+}
+
 std::string BackupManifest::serialize() const
 {
     std::string out;
     out += Magic;
     out += '\t';
-    out += std::to_string(FormatVersion);
+    out += std::to_string(formatVersion());
     out += '\t';
     out += escapeManifestField(stickIdentifier);
     out += '\t';
@@ -186,6 +196,20 @@ std::string BackupManifest::serialize() const
             out += '\t';
             out += std::to_string(row.salvagedFromSize);
         }
+        // A row whose archive entry was rewritten after capture (by a
+        // vacuum) also carries the stick-side stat, as fields nine and
+        // ten behind the salvage size, which is then written as zero: the
+        // two never combine, a salvaged database is not vacuumed.
+        if (row.stickSize != 0) {
+            if (row.salvagedFromSize == 0) {
+                out += '\t';
+                out += '0';
+            }
+            out += '\t';
+            out += std::to_string(row.stickSize);
+            out += '\t';
+            out += std::to_string(row.stickMtimeUnix);
+        }
         out += '\n';
     }
 
@@ -225,6 +249,7 @@ std::optional<BackupManifest> BackupManifest::parse(std::string_view text, std::
     BackupManifest manifest;
     std::size_t lineStart = 0;
     bool headerSeen = false;
+    int version = 0;
     std::size_t lineNumber = 0;
     while (lineStart < body.size()) {
         std::size_t lineEnd = body.find('\n', lineStart);
@@ -244,9 +269,9 @@ std::optional<BackupManifest> BackupManifest::parse(std::string_view text, std::
                 fail(error, "manifest header is not a seabass stick manifest");
                 return std::nullopt;
             }
-            int version = 0;
-            if (!parseNumber(fields[1], version) || version != FormatVersion) {
-                fail(error, "unsupported manifest version: " + std::string(fields[1]));
+            if (!parseNumber(fields[1], version)
+                || (version != FormatVersion && version != FormatVersionWithoutStickStat)) {
+                fail(error, std::string(UnsupportedManifestVersionError) + ": " + std::string(fields[1]));
                 return std::nullopt;
             }
             auto identifier = unescapeManifestField(fields[2]);
@@ -309,8 +334,11 @@ std::optional<BackupManifest> BackupManifest::parse(std::string_view text, std::
             continue;
         }
 
-        // Seven fields, or eight when the row carries a salvage size.
-        if ((fields.size() != 7 && fields.size() != 8) || fields[0].size() != 1
+        // Seven fields; eight when the row carries a salvage size; ten
+        // when it also carries the stick-side stat of a rewritten entry.
+        // The stick-side stat exists from version 2 on.
+        if ((fields.size() != 7 && fields.size() != 8 && (fields.size() != 10 || version < FormatVersion))
+            || fields[0].size() != 1
             || (fields[0][0] != 'f' && fields[0][0] != 'd')) {
             fail(error, "manifest row " + std::to_string(lineNumber) + " malformed");
             return std::nullopt;
@@ -327,6 +355,12 @@ std::optional<BackupManifest> BackupManifest::parse(std::string_view text, std::
         row.extra = *extra;
         if (fields.size() == 8 && !parseNumber(fields[7], row.salvagedFromSize)) {
             fail(error, "manifest row " + std::to_string(lineNumber) + " has a malformed salvage size");
+            return std::nullopt;
+        }
+        if (fields.size() == 10 && (!parseNumber(fields[7], row.salvagedFromSize)
+                                     || !parseNumber(fields[8], row.stickSize)
+                                     || !parseNumber(fields[9], row.stickMtimeUnix))) {
+            fail(error, "manifest row " + std::to_string(lineNumber) + " has a malformed stick-side stat");
             return std::nullopt;
         }
         if (row.kind == ManifestRow::Kind::File) {

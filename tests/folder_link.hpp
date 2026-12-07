@@ -165,6 +165,53 @@ inline std::string linkFile(const std::filesystem::path &target, const std::file
 #endif
 }
 
+// What linkFileOrFolder() made, and why it did not make a file link.
+struct MadeLink
+{
+    // "file symlink", "junction" (Windows) or "folder symlink"; empty when
+    // nothing was made, and `error` says why.
+    std::string kind;
+    // Why the file link was not made, or empty when it was.
+    std::string fileLinkRefused;
+    std::string error;
+};
+
+// Makes `link` a link a test can prove a refusal with: a symbolic link to
+// the file `fileTarget` (linkFile()), or, where Windows refuses that (no
+// Developer Mode, no symbolic link right), a directory junction to the
+// folder `folderTarget` (linkFolder()), which needs no privilege. So
+// every Windows run makes a real link, never a skip. Elsewhere anyone may
+// make a symbolic link, so a refused one is an error, not a fallback.
+// `refuseFileLinkForTesting` makes the file-link call act as refused, so
+// the fallback runs on every platform without switching off Developer
+// Mode (its stand-in elsewhere: a folder symlink, from linkFolder()).
+inline MadeLink linkFileOrFolder(const std::filesystem::path &fileTarget, const std::filesystem::path &folderTarget,
+                                 const std::filesystem::path &link, bool refuseFileLinkForTesting = false)
+{
+    MadeLink made;
+    made.fileLinkRefused = refuseFileLinkForTesting ? std::string("refused by the test (refuseFileLinkForTesting)")
+                                                    : linkFile(fileTarget, link);
+    if (made.fileLinkRefused.empty()) {
+        made.kind = "file symlink";
+        return made;
+    }
+#if !defined(_WIN32)
+    if (!refuseFileLinkForTesting) {
+        made.error = made.fileLinkRefused;
+        return made;
+    }
+#endif
+    made.error = linkFolder(folderTarget, link);
+    if (made.error.empty()) {
+#if defined(_WIN32)
+        made.kind = "junction";
+#else
+        made.kind = "folder symlink";
+#endif
+    }
+    return made;
+}
+
 // Takes away the link itself, never what it points at. A junction is
 // removed as the empty folder it is to RemoveDirectoryW; std::filesystem
 // is not asked, because libstdc++ on Windows does not know a junction for

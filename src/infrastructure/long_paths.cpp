@@ -12,6 +12,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <unistd.h>
+
+#include <cerrno>
 #endif
 
 namespace seabass::infrastructure
@@ -168,6 +172,71 @@ bool isRealFolder(const fs::path &path, std::error_code &ec) noexcept
 bool isLink(const fs::path &path, std::error_code &ec) noexcept
 {
     return folderKind(path, ec) == FolderKind::Link;
+}
+
+bool isSymlinkOrJunction(const fs::path &path, std::error_code &ec) noexcept
+{
+    ec.clear();
+    try {
+#if defined(_WIN32)
+        // FindFirstFileW does not follow a reparse point either, and for
+        // one it hands over the tag in dwReserved0.
+        const fs::path full = longPathSafe(path);
+        WIN32_FIND_DATAW data{};
+        const HANDLE found = ::FindFirstFileW(full.c_str(), &data);
+        if (found == INVALID_HANDLE_VALUE) {
+            const DWORD error = ::GetLastError();
+            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+                ec = std::error_code(static_cast<int>(error), std::system_category());
+            }
+            return false;
+        }
+        ::FindClose(found);
+        return (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            && (data.dwReserved0 == IO_REPARSE_TAG_SYMLINK || data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT);
+#else
+        const fs::file_status status = fs::symlink_status(path, ec);
+        if (ec) {
+            if (status.type() == fs::file_type::not_found) {
+                ec.clear();
+            }
+            return false;
+        }
+        return fs::is_symlink(status);
+#endif
+    } catch (...) {
+        ec = std::make_error_code(std::errc::not_enough_memory);
+        return false;
+    }
+}
+
+bool isWriteProtectedFile(const fs::path &path, std::error_code &ec) noexcept
+{
+    ec.clear();
+    try {
+#if defined(_WIN32)
+        const fs::path full = longPathSafe(path);
+        const DWORD attributes = ::GetFileAttributesW(full.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            ec = std::error_code(static_cast<int>(::GetLastError()), std::system_category());
+            return false;
+        }
+        return (attributes & FILE_ATTRIBUTE_READONLY) != 0;
+#else
+        if (::access(path.c_str(), W_OK) == 0) {
+            return false;
+        }
+        const int error = errno;
+        if (error == EACCES || error == EPERM || error == EROFS) {
+            return true;
+        }
+        ec = std::error_code(error, std::generic_category());
+        return false;
+#endif
+    } catch (...) {
+        ec = std::make_error_code(std::errc::not_enough_memory);
+        return false;
+    }
 }
 
 std::uintmax_t removeTreeDeepestFirst(const fs::path &path)

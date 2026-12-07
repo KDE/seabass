@@ -27,6 +27,11 @@ struct ManagedStickBackup
     // The backup the stick being looked at relates to (see
     // StickBackupAdvice::backupPath), so the page can put it first.
     bool isCurrentStick = false;
+    // What vacuuming this backup would reclaim (SQLite freelist pages plus
+    // zip dead space), read from entry headers only; 0 for an unreadable
+    // backup or one with nothing to gain.
+    std::uint64_t vacuumReclaimableBytes = 0;
+    bool vacuumSuggested = false;
 };
 
 struct DeleteStickBackupResult
@@ -34,7 +39,7 @@ struct DeleteStickBackupResult
     enum class Status
     {
         Deleted,
-        Busy,    // a backup, restore or compaction is writing this archive right now
+        Busy,    // a backup, restore, compaction or vacuum is writing this archive right now
         Failed,  // not there any more, or the filesystem refused
     };
     Status status = Status::Failed;
@@ -51,12 +56,14 @@ public:
     static std::vector<ManagedStickBackup> list(const std::filesystem::path &directory,
                                                 const std::filesystem::path &currentArchive);
 
-    // Deletes the archive together with its journal (the lock file stays;
+    // Deletes the archive together with its journal and any vacuum
+    // leftovers beside it (.vacuuming, .vacuum-work; the lock file stays;
     // see the definition for why). Takes
     // the archive's own write lock first -- the one BackupStick,
-    // RestoreStickBackup and CompactStickBackup hold for their whole run --
-    // so an archive something is still writing is refused, not pulled out
-    // from under it, whichever process or window that is.
+    // RestoreStickBackup, CompactStickBackup and VacuumStickBackup hold for
+    // their whole run -- so an archive something is still writing is
+    // refused, not pulled out from under it, whichever process or window
+    // that is.
     static DeleteStickBackupResult remove(const std::filesystem::path &archivePath);
 };
 

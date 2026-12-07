@@ -20,6 +20,11 @@ struct RecoveryOutcome
         ConfirmedComplete,   // journal outlived a finished update; only the journal was cleared
         RolledBack,          // archive truncated back to its pre-update length
         ClearedCorruptJournal,  // journal never finished being written; archive untouched
+        // The update did not verify, but the archive's manifest is in a
+        // format version only a newer Seabass knows: what this one counts
+        // as unfinished may be that Seabass's finished update. Archive and
+        // journal untouched; opening it then says a newer Seabass made it.
+        RefusedNewerVersion,
     };
     Action action = Action::Nothing;
     std::uint64_t truncatedFrom = 0;
@@ -36,6 +41,10 @@ struct RecoveryOutcome
 // intact, the update is complete and only the journal is cleared;
 // otherwise the archive is truncated back and the old end-of-central-
 // directory record is checked for being where the journal said.
+//
+// Except: an archive whose manifest says a newer Seabass wrote it is
+// never truncated (RefusedNewerVersion), as this Seabass cannot tell
+// whether that update finished.
 //
 // After a successful return the archive either parses, or is empty (a
 // rolled-back first backup -- the caller removes the file). Throws

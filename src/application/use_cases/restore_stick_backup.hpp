@@ -136,6 +136,10 @@ struct StickBackupDescription
 {
     std::filesystem::path archivePath;
     std::string error;  // non-empty: unreadable, the other fields are unset
+    // With `error`: the backup is whole but was written by a newer
+    // Seabass (its manifest's format version is unknown here), and
+    // `error` is the sentence that says so, not a description of damage.
+    bool newerVersion = false;
     std::string stickLabel;
     std::string stickIdentifier;
     infrastructure::stick_backup::BackupStatus status = infrastructure::stick_backup::BackupStatus::Complete;
@@ -155,6 +159,16 @@ struct StickBackupDescription
     // DbSetFingerprint hex it had: the exact "has the library changed
     // since" test against the same database on a stick.
     std::vector<std::pair<std::string, std::string>> databaseFingerprints;
+    // What vacuuming this backup would reclaim (SQLite freelist pages plus
+    // zip dead space; see vacuumableSpace()), measured only when describe()
+    // is asked to, from the very archive view the rest was read from: an
+    // unfinished update's settled generation, not the bytes it appended.
+    std::uint64_t vacuumReclaimableBytes = 0;
+    bool vacuumSuggested = false;
+    // Measured, there was something to reclaim, but this backup is never
+    // vacuumed (VacuumStickBackup::refusalFor): the sentence why. The two
+    // fields above are zero then.
+    std::string vacuumRefusal;
 };
 
 // An entry the backup holds only part of, because it was taken off a
@@ -236,9 +250,14 @@ class RestoreStickBackup
 {
 public:
     // Reads only the manifest. Every `.zip` directly inside `directory`
-    // is described, newest first, unreadable ones last.
-    static StickBackupDescription describe(const std::filesystem::path &archivePath);
-    static std::vector<StickBackupDescription> describeAll(const std::filesystem::path &directory);
+    // is described, newest first, unreadable ones last. With
+    // `measureVacuum`, each description also carries what vacuuming would
+    // reclaim, read from the archive it already has open (one 100-byte
+    // header per database, no entry data), so a listing that shows the
+    // figure does not open and parse every archive a second time.
+    static StickBackupDescription describe(const std::filesystem::path &archivePath, bool measureVacuum = false);
+    static std::vector<StickBackupDescription> describeAll(const std::filesystem::path &directory,
+                                                           bool measureVacuum = false);
 
     // How many archives `directory` holds, without opening any of them.
     //
@@ -252,5 +271,18 @@ public:
     static RestorePreview preview(const RestoreOptions &options);
     static RestoreSummary execute(const RestoreOptions &options, ProgressReporter &reporter = NullProgressReporter::instance());
 };
+
+// The record a restore writes beside a -wal or -journal before moving it
+// aside (<log>.seabass-restore-aside.main): what `main` is now, by size,
+// mtime and the SHA-256 of its first 4096 bytes. The log goes back under
+// its own name only beside a main file that still gives the same record.
+// Empty when `main` cannot be read.
+std::string restoreAsideMainRecord(const std::filesystem::path &main);
+
+// Test hook: called with a database main file's destination right before
+// the restored main file is renamed into place, its old logs moved aside
+// and their records written. A test copies the folder there: what a
+// stick pulled at that moment holds.
+inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMainHookForTesting;
 
 }  // namespace seabass::application

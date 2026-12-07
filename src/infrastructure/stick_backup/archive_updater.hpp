@@ -120,7 +120,10 @@ private:
 // beyond `fromOffset` (i.e. the ones a given update wrote) has a correct
 // CRC, and that the manifest entry parses with a correct hash and lists
 // exactly the archive's entries. Shared between commit() and recovery so
-// both apply the same definition of "this update really landed".
-bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error = nullptr);
+// both apply the same definition of "this update really landed". With
+// `cancel`, a cancel is noticed between entries and answers false with
+// the error "cancelled".
+bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error = nullptr,
+                       const application::CancellationToken *cancel = nullptr);
 
 }  // namespace seabass::infrastructure::stick_backup

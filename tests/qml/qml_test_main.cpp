@@ -127,6 +127,10 @@
 
 #include <sqlite3.h>
 #include <iterator>
+#include "infrastructure/long_paths.hpp"
+// Last: on Windows it brings in windows.h's macros, which the headers
+// above need not meet.
+#include "../folder_link.hpp"
 
 // Runs every tst_*.qml file found under the directory passed via -input
 // (see the add_test() call in CMakeLists.txt) against a real QQmlEngine --
@@ -3106,6 +3110,77 @@ public:
     {
         std::error_code ec;
         std::filesystem::remove_all(seabass::testing::scratchRoot() / "seabass_slow_backup_folder", ec);
+    }
+
+    // A backup folder whose one entry, LINKED.zip, is a link: a symlink
+    // to "<folder>-target.zip", or, where Windows refuses that (and when
+    // `refuseFileLink` asks the test seam to act as refused, on every
+    // platform), a junction (a folder symlink off Windows) to the folder
+    // "<folder>-target", which holds a TARGET.zip. A map: folder, the
+    // linked file's path (`target`), `kind` of link made, and `error`.
+    Q_INVOKABLE QVariantMap linkedBackupFolder(bool refuseFileLink)
+    {
+        namespace fs = std::filesystem;
+        const fs::path folder = seabass::testing::scratchRoot() / "seabass_linked_backup_folder";
+        const fs::path targetFile = seabass::testing::scratchRoot() / "seabass_linked_backup_folder-target.zip";
+        const fs::path targetFolder = seabass::testing::scratchRoot() / "seabass_linked_backup_folder-target";
+        std::error_code ec;
+        QVariantMap result;
+        // A link from an earlier run goes as a link, never through it; one
+        // that would not go leaves the folder alone, and says why.
+        const QString leftOver = removeLink(seabass::gui::pathToQString(folder / "LINKED.zip"));
+        if (!leftOver.isEmpty()) {
+            result["error"] = leftOver;
+            return result;
+        }
+        fs::remove_all(folder, ec);
+        fs::remove_all(targetFolder, ec);
+        fs::remove(targetFile, ec);
+        fs::create_directories(folder, ec);
+        fs::create_directories(targetFolder, ec);
+        std::ofstream(targetFile) << "x";
+        std::ofstream(targetFolder / "TARGET.zip") << "x";
+        const seabass::testing::MadeLink made =
+            seabass::testing::linkFileOrFolder(targetFile, targetFolder, folder / "LINKED.zip", refuseFileLink);
+        result["folder"] = seabass::gui::pathToQString(folder);
+        result["kind"] = QString::fromStdString(made.kind);
+        result["fileLinkRefused"] = QString::fromStdString(made.fileLinkRefused);
+        result["error"] = QString::fromStdString(made.error);
+        result["target"] = seabass::gui::pathToQString(made.kind == "file symlink" ? targetFile : targetFolder / "TARGET.zip");
+        return result;
+    }
+    // Takes away the link at `path` itself, never what it points at: a
+    // junction or folder link as the empty folder it is (unlinkFolder), a
+    // file link with fs::remove. Empty once nothing is there, else why.
+    Q_INVOKABLE QString removeLink(const QString &path) const
+    {
+        namespace fs = std::filesystem;
+        const fs::path link = seabass::gui::pathFromQString(path);
+        std::error_code ec;
+        if (!seabass::infrastructure::isSymlinkOrJunction(link, ec)) {
+            return ec ? QString::fromStdString("could not tell whether it is a link: " + ec.message()) : QString();
+        }
+        // A junction or folder link goes as a folder; a file link, which
+        // RemoveDirectoryW refuses, then with fs::remove. Dangling or not.
+        const std::string asFolder = seabass::testing::unlinkFolder(link);
+        if (seabass::infrastructure::isSymlinkOrJunction(link, ec)) {
+            fs::remove(link, ec);
+        }
+        if (seabass::infrastructure::isSymlinkOrJunction(link, ec)) {
+            return QString::fromStdString("the link " + seabass::pathToUtf8(link) + " is still there: "
+                                          + (asFolder.empty() ? ec.message() : asFolder));
+        }
+        return {};
+    }
+    Q_INVOKABLE bool isLink(const QString &path) const
+    {
+        std::error_code ec;
+        return seabass::infrastructure::isSymlinkOrJunction(seabass::gui::pathFromQString(path), ec);
+    }
+    Q_INVOKABLE QString fileText(const QString &path) const
+    {
+        std::ifstream in(seabass::gui::pathFromQString(path), std::ios::binary);
+        return QString::fromStdString(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
     }
 
     // Scans a stick copy with a real LibraryConsistencyController and stops

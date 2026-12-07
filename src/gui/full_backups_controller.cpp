@@ -10,7 +10,7 @@
 #include <QUrl>
 
 #include "gui/async_request.hpp"
-#include "gui/backup_changelog_text.hpp"
+#include "gui/backup_changelog_text.hpp"  // humanBytes, shared with the changelog renderer
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <exception>
@@ -47,6 +47,8 @@ FullBackupsController::FullBackupsController(QObject *parent) : QObject(parent)
     connect(&m_listWatcher, &QFutureWatcher<QVariantList>::finished, this, &FullBackupsController::onListFinished);
     connect(&m_deleteWatcher, &QFutureWatcher<application::DeleteStickBackupResult>::finished, this,
             &FullBackupsController::onDeleteFinished);
+    connect(&m_vacuumWatcher, &QFutureWatcher<application::VacuumOutcome>::finished, this,
+            &FullBackupsController::onVacuumFinished);
 }
 
 FullBackupsController::~FullBackupsController()
@@ -54,9 +56,15 @@ FullBackupsController::~FullBackupsController()
     // Not the listing: it only reads the folder and captures nothing of
     // this object, so it can run out on its own with its result unused.
     // Waiting for it froze the window when the page was left mid-listing
-    // on a slow disk. A delete is awaited -- Back is off while one runs,
-    // so this only matters when the window closes.
+    // on a slow disk. A delete and a vacuum are awaited -- Back is off
+    // while they run, so this only matters when the window closes. A
+    // vacuum is cancelled first: it stops part-way through a database
+    // (SQLite's VACUUM INTO is interrupted), removes its own temporary
+    // copy and working folder and leaves the backup as it was, so the wait
+    // is for that, not for the rest of a run that can take minutes.
+    m_vacuumCancel.cancel();
     awaitQuietly(m_deleteWatcher);
+    awaitQuietly(m_vacuumWatcher);
     // Deletes asked for behind it were accepted, and accepted work does
     // not vanish with the page: they are done now, in the background,
     // one after the other as they would have been. Each takes the
@@ -155,8 +163,12 @@ void FullBackupsController::refresh()
             const application::StickBackupDescription &d = backup.description;
             QVariantMap map;
             map["archivePath"] = canonical(pathToQString(d.archivePath));
+            // As listed, a link not resolved: what a vacuum is handed, so
+            // it sees the link and refuses (VacuumStickBackup::refusalFor).
+            map["listedPath"] = pathToQString(d.archivePath);
             map["fileName"] = pathToQString(d.archivePath.filename());
             map["error"] = QString::fromStdString(d.error);
+            map["newerVersion"] = d.newerVersion;
             map["label"] = QString::fromStdString(d.stickLabel);
             map["identifier"] = QString::fromStdString(d.stickIdentifier);
             map["status"] = QString::fromUtf8(std::string(infrastructure::stick_backup::toString(d.status)).c_str());
@@ -169,6 +181,9 @@ void FullBackupsController::refresh()
             map["isCurrentStick"] = backup.isCurrentStick;
             map["sourceReadOnly"] = d.sourceReadOnly;
             map["name"] = QString::fromStdString(d.userName);
+            map["vacuumReclaimableBytes"] = static_cast<qlonglong>(backup.vacuumReclaimableBytes);
+            map["vacuumSuggested"] = backup.vacuumSuggested;
+            map["vacuumRefusal"] = QString::fromStdString(d.vacuumRefusal);
             if (!d.error.empty()) {
                 // describe() leaves the size unset for an unreadable file;
                 // it still takes up space, and that is worth saying.
@@ -264,6 +279,78 @@ void FullBackupsController::onDeleteFinished()
     while (!m_deleteQueue.isEmpty() && !deleting()) {
         deleteBackup(m_deleteQueue.takeFirst());
     }
+}
+
+void FullBackupsController::vacuumBackup(const QString &archivePath)
+{
+    if (archivePath.isEmpty() || vacuuming()) {
+        return;
+    }
+    const QString path = canonical(archivePath);
+    if (isOpen(path)) {
+        setMessages(QStringLiteral("%1 is open for browsing. Close it on the Home page first.")
+                        .arg(QFileInfo(path).fileName()),
+                    {});
+        return;
+    }
+    // The row's own path, link and all: `path` above has every link
+    // resolved, and a vacuum handed that would never see one.
+    QString listedPath = archivePath;
+    for (const QVariant &row : m_backups) {
+        const QVariantMap backup = row.toMap();
+        if (backup.value(QStringLiteral("archivePath")).toString() == path) {
+            const QString refusal = backup.value(QStringLiteral("vacuumRefusal")).toString();
+            if (!refusal.isEmpty()) {
+                setMessages({}, refusal);
+                return;
+            }
+            listedPath = backup.value(QStringLiteral("listedPath")).toString();
+            break;
+        }
+    }
+    setMessages({}, {});
+    m_vacuumingPath = path;
+    const fs::path archive = pathFromQString(listedPath);
+    m_vacuumCancel = application::CancellationToken();
+    m_vacuumWatcher.setFuture(QtConcurrent::run([archive, cancel = m_vacuumCancel]() {
+        application::VacuumStickBackupOptions options;
+        options.archivePath = archive;
+        options.cancel = cancel;
+        return application::VacuumStickBackup::execute(options);
+    }));
+    emit busyChanged();
+}
+
+void FullBackupsController::onVacuumFinished()
+{
+    QString thrown;
+    const application::VacuumOutcome result = takeResult(m_vacuumWatcher, &thrown);
+    const QString path = m_vacuumingPath;
+    m_vacuumingPath.clear();
+    if (!thrown.isEmpty()) {
+        setMessages(QStringLiteral("Could not vacuum the backup: ") + thrown, {});
+    } else if (result.status == application::VacuumOutcome::Status::Vacuumed) {
+        // A -wal folded into the main file can leave the archive the same
+        // size or bigger; that is nothing reclaimed, not a negative number.
+        if (result.reclaimedBytes == 0) {
+            setMessages({}, QStringLiteral("Vacuumed %1. Nothing reclaimed.").arg(QFileInfo(path).fileName()));
+        } else {
+            setMessages({}, QStringLiteral("Vacuumed %1. %2 reclaimed.")
+                                   .arg(QFileInfo(path).fileName())
+                                   .arg(humanBytes(result.reclaimedBytes)));
+        }
+        emit backupVacuumed(path);
+    } else if (result.status == application::VacuumOutcome::Status::NothingToReclaim) {
+        setMessages({}, QStringLiteral("Nothing to reclaim in %1.").arg(QFileInfo(path).fileName()));
+    } else if (result.status == application::VacuumOutcome::Status::Refused) {
+        setMessages({}, QString::fromStdString(result.message));
+    } else if (result.status == application::VacuumOutcome::Status::Cancelled) {
+        setMessages({}, QStringLiteral("Vacuum of %1 stopped. The backup is as it was.").arg(QFileInfo(path).fileName()));
+    } else {
+        setMessages(QString::fromStdString(result.message), {});
+    }
+    emit busyChanged();
+    refresh();
 }
 
 QString FullBackupsController::browsedArchiveFor(const QString &libraryRoot) const
