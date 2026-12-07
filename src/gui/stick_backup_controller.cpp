@@ -565,10 +565,10 @@ void StickBackupController::applyProgress(const BackupProgress &progress)
                         static_cast<qlonglong>(progress.bytesTotal));
 }
 
-bool StickBackupController::enterDirectWrite(std::function<void()> retry)
+bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind)
 {
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
-    if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, std::move(retry))) {
+    if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, std::move(retry), {}, {}, kind)) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
@@ -588,7 +588,7 @@ void StickBackupController::backUp()
     // changed since are all on the page.
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
     if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, [this] { backUp(); }, {m_stickRoot},
-                                          {m_stickIdAtRead})) {
+                                          {m_stickIdAtRead}, DirectWriteHold::Kind::ExclusiveOfWrites)) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
             configure(m_stickLabel, m_rekordboxPath, m_enginePath, m_backupDirectory);
             setStatusMessage({});
@@ -685,7 +685,7 @@ void StickBackupController::keepPartial()
     if (!m_pending || busy()) {
         return;
     }
-    if (!enterDirectWrite([this] { keepPartial(); })) {
+    if (!enterDirectWrite([this] { keepPartial(); }, DirectWriteHold::Kind::ExclusiveOfWrites)) {
         return;
     }
     // Every other action clears the banner on the way in; these two did
@@ -709,7 +709,7 @@ void StickBackupController::discardPartial()
     if (!m_pending || busy()) {
         return;
     }
-    if (!enterDirectWrite([this] { discardPartial(); })) {
+    if (!enterDirectWrite([this] { discardPartial(); }, DirectWriteHold::Kind::ExclusiveOfWrites)) {
         return;
     }
     // Every other action clears the banner on the way in; these two did

@@ -501,7 +501,7 @@ QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, con
     const auto it = m_directHolds.find(libraryId);
     const bool writing = (it != m_directHolds.end() && it->second.writes > 0) || (session && session->writing());
     return (writing ? QStringLiteral("Another Seabass task is writing to %1 right now.")
-                    : QStringLiteral("Another Seabass task is reading from %1 right now."))
+                    : QStringLiteral("A recording from %1 is being saved as FLAC right now."))
         .arg(name);
 }
 

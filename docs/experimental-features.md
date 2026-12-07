@@ -359,9 +359,10 @@ from day one.
   left and its strip is there again when the page is opened again; taking
   out the stick a recording being kept (or waiting) is on cancels the work.
   While a recording is read, its stick's direct-write hold is held shared
-  (#231): a format, a restore, a backup or a delete on that stick is
-  refused, a Save is not. A job whose stick is busy waits for it, and
-  another stick's jobs go ahead of it.
+  (#231): a format, a restore or a delete on that stick is refused, and so
+  is deleting or compacting its backup; a Save and a backup of the stick
+  are not. A job whose stick is busy waits for it, and another stick's
+  jobs go ahead of it.
   Leftover temporary files (`*.seabass-encode-tmp`) older than a day are
   swept from the target folder at the start of a job. A file a job leaves
   in the folder (a temporary file that could not be removed, or a second

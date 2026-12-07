@@ -682,8 +682,8 @@ bool KeepRecordingController::keep(const QVariantMap &form)
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
     DirectWriteHold asked;
     if (const auto refusal = holdStick(asked, libraryId, m_stickRoot, m_stickStrongId)) {
-        setError(refusalText(*refusal, m_stickRoot)
-                 + (isBusy(*refusal) ? tr(" Save this recording as FLAC once that has ended.") : QString()));
+        const QString why = refusalText(*refusal, m_stickRoot);
+        setError(isBusy(*refusal) ? tr("%1 Save this recording as FLAC once that has ended.").arg(why) : why);
         return false;
     }
     asked.release();

@@ -177,7 +177,7 @@ signals:
 private:
     // Takes this stick's edit lock for a run; emits lockRefused() and
     // returns false when another instance holds it.
-    bool enterDirectWrite(std::function<void()> retry);
+    bool enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind = DirectWriteHold::Kind::Exclusive);
 
     struct PreviewResult;
     struct RunResult;

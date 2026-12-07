@@ -99,7 +99,7 @@ void writeTestHoldsTheStick(const fs::path &stick, bool scratchFiles)
         check(!task.acquire({id}, QStringLiteral("T"), {}, {}, {}, kind).has_value(), way + "another task has the stick");
         refused(reads ? "a recording being kept" : "a restore", 1, 0, {});
         const QString sentence = dialogs.isEmpty() ? QString() : dialogs.first().at(1).toString();
-        check(sentence.contains(reads ? QStringLiteral("reading from") : QStringLiteral("writing to")),
+        check(sentence.contains(reads ? QStringLiteral("is being saved as FLAC") : QStringLiteral("writing to")),
               way + "the dialog: " + sentence.toStdString());
         dialogs.clear();
     }

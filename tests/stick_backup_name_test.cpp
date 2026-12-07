@@ -28,6 +28,8 @@
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/clone_stick_controller.hpp"
+#include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/edit_session_registry.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -78,6 +80,15 @@ void settle(StickBackupController &controller, int &previews)
         }
     }
     assert(false && "the controller never settled");
+}
+
+// A scan for DJ software that finds none and cancels the run asking. A
+// run asks before its first file, so it stops there, its decision pending.
+StickBackupController *cancelledByScan = nullptr;
+bool cancellingScan(const std::string &)
+{
+    cancelledByScan->cancel();
+    return false;
 }
 
 // Write-protected the way the release rig keeps its references, or not.
@@ -140,10 +151,46 @@ int main(int argc, char **argv)
     assert(!controller.lastBackup().value("exists").toBool());
 
     // ---- the first backup, under the default name ----
+    // Beside a recording being saved as FLAC, which holds the stick shared
+    // (#231), in both orders: the backup starts while one is saved, and
+    // one starts while the backup runs. A cancelled one is discarded or
+    // kept beside it too. Deleting the backup is refused.
+    using Hold = seabass::gui::DirectWriteHold;
+    const QString libraryId = seabass::gui::EditSessionRegistry::instance()->libraryIdForPath(pathToQString(stick));
+    assert(!libraryId.isEmpty());
+    Hold flac;
+    assert(!flac.acquire({libraryId}, QString(), {}, {}, {}, Hold::Kind::Shared).has_value());
+    for (const bool keep : {false, true}) {
+        const auto ended = [&] {
+            for (int i = 0; i < 3000 && (controller.busy() || controller.previewing()); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            return !controller.busy() && !controller.previewing();
+        };
+        cancelledByScan = &controller;
+        seabass::infrastructure::system::setProcessScanForTesting(&cancellingScan);
+        controller.backUp();
+        assert(ended());
+        seabass::tests::assumeNothingElseRunning();
+        assert(controller.pendingCancelDecision() && "cancelled, to be kept or discarded");
+        keep ? controller.keepPartial() : controller.discardPartial();
+        assert(ended());
+        assert(!controller.pendingCancelDecision() && "decided while a recording is saved as FLAC");
+    }
     controller.backUp();
+    assert(controller.busy() && "a backup starts while a recording is saved as FLAC");
+    flac.release();
+    assert(!flac.acquire({libraryId}, QString(), {}, {}, {}, Hold::Kind::Shared).has_value()
+           && "and a recording is saved while the backup runs");
+    Hold format;
+    assert(format.acquire({libraryId}, QString()).has_value() && "a format is not let in");
     settle(controller, previews);
     const fs::path a = backups / "MYSTICK.zip";
     assert(fs::exists(a));
+    controller.deleteBackup();
+    assert(!controller.busy() && fs::exists(a) && "deleting it waits for the recording");
+    flac.release();
     const QByteArray aSha = sha(a);
     assert(!aSha.isEmpty());
     assert(controller.lastBackup().value("exists").toBool());

@@ -85,8 +85,8 @@ struct KeepRecordingParts
 // and never goes back within it.
 //
 // A job holds its stick shared while it runs (DirectWriteHold, #231): no
-// format, restore, backup or delete of that stick starts beside it, while
-// a save, the player and closing the window go on as without it. keep()
+// format, restore or delete of that stick starts beside it, while a save,
+// a backup, the player and closing the window go on as without it. keep()
 // refuses a stick that is busy. A job that waits and finds its stick busy
 // waits on until it is free; another stick's jobs go ahead of it.
 //

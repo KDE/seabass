@@ -1187,7 +1187,7 @@ void jobHoldsItsStick(const QString &scratch)
               "and is no write: the window closes, the player goes on");
         DirectWriteHold format;
         const auto refused = format.acquire({id}, QStringLiteral("STICK"));
-        check(refused && refused->message.contains(QStringLiteral("reading from"))
+        check(refused && refused->message.contains(QStringLiteral("is being saved as FLAC"))
                   && refused->message.contains(QStringLiteral("Nothing was written")),
               "a format is refused: " + (refused ? refused->message.toStdString() : std::string("not refused")));
 
@@ -1242,12 +1242,12 @@ void busyStickIsSaidInTheForm(const QString &scratch)
         return said;
     };
 
-    DirectWriteHold backup;
-    check(!backup.acquire({id}, QStringLiteral("STICK")).has_value(), "a backup has the stick");
+    DirectWriteHold restore;
+    check(!restore.acquire({id}, QStringLiteral("STICK")).has_value(), "a restore has the stick");
     check(refusedWith(QStringLiteral(" right now. Save this recording as FLAC once"))
               .startsWith(QStringLiteral("Another Seabass task is writing to STICK")),
           "by name");
-    backup.release();
+    restore.release();
 
     const auto other = anotherSeabass();
     check(other->tryEnterDirectWrite(id, QStringLiteral("STICK")), "another Seabass has the stick");
@@ -1334,9 +1334,9 @@ void queuedJobsWaitForTheirStick(const QString &scratch)
         keep(stickB, b1);
         keep(stickB, b2);
         keep(stickA, a2);
-        DirectWriteHold backup;
+        DirectWriteHold restore;
         check(elsewhere ? other->tryEnterDirectWrite(idB, QStringLiteral("B"))
-                        : !backup.acquire({idB}, QStringLiteral("B")).has_value(),
+                        : !restore.acquire({idB}, QStringLiteral("B")).has_value(),
               round + "stick B is taken");
         latch.release();
         check(waitUntil([&]() { return ended.size() >= 2 && !controller.busy(); }), round + "stick A's jobs end");
@@ -1353,7 +1353,7 @@ void queuedJobsWaitForTheirStick(const QString &scratch)
         if (elsewhere) {
             other->leaveDirectWrite(idB);
         } else {
-            backup.release();
+            restore.release();
         }
         check(waitUntil([&]() { return ended.size() >= 4; }), round + "free again, B's jobs run");
         check(ended.mid(2) == QStringList({QStringLiteral("kept B1.wav"), QStringLiteral("kept B2.wav")}),

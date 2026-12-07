@@ -99,7 +99,8 @@ idle ----stage()---- editing ----save()---- writing
    run, so a staged edit and a full-stick restore cannot race; a clone
    or a restore takes both libraries involved, or neither. Saving a
    recording as FLAC only reads the stick and takes it shared: it keeps
-   the direct writes out, not a save, and does not count as a write.
+   the direct writes out, but not a save, a stick backup or Matching's
+   listen pass, and does not count as a write.
 8. **Nothing is written while rekordbox or Engine DJ runs.** Every write
    task starts with `refuseIfDjSoftwareRunning()`.
 

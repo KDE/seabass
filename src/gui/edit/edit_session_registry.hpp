@@ -179,8 +179,9 @@ public:
         // and while the library's own save is writing (#170).
         Exclusive,
         // As Exclusive towards writes and saves, but beside readers: a
-        // write that touches nothing a reader reads (Matching's listen
-        // pass, which writes its own cache only).
+        // task that changes nothing a reader reads (Matching's listen
+        // pass, which writes its own cache only, and a stick backup,
+        // which reads the stick and writes the archive).
         ExclusiveOfWrites,
         // A read (a recording being kept, #231): refused while an
         // Exclusive holder has the library. Not a write: a save runs
@@ -281,7 +282,8 @@ private:
     void onStickRemoved(const QString &libraryId, const QString &label);
     void onStickReturned(const QString &libraryId, const QString &identityStrength, const QString &mountPoint);
     // The sentence for a HeldInProcess refusal: another task is writing to
-    // the library right now, or only reading from it. Names the stick as
+    // the library right now, or a recording from it is being saved as
+    // FLAC, the one task that takes it Shared. Names the stick as
     // the stick list does, else by its session's label, the caller's, or
     // the id.
     QString heldInProcessSentence(const QString &libraryId, const QString &stickLabel) const;
