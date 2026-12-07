@@ -9,6 +9,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
@@ -78,9 +79,13 @@ std::vector<std::string_view> splitTabs(std::string_view line)
     }
 }
 
+// Integers only (a pad number, a Unix time); doubles go through
+// parseExactDouble().
 template <class T>
 bool parseNumber(std::string_view text, T &into)
 {
+    static_assert(std::is_integral_v<T>);
+    // charconv-ok: T is an integer, asserted above (no_float_charconv_test cannot see a template's type)
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), into);
     return !text.empty() && ec == std::errc() && end == text.data() + text.size();
 }
