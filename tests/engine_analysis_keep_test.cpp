@@ -1150,6 +1150,106 @@ int main(int argc, char **argv)
               "13. the marked MP3's cues and mark come out as on an unanalysed row");
     }
 
+    // 14. #242. The player writes the tempo of the grid's first stretch
+    //     over bpmAnalyzed when it loads the track: still the row Seabass
+    //     left, for a restore and for Analyse again. Any other tempo, a bpm
+    //     set by hand or a lock beside it is the DJ's. And a grid with the
+    //     lead-in Seabass wrote before is the same grid, not an edit; only
+    //     Analyse again writes the new one.
+    const auto looseAnalysis = [](double beatMs) {
+        RekordboxAnalysis a = analysisOf(240.0, 60000.0 / beatMs, 4);
+        for (std::size_t i = 0; i < a.beats.size(); ++i) {
+            a.beats[i].timeMs = 137.0 + beatMs * static_cast<double>(i) + (i == 1 ? -14.0 : i % 7 == 3 ? 9.0 : 0.0);
+        }
+        return a;
+    };
+    const auto beatDataOf = [](const Stick &stick) {
+        const std::string bytes = snapshot(stick, 13).beatData.bytes;
+        const auto *start = reinterpret_cast<const std::byte *>(bytes.data());
+        return djinterop::engine::v3::beat_data_blob::from_blob(std::vector<std::byte>(start, start + bytes.size()));
+    };
+    const auto storeBeatData = [](const Stick &stick, const djinterop::engine::v3::beat_data_blob &blob) {
+        const auto bytes = blob.to_blob();
+        std::string hex;
+        for (const std::byte b : bytes) {
+            char two[3];
+            std::snprintf(two, sizeof two, "%02x", static_cast<unsigned>(b));
+            hex += two;
+        }
+        exec(stick.mdb, "UPDATE PerformanceData SET beatData = x'" + hex + "' WHERE trackId = 13");
+    };
+    const auto withOlderLeadIn = [&](const Stick &stick, const RekordboxAnalysis &a) {
+        auto blob = beatDataOf(stick);
+        const auto markers = domain::engineNumbered(
+            domain::markersFromBeats(a.beats, blob.samples / blob.sample_rate * 1000.0, domain::LeadIn::FirstStretch).markers);
+        blob.adjusted_beat_grid.clear();
+        blob.is_beatgrid_set = 1;
+        for (std::size_t i = 0; i < markers.size(); ++i) {
+            blob.adjusted_beat_grid.push_back({markers[i].timeMs / 1000.0 * blob.sample_rate, markers[i].index,
+                                               i + 1 < markers.size() ? markers[i + 1].index - markers[i].index : 0, 0});
+        }
+        return blob;
+    };
+    struct Since
+    {
+        std::string sql;
+        bool playersOwn;
+        std::string name;
+    };
+    for (const Since &since : {Since{"", true, "the player's tempo alone"}, Since{", bpm = 90", false, "and a bpm set by hand"},
+                               Since{", isBeatGridLocked = 1", false, "and a lock"},
+                               Since{", bpmAnalyzed = 99.5", false, "another bpmAnalyzed"}}) {
+        const Stick stick = freshStick("players-tempo");
+        StickKeptEngineAnalysisStore store(stick.root);
+        auto writer = writerFor(stick, store);
+        const EngineAnalysisColumns before = snapshot(stick, 13);
+        AnalysisImportOptions options = keyed("k13");
+        options.tempoWithGrid = true;
+        const auto written = writer.importAnalysis("13", looseAnalysis(585.0), options);
+        check(written.grid.outcome == Outcome::Written && written.grid.markers > 3, "14. a followed grid written");
+        const auto blob = beatDataOf(stick);
+        const auto &grid = blob.adjusted_beat_grid;
+        const double first = 60.0 * blob.sample_rate * static_cast<double>(grid[1].beat_number - grid[0].beat_number)
+            / (grid[1].sample_offset - grid[0].sample_offset);
+        check(std::abs(first - 60000.0 / 585.0) < 0.01, "14. its first stretch at the track's tempo: " + std::to_string(first));
+        char tempo[64];
+        std::snprintf(tempo, sizeof tempo, "%.9f", first);
+        const bool other = since.sql.find("bpmAnalyzed") != std::string::npos;
+        exec(stick.mdb, "UPDATE Track SET " + (other ? since.sql.substr(2) : "bpmAnalyzed = " + std::string(tempo) + since.sql)
+                            + " WHERE id = 13");
+        const auto restored = writer.restoreEngineAnalysis("13", "k13", {});
+        check(restored.outcome == (since.playersOwn ? Restore::Restored : Restore::ChangedSince),
+              "14. restore, " + since.name + ": " + restored.reason);
+        check((snapshot(stick, 13) == before) == since.playersOwn, "14. the row after it, " + since.name);
+    }
+    {
+        // As on the stick the ticket is about: the lead-in from before, and
+        // the player's tempo from that one's first stretch.
+        const Stick stick = freshStick("older-lead-in");
+        StickKeptEngineAnalysisStore store(stick.root);
+        auto writer = writerFor(stick, store);
+        const RekordboxAnalysis loose = looseAnalysis(585.0);
+        AnalysisImportOptions again = keyed("k13");
+        again.tempoWithGrid = true;
+        writer.importAnalysis("13", loose, again);
+        const EngineAnalysisColumns original = store.find("k13").entry.original;
+        storeBeatData(stick, withOlderLeadIn(stick, loose));
+        exec(stick.mdb, "UPDATE Track SET bpmAnalyzed = 105.104 WHERE id = 13");
+        const EngineAnalysisColumns old = snapshot(stick, 13);
+        AnalysisImportOptions copy = keyed("k13");
+        copy.differingIsConflict = true;
+        check(writer.importAnalysis("13", loose, copy).grid.outcome == Outcome::AlreadySame,
+              "14. the same grid with the older lead-in is the same");
+        check(snapshot(stick, 13).beatData == old.beatData, "14. and is not written");
+        const auto renewed = writer.importAnalysis("13", loose, again);
+        check(renewed.grid.outcome == Outcome::Written, "14. Analyse again writes the new lead-in");
+        check(std::abs(snapshot(stick, 13).bpmAnalyzed.real - 60000.0 / 585.0) < 0.01, "14. and the tempo");
+        check(store.find("k13").entry.original.trackData == original.trackData
+                  && store.find("k13").entry.original.bpmAnalyzed == original.bpmAnalyzed,
+              "14. what was kept is still the player's own analysis");
+        check(writer.importAnalysis("13", loose, again).grid.outcome == Outcome::AlreadySame, "14. and then it is the same");
+    }
+
     if (failures > 0) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

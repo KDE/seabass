@@ -90,9 +90,12 @@ constexpr double kBeatOffLineMs = 1.0;
 // How many beats a span is looked ahead past the last one that could
 // close it, see markersFromBeats().
 constexpr std::size_t kFurthestLookAhead = 512;
+// A first stretch this long is a tempo the track has, not one hit early
+// or late: see LeadIn.
+constexpr std::size_t kHoldsFromBeats = 16;
 }  // namespace
 
-MarkersFromBeats markersFromBeats(const std::vector<Beat> &source, double durationMs)
+MarkersFromBeats markersFromBeats(const std::vector<Beat> &source, double durationMs, LeadIn leadIn)
 {
     // Beats too close to the one before are dropped, the earlier kept:
     // beatsFromMarkers() refuses a span of beats that short, and one such
@@ -188,10 +191,23 @@ MarkersFromBeats markersFromBeats(const std::vector<Beat> &source, double durati
     const auto beatLength = [&](std::size_t a, std::size_t b) {
         return (beats[pinned[b]].timeMs - beats[pinned[a]].timeMs) / static_cast<double>(pinned[b] - pinned[a]);
     };
-    const double firstBeatMs = beatLength(0, 1);
+    double firstBeatMs = beatLength(0, 1);
     const double lastBeatMs = beatLength(pinned.size() - 2, pinned.size() - 1);
     // An end further out than any track has beats is left where it is,
     // rather than pinned to an index that does not fit.
+    if (leadIn == LeadIn::UsualTempo && pinned.size() > 2 && pinned[1] < kHoldsFromBeats) {
+        std::vector<double> lengths;
+        lengths.reserve(count - 1);
+        for (std::size_t i = 1; i < count; ++i) {
+            lengths.push_back(beats[i].timeMs - beats[i - 1].timeMs);
+        }
+        const auto middle = lengths.begin() + static_cast<std::ptrdiff_t>(lengths.size() / 2);
+        std::nth_element(lengths.begin(), middle, lengths.end());
+        firstBeatMs = *middle;
+        // One beat back, then on from there as any first marker.
+        const BeatGridMarker firstBeat = result.markers.front();
+        result.markers.insert(result.markers.begin(), {firstBeat.index - 1, firstBeat.timeMs - firstBeatMs});
+    }
     BeatGridMarker &first = result.markers.front();
     if (first.timeMs > 0.0) {
         double back = std::ceil(first.timeMs / firstBeatMs);

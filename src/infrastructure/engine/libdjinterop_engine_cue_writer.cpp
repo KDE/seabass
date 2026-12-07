@@ -668,11 +668,21 @@ std::optional<double> gridTempo(const std::vector<GridMarkerBlob> &grid, double 
 }
 
 std::pair<std::vector<GridMarkerBlob>, int> convertedGrid(const std::vector<domain::Beat> &beats, double sampleRate,
-                                                          double samples)
+                                                          double samples,
+                                                          domain::LeadIn leadIn = domain::LeadIn::UsualTempo)
 {
-    const domain::MarkersFromBeats fromBeats = domain::markersFromBeats(beats, samples / sampleRate * 1000.0);
+    const domain::MarkersFromBeats fromBeats = domain::markersFromBeats(beats, samples / sampleRate * 1000.0, leadIn);
     const auto markers = domain::engineNumbered(fromBeats.markers);
     return {markerBlobs(markers, sampleRate, samples), fromBeats.barBreaks};
+}
+
+// Whether a stored grid is these beats as Seabass wrote them before
+// domain::LeadIn: the same grid from its first beat on. Such a one is not
+// written again for its lead-in alone, and is no edit of the DJ's.
+bool writtenWithOlderLeadIn(const std::vector<GridMarkerBlob> &stored, const std::vector<domain::Beat> &beats,
+                            double sampleRate, double samples)
+{
+    return sameGrid(stored, convertedGrid(beats, sampleRate, samples, domain::LeadIn::FirstStretch).first);
 }
 
 // What a grid write does to a row the player has analysed: the outcome,
@@ -683,16 +693,21 @@ struct AnalysedGridPlan
     std::optional<BeatDataBlob> write;
 };
 
+// olderLeadIn: the row's adjusted grid is the same one with the lead-in
+// Seabass wrote before (writtenWithOlderLeadIn()); renewLeadIn: the new
+// one is written over that, for Analyse again.
 AnalysedGridPlan planAnalysedGrid(const BeatDataBlob &existing, bool locked, const std::vector<GridMarkerBlob> &grid,
                                   int barBreaks, bool overwriteEngineEdits,
-                                  const std::optional<std::string> &ownGridFingerprint)
+                                  const std::optional<std::string> &ownGridFingerprint, bool olderLeadIn,
+                                  bool renewLeadIn)
 {
     using Outcome = BeatGridWriteResult::Outcome;
     AnalysedGridPlan plan{{Outcome::Written, static_cast<int>(grid.size()), barBreaks}, std::nullopt};
     // Before the checks for the user's own edits: a grid written here
     // before is not the default one either, and writing it again
     // would change nothing but the row's edit time.
-    if (existing.is_beatgrid_set == 1 && sameGrid(existing.adjusted_beat_grid, grid)) {
+    if (existing.is_beatgrid_set == 1
+        && (sameGrid(existing.adjusted_beat_grid, grid) || (olderLeadIn && (!renewLeadIn || locked)))) {
         plan.result.outcome = Outcome::AlreadySame;
         plan.result.gridFingerprint = gridFingerprint(existing);
         return plan;
@@ -706,7 +721,7 @@ AnalysedGridPlan planAnalysedGrid(const BeatDataBlob &existing, bool locked, con
         // player, unless it is the one Seabass wrote last time: then
         // the DJ corrected the grid in rekordbox and this carries the
         // correction over, which is what the conversion is for.
-        const bool ours = ownGridFingerprint && *ownGridFingerprint == gridFingerprint(existing);
+        const bool ours = olderLeadIn || (ownGridFingerprint && *ownGridFingerprint == gridFingerprint(existing));
         if (existing.adjusted_beat_grid != existing.default_beat_grid && !ours) {
             plan.result.outcome = Outcome::RowEditedOnEngine;
             return plan;
@@ -1275,7 +1290,10 @@ BeatGridWriteResult LibdjinteropEngineCueWriter::writeBeatGrid(const std::string
     if (flags.analysed) {
         const auto [grid, barBreaks] = converted(existing->sample_rate, existing->samples);
         AnalysedGridPlan plan =
-            planAnalysedGrid(*existing, locked, grid, barBreaks, options.overwriteEngineEdits, options.ownGridFingerprint);
+            planAnalysedGrid(*existing, locked, grid, barBreaks, options.overwriteEngineEdits, options.ownGridFingerprint,
+                             writtenWithOlderLeadIn(existing->adjusted_beat_grid, beats, existing->sample_rate,
+                                                    existing->samples),
+                             false);
         if (!plan.write) {
             return plan.result;
         }
@@ -1322,7 +1340,9 @@ BeatGridWriteResult LibdjinteropEngineCueWriter::writeBeatGrid(const std::string
     BeatGridWriteResult result{Outcome::Written, static_cast<int>(grid.size()), barBreaks};
     const bool lock = options.unanalysed == UnanalysedRowGrid::FillAndLock;
     if (existing && existing->sample_rate == rate && existing->samples == samples && existing->is_beatgrid_set == 1
-        && sameGrid(existing->adjusted_beat_grid, grid) && sameGrid(existing->default_beat_grid, grid)
+        && ((sameGrid(existing->adjusted_beat_grid, grid) && sameGrid(existing->default_beat_grid, grid))
+            || (writtenWithOlderLeadIn(existing->adjusted_beat_grid, beats, rate, samples)
+                && sameGrid(existing->default_beat_grid, existing->adjusted_beat_grid)))
         && (!lock || locked)) {
         result.outcome = Outcome::AlreadySame;
         result.gridFingerprint = gridFingerprint(*existing);
@@ -1491,7 +1511,10 @@ AnalysisImportResult LibdjinteropEngineCueWriter::importAnalysis(const std::stri
                 result.grid.outcome = Outcome::NoSourceGrid;
             } else {
                 const auto [grid, barBreaks] = convertedGrid(beats, existing->sample_rate, existing->samples);
+                const bool olderLeadIn = writtenWithOlderLeadIn(existing->adjusted_beat_grid, beats, existing->sample_rate,
+                                                                existing->samples);
                 if (options.differingIsConflict && !overwriteEdits && !options.overwriteEngineEdits
+                    && !(existing->is_beatgrid_set == 1 && olderLeadIn)
                     && gridDiffersFromEngines(*existing, locked, grid, options.ownGridFingerprint)) {
                     result.grid.outcome = Outcome::DiffersFromEngine;
                 } else {
@@ -1499,7 +1522,8 @@ AnalysisImportResult LibdjinteropEngineCueWriter::importAnalysis(const std::stri
                     // no edit of the DJ's to keep, only a lock is.
                     const bool overEmpty = options.differingIsConflict && emptyGrid(*existing) && !locked;
                     AnalysedGridPlan plan = planAnalysedGrid(*existing, locked, grid, barBreaks,
-                                                             overwriteEdits || overEmpty, options.ownGridFingerprint);
+                                                             overwriteEdits || overEmpty, options.ownGridFingerprint,
+                                                             olderLeadIn, options.tempoWithGrid);
                     result.grid = plan.result;
                     gridWrite = std::move(plan.write);
                     // rekordbox's grid there already is not the DJ's edit.
@@ -2002,6 +2026,67 @@ bool analysisIsKnown(const application::KeptEngineAnalysis &kept, const EngineAn
     return whole == analysisFingerprint(kept.original) || (!kept.seabassAnalysis.empty() && whole == kept.seabassAnalysis);
 }
 
+// The tempo of the first stretch of the grid the row plays.
+std::optional<double> firstStretchTempo(const BeatDataBlob &blob)
+{
+    const std::vector<GridMarkerBlob> &played = playedGrid(blob);
+    return played.size() < 2 ? std::nullopt : gridTempo({played[0], played[1]}, blob.sample_rate);
+}
+
+// Whether the row's bpm is its grid's, rounded as Seabass and the player
+// round it: the usual tempo of its beats, or the one from its first
+// marker to its last.
+bool bpmIsTheGrids(const EngineSqlValue &bpm, const BeatDataBlob &blob)
+{
+    const std::vector<GridMarkerBlob> &played = playedGrid(blob);
+    const std::optional<double> whole = gridTempo(played, blob.sample_rate);
+    if (bpm.type != EngineSqlValue::Type::Integer || !whole) {
+        return false;
+    }
+    std::vector<std::pair<double, double>> stretches;  // tempo, beats
+    double beats = 0.0;
+    for (std::size_t i = 1; i < played.size(); ++i) {
+        if (const auto tempo = gridTempo({played[i - 1], played[i]}, blob.sample_rate)) {
+            stretches.emplace_back(*tempo, static_cast<double>(played[i].beat_number - played[i - 1].beat_number));
+            beats += stretches.back().second;
+        }
+    }
+    std::sort(stretches.begin(), stretches.end());
+    double usual = *whole;
+    double passed = 0.0;
+    for (const auto &[tempo, count] : stretches) {
+        passed += count;
+        if (passed >= beats / 2.0) {
+            usual = tempo;
+            break;
+        }
+    }
+    return bpm.integer == std::llround(*whole) || bpm.integer == std::llround(usual);
+}
+
+// The player writes the tempo of a grid's first stretch over the row's
+// bpmAnalyzed when it loads the track (a Prime 4, #242). Not the DJ's
+// doing.
+bool playerTookTempoFromGrid(const EngineAnalysisColumns &c, const BeatDataBlob &blob)
+{
+    constexpr double SameBpm = 0.001;
+    const std::optional<double> first = firstStretchTempo(blob);
+    return first && c.bpmAnalyzed.type == EngineSqlValue::Type::Real && std::abs(c.bpmAnalyzed.real - *first) < SameBpm;
+}
+
+// The columns as Seabass left them but for that: its grid and analysis,
+// the bpm still the grid's, the lock the original's and the key too, or
+// one where the original had none.
+bool seabassColumnsButForThePlayersTempo(const application::KeptEngineAnalysis &kept, const EngineAnalysisColumns &now)
+{
+    const std::optional<BeatDataBlob> blob = decoded<BeatDataBlob>(now.beatData);
+    const EngineSqlValue &key = kept.original.key;
+    const bool hadNoKey = key.isNull() || (key.type == EngineSqlValue::Type::Integer && key.integer == 0);
+    return blob && contains(kept.seabassGrids, gridFingerprint(*blob)) && playerTookTempoFromGrid(now, *blob)
+        && bpmIsTheGrids(now.bpm, *blob) && analysisIsKnown(kept, now)
+        && flagOf(now.isBeatGridLocked) == flagOf(kept.original.isBeatGridLocked) && (hadNoKey || now.key == key);
+}
+
 // The row is as Seabass left it, its last write finished or cut short, or
 // as the original with one part of Seabass's (a restore cut short): each
 // part, the columns and the file, one Seabass wrote or kept.
@@ -2015,7 +2100,8 @@ bool rowIsSeabassOrKept(const application::KeptEngineAnalysis &kept, const Engin
     }
     const std::string columns = columnStateFingerprint(now);
     const std::string file = fileFingerprint(now);
-    return (columns == columnStateFingerprint(kept.original) || contains(kept.seabassColumnStates, columns))
+    return (columns == columnStateFingerprint(kept.original) || contains(kept.seabassColumnStates, columns)
+            || seabassColumnsButForThePlayersTempo(kept, now))
         && (file == fileFingerprint(kept.original) || contains(kept.seabassFiles, file));
 }
 
@@ -2369,7 +2455,15 @@ LibdjinteropEngineCueWriter::putBackAnalysis(const std::string &trackSourceId, c
         }
         return std::abs(number(a) - number(b)) < 1e-9;
     };
-    if (!sameNumber(before.bpm, before.bpmAnalyzed)) {
+    // A bpm that is its bpmAnalyzed rounded follows it: so Seabass writes
+    // the two. And one that is the grid's where the player has written the
+    // first stretch's tempo over the other.
+    const auto beatData = decoded<BeatDataBlob>(before.beatData);
+    const bool rounded = before.bpm.type == EngineSqlValue::Type::Integer
+        && before.bpmAnalyzed.type == EngineSqlValue::Type::Real && std::isfinite(before.bpmAnalyzed.real)
+        && std::abs(before.bpmAnalyzed.real) < 1e6 && before.bpm.integer == std::llround(before.bpmAnalyzed.real);
+    const bool thePlayers = beatData && playerTookTempoFromGrid(before, *beatData) && bpmIsTheGrids(before.bpm, *beatData);
+    if (!sameNumber(before.bpm, before.bpmAnalyzed) && !rounded && !thePlayers) {
         columns.bpm = before.bpm;
         result.bpmLeft = !sameNumber(before.bpm, kept.bpm);
     }

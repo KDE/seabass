@@ -27,6 +27,17 @@ TestCase {
         return path.startsWith("/") ? "file://" + path : "file:///" + path;
     }
 
+    // Put back here, so that a check that fails leaves it as it was too.
+    property var staticGridsBefore: undefined
+
+    function init() {
+        staticGridsBefore = controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", undefined);
+    }
+
+    function cleanup() {
+        controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", staticGridsBefore);
+    }
+
     function test_itAsksForAFileAndShowsNoControlsWithoutOne() {
         const metronome = createTemporaryObject(windowComponent, testCase);
         verify(metronome !== null, "the window must instantiate");
@@ -105,7 +116,6 @@ TestCase {
     function test_onlyStaticGridsHoldsHereToo() {
         const file = stickFixture.scratchDirectory() + "/metronome/another tempo halfway.wav";
         verify(artworkFixture.writeBeatWav(file, 90, 120, 126));
-        const before = controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", undefined);
         const metronome = createTemporaryObject(windowComponent, testCase, { firstFile: fileUrl(file) });
         verify(metronome !== null);
         const track = findChild(metronome, "metronomeTrack");
@@ -115,7 +125,6 @@ TestCase {
         track.load(fileUrl(file));
         tryCompare(track, "busy", false, 60000);
         const asked = track.summary;
-        controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", before);
         verify(usual.indexOf("tempo moves") >= 0, usual);
         verify(asked.indexOf("steady tempo") >= 0, asked);
     }

@@ -42,7 +42,9 @@ namespace musicanalyze
 // tighter on the hits than the straight one, or the track goes on
 // without the straight grid's hits: a few tracks that were followed get
 // a straight grid.
-inline constexpr int GridRevision = 6;
+// Grid 7: a followed grid holds a tempo for a stretch where it had one a
+// beat (calmed() in grid.cpp).
+inline constexpr int GridRevision = 7;
 inline constexpr int KeyRevision = 1;
 inline constexpr int WaveformRevision = 1;
 

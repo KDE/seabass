@@ -2405,6 +2405,99 @@ std::optional<StraightGrid> wholeBpmGrid(const std::vector<double> &onsets, cons
     return best;
 }
 
+// The followed beats as a player is to show them: a tempo that holds for
+// a stretch and then changes, rather than one a beat. A player shows the
+// tempo between the beat it plays and the next (seen on a Prime 4), and
+// beats set each on its own hit make that jump by BPMs all through a
+// track a drummer plays steadily.
+//
+// The times nearest to the beats for which the changes of the beat
+// length, summed over the track, are small (an L1 trend filter, by
+// weighted least squares over and over): that sum is as content with one
+// large change as with many little ones, so a tempo that steps still
+// steps at once, which an average over some beats would smear. A beat
+// more than 15 ms off its neighbours' line pulls no harder than one at
+// 15 ms.
+std::vector<double> calmed(const std::vector<double> &beats)
+{
+    // Larger holds a tempo longer and leaves the hits further.
+    constexpr double Strength = 7.0;
+    constexpr double PullsUpToMs = 15.0;
+    constexpr double SmallestChangeMs = 1e-3;
+    constexpr int Rounds = 60;
+    const std::size_t count = beats.size();
+    if (count < 4) {
+        return beats;
+    }
+    std::vector<double> calm = beats;
+    std::vector<double> pull(count, 1.0);
+    std::vector<double> stiff(count - 2, 1.0);
+    // The normal equations, symmetric with two diagonals beside the main
+    // one, solved by their factors L D L'.
+    std::vector<double> main(count);
+    std::vector<double> next(count);
+    std::vector<double> after(count);
+    for (int round = 0; round < Rounds; ++round) {
+        for (std::size_t i = 0; i < count; ++i) {
+            main[i] = pull[i];
+            next[i] = 0.0;
+            after[i] = 0.0;
+        }
+        for (std::size_t i = 0; i + 2 < count; ++i) {
+            const double weight = Strength * stiff[i];
+            main[i] += weight;
+            main[i + 1] += 4.0 * weight;
+            main[i + 2] += weight;
+            next[i] -= 2.0 * weight;
+            next[i + 1] -= 2.0 * weight;
+            after[i] += weight;
+        }
+        // Around the first beat, so that the numbers stay small.
+        for (std::size_t i = 0; i < count; ++i) {
+            calm[i] = pull[i] * (beats[i] - beats[0]);
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            const double toNext = next[i] / main[i];
+            const double toAfter = after[i] / main[i];
+            if (i + 1 < count) {
+                main[i + 1] -= toNext * next[i];
+                next[i + 1] -= toNext * after[i];
+                calm[i + 1] -= toNext * calm[i];
+            }
+            if (i + 2 < count) {
+                main[i + 2] -= toAfter * after[i];
+                calm[i + 2] -= toAfter * calm[i];
+            }
+            calm[i] /= main[i];
+            next[i] = toNext;
+            after[i] = toAfter;
+        }
+        for (std::size_t i = count; i-- > 0;) {
+            if (i + 1 < count) {
+                calm[i] -= next[i] * calm[i + 1];
+            }
+            if (i + 2 < count) {
+                calm[i] -= after[i] * calm[i + 2];
+            }
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            calm[i] += beats[0];
+            const double off = std::abs(calm[i] - beats[i]);
+            pull[i] = off > PullsUpToMs ? PullsUpToMs / off : 1.0;
+        }
+        for (std::size_t i = 0; i + 2 < count; ++i) {
+            stiff[i] = 1.0 / std::max(std::abs(calm[i + 2] - 2.0 * calm[i + 1] + calm[i]), SmallestChangeMs);
+        }
+    }
+    // Beats in order, whatever came of it.
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!std::isfinite(calm[i]) || (i > 0 && calm[i] <= calm[i - 1])) {
+            return beats;
+        }
+    }
+    return calm;
+}
+
 // How far the tempo wanders: the spread of the curve's periods (5th to
 // 95th percentile) over their middle, in the windows that have a rhythm.
 // A drum machine holds to a thousandth; a drummer wanders by percents.
@@ -2835,7 +2928,7 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
         sure = windowsRead > 0 ? static_cast<double>(windowsKept) / static_cast<double>(windowsRead) : 0.0;
     }
     if (moves) {
-        for (const double time : followed) {
+        for (const double time : calmed(followed)) {
             if (time - FollowedGridEarlierMs >= 0.0) {
                 analysis.beats.push_back({time - FollowedGridEarlierMs, 0});
             }

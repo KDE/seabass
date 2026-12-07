@@ -610,6 +610,14 @@ int main(int argc, char **argv)
         check(applied(saved, change->id()), "5: the restore is applied");
         check(rowValues() == "119/21", "5: bpm and key that follow the analysis take the kept ones (" + rowValues() + ")");
         testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        // As Seabass writes the two: bpm the whole number of bpmAnalyzed.
+        check(testing::sqlExec(pathToUtf8(s.db), "UPDATE Track SET bpm = 103, bpmAnalyzed = 102.536 WHERE id = 91;"),
+              "5: a bpm that is its bpmAnalyzed rounded");
+        change = makeChange(other);
+        saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change->id()), "5: the restore is applied");
+        check(rowValues().starts_with("119/"), "5: a rounded bpm follows the analysis too (" + rowValues() + ")");
+        testing::undoSave(saved, s.pioneerPath(), s.enginePath());
     }
 
     // 6. Engine's overview file, and its Undo.

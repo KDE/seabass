@@ -1927,6 +1927,46 @@ decoder and the FFmpeg decoder in the decoder check of 29 November. That
 this is why its grid differs is inferred from that check and was not
 looked at again here.
 
+### A followed grid holds a tempo for a stretch (GridRevision 7)
+
+A Denon player shows the tempo between the beat it plays and the next,
+and a followed grid had each beat on its own hit: on a track with a live
+drummer the display jumped by up to 5 BPM from beat to beat (#242).
+calmed() in grid.cpp now takes the nearest times for which the changes of
+the beat length, summed over the track, are small (an L1 trend filter):
+a tempo holds for a stretch and then steps. An average over some beats
+was tried and smears a real step from 120 to 128 by 19 ms and more. The
+PQTZ tempos come from the same beats.
+
+Revision 6, then 7, as built, on the 768 tracks followed in both halves
+(medians over the tracks; "right" is four beats in five that close to
+rekordbox):
+
+| | right at 10 ms | right at 20 ms | beats per tempo | usual change, BPM | 95 of 100 changes under | largest change |
+|---|---|---|---|---|---|---|
+| tuning | 70, 70 | 159, 182 | 1.06, 3.10 | 4.02, 1.00 | 12.69, 2.80 | 24.13, 9.69 |
+| held back | 69, 69 | 151, 180 | 1.06, 3.09 | 3.82, 1.00 | 12.90, 2.77 | 25.01, 10.02 |
+
+By set, both halves together, right at 10 ms and at 20 ms: CD rips 83 to
+72 and 187 to 221; club 2 to 10 and 13 to 17; collection 2 to 2 and 4 to
+6; indie 16 to 20 and 41 to 45; first variety list 15 to 15 and 23 to 27;
+second 21 to 20 and 42 to 46. So the CD rips lose at 10 ms what the
+others gain. The lines are 4.3 ms off where they were, and 14.5 ms at the
+95th percentile. The 3,152 straight grids are byte for byte what they
+were.
+
+The strength (7) is the highest tried that keeps the count at 10 ms: 10
+gave 67 on the tuning half and 20 gave 63 (59 for 69 held back). By ear,
+blind, on ten tracks with strengths 0, 5 and 20, no click was better or
+worse than another (six times all fine, four times cannot tell).
+
+A Denon player also takes a track's tempo from the first stretch of its
+grid and writes it over bpmAnalyzed. Where that stretch is no tempo that
+holds (under 16 beats), the beats before the first one are now at the
+usual tempo (domain::LeadIn). Grids already on a stick stay as they are
+until Analyse again, and the player's own bpmAnalyzed no longer counts as
+a change made by hand.
+
 ### A whole BPM keeps a track straight (a setting, off by default)
 
 By ear the rule is no clear gain, so it is a setting
@@ -1980,9 +2020,10 @@ Nudging a grid that is straight already onto the nearest whole BPM was
 tried as well and gained nothing.
 
 What the library's test holds: the rule (kicks nudged off the beat for
-two or three stretches in nine), and that a jump is still followed (17
-checks fail without goesOnWithout()), and so is a change of tempo. What it does not hold: the limit on
-the tightness, which only real music showed the need of.
+two or three stretches in nine), that a jump is still followed (17
+checks fail without goesOnWithout()), and that a change of tempo is too.
+It does not hold the limit on the tightness, which only real music
+showed the need of.
 
 Ranges by genre, against rekordbox's tempos on 209 labelled tracks:
 70 to 140 agrees on fewer in every group than the default does (soul and

@@ -231,6 +231,46 @@ int main(int argc, char **argv)
         check(converted.markers.size() > 3, "a drifting tempo takes several spans, got " + std::to_string(converted.markers.size()));
         roundTrips(source, converted.markers, 0.0, "drift");
     }
+    // The lead-in (#242): where the first stretch is a hit early or late
+    // and no tempo, the beats before the first are at the usual tempo.
+    // Anywhere else the markers are what they were, to the bit.
+    for (const double firstMs : {0.0, 37.0, 1900.0, 5300.0}) {
+        const std::string at = "lead-in, first beat at " + std::to_string(static_cast<int>(firstMs)) + " ms: ";
+        const auto same = [](const std::vector<domain::BeatGridMarker> &a, const std::vector<domain::BeatGridMarker> &b) {
+            return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto &x, const auto &y) {
+                return x.index == y.index && x.timeMs == y.timeMs;
+            });
+        };
+        std::vector<domain::Beat> loose;
+        std::vector<domain::Beat> straight;
+        std::vector<domain::Beat> step;
+        double stepAt = firstMs;
+        for (int i = 0; i < 200; ++i) {
+            // The second beat 14 ms early, others loose, from mid-bar.
+            const double off = i == 1 ? -14.0 : i % 7 == 3 ? 9.0 : 0.0;
+            loose.push_back({firstMs + 585.0 * i + off, (i + 2) % 4 + 1});
+            straight.push_back({firstMs + 585.0 * i, (i + 2) % 4 + 1});
+            step.push_back({stepAt, (i + 2) % 4 + 1});
+            stepAt += i < 100 ? 500.0 : 480.0;
+        }
+        const double duration = firstMs + 585.0 * 200;
+        const auto markers = domain::markersFromBeats(loose, duration).markers;
+        check(markers.size() > 3 && markers.front().timeMs <= 0.0, at + "the first marker is at or before the start");
+        const double leadIn = (markers[1].timeMs - markers[0].timeMs) / (markers[1].index - markers[0].index);
+        check(std::abs(leadIn - 585.0) < 0.01, at + "at the usual tempo, got " + std::to_string(leadIn) + " ms a beat");
+        check(std::abs(markers[1].timeMs - firstMs) < 0.01, at + "up to the first beat");
+        roundTrips(loose, markers, duration, at + "loose");
+        const auto numbered = domain::engineNumbered(markers);
+        check(numbered.size() > 2 && std::abs((numbered[1].timeMs - numbered[0].timeMs) / (numbered[1].index - numbered[0].index) - 585.0) < 0.01,
+              at + "numbered as Engine's, still the usual tempo");
+        roundTrips(loose, numbered, duration, at + "loose, numbered as Engine's");
+        check(same(domain::markersFromBeats(straight, duration).markers,
+                   domain::markersFromBeats(straight, duration, domain::LeadIn::FirstStretch).markers),
+              at + "a straight grid is to the bit what it was");
+        check(same(domain::markersFromBeats(step, stepAt).markers,
+                   domain::markersFromBeats(step, stepAt, domain::LeadIn::FirstStretch).markers),
+              at + "so is one that starts with a tempo that holds");
+    }
     {
         // 1 2 3 4 1 2 3 1 2 3 4 1: the bar restarts after a 3.
         const std::vector<int> bars = {1, 2, 3, 4, 1, 2, 3, 1, 2, 3, 4, 1};

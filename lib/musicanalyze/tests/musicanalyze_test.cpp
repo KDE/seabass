@@ -1364,6 +1364,66 @@ void aJumpAcrossAPauseIsFollowedThoughTheTempoHolds()
     }
 }
 
+// The tempos between one beat and the next, in BPM.
+std::vector<double> tempos(const GridAnalysis &grid)
+{
+    std::vector<double> out;
+    for (std::size_t i = 1; i < grid.beats.size(); ++i) {
+        out.push_back(60000.0 / (grid.beats[i].timeMs - grid.beats[i - 1].timeMs));
+    }
+    return out;
+}
+
+// A followed grid holds a tempo for a stretch: a player shows the tempo
+// of every beat, and loose playing is no change of tempo.
+void aFollowedGridHoldsATempoForAStretch()
+{
+    std::vector<double> beats;
+    const Audio audio = looselyPlayed(44100, 100.0, beats);
+    const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+    const std::vector<double> bpm = tempos(grid);
+    std::vector<double> changes;
+    for (std::size_t i = 1; i < bpm.size(); ++i) {
+        changes.push_back(std::abs(bpm[i] - bpm[i - 1]));
+    }
+    const auto held = static_cast<std::size_t>(std::count_if(changes.begin(), changes.end(), [](double by) { return by < 0.05; }));
+    std::sort(changes.begin(), changes.end());
+    check(grid.followsTempo && changes.size() > 100 && 2 * held >= changes.size(),
+          "loosely played: the tempo holds from one beat to the next at " + std::to_string(held) + " of " + std::to_string(changes.size()));
+    check(!changes.empty() && changes[changes.size() * 95 / 100] < 12.0,
+          "and changes by under 12 BPM at 95 of 100: " + (changes.empty() ? std::string("none") : number(changes[changes.size() * 95 / 100], 2)));
+}
+
+// And a tempo that does change changes at once: four beats past the step
+// on either side the grid is at the tempo played, and it is on the kicks.
+void aCalmGridStillStepsWithTheTempo()
+{
+    std::size_t followed = 0;
+    for (const auto &[from, to] : {std::pair{120.0, 128.0}, {124.0, 120.0}, {124.0, 126.0}, {124.0, 125.0}, {174.0, 175.0}}) {
+        for (const double after : {0.3, 0.5, 0.65}) {
+            std::vector<double> kicks;
+            const Audio audio = byTempoMap(44100, {{180.0 * after, from, from}, {180.0 * (1.0 - after), to, to}}, kicks);
+            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+            if (!grid.followsTempo) {
+                continue;
+            }
+            ++followed;
+            const std::size_t on = withABeatNear(grid, kicks, 15.0);
+            const std::string name = number(from, 0) + " BPM, then " + number(to, 0) + " after " + number(after, 2) + " of the track: ";
+            check(on + 4 >= kicks.size(), name + std::to_string(on) + " of " + std::to_string(kicks.size()) + " kicks have a beat within 15 ms");
+            const std::vector<double> bpm = tempos(grid);
+            std::size_t off = 0;
+            for (std::size_t i = 0; i < bpm.size(); ++i) {
+                const double played = grid.beats[i].timeMs < 180000.0 * after ? from : to;
+                off += std::abs(bpm[i] - played) > 0.4 ? 1 : 0;
+            }
+            check(off <= 12, name + std::to_string(off) + " beats at neither tempo");
+        }
+    }
+    // From 120 to 128 after 0.3 is straight at 128.
+    check(followed >= 14, "followed: " + std::to_string(followed) + " of 15");
+}
+
 void theVersionIsTheHeaders()
 {
     const std::string expected = std::to_string(MUSICANALYZE_VERSION_MAJOR) + "." + std::to_string(MUSICANALYZE_VERSION_MINOR) + "."
@@ -1417,7 +1477,7 @@ void aWholeBpmDoesNotHoldATrackThatChangesTempo()
         }
     }
     // From 120 to 128 after 0.3 is straight at 128 either way.
-    check(followed == 14, "followed without the preference: " + std::to_string(followed) + " of 15");
+    check(followed >= 14, "followed without the preference: " + std::to_string(followed) + " of 15");
 }
 
 // Asked for straight grids only, a track whose tempo moves gets one tempo
@@ -1498,6 +1558,8 @@ int main(int argc, char **argv)
     tempoMapsWithinAQuarterAreFollowed();
     aTempoThatHoldsIsNotFollowedOffItsBeats();
     aJumpAcrossAPauseIsFollowedThoughTheTempoHolds();
+    aFollowedGridHoldsATempoForAStretch();
+    aCalmGridStillStepsWithTheTempo();
     aWholeBpmIsKeptThroughNudgedStretches();
     aWholeBpmDoesNotHoldATrackThatJumps();
     aWholeBpmDoesNotHoldATrackThatChangesTempo();

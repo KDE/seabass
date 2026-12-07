@@ -48,7 +48,16 @@ struct MarkersFromBeats
 
 // `durationMs` of 0 or less means "unknown": then the last marker stays
 // on the last beat instead of reaching past the end of the track.
-MarkersFromBeats markersFromBeats(const std::vector<Beat> &beats, double durationMs);
+//
+// The first marker is before the start. Its stretch is what a Denon player
+// takes the track's tempo from (seen on a Prime 4, which wrote it over the
+// row's, #242), so where the grid begins with a tempo that does not hold
+// (under kHoldsFromBeats beats, on a grid with more than one) the beats
+// before the first one are at the track's usual tempo, with a marker on
+// the first beat. FirstStretch is how grids were written before that, for
+// telling one already on a stick.
+enum class LeadIn { UsualTempo, FirstStretch };
+MarkersFromBeats markersFromBeats(const std::vector<Beat> &beats, double durationMs, LeadIn leadIn = LeadIn::UsualTempo);
 
 // Markers as markersFromBeats() gives them, numbered the way Engine
 // numbers its own: the first marker is beat -4, before the track starts,

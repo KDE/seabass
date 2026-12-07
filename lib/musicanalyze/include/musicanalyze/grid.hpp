@@ -207,7 +207,8 @@ constexpr int GridLowestSampleRateHz = 8000;
 // through the onsets that scores best with steps near the curve's
 // period, stretches with nothing to go by spaced evenly. Each followed
 // beat is then set on its own onset where it has a clear one within
-// 25 ms.
+// 25 ms, and the whole is calmed: a tempo holds for a stretch and then
+// changes, where hits played loosely would change it at every beat.
 //
 // What it does not do yet: say which beat starts the bar (beatInBar is
 // 0).
