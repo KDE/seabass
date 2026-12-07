@@ -55,9 +55,6 @@ Page {
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
     }
-    function pathForFormat(format) {
-        return format === "engine" ? root.enginePath : root.rekordboxPath;
-    }
     // A place in the track: minutes, seconds and milliseconds.
     function formatMs(ms) {
         const whole = Math.max(0, Math.round(ms));
