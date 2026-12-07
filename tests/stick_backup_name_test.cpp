@@ -24,7 +24,10 @@
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 // Last: on Windows it brings in windows.h's macros.
@@ -294,8 +297,60 @@ int main(int argc, char **argv)
     assert(sha(a) == aSha);
     std::cout << "ok: nor is it deleted from this page\n";
 
-    // (more #233 cases go here)
     protect(a, false);
+
+    // ---- "Replace it...": the other stick's backup goes by the same rule ----
+    {
+        controller.setBackupName(QStringLiteral("THIRD"));
+        settle(controller, previews);
+        assert(controller.nameCollidedWith() == QStringLiteral("OTHER"));
+        const fs::path lockFile = seabass::infrastructure::stick_backup::journal::lockPathFor(third);
+        const fs::path journalFile = BackupStick::journalPathFor(third);
+        fs::remove(lockFile);
+        writeFile(journalFile, "a journal");
+        const auto refused = [&](const char *why) {
+            controller.replaceCollidingBackup();
+            assert(controller.errorMessage().startsWith(QStringLiteral("THIRD.zip was not replaced. ")
+                                                        + QString::fromUtf8(why)));
+            assert(controller.nameCollidedWith() == QStringLiteral("OTHER")
+                   && endsWith(controller.archivePath(), "THIRD (2).zip") && "this stick keeps its own name");
+            assert(sha(journalFile) == QCryptographicHash::hash("a journal", QCryptographicHash::Sha256).toHex());
+        };
+        protect(third, true);
+        refused("This backup is write-protected, so it is not deleted.");
+        assert(sha(third) == thirdSha && !fs::exists(lockFile));
+        protect(third, false);
+
+        const fs::path elsewhere = scratch / "elsewhere";
+        fs::create_directories(elsewhere);
+        fs::rename(third, elsewhere / "THIRD.zip");
+        for (const bool refuseFileLink : {false, true}) {
+            const auto made =
+                seabass::testing::linkFileOrFolder(elsewhere / "THIRD.zip", elsewhere, third, refuseFileLink);
+            assert(made.error.empty());
+            refused("This backup is a link to another file, so it is not deleted.");
+            assert(seabass::infrastructure::isSymlinkOrJunction(third, ec) && "the link is still a link");
+            assert(sha(elsewhere / "THIRD.zip") == thirdSha && !fs::exists(lockFile));
+            if (made.kind == "file symlink") {
+                fs::remove(third);
+            } else {
+                assert(seabass::testing::unlinkFolder(third).empty());
+            }
+        }
+        fs::rename(elsewhere / "THIRD.zip", third);
+        {
+            seabass::infrastructure::backup::StickWriteLock writer(seabass::pathToUtf8(lockFile));
+            refused("Something is writing to THIRD.zip right now");
+            assert(sha(third) == thirdSha);
+        }
+        controller.replaceCollidingBackup();
+        assert(!fs::exists(third) && !fs::exists(journalFile) && "an ordinary one is replaced as before");
+        settle(controller, previews);
+        assert(endsWith(controller.archivePath(), "THIRD.zip") && controller.nameCollidedWith().isEmpty());
+        std::cout << "ok: Replace it leaves a write-protected, linked or busy backup alone\n";
+    }
+
+    // (more #233 cases go here)
 
     fs::remove_all(scratch, ec);
     std::cout << "stick_backup_name_test passed\n";
