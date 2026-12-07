@@ -226,7 +226,7 @@ void goneAtThePress()
     f.pull();
     f.backUp();
     expect(readFile(f.archive) == before, "gone at the press: the backup is as it was");
-    expect(f.page->statusMessage().isEmpty() && f.page->errorMessage().startsWith(QStringLiteral("The stick could not be read")),
+    expect(f.page->statusMessage().isEmpty() && f.page->errorMessage() == QStringLiteral("The stick could not be read, so the backup was not changed."),
            "gone at the press: said on the page");
 }
 
@@ -276,8 +276,13 @@ void replaceAsksWhichStickIsThere()
     f.pull();
     f.plugInB();
     f.open();
+    fs::rename(f.mount, f.root / "B");
+    f.page->replaceCollidingBackup();
+    assert(!f.page->errorMessage().isEmpty() && fs::exists(f.archive));
+    f.plugInB();
     f.page->replaceCollidingBackup();
     expect(!fs::exists(f.archive), "Replace it, with the other stick there: done as before");
+    expect(f.page->errorMessage().isEmpty(), "Replace it, done after a refusal: the refusal is gone");
 }
 
 // The folder is still there, but no longer the stick: the moment between
@@ -297,6 +302,22 @@ void pulledDuringTheWalk()
     };
     f.backUp();
     expect(readFile(f.archive) == before, "pulled during the walk: the backup is as it was");
+
+    // Pulled after the walk of a first backup: the run reads which stick it
+    // is twice before it copies.
+    Fixture g;
+    g.open();
+    std::atomic<int> reads = 0;
+    g.afterRead = [&g, &reads] {
+        if (++reads == 2) {
+            g.pull();
+        }
+    };
+    g.backUp();
+    expect(g.page->errorMessage()
+               == QStringLiteral("The stick could not be read to the end. What was copied is kept, and the next backup "
+                                 "continues from here."),
+           "pulled during a first backup: the page goes on saying that what was copied is kept");
 }
 
 // A clone asks again as well, after the walk and after the reading.

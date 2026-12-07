@@ -292,8 +292,15 @@ void StickBackupController::refreshPreview(bool restart)
 
 void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResult> &result, const QString &thrown)
 {
+    // A run or "Replace it" that met the same has also said what became of
+    // the backup: that stays.
+    const auto showNotRead = [this](const QString &message) {
+        if (!m_errorMessage.startsWith(QStringLiteral("The stick could not be read"))) {
+            setErrorMessage(message);
+        }
+    };
     if (!thrown.isEmpty()) {
-        setErrorMessage(QStringLiteral("Could not read the stick or its backup: ") + thrown);
+        showNotRead(QStringLiteral("Could not read the stick or its backup: ") + thrown);
     }
     if (result) {
         m_stickIdentifier = result->stickIdentifier;
@@ -421,7 +428,9 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         m_deadSpace = dead;
         m_blockedBy = result->blockedBy;
         m_stickReadOnly = result->stickReadOnly;
-        if (!p.error.empty()) {
+        if (p.stickNotRead) {
+            showNotRead(QString::fromStdString(p.error));
+        } else if (!p.error.empty()) {
             setErrorMessage(QString::fromStdString(p.error));
         }
     }
@@ -812,6 +821,7 @@ void StickBackupController::replaceCollidingBackup()
     }
     fs::remove(pathFromQString(colliding + QStringLiteral(".journal")), ec);
 
+    setErrorMessage({});
     m_nameCollidedWith.clear();
     m_archiveAttempt = 1;
     m_archivePath = colliding;
