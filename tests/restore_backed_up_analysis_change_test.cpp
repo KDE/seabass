@@ -42,6 +42,12 @@
 // 8. A backup taken with the detailed waveforms turned off, onto a stick
 //    with its .EXT and .2EX: the .DAT goes back, the .EXT and .2EX stay as
 //    the stick has them.
+// 9. Engine rows staged that are not the file's rows now (another file's
+//    row): refused, nothing written, that row untouched.
+// 10. The row's beat grid lock is the row's: a backup taken unlocked goes
+//     onto a row locked since, and the lock stays.
+// 11. The writer: the overview file written, then the columns refused by
+//     the database: the overview file is put back as it was.
 
 #include <QString>
 
@@ -657,6 +663,82 @@ int main(int argc, char **argv)
         check(after.at("EXT") == stickBefore.at("EXT") && after.at("2EX") == stickBefore.at("2EX"),
               "8: the .EXT and .2EX are as the stick had them");
         testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+    }
+
+    // 9. Engine rows staged that are not the file's (another file's row).
+    {
+        analyseAgain();
+        const Snapshot before = snapshot(s, rbPath, olPath);
+        const auto change = std::make_shared<RestoreBackedUpAnalysisChange>(
+            s.audio, Audio, stickRoot, s.pioneerPath(), s.enginePath(),
+            std::vector<RestoreBackedUpAnalysisChange::Analysis>{{*rb, rbPath}, {*ol, olPath}, {*eng, {}}},
+            std::vector<std::int64_t>{OtherEngineRow}, QStringLiteral("Click"));
+        const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        const bool refused = saved.skippedIds.contains(change->id());
+        check(refused, "9: Engine rows that are not the file's are refused");
+        check(same(before, snapshot(s, rbPath, olPath), "9"), "9: nothing written, the other file's row untouched");
+        if (!refused) {
+            testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        }
+    }
+
+    // 10. The lock is the row's.
+    {
+        local::BackedUpAnalysis unlocked = *eng;
+        unlocked.engineColumns->isBeatGridLocked = application::EngineSqlValue::ofInteger(0);
+        check(testing::sqlExec(pathToUtf8(s.db), "UPDATE Track SET isBeatGridLocked = 1 WHERE id = 91;"),
+              "10: the row's grid locked since");
+        const auto change = makeChange(unlocked);
+        const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change->id()), "10: the restore is applied: " + saved.error.toStdString());
+        const auto lock = engineColumns(s, EngineRow).isBeatGridLocked;
+        check(lock.type == application::EngineSqlValue::Type::Integer && lock.integer == 1,
+              "10: the row's lock stays, not the backup's");
+        check(engineColumns(s, EngineRow).beatData == engineOriginal.beatData, "10: the grid goes back under it");
+        testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        check(testing::sqlExec(pathToUtf8(s.db), "UPDATE Track SET isBeatGridLocked = 0 WHERE id = 91;"),
+              "10: unlocked");
+    }
+
+    // 11. The writer: the columns refused after the overview file was
+    //     written: the file is put back.
+    {
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, engineOriginal, &error),
+              "11: the row's own analysis, to back up");
+        const fs::path overview = overviewFileOf(s);
+        writeFile(overview, std::string(4096, '\x33'));
+        const auto withFile = local::readEngineAnalysisForBackup(s.engine, EngineRow, audioBytes, &error);
+        check(withFile && withFile->engineColumns, "11: backed up " + error);
+        const std::string onStick(4096, '\x44');
+        writeFile(overview, onStick);
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow,
+                                                                 engineColumns(s, OtherEngineRow), &error),
+              "11: replaced");
+        const auto columnsBefore = engineColumns(s, EngineRow);
+        // The database refuses the row's write (a trigger in the way).
+        check(testing::sqlExec(pathToUtf8(s.db),
+                               "CREATE TRIGGER refuse_149_track BEFORE UPDATE ON Track BEGIN SELECT RAISE(ABORT, "
+                               "'refused by the test'); END; CREATE TRIGGER refuse_149_performance BEFORE UPDATE ON "
+                               "PerformanceData BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;"),
+              "11: the writes refused");
+        bool threw = false;
+        if (withFile && withFile->engineColumns) {
+            try {
+                infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(s.engine));
+                (void)writer.putBackAnalysis(std::to_string(EngineRow), *withFile->engineColumns);
+            } catch (const std::exception &) {
+                threw = true;
+            }
+        }
+        check(threw, "11: the column write fails");
+        check(bytesIfThere(overview) == onStick, "11: and the overview file is put back as it was");
+        check(engineColumns(s, EngineRow) == columnsBefore, "11: the columns as they were");
+        check(testing::sqlExec(pathToUtf8(s.db), "DROP TRIGGER refuse_149_track; DROP TRIGGER refuse_149_performance;"),
+              "11: the writes allowed again");
+        std::error_code ec;
+        fs::remove(overview, ec);
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, engineOriginal, &error),
+              "11: the row as it was");
     }
 
     if (failures) {
