@@ -296,11 +296,16 @@ DJ's grid keeps the grid an earlier one took. A record's identity is its
 parts, the row tempo, the mark, the parts it left out on purpose
 (`partsNotKept`: the .EXT and .2EX with the detailed waveforms off, or one
 that could not be read), the audio file's size, and the audio file's
-place on the stick (`stickFile`): two files of one song (the same file in
-two folders, an MP3 and a WAV) are one stored row, so each keeps records
-of its own, is compared with its own newest, and gets its own back
-(`analysisFor(row, library, stickFile)`; the newest of any where the file
-has none, as after a move). The same
+place on the stick (`stickFile`, compared by `normalizedPathKey`, so
+another case or accent form of one file's path keeps one history): two
+files of one song (the same file in two folders, an MP3 and a WAV) are
+one stored row, so each keeps records of its own, is compared with its
+own newest, and gets its own back (`analysisFor(row, library, stickFile,
+audioBytes)`). Where the file has none, as after a move: the newest
+record where all of the row's records are of one stick file; else, of
+each stick file's newest, the one whose audio size is the file's, where
+exactly one is; else refused as ambiguous ("more than one copy; cannot
+tell which"), never another copy's analysis. The same
 analysis seen again only becomes the newest again. A record kept while
 the audio's size was not known takes it on the first run that knows it.
 Parts are files named by the SHA-256 of their bytes (deflated, the
@@ -310,11 +315,16 @@ one: a damaged part is written again. A record whose part is missing or
 damaged reads back as Damaged (`AnalysisLookup`), never as an older
 record in its place.
 
-**Schema.** Two tables, `analyses` and `analysis_parts`, added with
-`CREATE TABLE IF NOT EXISTS` and no version of their own: the store stays
-at 4, so every shipped Seabass opens a store this one wrote, and this one
-gives a 1.0.x store the tables with its rows intact
-(`metadata_analysis_backup_test`'s store cases). A row deleted takes its
+**Schema.** Two tables, `analyses` and `analysis_parts`, with a version
+of their own (`beat_grid_tables_version`, at 1): the store stays at 4,
+so every shipped Seabass opens a store this one wrote, and this one gives
+a 1.0.x store the tables with its rows intact
+(`metadata_analysis_backup_test`'s store cases). `CREATE TABLE IF NOT
+EXISTS` leaves a table of an older shape as it is, so tables of another
+version (or of none: a development build before the version) are dropped
+and made anew, their records gone and their parts left to the sweep; no
+released Seabass wrote them. A later change to their shape raises the
+version and migrates. A row deleted takes its
 records with it (ON DELETE CASCADE); the parts no record names any more
 are swept at the end of each run, only once an hour old. A run touches
 every part it finds there and will name, and the sweep takes each part
@@ -353,8 +363,12 @@ the newest record's parts are all on disk at the size they were written
   time changed, the time compared to the second, exactly (a tolerance
   would let an .EXT rewritten at the same size pass); and the row tempo
   and audio size must be the same. A file left out of the record (damaged,
-  or over the limit) is in the stamp all the same: named on the run that
-  reads it, it pends no Save after, and one rewritten since is read again.
+  or over the limit) is in the stamp all the same: it pends no Save after,
+  and is not read again until the set's files change (a rewrite of it
+  does). Chosen over retrying it every run, which would keep a Save
+  pending for a file that stays damaged: it is named on the run that
+  reads it and, as still left out, on every run after while the record
+  lacks it.
 - Engine: a fingerprint of the row's analysis columns, its mark and its
   overview file's size and time (`engineAnalysisStamp()`).
 
@@ -368,8 +382,10 @@ A part damaged on disk at the same size is not caught by the skip, which
 checks each newest record's parts by size only (hashing every part of
 every record on every run costs a read of the whole store): known, and
 caught where it matters, at a restore, which reads the part back against
-its name and reports the record Damaged; the next run that reads the
-track off the stick writes the part again.
+its name and reports the record Damaged. The skip does not see it, so
+the part is written again only on a run that reads the track off the
+stick anyway: once the set's files (or the Engine row) change, or the
+audio size.
 
 Parts of tracks forgotten on the Metadata Backup page (their records go
 with the row) stay on disk until the next backup run's sweep takes them.
