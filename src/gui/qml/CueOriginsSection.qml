@@ -34,6 +34,16 @@ ColumnLayout {
         id: originsController
         onlyFilePath: section.filePath
     }
+    // A Put Back from these details (or any other save of this stick)
+    // moves what is shown here: read again, unless a read is running.
+    Connections {
+        target: EditSessionRegistry
+        function onSaveFinished(libraryId, summary) {
+            if (libraryId === EditSessionRegistry.libraryIdForPath(section.libraryPath) && !originsController.busy) {
+                section.read();
+            }
+        }
+    }
     function read() {
         if (section.filePath.length > 0 && section.libraryPath.length > 0) {
             originsController.scan(section.catalogs.rekordboxPath, section.catalogs.enginePath);

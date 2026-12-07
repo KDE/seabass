@@ -135,6 +135,91 @@ TestCase {
         tryCompare(note, "text", "");
     }
 
+    readonly property string cueOffsetsRoot: {
+        const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+    Component {
+        id: alignPageComponent
+        AlignCuePointsPage {
+            width: 880
+            height: 660
+            stickLabel: "TESTSTICK"
+        }
+    }
+    Component {
+        id: originsComponent
+        CueOriginsPage {
+            width: 880
+            height: 660
+            stickLabel: "TESTSTICK"
+        }
+    }
+    function saveAndWait(libraryId) {
+        const session = EditSessionRegistry.sessionFor(libraryId);
+        verify(session !== null);
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        return summary;
+    }
+
+    // Where the cue points were first (#192): a track Align moved shows the
+    // section; once they are put back (any page's save), the section reads
+    // them again and has nothing left away.
+    function test_cueOriginsSectionFollowsAPutBack() {
+        const stick = stickFixture.wholeStickCopy(testCase.cueOffsetsRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const align = createTemporaryObject(alignPageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => align.controller.checked && !align.controller.busy, 120000, "the stick is measured");
+        align.controller.toleranceMs = 100;
+        align.controller.tickAll(true);
+        align.controller.stage();
+        compare(saveAndWait(libraryId).written, 3);
+        align.destroy();
+
+        const filePath = stick + "/Contents/UnknownArtist/UnknownAlbum/beats-B-lavc-44100.mp3";
+        const page = createTemporaryObject(pageComponent, testCase, {
+            scanController: testCase.makeFakeScanController([{
+                title: "beats-B-lavc-44100", artist: "", key: "", bpm: 0, durationSeconds: 30,
+                artworkPath: "", cues: [], filePath: filePath, sourceId: "102"}]),
+            trackIndex: 0,
+            format: "rekordbox",
+            libraryPath: stick + "/PIONEER",
+            playbackController: testCase.fakePlaybackController,
+            appSettingsController: testCase.fakeAppSettingsController,
+        });
+        verify(page !== null);
+        const section = findChild(page, "cueOriginsSection");
+        verify(section !== null);
+        tryVerify(() => section.controller.checked && !section.controller.busy && section.track !== null, 120000,
+                  "the section reads the record");
+        verify(section.track.awayCount > 0, "Align's cue points are away");
+
+        // The page the section's "Put back..." opens, on its own.
+        const putBack = createTemporaryObject(originsComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library", onlyFilePath: filePath});
+        verify(putBack !== null);
+        const origins = putBack.controller;
+        tryVerify(() => origins.checked && !origins.busy, 120000, "the put-back reads the record");
+        origins.selectAll(true);
+        verify(origins.selectedCount > 0);
+        origins.stage();
+        verify(saveAndWait(libraryId).written > 0, "the put-back saves");
+        tryVerify(() => origins.checked && !origins.busy && origins.stagedCount === 0, 120000, "the page reads again");
+        tryVerify(() => !section.controller.busy && (section.track === null || section.track.awayCount === 0), 120000,
+                  "the section reads again after the save: nothing left away");
+    }
+
     function test_instantiatesMiddleTrackWithBothNeighbors() {
         var page = createTemporaryObject(pageComponent, testCase, {
             scanController: testCase.makeFakeScanController(testCase.fakeTracks),
