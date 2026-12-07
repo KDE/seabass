@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "Breadcrumb.js" as Breadcrumb
+import "WheelStep.js" as WheelStep
 
 // Clean Up's filter row, at the widths a real window actually gets.
 //
@@ -382,8 +383,7 @@ TestCase {
 
     function scrollDown(list, notches) {
         for (let i = 0; i < notches; ++i) {
-            mouseWheel(list, list.width / 2, list.height / 2, 0, -120);
-            wait(30);
+            WheelStep.wheelStep(testCase, list, -120);
         }
     }
 
@@ -426,10 +426,10 @@ TestCase {
             grabImage(page).save(screenshotDir + "/CleanupPage-header-folded.png");
         }
 
-        // Up to the very top again: unfolded, as it was.
+        // Up to the very top again: unfolded, as it was. Each step waited
+        // for on the scrolled distance, not paced by a clock (#190).
         for (let i = 0; i < 60 && !list.atYBeginning; ++i) {
-            mouseWheel(list, list.width / 2, list.height / 2, 0, 120);
-            wait(30);
+            WheelStep.wheelStep(testCase, list, 120);
         }
         verify(list.atYBeginning, "the wheel never got back to the top");
         tryVerify(() => !list.moving, 2000, "the list never came to rest");

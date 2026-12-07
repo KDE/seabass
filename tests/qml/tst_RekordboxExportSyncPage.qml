@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "WheelStep.js" as WheelStep
 
 // RekordboxExportSyncPage.qml over a copy of the committed anonymized
 // stick (never the fixture), its real controller running. The fixture is
@@ -459,14 +460,12 @@ TestCase {
         const details = findChild(page.header, "headerDetails");
         verify(details.visible, "the intro shows before any scroll");
         const fullHeader = page.header.height;
-        // A wheel step at a time, each one waited for: a step that comes
-        // while the last is still animating can be lost on a slow build,
-        // and three of them then scroll less than the fold's threshold.
+        // A wheel step at a time, each one waited for on the scrolled
+        // distance (WheelStep.js): a step sent while the list is still
+        // moving may never land, and the fold's threshold needs three
+        // of them.
         for (let i = 0; i < 10 && details.visible; ++i) {
-            const before = list.contentY;
-            mouseWheel(list, list.width / 2, list.height / 2, 0, -120);
-            tryVerify(() => list.contentY > before, 2000, "a wheel step scrolls the list");
-            tryVerify(() => !list.moving, 2000, "the wheel step settles");
+            WheelStep.wheelStep(testCase, list, -120);
         }
         tryVerify(() => !details.visible, 2000, "scrolling never folded the intro");
         waitForRendering(page);

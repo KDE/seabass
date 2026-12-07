@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "PixelScale.js" as PixelScale
+import "WheelStep.js" as WheelStep
 
 // Sync's Beat Grids & Waveforms page with the real controller, on scratch
 // copies of two fixtures:
@@ -1279,13 +1280,11 @@ TestCase {
         const details = findChild(o.page.header, "headerDetails");
         verify(intro.visible, "the intro shows before any scroll");
         const fullHeader = o.page.header.height;
-        // A wheel step at a time, each waited for (see
-        // tst_RekordboxExportSyncPage's test_scrollingFoldsTheHeader).
+        // A wheel step at a time, each waited for on the scrolled
+        // distance (see tst_RekordboxExportSyncPage's
+        // test_scrollingFoldsTheHeader).
         for (let i = 0; i < 10 && (details === null || details.visible); ++i) {
-            const before = list.contentY;
-            mouseWheel(list, list.width / 2, list.height / 2, 0, -120);
-            tryVerify(() => list.contentY > before || list.atYEnd, 2000, "a wheel step scrolls the list");
-            tryVerify(() => !list.moving, 2000, "the wheel step settles");
+            WheelStep.wheelStep(testCase, list, -120);
         }
         if (screenshotDir) {
             wait(300);
@@ -1391,10 +1390,7 @@ TestCase {
         const list = findChild(o.page, "trackList");
         const details = findChild(o.page.header, "headerDetails");
         for (let i = 0; i < 10 && details.visible; ++i) {
-            const before = list.contentY;
-            mouseWheel(list, list.width / 2, list.height / 2, 0, -120);
-            tryVerify(() => list.contentY > before || list.atYEnd, 2000, "a wheel step scrolls the list");
-            tryVerify(() => !list.moving, 2000, "the wheel step settles");
+            WheelStep.wheelStep(testCase, list, -120);
         }
         tryVerify(() => !details.visible, 2000, "scrolling folds the intro away");
         // The fold's end is a binding, the heights are the layout's: it
