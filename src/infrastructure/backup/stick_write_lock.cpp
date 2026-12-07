@@ -5,6 +5,8 @@
 #include "stick_write_lock.hpp"
 
 #include <filesystem>
+#include <mutex>
+#include <set>
 
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -27,6 +29,49 @@ namespace seabass::infrastructure::backup
 {
 
 namespace fs = std::filesystem;
+
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+namespace
+{
+
+// The locks held now, for dropHeldLocksForTesting(). Never destroyed: a
+// lock released while the process exits still finds them.
+std::mutex &heldMutex()
+{
+    static auto *mutex = new std::mutex;
+    return *mutex;
+}
+
+std::set<StickWriteLock *> &held()
+{
+    static auto *locks = new std::set<StickWriteLock *>;
+    return *locks;
+}
+
+// Cannot fail a constructor that already holds the OS lock: the
+// destructor would not run, and the stick would read as busy until the
+// process ended. A lock that could not be noted is only one the test
+// seam does not reach.
+void noteHeld(StickWriteLock *lock) noexcept
+{
+    try {
+        const std::lock_guard<std::mutex> guard(heldMutex());
+        held().insert(lock);
+    } catch (...) {
+    }
+}
+
+void noteReleased(StickWriteLock *lock) noexcept
+{
+    try {
+        const std::lock_guard<std::mutex> guard(heldMutex());
+        held().erase(lock);
+    } catch (...) {
+    }
+}
+
+}  // namespace
+#endif
 
 bool windowsLockOpenErrorMeansBusy(unsigned long windowsError)
 {
@@ -62,10 +107,12 @@ StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_fd(-1), m_path(
         m_fd = -1;
         throw StickBusyError(pathToUtf8(lockFilePath));
     }
+    noteHeld(this);
 }
 
 StickWriteLock::~StickWriteLock()
 {
+    noteReleased(this);
     if (m_fd >= 0) {
         ::flock(m_fd, LOCK_UN);
         ::close(m_fd);
@@ -74,6 +121,7 @@ StickWriteLock::~StickWriteLock()
 
 void StickWriteLock::releaseAndRemoveFile()
 {
+    noteReleased(this);
     if (m_fd < 0) {
         return;
     }
@@ -81,6 +129,22 @@ void StickWriteLock::releaseAndRemoveFile()
     ::flock(m_fd, LOCK_UN);
     ::close(m_fd);
     m_fd = -1;
+}
+
+std::size_t StickWriteLock::dropHeldLocksForTesting()
+{
+    const std::lock_guard<std::mutex> guard(heldMutex());
+    std::size_t dropped = 0;
+    for (StickWriteLock *lock : held()) {
+        if (lock->m_fd >= 0) {
+            ::flock(lock->m_fd, LOCK_UN);
+            ::close(lock->m_fd);
+            lock->m_fd = -1;
+            ++dropped;
+        }
+    }
+    held().clear();
+    return dropped;
 }
 
 #elif defined(_WIN32)
@@ -113,10 +177,12 @@ StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_handle(nullptr)
         throw StickBusyError(pathToUtf8(lockFilePath));
     }
     m_handle = handle;
+    noteHeld(this);
 }
 
 StickWriteLock::~StickWriteLock()
 {
+    noteReleased(this);
     if (m_handle != nullptr) {
         HANDLE handle = static_cast<HANDLE>(m_handle);
         OVERLAPPED overlapped = {};
@@ -127,6 +193,7 @@ StickWriteLock::~StickWriteLock()
 
 void StickWriteLock::releaseAndRemoveFile()
 {
+    noteReleased(this);
     if (m_handle == nullptr) {
         return;
     }
@@ -139,6 +206,24 @@ void StickWriteLock::releaseAndRemoveFile()
     ::DeleteFileW(m_path.c_str());
 }
 
+std::size_t StickWriteLock::dropHeldLocksForTesting()
+{
+    const std::lock_guard<std::mutex> guard(heldMutex());
+    std::size_t dropped = 0;
+    for (StickWriteLock *lock : held()) {
+        if (lock->m_handle != nullptr) {
+            HANDLE handle = static_cast<HANDLE>(lock->m_handle);
+            OVERLAPPED overlapped = {};
+            ::UnlockFileEx(handle, 0, MAXDWORD, MAXDWORD, &overlapped);
+            ::CloseHandle(handle);
+            lock->m_handle = nullptr;
+            ++dropped;
+        }
+    }
+    held().clear();
+    return dropped;
+}
+
 #else
 
 // No advisory-lock implementation for this platform yet. This
@@ -149,6 +234,10 @@ void StickWriteLock::releaseAndRemoveFile()
 StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_fd(-1), m_path(lockFilePath) {}
 StickWriteLock::~StickWriteLock() = default;
 void StickWriteLock::releaseAndRemoveFile() {}
+std::size_t StickWriteLock::dropHeldLocksForTesting()
+{
+    return 0;
+}
 
 #endif
 

@@ -653,9 +653,13 @@ int main(int argc, char **argv)
     }
 
     // Case 12 (review 2): the write lock taken before the wait was on the
-    // filesystem that went. Here the stick "comes back" with a fresh lock
-    // file, as a remounted filesystem has: a second task taking the lock
-    // while the save writes is refused.
+    // filesystem that went. Here the OS lock behind it is let go of while
+    // the save waits, standing for a lock on a filesystem that is gone,
+    // which keeps nobody out on the one that comes back; the save's lock
+    // object stays, holding nothing. A second task taking the lock while
+    // the save writes after the return is refused only if the save took
+    // the lock again on the filesystem that came back. This deleted the
+    // held lock file instead, which Windows refuses to do (#229).
     if (wanted("12")) {
         const std::string lockDir = seabass::infrastructure::backup::backupDirForCatalogPath(catalog);
         std::atomic<int> secondGotIt{-1};
@@ -670,7 +674,13 @@ int main(int argc, char **argv)
                 }
             })));
         });
-        fs::remove(seabass::pathFromUtf8(seabass::infrastructure::backup::writeLockPathForBackupDir(lockDir)));
+        // Exactly the save's lock: with none let go of, the save's own lock
+        // would keep the second task out whether it took it again or not.
+        const std::size_t dropped = seabass::infrastructure::backup::StickWriteLock::dropHeldLocksForTesting();
+        if (dropped != 1) {
+            std::cerr << "case 12: " << dropped << " stick locks were let go of, not the save's one" << std::endl;
+        }
+        assert(dropped == 1 && "the save's lock, and only it, is let go of");
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
             finished.wait(60000);

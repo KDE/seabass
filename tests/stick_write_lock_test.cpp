@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -154,6 +155,39 @@ int main()
             assert(!fs::exists(unicodeLock));
         }
         std::cout << "case 7 (a lock in a folder named outside the code page) OK\n";
+    }
+
+    // Case 8: dropHeldLocksForTesting() lets go of the OS lock behind a
+    // held lock and leaves the object holding nothing (prefetch_yield_test
+    // case 12 stands a pulled stick on it). After it the path can be
+    // locked again, and the dropped object neither removes the new
+    // holder's file nor releases its lock: not by releaseAndRemoveFile(),
+    // not by going away.
+    {
+        const fs::path dropLock = root / "dropped" / ".write.lock";
+        auto dropped = std::make_unique<StickWriteLock>(dropLock);
+        const std::size_t count = StickWriteLock::dropHeldLocksForTesting();
+        assert(count == 1 && "the one lock held is let go of");
+        (void)count;
+        const auto busy = [&dropLock] {
+            try {
+                StickWriteLock third(dropLock);
+                return false;
+            } catch (const StickBusyError &) {
+                return true;
+            }
+        };
+        StickWriteLock again(dropLock);  // throws if the drop let go of nothing
+        assert(busy() && "the new holder holds it");
+        dropped->releaseAndRemoveFile();
+        assert(fs::exists(dropLock) && "the dropped one leaves the new holder's file");
+        assert(busy() && "and its lock");
+        dropped.reset();
+        assert(busy() && "going away, the dropped one releases nothing either");
+        const std::size_t heldNow = StickWriteLock::dropHeldLocksForTesting();
+        assert(heldNow == 1 && "only the new holder is held now");
+        (void)heldNow;
+        std::cout << "case 8 (after a dropped lock the path is locked again, and the dropped one touches nothing) OK\n";
     }
 
     fs::remove_all(root);

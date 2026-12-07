@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -72,6 +73,16 @@ public:
     // deleted after the release, and not at all if another holder has
     // opened it meanwhile. The object holds nothing afterwards.
     void releaseAndRemoveFile();
+
+    // For tests only: lets go of the OS lock behind every StickWriteLock
+    // held now and leaves the objects in place holding nothing; returns
+    // how many it let go of. It stands for a stick pulled while a lock on
+    // it is held: what matters then is that the old lock keeps nobody out
+    // on the filesystem that comes back (on Linux a pulled stick's flock
+    // is not released as such, but it is on a filesystem that is gone).
+    // prefetch_yield_test case 12 uses it where deleting the held lock
+    // file stood for that: Windows deletes no file a process has open.
+    static std::size_t dropHeldLocksForTesting();
 
     StickWriteLock(const StickWriteLock &) = delete;
     StickWriteLock &operator=(const StickWriteLock &) = delete;
