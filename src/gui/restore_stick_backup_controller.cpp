@@ -149,6 +149,9 @@ RestoreStickBackupController::~RestoreStickBackupController()
     // not waited for: it changes no stick's contents and captures only
     // its device path, so it finishes on its own.
     m_cancel.cancel();
+    // Not needed for a restore waiting on the background reads (its own
+    // token wakes it), but harmless and kept with every cancel (#229).
+    application::PrefetchRegistry::instance().wakeWriters();
     if (!m_restoring) {
         return;
     }
@@ -510,6 +513,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     m_restoreTarget = targetRoot;
     options.exact = exact;
     options.cancel = m_cancel;
+    options.targetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot).toStdString();
     options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
     // The label the drive carries, from the same list the page picked it
     // in: a restore onto a stick called something else than the backup's

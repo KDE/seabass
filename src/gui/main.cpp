@@ -14,6 +14,7 @@
 
 #include <memory>
 
+#include "application/prefetch_registry.hpp"
 #include "gui/async_request.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "gui/process_end.hpp"
@@ -241,6 +242,11 @@ int main(int argc, char **argv)
     // backup, a clone, a restore) or hands it on to the global pool's
     // wait below (finishWriteDetached()); none is dropped.
     seabass::gui::AsyncWorkers::instance().beginShutdown();
+    // Before the pages go: a save or a restore still waiting for the
+    // background reads on its stick ends now, with nothing written, so
+    // the controller that waits for it in its destructor is not left
+    // waiting on a read or a stick that may never let go (#229).
+    seabass::application::PrefetchRegistry::instance().beginShutdown();
     engine.reset();
 
     // Then the writes, without limit, what they left for this thread, and

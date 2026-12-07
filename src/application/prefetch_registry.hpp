@@ -92,8 +92,10 @@ public:
     enum class Entered {
         Clear,      // no prefetch holds the stick: write
         Cancelled,  // the task's own token was set while it waited
-        StickGone,  // the stick went while it waited, and what came back is not it
-        Quitting,   // the process is ending
+        StickGone,      // the stick went while it waited, and what came back is not it
+        StickElsewhere, // the stick went, and came back at another place
+        LibraryClosed,  // the folder library it writes was closed
+        Quitting,       // the process is ending
     };
 
     // A task's hold on the stick, from before its first write to after
@@ -134,9 +136,14 @@ public:
 
     struct WaitOptions
     {
-        // The task's own token: set (and wakeWriters() called), the wait
-        // ends with Entered::Cancelled.
+        // The task's own token: set, the wait ends with Entered::Cancelled.
         CancellationToken cancel = CancellationToken::none();
+        // The strong identity (hardware or filesystem, a folder's path) of
+        // the stick the task writes, taken before the task began. A stick
+        // that goes while the task waits carries on only when what comes
+        // back at its place has this very identity; empty, nothing that
+        // comes back is trusted, and the task ends.
+        std::string stickIdentity;
         // Called once, on the waiting thread, when the prefetches have not
         // let go after `waitingShownAfter`: the task says it is waiting.
         std::function<void()> onWaiting;
@@ -154,15 +161,18 @@ public:
     // coming back, or the end of the process; never by a timer. A stick
     // that goes away while the task waits drops its prefetches (a read
     // stuck on the dead device is waited for no more), and the task waits
-    // for it to come back: the same stick, and it carries on; another
-    // stick or one that cannot be told apart from another, and it ends
-    // (StickGone). Check entered(): anything but Clear means nothing may
-    // be written.
+    // for it to come back: the same stick (options.stickIdentity) at the
+    // same place, and it carries on; another stick or one that cannot be
+    // told apart from another (StickGone), the same one at another place
+    // (StickElsewhere), or the folder library closed (LibraryClosed), and
+    // it ends. Check entered(): anything but Clear means nothing may be
+    // written.
     WriteScope beginWrite(const std::string &stickRoot, const WaitOptions &options);
     WriteScope beginWrite(const std::string &stickRoot);
 
-    // The task's token was set: wakes the tasks waiting, so the one it
-    // belongs to sees it at once.
+    // Wakes the tasks waiting, so each looks at its token again. A token
+    // given as WaitOptions::cancel wakes its own task when set; this is
+    // for anything else a task may wait on.
     void wakeWriters();
 
     // The stick at `mountPoint` went away: the tickets on it count no more
@@ -170,12 +180,20 @@ public:
     // for it), a task waiting on it waits for it to come back, and the
     // reruns owed on it are kept until it does.
     void stickGone(const std::string &mountPoint);
-    // A stick is at `mountPoint` again. `sameStick`: verified to be the one
-    // that went (its hardware or filesystem identity): a task waiting for
-    // it carries on, and the reruns kept for it are run. Otherwise a task
-    // waiting for it ends, and the reruns are dropped: they were for the
-    // stick that went.
-    void stickBack(const std::string &mountPoint, bool sameStick);
+    // A stick appeared at `mountPoint`, its strong identity `strongId`
+    // (empty: weak or none). A task writing the stick there carries on
+    // when that is its own identity, and ends when it is not: another
+    // stick at its place is never written, whether the task saw its own
+    // go or not. A task whose stick went and is now at `mountPoint`, at
+    // another place than it was, ends too. `returning`: the stick list
+    // verified it as one that went away (its hardware or filesystem
+    // identity): the prefetch reruns kept for the place are run;
+    // otherwise they are dropped, as they were for the stick that went.
+    void stickBack(const std::string &mountPoint, const std::string &strongId, bool returning);
+    // The folder library at `mountPoint` was closed: as stickGone(), and
+    // a task waiting to write it ends (LibraryClosed); nothing it kept
+    // for the folder is run again.
+    void libraryClosed(const std::string &mountPoint);
 
     // The process is ending: every waiting task ends with Quitting, and no
     // prefetch starts any more.
@@ -206,12 +224,19 @@ private:
     struct Writer
     {
         std::string root;
-        bool gone = false;      // away right now
-        bool notIt = false;     // what came back is not the stick that went
-        bool cameBack = false;  // went and came back
+        std::string identity;
+        bool gone = false;       // away right now
+        bool notIt = false;      // what came back is not the stick that went
+        bool cameBack = false;   // went and came back
+        bool elsewhere = false;  // went and came back at another place
+        bool closed = false;     // the folder library was closed
     };
 
     void releaseTicket(std::uint64_t id);
+    // stickGone() and libraryClosed(): the tickets on `mountPoint` dropped
+    // (returned, to cancel outside the lock), what is owed parked or,
+    // `dropOwed`, forgotten.
+    std::vector<CancellationToken> goneLocked(const std::string &mountPoint, bool dropOwed);
     void leaveWrite(std::uint64_t id);
     void oweLocked(const std::string &path, const void *owner, const std::string &key,
                    const std::function<void()> &rerun, bool parked);

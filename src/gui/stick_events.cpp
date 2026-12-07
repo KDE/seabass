@@ -21,10 +21,17 @@ void StickEvents::announceStickGone(const QString &mountPoint)
     emit stickGone(mountPoint);
 }
 
-void StickEvents::announceStickBack(const QString &mountPoint, const QString &identityStrength)
+void StickEvents::announceStickBack(const QString &mountPoint, const QString &identityStrength, const QString &strongId)
 {
-    const bool same = identityStrength == QLatin1String("hardware") || identityStrength == QLatin1String("filesystem");
-    application::PrefetchRegistry::instance().stickBack(mountPoint.toStdString(), same);
+    const bool returning = identityStrength == QLatin1String("hardware")
+                           || identityStrength == QLatin1String("filesystem")
+                           || identityStrength == QLatin1String("folder");
+    application::PrefetchRegistry::instance().stickBack(mountPoint.toStdString(), strongId.toStdString(), returning);
+}
+
+void StickEvents::announceLibraryClosed(const QString &mountPoint)
+{
+    application::PrefetchRegistry::instance().libraryClosed(mountPoint.toStdString());
 }
 
 }  // namespace seabass::gui

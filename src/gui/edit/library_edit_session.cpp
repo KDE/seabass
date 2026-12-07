@@ -612,11 +612,18 @@ void LibraryEditSession::save()
     const QString StickName = m_stickLabel.isEmpty() ? QStringLiteral("The stick") : "USB Stick " + m_stickLabel;
     auto waitedForStick = std::make_shared<std::atomic<bool>>(false);
     m_waitedForStick = waitedForStick;
+    auto waitOver = std::make_shared<std::atomic<bool>>(false);
+    m_waitOver = waitOver;
     m_discardAfterWrite = false;
+    // The stick this save writes, as it was when the session first knew
+    // it: a stick that goes during the wait is written only if this very
+    // one comes back to its place (#229).
+    const std::string stickIdentity =
+        (m_stickIdentity.isEmpty() ? m_registry->strongStickIdentityAt(stickRoot()) : m_stickIdentity).toStdString();
 
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
-                                           waitedForStick]() {
+                                           waitedForStick, waitOver, stickIdentity]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -626,8 +633,8 @@ void LibraryEditSession::save()
         }
         try {
             const QString &any = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
-            auto locks = infrastructure::backup::acquireStickLocks(
-                {infrastructure::backup::backupDirForCatalogPath(any.toStdString())});
+            const std::string lockDir = infrastructure::backup::backupDirForCatalogPath(any.toStdString());
+            auto locks = infrastructure::backup::acquireStickLocks({lockDir});
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             qCInfo(lcSave) << "worker: stick locked";
             // The background prefetches on this stick stop, and the save
@@ -638,14 +645,17 @@ void LibraryEditSession::save()
             // end the wait with nothing written.
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
+            wait.stickIdentity = stickIdentity;
             wait.onWaiting = [status, stickName] { status("Waiting for Seabass to finish reading " + stickName + "..."); };
             wait.onStickGone = [status, StickName, waitedForStick] {
                 waitedForStick->store(true);
                 status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");
             };
             wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
+            // normal: the root of ".../PIONEER/" is the stick, not PIONEER.
             const application::PrefetchRegistry::WriteScope reads = application::PrefetchRegistry::instance().beginWrite(
-                infrastructure::backup::stickRootForCatalogPath(any.toStdString()), wait);
+                infrastructure::paths::normalStickRootForCatalogPath(any.toStdString()), wait);
+            waitOver->store(true);
             switch (reads.entered()) {
             case application::PrefetchRegistry::Entered::Cancelled:
             case application::PrefetchRegistry::Entered::Quitting:
@@ -657,10 +667,30 @@ void LibraryEditSession::save()
                                + " was removed; nothing was changed. What was plugged back in could not be verified "
                                  "as the same stick.";
                 return result;
+            case application::PrefetchRegistry::Entered::StickElsewhere:
+                result.error = StickName
+                               + " was removed and plugged back in at another place; nothing was changed. Leave this "
+                                 "page and open the stick again from the stick list.";
+                return result;
+            case application::PrefetchRegistry::Entered::LibraryClosed:
+                result.error = QStringLiteral("The library was closed while the save waited for it; nothing was changed.");
+                return result;
             case application::PrefetchRegistry::Entered::Clear:
                 break;
             }
             if (reads.stickCameBack()) {
+                // The lock taken before the wait was on the filesystem
+                // that went away; another task may hold the one on the
+                // filesystem that came back.
+                locks.clear();
+                try {
+                    locks = infrastructure::backup::acquireStickLocks({lockDir});
+                } catch (const infrastructure::backup::StickBusyError &) {
+                    result.error = StickName
+                                   + " was removed and is back, but another Seabass task is writing it now; nothing "
+                                     "was changed.";
+                    return result;
+                }
                 // Nobody knows what happened to it while it was away.
                 const std::vector<std::string> problems =
                     stickProblemsBeforeCarryingOn(rekordboxPath.toStdString(), enginePath.toStdString());
@@ -844,7 +874,7 @@ void LibraryEditSession::discard()
     if (m_writing) {
         // A save waiting for its pulled stick (#229) has written nothing:
         // it stops, and the changes go once it has.
-        if (m_waitedForStick && m_waitedForStick->load()) {
+        if (m_waitedForStick && m_waitedForStick->load() && !(m_waitOver && m_waitOver->load())) {
             m_discardAfterWrite = true;
             cancelWrite();
         }
@@ -920,7 +950,8 @@ bool LibraryEditSession::carriesOnAfterReturn() const
 {
     return m_writing && m_waitedForStick && m_waitedForStick->load() && m_stickPresent && !m_stickBackElsewhere
            && (m_stickIdentityStrength == QLatin1String("hardware")
-               || m_stickIdentityStrength == QLatin1String("filesystem"));
+               || m_stickIdentityStrength == QLatin1String("filesystem")
+               || m_stickIdentityStrength == QLatin1String("folder"));
 }
 
 QString LibraryEditSession::stickRoot() const

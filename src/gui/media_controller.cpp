@@ -679,6 +679,23 @@ void MediaController::detect()
         }
     }
     m_openedFolderListed = folderListed;
+    // A stick with no identity at all (no serial, no UUID, no label) is
+    // in none of the bookkeeping below, so its arrival is told here: a
+    // task that waited for the stick at that place cannot trust it and
+    // ends, rather than waiting on (#229).
+    std::vector<std::string> anonymousArrived;
+    for (const application::DetectedStick &stick : sticks) {
+        if (stick.isFolder || !stick.mounted || stick.mountPoint.empty()
+            || stick.identity.strength() != application::StickIdentity::Strength::None) {
+            continue;
+        }
+        const auto &before = m_model.sticks();
+        if (std::none_of(before.begin(), before.end(), [&](const application::DetectedStick &known) {
+                return known.mounted && known.mountPoint == stick.mountPoint;
+            })) {
+            anonymousArrived.push_back(stick.mountPoint);
+        }
+    }
     for (const std::string &mountPoint : forgetCatalogsOfSticksGone(m_model.sticks(), sticks)) {
         m_model.forgetEngineUpdateStatus(mountPoint);
         m_catalogStamps.erase(mountPoint);
@@ -737,7 +754,8 @@ void MediaController::detect()
         if (!awaited) {
             // Not one that went: a task that waited for the stick at this
             // place does not write to this one (#229).
-            StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), QString());
+            StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), QString(),
+                                                      QString::fromStdString(identity.strongId()));
             continue;
         }
         m_awaitedIdentities.erase(std::remove_if(m_awaitedIdentities.begin(), m_awaitedIdentities.end(),
@@ -747,8 +765,12 @@ void MediaController::detect()
             application::StickIdentity::strengthName(application::matchStrength(*awaited, identity)));
         // Before stickReturned: a save waiting for this stick has carried
         // on by the time the edit session hears it is back.
-        StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), strength);
+        StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), strength,
+                                                  QString::fromStdString(identity.strongId()));
         emit stickReturned(QString::fromStdString(awaited->libraryId()), strength, qtPathFromUtf8(mountPointFor(identity)));
+    }
+    for (const std::string &mountPoint : anonymousArrived) {
+        StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPoint), QString(), QString());
     }
     queueAutoMounts();
 }
@@ -874,6 +896,8 @@ void MediaController::closeFolder(const QString &path)
     // and refuses the close there while a session on this row is dirty.
     // Depending on EditSessionRegistry from here would invert the one
     // direction that already exists (the registry watches this controller).
+    // A task waiting to write the folder ends: it is not coming back.
+    StickEvents::instance().announceLibraryClosed(qtPathFromUtf8(m_openedFolder->mountPoint));
     releaseBrowsedBackup(m_openedFolder->mountPoint);
     m_openedFolder.reset();
     m_openedFolderListed = false;
@@ -890,6 +914,12 @@ void MediaController::announceOpenedFolder(const application::DetectedStick &fol
     if (listed) {
         // A folder's identity is its path, so one that is back is
         // necessarily the same one: Strength::Folder, not a re-match.
+        // Before stickReturned, as for a stick: a save that waited for it
+        // carries on (#229).
+        StickEvents::instance().announceStickBack(
+            qtPathFromUtf8(folder.mountPoint),
+            QString::fromUtf8(application::StickIdentity::strengthName(application::StickIdentity::Strength::Folder)),
+            QString::fromStdString(folder.identity.strongId()));
         emit stickReturned(QString::fromStdString(folder.identity.libraryId()),
                            QString::fromUtf8(application::StickIdentity::strengthName(
                                application::StickIdentity::Strength::Folder)),

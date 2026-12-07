@@ -26,11 +26,17 @@ public:
     // Also tells the background prefetches and the tasks waiting on them
     // (application::PrefetchRegistry, #229).
     void announceStickGone(const QString &mountPoint);
-    // A stick appeared at `mountPoint`. `identityStrength` is how surely
-    // it is one that went away before ("hardware", "filesystem", "weak";
-    // empty for a stick nobody was waiting for). A task that waited for
-    // the stick there carries on only when it is verifiably the same one.
-    void announceStickBack(const QString &mountPoint, const QString &identityStrength);
+    // A stick appeared at `mountPoint`, its strong identity `strongId`
+    // (StickIdentity::strongId(); empty for a weak or no identity).
+    // `identityStrength` is how surely it is one that went away before
+    // ("hardware", "filesystem", "weak"; empty for a stick nobody was
+    // waiting for). A task that waited for its stick carries on only when
+    // this is that very stick, at the same place (PrefetchRegistry::
+    // stickBack).
+    void announceStickBack(const QString &mountPoint, const QString &identityStrength, const QString &strongId);
+    // The folder library at `mountPoint` was closed: a task waiting to
+    // write it ends.
+    void announceLibraryClosed(const QString &mountPoint);
     // A write rewrote what is on a stick after the page that made it had
     // gone, so nobody was left to ask for a re-detect. MediaController
     // listens.

@@ -30,6 +30,7 @@
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -790,18 +791,31 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // none starts on a half restored stick.
     PrefetchRegistry::WaitOptions wait;
     wait.cancel = options.cancel;
-    const PrefetchRegistry::WriteScope reads =
-        PrefetchRegistry::instance().beginWrite(seabass::pathToUtf8(options.targetRoot), wait);
+    wait.stickIdentity = options.targetIdentity;
+    const std::string targetRoot = infrastructure::paths::normalStickRoot(seabass::pathToUtf8(options.targetRoot));
+    const PrefetchRegistry::WriteScope reads = PrefetchRegistry::instance().beginWrite(targetRoot, wait);
     switch (reads.entered()) {
     case PrefetchRegistry::Entered::Cancelled:
     case PrefetchRegistry::Entered::Quitting:
         summary.message = "cancelled; nothing was changed";
         return summary;
     case PrefetchRegistry::Entered::StickGone:
-        summary.message = "the stick was removed; nothing was changed";
+        summary.message = "the stick was removed, and what came back could not be verified as the same stick; nothing was changed";
+        return summary;
+    case PrefetchRegistry::Entered::StickElsewhere:
+        summary.message = "the stick was removed and came back at another place; nothing was changed";
+        return summary;
+    case PrefetchRegistry::Entered::LibraryClosed:
+        summary.message = "the target folder was closed; nothing was changed";
         return summary;
     case PrefetchRegistry::Entered::Clear:
         break;
+    }
+    // A backup kept on the target itself was open on the filesystem that
+    // went away: nothing more can be read from it.
+    if (reads.stickCameBack() && pathIsAtOrUnder(seabass::pathToUtf8(options.archivePath), targetRoot)) {
+        summary.message = "the stick was removed while the restore waited, and the backup on it with it; nothing was changed. Start the restore again";
+        return summary;
     }
 
     RestoreProgress progress;

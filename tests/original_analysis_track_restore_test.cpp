@@ -124,6 +124,10 @@
 //     a second row in capitals beside the exact spelling, then two folded
 //     spellings with no exact one. Each row's cue table holds what the
 //     file holds after each save, not what it held before.
+// 229. The path #229 was found on: a save lands, saveFinished starts the
+//    warm of the kept counts, whose read holds Engine's catalog open, and
+//    Undo Last Save right after replaces m.db only once that read has
+//    closed it.
 // 17. A stick removed, told through the MediaController: its records and
 //    names are forgotten by the controller.
 
@@ -135,6 +139,7 @@
 #include <djinterop/engine/v3/beat_data_blob.hpp>
 
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -2261,6 +2266,98 @@ int main(int argc, char **argv)
             }
             std::cout << "case " << what << " OK\n";
         }
+    }
+
+    // 229. The reported path. The catalog cache the app reads through is
+    //      a stand-in over the real reads here, which holds the first read
+    //      of Engine's catalog after `hold` until the test lets it go: a
+    //      load_database() that no token interrupts. Kept to the end of
+    //      the process, as the warm's rerun reads through it too.
+    {
+        struct Hold
+        {
+            std::mutex mutex;
+            std::condition_variable cv;
+            bool hold = false;
+            bool letGo = false;
+            int opened = 0;
+        };
+        auto hold = std::make_shared<Hold>();
+        auto *held = new LibraryCatalogCache(
+            [hold, real = LibraryCatalogCache::realStageForTesting()](
+                LibraryCatalogCache::Detail detail, const std::string &format, const std::string &path,
+                std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+                application::ProgressReporter &progress, application::CancellationToken cancel) {
+                std::unique_lock<std::mutex> lock(hold->mutex);
+                if (hold->hold && format == "engine") {
+                    hold->hold = false;
+                    ++hold->opened;
+                    hold->cv.notify_all();
+                    hold->cv.wait(lock, [&] { return hold->letGo; });
+                }
+                lock.unlock();
+                real(detail, format, path, tracks, notes, progress, cancel);
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        LibraryCatalogCache::setInstanceForTesting(held);
+        // The controller warms this stick after a save once it has warmed
+        // it before, as Browse has.
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return keptRecordsCachedForTesting(stick.root) > 0; }), "229: warmed");
+        QThread::msleep(500);  // that warm's reads over
+        // Armed once the save's own reads are over: when it stops writing,
+        // which is before it says it finished, and so before the warm.
+        bool sawWriting = false;
+        bool armed = true;
+        const QMetaObject::Connection arm = QObject::connect(session, &LibraryEditSession::stateChanged, [&] {
+            if (session->writing()) {
+                sawWriting = true;
+            } else if (sawWriting && armed) {
+                armed = false;
+                std::lock_guard<std::mutex> lock(hold->mutex);
+                hold->hold = true;
+            }
+        });
+        require(session->stage(std::make_unique<AddCueChange>(QStringLiteral("engine"), engine,
+                                                              QString::fromStdString(engineRow("t one.wav").sourceId),
+                                                              onBeat, QStringLiteral("hot"), 6, QStringLiteral("#00FF00"),
+                                                              QStringLiteral("229"), false, 0.0, QStringLiteral("t one"))),
+                "229: a cue staged");
+        require(saveNow().value("error").toString().isEmpty(), "229: saved");
+        QObject::disconnect(arm);
+        require(waitUntil([&] {
+                    std::lock_guard<std::mutex> lock(hold->mutex);
+                    return hold->opened == 1;
+                }),
+                "229: the warm saveFinished started holds Engine's catalog open");
+        const std::string before = bytesOf(stick.db);
+        finished.clear();
+        session->undoLastSave();
+        for (int i = 0; i < 60 && finished.isEmpty(); ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            QThread::msleep(50);
+        }
+        const bool waited = finished.isEmpty() && bytesOf(stick.db) == before;
+        if (!waited) {
+            std::cerr << "229: the undo did not wait for the warm: finished " << finished.size() << ", m.db "
+                      << (bytesOf(stick.db) == before ? "as it was" : "replaced") << ", label \""
+                      << session->writeLabel().toStdString() << "\"\n";
+        }
+        {
+            std::lock_guard<std::mutex> lock(hold->mutex);
+            hold->letGo = true;
+        }
+        hold->cv.notify_all();
+        require(waited, "229: m.db not replaced while the warm had it open");
+        require(session->writeLabel().contains(QStringLiteral("Waiting for Seabass to finish reading")),
+                "229: the page said what the undo waits for: " + session->writeLabel().toStdString());
+        require(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
+                "229: the undo ends once the warm let go");
+        const QString error = finished.first().at(0).toMap().value("error").toString();
+        require(error.isEmpty(), "229: the undo is done: " + error.toStdString());
+        require(bytesOf(stick.db) != before, "229: m.db put back by the undo");
+        invalidate();
+        std::cout << "case 229 (the warm saveFinished starts gives way to the Undo right after it) OK\n";
     }
 
     // 17. The stick goes, told by the registry's MediaController: the

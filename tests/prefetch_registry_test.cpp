@@ -107,7 +107,6 @@ int main()
         assert(stillWaiting(writer));
         assert(waiting == 1 && "said once that it waits");
         options.cancel.cancel();
-        registry.wakeWriters();
         assert(writer.wait_for(5s) == std::future_status::ready);
         assert(writer.get().entered() == PrefetchRegistry::Entered::Cancelled);
         std::cout << "case 4 (Cancel ends the wait) OK\n";
@@ -122,6 +121,7 @@ int main()
         std::atomic<int> reruns{0};
         auto stuck = registry.begin("/media/a/PIONEER", CancellationToken(), &owner, "k", [&] { ++reruns; });
         PrefetchRegistry::WaitOptions options;
+        options.stickIdentity = "uuid-a";
         std::atomic<int> gone{0};
         options.onStickGone = [&] { ++gone; };
         auto writer = writeAsync(registry, "/media/a", options);
@@ -129,7 +129,7 @@ int main()
         registry.stickGone("/media/a");
         assert(stillWaiting(writer) && "waits for the stick to come back");
         assert(gone == 1);
-        registry.stickBack("/media/a", same);
+        registry.stickBack("/media/a", same ? "uuid-a" : "", same);
         assert(writer.wait_for(5s) == std::future_status::ready);
         auto scope = writer.get();
         if (same) {
@@ -156,6 +156,144 @@ int main()
         scope.leave();
         assert(reruns == 0);
         std::cout << "case 6 (an owner gone is not called back) OK\n";
+    }
+
+    // A writer of /media/a that waits on a stuck read there, its stick
+    // pulled, for the cases below.
+    struct Pulled
+    {
+        PrefetchRegistry registry;
+        int owner = 0;
+        PrefetchRegistry::Ticket stuck;
+        std::future<PrefetchRegistry::WriteScope> writer;
+        explicit Pulled(const std::string &identity)
+        {
+            stuck = registry.begin("/media/a/PIONEER", CancellationToken(), &owner, "k", [] {});
+            PrefetchRegistry::WaitOptions options;
+            options.stickIdentity = identity;
+            writer = writeAsync(registry, "/media/a", options);
+            assert(stillWaiting(writer));
+            registry.stickGone("/media/a");
+            assert(stillWaiting(writer));
+        }
+        PrefetchRegistry::Entered ended()
+        {
+            const bool ready = writer.wait_for(5s) == std::future_status::ready;
+            if (!ready) {
+                registry.beginShutdown();  // let the thread go before failing
+            }
+            assert(ready && "the wait ended");
+            return writer.get().entered();
+        }
+    };
+
+    // Case 7 (#229 review 1): another stick at the place, even one the
+    // stick list calls a return (a stick it awaited for another task): the
+    // writer ends, nothing written. Its own stick back is the one that
+    // carries on.
+    {
+        Pulled pulled("uuid-a");
+        pulled.registry.stickBack("/media/a", "uuid-b", true);
+        assert(pulled.ended() == PrefetchRegistry::Entered::StickGone);
+        std::cout << "case 7 (a different strong stick back at the place: the writer ends) OK\n";
+    }
+    // And a stick swapped at the place without the writer seeing its own
+    // go (both in one detection): the writer ends too.
+    {
+        PrefetchRegistry registry;
+        int owner = 0;
+        auto stuck = registry.begin("/media/a/PIONEER", CancellationToken(), &owner, "k", [] {});
+        PrefetchRegistry::WaitOptions options;
+        options.stickIdentity = "uuid-a";
+        auto writer = writeAsync(registry, "/media/a", options);
+        assert(stillWaiting(writer));
+        registry.stickBack("/media/a", "uuid-b", false);
+        const bool ready = writer.wait_for(5s) == std::future_status::ready;
+        if (!ready) {
+            registry.beginShutdown();
+        }
+        assert(ready && writer.get().entered() == PrefetchRegistry::Entered::StickGone);
+        std::cout << "case 7b (another stick at the place, the writer's own never seen to go: it ends) OK\n";
+    }
+
+    // Case 8 (#229 review 6): the waits that never ended. Its stick back
+    // at another place; a stick with no identity back at its place; a
+    // writer that never had a strong identity, its stick back; the folder
+    // library closed.
+    {
+        Pulled pulled("uuid-a");
+        pulled.registry.stickBack("/media/a1", "uuid-a", true);
+        assert(pulled.ended() == PrefetchRegistry::Entered::StickElsewhere);
+        std::cout << "case 8a (its stick back at another place: the writer ends) OK\n";
+    }
+    {
+        Pulled pulled("uuid-a");
+        pulled.registry.stickBack("/media/a", "", false);
+        assert(pulled.ended() == PrefetchRegistry::Entered::StickGone);
+        std::cout << "case 8b (a stick with no identity back at the place: the writer ends) OK\n";
+    }
+    {
+        Pulled pulled("");
+        pulled.registry.stickBack("/media/a", "uuid-a", true);
+        assert(pulled.ended() == PrefetchRegistry::Entered::StickGone);
+        std::cout << "case 8c (a writer with no strong identity: nothing back is trusted) OK\n";
+    }
+    {
+        Pulled pulled("/home/u/folder");
+        pulled.registry.libraryClosed("/media/a");
+        assert(pulled.ended() == PrefetchRegistry::Entered::LibraryClosed);
+        std::cout << "case 8d (the folder library closed: the writer ends) OK\n";
+    }
+
+    // Case 9 (#229 review 3): the task's token alone ends its wait. Nobody
+    // calls wakeWriters(): a controller's destructor that cancels and
+    // then waits for its task is not left waiting.
+    {
+        PrefetchRegistry registry;
+        int owner = 0;
+        auto stuck = registry.begin("/media/a/PIONEER", CancellationToken(), &owner, "k", [] {});
+        PrefetchRegistry::WaitOptions options;
+        options.cancel = CancellationToken();
+        auto writer = writeAsync(registry, "/media/a", options);
+        assert(stillWaiting(writer));
+        CancellationToken byTheController = options.cancel;
+        byTheController.cancel();
+        const bool ready = writer.wait_for(5s) == std::future_status::ready;
+        if (!ready) {
+            registry.wakeWriters();
+        }
+        assert(ready && "the cancel alone ended the wait");
+        assert(writer.get().entered() == PrefetchRegistry::Entered::Cancelled);
+        // Made either() of it, the same.
+        CancellationToken page;
+        PrefetchRegistry::WaitOptions both;
+        both.cancel = CancellationToken::either(CancellationToken(), page);
+        auto second = writeAsync(registry, "/media/a", both);
+        assert(stillWaiting(second));
+        page.cancel();
+        const bool secondReady = second.wait_for(5s) == std::future_status::ready;
+        if (!secondReady) {
+            registry.wakeWriters();
+        }
+        assert(secondReady && second.get().entered() == PrefetchRegistry::Entered::Cancelled);
+        std::cout << "case 9 (the task's own token ends its wait, nobody waking it) OK\n";
+    }
+
+    // Case 10 (#229 review 8): either() nests, whichever side holds the
+    // nesting; every token in it sets it.
+    {
+        for (int which = 0; which < 3; ++which) {
+            CancellationToken a;
+            CancellationToken b;
+            CancellationToken c;
+            const CancellationToken left = CancellationToken::either(CancellationToken::either(a, b), c);
+            const CancellationToken right = CancellationToken::either(a, CancellationToken::either(b, c));
+            assert(!left.cancelled() && !right.cancelled());
+            (which == 0 ? a : which == 1 ? b : c).cancel();
+            assert(left.cancelled() && "either(either(a, b), c)");
+            assert(right.cancelled() && "either(a, either(b, c))");
+        }
+        std::cout << "case 10 (either() nests and keeps every token) OK\n";
     }
 
     std::cout << "prefetch_registry_test OK\n";

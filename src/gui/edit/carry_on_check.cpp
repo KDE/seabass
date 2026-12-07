@@ -6,6 +6,7 @@
 
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <system_error>
 
 #include "infrastructure/database_read_copy.hpp"
@@ -30,6 +31,22 @@ bool endsWith(const std::string &text, const std::string &end)
     return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
 }
 
+// SQLite's own rule for a hot journal (pager.c, hasHotJournal()): one
+// that is there, is not empty, and whose first byte is not zero. A
+// database in journal_mode=PERSIST keeps its journal after every commit
+// with the header zeroed, and TRUNCATE leaves it empty: neither is a
+// write that did not finish.
+bool hotJournal(const fs::path &journal)
+{
+    std::error_code ec;
+    if (!fs::is_regular_file(journal, ec) || fs::file_size(journal, ec) == 0 || ec) {
+        return false;
+    }
+    std::ifstream in(journal, std::ios::binary);
+    char first = 0;
+    return in.get(first) && first != 0;
+}
+
 // What an interrupted write leaves beside the catalogs in `dir`.
 void leftovers(const fs::path &dir, std::vector<std::string> &found)
 {
@@ -39,10 +56,9 @@ void leftovers(const fs::path &dir, std::vector<std::string> &found)
     }
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = pathToUtf8(it->path().filename());
-        std::error_code sizeEc;
         if (endsWith(name, ".tmp-seabass-write")) {
             found.push_back("an interrupted write left " + name + " behind");
-        } else if (endsWith(name, "-journal") && it->is_regular_file(sizeEc) && it->file_size(sizeEc) > 0 && !sizeEc) {
+        } else if (endsWith(name, "-journal") && hotJournal(it->path())) {
             found.push_back("an unfinished database write left " + name + " behind");
         }
     }

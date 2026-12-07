@@ -354,19 +354,11 @@ EditSessionRegistry::ProbedIdentity EditSessionRegistry::probeStickIdentity(cons
     }
     if (m_mediaController) {
         if (const auto identity = m_mediaController->lastKnownIdentity(stickRoot.toStdString())) {
-            using Strength = application::StickIdentity::Strength;
-            switch (identity->strength()) {
-            case Strength::Folder:
-                return {QString::fromStdString(identity->explicitLibraryId), true};
-            case Strength::Hardware:
-                return {identity->filesystemUuid.empty() ? "serial:" + QString::fromStdString(identity->hardwareSerial)
-                                                         : QString::fromStdString(identity->filesystemUuid),
-                        true};
-            case Strength::Filesystem:
-                return {QString::fromStdString(identity->filesystemUuid), true};
-            default:
-                return {QString::fromStdString(identity->libraryId()), false};
+            const std::string strong = identity->strongId();
+            if (!strong.empty()) {
+                return {QString::fromStdString(strong), true};
             }
+            return {QString::fromStdString(identity->libraryId()), false};
         }
     }
     // Not listed: the fallback's id, never trusted to tell sticks apart.

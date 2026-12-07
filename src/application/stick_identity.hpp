@@ -68,6 +68,24 @@ struct StickIdentity
         return Strength::None;
     }
 
+    // The id that tells this stick apart from every other one, or empty
+    // when it has none (weak or nothing): a folder's path, else the
+    // filesystem UUID, else the hardware serial. The spelling
+    // EditSessionRegistry::strongStickIdentityAt() compares.
+    std::string strongId() const
+    {
+        switch (strength()) {
+        case Strength::Folder:
+            return explicitLibraryId;
+        case Strength::Hardware:
+            return filesystemUuid.empty() ? "serial:" + hardwareSerial : filesystemUuid;
+        case Strength::Filesystem:
+            return filesystemUuid;
+        default:
+            return {};
+        }
+    }
+
     static const char *strengthName(Strength strength)
     {
         switch (strength) {

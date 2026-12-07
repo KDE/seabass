@@ -65,6 +65,12 @@ struct RestoreOptions
     // stay. Exact: they are removed after the restore.
     bool exact = false;
     CancellationToken cancel = CancellationToken::none();
+    // The strong identity of the target stick when the restore was asked
+    // for (EditSessionRegistry::strongStickIdentityAt), empty when it has
+    // none: a target pulled while the restore waits for the background
+    // reads on it is restored onto only when this very stick comes back
+    // to its place (#229).
+    std::string targetIdentity;
     std::function<void(const RestoreProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
     // The label the target stick carries. A Denon player mounts a stick

@@ -21,6 +21,13 @@ bool sameStick(const std::string &a, const std::string &b)
     return pathIsAtOrUnder(a, b) || pathIsAtOrUnder(b, a);
 }
 
+// One and the same place, however spelled: a stick that appears at a
+// task's stick root, not in a folder on it.
+bool samePlace(const std::string &a, const std::string &b)
+{
+    return pathIsAtOrUnder(a, b) && pathIsAtOrUnder(b, a);
+}
+
 }  // namespace
 
 PrefetchRegistry &PrefetchRegistry::instance()
@@ -141,19 +148,31 @@ void PrefetchRegistry::forgetOwner(const void *owner)
 
 PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &stickRoot, const WaitOptions &options)
 {
+    // The task's own token wakes it: no caller has to remember to.
+    const CancellationToken::Subscription woken = options.cancel.onCancel([this] { wakeWriters(); });
     std::unique_lock<std::mutex> lock(m_mutex);
     if (m_quitting) {
         return WriteScope(nullptr, 0, Entered::Quitting, false);
     }
     const std::uint64_t id = m_nextId++;
-    m_writers.emplace(id, Writer{stickRoot});
-    // Every prefetch on the stick is told to stop, and owed a rerun.
+    Writer entry;
+    entry.root = stickRoot;
+    entry.identity = options.stickIdentity;
+    m_writers.emplace(id, std::move(entry));
+    // Every prefetch on the stick is told to stop, and owed a rerun. Told
+    // outside the lock: a token's hooks may take it.
+    std::vector<CancellationToken> stop;
     for (auto &[ticket, live] : m_live) {
         if (sameStick(live.path, stickRoot)) {
-            live.cancel.cancel();
+            stop.push_back(live.cancel);
             oweLocked(live.path, live.owner, live.key, live.rerun, false);
         }
     }
+    lock.unlock();
+    for (CancellationToken &token : stop) {
+        token.cancel();
+    }
+    lock.lock();
     // Each wake is one of: a ticket let go, the task cancelled, the stick
     // went or came back, the process ending. Nothing here waits on time
     // except the one moment after which the task says it is waiting.
@@ -175,6 +194,12 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
         if (options.cancel.cancelled()) {
             return WriteScope(this, id, Entered::Cancelled, false);
         }
+        if (writer.closed) {
+            return WriteScope(this, id, Entered::LibraryClosed, false);
+        }
+        if (writer.elsewhere) {
+            return WriteScope(this, id, Entered::StickElsewhere, false);
+        }
         if (writer.notIt) {
             return WriteScope(this, id, Entered::StickGone, false);
         }
@@ -188,7 +213,8 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
         }
         const auto changed = [&] {
             const Writer &now = m_writers.at(id);
-            return m_quitting || options.cancel.cancelled() || now.notIt || now.gone != sawGone
+            return m_quitting || options.cancel.cancelled() || now.notIt || now.elsewhere || now.closed
+                   || now.gone != sawGone
                    || (!now.gone && !ticketOnLocked(stickRoot));
         };
         if (!shownWaiting && !writer.gone) {
@@ -253,11 +279,42 @@ void PrefetchRegistry::wakeWriters()
     m_released.notify_all();
 }
 
+std::vector<CancellationToken> PrefetchRegistry::goneLocked(const std::string &mountPoint, bool dropOwed)
+{
+    std::vector<CancellationToken> stop;
+    for (auto it = m_live.begin(); it != m_live.end();) {
+        if (sameStick(it->second.path, mountPoint)) {
+            stop.push_back(it->second.cancel);
+            if (!dropOwed) {
+                oweLocked(it->second.path, it->second.owner, it->second.key, it->second.rerun, true);
+            }
+            it = m_live.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_owed.begin(); it != m_owed.end();) {
+        if (sameStick(it->path, mountPoint)) {
+            if (!dropOwed) {
+                oweLocked(it->path, it->owner, it->key, it->rerun, true);
+            }
+            it = m_owed.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (dropOwed) {
+        std::erase_if(m_parked, [&](const Owed &owed) { return sameStick(owed.path, mountPoint); });
+    }
+    return stop;
+}
+
 void PrefetchRegistry::stickGone(const std::string &mountPoint)
 {
     if (mountPoint.empty()) {
         return;
     }
+    std::vector<CancellationToken> stop;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto &[id, writer] : m_writers) {
@@ -265,28 +322,36 @@ void PrefetchRegistry::stickGone(const std::string &mountPoint)
                 writer.gone = true;
             }
         }
-        for (auto it = m_live.begin(); it != m_live.end();) {
-            if (sameStick(it->second.path, mountPoint)) {
-                it->second.cancel.cancel();
-                oweLocked(it->second.path, it->second.owner, it->second.key, it->second.rerun, true);
-                it = m_live.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        for (auto it = m_owed.begin(); it != m_owed.end();) {
-            if (sameStick(it->path, mountPoint)) {
-                oweLocked(it->path, it->owner, it->key, it->rerun, true);
-                it = m_owed.erase(it);
-            } else {
-                ++it;
-            }
-        }
+        stop = goneLocked(mountPoint, false);
+    }
+    for (CancellationToken &token : stop) {
+        token.cancel();
     }
     m_released.notify_all();
 }
 
-void PrefetchRegistry::stickBack(const std::string &mountPoint, bool same)
+void PrefetchRegistry::libraryClosed(const std::string &mountPoint)
+{
+    if (mountPoint.empty()) {
+        return;
+    }
+    std::vector<CancellationToken> stop;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto &[id, writer] : m_writers) {
+            if (sameStick(writer.root, mountPoint)) {
+                writer.closed = true;
+            }
+        }
+        stop = goneLocked(mountPoint, true);
+    }
+    for (CancellationToken &token : stop) {
+        token.cancel();
+    }
+    m_released.notify_all();
+}
+
+void PrefetchRegistry::stickBack(const std::string &mountPoint, const std::string &strongId, bool returning)
 {
     if (mountPoint.empty()) {
         return;
@@ -294,15 +359,23 @@ void PrefetchRegistry::stickBack(const std::string &mountPoint, bool same)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto &[id, writer] : m_writers) {
-            if (writer.gone && sameStick(writer.root, mountPoint)) {
-                writer.gone = false;
-                writer.cameBack = writer.cameBack || same;
-                writer.notIt = writer.notIt || !same;
+            const bool itsOwn = !writer.identity.empty() && writer.identity == strongId;
+            if (samePlace(writer.root, mountPoint)) {
+                // Its place: its own stick back, or another one there now,
+                // whether the task saw its own go or not.
+                if (itsOwn && writer.gone) {
+                    writer.gone = false;
+                    writer.cameBack = true;
+                } else if (!itsOwn) {
+                    writer.notIt = true;
+                }
+            } else if (itsOwn && writer.gone) {
+                writer.elsewhere = true;
             }
         }
         for (auto it = m_parked.begin(); it != m_parked.end();) {
             if (sameStick(it->path, mountPoint)) {
-                if (same) {
+                if (returning) {
                     oweLocked(it->path, it->owner, it->key, it->rerun, false);
                 }
                 it = m_parked.erase(it);
@@ -317,14 +390,18 @@ void PrefetchRegistry::stickBack(const std::string &mountPoint, bool same)
 
 void PrefetchRegistry::beginShutdown()
 {
+    std::vector<CancellationToken> stop;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_quitting = true;
         for (auto &[id, live] : m_live) {
-            live.cancel.cancel();
+            stop.push_back(live.cancel);
         }
         m_owed.clear();
         m_parked.clear();
+    }
+    for (CancellationToken &token : stop) {
+        token.cancel();
     }
     m_released.notify_all();
 }

@@ -17,6 +17,11 @@
 // instead of the read stuck on it: the same stick back, checked, and the
 // save carries on; anything else, and it ends with nothing changed.
 //
+// Then what the review of the first version found (11 to 17): another
+// stick back at the place, the write lock over a remount, Discard after a
+// second pull, the hot-journal rule, the engine-update read, a closed
+// folder library, catalog paths ending in a separator.
+//
 // Run with the fixture folder; a case number after it runs that case
 // alone.
 
@@ -39,6 +44,7 @@
 #include <thread>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -50,6 +56,7 @@
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -185,10 +192,11 @@ struct Stand
 class ReplaceChange : public seabass::gui::PendingChange
 {
 public:
-    ReplaceChange(Events &events, std::function<void()> before = {}) : m_events(events), m_before(std::move(before))
+    ReplaceChange(Events &events, std::function<void()> before = {}, QString id = QStringLiteral("test:replace"))
+        : m_events(events), m_before(std::move(before)), m_id(std::move(id))
     {
     }
-    QString id() const override { return QStringLiteral("test:replace"); }
+    QString id() const override { return m_id; }
     QString description() const override { return QStringLiteral("replace"); }
     QString unit() const override { return QStringLiteral("things"); }
     QStringList formatsTouched() const override { return {}; }
@@ -204,6 +212,7 @@ public:
 private:
     Events &m_events;
     std::function<void()> m_before;
+    QString m_id;
 };
 
 bool waitForLabel(LibraryEditSession *session, const QString &part, int ms = 20000)
@@ -267,6 +276,16 @@ int main(int argc, char **argv)
         },
         [](const std::string &, const std::string &) { return std::chrono::system_clock::time_point{}; });
 
+    // The stick's strong identity, as the stick list would have it: what
+    // the session takes when it opens, and what a save that waits for its
+    // pulled stick compares the one that comes back with.
+    const QString stickQ = seabass::gui::pathToQString(stick);
+    QString stickThere = QStringLiteral("uuid-E");
+    EditSessionRegistry::setStickIdentityProbeForTesting([&](const QString &root) {
+        return seabass::application::pathIsAtOrUnder(root.toStdString(), stickQ.toStdString())
+                   ? EditSessionRegistry::ProbedIdentity{stickThere, true}
+                   : EditSessionRegistry::ProbedIdentity{};
+    });
     EditSessionRegistry registry(std::make_unique<FileLibraryEditLockStore>(scratch / "locks"));
     seabass::gui::MediaController media;
     registry.setMediaController(&media);
@@ -397,20 +416,25 @@ int main(int argc, char **argv)
     // The stick pulled while a save waits on a prefetch stuck reading it,
     // as MediaController::detect() reports it: StickEvents first, then
     // the edit session registry.
-    const QString stickQ = seabass::gui::pathToQString(stick);
     const auto pull = [&] {
         seabass::gui::StickEvents::instance().announceStickGone(stickQ);
         emit media.stickRemoved(QStringLiteral("lib-229"), QStringLiteral("E"));
     };
-    const auto plugBack = [&](const QString &strength) {
-        seabass::gui::StickEvents::instance().announceStickBack(stickQ, strength);
+    // `strength` as the stick list matched it with the stick that went;
+    // `id` the strong identity of what is there now.
+    const auto plugBackAs = [&](const QString &strength, const QString &id) {
+        stickThere = id;
+        seabass::gui::StickEvents::instance().announceStickBack(stickQ, strength, id);
         emit media.stickReturned(QStringLiteral("lib-229"), strength, stickQ);
+    };
+    const auto plugBack = [&](const QString &strength) {
+        plugBackAs(strength, strength == QLatin1String("weak") ? QString() : QStringLiteral("uuid-E"));
     };
     const QString Removed = QStringLiteral("USB Stick E was removed. Nothing was changed.");
     // A save of one change, waiting on a stuck prefetch, its stick pulled.
-    const auto pulledWhileWaiting = [&](QSignalSpy &finished) {
+    const auto pulledWhileWaitingWith = [&](QSignalSpy &finished, const std::function<void()> &stageChanges) {
         freshPrefetch(Reader::Stubborn);
-        assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
+        stageChanges();
         session->save();
         assert(waitForLabel(session, Waiting));
         pull();
@@ -424,6 +448,9 @@ int main(int argc, char **argv)
         // Waits for the stick, not for the read stuck on the dead device.
         QSignalSpy(session, &LibraryEditSession::writeProgressChanged).wait(300);
         assert(finished.count() == 0 && stand.events.count("replace") == 0);
+    };
+    const auto pulledWhileWaiting = [&](QSignalSpy &finished) {
+        pulledWhileWaitingWith(finished, [&] { assert(session->stage(std::make_unique<ReplaceChange>(stand.events))); });
     };
 
     // Case 5: the same stick comes back (its hardware identity): the
@@ -581,8 +608,256 @@ int main(int argc, char **argv)
         std::cout << "case 10 (the carry-on check finds the fixture stick clean, in " << took.count() << " ms) OK\n";
     }
 
+    // Case 11 (review 1): another stick comes back at the place, one the
+    // stick list matched as a return (it had awaited it too) with a
+    // hardware identity: it is not this save's stick, and nothing is
+    // written to it.
+    if (wanted("11")) {
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulledWhileWaiting(finished);
+        plugBackAs(QStringLiteral("hardware"), QStringLiteral("uuid-OTHER"));
+        if (finished.count() == 0) {
+            finished.wait(10000);
+        }
+        if (finished.count() != 1 || stand.events.count("replace") != 0) {
+            std::cerr << "case 11: another stick at the place was written (or the save never ended)\n";
+            stand.events.print();
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().contains(QStringLiteral("nothing was changed")));
+        assert(summary.value("written").toInt() == 0 && stand.events.count("replace") == 0);
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        // The right stick back: as case 6, nothing left over.
+        pull();
+        plugBack(QStringLiteral("hardware"));
+        registry.acknowledgeStickReturned();
+        session->discard();
+        std::cout << "case 11 (another stick back at the place: nothing written to it) OK\n";
+    }
+
+    // Case 12 (review 2): the write lock taken before the wait was on the
+    // filesystem that went. Here the stick "comes back" with a fresh lock
+    // file, as a remounted filesystem has: a second task taking the lock
+    // while the save writes is refused.
+    if (wanted("12")) {
+        const std::string lockDir = seabass::infrastructure::backup::backupDirForCatalogPath(catalog);
+        std::atomic<int> secondGotIt{-1};
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulledWhileWaitingWith(finished, [&] {
+            assert(session->stage(std::make_unique<ReplaceChange>(stand.events, [&] {
+                try {
+                    auto second = seabass::infrastructure::backup::acquireStickLocks({lockDir});
+                    secondGotIt = 1;
+                } catch (const seabass::infrastructure::backup::StickBusyError &) {
+                    secondGotIt = 0;
+                }
+            })));
+        });
+        fs::remove(seabass::pathFromUtf8(seabass::infrastructure::backup::writeLockPathForBackupDir(lockDir)));
+        plugBack(QStringLiteral("hardware"));
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1);
+        if (secondGotIt != 0) {
+            std::cerr << "case 12: a second task took the stick lock while the save wrote after the return\n";
+        }
+        assert(secondGotIt == 0 && "the save holds the lock of the filesystem that came back");
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        std::cout << "case 12 (after the return the save holds the stick lock again) OK\n";
+    }
+
+    // Case 13 (review 5): the save carried on and is writing when the
+    // stick is pulled a second time; Discard Changes on that notice does
+    // not stop a save that has already written.
+    if (wanted("13")) {
+        std::mutex gate;
+        std::condition_variable gateCv;
+        bool open = false;
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulledWhileWaitingWith(finished, [&] {
+            assert(session->stage(std::make_unique<ReplaceChange>(
+                stand.events,
+                [&] {
+                    stand.events.add("writing");
+                    std::unique_lock<std::mutex> lock(gate);
+                    gateCv.wait(lock, [&] { return open; });
+                },
+                QStringLiteral("test:replace-1"))));
+            assert(session->stage(std::make_unique<ReplaceChange>(stand.events, std::function<void()>(),
+                                                                  QStringLiteral("test:replace-2"))));
+        });
+        plugBack(QStringLiteral("hardware"));
+        assert(stand.events.waitFor("writing"));
+        pull();
+        session->discard();
+        {
+            std::lock_guard<std::mutex> lock(gate);
+            open = true;
+        }
+        gateCv.notify_all();
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        if (summary.value("written").toInt() != 2) {
+            std::cerr << "case 13: the save wrote " << summary.value("written").toInt() << " of 2, cancelled "
+                      << summary.value("cancelled").toBool() << "\n";
+        }
+        assert(summary.value("written").toInt() == 2 && !summary.value("cancelled").toBool());
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        plugBack(QStringLiteral("hardware"));
+        registry.acknowledgeStickReturned();
+        std::cout << "case 13 (Discard after a second pull leaves a save that is writing alone) OK\n";
+    }
+
+    // Case 14 (review 9): a journal SQLite does not call hot is no
+    // leftover: journal_mode=PERSIST keeps one after every commit with
+    // its header zeroed. One with a header is.
+    if (wanted("14")) {
+        const fs::path journal = stick / "Engine Library" / "Database2" / "m.db-journal";
+        {
+            std::ofstream out(journal, std::ios::binary);
+            const std::string zeroed(512, '\0');
+            out.write(zeroed.data(), static_cast<std::streamsize>(zeroed.size()));
+        }
+        const auto problems = [&] {
+            return seabass::gui::stickProblemsBeforeCarryingOn(seabass::pathToUtf8(pioneer),
+                                                               seabass::pathToUtf8(stick / "Engine Library"));
+        };
+        const std::vector<std::string> persisted = problems();
+        for (const std::string &problem : persisted) {
+            std::cerr << "case 14: a zeroed journal was called " << problem << "\n";
+        }
+        assert(persisted.empty());
+        {
+            std::fstream header(journal, std::ios::in | std::ios::out | std::ios::binary);
+            const unsigned char magic[8] = {0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7};
+            header.write(reinterpret_cast<const char *>(magic), sizeof magic);
+        }
+        const std::vector<std::string> hot = problems();
+        assert(hot.size() == 1 && hot.front().find("m.db-journal") != std::string::npos);
+        fs::remove(journal);
+        std::cout << "case 14 (only a hot journal counts as an unfinished write) OK\n";
+    }
+
+    // Cases 15 and 16 read through the catalog cache the app reads
+    // through, the stand-in's.
+    LibraryCatalogCache::setInstanceForTesting(&cache);
+
+    // Case 15 (review 4): the badge's read of a stick that appeared (the
+    // engine-update read, MediaController::requestEngineUpdate) is a
+    // prefetch: a save stops it and replaces nothing until it has closed
+    // the stick's files. The stick is opened as a folder, which is how a
+    // test lists one.
+    if (wanted("15") || wanted("16")) {
+        cache.waitUntilPrefetchIdle();
+        cache.invalidate("rekordbox", catalog);
+        cache.invalidate("engine", seabass::pathToUtf8(stick / "Engine Library"));
+        stand.events.clear();
+        stand.sawCancel = false;
+        stand.setNext(Reader::Stubborn);
+        const QString refused = media.openFolder(stickQ);
+        if (!refused.isEmpty()) {
+            std::cerr << "case 15: the folder did not open: " << refused.toStdString() << "\n";
+        }
+        assert(refused.isEmpty());
+        const bool opened = stand.events.waitFor("open rekordbox");
+        assert(opened && "the engine-update read started");
+        (void)opened;
+        assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        const bool waits = waitForLabel(session, Waiting, 5000);
+        if (!waits) {
+            std::cerr << "case 15: the save did not wait for the engine-update read:\n";
+            stand.events.print();
+        }
+        assert(waits && stand.events.count("replace") == 0);
+        stand.release();
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1);
+        assert(stand.events.indexOf("replace") > stand.events.indexOf("close rekordbox"));
+        std::cout << "case 15 (the engine-update read gives way to a save, closed before the replace) OK\n";
+
+        // Case 16 (review 6): a save waiting to write a folder library
+        // that is closed ends, nothing written, instead of waiting for
+        // the folder to come back.
+        cache.waitUntilPrefetchIdle();
+        freshPrefetch(Reader::Stubborn);
+        assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
+        QSignalSpy ended(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(waitForLabel(session, Waiting));
+        media.closeFolder(stickQ);
+        if (ended.count() == 0) {
+            ended.wait(10000);
+        }
+        if (ended.count() != 1) {
+            std::cerr << "case 16: the save still waits for the closed folder (label \""
+                      << session->writeLabel().toStdString() << "\")\n";
+        }
+        assert(ended.count() == 1);
+        const QString error = ended.takeFirst().at(0).toMap().value("error").toString();
+        assert(error.contains(QStringLiteral("closed")) && error.contains(QStringLiteral("nothing was changed")));
+        assert(stand.events.count("replace") == 0);
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        session->discard();
+        emit media.stickReturned(QStringLiteral("lib-229"), QStringLiteral("hardware"), stickQ);
+        registry.acknowledgeStickReturned();
+        std::cout << "case 16 (a closed folder library ends the save waiting for it) OK\n";
+    }
+    LibraryCatalogCache::setInstanceForTesting(nullptr);
+
     registry.closeSession(QStringLiteral("lib-229"));
+
+    // Case 17 (review 7): a session opened on catalog paths that end in a
+    // separator: the save stops the prefetch on the stick's other catalog
+    // too, as the stick is the root, not ".../PIONEER".
+    if (wanted("17")) {
+        const std::string engineCatalog = seabass::pathToUtf8(stick / "Engine Library");
+        LibraryEditSession *slashed = registry.openSession(
+            QStringLiteral("lib-229-slash"), QStringLiteral("E"), seabass::gui::pathToQString(pioneer) + QLatin1Char('/'),
+            seabass::gui::pathToQString(stick / "Engine Library") + QLatin1Char('/'));
+        assert(slashed != nullptr);
+        cache.waitUntilPrefetchIdle();
+        cache.invalidate("engine", engineCatalog);
+        stand.events.clear();
+        stand.sawCancel = false;
+        stand.setNext(Reader::Stoppable);
+        cache.prefetch("engine", engineCatalog);
+        assert(stand.events.waitFor("open engine"));
+        assert(slashed->stage(std::make_unique<ReplaceChange>(stand.events)));
+        QSignalSpy finished(slashed, &LibraryEditSession::saveFinished);
+        slashed->save();
+        if (finished.count() == 0) {
+            finished.wait(10000);
+        }
+        const int close = stand.events.indexOf("close engine");
+        const int replace = stand.events.indexOf("replace");
+        if (!(close >= 0 && replace > close)) {
+            std::cerr << "case 17: the save replaced while the Engine prefetch had the files open:\n";
+            stand.events.print();
+        }
+        assert(close >= 0 && replace > close);
+        registry.closeSession(QStringLiteral("lib-229-slash"));
+        std::cout << "case 17 (catalog paths with a trailing separator: the stick is the root) OK\n";
+    }
+
     registry.setMediaController(nullptr);
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
     std::cout << "prefetch_yield_test OK\n";
     return 0;
 }

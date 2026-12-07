@@ -317,6 +317,10 @@ private:
     // The save running now waited for its stick to come back (#229): set
     // by its worker when the stick went.
     std::shared_ptr<std::atomic<bool>> m_waitedForStick;
+    // Set by the same worker once its wait is over, whatever ended it:
+    // from then on the save may be writing, and Discard Changes no longer
+    // stops it.
+    std::shared_ptr<std::atomic<bool>> m_waitOver;
     // Discard Changes came while that save waited: the changes go once it
     // has stopped.
     bool m_discardAfterWrite = false;
