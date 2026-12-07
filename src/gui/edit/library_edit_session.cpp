@@ -519,6 +519,38 @@ bool LibraryEditSession::hasChange(const QString &changeId) const
     return std::any_of(m_changes.begin(), m_changes.end(), [&](const auto &c) { return c->id() == changeId; });
 }
 
+namespace
+{
+
+// The rekordbox analysis files (under PIONEER/USBANLZ) the changes will
+// overwrite, as far as each can say before it runs (filesToBackup). A
+// change that cannot say, or fails to, adds none.
+std::vector<std::string> analysisFilesWrittenBy(const std::vector<std::shared_ptr<PendingChange>> &changes,
+                                                SaveContext &ctx, const QString &rekordboxPath)
+{
+    std::vector<std::string> files;
+    if (rekordboxPath.isEmpty()) {
+        return files;
+    }
+    const std::string analysisRoot =
+        pathToUtf8(pathFromUtf8(rekordboxPath.toStdString()) / "USBANLZ");
+    for (const auto &change : changes) {
+        try {
+            for (const BackupTarget &target : change->filesToBackup(ctx)) {
+                if (application::pathIsAtOrUnder(target.file, analysisRoot)) {
+                    files.push_back(target.file);
+                }
+            }
+        } catch (const std::exception &) {
+        }
+    }
+    std::sort(files.begin(), files.end());
+    files.erase(std::unique(files.begin(), files.end()), files.end());
+    return files;
+}
+
+}  // namespace
+
 void LibraryEditSession::save()
 {
     // Before anything is decided: a page with an edit still open in a
@@ -648,8 +680,14 @@ void LibraryEditSession::save()
             // The catalogs as they are before the wait, and so as the
             // changes saw them: if the stick goes, nothing may have
             // written them by the time it is back.
-            const infrastructure::StickCatalogStamps catalogsBefore =
-                infrastructure::stampStickCatalogs(rekordboxPath.toStdString(), enginePath.toStdString());
+            // With them the analysis files the changes are about to write,
+            // as their backups name them: a player writes memory cues into
+            // those without touching export.pdb. The context is the one
+            // the save then runs in, so the lookup is not made twice.
+            SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
+            const std::vector<std::string> analysisFiles = analysisFilesWrittenBy(changes, ctx, rekordboxPath);
+            const infrastructure::StickCatalogStamps catalogsBefore = infrastructure::stampStickCatalogs(
+                rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
@@ -719,7 +757,7 @@ void LibraryEditSession::save()
                 // it was. After the check above, so damage is named as
                 // damage.
                 const std::vector<std::string> changed = infrastructure::stickCatalogsChangedSince(
-                    catalogsBefore, rekordboxPath.toStdString(), enginePath.toStdString());
+                    catalogsBefore, rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
                 if (!changed.empty()) {
                     QStringList names;
                     for (const std::string &name : changed) {
@@ -731,7 +769,6 @@ void LibraryEditSession::save()
                     return result;
                 }
             }
-            SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
             result = runSaveLoop(changes, ctx);
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());

@@ -5,13 +5,18 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <system_error>
 #include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure
@@ -25,9 +30,20 @@ namespace seabass::infrastructure
 // -wal and its -journal (the change counter, the WAL's salts and size).
 //
 // rekordbox's export.pdb and exportExt.pdb, OneLibrary's exportLibrary.db
-// and every database in Engine's Database2. Not the analysis files: a
-// rekordbox export that rewrites them rewrites export.pdb too, and
-// stamping every ANLZ file on a stick is thousands of reads.
+// and every database in Engine's Database2; and `files`, the analysis
+// files the task itself is about to write (a player writes memory cues
+// into them without touching export.pdb), by their whole content's hash,
+// as a player may rewrite one in place to the same size and any time.
+// Up to WholeFileStampBudget bytes of them: past that (Analyse again of
+// a whole playlist names thousands) by size and time alone, as hashing
+// them would add seconds to every such save. Not every analysis file on
+// the stick: that is thousands of reads.
+//
+// One gap the database stamp leaves: a writer that commits in WAL mode
+// without touching page 1, checkpoints, and deletes its -wal leaves the
+// header and the -wal as they were, and only a size or a time (two
+// seconds on FAT) may tell. The players write m.db in rollback mode,
+// where every commit bumps the change counter in the header.
 //
 // Keyed by path, a file that is not there stamped as absent: one that
 // appears or goes counts as a change.
@@ -58,21 +74,70 @@ inline std::vector<std::filesystem::path> stickCatalogFiles(const std::string &r
     return files;
 }
 
-inline StickCatalogStamps stampStickCatalogs(const std::string &rekordboxPath, const std::string &enginePath)
+// The cost: a save that names analysis files reads and hashes up to this
+// much of them before it waits, every save, pulled stick or not (on a
+// USB 2 stick about a second for the whole budget; a cue edit names one
+// track's two or three files, a few hundred KB).
+inline constexpr std::uintmax_t WholeFileStampBudget = 32u << 20;
+
+// A file stamped by its size, its time and, `hash`, the hash of all it
+// holds, for the analysis files. One that cannot be read whole is
+// stamped as unreadable, a stamp no other one equals: two reads that
+// fail the same way say nothing about whether the file changed.
+inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool hash)
+{
+    StickDatabaseStamp stamp;
+    stamp.db = StickDatabaseStamp::fileStamp(file, 0);
+    if (stamp.db.present && hash) {
+        std::ifstream in(file, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (!in.bad() && bytes.size() == stamp.db.size) {
+            stamp.db.head = hashing::toHex(hashing::Sha256::of(std::string_view(bytes)));
+        } else {
+            static std::atomic<std::uint64_t> unreadable{0};
+            stamp.db.head = "unreadable " + std::to_string(++unreadable);
+        }
+    }
+    return stamp;
+}
+
+inline StickCatalogStamps stampStickCatalogs(const std::string &rekordboxPath, const std::string &enginePath,
+                                             const std::vector<std::string> &files = {})
 {
     StickCatalogStamps stamps;
     for (const auto &file : stickCatalogFiles(rekordboxPath, enginePath)) {
         stamps.emplace(pathToUtf8(file), StickDatabaseStamp::of(file));
     }
+    std::uintmax_t bytes = 0;
+    for (const std::string &file : files) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(pathFromUtf8(file), ec);
+        bytes += ec ? 0 : size;
+    }
+    const bool hash = bytes <= WholeFileStampBudget;
+    for (const std::string &file : files) {
+        stamps.emplace(file, stampWholeFile(pathFromUtf8(file), hash));
+    }
     return stamps;
 }
 
-// The file names of the catalogs that differ from `before`, in order.
+// What differs from `before`, for a message: the catalogs by file name,
+// in order, then the analysis files among `files` counted ("2 analysis
+// files"), as their names (ANLZ0000.EXT) are the same in every folder.
 inline std::vector<std::string> stickCatalogsChangedSince(const StickCatalogStamps &before,
                                                           const std::string &rekordboxPath,
-                                                          const std::string &enginePath)
+                                                          const std::string &enginePath,
+                                                          const std::vector<std::string> &files = {})
 {
     StickCatalogStamps now = stampStickCatalogs(rekordboxPath, enginePath);
+    // The files stamped the way they were before: hashed when they were.
+    const bool hashed = std::any_of(files.begin(), files.end(), [&](const std::string &file) {
+        const auto then = before.find(file);
+        return then != before.end() && !then->second.db.head.empty();
+    });
+    for (const std::string &file : files) {
+        now.emplace(file, stampWholeFile(pathFromUtf8(file), hashed));
+    }
     // A database there before and gone now is stamped absent.
     for (const auto &[path, stamp] : before) {
         if (!now.count(path)) {
@@ -80,12 +145,20 @@ inline std::vector<std::string> stickCatalogsChangedSince(const StickCatalogStam
         }
     }
     std::vector<std::string> changed;
+    std::size_t analysisFiles = 0;
     for (const auto &[path, stamp] : now) {
         const auto then = before.find(path);
         const StickDatabaseStamp absent;
         if (!(stamp == (then == before.end() ? absent : then->second))) {
-            changed.push_back(pathToUtf8(pathFromUtf8(path).filename()));
+            if (std::find(files.begin(), files.end(), path) != files.end()) {
+                ++analysisFiles;
+            } else {
+                changed.push_back(pathToUtf8(pathFromUtf8(path).filename()));
+            }
         }
+    }
+    if (analysisFiles > 0) {
+        changed.push_back(std::to_string(analysisFiles) + (analysisFiles == 1 ? " analysis file" : " analysis files"));
     }
     return changed;
 }

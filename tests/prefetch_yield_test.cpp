@@ -39,6 +39,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -194,9 +195,20 @@ struct Stand
 class ReplaceChange : public seabass::gui::PendingChange
 {
 public:
-    ReplaceChange(Events &events, std::function<void()> before = {}, QString id = QStringLiteral("test:replace"))
-        : m_events(events), m_before(std::move(before)), m_id(std::move(id))
+    ReplaceChange(Events &events, std::function<void()> before = {}, QString id = QStringLiteral("test:replace"),
+                  std::vector<std::string> writes = {})
+        : m_events(events), m_before(std::move(before)), m_id(std::move(id)), m_writes(std::move(writes))
     {
+    }
+    // The files it says it will overwrite, as a cue change names a
+    // track's analysis files.
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        std::vector<seabass::gui::BackupTarget> targets;
+        for (const std::string &file : m_writes) {
+            targets.push_back({file, "test"});
+        }
+        return targets;
     }
     QString id() const override { return m_id; }
     QString description() const override { return QStringLiteral("replace"); }
@@ -215,6 +227,7 @@ private:
     Events &m_events;
     std::function<void()> m_before;
     QString m_id;
+    std::vector<std::string> m_writes;
 };
 
 bool waitForLabel(LibraryEditSession *session, const QString &part, int ms = 20000)
@@ -824,6 +837,57 @@ int main(int argc, char **argv)
         fs::remove(seabass::pathFromUtf8(seabass::pathToUtf8(engineDb) + "-shm"));
         fs::copy_file(kept, engineDb, fs::copy_options::overwrite_existing);
         std::cout << "case 19 (the same stick back with its -wal grown elsewhere: nothing written) OK\n";
+    }
+
+    // Case 20: a player wrote memory cues into an analysis file the save
+    // is about to write, without touching export.pdb: in place, the same
+    // size, its time put back. Nothing is written.
+    if (wanted("20")) {
+        fs::path anlz;
+        for (const auto &entry : fs::recursive_directory_iterator(pioneer / "USBANLZ")) {
+            if (entry.is_regular_file() && entry.path().extension() == ".EXT") {
+                anlz = entry.path();
+                break;
+            }
+        }
+        assert(!anlz.empty());
+        const std::string kept = [&] {
+            std::ifstream in(anlz, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }();
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulledWhileWaitingWith(finished, [&] {
+            assert(session->stage(std::make_unique<ReplaceChange>(stand.events, std::function<void()>(),
+                                                                  QStringLiteral("test:replace"),
+                                                                  std::vector<std::string>{seabass::pathToUtf8(anlz)})));
+        });
+        {
+            const auto time = fs::last_write_time(anlz);
+            std::fstream cue(anlz, std::ios::in | std::ios::out | std::ios::binary);
+            cue.seekp(static_cast<std::streamoff>(kept.size() / 2));
+            cue.put(static_cast<char>(kept[kept.size() / 2] ^ 0x5a));
+            cue.close();
+            fs::last_write_time(anlz, time);
+        }
+        plugBack(QStringLiteral("hardware"));
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        const QString error = summary.value("error").toString();
+        if (!error.contains(QStringLiteral("was changed elsewhere while Seabass waited"))) {
+            std::cerr << "case 20: the save said \"" << error.toStdString() << "\", wrote "
+                      << summary.value("written").toInt() << "\n";
+        }
+        assert(error.contains(QStringLiteral("was changed elsewhere while Seabass waited")));
+        assert(error.contains(QStringLiteral("(1 analysis file)")));
+        assert(summary.value("written").toInt() == 0 && stand.events.count("replace") == 0);
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        session->discard();
+        std::ofstream(anlz, std::ios::binary | std::ios::trunc).write(kept.data(), static_cast<std::streamsize>(kept.size()));
+        std::cout << "case 20 (an analysis file the save writes changed elsewhere, same size and time: nothing written) OK\n";
     }
 
     // Cases 15 and 16 read through the catalog cache the app reads

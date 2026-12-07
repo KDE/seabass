@@ -156,6 +156,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "application/prefetch_registry.hpp"
 #include "gui/process_end.hpp"
 #include "gui/beat_grid_display.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
@@ -2304,7 +2305,14 @@ int main(int argc, char **argv)
         // it before, as Browse has.
         restorer.warmKeptCounts(pioneer, engine);
         require(waitUntil([&] { return keptRecordsCachedForTesting(stick.root) > 0; }), "229: warmed");
-        QThread::msleep(500);  // that warm's reads over
+        // That warm, and any prefetch, over: one still running when the
+        // save starts is stopped and run again as the save ends, before
+        // the hold below is armed, and would leave the catalog cached.
+        require(waitUntil([] {
+                    auto &prefetches = application::PrefetchRegistry::instance();
+                    return prefetches.liveTicketsForTesting() == 0 && prefetches.owedForTesting() == 0;
+                }),
+                "229: no prefetch running");
         // Armed once the save's own reads are over: when it stops writing,
         // which is before it says it finished, and so before the warm.
         bool sawWriting = false;

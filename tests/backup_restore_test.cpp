@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -18,6 +19,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
+#include "application/prefetch_registry.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -140,6 +142,51 @@ int main()
         assert(sanitizeEntryName("auxiliary.mp3", TargetOs::Windows, &reason).has_value());
         assert(sanitizeEntryName("Contents/Caf\xC3\xA9.mp3", TargetOs::Windows, &reason).has_value());
         std::cout << "case 1 (entry-name sanitizer: traversal, absolute, drive letters, backslash, NUL, Windows reserved names) OK\n";
+    }
+
+    // ---- #229: the target pulled while the restore waits for a
+    // prefetch on it, the same stick back, its m.db written elsewhere in
+    // between: nothing restored, and the restore says why ----
+    {
+        Fixture f("changed-elsewhere");
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        appendEngineDbRow(f.stick / "Engine Library" / "Database2" / "m.db", "Contents/later.mp3");
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        auto &registry = PrefetchRegistry::instance();
+        const std::string target = seabass::pathToUtf8(f.target);
+        int owner = 0;
+        CancellationToken stopped;
+        std::promise<void> told;
+        const auto subscription = stopped.onCancel([&told] { told.set_value(); });
+        auto stuck = registry.begin(target + "/PIONEER", stopped, &owner, "k", [] {});
+        assert(stuck.admitted());
+        RestoreOptions options = f.restore;
+        options.targetIdentity = "uuid-target";
+        auto restored = std::async(std::launch::async, [options] { return RestoreStickBackup::execute(options); });
+        // Pulled only once the restore waits: beginWrite tells the
+        // prefetches on the target to stop as it registers, and this one
+        // does not, so the restore is in its wait from then on. However
+        // long the archive lock, its open and the target check take.
+        assert(told.get_future().wait_for(std::chrono::seconds(60)) == std::future_status::ready
+               && "the restore reached its wait");
+        assert(restored.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout && "and waits");
+        registry.stickGone(target);
+        appendEngineDbRow(f.target / "Engine Library" / "Database2" / "m.db", "Contents/elsewhere.mp3");
+        const auto changed = snapshot(f.target);
+        registry.stickBack(target, "uuid-target", true);
+        const bool ended = restored.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+        if (!ended) {
+            registry.beginShutdown();  // let the thread go before failing
+        }
+        assert(ended);
+        const RestoreSummary summary = restored.get();
+        if (summary.message.find("changed elsewhere") == std::string::npos) {
+            std::cerr << "#229: the restore said \"" << summary.message << "\"\n";
+        }
+        assert(summary.message.find("the stick was changed elsewhere while Seabass waited") != std::string::npos);
+        assert(snapshot(f.target) == changed && "the target as it was left");
+        stuck.release();
+        std::cout << "case 229 (the target written elsewhere while the restore waited for it: nothing restored) OK\n";
     }
 
     // ---- Round trip: backup, restore, zero changes ----

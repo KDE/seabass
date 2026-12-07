@@ -184,6 +184,12 @@ public:
     // Returning nothing is allowed and means "I cannot say yet". Those
     // changes keep backing up as they go via SaveContext::backupOnce(),
     // which stays correct either way: it skips a file this already did.
+    //
+    // Also asked before the save waits for the background reads on its
+    // stick (#229), in the context the save then runs in, which may live
+    // across a pulled stick: it only looks files up, and must not open
+    // anything that stays open (a writer, a SQLite connection, a write
+    // session) in `ctx`.
     virtual std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const
     {
         (void)ctx;
