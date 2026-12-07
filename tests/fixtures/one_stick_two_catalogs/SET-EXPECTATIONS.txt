@@ -14,10 +14,12 @@
 # files' cues. The save writes them and reads the write back, one
 # SQLCipher open more, still flat in the batch size: 1 -> 2.
 # Changed 2026-12-07 for #192, deliberately: Sync, Copy Cues, Merge Cues
-# and the duplicate repair record where the DJ had each cue before they
-# move one (Seabass/cue-origins). In this set their cues move, so the
-# rise is the record files written durably (one per file a moved track's
-# record lands in).
+# and the duplicate repair declare the track's cue origins file
+# (Seabass/cue-origins) in what they back up, and record where the DJ had
+# each cue before they move one. Measured without the record writes, sync
+# goes 6 -> 4 and the repair 8 -> 7: their rise is part record files
+# written, part the backup's entry for the declared file. Copy Cues and
+# Merge Cues stay at 6 without them: their +1 is the backup entry alone.
 # Changed 2026-12-07 again for #192: Clean Up declares the survivor's cue
 # origins file in its backups as the others do: its +1 is that entry.
 engine.cues 123
