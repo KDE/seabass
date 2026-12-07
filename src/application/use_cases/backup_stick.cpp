@@ -18,7 +18,6 @@
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/hashing/sha256.hpp"
-#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -289,6 +288,8 @@ struct RunPlan
     std::vector<const ManifestRow *> keptUnseen;
     std::uint64_t bytesToRead = 0;
     bool cancelled = false;
+    // The stick, or what its backup would be compared with, is not known.
+    bool stickNotRead = false;
 };
 
 RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
@@ -299,7 +300,9 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         plan.cancelled = true;
         return plan;
     }
-    if (!plan.walk.rootError.empty()) {
+    // A first backup takes what there is: no file can be lost from it.
+    if (!plan.walk.rootError.empty() || (plan.walk.rootListedInPart && opened.manifest)) {
+        plan.stickNotRead = true;
         return plan;
     }
     plan.diff = diffTreeAgainstManifest(plan.walk, opened.manifest ? &*opened.manifest : nullptr);
@@ -696,7 +699,7 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
     reporter.start("Scanning stick", 0);
     RunPlan plan = planRun(options, opened);
     reporter.finish();
-    if (!plan.walk.rootError.empty()) {
+    if (plan.stickNotRead) {
         preview.error = "The stick could not be read.";
         preview.stickNotRead = true;
         preview.identifierMismatch = false;
@@ -727,8 +730,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // Before the lock file, the archive or its journal is touched. A stick
     // that is not there: every file would count as deleted.
     std::error_code rootEc;
-    infrastructure::DirectoryReader stickRoot(options.stickRoot, rootEc);
-    if (rootEc) {
+    if (!stickRootReadable(options.stickRoot, rootEc)) {
         outcome.message = StickNotRead;
         return outcome;
     }
@@ -783,7 +785,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "cancelled while scanning the stick; nothing was written";
         return outcome;
     }
-    if (!plan.walk.rootError.empty() || (options.stickStillThere && !options.stickStillThere())) {
+    if (plan.stickNotRead || (options.stickStillThere && !options.stickStillThere())) {
         outcome.message = StickNotRead;
         if (impl->firstBackup) {
             impl->removeFirstBackup();
@@ -800,6 +802,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     outcome.removed = plan.diff.removed.size();
     outcome.carried = plan.carried.size() + plan.keptUnseen.size();
     outcome.keptUnseen = plan.keptUnseen.size();
+    outcome.partOfStickNotRead = outcome.keptUnseen > 0 || plan.walk.rootListedInPart;
 
     const bool previousComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
     if (opened.existedBefore && previousComplete && plan.filesToRead.empty() && plan.directoriesToAdd.empty()
@@ -1129,9 +1132,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // missing from this run, their old copies with them. A backup that was
     // there stays as it was. A first one keeps what was copied, as a
     // cancelled one does, and is never complete.
-    std::error_code goneEc;
-    const infrastructure::DirectoryReader rootAfterReading(options.stickRoot, goneEc);
-    if (goneEc || (options.stickStillThere && !options.stickStillThere())) {
+    if (!stickRootReadable(options.stickRoot, rootEc) || (options.stickStillThere && !options.stickStillThere())) {
         if (!impl->firstBackup) {
             try {
                 updater.abort();
@@ -1154,7 +1155,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // the restore page would call it VERIFIED and the advisor would
     // stop asking for a new one.
     // Nor is one holding files the stick could not show this time.
-    if (status == BackupStatus::Complete && (outcome.warnings.size() > walkWarnings || outcome.keptUnseen > 0)) {
+    if (status == BackupStatus::Complete && (outcome.warnings.size() > walkWarnings || outcome.partOfStickNotRead)) {
         status = BackupStatus::PartialSkipped;
     }
     manifest.status = status;

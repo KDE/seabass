@@ -187,6 +187,8 @@ struct BackupStickOutcome
     // Of carried: in the backup, and where the stick could not be read
     // this time, so not known to be deleted.
     std::size_t keptUnseen = 0;
+    // That, or a first backup of a root that listed only in part.
+    bool partOfStickNotRead = false;
     std::uint64_t bytesRead = 0;
     std::uint64_t archiveBytes = 0;
     std::uint64_t deadBytes = 0;

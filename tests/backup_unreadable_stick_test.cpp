@@ -181,6 +181,85 @@ void theStickGoesDuringTheWalk()
     };
     const BackupStickOutcome outcome = BackupStick::execute(f.options);
     expect(outcome.message == NotRead && readFile(f.archive) == before, "the root lists only in part: refused");
+
+    for (const bool clone : {false, true}) {
+        Fixture g;
+        listed = 0;
+        // Contents is listed, "Engine Library" or what follows it is not.
+        walkErrorForTesting = [&listed](WalkStep step, const std::string &path) {
+            return step == WalkStep::List && path.empty() && ++listed == 2 ? std::make_error_code(std::errc::io_error)
+                                                                         : std::error_code();
+        };
+        assert(BackupStick::preview(g.options).error.empty());
+        listed = 0;
+        bool said = false;
+        if (clone) {
+            CloneStickOptions options;
+            options.backup = g.options;
+            options.targetRoot = g.root / "target";
+            fs::create_directories(options.targetRoot);
+            const CloneStickOutcome cloned = CloneStick::execute(options);
+            said = cloned.status == CloneStickOutcome::Status::ClonedWithProblems && !cloned.restore.warnings.empty();
+        } else {
+            said = BackupStick::execute(g.options).partOfStickNotRead;
+        }
+        expect(said && manifestOf(g.archive).status == BackupStatus::PartialSkipped,
+               std::string("the root lists only in part, ") + (clone ? "clone" : "first backup") + ": made, and not complete");
+    }
+}
+
+// Such a folder opens as if it were empty. Nothing but permissions does
+// this, and a superuser is not held by them: no such folder, no case.
+void theRootMayNotBeRead()
+{
+#if !defined(_WIN32)
+    Fixture f;
+    f.backUp();
+    const std::string before = readFile(f.archive);
+    fs::permissions(f.stick, fs::perms::none);
+    std::error_code ec;
+    const fs::directory_iterator readable(f.stick, ec);
+    if (ec) {
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        expect(outcome.message == NotRead && readFile(f.archive) == before, "the root may not be read: refused");
+    } else {
+        std::cout << "the root may not be read: this user may read everything\n";
+    }
+    fs::permissions(f.stick, fs::perms::owner_all);
+#endif
+}
+
+// What a healthy stick has that cannot be read: the system's own folders,
+// a dangling link, a name that is not UTF-8. Not one of them makes its
+// backup incomplete.
+void aHealthyStick()
+{
+    const std::set<std::string> systemFolders = {"System Volume Information", ".Trashes", ".Spotlight-V100", "lost+found",
+                                                 "FOUND.000", ".Trash-0", ".TemporaryItems"};
+    Fixture f;
+    for (const std::string &folder : systemFolders) {
+        fs::create_directories(f.stick / folder);
+    }
+#if !defined(_WIN32)
+    fs::create_symlink(f.root / "nowhere", f.stick / "dangling");
+#endif
+#if defined(__linux__)
+    std::ofstream(f.stick / "Contents" / "caf\xe9.mp3", std::ios::binary) << "latin-1";
+#endif
+    walkErrorForTesting = [&systemFolders](WalkStep step, const std::string &path) {
+        return step == WalkStep::Open && systemFolders.count(path) != 0 ? std::make_error_code(std::errc::permission_denied)
+                                                                      : std::error_code();
+    };
+    for (int run = 1; run <= 4; ++run) {
+        if (run == 3) {
+            writeFile(f.stick / "Contents" / "new.mp3", "new");
+        }
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        const bool copies = run == 1 || run == 3;
+        expect(outcome.status == (copies ? BackupOutcomeStatus::Complete : BackupOutcomeStatus::NothingToDo)
+                   && !outcome.partOfStickNotRead && manifestOf(f.archive).status == BackupStatus::Complete,
+               "a healthy stick, run " + std::to_string(run) + (copies ? ": complete" : ": nothing changed"));
+    }
 }
 
 // Pulled while the files are read: before the new track, between it and the
@@ -353,6 +432,8 @@ int main()
 {
     theStickIsGone();
     theStickGoesDuringTheWalk();
+    theRootMayNotBeRead();
+    aHealthyStick();
     theStickGoesDuringTheReading();
     aFolderCannotBeRead();
     oneFileOfADatabaseCannotBeRead();

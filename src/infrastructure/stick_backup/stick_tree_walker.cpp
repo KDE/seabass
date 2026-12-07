@@ -107,6 +107,16 @@ std::string archiveNameOf(const fs::path &path)
     return seabass::pathToGenericUtf8(path);
 }
 
+bool stickRootReadable(const fs::path &root, std::error_code &ec)
+{
+#if defined(_WIN32)
+    const DirectoryReader reader(root, ec);
+#else
+    const fs::directory_iterator reader(root, ec);
+#endif
+    return !ec;
+}
+
 TreeWalk walkStickTree(const fs::path &root, application::CancellationToken cancel)
 {
     TreeWalk walk;
@@ -135,6 +145,9 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     std::vector<WalkLevel> stack;
     {
         auto reader = std::make_unique<DirectoryReader>(rootNormalized, ec);
+        if (!ec) {
+            stickRootReadable(rootNormalized, ec);
+        }
         meetTestError(WalkStep::Open, {}, ec);
         if (ec) {
             walk.rootError = ec.message();
@@ -152,7 +165,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         if (!listed || ec) {
             if (ec) {
                 if (stack.back().prefix.empty()) {
-                    walk.rootError = ec.message();
+                    walk.rootListedInPart = true;
                 } else {
                     walk.unreadable.push_back(stack.back().prefix);
                 }
@@ -242,8 +255,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     }
     // A stick pulled during the walk: what was not listed is not gone.
     if (!walk.cancelled && walk.rootError.empty()) {
-        const DirectoryReader again(rootNormalized, ec);
-        if (ec) {
+        if (!stickRootReadable(rootNormalized, ec)) {
             walk.rootError = ec.message();
         }
     }

@@ -3106,6 +3106,7 @@ if(TARGET seabass_edit)
     # Full Stick Backup with the stick exchanged for one of the same name, or
     # pulled, while the page looks and as Back Up Now is pressed (#249).
     add_executable(stick_backup_swapped_test
+        src/gui/clone_stick_controller.cpp
         src/gui/stick_backup_controller.cpp
         src/gui/backup_changelog_text.cpp
         src/gui/library_fingerprint_reader.cpp

@@ -31,10 +31,13 @@ struct TreeWalk
     std::vector<std::string> skipped;  // "<path>: <reason>" -- symlinks, unreadable entries
     std::uint64_t totalFileBytes = 0;
     bool cancelled = false;
-    // Set when the stick itself could not be read: its root would not open
-    // or list to the end, or was gone once the walk was over. `entries`
-    // then says nothing about what is on the stick.
+    // Set when the stick itself could not be read: its root would not open,
+    // or was gone once the walk was over. `entries` then says nothing about
+    // what is on the stick.
     std::string rootError;
+    // The root did not list to the end: `entries` is on the stick, and
+    // nothing is known about the rest.
+    bool rootListedInPart = false;
     // Where the walk could not look, so a path missing from `entries` there
     // is not known to be gone: "Contents/Album/" for what is below a folder,
     // "Contents/a.mp3" for that entry and what is below it.
@@ -58,6 +61,10 @@ bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory);
 // An entry that is gone by the time it is looked at is gone; one that
 // cannot be looked at for any other reason is in TreeWalk::unreadable.
 TreeWalk walkStickTree(const std::filesystem::path &root, application::CancellationToken cancel);
+
+// Whether the stick's root can be listed. Unlike DirectoryReader, which
+// takes a folder without read permission for an empty one.
+bool stickRootReadable(const std::filesystem::path &root, std::error_code &ec);
 
 // Test seam, unset in the app: an error to meet at this point of the walk,
 // where a real folder cannot be made to fail on every system. Called with

@@ -21,6 +21,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "gui/clone_stick_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -298,6 +299,42 @@ void pulledDuringTheWalk()
     expect(readFile(f.archive) == before, "pulled during the walk: the backup is as it was");
 }
 
+// A clone asks again as well, after the walk and after the reading.
+void pulledDuringAClone()
+{
+    for (const int lost : {2, 3}) {
+        Fixture f;
+        f.backUpA(f.archive);
+        writeFile(f.mount / "Contents" / "new.mp3", "new");
+        const std::string before = readFile(f.archive);
+        std::atomic<int> reads = 0;
+        seabass::gui::CloneStickController::setStickReaderForTesting([&reads, lost](const QString &) {
+            seabass::infrastructure::system::StickHardwareInfo info;
+            info.stickIdentifier = ++reads < lost ? "uuid-A" : "MYSTICK-0";
+            return info;
+        });
+        const fs::path target = f.root / "TARGET";
+        fs::create_directories(target);
+        seabass::gui::CloneStickController clone;
+        const auto wait = [&clone] {
+            for (int i = 0; i < 3000 && clone.busy(); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!clone.busy());
+        };
+        clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
+                        QStringLiteral("TARGET"), pathToQString(f.backups));
+        wait();
+        clone.start(false);
+        wait();
+        seabass::gui::CloneStickController::setStickReaderForTesting({});
+        expect(readFile(f.archive) == before && fs::is_empty(target)
+                   && clone.result().value("message").toString().contains(QStringLiteral("The stick could not be read, so the backup was not changed.")),
+               std::string("pulled during a clone, ") + (lost == 2 ? "the walk" : "the reading") + ": nothing is written, and said");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -317,6 +354,7 @@ int main(int argc, char **argv)
     goneWhileThePageLooksAgain();
     replaceAsksWhichStickIsThere();
     pulledDuringTheWalk();
+    pulledDuringAClone();
 
     fs::remove_all(sandbox, ec);
     assert(failures == 0);

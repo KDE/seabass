@@ -97,6 +97,28 @@ struct CloneStickController::PreviewResult
     QString blockedBy;
 };
 
+namespace
+{
+CloneStickController::StickReader &stickReaderForTesting()
+{
+    static CloneStickController::StickReader reader;
+    return reader;
+}
+
+infrastructure::system::StickHardwareInfo readSourceStick(const QString &root, const QString &label)
+{
+    if (const auto &reader = stickReaderForTesting()) {
+        return reader(root);
+    }
+    return infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
+}
+}  // namespace
+
+void CloneStickController::setStickReaderForTesting(StickReader reader)
+{
+    stickReaderForTesting() = std::move(reader);
+}
+
 struct CloneStickController::RunResult
 {
     QString refusal;
@@ -372,14 +394,11 @@ void CloneStickController::start(bool exact)
         if (!result->refusal.isEmpty()) {
             return result;
         }
-        const auto sourceHardware =
-            infrastructure::system::readStickHardwareInfo(sourceRoot.toStdString(), sourceLabel.toStdString());
+        const auto sourceHardware = readSourceStick(sourceRoot, sourceLabel);
         options.backup.stickIdentifier = sourceHardware.stickIdentifier;
         options.backup.legacyStickIdentifier = sourceHardware.legacyStickIdentifier;
         options.backup.stickStillThere = [sourceRoot, sourceLabel, identifier = sourceHardware.stickIdentifier] {
-            return infrastructure::system::readStickHardwareInfo(sourceRoot.toStdString(), sourceLabel.toStdString())
-                       .stickIdentifier
-                == identifier;
+            return readSourceStick(sourceRoot, sourceLabel).stickIdentifier == identifier;
         };
         // Handed over rather than read now, and read fresh when it is:
         // see BackupStickOptions::readLibraryFingerprint. A clone writes
