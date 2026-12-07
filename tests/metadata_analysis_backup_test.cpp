@@ -1779,7 +1779,7 @@ void reviewEngineCases(const Stick &s, std::int64_t id, std::int64_t otherId, co
                        const EngineState &original, const StoredRow &row)
 {
     std::string error;
-    const fs::path db = engineDatabase(s);
+    const fs::path db = pathFromUtf8(engineDatabase(s));
     // 16. Onto another row: its own overview place.
     {
         const EngineState before = engineStateOnStick(s, otherId);
@@ -1793,7 +1793,7 @@ void reviewEngineCases(const Stick &s, std::int64_t id, std::int64_t otherId, co
                   "engine: the other row has the grid, and the overview file at its own place");
             check(engineStateOnStick(s, id).columns == original.columns, "engine: the first row is untouched");
         }
-        check(infrastructure::engine::writeEngineAnalysisColumns(db, otherId, before.columns, &error),
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(db), otherId, before.columns, &error),
               "engine: the other row as it was");
         replaceFile(s.engine / pathFromUtf8(before.columns.overviewFileRelativePath), *before.columns.overviewFile);
     }
@@ -1809,7 +1809,7 @@ void reviewEngineCases(const Stick &s, std::int64_t id, std::int64_t otherId, co
         local::BackedUpAnalysis none = kept;
         none.engineColumns->overviewFile.reset();
         const EngineState other = engineStateOnStick(s, otherId);
-        check(infrastructure::engine::writeEngineAnalysisColumns(db, id, other.columns, &error), "engine: row replaced");
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(db), id, other.columns, &error), "engine: row replaced");
         const EngineState before = engineStateOnStick(s, id);
         const bool back = local::writeBackEngineAnalysis(s.engine, id, none, &error);
         check(!back && engineStateOnStick(s, id).columns == before.columns,
@@ -1834,7 +1834,7 @@ void reviewEngineCases(const Stick &s, std::int64_t id, std::int64_t otherId, co
             const EngineState other = engineStateOnStick(s, otherId);
             check(sqlExec(db, "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = " + std::to_string(id)),
                   "engine: the mark taken off");
-            check(infrastructure::engine::writeEngineAnalysisColumns(db, id, other.columns, &error), "engine: replaced");
+            check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(db), id, other.columns, &error), "engine: replaced");
             const bool back = local::writeBackEngineAnalysis(s.engine, id, lookup.analysis, &error);
             check(back && engineStateOnStick(s, id).columns.beatData == kept.engineColumns->beatData,
                   "engine: a grid kept from a marked row goes onto an unmarked one as kept, not moved " + error);

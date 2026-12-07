@@ -40,6 +40,7 @@
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -260,7 +261,7 @@ CuePoint::Kind kindFromText(const std::string &text)
 
 std::string readWholeFile(const fs::path &path)
 {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(infrastructure::longPathSafe(path), std::ios::binary);
     if (!in) {
         return {};
     }
@@ -759,13 +760,13 @@ ArtworkIntake intakeArtwork(const std::string &sourcePath, const fs::path &artwo
     }
 
     std::error_code ec;
-    fs::create_directories(artworkDir, ec);
+    fs::create_directories(infrastructure::longPathSafe(artworkDir), ec);
     const fs::path destination = artworkDir / pathFromUtf8(intake.sha + intake.extension);
-    if (fs::exists(destination, ec)) {
+    if (fs::exists(infrastructure::longPathSafe(destination), ec)) {
         return intake;
     }
 
-    std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+    std::ofstream out(infrastructure::longPathSafe(destination), std::ios::binary | std::ios::trunc);
     if (!out) {
         // A cover we cannot copy is not a reason to lose the track's
         // cues. Drop the image, keep the row.
@@ -776,7 +777,7 @@ ArtworkIntake intakeArtwork(const std::string &sourcePath, const fs::path &artwo
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     out.close();
     if (!out) {
-        fs::remove(destination, ec);
+        fs::remove(infrastructure::longPathSafe(destination), ec);
         intake.sha.clear();
         intake.extension.clear();
         return intake;
@@ -1516,7 +1517,10 @@ bool isSha(const std::string &sha)
 // holding the part's length in bytes on the first line and then the bytes
 // deflated (zlib). Named by the SHA-256 of the bytes as they were, so a
 // part read back is checked against its own name. Throws on a name that is
-// not a sha: it goes into a path.
+// not a sha: it goes into a path. Every file call on a part, and on the
+// temporary it is written under, goes through longPathSafe(): the
+// temporary's name runs past MAX_PATH under a Windows profile folder even
+// where the part's does not.
 fs::path analysisPartPath(const fs::path &dir, const std::string &sha)
 {
     if (!isSha(sha)) {
@@ -1535,7 +1539,7 @@ std::optional<std::string> readAnalysisPart(const fs::path &dir, const std::stri
     }
     const fs::path path = analysisPartPath(dir, sha);
     std::error_code ec;
-    if (!fs::exists(path, ec)) {
+    if (!fs::exists(infrastructure::longPathSafe(path), ec)) {
         *why = "part " + sha + " is missing";
         return std::nullopt;
     }
@@ -1799,11 +1803,11 @@ void MetadataStore::AnalysisRun::dropUnnamedParts()
             continue;
         }
         std::error_code ec;
-        const auto time = fs::last_write_time(m_written[i], ec);
+        const auto time = fs::last_write_time(infrastructure::longPathSafe(m_written[i]), ec);
         if (ec || time != m_writtenTimes[i]) {
             continue;
         }
-        fs::remove(m_written[i], ec);
+        fs::remove(infrastructure::longPathSafe(m_written[i]), ec);
     }
     transaction.commit();
     m_written.clear();
@@ -1853,20 +1857,21 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
         }
         const fs::path path = analysisPartPath(dir, sha);
         std::error_code ec;
-        const bool there = fs::exists(path, ec);
+        const fs::path safePath = infrastructure::longPathSafe(path);
+        const bool there = fs::exists(safePath, ec);
         std::string why;
         // A part already there is trusted only once it reads back as its
         // name says: a record naming a damaged one would be damaged too.
         // Touched, so that a sweep running now (here or in another
         // process) takes it for one in use.
         if (there && readAnalysisPart(dir, sha, &why)) {
-            fs::last_write_time(path, fs::file_time_type::clock::now(), ec);
-            const auto size = fs::file_size(path, ec);
+            fs::last_write_time(safePath, fs::file_time_type::clock::now(), ec);
+            const auto size = fs::file_size(safePath, ec);
             m_checked[sha] = ec ? 0 : static_cast<std::uint64_t>(size);
             pending.partFileBytes.push_back(m_checked[sha]);
             continue;
         }
-        fs::create_directories(path.parent_path(), ec);
+        fs::create_directories(infrastructure::longPathSafe(path.parent_path()), ec);
         const std::string file = std::to_string(bytes.size()) + "\n" + compression::compress(bytes);
         // Written under a name of its own (this process, this run), then
         // renamed: two runs writing the same part never write one file.
@@ -1874,28 +1879,29 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
         temporary += ".tmp-" + std::to_string(currentProcessId()) + "-"
                      + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-"
                      + std::to_string(serial++);
+        const fs::path safeTemporary = infrastructure::longPathSafe(temporary);
         {
-            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+            std::ofstream out(safeTemporary, std::ios::binary | std::ios::trunc);
             out.write(file.data(), static_cast<std::streamsize>(file.size()));
             out.close();
             if (!out) {
-                fs::remove(temporary, ec);
+                fs::remove(safeTemporary, ec);
                 throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(temporary));
             }
         }
         // Replaces a damaged part there: std::filesystem::rename() does on
         // every system (MoveFileExW with MOVEFILE_REPLACE_EXISTING on
         // Windows).
-        fs::rename(temporary, path, ec);
+        fs::rename(safeTemporary, safePath, ec);
         if (ec) {
             std::error_code removeEc;
-            fs::remove(temporary, removeEc);
+            fs::remove(safeTemporary, removeEc);
             throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path) + ": "
                                      + ec.message());
         }
         m_written.push_back(path);
         m_writtenShas.push_back(sha);
-        m_writtenTimes.push_back(fs::last_write_time(path, ec));
+        m_writtenTimes.push_back(fs::last_write_time(safePath, ec));
         m_checked[sha] = file.size();
         pending.partFileBytes.push_back(file.size());
         m_intake.filesAdded++;
@@ -1922,7 +1928,7 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
         if (!m_written.empty() && !flushFilesystemOf(pathToUtf8(dir))) {
             std::set<fs::path> dirs;
             for (const fs::path &path : m_written) {
-                if (!syncFile(path)) {
+                if (!syncFile(infrastructure::longPathSafe(path))) {
                     throw std::runtime_error(std::string(Context) + ": cannot make " + pathToUtf8(path) + " durable");
                 }
                 dirs.insert(path.parent_path());
@@ -1963,7 +1969,7 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             std::string missing;
             for (const auto &[name, sha] : p.parts) {
                 std::error_code ec;
-                if (!fs::exists(analysisPartPath(dir, sha), ec)) {
+                if (!fs::exists(infrastructure::longPathSafe(analysisPartPath(dir, sha)), ec)) {
                     missing = name;
                     break;
                 }
@@ -2094,15 +2100,10 @@ MetadataStore::AnalysisIntake MetadataStore::storeAnalysis(std::int64_t trackId,
 std::uint64_t MetadataStore::analysisBytesOnDisk() const
 {
     std::error_code ec;
-    std::uint64_t total = 0;
-    for (auto it = fs::recursive_directory_iterator(analysisDir(), ec); !ec && it != fs::recursive_directory_iterator();
-         it.increment(ec)) {
-        std::error_code sizeEc;
-        if (it->is_regular_file(sizeEc)) {
-            total += it->file_size(sizeEc);
-        }
+    if (!fs::exists(analysisDir(), ec)) {
+        return 0;
     }
-    return total;
+    return static_cast<std::uint64_t>(infrastructure::directoryTreeSizeBytes(analysisDir()));
 }
 
 MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library,
@@ -2242,7 +2243,7 @@ bool MetadataStore::partsOnDisk(const NewestAnalysis &newest) const
             return false;
         }
         std::error_code ec;
-        const auto size = fs::file_size(analysisPartPath(dir, part.sha), ec);
+        const auto size = fs::file_size(infrastructure::longPathSafe(analysisPartPath(dir, part.sha)), ec);
         if (ec || static_cast<std::uint64_t>(size) != part.fileBytes) {
             return false;
         }
@@ -2267,24 +2268,43 @@ int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
     }
     const auto oldEnough = [&](const fs::path &path) {
         std::error_code ec;
-        const auto time = fs::last_write_time(path, ec);
+        const auto time = fs::last_write_time(infrastructure::longPathSafe(path), ec);
         return !ec && time <= fs::file_time_type::clock::now() - minimumAge;
     };
     std::vector<std::pair<fs::path, std::string>> candidates;  // path, sha ("" for a leftover)
-    std::error_code ec;
-    for (auto it = fs::recursive_directory_iterator(analysisDir(), ec); !ec && it != fs::recursive_directory_iterator();
-         it.increment(ec)) {
+    // Listed through DirectoryReader (long_paths.hpp): a part's temporary
+    // runs past MAX_PATH, where std::filesystem's iterators go astray on
+    // Windows. Parts sit one folder down (<ab>/<sha>.z).
+    std::vector<fs::path> files;
+    {
+        std::error_code ec;
+        infrastructure::DirectoryReader top(analysisDir(), ec);
+        fs::path folder;
+        while (top.next(folder, ec)) {
+            std::error_code kindEc;
+            if (!infrastructure::isRealFolder(folder, kindEc)) {
+                continue;
+            }
+            std::error_code innerEc;
+            infrastructure::DirectoryReader inner(folder, innerEc);
+            fs::path file;
+            while (inner.next(file, innerEc)) {
+                files.push_back(file);
+            }
+        }
+    }
+    for (const fs::path &file : files) {
         std::error_code entryEc;
-        if (!it->is_regular_file(entryEc)) {
+        if (!fs::is_regular_file(infrastructure::longPathSafe(file), entryEc)) {
             continue;
         }
-        const std::string name = pathToUtf8(it->path().filename());
+        const std::string name = pathToUtf8(file.filename());
         const bool part = name.size() == 66 && name.compare(64, 2, ".z") == 0 && isSha(name.substr(0, 64));
         const bool leftover = name.find(".z.tmp-") != std::string::npos;
-        if (part && !named.count(name.substr(0, 64)) && oldEnough(it->path())) {
-            candidates.emplace_back(it->path(), name.substr(0, 64));
-        } else if (leftover && oldEnough(it->path())) {
-            candidates.emplace_back(it->path(), std::string());
+        if (part && !named.count(name.substr(0, 64)) && oldEnough(file)) {
+            candidates.emplace_back(file, name.substr(0, 64));
+        } else if (leftover && oldEnough(file)) {
+            candidates.emplace_back(file, std::string());
         }
     }
     if (candidates.empty()) {
@@ -2301,7 +2321,7 @@ int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
             continue;
         }
         std::error_code removeEc;
-        if (fs::remove(path, removeEc)) {
+        if (fs::remove(infrastructure::longPathSafe(path), removeEc)) {
             removed++;
         }
     }

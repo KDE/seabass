@@ -147,7 +147,8 @@ Stick makeStick(const fs::path &fixture)
 std::optional<domain::Track> rowOf(std::vector<domain::Track> rows, const std::string &stickPath)
 {
     for (const auto &row : rows) {
-        const std::string path = row.filePath;
+        // Generic separators: on Windows filePath is native.
+        const std::string path = pathToGenericUtf8(pathFromUtf8(row.filePath));
         if (path.size() >= stickPath.size() && path.compare(path.size() - stickPath.size(), stickPath.size(), stickPath) == 0) {
             return row;
         }
