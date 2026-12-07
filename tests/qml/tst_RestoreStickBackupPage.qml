@@ -576,6 +576,47 @@ TestCase {
         var card = findChild(overlay, "transferOverlayCard");
         var topLeft = card.mapToItem(page, 0, 0);
         verify(topLeft.y >= 0 && topLeft.y + card.height <= page.height);
+        const scroller = findChild(overlay, "transferOverlayScroller");
+        tryVerify(() => scroller.height > 0 && !scroller.ScrollBar.vertical.visible, 2000,
+                  "a short dialog has no scroll bar");
+    }
+
+    // A report longer than the card: the scroll bar is docked to the right
+    // edge over the full height, and the wheel reaches the last line.
+    function test_aLongReportScrollsToItsEnd() {
+        const missing = [];
+        for (let i = 0; i < 40; ++i) {
+            missing.push("/media/dj/TESTSTICK/Contents/Artist/Album/Track " + i + ".mp3");
+        }
+        const page = makePage([makeDisk({})], {
+            result: {filesWritten: 761, filesUnchanged: 0, directoriesCreated: 304, extrasRemoved: 0, rejected: [],
+                     writeErrors: [], warnings: [], missingTracks: missing, databaseChecked: true},
+            statusMessage: "Restored 761 files.",
+        }, {height: 480});
+        const overlay = findChild(page, "restoreOverlay");
+        compare(overlay.visible, true);
+        const scroller = findChild(overlay, "transferOverlayScroller");
+        verify(scroller !== null, "the card scrolls");
+        waitForRendering(page);
+        tryVerify(() => scroller.contentHeight > scroller.height + 1, 2000, "the report is longer than the card");
+        verify(waitForPolish(page.Window.window));
+        const bar = scroller.ScrollBar.vertical;
+        compare(bar.visible, true, "the scroll bar is shown");
+        const right = bar.mapToItem(scroller, bar.width, 0).x;
+        verify(Math.abs(right - scroller.width) <= 1, "the bar is at the right edge, not at " + right + " of " + scroller.width);
+        verify(Math.abs(bar.height - scroller.height) <= 1, "the bar is as tall as the view, not " + bar.height + " of " + scroller.height);
+        const close = findChild(overlay, "closeReportButton");
+        const bottomOfClose = () => close.mapToItem(page, 0, close.height).y;
+        const card = findChild(overlay, "transferOverlayCard");
+        const bottomOfCard = () => card.mapToItem(page, 0, card.height).y;
+        verify(bottomOfClose() > bottomOfCard(), "the end is out of sight at first");
+        // One turn at a time, each with time to move the view.
+        for (let i = 0; i < 40 && !scroller.atYEnd; ++i) {
+            mouseWheel(scroller, scroller.width / 2, scroller.height / 2, 0, -120);
+            wait(200);
+        }
+        tryVerify(() => bottomOfClose() <= bottomOfCard(), 3000, "the wheel reaches the end of the report");
+        tryVerify(() => bar.position + bar.size > 0.99, 3000, "and the bar is at its end");
     }
 
     function test_noOverlayBeforeARestore() {

@@ -69,17 +69,16 @@ Item {
                 font.bold: true
                 font.pointSize: Theme.fontLarge
             }
-            ScrollView {
-                id: scroller
+            // Not a ScrollView: it leaves a BigScrollBar unplaced, a stub at
+            // the left edge. See PageScrollView.
+            PageScrollView {
+                objectName: "transferOverlayScroller"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredHeight: body.implicitHeight
-                contentWidth: availableWidth
-                clip: true
-                ScrollBar.vertical: BigScrollBar {}
                 ColumnLayout {
                     id: body
-                    width: scroller.availableWidth
+                    width: parent.width
                     spacing: Theme.sectionSpacing
                 }
             }
