@@ -766,9 +766,13 @@ void StickBackupController::replaceCollidingBackup()
     // Only the backup the dialog named: another may have the file by now.
     // One that is refused anyway is left to remove() to explain.
     std::error_code ec;
-    if (application::refusalFor(archive, application::ArchiveAction::Delete).empty() && fs::exists(archive, ec)) {
+    if (application::refusalFor(archive, application::ArchiveAction::Delete).empty() && (fs::exists(archive, ec) || ec)) {
         const application::StickBackupDescription now = application::RestoreStickBackup::describe(archive);
-        if (!now.error.empty() || now.stickIdentifier != m_collidedStickIdentifier) {
+        if (!now.error.empty()) {
+            refuse(QStringLiteral("%1 could not be read, so it was not replaced.").arg(QFileInfo(colliding).fileName()));
+            return;
+        }
+        if (now.stickIdentifier != m_collidedStickIdentifier) {
             refuse(QStringLiteral("%1 is no longer the backup of %2, so it was not replaced.")
                        .arg(QFileInfo(colliding).fileName(), m_nameCollidedWith));
             return;
@@ -1000,7 +1004,7 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     const fs::path toJournal = BackupStick::journalPathFor(to);
     if (infrastructure::isSymlinkOrJunction(to, ec) || ec
         || fs::symlink_status(to, ec).type() != fs::file_type::not_found
-        || (fs::exists(toJournal, ec) && fs::file_size(toJournal, ec) > 0)) {
+        || (fs::exists(toJournal, ec) && fs::file_size(toJournal, ec) > 0) || ec) {
         // Someone else's archive already has this name. The collision
         // path handles choosing another; silently overwriting here would
         // destroy a backup.

@@ -260,6 +260,13 @@ int main(int argc, char **argv)
         assert(controller.errorMessage()
                == QStringLiteral("THIRD.zip is no longer the backup of OTHER, so it was not replaced."));
 
+        // Nor one that cannot be read, which may still be the one named.
+        writeFile(third, "not a zip");
+        const QByteArray damagedSha = sha(third);
+        controller.replaceCollidingBackup();
+        assert(sha(third) == damagedSha);
+        assert(controller.errorMessage() == QStringLiteral("THIRD.zip could not be read, so it was not replaced."));
+
         fs::copy_file(kept, third, fs::copy_options::overwrite_existing);
         controller.replaceCollidingBackup();
         assert(!fs::exists(third) && sha(secondOther) == secondSha);
@@ -540,6 +547,12 @@ int main(int argc, char **argv)
         writeFile(BackupStick::journalPathFor(b), "another archive's");
         stays();
         fs::remove(BackupStick::journalPathFor(b));
+#if !defined(_WIN32)
+        // A journal the system cannot look at: a link to itself.
+        fs::create_symlink(BackupStick::journalPathFor(b), BackupStick::journalPathFor(b));
+        stays();
+        fs::remove(BackupStick::journalPathFor(b));
+#endif
         open();
         assert(endsWith(controller.archivePath(), "B.zip") && !fs::exists(a) && sha(b) == storedBSha
                && "an ordinary one is called after its name, as before");
