@@ -124,7 +124,7 @@ int main()
                && "an unreadable backup can be deleted too");
 
         const DeleteStickBackupResult gone = ManageStickBackups::remove(main);
-        assert(gone.status == DeleteStickBackupResult::Status::Failed && !gone.message.empty());
+        assert(gone.status == DeleteStickBackupResult::Status::Gone && !gone.message.empty());
 
         const auto left = ManageStickBackups::list(directory, {});
         assert(left.size() == 1 && left[0].description.stickLabel == "SPARE");

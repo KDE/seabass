@@ -44,7 +44,8 @@ struct DeleteStickBackupResult
         Deleted,
         Busy,    // a backup, restore, compaction or vacuum is writing this archive right now
         Refused, // write-protected, a link, or could not be checked (message says which)
-        Failed,  // not there any more, or the filesystem refused
+        Gone,    // not there any more; a journal it left behind was removed
+        Failed,  // the filesystem refused
     };
     Status status = Status::Failed;
     std::string message;
@@ -60,7 +61,9 @@ public:
     static std::vector<ManagedStickBackup> list(const std::filesystem::path &directory,
                                                 const std::filesystem::path &currentArchive);
 
-    // Deletes the archive together with its journal and any vacuum
+    // Deletes the archive (or, when that is gone already, the journal it
+    // left: the next backup under the name would fail on it) together with
+    // its journal and any vacuum
     // leftovers beside it (.vacuuming, .vacuum-work; the lock file stays;
     // see the definition for why). Takes
     // the archive's own write lock first -- the one BackupStick,

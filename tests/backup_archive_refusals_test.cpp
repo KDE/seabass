@@ -25,6 +25,7 @@
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -330,6 +331,26 @@ void deletion()
     const std::string refused = BackupStick::preview(f.options).error;
     check(refused.ends_with("Remove the write protection first if you want to delete it."),
           "damaged and write-protected: \"" + refused + "\"");
+
+    // The archive already gone, its journal not: the journal goes, under
+    // the lock, so a backup under the name can be made again.
+    fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::add);
+    fs::remove(f.real);
+    {
+        using namespace seabass::infrastructure::stick_backup;
+        PosixArchiveFile journalFile(journal::journalPathFor(f.archive), PosixArchiveFile::OpenMode::ReadWrite);
+        journal::write(journalFile, JournalRecord{1'000'000, 900'000});
+    }
+    {
+        seabass::infrastructure::backup::StickWriteLock writer(journal::lockPathFor(f.archive));
+        check(ManageStickBackups::remove(f.archive).status == DeleteStickBackupResult::Status::Busy
+                  && fs::exists(journal::journalPathFor(f.archive)),
+              "an orphan journal somebody may be writing stays");
+    }
+    check(ManageStickBackups::remove(f.archive).status == DeleteStickBackupResult::Status::Gone, "gone is said as gone");
+    check(!fs::exists(journal::journalPathFor(f.archive)), "the orphan journal is removed");
+    const BackupStickOutcome again = BackupStick::execute(f.options);
+    check(again.status == BackupOutcomeStatus::Complete, "a new backup under the name: \"" + again.message + "\"");
     std::cout << "deletion checked\n";
 }
 

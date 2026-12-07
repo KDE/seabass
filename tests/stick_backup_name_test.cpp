@@ -297,6 +297,15 @@ int main(int argc, char **argv)
     assert(controller.errorMessage().startsWith(QStringLiteral("This backup is write-protected, so it is not deleted.")));
     assert(sha(a) == aSha);
     std::cout << "ok: nor is it deleted from this page\n";
+    // Gone by itself: the journal it left goes.
+    protect(a, false);
+    fs::rename(a, scratch / "a kept.zip");
+    writeFile(BackupStick::journalPathFor(a), "left behind");
+    controller.deleteBackup();
+    settle(controller, previews);
+    assert(!fs::exists(BackupStick::journalPathFor(a)));
+    assert(controller.statusMessage().startsWith(QStringLiteral("The backup was already gone.")));
+    fs::rename(scratch / "a kept.zip", a);
 
     protect(a, false);
 
@@ -344,6 +353,20 @@ int main(int argc, char **argv)
             refused("Something is writing to THIRD.zip right now");
             assert(sha(third) == thirdSha);
         }
+        // Gone by itself: the journal it left goes, and the name is taken.
+        fs::rename(third, elsewhere / "THIRD.zip");
+        controller.replaceCollidingBackup();
+        assert(!fs::exists(journalFile) && "an orphan journal would fail the next backup");
+        settle(controller, previews);
+        assert(endsWith(controller.archivePath(), "THIRD.zip"));
+        fs::rename(elsewhere / "THIRD.zip", third);
+        writeFile(journalFile, "a journal");
+        controller.setBackupName(QStringLiteral("MYSTICK"));
+        settle(controller, previews);
+        controller.setBackupName(QStringLiteral("THIRD"));
+        settle(controller, previews);
+        assert(controller.nameCollidedWith() == QStringLiteral("OTHER"));
+
         controller.replaceCollidingBackup();
         assert(!fs::exists(third) && !fs::exists(journalFile) && "an ordinary one is replaced as before");
         settle(controller, previews);

@@ -77,8 +77,17 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
         return result;
     }
     std::error_code ec;
-    if (!fs::is_regular_file(archivePath, ec)) {
-        result.message = "The backup " + pathToUtf8(archivePath.filename()) + " is no longer there.";
+    const std::string goneMessage = "The backup " + pathToUtf8(archivePath.filename()) + " is no longer there.";
+    const fs::path journalPath = infrastructure::stick_backup::journal::journalPathFor(archivePath);
+    const bool gone = fs::status(archivePath, ec).type() == fs::file_type::not_found;
+    if (gone && !fs::exists(journalPath, ec) && !ec) {
+        result.status = DeleteStickBackupResult::Status::Gone;
+        result.message = goneMessage;
+        return result;
+    }
+    if (!gone && !fs::is_regular_file(archivePath, ec)) {
+        result.message = "Could not delete " + pathToUtf8(archivePath.filename()) + ": "
+            + (ec ? ec.message() : std::string("it is not a file"));
         return result;
     }
 
@@ -96,6 +105,23 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
         return result;
     }
 
+    // Still gone, now that the lock is held: otherwise a backup was made
+    // here meanwhile, and the journal may be its own.
+    if (gone && fs::status(archivePath, ec).type() == fs::file_type::not_found) {
+        fs::remove(journalPath, ec);
+        result.status = ec ? DeleteStickBackupResult::Status::Failed : DeleteStickBackupResult::Status::Gone;
+        result.message = goneMessage;
+        if (ec) {
+            result.message += " Could not remove " + pathToUtf8(journalPath.filename()) + ", which it left behind: " + ec.message();
+        }
+        return result;
+    }
+    if (gone) {
+        result.status = DeleteStickBackupResult::Status::Busy;
+        result.message = "A backup was just made as " + pathToUtf8(archivePath.filename()) + ", so it was not deleted.";
+        return result;
+    }
+
     if (!fs::remove(archivePath, ec) || ec) {
         result.message = "Could not delete " + pathToUtf8(archivePath.filename()) + ": "
             + (ec ? ec.message() : std::string("it is no longer there"));
@@ -106,7 +132,7 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
     // leftovers go with it: a .vacuuming copy that never got renamed over
     // and a .vacuum-work folder from a run that stopped part-way.
     std::error_code ignored;
-    fs::remove(infrastructure::stick_backup::journal::journalPathFor(archivePath), ignored);
+    fs::remove(journalPath, ignored);
     fs::remove(VacuumStickBackup::temporaryPathFor(archivePath), ignored);
     fs::remove_all(VacuumStickBackup::workingPathFor(archivePath), ignored);
     // The lock file stays. Removing a lock file is how two writers end up

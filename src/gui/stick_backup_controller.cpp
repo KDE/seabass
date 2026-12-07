@@ -618,12 +618,14 @@ void StickBackupController::deleteBackup()
     const application::DeleteStickBackupResult result =
         application::ManageStickBackups::remove(pathFromQString(m_archivePath));
     m_writeHold.release();
-    if (result.status != application::DeleteStickBackupResult::Status::Deleted) {
+    const bool gone = result.status == application::DeleteStickBackupResult::Status::Gone;
+    if (result.status != application::DeleteStickBackupResult::Status::Deleted && !gone) {
         setErrorMessage(QString::fromStdString(result.message));
         emit actionFeedback(m_errorMessage, true);
     } else {
         setErrorMessage({});
-        setStatusMessage(QStringLiteral("Deleted the damaged backup. The next backup copies the whole stick again."));
+        setStatusMessage(gone ? QStringLiteral("The backup was already gone. The next backup copies the whole stick again.")
+                              : QStringLiteral("Deleted the damaged backup. The next backup copies the whole stick again."));
         emit actionFeedback(m_statusMessage, false);
     }
     refreshPreview(true);
@@ -754,25 +756,25 @@ void StickBackupController::replaceCollidingBackup()
     // As Manage Backups deletes one: under the archive's own lock, so not
     // while something writes it, with its journal, and not a write-protected
     // one or a link. One that is gone by now is as good as deleted.
+    //
+    // Only the backup the dialog named: another may have the file by now.
+    // One that is refused anyway is left to remove() to explain.
     std::error_code ec;
-    if (fs::symlink_status(archive, ec).type() != fs::file_type::not_found) {
-        // Only the backup the dialog named: another may have the file by
-        // now. One that is refused anyway is left to remove() to explain.
-        if (application::refusalFor(archive, application::ArchiveAction::Delete).empty()) {
-            const application::StickBackupDescription now = application::RestoreStickBackup::describe(archive);
-            if (!now.error.empty() || now.stickIdentifier != m_collidedStickIdentifier) {
-                refuse(QStringLiteral("%1 is no longer the backup of %2, so it was not replaced.")
-                           .arg(QFileInfo(colliding).fileName(), m_nameCollidedWith));
-                return;
-            }
-        }
-        const application::DeleteStickBackupResult result = application::ManageStickBackups::remove(archive);
-        if (result.status != application::DeleteStickBackupResult::Status::Deleted) {
-            // Named: "this backup" is the other stick's here.
-            refuse(QFileInfo(colliding).fileName() + QStringLiteral(" was not replaced. ")
-                   + QString::fromStdString(result.message));
+    if (application::refusalFor(archive, application::ArchiveAction::Delete).empty() && fs::exists(archive, ec)) {
+        const application::StickBackupDescription now = application::RestoreStickBackup::describe(archive);
+        if (!now.error.empty() || now.stickIdentifier != m_collidedStickIdentifier) {
+            refuse(QStringLiteral("%1 is no longer the backup of %2, so it was not replaced.")
+                       .arg(QFileInfo(colliding).fileName(), m_nameCollidedWith));
             return;
         }
+    }
+    const application::DeleteStickBackupResult result = application::ManageStickBackups::remove(archive);
+    if (result.status != application::DeleteStickBackupResult::Status::Deleted
+        && result.status != application::DeleteStickBackupResult::Status::Gone) {
+        // Named: "this backup" is the other stick's here.
+        refuse(QFileInfo(colliding).fileName() + QStringLiteral(" was not replaced. ")
+               + QString::fromStdString(result.message));
+        return;
     }
 
     m_nameCollidedWith.clear();
