@@ -1665,6 +1665,8 @@ void cleanupRecords()
 
 // The fixture's file whose Engine hot cue Sync moves onto rekordbox's.
 const char *const CliFile = "beats-B-lavc-44100.mp3";
+// A copy of it, for a OneLibrary row of its own (cliSyncStartCue).
+const char *const OwnCliFile = "beats-B-own-44100.mp3";
 
 std::optional<Track> engineRowOf(const Stick &stick, const std::string &file)
 {
@@ -1976,6 +1978,116 @@ void settleUnreadable()
     check(!none.empty() && readAll(recordFile) == asWritten, "no row read: the record stays as written too");
 }
 
+// rekordbox's export left a cue at 0:00 on pad 3, where Engine has a real
+// cue: the sync writes Engine's cue onto rekordbox over it, a move of the
+// 0:00 cue the record notes. The write fails (rekordbox: a folder where
+// the .DAT's new bytes go; OneLibrary, a stick without export.pdb: another
+// connection holds exportLibrary.db's write lock), and the record is byte
+// for byte as it was; without the obstacle the same sync changes it.
+void cliSyncStartCue(const std::string &format)
+{
+    const Stick stick = freshStick("cli_sync_start_cue_" + format);
+    const std::optional<Track> engine = onlyCliFileOnEngine(stick);
+    std::optional<Track> rbRow;
+    {
+        infrastructure::rekordbox::KaitaiRekordboxReader reader(stick.pioneer());
+        std::vector<Track> rows = reader.readTracks();
+        reader.fillCues(rows);
+        rbRow = rowOf(rows, CliFile);
+    }
+    if (!engine || !rbRow || rbRow->cues.empty()) {
+        return check(false, format + ": the fixture's rows of " + std::string(CliFile));
+    }
+    std::vector<CuePoint> engineCues = rbRow->cues;
+    engineCues.push_back(hot(3, 6000.0));
+    infrastructure::engine::LibdjinteropEngineCueWriter(stick.engine()).writeHotCues(engine->sourceId, engineCues);
+    std::vector<CuePoint> withStartCue = rbRow->cues;
+    std::string ownContent;
+    withStartCue.push_back(hot(3, 0.0));
+    if (format == "rekordbox") {
+        rb::RekordboxCueWriter(stick.pioneer()).writeHotCues(rbRow->sourceId, withStartCue);
+    } else {
+        // A OneLibrary-only row: OneLibrary's row of the file given
+        // analysis files and an audio file of its own (copies), Engine's
+        // row pointed at that audio file, so Engine pairs with it alone.
+        const auto rows = testing::giveOneLibraryItsOwnAnalysis(stick.str(), rbRow->sourceId, false);
+        if (!rows || rows->own.empty()) {
+            return check(false, "onelibrary: a row of its own");
+        }
+        ownContent = rows->own;
+        const fs::path album = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+        fs::copy_file(album / CliFile, album / OwnCliFile);
+        testing::execOnOneLibrary(stick.str(), std::string("UPDATE content SET path = REPLACE(path, '") + CliFile + "', '"
+                                                   + OwnCliFile + "'), fileName = '" + OwnCliFile
+                                                   + "' WHERE content_id = " + ownContent);
+        execOn(stick.root / "Engine Library" / "Database2" / "m.db",
+               std::string("UPDATE Track SET path = REPLACE(path, '") + CliFile + "', '" + OwnCliFile + "'), filename = '"
+                   + OwnCliFile + "' WHERE id = " + engine->sourceId);
+        infrastructure::onelibrary::OneLibraryCueWriter(stick.pioneer())
+            .writeCuesForContents({std::stoll(ownContent)}, withStartCue);
+    }
+    // The row as the sync reads it, and an earlier line in its record.
+    std::optional<Track> target;
+    if (format == "rekordbox") {
+        infrastructure::rekordbox::KaitaiRekordboxReader reader(stick.pioneer());
+        std::vector<Track> rows = reader.readTracks();
+        reader.fillCues(rows);
+        target = rowOf(rows, CliFile);
+    } else {
+        for (const Track &row : infrastructure::onelibrary::OneLibraryReader(stick.pioneer()).readAll()) {
+            if (row.sourceId == ownContent) {
+                target = row;
+            }
+        }
+    }
+    if (!target) {
+        return check(false, format + ": the row of " + std::string(CliFile));
+    }
+    const std::string key = cueOriginsKeyOf(stick.pioneer(), *target);
+    const std::string library = local::cueOriginsLibraryOf(target->format, target->analysisFile);
+    local::StickCueOriginsStore(stick.root)
+        .keep(domain::withCueMoves(CueOrigins{key, "/" + pathToUtf8(pathFromUtf8(target->filePath).filename()), {}},
+                                   library,
+                                   firstMoved(target->cues, -12.0), target->cues, "align-cues", 1));
+    const fs::path recordFile = pathFromUtf8(cueOriginsFileOf(stick.pioneer(), *target));
+    if (!fs::exists(recordFile)) {
+        return check(false, format + ": the earlier record on the stick");
+    }
+    const std::string recordBytes = readAll(recordFile);
+
+    std::string out;
+    if (format == "rekordbox") {
+        const fs::path dat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), target->analysisFile));
+        // Where the .DAT's new bytes go before they take its place: the
+        // .DAT itself is read (backed up) before the record is written,
+        // the write comes after it, the .EXT first (put back when the .DAT
+        // fails).
+        fs::path inTheWay = dat;
+        inTheWay += ".tmp-seabass-write";
+        fs::create_directories(inTheWay / "in-the-way");
+        out = runCli(stick, "cli_sync_start_cue_rekordbox");
+        fs::remove_all(inTheWay);
+        check(lastExit != 0, "rekordbox: the sync fails at the .DAT");
+    } else {
+        namespace ol = infrastructure::onelibrary;
+        const std::string db = ol::OneLibraryCueWriter::dbPathFor(stick.pioneer());
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb holder(lib, db, /*readOnly=*/false);
+        holder.exec(ol::oneLibraryKeyPragma(db));
+        holder.exec("BEGIN IMMEDIATE;");
+        out = runCli(stick, "cli_sync_start_cue_onelibrary");
+        holder.exec("ROLLBACK;");
+        check(out.find("could not write cues to OneLibrary") != std::string::npos,
+              "onelibrary: the sync fails at the write");
+    }
+    check(out.find("could not be recorded") == std::string::npos, format + ": the record itself was written");
+    check(readAll(recordFile) == recordBytes, format + ": the record is put back byte for byte");
+
+    runCli(stick, "cli_sync_start_cue_" + format + "_again");
+    check(lastExit == 0, format + ": without the obstacle the sync goes through");
+    check(readAll(recordFile) != recordBytes, format + ": and the record changes then (the failed one had a move)");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -2041,6 +2153,10 @@ int main(int argc, char **argv)
         cliSyncEngineHalfLanded();
     } else if (which == "settle-unreadable") {
         settleUnreadable();
+    } else if (which == "cli-sync-start-cue-rekordbox") {
+        cliSyncStartCue("rekordbox");
+    } else if (which == "cli-sync-start-cue-onelibrary") {
+        cliSyncStartCue("onelibrary");
     } else if (which == "settle-rekordbox") {
         settledAfterFailedWrite("rekordbox");
     } else if (which == "settle-onelibrary") {
