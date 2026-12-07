@@ -528,6 +528,10 @@ EngineRestoreRefusal keptEngineRestoreRefusal(const application::KeptEngineAnaly
 // The overview file's place under the Engine Library folder for a row;
 // throws for a library uuid that cannot name a folder.
 std::string engineOverviewFileRelativePath(const std::string &libraryUuid, std::int64_t trackId);
+// The fingerprint of the grid in a row's analysis columns, as
+// LibdjinteropEngineCueWriter::gridFingerprintOf() gives it for the row;
+// empty where they hold no grid or it cannot be read.
+std::string engineGridFingerprint(const application::EngineAnalysisColumns &columns);
 // An overview file read as the writer reads one: nullopt where there is
 // no file there, its bytes where there is; throws where one is there and
 // cannot be read.

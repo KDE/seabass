@@ -266,6 +266,12 @@ public:
         AnalysisIntake commit();
         std::size_t pending() const;
 
+        // For tests only: called with a part's path once its temporary is
+        // written (`moved` false) and again once it is renamed into place
+        // (`moved` true), where another run may come between. Empty to
+        // clear.
+        static void setPartHookForTests(std::function<void(const std::filesystem::path &part, bool moved)> hook);
+
     private:
         struct Pending;
         void dropUnnamedParts();
@@ -300,11 +306,26 @@ public:
         Status status = Status::None;
         BackedUpAnalysis analysis;
         std::string error;
+        // The record, for analysisRecord(); 0 without one.
+        std::int64_t recordId = 0;
     };
+    // The record analysisFor() would give, without its parts read.
+    struct AnalysisRecord;
     // Whether the stick still has the file a stickFileOf() key names; the
     // caller answers from the stick's own file list (the key is folded,
     // so it is no path to stat on a case-sensitive filesystem).
     using StickFilePresent = std::function<bool(const std::string &stickFileKey)>;
+    // Whose records to look at. `stick`: the stick being restored; its own
+    // record comes first, where it has one for the audio file's size, then
+    // the newest of any stick (a lost stick's is found from its
+    // replacement). `only`: that stick's and no other's.
+    struct AnalysisFrom
+    {
+        std::string stick;
+        std::optional<std::string> only;
+    };
+    // Of one stick file's records, the newest for `audioBytes` comes before
+    // a newer one for another size, which no restore would take.
     // The newest record of `library` for the row: of the stick file
     // `stickFile` (stickFileOf(); compared by normalizedPathKey) where the
     // row has one of it. Where it has none, another copy's record only
@@ -327,7 +348,8 @@ public:
     // else Ambiguous. Two files of one song are one row, and each gets its
     // own back.
     AnalysisLookup analysisFor(std::int64_t trackId, const std::string &library, const std::string &stickFile = {},
-                               std::uint64_t audioBytes = 0, const StickFilePresent &present = {});
+                               std::uint64_t audioBytes = 0, const StickFilePresent &present = {},
+                               const AnalysisFrom &from = {});
     // The tables are a newer Seabass's (their version is above this
     // build's): left as they are, and this build neither keeps nor gives
     // back beat grids and waveforms with them (NewerAnalysisTables).
@@ -359,11 +381,62 @@ public:
         std::vector<Part> parts;
         // The parts it left out (BackedUpAnalysis::partsNotKept).
         std::vector<std::string> partsNotKept;
+        // BackedUpAnalysis::seabassGrid.
+        std::optional<bool> seabassGrid;
     };
+    struct AnalysisRecord
+    {
+        AnalysisLookup::Status status = AnalysisLookup::Status::None;
+        std::string error;
+        std::int64_t id = 0;
+        std::string stick;
+        std::string stickLabel;
+        std::string contentSha;
+        // Completed as analysisRecord() completes it.
+        NewestAnalysis facts;
+        // Something of it comes from a fuller record.
+        bool completed = false;
+    };
+    AnalysisRecord analysisRecordFor(std::int64_t trackId, const std::string &library, const std::string &stickFile,
+                                     std::uint64_t audioBytes, const StickFilePresent &present,
+                                     const AnalysisFrom &from = {});
+    // The record `id`, its parts read and checked; None where the store
+    // does not hold it any more, or (with a `contentSha`) the id is another
+    // record's by now. What it lacks (the .EXT and .2EX, Engine's overview
+    // file) is taken from the newest record that has it of the same
+    // analysis (analysis_sha), audio size, file and stick: a .DAT changed
+    // by a cue edit and kept without the detailed waveforms is still the
+    // one the older record's .EXT was made with.
+    AnalysisLookup analysisRecord(std::int64_t id, const std::string &contentSha = {});
+    // One part's bytes; nullopt with *error where it is gone or damaged.
+    std::optional<std::string> analysisPart(const std::string &sha, std::string *error) const;
+    // What an analysis is without the DJ's own work beside it (the cue
+    // lists, PPTH, Engine's bpm, key and lock) and without what a poorer
+    // copy may lack (the .EXT, the .2EX, Engine's overview file): equal for
+    // two that are the same analysis.
+    static std::string analysisShaOf(const BackedUpAnalysis &analysis);
     // By row, library and stick file (BackedUpAnalysis::stickFile): two
     // files of one song share a row and each is compared with its own.
     using AnalysisKey = std::tuple<std::int64_t, std::string, std::string>;
-    std::map<AnalysisKey, NewestAnalysis> newestAnalyses();
+    // Of one stick (stickKeyOf()); without one, whichever stick's is newest.
+    std::map<AnalysisKey, NewestAnalysis> newestAnalyses(const std::optional<std::string> &stick = std::nullopt);
+    // Whose history a stick's records go into: its libraryId() (the
+    // filesystem's UUID, else the label with the capacity). So a renamed
+    // stick with a UUID stays the same one, a reformatted one is new, and a
+    // byte-for-byte clone, which has the same UUID, shares its original's.
+    // Two sticks without a UUID, of one name and one size, are one to it,
+    // and share a history. A stick with nothing to tell it by goes by the
+    // folder it is mounted at, or by its drive. Never "", which is the records of before sticks were kept apart:
+    // no run adds to those or cuts them.
+    static std::string stickKeyOf(const std::string &libraryId, const std::filesystem::path &stickRoot);
+    // The sticks that have an analysis here, the one kept from last first.
+    struct AnalysisStick
+    {
+        std::string key;
+        std::string label;
+        std::string lastSeen;  // ISO 8601, UTC
+    };
+    std::vector<AnalysisStick> analysisSticks();
     // A track's audio file as the analyses name it: its place under
     // `stickRoot`, "Contents/...", or its file name where it is not under it.
     static std::string stickFileOf(const std::string &filePath, const std::filesystem::path &stickRoot);

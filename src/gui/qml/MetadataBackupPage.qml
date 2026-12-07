@@ -255,6 +255,15 @@ Page {
         return line.charAt(0).toUpperCase() + line.slice(1) + ". Nothing has happened yet.";
     }
 
+    // What the detailed waveforms cost, under their tick box.
+    function detailedWaveformsCost(stick, bytesOnStick, bytesInBackup) {
+        return (bytesOnStick > 0
+                ? "They take up to " + root.formatBytes(bytesOnStick) + " of this computer's disk for " + stick + ". "
+                : stick + " has none. ")
+            + "Beat grids and overview waveforms are backed up either way. All of it takes "
+            + root.formatBytes(bytesInBackup) + " in the backup now.";
+    }
+
     // What a run did to the beat grids and waveforms (#149), a line each:
     // what was kept, the problems counted with the first twenty named
     // (the log names every one), and a failure after the rows.
@@ -266,6 +275,9 @@ Page {
         if (kept > 0 || unchanged > 0) {
             lines.push("Beat grids and waveforms: " + kept + (kept === 1 ? " track" : " tracks") + " kept ("
                        + added + " new), " + unchanged + " already in the backup as the stick has them.");
+        }
+        if (run.analysisEngine1xNotKept) {
+            lines.push("The Engine library on this stick is Engine 1.x: its beat grids and waveforms are not backed up.");
         }
         const count = run.analysisProblemCount || 0;
         const named = run.analysisProblems || [];
@@ -579,7 +591,8 @@ Page {
                     + "again later.\n\n"
                     + "Also stored: each library's beat grid and waveforms, as the stick has them. A "
                     + "grid you set by hand is your work, and Analyse again or Copy Beat Grids can "
-                    + "replace it, so every different one seen is kept, not only the newest.\n\n"
+                    + "replace it, so the first one backed up is kept, and the last two different "
+                    + "ones after it.\n\n"
                     + "Not stored: the audio.\n\n"
                     + "## Only what would change\n\n"
                     + "Picking a stick lists the tracks a backup would actually add to or update in "
@@ -671,6 +684,38 @@ Page {
                 unitName: ""
                 cancellable: true
                 onCancelRequested: controller.cancel()
+            }
+        }
+
+        // rekordbox's detailed waveforms are most of what a backup of beat
+        // grids and waveforms takes, so they are a choice, its cost beside it.
+        ColumnLayout {
+            objectName: "detailedWaveformsChoice"
+            Layout.fillWidth: true
+            visible: controller.detailedWaveformsOffered
+            spacing: Theme.tightSpacing
+
+            SeabassCheckBox {
+                id: detailedWaveformsBox
+                objectName: "detailedWaveformsBox"
+                leftPadding: 0
+                text: "Back up detailed waveforms"
+                enabled: !controller.busy
+                checked: controller.detailedWaveforms
+                onToggled: {
+                    controller.detailedWaveforms = checked;
+                    // The controller's, whether it took the click or not.
+                    checked = Qt.binding(() => controller.detailedWaveforms);
+                }
+            }
+            Label {
+                objectName: "detailedWaveformsCost"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                text: root.detailedWaveformsCost(controller.sourceStickLabel, controller.detailedWaveformBytes,
+                                                 controller.analysisBytes)
             }
         }
 

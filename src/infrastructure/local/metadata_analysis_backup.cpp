@@ -16,11 +16,17 @@
 #include <system_error>
 #include <utility>
 
+#include "application/path_key.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -80,6 +86,64 @@ const MetadataStore::NewestAnalysis::Part *partNamed(const MetadataStore::Newest
     return nullptr;
 }
 
+// Which grids on the stick are Seabass's own, from its analysis ledger.
+class SeabassGrids
+{
+public:
+    explicit SeabassGrids(const fs::path &stickRoot)
+    {
+        std::string error;
+        std::string incompleteSince;
+        m_ledger = readAnalysisLedger(stickRoot, &error, nullptr, &incompleteSince);
+        // No ledger on the stick says nothing either: it may be lost.
+        std::error_code ec;
+        m_complete = error.empty() && incompleteSince.empty() && fs::exists(paths::stickAnalysisLedger(stickRoot), ec);
+    }
+    // Whether the ledger has a grid of Seabass's for this file in this
+    // library, so its fingerprint is worth working out.
+    bool names(const std::string &stickFile, const std::string &library) const
+    {
+        return !gridOf(stickFile, library).empty();
+    }
+    // BackedUpAnalysis::seabassGrid for the grid in `analysis`.
+    std::optional<bool> madeBySeabass(const BackedUpAnalysis &analysis, const std::string &stickFile) const
+    {
+        const std::string own = gridOf(stickFile, analysis.library);
+        if (!own.empty()) {
+            return fingerprintOf(analysis) == own;
+        }
+        // No line of it in a ledger that lists everything: not Seabass's.
+        return m_complete || m_ledger.count(stickFile) ? std::optional<bool>(false) : std::nullopt;
+    }
+
+private:
+    std::string gridOf(const std::string &stickFile, const std::string &library) const
+    {
+        const auto entry = m_ledger.find(stickFile);
+        if (entry == m_ledger.end()) {
+            return {};
+        }
+        return library == AnalysisLibraryEngine ? entry->second.engineGrid : entry->second.rekordboxGrid;
+    }
+    static std::string fingerprintOf(const BackedUpAnalysis &analysis)
+    {
+        if (analysis.engineColumns) {
+            return engine::engineGridFingerprint(*analysis.engineColumns);
+        }
+        const auto dat = analysis.anlzFiles.find("DAT");
+        try {
+            return dat == analysis.anlzFiles.end()
+                       ? std::string()
+                       : rekordbox::pqtzGridFingerprint(rekordbox::AnlzFile::fromBytes(dat->second, "the .DAT"));
+        } catch (const std::exception &) {
+            return {};
+        }
+    }
+
+    AnalysisLedger m_ledger;
+    bool m_complete = false;
+};
+
 }  // namespace
 
 AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<domain::Track> &tracks,
@@ -106,8 +170,13 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     if (fs::exists(engine::engineMainDatabasePath(stickRoot), ec)) {
         engineRows = std::make_unique<engine::EngineAnalysisRowAccess>(pathToUtf8(engine::engineMainDatabasePath(stickRoot)));
     }
+    // Engine 1.x keeps its analysis in a shape nothing here reads: none of
+    // it is kept, and the run says so once.
+    summary.engine1xNotKept = engine::hasOnlyEngine1x(stickRoot);
+    const SeabassGrids seabassGrids(stickRoot);
+    const std::string stick = MetadataStore::stickKeyOf(options.libraryId, stickRoot);
     const auto newest = SkipAnalysisFilesUnchangedSinceLastRun
-                            ? store.newestAnalyses()
+                            ? store.newestAnalyses(stick)
                             : std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis>{};
 
     const auto note = [&](const std::string &what) { summary.problems.push_back(what); };
@@ -116,12 +185,36 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
         run.emplace(store);
     }
 
+    std::set<std::string> setsCounted;
+    const auto countDetailed = [&](const std::string &analyzePath) {
+        if (analyzePath.empty() || !setsCounted.insert(application::normalizedPathKey(analyzePath)).second) {
+            return;
+        }
+        for (const char *extension : {"EXT", "2EX"}) {
+            try {
+                std::error_code sizeEc;
+                const auto size = fs::file_size(anlzSetFile(pioneer, analyzePath, extension), sizeEc);
+                summary.detailedBytesOnStick += sizeEc ? 0 : static_cast<std::uint64_t>(size);
+            } catch (const std::exception &) {
+                // A path that names no .DAT: counted as nothing here, named below.
+            }
+        }
+    };
+
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         if (cancel.cancelled()) {
             summary.cancelled = true;
             break;
         }
         progress.tick(i);
+        if (options.countOnly) {
+            for (const domain::CatalogRowRef &row : tracks[i].catalogRows) {
+                countDetailed(row.analysisFile);
+            }
+            if (tracks[i].catalogRows.empty()) {
+                countDetailed(tracks[i].analysisFile);
+            }
+        }
         const std::int64_t rowId = i < rowIds.size() ? rowIds[i] : 0;
         if (rowId == 0) {
             continue;
@@ -167,6 +260,18 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
             std::string error;
             std::string stamp;
             std::optional<BackedUpAnalysis> analysis;
+            // An unchanged analysis the ledger now names as Seabass's, its
+            // record's mark not known: read again for the mark. Only then,
+            // so a ledger lost or damaged pends no Save, and a Seabass grid
+            // the DJ changed (known not to be Seabass's) is not read again
+            // at every scan.
+            const auto markMissing = [&](const auto &readNow) {
+                if (kept->seabassGrid.has_value() || !seabassGrids.names(stickFile, row.format)) {
+                    return false;
+                }
+                const std::optional<BackedUpAnalysis> now = readNow();
+                return now && seabassGrids.madeBySeabass(*now, stickFile) == true;
+            };
             if (row.format == AnalysisLibraryRekordbox || row.format == AnalysisLibraryOneLibrary) {
                 if (row.analysisFile.empty()) {
                     continue;
@@ -183,9 +288,17 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 // The .DAT is read every run (a player without a clock may
                 // write it at a fixed time); the .EXT and .2EX only where
                 // their stamp changed.
-                if (sameAudio && anlzSetStampsMatch(kept->sourceStamp, stamp) && kept->rowTempo == tempoOf(row.bpm)) {
+                // With the detailed waveforms off, a record that has them
+                // is as good as one without: turning them off makes nothing
+                // to keep again.
+                if (sameAudio && (!options.detailedWaveforms || anlzSetStampsMatch(kept->sourceStamp, stamp))
+                    && kept->rowTempo == tempoOf(row.bpm)) {
                     const auto *keptDat = partNamed(*kept, "DAT");
-                    if (keptDat && keptDat->sha == shaOfFile(dat)) {
+                    if (keptDat && keptDat->sha == shaOfFile(dat) && !markMissing([&]() {
+                            std::string ignored;
+                            return readAnlzAnalysisForBackup(pioneer, row.format, row.analysisFile, audioBytes,
+                                                             &ignored, false);
+                        })) {
                         done.insert(row.format);
                         summary.analysesUnchanged++;
                         // A part that could not be read when the set was
@@ -267,7 +380,10 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                     }
                     continue;
                 }
-                if (sameAudio && kept->sourceStamp == stamp) {
+                if (sameAudio && kept->sourceStamp == stamp && !markMissing([&]() {
+                        std::string ignored;
+                        return readEngineAnalysisForBackup(*engineRows, engineDir, id, audioBytes, &ignored);
+                    })) {
                     done.insert(row.format);
                     summary.analysesUnchanged++;
                     continue;
@@ -298,6 +414,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 continue;
             }
             analysis->stickFile = stickFile;
+            analysis->stick = stick;
+            analysis->stickLabel = options.stickLabel;
+            analysis->seabassGrid = seabassGrids.madeBySeabass(*analysis, stickFile);
             done.insert(row.format);
             summary.analysesRead++;
             toKeep = true;

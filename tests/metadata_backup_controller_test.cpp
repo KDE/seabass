@@ -23,6 +23,11 @@
 // 5. The analyses fail after the rows (the store's analysis folder cannot
 //    be written: a file where it would be): the run's result and the
 //    page's banner say so, the rows are kept.
+// 6. The detailed waveforms' switch: its cost is there after a scan; off
+//    and on again, it is remembered, what there is to keep is counted
+//    again, and the page's ticks stay.
+// 7. An Engine 1.x library (m.db at the top, no Database2) reaches lastRun
+//    (analysisEngine1xNotKept), and an Engine 2.x or later one does not.
 //
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
@@ -347,6 +352,56 @@ int main(int argc, char **argv)
         fs::remove(analysisDir, moveEc);
         fs::rename(aside, analysisDir, moveEc);
         check(!moveEc, "5: the analysis folder back");
+
+        // 6. The detailed waveforms' switch.
+        check(!failed.value(QStringLiteral("analysisEngine1xNotKept")).toBool(),
+              "7: an Engine 2.x or later library is not said to be 1.x");
+        {
+            // A row the store does not hold, so there is a tick to keep.
+            local::MetadataStore store;
+            const auto stored = store.readAll();
+            store.removeTracks({std::stoll(stored.front().sourceId)});
+        }
+        run.scan();
+        check(controller.detailedWaveforms() && controller.detailedWaveformsOffered()
+                  && controller.detailedWaveformBytes() > 0 && controller.analysisBytes() > 0,
+              "6: on by default, its cost known");
+        const auto recounted = [&] { return !controller.busy(); };
+        run.save();  // what 5 left to keep
+        run.scan();
+        controller.stageAllForAdd();
+        const int ticked = controller.stagedAddCount();
+        check(ticked > 0, "6: something is ticked");
+        check(controller.analysesToKeep() == 0, "6: nothing to keep before");
+        controller.setDetailedWaveforms(false);
+        waitFor(recounted, 300, "the count with the switch off");
+        check(!MetadataBackupController().detailedWaveforms(), "6: off is remembered");
+        check(controller.analysesToKeep() == 0 && controller.stagedAddCount() == ticked,
+              "6: off makes nothing to keep again, and the ticks stay");
+        // A grid changed and kept with the switch off has no detailed
+        // waveforms: turned on, there is one to keep.
+        check(shiftOneBeat(dats[1]), "6: a grid shifted");
+        controller.unstageAllForAdd();
+        run.scan();
+        run.save();
+        run.scan();
+        controller.stageAllForAdd();
+        controller.setDetailedWaveforms(true);
+        waitFor(recounted, 300, "the count with the switch on");
+        check(controller.detailedWaveforms() && controller.analysesToKeep() == 1 && controller.dirty()
+                  && controller.stagedAddCount() == ticked,
+              "6: on again, the one kept without them is there to keep, and the ticks stay ("
+                  + std::to_string(controller.analysesToKeep()) + ")");
+
+        // 7. Engine 1.x.
+        std::error_code engineEc;
+        fs::rename(root / "Engine Library" / "Database2", scratch / "Database2", engineEc);
+        check(!engineEc, "7: the Engine library's Database2 taken away");
+        std::ofstream(root / "Engine Library" / "m.db", std::ios::binary) << "an Engine 1.x database";
+        run.scan();
+        run.save();
+        check(controller.lastRun().value(QStringLiteral("analysisEngine1xNotKept")).toBool(),
+              "7: an Engine 1.x library reaches the run's result");
     }
 
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep

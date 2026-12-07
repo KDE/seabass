@@ -44,6 +44,8 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -79,7 +81,42 @@ constexpr const char *Context = "metadata store";
 constexpr int SchemaVersion = 4;
 // The beat grid and waveform tables' own version (#149). Builds before
 // it had none, and their tables are rebuilt (see the constructor).
-constexpr int AnalysisTablesVersion = 1;
+// Version 2 added analyses.seabass_grid, analysis_sha, parts_held, stick and
+// stick_label, with the stick in what makes a record unique; tables of
+// version 1 are made anew with their records kept.
+constexpr int AnalysisTablesVersion = 2;
+constexpr const char *AnalysesTable = R"sql(
+    CREATE TABLE IF NOT EXISTS analyses (
+        id INTEGER PRIMARY KEY,
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        library TEXT NOT NULL,
+        content_sha TEXT NOT NULL,
+        audio_bytes INTEGER NOT NULL DEFAULT 0,
+        row_tempo INTEGER,
+        engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
+        source_stamp TEXT NOT NULL DEFAULT '',
+        parts_not_kept TEXT NOT NULL DEFAULT '',
+        stick_file TEXT NOT NULL DEFAULT '',
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        seen_order INTEGER NOT NULL,
+        seabass_grid INTEGER,
+        analysis_sha TEXT NOT NULL DEFAULT '',
+        parts_held TEXT NOT NULL DEFAULT '',
+        stick TEXT NOT NULL DEFAULT '',
+        stick_label TEXT NOT NULL DEFAULT '',
+        UNIQUE (track_id, library, stick, stick_file, content_sha, audio_bytes)
+    );
+        )sql";
+constexpr const char *AnalysisPartsTable = R"sql(
+    CREATE TABLE IF NOT EXISTS analysis_parts (
+        analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        sha TEXT NOT NULL,
+        file_bytes INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (analysis_id, name)
+    );
+        )sql";
 
 // Whether `table` has `column`, so a migration adds it only once: a
 // store whose version was put back by hand (or by a test) may have it.
@@ -638,9 +675,10 @@ void MetadataStore::openAndMigrate()
     // Beat grids and waveforms (#149): the tables carry a version of their
     // own (beat_grid_tables_version), since CREATE TABLE IF NOT EXISTS
     // leaves a table of an older shape as it is and every query on it then
-    // fails. No released Seabass wrote these tables, so tables of an older
-    // version (or of none: a build before the version) are rebuilt: their
-    // records go, and the next run's sweep takes the parts they named.
+    // fails. Tables of version 1 are migrated in place. Tables without a
+    // version (a development build before it; no released Seabass wrote
+    // them) are rebuilt: their records go, and the next run's sweep takes
+    // the parts they named.
     // Tables of a newer version are a newer Seabass's: left exactly as they
     // are, and this build neither backs up nor restores beat grids and
     // waveforms with them (analysisTablesFromNewerBuild()).
@@ -654,9 +692,35 @@ void MetadataStore::openAndMigrate()
         try {
             // Checked again under the write lock: another handle may have
             // rebuilt them meanwhile, or a newer Seabass made them.
-            if (analysisTablesVersion() < AnalysisTablesVersion) {
-                exec(m_db, "DROP TABLE IF EXISTS analysis_parts;");
-                exec(m_db, "DROP TABLE IF EXISTS analyses;");
+            if (const int from = analysisTablesVersion(); from < AnalysisTablesVersion) {
+                if (from < 1) {
+                    exec(m_db, "DROP TABLE IF EXISTS analysis_parts;");
+                    exec(m_db, "DROP TABLE IF EXISTS analyses;");
+                } else if (hasColumn(m_db, "analyses", "id")) {
+                    // Without the table (a first open cut short after the
+                    // version) it is made below, columns and all.
+                    // Renamed, the parts follow their table; the parts
+                    // go before the records, so no drop cascades into
+                    // what was copied.
+                    const bool parts = hasColumn(m_db, "analysis_parts", "sha");
+                    exec(m_db, "ALTER TABLE analyses RENAME TO analyses_before;");
+                    if (parts) {
+                        exec(m_db, "ALTER TABLE analysis_parts RENAME TO analysis_parts_before;");
+                    }
+                    exec(m_db, AnalysesTable);
+                    exec(m_db, AnalysisPartsTable);
+                    const std::string columns =
+                        "id, track_id, library, content_sha, audio_bytes, row_tempo, engine_rekordbox_timeline, "
+                        "source_stamp, parts_not_kept, stick_file, first_seen, last_seen, seen_order";
+                    exec(m_db, ("INSERT INTO analyses (" + columns + ") SELECT " + columns + " FROM analyses_before;")
+                                   .c_str());
+                    if (parts) {
+                        exec(m_db, "INSERT INTO analysis_parts (analysis_id, name, sha, file_bytes) "
+                                   "SELECT analysis_id, name, sha, file_bytes FROM analysis_parts_before;");
+                        exec(m_db, "DROP TABLE analysis_parts_before;");
+                    }
+                    exec(m_db, "DROP TABLE analyses_before;");
+                }
                 exec(m_db, "DELETE FROM beat_grid_tables_version;");
                 Stmt insert(m_db, "INSERT INTO beat_grid_tables_version (version) VALUES (?)");
                 insert.bind(1, AnalysisTablesVersion);
@@ -676,34 +740,16 @@ void MetadataStore::openAndMigrate()
         // engine_rekordbox_timeline: Engine's grid on rekordbox's timeline);
         // audio_bytes the audio file's size (0 unknown); seen_order says which
         // was seen last (larger is later, across the whole table);
-        // source_stamp what the run compares to skip unchanged files.
-        exec(m_db, R"sql(
-            CREATE TABLE IF NOT EXISTS analyses (
-                id INTEGER PRIMARY KEY,
-                track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-                library TEXT NOT NULL,
-                content_sha TEXT NOT NULL,
-                audio_bytes INTEGER NOT NULL DEFAULT 0,
-                row_tempo INTEGER,
-                engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
-                source_stamp TEXT NOT NULL DEFAULT '',
-                parts_not_kept TEXT NOT NULL DEFAULT '',
-                stick_file TEXT NOT NULL DEFAULT '',
-                first_seen TEXT NOT NULL,
-                last_seen TEXT NOT NULL,
-                seen_order INTEGER NOT NULL,
-                UNIQUE (track_id, library, stick_file, content_sha, audio_bytes)
-            );
-        )sql");
-        exec(m_db, R"sql(
-            CREATE TABLE IF NOT EXISTS analysis_parts (
-                analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
-                name TEXT NOT NULL,
-                sha TEXT NOT NULL,
-                file_bytes INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (analysis_id, name)
-            );
-        )sql");
+        // source_stamp what the run compares to skip unchanged files;
+        // seabass_grid whether Seabass's own analysis made the grid (NULL
+        // not known); analysis_sha the analysis without the DJ's work in it
+        // (analysisShaOf()), parts_held what the record holds of it
+        // (partsHeldText()); both '' in a record of version 1 until a run
+        // meets the same content again or a cut (of three records or more)
+        // works them out; stick whose record it is (stickKeyOf(); ''
+        // in one of version 1) and stick_label that stick's name then.
+        exec(m_db, AnalysesTable);
+        exec(m_db, AnalysisPartsTable);
         exec(m_db, "CREATE INDEX IF NOT EXISTS analyses_by_track ON analyses(track_id, library, seen_order);");
         exec(m_db, "CREATE INDEX IF NOT EXISTS analysis_parts_by_sha ON analysis_parts(sha);");
     }
@@ -1666,12 +1712,98 @@ std::string contentShaOf(const std::vector<std::pair<std::string, std::string>> 
     return hashing::toHex(hashing::Sha256::of(identity));
 }
 
+// An Engine blob's content: what its zlib stream (after a four-byte
+// big-endian length) holds, so one written anew by another zlib is the same
+// analysis. Bytes that are no such blob count as they are.
+std::string unpackedEngineBlob(const std::string &bytes)
+{
+    constexpr std::size_t Limit = std::size_t(16) << 20;
+    if (bytes.size() <= 4) {
+        return bytes;
+    }
+    std::size_t size = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        size = size << 8 | static_cast<unsigned char>(bytes[i]);
+    }
+    if (size == 0 || size > Limit) {
+        return bytes;
+    }
+    try {
+        std::string content = compression::decompress(bytes.substr(4), size);
+        return content.size() == size ? content : bytes;
+    } catch (const std::exception &) {
+        return bytes;
+    }
+}
+
+// What an analysis is, without the DJ's own work beside it and without
+// what a poorer copy of it may lack: two records of one are the same
+// analysis to the history (DifferentAnalysesKeptBesideTheFirst). Of a set,
+// the .DAT's sections but the cue lists and the audio file's path (PPTH);
+// the .EXT and .2EX come from the same analysis. Of an Engine row, the beat
+// data, the track data, the overview column, the tempo the analysis found
+// and the timeline the beats are on (#50), not the bpm, key and lock the DJ
+// sets, nor the overview file. A file that does not parse counts whole.
+std::string analysisShaOf(const BackedUpAnalysis &analysis)
+{
+    constexpr std::uint32_t Ppth = 0x50505448;  // "PPTH"
+    BackedUpAnalysis bare;
+    bare.engineOnRekordboxTimeline = analysis.engineOnRekordboxTimeline;
+    for (const auto &[extension, bytes] : analysis.anlzFiles) {
+        if (extension != "DAT" && analysis.anlzFiles.count("DAT")) {
+            continue;
+        }
+        std::string &left = bare.anlzFiles[extension];
+        try {
+            for (const auto &section : rekordbox::AnlzFile::fromBytes(bytes, extension).sections) {
+                if (section.fourcc != Ppth && !rekordbox::isCueListSection(section.fourcc)) {
+                    left += section.rawBytes;
+                }
+            }
+        } catch (const std::exception &) {
+            left = bytes;
+        }
+    }
+    if (analysis.engineColumns) {
+        bare.engineColumns.emplace();
+        bare.engineColumns->bpmAnalyzed = analysis.engineColumns->bpmAnalyzed;
+        bare.engineColumns->beatData = analysis.engineColumns->beatData;
+        bare.engineColumns->trackData = analysis.engineColumns->trackData;
+        bare.engineColumns->overviewWaveFormData = analysis.engineColumns->overviewWaveFormData;
+        for (auto *blob : {&bare.engineColumns->beatData, &bare.engineColumns->trackData,
+                           &bare.engineColumns->overviewWaveFormData}) {
+            blob->bytes = unpackedEngineBlob(blob->bytes);
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> named;
+    for (const auto &[name, bytes] : partsOf(bare)) {
+        named.emplace_back(name, hashing::toHex(hashing::Sha256::of(bytes)));
+    }
+    return contentShaOf(named, bare);
+}
+
+// What a record holds of its analysis, as the table keeps it: "2EX,DAT,EXT",
+// "engine,overview".
+std::string partsHeldText(const BackedUpAnalysis &analysis)
+{
+    std::string text;
+    for (const auto &[extension, bytes] : analysis.anlzFiles) {
+        text += (text.empty() ? "" : ",") + extension;
+    }
+    if (analysis.engineColumns) {
+        text += std::string(text.empty() ? "" : ",") + EnginePart
+                + (analysis.engineColumns->overviewFile ? ",overview" : "");
+    }
+    return text;
+}
+
 // The record `id` read back, its parts checked.
 MetadataStore::AnalysisLookup lookupRecord(sqlite3 *db, const fs::path &dir, std::int64_t id,
                                            const std::string &library, Stmt &row)
 {
     using Status = MetadataStore::AnalysisLookup::Status;
     MetadataStore::AnalysisLookup lookup;
+    lookup.recordId = id;
     lookup.analysis.library = library;
     lookup.analysis.audioBytes = static_cast<std::uint64_t>(row.columnInt64(1));
     if (!row.columnIsNull(2)) {
@@ -1680,6 +1812,11 @@ MetadataStore::AnalysisLookup lookupRecord(sqlite3 *db, const fs::path &dir, std
     lookup.analysis.engineOnRekordboxTimeline = row.columnInt(3) != 0;
     lookup.analysis.partsNotKept = partsNotKeptOf(row.columnText(4));
     lookup.analysis.stickFile = row.columnText(5);
+    lookup.analysis.stick = row.columnText(7);
+    lookup.analysis.stickLabel = row.columnText(8);
+    if (!row.columnIsNull(6)) {
+        lookup.analysis.seabassGrid = row.columnInt(6) != 0;
+    }
     const auto damaged = [&](const std::string &why) {
         lookup.status = Status::Damaged;
         lookup.error = why;
@@ -1713,6 +1850,178 @@ MetadataStore::AnalysisLookup lookupRecord(sqlite3 *db, const fs::path &dir, std
     return lookup;
 }
 
+// What the record `id` lacks and another of the same analysis has
+// (MetadataStore::analysisRecord()). A record of version 1 whose analysis is
+// not worked out yet has no such other.
+#define SEABASS_SAME_ANALYSIS                                                                                          \
+    "FROM analyses a JOIN analyses b ON b.track_id = a.track_id AND b.library = a.library "                            \
+    "AND b.stick_file = a.stick_file AND b.stick = a.stick AND b.audio_bytes = a.audio_bytes "                         \
+    "AND b.analysis_sha = a.analysis_sha AND b.id <> a.id "
+std::vector<MetadataStore::NewestAnalysis::Part> partsOfFullerRecords(sqlite3 *db, const MetadataStore &store,
+                                                                      std::int64_t id, std::set<std::string> held)
+{
+    std::vector<MetadataStore::NewestAnalysis::Part> found;
+    if (held.count(EnginePart) || (held.count("EXT") && held.count("2EX"))) {
+        return found;
+    }
+    Stmt parts(db, "SELECT p.name, p.sha, p.file_bytes " SEABASS_SAME_ANALYSIS
+                   "JOIN analysis_parts p ON p.analysis_id = b.id WHERE a.id = ? AND a.analysis_sha <> '' "
+                   "ORDER BY b.seen_order DESC");
+    parts.bindInt64(1, id);
+    while (parts.step()) {
+        const MetadataStore::NewestAnalysis::Part part{parts.columnText(0), parts.columnText(1),
+                                                       static_cast<std::uint64_t>(parts.columnInt64(2))};
+        MetadataStore::NewestAnalysis alone;
+        alone.parts = {part};
+        if (!held.count(part.name) && store.partsOnDisk(alone)) {
+            held.insert(part.name);
+            found.push_back(part);
+        }
+    }
+    return found;
+}
+// The same for Engine's overview file, which is inside the one part: the
+// record that has it, or 0.
+std::int64_t recordWithOverview(sqlite3 *db, std::int64_t id)
+{
+    Stmt fuller(db, "SELECT b.id " SEABASS_SAME_ANALYSIS
+                    "WHERE a.id = ? AND a.analysis_sha <> '' AND a.parts_held = 'engine' "
+                    "AND b.parts_held = 'engine,overview' ORDER BY b.seen_order DESC LIMIT 1");
+    fuller.bindInt64(1, id);
+    return fuller.step() ? fuller.columnInt64(0) : 0;
+}
+#undef SEABASS_SAME_ANALYSIS
+
+// The columns lookupRecord() reads, in its order.
+const std::string AnalysisColumns =
+    "id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept, stick_file, seabass_grid, stick, "
+    "stick_label";
+
+// Cuts one stick's history of one file's analyses in one library to what
+// DifferentAnalysesKeptBesideTheFirst says. Kept: the first record ever;
+// and of the first analysis, the newest one and the other ones that get a
+// place, the newest record each, with the fullest one beside it where the
+// newest lacks a part an older one has. Inside the caller's write
+// transaction; the parts only a dropped record named are left to the sweep.
+void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, const std::string &library,
+                        const std::string &stickFile, const std::string &stick)
+{
+    struct Record
+    {
+        std::int64_t id = 0;
+        std::set<std::string> held;
+    };
+    struct Analysis
+    {
+        std::string key;  // analysis_sha and the audio size
+        std::vector<Record> records;  // newest first
+        bool seabassGrid = false;
+    };
+    std::vector<Analysis> analyses;  // the one seen last first
+    std::int64_t firstId = 0;
+    std::vector<std::tuple<std::int64_t, std::string, std::string>> workedOut;  // id, analysis_sha, parts_held
+    {
+        Stmt count(db, "SELECT COUNT(*) FROM analyses WHERE track_id = ? AND library = ? AND stick_file = ? "
+                       "AND stick = ?");
+        count.bindInt64(1, trackId);
+        count.bind(2, library);
+        count.bind(3, stickFile);
+        count.bind(4, stick);
+        // One record is the first; two are the first and the newest.
+        if (!count.step() || count.columnInt(0) <= 2) {
+            return;
+        }
+        const std::string sql = "SELECT " + AnalysisColumns
+                                + ", analysis_sha, content_sha, parts_held FROM analyses WHERE track_id = ? "
+                                  "AND library = ? AND stick_file = ? AND stick = ? ORDER BY seen_order DESC";
+        Stmt all(db, sql.c_str());
+        all.bindInt64(1, trackId);
+        all.bind(2, library);
+        all.bind(3, stickFile);
+        all.bind(4, stick);
+        while (all.step()) {
+            const std::int64_t id = all.columnInt64(0);
+            std::string sha = all.columnText(9);
+            std::string held = all.columnText(11);
+            if (sha.empty()) {
+                // A record of the tables' version 1. One that cannot be read
+                // is told by its content.
+                const auto lookup = lookupRecord(db, dir, id, library, all);
+                if (lookup.status == MetadataStore::AnalysisLookup::Status::Found) {
+                    sha = analysisShaOf(lookup.analysis);
+                    held = partsHeldText(lookup.analysis);
+                    workedOut.emplace_back(id, sha, held);
+                } else {
+                    sha = all.columnText(10);
+                }
+            }
+            const std::string key = sha + " " + all.columnText(1);
+            auto analysis = std::find_if(analyses.begin(), analyses.end(), [&](const Analysis &a) { return a.key == key; });
+            if (analysis == analyses.end()) {
+                analyses.push_back({key, {}, false});
+                analysis = std::prev(analyses.end());
+            }
+            const auto parts = partsNotKeptOf(held);
+            analysis->records.push_back({id, {parts.begin(), parts.end()}});
+            analysis->seabassGrid = analysis->seabassGrid || (!all.columnIsNull(6) && all.columnInt(6) != 0);
+            firstId = firstId == 0 ? id : std::min(firstId, id);
+        }
+    }
+    // Once worked out it is stored: a part damaged later does not make it
+    // another analysis.
+    for (const auto &[id, sha, held] : workedOut) {
+        Stmt store(db, "UPDATE analyses SET analysis_sha = ?, parts_held = ? WHERE id = ?");
+        store.bind(1, sha);
+        store.bind(2, held);
+        store.bindInt64(3, id);
+        store.run();
+    }
+
+    // Who gets a place beside the first: the newest, then the others as
+    // last seen, Seabass's own grids after the rest.
+    const auto isFirst = [&](const Analysis &analysis) {
+        return std::any_of(analysis.records.begin(), analysis.records.end(),
+                           [&](const Record &record) { return record.id == firstId; });
+    };
+    if (DropSeabassGridsFirst) {
+        std::stable_partition(std::next(analyses.begin()), analyses.end(),
+                              [](const Analysis &analysis) { return !analysis.seabassGrid; });
+    }
+    std::set<std::int64_t> keep{firstId};
+    int others = 0;
+    for (const Analysis &analysis : analyses) {
+        if (!isFirst(analysis) && others++ >= DifferentAnalysesKeptBesideTheFirst) {
+            continue;
+        }
+        const Record &newest = analysis.records.front();
+        keep.insert(newest.id);
+        const Record *fuller = nullptr;
+        for (const Record &record : analysis.records) {
+            const bool hasMore = !std::includes(newest.held.begin(), newest.held.end(), record.held.begin(),
+                                                record.held.end());
+            if (hasMore && (!fuller || record.held.size() > fuller->held.size())) {
+                fuller = &record;
+            }
+        }
+        if (fuller) {
+            keep.insert(fuller->id);
+        }
+    }
+    for (const Analysis &analysis : analyses) {
+        for (const Record &record : analysis.records) {
+            if (keep.count(record.id)) {
+                continue;
+            }
+            for (const char *sql :
+                 {"DELETE FROM analysis_parts WHERE analysis_id = ?", "DELETE FROM analyses WHERE id = ?"}) {
+                Stmt drop(db, sql);
+                drop.bindInt64(1, record.id);
+                drop.run();
+            }
+        }
+    }
+}
+
 }  // namespace
 
 struct MetadataStore::AnalysisRun::Pending
@@ -1722,12 +2031,17 @@ struct MetadataStore::AnalysisRun::Pending
     std::vector<std::pair<std::string, std::string>> parts;  // name, sha
     std::vector<std::uint64_t> partFileBytes;                // each part file's size
     std::string contentSha;
+    std::string analysisSha;
+    std::string partsHeld;
+    std::optional<bool> seabassGrid;
     std::uint64_t audioBytes = 0;
     std::optional<std::int64_t> rowTempo;
     bool rekordboxTimeline = false;
     std::string partsNotKept;
     std::string sourceStamp;
     std::string stickFile;
+    std::string stick;
+    std::string stickLabel;
 };
 
 namespace
@@ -1763,6 +2077,12 @@ struct WriteTransaction
     WriteTransaction &operator=(const WriteTransaction &) = delete;
 };
 
+std::function<void(const fs::path &, bool)> &partHook()
+{
+    static std::function<void(const fs::path &, bool)> hook;
+    return hook;
+}
+
 bool partNamed(sqlite3 *db, const std::string &sha)
 {
     Stmt named(db, "SELECT 1 FROM analysis_parts WHERE sha = ? LIMIT 1");
@@ -1773,6 +2093,11 @@ bool partNamed(sqlite3 *db, const std::string &sha)
 }  // namespace
 
 MetadataStore::AnalysisRun::AnalysisRun(MetadataStore &store) : m_store(store) {}
+
+void MetadataStore::AnalysisRun::setPartHookForTests(std::function<void(const fs::path &, bool)> hook)
+{
+    partHook() = std::move(hook);
+}
 
 std::size_t MetadataStore::AnalysisRun::pending() const
 {
@@ -1833,11 +2158,14 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
     pending.library = analysis.library;
     pending.audioBytes = analysis.audioBytes;
     pending.rowTempo = analysis.rowTempo;
+    pending.seabassGrid = analysis.seabassGrid;
     pending.rekordboxTimeline = analysis.engineOnRekordboxTimeline;
     pending.partsNotKept = partsNotKeptText(analysis);
     pending.sourceStamp = sourceStamp;
     // Compared by normalizedPathKey, so another spelling of one file (its
     // case, its accents' form) does not split its history.
+    pending.stick = analysis.stick;
+    pending.stickLabel = analysis.stickLabel;
     pending.stickFile = analysis.stickFile.empty() ? std::string() : application::normalizedPathKey(analysis.stickFile);
     static std::atomic<std::uint64_t> serial{0};
     const auto parts = partsOf(analysis);
@@ -1890,6 +2218,16 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
                 throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(temporary));
             }
         }
+        // Given the clock's time, and that time read back, before the
+        // rename: the file's own is the kernel's last tick, the same for
+        // two runs writing one part at one moment, and once the part is in
+        // place another run may touch it. Either would be taken for this
+        // run's own by dropUnnamedParts().
+        infrastructure::setLastWriteTime(safeTemporary, fs::file_time_type::clock::now(), ec);
+        const auto writtenTime = infrastructure::lastWriteTime(safeTemporary, ec);
+        if (partHook()) {
+            partHook()(path, false);
+        }
         // Replaces a damaged part there: std::filesystem::rename() does on
         // every system (MoveFileExW with MOVEFILE_REPLACE_EXISTING on
         // Windows).
@@ -1900,9 +2238,12 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
             throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path) + ": "
                                      + ec.message());
         }
+        if (partHook()) {
+            partHook()(path, true);
+        }
         m_written.push_back(path);
         m_writtenShas.push_back(sha);
-        m_writtenTimes.push_back(infrastructure::lastWriteTime(safePath, ec));
+        m_writtenTimes.push_back(writtenTime);
         m_checked[sha] = file.size();
         pending.partFileBytes.push_back(file.size());
         m_intake.filesAdded++;
@@ -1913,6 +2254,8 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
         return;
     }
     pending.contentSha = contentShaOf(pending.parts, analysis);
+    pending.analysisSha = analysisShaOf(analysis);
+    pending.partsHeld = partsHeldText(analysis);
     m_pending.push_back(std::move(pending));
 }
 
@@ -1979,18 +2322,33 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
                 leaveOut(p, "its " + missing + " was taken away by another run's sweep");
                 continue;
             }
+            // Once known to be Seabass's, the same grid stays so, whatever
+            // became of the stick's ledger: from any stick's record of it.
+            std::optional<bool> seabassGrid = p.seabassGrid;
+            if (seabassGrid != true) {
+                Stmt marked(db, "SELECT 1 FROM analyses WHERE track_id = ? AND library = ? AND stick_file = ? AND "
+                                "analysis_sha = ? AND seabass_grid = 1 LIMIT 1");
+                marked.bindInt64(1, p.trackId);
+                marked.bind(2, p.library);
+                marked.bind(3, p.stickFile);
+                marked.bind(4, p.analysisSha);
+                if (marked.step()) {
+                    seabassGrid = true;
+                }
+            }
             std::int64_t newestId = 0;
             {
                 Stmt newest(db, "SELECT id FROM analyses WHERE track_id = ? AND library = ? AND stick_file = ? "
-                                "ORDER BY seen_order DESC LIMIT 1");
+                                "AND stick = ? ORDER BY seen_order DESC LIMIT 1");
                 newest.bindInt64(1, p.trackId);
                 newest.bind(2, p.library);
                 newest.bind(3, p.stickFile);
+                newest.bind(4, p.stick);
                 if (newest.step()) {
                     newestId = newest.columnInt64(0);
                 }
             }
-            // The record this is, among the records of the same stick file:
+            // The record this is, among the stick's records of the same file:
             // the same content for the same audio; else
             // one kept while the audio's size was not known, which takes it
             // now; else, with no size known now, the newest of the same
@@ -1999,13 +2357,14 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             std::uint64_t sameBytes = 0;
             {
                 Stmt same(db, "SELECT id, audio_bytes FROM analyses WHERE track_id = ? AND library = ? "
-                              "AND stick_file = ? AND content_sha = ? ORDER BY (audio_bytes = ?) DESC, "
+                              "AND stick_file = ? AND content_sha = ? AND stick = ? ORDER BY (audio_bytes = ?) DESC, "
                               "(audio_bytes = 0) DESC, seen_order DESC");
                 same.bindInt64(1, p.trackId);
                 same.bind(2, p.library);
                 same.bind(3, p.stickFile);
                 same.bind(4, p.contentSha);
-                same.bindInt64(5, static_cast<sqlite3_int64>(p.audioBytes));
+                same.bind(5, p.stick);
+                same.bindInt64(6, static_cast<sqlite3_int64>(p.audioBytes));
                 while (same.step()) {
                     const auto bytes = static_cast<std::uint64_t>(same.columnInt64(1));
                     if (bytes == p.audioBytes || bytes == 0 || p.audioBytes == 0) {
@@ -2017,13 +2376,23 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             }
             if (sameId != 0) {
                 Stmt seen(db, "UPDATE analyses SET last_seen = ?, source_stamp = ?, audio_bytes = ?, "
-                              "seen_order = CASE WHEN id = ? THEN seen_order ELSE ? END WHERE id = ?");
+                              "seen_order = CASE WHEN id = ? THEN seen_order ELSE ? END, "
+                              "seabass_grid = COALESCE(?, seabass_grid), "
+                              "analysis_sha = ?, parts_held = ?, stick_label = ? WHERE id = ?");
                 seen.bind(1, now);
                 seen.bind(2, p.sourceStamp);
                 seen.bindInt64(3, static_cast<sqlite3_int64>(p.audioBytes != 0 ? p.audioBytes : sameBytes));
                 seen.bindInt64(4, newestId);
                 seen.bindInt64(5, order++);
-                seen.bindInt64(6, sameId);
+                if (seabassGrid) {
+                    seen.bind(6, *seabassGrid ? 1 : 0);
+                } else {
+                    seen.bindNull(6);
+                }
+                seen.bind(7, p.analysisSha);
+                seen.bind(8, p.partsHeld);
+                seen.bind(9, p.stickLabel);
+                seen.bindInt64(10, sameId);
                 seen.run();
                 // A part rewritten since (it read back damaged) has the size
                 // it has now.
@@ -2034,11 +2403,13 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
                     size.bind(3, p.parts[i].first);
                     size.run();
                 }
+                cutAnalysisHistory(db, dir, p.trackId, p.library, p.stickFile, p.stick);
                 continue;
             }
             Stmt insert(db, "INSERT INTO analyses (track_id, library, content_sha, audio_bytes, row_tempo, "
                             "engine_rekordbox_timeline, source_stamp, parts_not_kept, first_seen, last_seen, "
-                            "seen_order, stick_file) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                            "seen_order, stick_file, seabass_grid, analysis_sha, parts_held, stick, "
+                            "stick_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             insert.bindInt64(1, p.trackId);
             insert.bind(2, p.library);
             insert.bind(3, p.contentSha);
@@ -2055,6 +2426,15 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             insert.bind(10, now);
             insert.bindInt64(11, order++);
             insert.bind(12, p.stickFile);
+            if (seabassGrid) {
+                insert.bind(13, *seabassGrid ? 1 : 0);
+            } else {
+                insert.bindNull(13);
+            }
+            insert.bind(14, p.analysisSha);
+            insert.bind(15, p.partsHeld);
+            insert.bind(16, p.stick);
+            insert.bind(17, p.stickLabel);
             insert.run();
             const std::int64_t id = sqlite3_last_insert_rowid(db);
             for (std::size_t i = 0; i < p.parts.size(); ++i) {
@@ -2067,6 +2447,7 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             }
             m_intake.added = true;
             m_intake.recordsAdded++;
+            cutAnalysisHistory(db, dir, p.trackId, p.library, p.stickFile, p.stick);
         }
         transaction.commit();
     } catch (...) {
@@ -2107,15 +2488,31 @@ std::uint64_t MetadataStore::analysisBytesOnDisk() const
     return static_cast<std::uint64_t>(infrastructure::directoryTreeSizeBytes(analysisDir()));
 }
 
-MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library,
-                                                       const std::string &stickFile, std::uint64_t audioBytes,
-                                                       const StickFilePresent &present)
+MetadataStore::AnalysisRecord MetadataStore::analysisRecordFor(std::int64_t trackId, const std::string &library,
+                                                               const std::string &stickFile, std::uint64_t audioBytes,
+                                                               const StickFilePresent &present,
+                                                               const AnalysisFrom &from)
 {
+    if (!from.only && !from.stick.empty()) {
+        // This stick's own first; another's only where it has none, or none
+        // for this audio.
+        const AnalysisRecord own =
+            analysisRecordFor(trackId, library, stickFile, audioBytes, present, {{}, from.stick});
+        const auto fits = [&](const AnalysisRecord &record) {
+            return record.status == AnalysisLookup::Status::Found
+                   && (audioBytes == 0 || record.facts.audioBytes == audioBytes);
+        };
+        if (fits(own)) {
+            return own;
+        }
+        const AnalysisRecord any = analysisRecordFor(trackId, library, stickFile, audioBytes, present);
+        return fits(any) || own.status == AnalysisLookup::Status::None ? any : own;
+    }
+    AnalysisRecord record;
     if (m_analysisTablesNewer) {
-        AnalysisLookup newer;
-        newer.status = AnalysisLookup::Status::Unavailable;
-        newer.error = NewerAnalysisTables;
-        return newer;
+        record.status = AnalysisLookup::Status::Unavailable;
+        record.error = NewerAnalysisTables;
+        return record;
     }
     const std::string wanted = stickFile.empty() ? std::string() : application::normalizedPathKey(stickFile);
     // The newest record of each stick file the row has records of.
@@ -2127,16 +2524,19 @@ MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, c
     std::map<std::string, Candidate> newestOfFile;
     {
         Stmt all(m_db, "SELECT id, audio_bytes, stick_file FROM analyses WHERE track_id = ? AND library = ? "
-                       "ORDER BY seen_order DESC");
+                       "AND (? OR stick = ?) ORDER BY (audio_bytes = ? AND audio_bytes <> 0) DESC, seen_order DESC");
         all.bindInt64(1, trackId);
         all.bind(2, library);
+        all.bind(3, from.only ? 0 : 1);
+        all.bind(4, from.only.value_or(std::string()));
+        all.bindInt64(5, static_cast<sqlite3_int64>(audioBytes));
         while (all.step()) {
             newestOfFile.try_emplace(all.columnText(2),
                                      Candidate{all.columnInt64(0), static_cast<std::uint64_t>(all.columnInt64(1))});
         }
     }
     if (newestOfFile.empty()) {
-        return {};
+        return record;
     }
     // Another copy's record stands in only for a file gone from the stick
     // (where a file is named): one still there is a copy of its own.
@@ -2165,20 +2565,120 @@ MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, c
         }
     }
     if (!chosen) {
-        AnalysisLookup ambiguous;
-        ambiguous.status = AnalysisLookup::Status::Ambiguous;
-        ambiguous.error = "more than one copy; cannot tell which";
-        return ambiguous;
+        record.status = AnalysisLookup::Status::Ambiguous;
+        record.error = "more than one copy; cannot tell which";
+        return record;
     }
-    Stmt newest(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept, stick_file "
-                      "FROM analyses WHERE id = ?");
-    newest.bindInt64(1, *chosen);
-    if (!newest.step()) {
-        return {};
+    record.status = AnalysisLookup::Status::Found;
+    record.id = *chosen;
+    Stmt one(m_db, "SELECT a.source_stamp, a.row_tempo, a.audio_bytes, a.parts_not_kept, a.seabass_grid, p.name, p.sha, "
+                   "p.file_bytes, a.stick, a.stick_label, a.content_sha FROM analyses a LEFT JOIN analysis_parts p "
+                   "ON p.analysis_id = a.id WHERE a.id = ? "
+                   "ORDER BY p.name");
+    one.bindInt64(1, *chosen);
+    while (one.step()) {
+        record.stick = one.columnText(8);
+        record.stickLabel = one.columnText(9);
+        record.contentSha = one.columnText(10);
+        record.facts.sourceStamp = one.columnText(0);
+        if (!one.columnIsNull(1)) {
+            record.facts.rowTempo = one.columnInt64(1);
+        }
+        record.facts.audioBytes = static_cast<std::uint64_t>(one.columnInt64(2));
+        record.facts.partsNotKept = partsNotKeptOf(one.columnText(3));
+        if (!one.columnIsNull(4)) {
+            record.facts.seabassGrid = one.columnInt(4) != 0;
+        }
+        if (!one.columnIsNull(5)) {
+            record.facts.parts.push_back(
+                {one.columnText(5), one.columnText(6), static_cast<std::uint64_t>(one.columnInt64(7))});
+        }
+    }
+    std::set<std::string> held;
+    for (const auto &part : record.facts.parts) {
+        held.insert(part.name);
+    }
+    for (const auto &part : partsOfFullerRecords(m_db, *this, record.id, held)) {
+        record.facts.parts.push_back(part);
+        std::erase(record.facts.partsNotKept, part.name);
+        record.completed = true;
+    }
+    record.completed = record.completed || recordWithOverview(m_db, record.id) != 0;
+    return record;
+}
+
+MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library,
+                                                       const std::string &stickFile, std::uint64_t audioBytes,
+                                                       const StickFilePresent &present, const AnalysisFrom &from)
+{
+    const AnalysisRecord record = analysisRecordFor(trackId, library, stickFile, audioBytes, present, from);
+    if (record.status != AnalysisLookup::Status::Found) {
+        AnalysisLookup none;
+        none.status = record.status;
+        none.error = record.error;
+        return none;
     }
     // Not an older one where the newest cannot be read: that would put
     // back a grid the DJ has since replaced, without saying so.
-    return lookupRecord(m_db, analysisDir(), newest.columnInt64(0), library, newest);
+    return analysisRecord(record.id);
+}
+
+MetadataStore::AnalysisLookup MetadataStore::analysisRecord(std::int64_t id, const std::string &contentSha)
+{
+    if (m_analysisTablesNewer) {
+        AnalysisLookup newer;
+        newer.status = AnalysisLookup::Status::Unavailable;
+        newer.error = NewerAnalysisTables;
+        return newer;
+    }
+    const std::string sql = "SELECT " + AnalysisColumns + ", library, content_sha FROM analyses WHERE id = ?";
+    Stmt one(m_db, sql.c_str());
+    one.bindInt64(1, id);
+    if (!one.step() || (!contentSha.empty() && one.columnText(10) != contentSha)) {
+        return {};
+    }
+    AnalysisLookup lookup = lookupRecord(m_db, analysisDir(), id, one.columnText(9), one);
+    if (lookup.status != AnalysisLookup::Status::Found) {
+        return lookup;
+    }
+    BackedUpAnalysis &analysis = lookup.analysis;
+    if (analysis.engineColumns) {
+        if (const std::int64_t other = recordWithOverview(m_db, id); other != 0) {
+            one.reset();
+            one.bindInt64(1, other);
+            if (one.step()) {
+                const AnalysisLookup fuller = lookupRecord(m_db, analysisDir(), other, one.columnText(9), one);
+                if (fuller.status == AnalysisLookup::Status::Found && fuller.analysis.engineColumns) {
+                    analysis.engineColumns->overviewFile = fuller.analysis.engineColumns->overviewFile;
+                    analysis.engineColumns->overviewFileRelativePath =
+                        fuller.analysis.engineColumns->overviewFileRelativePath;
+                }
+            }
+        }
+        return lookup;
+    }
+    std::set<std::string> held;
+    for (const auto &[name, bytes] : analysis.anlzFiles) {
+        held.insert(name);
+    }
+    for (const auto &part : partsOfFullerRecords(m_db, *this, id, held)) {
+        std::string why;
+        if (const auto bytes = readAnalysisPart(analysisDir(), part.sha, &why)) {
+            analysis.anlzFiles[part.name] = *bytes;
+            std::erase(analysis.partsNotKept, part.name);
+        }
+    }
+    return lookup;
+}
+
+std::optional<std::string> MetadataStore::analysisPart(const std::string &sha, std::string *error) const
+{
+    return readAnalysisPart(analysisDir(), sha, error);
+}
+
+std::string MetadataStore::analysisShaOf(const BackedUpAnalysis &analysis)
+{
+    return local::analysisShaOf(analysis);
 }
 
 std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::int64_t trackId,
@@ -2192,8 +2692,9 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
         history.push_back(newer);
         return history;
     }
-    Stmt all(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept, stick_file "
-                   "FROM analyses WHERE track_id = ? AND library = ? ORDER BY seen_order DESC");
+    const std::string sql =
+        "SELECT " + AnalysisColumns + " FROM analyses WHERE track_id = ? AND library = ? ORDER BY seen_order DESC";
+    Stmt all(m_db, sql.c_str());
     all.bindInt64(1, trackId);
     all.bind(2, library);
     while (all.step()) {
@@ -2202,16 +2703,20 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
     return history;
 }
 
-std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis> MetadataStore::newestAnalyses()
+std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis> MetadataStore::newestAnalyses(
+    const std::optional<std::string> &stick)
 {
     std::map<AnalysisKey, NewestAnalysis> newest;
     if (m_analysisTablesNewer) {
         return newest;
     }
     Stmt all(m_db, "SELECT a.track_id, a.library, a.source_stamp, a.row_tempo, a.audio_bytes, p.name, p.sha, "
-                   "p.file_bytes, a.stick_file, a.parts_not_kept FROM analyses a LEFT JOIN analysis_parts p ON p.analysis_id = a.id "
+                   "p.file_bytes, a.stick_file, a.parts_not_kept, a.seabass_grid FROM analyses a LEFT JOIN analysis_parts p ON p.analysis_id = a.id "
                    "WHERE a.seen_order = (SELECT MAX(b.seen_order) FROM analyses b WHERE b.track_id = a.track_id "
-                   "AND b.library = a.library AND b.stick_file = a.stick_file) ORDER BY a.id, p.name");
+                   "AND b.library = a.library AND b.stick_file = a.stick_file AND (?1 OR b.stick = ?2)) "
+                   "AND (?1 OR a.stick = ?2) ORDER BY a.id, p.name");
+    all.bind(1, stick ? 0 : 1);
+    all.bind(2, stick.value_or(std::string()));
     while (all.step()) {
         NewestAnalysis &one = newest[{all.columnInt64(0), all.columnText(1), all.columnText(8)}];
         one.sourceStamp = all.columnText(2);
@@ -2221,11 +2726,43 @@ std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis> MetadataStor
         }
         one.audioBytes = static_cast<std::uint64_t>(all.columnInt64(4));
         one.partsNotKept = partsNotKeptOf(all.columnText(9));
+        one.seabassGrid.reset();
+        if (!all.columnIsNull(10)) {
+            one.seabassGrid = all.columnInt(10) != 0;
+        }
         if (!all.columnIsNull(5)) {
             one.parts.push_back({all.columnText(5), all.columnText(6), static_cast<std::uint64_t>(all.columnInt64(7))});
         }
     }
     return newest;
+}
+
+std::string MetadataStore::stickKeyOf(const std::string &libraryId, const fs::path &stickRoot)
+{
+    if (!libraryId.empty()) {
+        return libraryId;
+    }
+    fs::path root = stickRoot.lexically_normal();
+    if (!root.has_filename() && root.has_relative_path()) {
+        root = root.parent_path();  // "/media/X/"
+    }
+    // A drive ("E:\\") has no file name.
+    return "unidentified:" + pathToUtf8(root.has_filename() ? root.filename() : root);
+}
+
+std::vector<MetadataStore::AnalysisStick> MetadataStore::analysisSticks()
+{
+    std::vector<AnalysisStick> sticks;
+    if (m_analysisTablesNewer) {
+        return sticks;
+    }
+    // SQLite gives the bare columns of the row MAX() found.
+    Stmt all(m_db, "SELECT stick, stick_label, last_seen, MAX(seen_order) FROM analyses GROUP BY stick "
+                   "ORDER BY MAX(seen_order) DESC");
+    while (all.step()) {
+        sticks.push_back({all.columnText(0), all.columnText(1), all.columnText(2)});
+    }
+    return sticks;
 }
 
 std::string MetadataStore::stickFileOf(const std::string &filePath, const fs::path &stickRoot)

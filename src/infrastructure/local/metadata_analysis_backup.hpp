@@ -28,6 +28,10 @@ struct AnalysisBackupOptions
     // The .EXT and .2EX of a rekordbox track (see
     // BackUpDetailedWaveformsByDefault).
     bool detailedWaveforms = BackUpDetailedWaveformsByDefault;
+    // The stick's application::StickIdentity::libraryId() and name: whose
+    // history the records go into (MetadataStore::stickKeyOf()).
+    std::string libraryId;
+    std::string stickLabel;
     // Only count the tracks whose analysis a run would keep
     // (AnalysisBackupSummary::tracksToKeep): reads the stick and the
     // store, writes nothing. What a scan asks, so a Save is there to press
@@ -48,6 +52,10 @@ struct AnalysisBackupSummary
     // Tracks with at least one analysis the store does not hold as it is
     // on the stick: what a run keeps (counted in a countOnly run too).
     int tracksToKeep = 0;
+    // What the detailed waveforms cost: the bytes of the .EXT and .2EX
+    // files of every track given, stored or not, each set once, whatever
+    // detailedWaveforms says. Only counted in a countOnly run.
+    std::uint64_t detailedBytesOnStick = 0;
     // Records the store did not hold yet; the rest it held already.
     int analysesAdded = 0;
     // Analyses not read again: unchanged since the newest record
@@ -71,6 +79,9 @@ struct AnalysisBackupSummary
     // An analysis that changed on the stick while it was read (a save
     // writing it then): not kept this run, read again on the next.
     int changedWhileRead = 0;
+    // The stick's Engine library is Engine 1.x: nothing of it is kept, and
+    // the page says so once, not a track at a time.
+    bool engine1xNotKept = false;
     // Every problem above, one line each naming the track and the library
     // (unreadable, parts left out, damaged records, records left out),
     // for the log and the page's summary.

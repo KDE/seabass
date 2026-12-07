@@ -195,6 +195,9 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
                 store, stickTracks, store.rowIdsFor(stickTracks, source), source.stickRoot, analysisOptions, quiet,
                 cancel);
             result.analysesToKeep = count.tracksToKeep;
+            result.backsUpAnalyses = !store.analysisTablesFromNewerBuild();
+            result.detailedWaveformBytes = static_cast<qint64>(count.detailedBytesOnStick);
+            result.analysisBytes = static_cast<qint64>(store.analysisBytesOnDisk());
             progress.finish();
             if (count.cancelled) {
                 result.cancelled = true;
@@ -659,6 +662,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
         emit sourceChanged();
         return;
     }
+    m_recount.cancel();
     setErrorMessage({});
     m_sourceLibraryPath = libraryPath;
     m_sourceLibraryId = libraryId;
@@ -692,7 +696,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     const QString stickRoot = stickRootOf(libraryPath);
     m_scan.start(
         libraryPath, stickRoot,
-        [libraryPath, reporter, continuing, analysisOptions = analysisBackupOptions()](application::CancellationToken cancel) {
+        [libraryPath, reporter, continuing, analysisOptions = stickAnalysisOptions()](application::CancellationToken cancel) {
             return runScanTask(libraryPath, reporter, cancel, continuing, analysisOptions);
         },
         {
@@ -722,6 +726,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     // A stick still being read is not what the list shows any more; its
     // plan must not land over the store's rows.
     m_scan.cancel();
+    m_recount.cancel();
     clearAllStaging();
     m_browsingStore = true;
     m_hasScanned = false;
@@ -742,8 +747,75 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     refresh();
 }
 
+infrastructure::local::AnalysisBackupOptions MetadataBackupController::stickAnalysisOptions() const
+{
+    auto options = analysisBackupOptions();
+    options.libraryId = m_sourceLibraryId.toStdString();
+    options.stickLabel = m_sourceStickLabel.toStdString();
+    return options;
+}
+
+bool MetadataBackupController::detailedWaveforms() const
+{
+    return analysisBackupOptions().detailedWaveforms;
+}
+
+void MetadataBackupController::setDetailedWaveforms(bool on)
+{
+    if (busy() || on == detailedWaveforms()) {
+        return;
+    }
+    {
+        QSettings settings = openSeabassSettings();
+        settings.setValue(QStringLiteral("metadataBackup/detailedWaveforms"), on);
+        settings.sync();
+    }
+    emit detailedWaveformsChanged();
+    if (!detailedWaveformsOffered()) {
+        return;
+    }
+    // Only the count of what there is to keep turns on it: not a scan,
+    // which would drop every tick on the list.
+    setProgress(0, 0);
+    setCurrentPhase(QStringLiteral("Comparing beat grids and waveforms"));
+    m_recount.start(
+        m_sourceLibraryPath + (on ? QStringLiteral("\non") : QStringLiteral("\noff")), stickRootOf(m_sourceLibraryPath),
+        [tracks = m_stickTracks, libraryPath = m_sourceLibraryPath,
+         options = stickAnalysisOptions()](application::CancellationToken cancel) mutable {
+            options.countOnly = true;
+            MetadataSource source;
+            source.stickRoot = pathFromQString(libraryPath).parent_path();
+            source.wholeStick = tracks;
+            MetadataStore store;
+            application::NullProgressReporter quiet;
+            return infrastructure::local::backUpAnalyses(store, tracks, store.rowIdsFor(tracks, source),
+                                                         source.stickRoot, options, quiet, cancel);
+        },
+        {
+            [this](infrastructure::local::AnalysisBackupSummary &&count) {
+                setCurrentPhase({});
+                if (count.cancelled) {
+                    return;
+                }
+                // Unstaged by hand, they stay so.
+                m_analysesStaged = count.tracksToKeep > 0 && (m_analysesStaged || m_analysesToKeep == 0);
+                m_analysesToKeep = count.tracksToKeep;
+                emit selectionChanged();
+            },
+            [this](const QString &message) {
+                setCurrentPhase({});
+                setErrorMessage(message);
+            },
+            [this]() { setCurrentPhase({}); },
+        });
+}
+
 void MetadataBackupController::cancel()
 {
+    if (m_recount.busy()) {
+        m_recount.cancel();
+        return;
+    }
     if (m_scan.busy()) {
         // Over at once for the page, whatever the worker is in the middle
         // of; see AsyncRequest.
@@ -794,6 +866,9 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_proposalModel.setFilter(m_search, m_playlist);
     m_analysesToKeep = result.analysesToKeep;
     m_analysesStaged = m_analysesToKeep > 0;
+    m_backsUpAnalyses = result.backsUpAnalyses;
+    m_detailedWaveformBytes = result.detailedWaveformBytes;
+    m_analysisBytes = result.analysisBytes;
     m_hasScanned = true;
     emit analysisChanged();
     emit selectionChanged();
@@ -912,7 +987,7 @@ void MetadataBackupController::beginSave()
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up metadata to this computer"));
     m_saveWatcher.setFuture(QtConcurrent::run(
         [keepAwake, tracks, wholeStick = m_stickTracks, libraryPath = m_sourceLibraryPath,
-         libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = analysisBackupOptions(),
+         libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = stickAnalysisOptions(),
          wholeStickAnalyses = analysesToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
             if (gate) {
@@ -969,6 +1044,7 @@ void MetadataBackupController::onSaveFinished()
         {"analysesDamaged", result.analyses.recordsDamaged},
         {"analysesLeftOut", result.analyses.recordsLeftOut},
         {"analysesChangedWhileRead", result.analyses.changedWhileRead},
+        {"analysisEngine1xNotKept", result.analyses.engine1xNotKept},
         {"analysisProblemCount", static_cast<int>(result.analyses.problems.size())},
         {"analysisProblems", analysisProblemsForPage(result.analyses.problems)},
         {"analysisError", result.analysisError},
@@ -978,6 +1054,9 @@ void MetadataBackupController::onSaveFinished()
         // asked. The scan's own lists live on catalogsUnreadable.
     };
     m_hasResult = true;
+    if (result.analyses.engine1xNotKept) {
+        qCWarning(lcMetadataBackup) << "beat grids and waveforms: the stick's Engine library is Engine 1.x, none kept";
+    }
     // Every problem named in the log; the page's summary gets the count and
     // the first few.
     for (const std::string &line : result.analyses.problems) {

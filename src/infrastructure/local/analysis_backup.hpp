@@ -44,8 +44,10 @@ namespace seabass::infrastructure::local
 // - Q1: the detailed and colour waveforms (a rekordbox track's .EXT and
 //   .2EX, most of the size) are kept unless the person turns them off.
 //   The .DAT (grid, overview) always is. Turned off, the record says so
-//   (BackedUpAnalysis::partsNotKept), and a restore puts back the .DAT and
-//   leaves the stick's .EXT and .2EX as they are, saying so.
+//   (BackedUpAnalysis::partsNotKept). A restore takes what it lacks from a
+//   fuller record of the same analysis (MetadataStore::analysisRecord());
+//   where there is none it puts back the .DAT and leaves the stick's .EXT
+//   and .2EX as they are, saying so.
 inline constexpr bool BackUpDetailedWaveformsByDefault = true;
 // - Q5 (review 5, D): a restore never leaves a track with two analyses
 //   mixed unsaid: where the stick has a file of the set (.EXT, .2EX,
@@ -54,6 +56,10 @@ inline constexpr bool BackUpDetailedWaveformsByDefault = true;
 //   record left out on purpose (Q1, F: partsNotKept): that one stays as
 //   the stick has it, and the restore says so.
 inline constexpr bool RefuseWhereBackupLacksAPart = true;
+//   And where that file is an .EXT made for another beat grid than the one
+//   put back, the restore is refused: two grids in one track. A working
+//   default, not a decision of Sebastian's (leavesTwoGrids()).
+inline constexpr bool RefuseTwoGridsInOneSet = true;
 // - Q6: a restore onto a track whose analysis files are gone writes the
 //   kept files without their cue lists, unless the cues go back in the
 //   same restore: a grid restore never brings cues back unasked.
@@ -88,6 +94,23 @@ inline constexpr bool SkipAnalysisFilesUnchangedSinceLastRun = true;
 // - F (review 12): an .EXT or .2EX that cannot be read is left out of the
 //   record and named; the .DAT is still kept.
 inline constexpr bool KeepTheDatWhereASiblingIsDamaged = true;
+// - The history of one audio file's analysis in one library on one stick
+//   (each stick has its own, decided 7 December 2026): the first
+//   record ever kept, always, and the newest record of each of this many
+//   other, different analyses seen last. An older analysis that returns is
+//   the newest again, not stored twice. Two records are the same analysis
+//   where only the DJ's own work in them differs (the cue lists, the row's
+//   tempo, key and grid lock), or where one lacks a part (the .EXT, the
+//   .2EX, Engine's overview file): neither a cue edit nor a poorer copy
+//   pushes an analysis out. Where the newest record of an analysis lacks a
+//   part an older one has, the fuller one is kept beside it.
+//   The same analysis for another audio size is a different one, since a
+//   restore takes only the size the stick has (Q8).
+inline constexpr int DifferentAnalysesKeptBesideTheFirst = 2;
+// - Which of those go first (a working assumption): Seabass's own grids, so
+//   that Analyse again run twice does not push out a grid the DJ made. The
+//   first record and the newest stay whoever made them.
+inline constexpr bool DropSeabassGridsFirst = true;
 
 // The biggest part a record may hold (a whole .EXT of an hour-long track is
 // a few MB). A file over it on the stick is not kept, and named.
@@ -132,6 +155,16 @@ struct BackedUpAnalysis
     // WAV of it) are one stored row: each keeps records of its own, and
     // each is compared with and put back from its own.
     std::string stickFile;
+    // The stick it was kept from (MetadataStore::stickKeyOf()), and its
+    // name then, for display. Each stick has a history of its own. "" in a
+    // record of before sticks were kept apart.
+    std::string stick;
+    std::string stickLabel;
+    // Whether the grid is one Seabass's own analysis made: the stick's
+    // analysis ledger has this grid's fingerprint for the track. nullopt
+    // where that is not known (the ledger cannot be read, or lists only
+    // part). Says who made it; not part of what makes a record different.
+    std::optional<bool> seabassGrid;
 
     friend bool operator==(const BackedUpAnalysis &, const BackedUpAnalysis &) = default;
 };
@@ -208,6 +241,15 @@ struct AnlzPutBackPlan
     std::vector<std::string> keptAsTheyAre;
     std::string refusal;
 };
+// Whether the .DAT `keptDat` put back beside the .EXT `ext` would leave two
+// beat grids in one set. By the .EXT's own grid (PQT2 names the first and
+// last beat, how many there are and the sum of all); where it has none, or
+// one of no beats, by
+// whether the .DAT there now (`datNow`) has another.
+bool leavesTwoGrids(const std::string &keptDat, const std::string &ext, const std::optional<std::string> &datNow);
+inline constexpr const char *TwoGridsRefusal =
+    "the backup has no detailed waveforms for it, and the ones on the stick are of another beat grid";
+
 // Plans putting `analysis` back on the set `analyzePath` names, reading
 // the stick, writing nothing. Each file the backup holds:
 // - where the stick has it: the backup's sections with the cue lists of
@@ -215,10 +257,12 @@ struct AnlzPutBackPlan
 //   are the DJ's, and its PPTH (the audio file's path) too (G): an export
 //   since may have moved the audio file;
 // - where it has not: the backup's file, its PPTH that of a file of the
-//   set the stick has, and its cue lists left out unless
+//   set the stick has (else the backup's .DAT's: the .EXT may come from an
+//   older record), and its cue lists left out unless
 //   `withKeptCueLists` (Q6).
 // - where the stick has a file the record left out on purpose
-//   (partsNotKept): not written, in keptAsTheyAre.
+//   (partsNotKept): not written, in keptAsTheyAre; refused where that
+//   would leave two grids (RefuseTwoGridsInOneSet).
 // Refused, nothing planned, where the stick has another file of the set
 // the backup has not (Q5), or the backup has no .DAT.
 AnlzPutBackPlan planAnlzPutBack(const std::filesystem::path &pioneerRoot, const std::string &analyzePath,

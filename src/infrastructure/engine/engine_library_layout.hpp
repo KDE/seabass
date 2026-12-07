@@ -28,6 +28,16 @@ inline std::filesystem::path engineLibraryPath(const std::filesystem::path &stic
     return stickRoot / EngineLibraryDir;
 }
 
+// Whether the stick's Engine library is Engine 1.x: m.db at the library
+// folder's top level and no Database2/m.db.
+inline bool hasOnlyEngine1x(const std::filesystem::path &stickRoot)
+{
+    std::error_code ec;
+    const std::filesystem::path library = engineLibraryPath(stickRoot);
+    return std::filesystem::is_regular_file(library / MainDbName, ec)
+           && !std::filesystem::is_regular_file(library / Database2Dir / MainDbName, ec);
+}
+
 inline std::filesystem::path engineMainDatabasePath(const std::filesystem::path &stickRoot)
 {
     return stickRoot / EngineLibraryDir / Database2Dir / MainDbName;

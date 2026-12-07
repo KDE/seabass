@@ -325,6 +325,45 @@ std::optional<BackedUpAnalysis> readEngineAnalysisForBackup(const fs::path &engi
     return readEngineAnalysisForBackup(rows, engineLibraryDir, trackId, audioBytes, error);
 }
 
+bool leavesTwoGrids(const std::string &keptDat, const std::string &ext, const std::optional<std::string> &datNow)
+{
+    constexpr std::uint32_t Pqtz = 0x5051545a;
+    constexpr std::uint32_t Pqt2 = 0x50515432;
+    // Both have 24 bytes before their first beat. PQTZ: a count at 20, then
+    // 8 bytes a beat. PQT2: the first and the last beat, the count, the sum
+    // of every field of every beat (anlz_builder.cpp).
+    constexpr std::size_t Beats = 24;
+    const auto u = [](const std::string &bytes, std::size_t at, std::size_t size) {
+        std::uint32_t value = 0;
+        for (std::size_t i = 0; i < size; ++i) {
+            value = (value << 8) | static_cast<unsigned char>(bytes[at + i]);
+        }
+        return value;
+    };
+    const auto bytesOf = [](const rekordbox::AnlzFile &file, std::uint32_t fourcc) {
+        const auto *section = sectionOf(file, fourcc);
+        return section ? std::string(section->rawBytes.begin(), section->rawBytes.end()) : std::string();
+    };
+    const auto kept = rekordbox::AnlzFile::fromBytes(keptDat, "the kept .DAT");
+    const std::string grid = bytesOf(kept, Pqtz);
+    const std::string extGrid = bytesOf(rekordbox::AnlzFile::fromBytes(ext, "the .EXT on the stick"), Pqt2);
+    const std::size_t count = grid.size() >= Beats ? u(grid, 20, 4) : 0;
+    if (count > 0 && count <= (grid.size() - Beats) / 8 && extGrid.size() >= Beats + 24
+        && u(extGrid, Beats + 16, 4) > 0) {
+        std::uint32_t sum = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t at = Beats + i * 8;
+            sum += u(grid, at, 2) + u(grid, at + 2, 2) + u(grid, at + 4, 4);
+        }
+        return extGrid.compare(Beats, 8, grid, Beats, 8) != 0
+               || extGrid.compare(Beats + 8, 8, grid, Beats + (count - 1) * 8, 8) != 0
+               || u(extGrid, Beats + 16, 4) != count || u(extGrid, Beats + 20, 4) != sum;
+    }
+    return datNow
+           && rekordbox::pqtzGridFingerprint(kept)
+                  != rekordbox::pqtzGridFingerprint(rekordbox::AnlzFile::fromBytes(*datNow, "the .DAT on the stick"));
+}
+
 AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &analyzePath,
                                 const BackedUpAnalysis &analysis, bool withKeptCueLists)
 {
@@ -343,6 +382,11 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
                                                     std::string(extension))
                                           != analysis.partsNotKept.end();
             if (leftOutOnPurpose) {
+                if (RefuseTwoGridsInOneSet && std::string(extension) == "EXT"
+                    && leavesTwoGrids(analysis.anlzFiles.at("DAT"), *current["EXT"], current["DAT"])) {
+                    plan.refusal = TwoGridsRefusal;
+                    return plan;
+                }
                 plan.keptAsTheyAre.push_back(extension);
             } else if (RefuseWhereBackupLacksAPart) {
                 plan.refusal = "the stick has its ." + std::string(extension)
@@ -355,6 +399,12 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
             if (const auto *ppth = sectionOf(file, Ppth)) {
                 ppthNow = *ppth;
             }
+        }
+    }
+    if (!ppthNow) {
+        const auto dat = rekordbox::AnlzFile::fromBytes(analysis.anlzFiles.at("DAT"), "the kept .DAT");
+        if (const auto *ppth = sectionOf(dat, Ppth)) {
+            ppthNow = *ppth;
         }
     }
     for (const char *extension : AnlzExtensions) {

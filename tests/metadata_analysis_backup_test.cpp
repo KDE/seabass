@@ -65,6 +65,10 @@
 //    size decides a skip; a set that changed while it was read is not
 //    kept; a sweep checks again under the lock; a file changed since a
 //    restore read it, or one that does not read back, fails the write.
+// 8. The history (the first analysis and the last two different ones, cue
+//    edits not counted), tables of version 1 migrated with their records,
+//    Seabass's own grids marked from the stick's analysis ledger, Engine
+//    1.x said once, and two runs writing one part at one moment.
 
 #include <sqlite3.h>
 
@@ -86,6 +90,8 @@
 #include <thread>
 #include <vector>
 
+#include <zlib.h>
+
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
@@ -96,11 +102,13 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
@@ -631,13 +639,45 @@ void reviewAnlzCases(const Stick &s, const std::string &library, const TwoRows &
         writeSet(s, path, originalSet);
     }
 
+    // Two grids told apart by the .EXT's own: a beat moved in the middle
+    // shows in PQT2's sum alone. A PQT2 of no beats says nothing.
+    if (kept.anlzFiles.count("EXT")) {
+        const auto changed = [](const std::string &bytes, std::uint32_t fourcc, const auto &change) {
+            auto file = AnlzFile::fromBytes(bytes, "a kept file");
+            bool found = false;
+            for (auto &section : file.sections) {
+                if (section.fourcc == fourcc) {
+                    change(section.rawBytes);
+                    found = true;
+                }
+            }
+            return found ? file.toBytes() : std::string();
+        };
+        const std::string &dat = kept.anlzFiles.at("DAT");
+        const std::string &ext = kept.anlzFiles.at("EXT");
+        const std::string moved = changed(dat, 0x5051545a, [](auto &raw) { raw[24 + 8 + 7] ^= 1; });
+        const std::string empty = changed(ext, 0x50515432, [](auto &raw) { std::fill(raw.begin() + 24, raw.begin() + 48, 0); });
+        if (!empty.empty()) {
+            check(!local::leavesTwoGrids(dat, ext, std::nullopt), library + ": a set's own .EXT is of its grid");
+            check(local::leavesTwoGrids(moved, ext, std::nullopt), library + ": a beat moved in the middle is another grid");
+            check(!local::leavesTwoGrids(dat, empty, dat) && local::leavesTwoGrids(dat, empty, moved),
+                  library + ": a PQT2 of no beats is none, and the .DAT tells");
+        }
+    }
+
     // 9 (second review). A record that left the .EXT out on purpose (it
-    // could not be read): put back, the stick's .EXT stays as it is.
+    // could not be read): put back under the stick's .EXT of the same grid,
+    // that stays as it is; under one of another grid, refused.
     {
         local::BackedUpAnalysis withoutExt = kept;
         withoutExt.anlzFiles.erase("EXT");
         withoutExt.partsNotKept = {"EXT"};
         replaceAnlzAnalysis(s, path, otherPath);
+        const auto refused = setOnStick(s, path);
+        check(local::planAnlzPutBack(s.pioneer, path, withoutExt, true).refusal == local::TwoGridsRefusal
+                  && !local::writeBackAnlzAnalysis(s.pioneer, path, withoutExt, &error) && setOnStick(s, path) == refused,
+              library + ": two grids in one set are refused, nothing written");
+        replaceFile(anlzFile(s, path, "EXT"), *originalSet.at("EXT"));
         const auto before = setOnStick(s, path);
         const auto plan = local::planAnlzPutBack(s.pioneer, path, withoutExt, true);
         check(plan.refusal.empty() && plan.keptAsTheyAre == std::vector<std::string>{"EXT"},
@@ -770,6 +810,24 @@ void storeCases(const Stick &s, const domain::Track &track, const local::BackedU
         another.audioBytes = 5678;
         check(store.storeAnalysis(row.id, another).added && store.analysisHistory(row.id, kept.library).size() == 2,
               "store: another size is another record");
+        // A restore takes only the size on the stick: the newest of that
+        // size comes first, and without one the newest.
+        const auto sizeFor = [&](std::uint64_t onStick) {
+            return store.analysisFor(row.id, kept.library, kept.stickFile, onStick, {}).analysis.audioBytes;
+        };
+        check(sizeFor(1234) == 1234 && sizeFor(5678) == 5678, "store: the record of the stick's audio size comes first");
+        check(sizeFor(99) == 5678 && sizeFor(0) == 5678, "store: with none of that size, the newest");
+        const auto found1234 = store.analysisRecordFor(row.id, kept.library, kept.stickFile, 1234, {});
+        check(found1234.id != 0 && store.analysisRecord(found1234.id).analysis.anlzFiles == kept.anlzFiles
+                  && store.analysisRecord(found1234.id).analysis.library == kept.library,
+              "store: a record read by its id");
+        check(store.analysisRecord(987654).status == local::MetadataStore::AnalysisLookup::Status::None,
+              "store: a record not there is None");
+        check(!found1234.contentSha.empty()
+                  && store.analysisRecord(found1234.id, found1234.contentSha).status == found()
+                  && store.analysisRecord(found1234.id, "another").status
+                         == local::MetadataStore::AnalysisLookup::Status::None,
+              "store: an id given out again is not the record it was");
         local::BackedUpAnalysis tempo = known;
         tempo.rowTempo = 12345;
         check(store.storeAnalysis(row.id, tempo).added, "store: another row tempo is another record");
@@ -955,6 +1013,598 @@ void storeCases(const Stick &s, const domain::Track &track, const local::BackedU
         check(beside == 0, "store: nothing moved aside");
     }
     (void)name;
+}
+
+// ---- the history, the mark, the tables' version 2 -------------------------
+
+// `kept` with the last byte of its grid (the last beat's time) raised by
+// `n`: another analysis.
+local::BackedUpAnalysis otherGrid(const local::BackedUpAnalysis &kept, int n)
+{
+    local::BackedUpAnalysis other = kept;
+    AnlzFile dat = AnlzFile::fromBytes(kept.anlzFiles.at("DAT"), "the .DAT");
+    for (auto &section : dat.sections) {
+        if (section.fourcc == 0x5051545A) {  // "PQTZ"
+            section.rawBytes.back() = static_cast<char>(section.rawBytes.back() + n);
+        }
+    }
+    other.anlzFiles["DAT"] = dat.toBytes();
+    return other;
+}
+
+// `kept` with `n` in a cue list of its .DAT: the DJ's edit, the same analysis.
+local::BackedUpAnalysis otherCues(const local::BackedUpAnalysis &kept, int n)
+{
+    local::BackedUpAnalysis other = kept;
+    AnlzFile dat = AnlzFile::fromBytes(kept.anlzFiles.at("DAT"), "the .DAT");
+    for (auto &section : dat.sections) {
+        if (infrastructure::rekordbox::isCueListSection(section.fourcc)) {
+            section.rawBytes.back() = static_cast<char>(section.rawBytes.back() + n);
+            break;
+        }
+    }
+    other.anlzFiles["DAT"] = dat.toBytes();
+    return other;
+}
+
+void historyCases(const Stick &s, const domain::Track &track, const local::BackedUpAnalysis &first)
+{
+    using List = std::vector<local::BackedUpAnalysis>;
+    const auto history = [&](local::MetadataStore &store, const StoredRow &row) {
+        List list;
+        for (const auto &one : store.analysisHistory(row.id, first.library)) {
+            check(one.status == found(), "history: every record kept reads back: " + one.error);
+            list.push_back(one.analysis);
+        }
+        return list;
+    };
+    const auto b = otherGrid(first, 1), c = otherGrid(first, 2), d = otherGrid(first, 3);
+    if (!require(!(b == first) && !(otherCues(first, 1) == first), "history: the variants differ")) {
+        return;
+    }
+    {
+        const StoredRow row = storeTrack(s, track, "history");
+        local::MetadataStore store(row.databasePath);
+        for (const auto &one : List{first, b, c}) {
+            store.storeAnalysis(row.id, one);
+        }
+        check(history(store, row) == List{c, b, first}, "history: the first and two more are all kept");
+        store.storeAnalysis(row.id, d);
+        check(history(store, row) == List{d, c, first},
+              "history: a fourth pushes out the oldest but the first (" + std::to_string(history(store, row).size())
+                  + " kept)");
+        store.storeAnalysis(row.id, c);
+        check(history(store, row) == List{c, d, first}, "history: one that returns is the newest, not stored twice");
+        check(!store.storeAnalysis(row.id, first).added && history(store, row) == List{first, c, d},
+              "history: the first that returns too, and the two others stay");
+        store.storeAnalysis(row.id, b);
+        check(history(store, row) == List{b, first, c}, "history: and it stays the first");
+        // The parts of the ones pushed out go with the sweep.
+        const int before = filesUnder(store.analysisDir());
+        const int swept = store.sweepAnalysisParts(std::chrono::seconds(0));
+        check(swept == 1 && filesUnder(store.analysisDir()) == before - 1,
+              "history: the part only the dropped record named is swept (" + std::to_string(swept) + ")");
+        check(history(store, row).size() == 3, "history: the rest still reads back");
+    }
+    // Cue edits, a row tempo set by hand: the same analysis, its newest
+    // state kept, nothing else pushed out.
+    {
+        const StoredRow row = storeTrack(s, track, "history-cues");
+        local::MetadataStore store(row.databasePath);
+        for (const auto &one : List{first, b, c}) {
+            store.storeAnalysis(row.id, one);
+        }
+        auto last = c;
+        for (int n = 1; n <= 4; ++n) {
+            last = otherCues(c, n);
+            last.rowTempo = 12000 + n;
+            store.storeAnalysis(row.id, last);
+        }
+        check(history(store, row) == List{last, b, first},
+              "history: four cue edits push no other analysis out (" + std::to_string(history(store, row).size())
+                  + " kept)");
+        const auto firstEdited = otherCues(first, 5);
+        store.storeAnalysis(row.id, otherCues(first, 4));
+        store.storeAnalysis(row.id, firstEdited);
+        check(history(store, row) == List{firstEdited, last, b, first},
+              "history: the first analysis with newer cues is kept beside the first record");
+    }
+    // Another audio size: a restore takes only its own, so each is kept.
+    {
+        const StoredRow row = storeTrack(s, track, "history-size");
+        local::MetadataStore store(row.databasePath);
+        List sizes;
+        for (int n = 1; n <= 3; ++n) {
+            sizes.push_back(first);
+            sizes.back().audioBytes = 1000 + n;
+            store.storeAnalysis(row.id, sizes.back());
+        }
+        check(history(store, row) == List{sizes[2], sizes[1], sizes[0]}, "history: one record per audio size");
+    }
+    // Each stick file, and each library, has a history of its own.
+    {
+        const StoredRow row = storeTrack(s, track, "history-files");
+        local::MetadataStore store(row.databasePath);
+        for (const char *file : {"contents/a.mp3", "contents/b.mp3"}) {
+            for (auto one : List{first, b, c}) {
+                one.stickFile = file;
+                store.storeAnalysis(row.id, one);
+            }
+        }
+        check(history(store, row).size() == 6, "history: two copies of a song keep three each");
+    }
+    // Tables of version 1 (as origin/master's 11803522 makes them) keep
+    // their records, and a history longer than it may be is cut on the
+    // next backup of that file, cue edits told apart there too.
+    {
+        const StoredRow row = storeTrack(s, track, "tables-1");
+        fs::path dir;
+        {
+            local::MetadataStore store(row.databasePath);
+            dir = store.analysisDir();
+            store.storeAnalysis(row.id, first);
+            store.storeAnalysis(row.id, b);
+        }
+        sqlExec(row.databasePath, "UPDATE beat_grid_tables_version SET version = 1;");
+        // The tables as origin/master's 11803522 makes them.
+        check(sqlExec(row.databasePath,
+                      "CREATE TABLE analyses_1 (id INTEGER PRIMARY KEY, track_id INTEGER NOT NULL REFERENCES tracks(id) "
+                      "ON DELETE CASCADE, library TEXT NOT NULL, content_sha TEXT NOT NULL, audio_bytes INTEGER NOT NULL "
+                      "DEFAULT 0, row_tempo INTEGER, engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0, source_stamp "
+                      "TEXT NOT NULL DEFAULT '', parts_not_kept TEXT NOT NULL DEFAULT '', stick_file TEXT NOT NULL "
+                      "DEFAULT '', first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, seen_order INTEGER NOT NULL, "
+                      "UNIQUE (track_id, library, stick_file, content_sha, audio_bytes));"
+                      "INSERT INTO analyses_1 SELECT id, track_id, library, content_sha, audio_bytes, row_tempo, "
+                      "engine_rekordbox_timeline, source_stamp, parts_not_kept, stick_file, first_seen, last_seen, "
+                      "seen_order FROM analyses; DROP TABLE analyses; ALTER TABLE analyses_1 RENAME TO analyses;"
+                      "CREATE INDEX analyses_by_track ON analyses(track_id, library, seen_order);"),
+              "tables 1: as they were");
+        local::MetadataStore store(row.databasePath);
+        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "2", "tables 1: now at 2");
+        check(history(store, row) == List{b, first}, "tables 1: the records are still there");
+        store.storeAnalysis(row.id, otherCues(b, 1));
+        store.storeAnalysis(row.id, otherCues(b, 2));
+        store.storeAnalysis(row.id, c);
+        check(history(store, row) == List{c, otherCues(b, 2), first},
+              "tables 1: a record from before is told by its analysis too ("
+                  + std::to_string(history(store, row).size()) + " kept)");
+        check(sqlText(row.databasePath, "SELECT COUNT(*) FROM analyses WHERE analysis_sha = ''") == "0",
+              "tables 1: what was worked out for it is stored");
+    }
+    // A record of version 1 whose analysis was worked out once, damaged
+    // later: still the same analysis, so nothing is pushed out for it.
+    {
+        const StoredRow row = storeTrack(s, track, "tables-1-damaged");
+        local::MetadataStore store(row.databasePath);
+        const auto edited = otherCues(first, 1);
+        for (const auto &one : List{first, b, edited}) {
+            store.storeAnalysis(row.id, one);
+        }
+        check(sqlExec(row.databasePath, "UPDATE analyses SET analysis_sha = '', seabass_grid = NULL;"),
+              "tables 1, damaged: as version 1 kept them");
+        store.storeAnalysis(row.id, c);
+        const std::string sha = sqlText(row.databasePath,
+                                        "SELECT sha FROM analysis_parts WHERE name = 'DAT' AND analysis_id = (SELECT id "
+                                        "FROM analyses ORDER BY id LIMIT 1 OFFSET 2)");
+        check(fs::remove(store.analysisDir() / sha.substr(0, 2) / (sha + ".z")), "tables 1, damaged: a part gone");
+        store.storeAnalysis(row.id, otherCues(c, 1));
+        check(sqlText(row.databasePath, "SELECT COUNT(*) FROM analyses") == "4"
+                  && store.analysisHistory(row.id, first.library)[2].analysis == b,
+              "tables 1, damaged: no other analysis pushed out ("
+                  + sqlText(row.databasePath, "SELECT COUNT(*) FROM analyses") + " kept)");
+    }
+    // The same analysis with a file less (the detailed waveforms switched
+    // off, an .EXT that cannot be read) is no analysis of its own: it
+    // pushes none out, and the fuller record stays beside it.
+    {
+        const StoredRow row = storeTrack(s, track, "history-poorer");
+        local::MetadataStore store(row.databasePath);
+        for (const auto &one : List{first, b, c}) {
+            store.storeAnalysis(row.id, one);
+        }
+        const auto without = [](local::BackedUpAnalysis one, bool onPurpose) {
+            one.anlzFiles.erase("EXT");
+            if (onPurpose) {
+                one.anlzFiles.erase("2EX");
+                one.partsNotKept = {"EXT", "2EX"};
+            }
+            return one;
+        };
+        check(c.anlzFiles.count("EXT") && c.anlzFiles.count("2EX"), "history: the set has its detailed waveforms");
+        for (const bool onPurpose : {false, true}) {
+            const auto poorer = without(c, onPurpose);
+            store.storeAnalysis(row.id, poorer);
+            check(history(store, row) == List{poorer, c, b, first},
+                  "history: a poorer copy pushes no other grid out, the fuller one stays ("
+                      + std::to_string(history(store, row).size()) + " kept)");
+        }
+        // A restore takes what a record lacks from a fuller one, of the
+        // same analysis, audio size and stick only.
+        {
+            const auto completed = [&](const std::string &name, const local::BackedUpAnalysis &fuller) {
+                const StoredRow stored = storeTrack(s, track, name);
+                local::MetadataStore other(stored.databasePath);
+                auto poor = without(otherCues(c, 1), true);
+                poor.audioBytes = 1000;
+                poor.stick = "A";
+                other.storeAnalysis(stored.id, fuller);
+                other.storeAnalysis(stored.id, poor);
+                const auto record = other.analysisRecordFor(stored.id, poor.library, poor.stickFile, 1000, {});
+                return record.completed && other.analysisRecord(record.id).analysis.anlzFiles.count("EXT") != 0;
+            };
+            auto fuller = c;
+            fuller.audioBytes = 1000;
+            fuller.stick = "A";
+            check(completed("fuller-same", fuller), "fuller: the same analysis completes it");
+            auto size = fuller;
+            size.audioBytes = 1001;
+            check(!completed("fuller-size", size), "fuller: not one of another audio size");
+            auto stick = fuller;
+            stick.stick = "B";
+            check(!completed("fuller-stick", stick), "fuller: not another stick's");
+            auto analysis = b;
+            analysis.audioBytes = 1000;
+            analysis.stick = "A";
+            check(analysis.anlzFiles.count("EXT") && !completed("fuller-analysis", analysis),
+                  "fuller: not another analysis");
+        }
+        const auto poorerEdited = without(otherCues(c, 1), true);
+        store.storeAnalysis(row.id, poorerEdited);
+        check(history(store, row) == List{poorerEdited, c, b, first}, "history: one poorer copy, the newest");
+        const auto fullAgain = otherCues(c, 2);
+        store.storeAnalysis(row.id, fullAgain);
+        check(history(store, row) == List{fullAgain, b, first}, "history: the whole set again takes both their places");
+    }
+    // Each stick has a history of its own: B's grids for the same file
+    // push none of A's out, and each stick's is found from any other.
+    {
+        const auto on = [](local::BackedUpAnalysis one, const std::string &stick) {
+            one.stick = stick;
+            one.stickLabel = "label " + stick;
+            one.audioBytes = 1000;
+            return one;
+        };
+        const StoredRow row = storeTrack(s, track, "history-sticks");
+        local::MetadataStore store(row.databasePath);
+        auto unlabelled = first;
+        unlabelled.audioBytes = 1000;
+        for (const auto &one : List{unlabelled, on(first, "A"), on(b, "A")}) {
+            store.storeAnalysis(row.id, one);
+        }
+        const int parts = filesUnder(store.analysisDir());
+        store.storeAnalysis(row.id, on(b, "B"));
+        check(filesUnder(store.analysisDir()) == parts, "sticks: the same analysis of another stick takes no space");
+        for (const auto &one : List{on(c, "B"), on(d, "B"), on(otherGrid(first, 4), "B")}) {
+            store.storeAnalysis(row.id, one);
+        }
+        using From = local::MetadataStore::AnalysisFrom;
+        const auto from = [&](const From &whose) {
+            return store.analysisFor(row.id, first.library, first.stickFile, 1000, {}, whose).analysis;
+        };
+        check(from({"A", {}}) == on(b, "A"), "sticks: A's grid is still there, and A gets its own");
+        check(history(store, row).size() == 6,
+              "sticks: each history is its own (" + std::to_string(history(store, row).size()) + " kept)");
+        check(from({"C", {}}) == on(otherGrid(first, 4), "B"), "sticks: a new stick gets the newest of any");
+        check(from({"C", "A"}) == on(b, "A") && from({"B", "A"}) == on(b, "A"),
+              "sticks: and a lost stick's when asked for it");
+        check(from({"C", ""}) == unlabelled, "sticks: one kept before sticks were told apart is still there");
+        store.storeAnalysis(row.id, on(first, "C"));
+        check(from({"C", {}}) == on(first, "C") && from({"C", "A"}) == on(b, "A"),
+              "sticks: the same once the new stick is backed up itself");
+        auto otherSize = on(first, "D");
+        otherSize.audioBytes = 1001;
+        store.storeAnalysis(row.id, otherSize);
+        check(from({"D", {}}) == on(first, "C"), "sticks: its own for another audio size does not stand in the way");
+        const auto sticks = store.analysisSticks();
+        check(sticks.size() == 5 && sticks.front().key == "D" && sticks.front().label == "label D"
+                  && sticks.back().key.empty() && !sticks.back().lastSeen.empty(),
+              "sticks: all of them listed, the last backed up first (" + std::to_string(sticks.size()) + ")");
+        check(local::MetadataStore::stickKeyOf("uuid", "/media/X") == "uuid"
+                  && !local::MetadataStore::stickKeyOf("", "/media/X").empty(),
+              "sticks: one without an identity has a history too");
+        // "/" stands for a Windows drive: a root without a file name.
+        const auto unidentified = [](const char *root) { return local::MetadataStore::stickKeyOf("", root); };
+        check(unidentified("/media/X/") == unidentified("/media/X") && unidentified("/") != "unidentified:"
+                  && unidentified("/") != unidentified("/media/X"),
+              "sticks: one at a drive's root goes by the drive: " + unidentified("/"));
+    }
+    // The audio file's path in the set (PPTH) is no part of the analysis.
+    {
+        auto moved = c;
+        AnlzFile dat = AnlzFile::fromBytes(c.anlzFiles.at("DAT"), "the .DAT");
+        for (auto &section : dat.sections) {
+            if (section.fourcc == 0x50505448) {  // "PPTH"
+                section.rawBytes.back() = static_cast<char>(section.rawBytes.back() + 1);
+            }
+        }
+        moved.anlzFiles["DAT"] = dat.toBytes();
+        const StoredRow row = storeTrack(s, track, "history-ppth");
+        local::MetadataStore store(row.databasePath);
+        for (const auto &one : List{first, b, c, moved}) {
+            store.storeAnalysis(row.id, one);
+        }
+        check(!(moved == c) && history(store, row) == List{moved, b, first}, "history: another PPTH, the same analysis");
+    }
+    // Seabass's own grids go before any other; the first and the newest
+    // always stay.
+    {
+        const auto seabass = [](local::BackedUpAnalysis one) {
+            one.seabassGrid = true;
+            return one;
+        };
+        const StoredRow row = storeTrack(s, track, "history-seabass");
+        local::MetadataStore store(row.databasePath);
+        const auto own1 = seabass(c), own2 = seabass(d), own3 = seabass(otherGrid(first, 4));
+        for (const auto &one : List{first, b, own1, own2}) {
+            store.storeAnalysis(row.id, one);
+        }
+        check(history(store, row) == List{own2, b, first},
+              "history: two of Seabass's grids do not push out the DJ's");
+        store.storeAnalysis(row.id, first);
+        store.storeAnalysis(row.id, own3);
+        check(history(store, row) == List{own3, first, b}, "history: the newest stays though it is Seabass's");
+        // A true mark stays with the grid: on the same record seen again
+        // without one, and on the grid's next record.
+        auto unmarked = own3;
+        unmarked.seabassGrid = false;
+        store.storeAnalysis(row.id, unmarked);
+        check(history(store, row).front().seabassGrid == true, "history: the record seen again keeps its mark");
+        auto edited = otherCues(own3, 1);
+        for (const std::optional<bool> mark : {std::optional<bool>(false), std::optional<bool>()}) {
+            edited = otherCues(edited, 1);
+            edited.seabassGrid = mark;
+            store.storeAnalysis(row.id, edited);
+            check(history(store, row).size() == 3 && history(store, row).front().seabassGrid == true,
+                  "history: a cue edit takes the grid's mark over");
+        }
+    }
+    // Engine's rows.
+    {
+        const auto blob = [](const std::string &bytes, int level) {
+            uLongf size = compressBound(static_cast<uLong>(bytes.size()));
+            std::string packed(size, '\0');
+            compress2(reinterpret_cast<Bytef *>(packed.data()), &size, reinterpret_cast<const Bytef *>(bytes.data()),
+                      static_cast<uLong>(bytes.size()), level);
+            packed.resize(size);
+            const auto n = static_cast<std::uint32_t>(bytes.size());
+            return application::EngineSqlValue::ofBlob(
+                std::string{static_cast<char>(n >> 24), static_cast<char>(n >> 16), static_cast<char>(n >> 8),
+                            static_cast<char>(n)}
+                + packed);
+        };
+        const auto row = [&](char grid) {
+            local::BackedUpAnalysis one;
+            one.library = local::AnalysisLibraryEngine;
+            one.audioBytes = 1000;
+            one.engineColumns.emplace();
+            one.engineColumns->beatData = blob(std::string(400, grid), 1);
+            one.engineColumns->trackData = blob(std::string(28, 't'), 1);
+            one.engineColumns->bpmAnalyzed = application::EngineSqlValue::ofReal(120.0);
+            one.engineColumns->overviewFile = std::string(100, 'o');
+            return one;
+        };
+        const auto after = [&](const std::string &name, const List &list) {
+            const StoredRow stored = storeTrack(s, track, name);
+            local::MetadataStore store(stored.databasePath);
+            for (const auto &one : list) {
+                store.storeAnalysis(stored.id, one);
+            }
+            List kept;
+            for (const auto &one : store.analysisHistory(stored.id, local::AnalysisLibraryEngine)) {
+                kept.push_back(one.analysis);
+            }
+            return kept;
+        };
+        const auto ea = row('a'), eb = row('b'), ec = row('c');
+        auto marked = eb;
+        marked.engineOnRekordboxTimeline = true;
+        check(after("history-engine-mark", {ea, marked, eb}) == List{eb, marked, ea},
+              "history, Engine: the same beats on another timeline are another analysis");
+        auto poorer = ec;
+        poorer.engineColumns->overviewFile.reset();
+        check(after("history-engine-overview", {ea, eb, ec, poorer}) == List{poorer, ec, eb, ea},
+              "history, Engine: without its overview file it pushes nothing out");
+        {
+            const StoredRow stored = storeTrack(s, track, "history-engine-completed");
+            local::MetadataStore store(stored.databasePath);
+            store.storeAnalysis(stored.id, ec);
+            store.storeAnalysis(stored.id, poorer);
+            const auto given = store.analysisFor(stored.id, local::AnalysisLibraryEngine);
+            check(given.analysis.engineColumns
+                      && given.analysis.engineColumns->overviewFile == ec.engineColumns->overviewFile,
+                  "history, Engine: a restore takes the overview file from the fuller record");
+        }
+        auto djs = ec;
+        djs.engineColumns->bpm = application::EngineSqlValue::ofReal(60.0);
+        djs.engineColumns->key = application::EngineSqlValue::ofInteger(7);
+        djs.engineColumns->isBeatGridLocked = application::EngineSqlValue::ofInteger(1);
+        check(after("history-engine-dj", {ea, eb, ec, djs}) == List{djs, eb, ea},
+              "history, Engine: the DJ's bpm, key and lock make no other analysis");
+        auto packed = ec;
+        packed.engineColumns->beatData = blob(std::string(400, 'c'), 0);
+        check(!(packed == ec) && after("history-engine-packed", {ea, eb, ec, packed}) == List{packed, eb, ea},
+              "history, Engine: the same beats packed another way are the same analysis");
+    }
+}
+
+// Two runs writing one part at one moment: each takes away only its own.
+void partTimeCases(const Stick &s, const domain::Track &track, const local::BackedUpAnalysis &kept)
+{
+    using Run = local::MetadataStore::AnalysisRun;
+    const StoredRow row = storeTrack(s, track, "part-times");
+    local::MetadataStore store(row.databasePath);
+    local::MetadataStore another(row.databasePath);
+    // Another run finds the part right after the rename and touches it: the
+    // run that wrote it, given up, leaves it.
+    {
+        fs::path part;
+        Run::setPartHookForTests([&](const fs::path &path, bool moved) {
+            if (moved) {
+                part = path;
+                fs::last_write_time(path, fs::file_time_type::clock::now() + std::chrono::seconds(5));
+            }
+        });
+        {
+            Run run(store);
+            run.add(row.id, kept);
+        }
+        Run::setPartHookForTests({});
+        check(!part.empty() && fs::exists(part), "part times: a part another run touched after the rename stays");
+        store.sweepAnalysisParts(std::chrono::seconds(-60));
+    }
+    // Two runs write the same new part in one tick of the filesystem's
+    // clock; the second is given up, and leaves the first's.
+    int taken = 0;
+    // A file's own time is the kernel's last tick, up to milliseconds
+    // behind the clock and the same for both; a part is given the clock's.
+    int ticks = 0;
+    for (int round = 0; round < 40; ++round) {
+        local::BackedUpAnalysis small;
+        small.library = kept.library;
+        small.anlzFiles["DAT"] = "round " + std::to_string(round);
+        Run first(store);
+        std::optional<Run> second(std::in_place, another);
+        fs::path part;
+        Run::setPartHookForTests([&](const fs::path &path, bool moved) {
+            if (!moved && part.empty()) {
+                part = path;
+                second->add(row.id, small);
+            }
+        });
+        const auto before = fs::file_time_type::clock::now() - std::chrono::microseconds(1);
+        first.add(row.id, small);
+        std::error_code ec;
+        ticks += infrastructure::lastWriteTime(part, ec) < before;
+        Run::setPartHookForTests({});
+        second.reset();
+        // Not committed: 40 flushes of the disk would say nothing more.
+        taken += part.empty() || !fs::exists(part);
+    }
+    check(taken == 0, "part times: a run given up never takes a part another wrote at the same moment ("
+                          + std::to_string(taken) + " of 40 taken)");
+    check(ticks == 0, "part times: a part has the clock's time, not the kernel's last tick (" + std::to_string(ticks)
+                          + " of 40 have the tick)");
+}
+
+// Seabass's own grids, from the stick's analysis ledger.
+void writeLedger(const Stick &s, const domain::Track &track, const std::string &rekordboxGrid,
+                 const std::string &engineGrid)
+{
+    local::AnalysisLedgerEntry entry;
+    entry.pathKey = local::MetadataStore::stickFileOf(track.filePath, s.root);
+    entry.libraryVersion = "test";
+    entry.tempoMin = "70.00";
+    entry.tempoMax = "175.00";
+    entry.rekordboxGrid = rekordboxGrid;
+    entry.engineGrid = engineGrid;
+    std::string error;
+    check(local::writeAnalysisLedger(s.root, {{entry.pathKey, entry}}, [](const std::string &) {}, &error),
+          "mark: the ledger written: " + error);
+}
+
+void markCases(const Stick &s, domain::Track track, const std::string &library, const std::string &grid)
+{
+    const std::string what = "mark, " + library + ": ";
+    const bool engine = library == local::AnalysisLibraryEngine;
+    const std::string other(64, 'a');
+    application::NullProgressReporter progress;
+    application::CancellationToken cancel;
+    local::AnalysisBackupOptions options;
+    const fs::path ledger = s.root / "Seabass" / "analysis.tsv.gz";
+    const auto run = [&](local::MetadataStore &store, const StoredRow &row) {
+        return local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    };
+    const auto mark = [&](local::MetadataStore &store, const StoredRow &row) {
+        return store.analysisFor(row.id, library).analysis.seabassGrid;
+    };
+    if (!require(grid.size() == 64, what + "the grid has a fingerprint")) {
+        return;
+    }
+    const auto write = [&](const std::string &own) {
+        // The other library's fingerprint is never this one's.
+        writeLedger(s, track, engine ? other : own, engine ? own : other);
+    };
+    {
+        const StoredRow row = storeTrack(s, track, "mark-" + library);
+        local::MetadataStore store(row.databasePath);
+        fs::remove(ledger);
+        check(run(store, row).analysesAdded == 1 && !mark(store, row).has_value(),
+              what + "no ledger on the stick: not known");
+        write(other);
+        check(run(store, row).analysesUnchanged == 1 && mark(store, row) != true, what + "another grid's fingerprint");
+        write(grid);
+        auto summary = run(store, row);
+        check(summary.analysesRead == 1 && summary.analysesAdded == 0 && mark(store, row) == true,
+              what + "the ledger names the grid: the record is marked, no new one");
+        check(run(store, row).analysesUnchanged == 1, what + "and then skipped");
+        fs::remove(ledger);
+        check(run(store, row).analysesUnchanged == 1 && mark(store, row) == true,
+              what + "the ledger gone: the same grid is still Seabass's, nothing pending");
+    }
+    {
+        const StoredRow row = storeTrack(s, track, "mark-unknown-" + library);
+        local::MetadataStore store(row.databasePath);
+        std::string error;
+        check(local::writeAnalysisLedger(s.root, {}, [](const std::string &) {}, &error, "20261127T140300Z"),
+              what + "a ledger without the track, started after one was lost: " + error);
+        run(store, row);
+        check(store.analysisFor(row.id, library).status == found() && !mark(store, row),
+              what + "a ledger that lists only part says nothing of a grid it does not name");
+        std::ofstream(ledger, std::ios::binary | std::ios::trunc) << "not a ledger";
+        auto summary = run(store, row);
+        check(summary.analysesUnchanged == 1 && !mark(store, row), what + "nor does a damaged one");
+        fs::remove(ledger);
+        check(run(store, row).analysesUnchanged == 1, what + "an unknown mark alone pends nothing");
+    }
+    {
+        const StoredRow row = storeTrack(s, track, "mark-other-" + library);
+        local::MetadataStore store(row.databasePath);
+        write(other);
+        check(run(store, row).analysesAdded == 1 && mark(store, row) == false,
+              what + "a ledger that names another grid: not Seabass's");
+        check(run(store, row).analysesUnchanged == 1, what + "and nothing pending");
+    }
+    {
+        const StoredRow row = storeTrack(s, track, "mark-new-" + library);
+        local::MetadataStore store(row.databasePath);
+        write(grid);
+        check(run(store, row).analysesAdded == 1 && mark(store, row) == true, what + "kept with its mark at once");
+    }
+    fs::remove(ledger);
+}
+
+// A stick with an Engine 1.x library (m.db at the library folder's top, no
+// Database2): nothing of it kept, said once, the rekordbox side kept.
+void engine1xCases(const Stick &s, domain::Track track)
+{
+    track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, track.analysisFile, 120.0},
+                         {local::AnalysisLibraryEngine, "1", {}, {}, 0.0}};
+    application::NullProgressReporter progress;
+    application::CancellationToken cancel;
+    const local::AnalysisBackupOptions options;
+    const fs::path engine2 = s.engine / "Database2";
+    const fs::path aside = s.root / "Database2-aside";
+    const fs::path m1 = s.engine / "m.db";
+    const auto run = [&](const std::string &name) {
+        const StoredRow row = storeTrack(s, track, name);
+        local::MetadataStore store(row.databasePath);
+        return local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    };
+    const bool had = fs::exists(m1);
+    fs::rename(engine2, aside);
+    if (!had) {
+        std::ofstream(m1) << "an Engine 1.x database";
+    }
+    auto summary = run("engine-1x");
+    check(summary.engine1xNotKept, "engine 1.x: the run says nothing of it is kept");
+    check(summary.analysesAdded == 1 && summary.problems.empty(), "engine 1.x: the rekordbox side is, with no problem");
+    fs::remove(m1);
+    check(!run("engine-none").engine1xNotKept, "engine 1.x: not said where there is no Engine library");
+    fs::rename(aside, engine2);
+    std::ofstream(m1) << "an Engine 1.x database";
+    track.catalogRows.pop_back();
+    check(!run("engine-both").engine1xNotKept, "engine 1.x: nor beside a Database2, which is the library read");
+    fs::remove(m1);
 }
 
 // The third review's run cases (#149).
@@ -1321,13 +1971,13 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         }
         check(sqlText(row.databasePath, "SELECT COUNT(*) FROM analyses WHERE content_sha = 'old'") == "0",
               "old tables: the earlier build's records went with them");
-        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "1",
+        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "2",
               "old tables: the tables are at their version");
         check(sqlText(row.databasePath, "SELECT version FROM schema_version") == "4", "old tables: the store at 4");
     }
 
     // Fifth review, item 2. A store whose tables a newer Seabass made
-    // (version 2) is left as it is: nothing dropped, read, written or
+    // (version 3) is left as it is: nothing dropped, read, written or
     // swept, the run says why, and the record is still there for the
     // newer Seabass.
     {
@@ -1356,7 +2006,7 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         const std::vector<std::string> partsBefore = partFiles();
         const std::string recordsBefore = sqlText(row.databasePath, "SELECT id, content_sha FROM analyses ORDER BY id");
         check(!partsBefore.empty() && !recordsBefore.empty()
-                  && sqlExec(row.databasePath, "UPDATE beat_grid_tables_version SET version = 2"),
+                  && sqlExec(row.databasePath, "UPDATE beat_grid_tables_version SET version = 3"),
               "newer tables: the tables marked as a newer Seabass's");
         try {
             local::MetadataStore store(row.databasePath);
@@ -1378,20 +2028,20 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         } catch (const std::exception &e) {
             check(false, std::string("newer tables: the store does not open: ") + e.what());
         }
-        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "2",
-              "newer tables: still at 2");
+        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "3",
+              "newer tables: still at 3");
         check(sqlText(row.databasePath, "SELECT id, content_sha FROM analyses ORDER BY id") == recordsBefore,
               "newer tables: the records untouched");
         check(partFiles() == partsBefore, "newer tables: every part file still there");
         // As the newer Seabass reads it (the same shape here): Found.
-        check(sqlExec(row.databasePath, "UPDATE beat_grid_tables_version SET version = 1"), "newer tables: read back");
+        check(sqlExec(row.databasePath, "UPDATE beat_grid_tables_version SET version = 2"), "newer tables: read back");
         local::MetadataStore store(row.databasePath);
         check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox).status == found(),
               "newer tables: the record is still Found");
     }
 
     // Sixth review, items 1 and 2. A newer Seabass's tables of another
-    // shape than this build's (version 3: the parts table renamed, an
+    // shape than this build's (version 4: the parts table renamed, an
     // index dropped, a column dropped): opened without a table or index
     // made on them, nothing swept, and no part written by add() either.
     {
@@ -1420,7 +2070,7 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         check(sqlExec(row.databasePath, "ALTER TABLE analysis_parts RENAME TO analysis_parts_v3; "
                                         "DROP INDEX analyses_by_track; "
                                         "ALTER TABLE analyses DROP COLUMN parts_not_kept; "
-                                        "UPDATE beat_grid_tables_version SET version = 3;"),
+                                        "UPDATE beat_grid_tables_version SET version = 4;"),
               "newer shape: the tables as a newer Seabass might have them");
         const std::string schema = "SELECT type || ' ' || name FROM sqlite_master ORDER BY type, name";
         const std::string schemaBefore = sqlText(row.databasePath, schema);
@@ -1461,8 +2111,8 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         check(sqlText(row.databasePath, partsRows) == partRowsBefore && !partRowsBefore.empty(),
               "newer shape: the parts' rows untouched");
         check(partFiles() == partsBefore, "newer shape: every part file still there, none added");
-        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "3",
-              "newer shape: still at 3");
+        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "4",
+              "newer shape: still at 4");
     }
 }
 
@@ -1576,6 +2226,41 @@ void runCases(const Stick &s, const TwoRows &pick)
     summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, options, progress, cancel);
     check(summary.analysesUnchanged == 2 && summary.analysesRead == 0,
           "run: and a second run with them off skips what did not change");
+    // Turned off over records that have them: nothing to keep again. Turned
+    // on over one that has not: kept.
+    {
+        const StoredRow on = storeTrack(s, track, "run-on-off");
+        local::MetadataStore store2(on.databasePath);
+        local::AnalysisBackupOptions with;
+        local::AnalysisBackupOptions without;
+        without.detailedWaveforms = false;
+        local::backUpAnalyses(store2, {track}, {on.id}, s.root, with, progress, cancel);
+        summary = local::backUpAnalyses(store2, {track}, {on.id}, s.root, without, progress, cancel);
+        check(summary.analysesUnchanged == 2 && summary.analysesRead == 0,
+              "run: the detailed waveforms turned off over a record with them: nothing to keep again ("
+                  + std::to_string(summary.analysesRead) + " read)");
+        summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, with, progress, cancel);
+        check(summary.analysesAdded == 2, "run: turned on over a record without them: kept");
+        // The cost, for tracks not stored yet too; two rows of one set once.
+        with.countOnly = true;
+        without.countOnly = true;
+        domain::Track twice = track;
+        twice.catalogRows.push_back(twice.catalogRows.front());
+        std::uint64_t bytes = 0;
+        for (const std::string &set : {pick.track.analysisFile, pick.other.analysisFile}) {
+            for (const char *extension : {"EXT", "2EX"}) {
+                std::error_code sizeEc;
+                const auto size = fs::file_size(anlzFile(s, set, extension), sizeEc);
+                bytes += sizeEc ? 0 : size;
+            }
+        }
+        for (const auto &one : {with, without}) {
+            summary = local::backUpAnalyses(store2, {twice}, {0}, s.root, one, progress, cancel);
+            check(bytes > 0 && summary.detailedBytesOnStick == bytes,
+                  "run: what the detailed waveforms take on the stick ("
+                      + std::to_string(summary.detailedBytesOnStick) + " of " + std::to_string(bytes) + ")");
+        }
+    }
     options.analyses = false;
     summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, options, progress, cancel);
     check(summary.analysesRead == 0 && summary.tracks == 0, "run: the analyses switched off read nothing");
@@ -1738,8 +2423,17 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
     // Back to the original for what follows.
     check(local::writeBackAnlzAnalysis(s.pioneer, analyzePath, *kept, &error), library + ": back again: " + error);
 
+    {
+        domain::Track marked = track;
+        marked.catalogRows = {{library, track.sourceId, {}, analyzePath, 120.0}};
+        markCases(s, marked, library,
+                  infrastructure::rekordbox::pqtzGridFingerprint(AnlzFile::fromBytes(kept->anlzFiles.at("DAT"), "")));
+    }
     reviewAnlzCases(s, library, *pick, row, *kept);
     if (library == local::AnalysisLibraryRekordbox) {
+        historyCases(s, track, *kept);
+        partTimeCases(s, track, *kept);
+        engine1xCases(s, track);
         storeCases(s, track, *kept);
         runCases(s, *pick);
         thirdReviewRunCases(s, *pick);
@@ -2002,6 +2696,12 @@ void engineCases(const fs::path &fixture)
         summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
         check(summary.changedWhileRead == 0 && summary.analysesAdded == 1,
               "engine run: and is kept on the next run");
+        std::string grid;
+        {
+            infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(s.engine));
+            grid = writer.gridFingerprintOf(std::to_string(id));
+        }
+        markCases(s, engineTrack, local::AnalysisLibraryEngine, grid);
     }
 }
 

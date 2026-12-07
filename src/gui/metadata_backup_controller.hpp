@@ -157,6 +157,11 @@ struct MetadataBackupScanResult
     // does not hold as the stick has them (#149): a Save keeps them, even
     // with nothing else staged.
     int analysesToKeep = 0;
+    // Whether the analyses are backed up at all, and what they cost
+    // (the properties of the same names).
+    bool backsUpAnalyses = false;
+    qint64 detailedWaveformBytes = 0;
+    qint64 analysisBytes = 0;
     QStringList catalogsRead;
     QStringList catalogsUnreadable;
     QString errorMessage;
@@ -260,6 +265,14 @@ class MetadataBackupController : public QObject
     // Stored tracks whose beat grids and waveforms a Save would keep (#149),
     // staged by every scan; part of pendingCount while staged.
     Q_PROPERTY(int analysesToKeep READ analysesToKeep NOTIFY selectionChanged)
+    // The switch for rekordbox's detailed waveforms (the .EXT and .2EX),
+    // a setting, on by default; read with its cost: what they take on the
+    // stick, and what beat grids and waveforms take in the backup now.
+    // Not offered where no stick is shown, or the analyses are off.
+    Q_PROPERTY(bool detailedWaveformsOffered READ detailedWaveformsOffered NOTIFY analysisChanged)
+    Q_PROPERTY(bool detailedWaveforms READ detailedWaveforms WRITE setDetailedWaveforms NOTIFY detailedWaveformsChanged)
+    Q_PROPERTY(qint64 detailedWaveformBytes READ detailedWaveformBytes NOTIFY analysisChanged)
+    Q_PROPERTY(qint64 analysisBytes READ analysisBytes NOTIFY analysisChanged)
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY selectionChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY selectionChanged)
     Q_PROPERTY(QString state READ state NOTIFY busyChanged)
@@ -275,7 +288,7 @@ public:
     ~MetadataBackupController() override;
 
     // A scan outstanding (see AsyncRequest) or a save running.
-    bool busy() const { return m_scan.busy() || m_saving; }
+    bool busy() const { return m_scan.busy() || m_recount.busy() || m_saving; }
     bool refreshing() const { return m_refreshingAfterSave && m_scan.busy() && !m_saving; }
     int progressCurrent() const { return m_progressCurrent; }
     int progressTotal() const { return m_progressTotal; }
@@ -320,6 +333,13 @@ public:
     QString selectedPlaylist() const { return m_playlist; }
 
     int analysesToKeep() const { return m_analysesStaged ? m_analysesToKeep : 0; }
+    bool detailedWaveformsOffered() const { return m_hasScanned && !m_browsingStore && m_backsUpAnalyses; }
+    bool detailedWaveforms() const;
+    // Refused while busy. Counts again what there is to keep; the ticks
+    // stay as they are.
+    void setDetailedWaveforms(bool on);
+    qint64 detailedWaveformBytes() const { return m_detailedWaveformBytes; }
+    qint64 analysisBytes() const { return m_analysisBytes; }
     int pendingCount() const { return stagedAddCount() + stagedForDeletionCount() + analysesToKeep(); }
     bool dirty() const { return pendingCount() > 0; }
     QString state() const;
@@ -416,6 +436,7 @@ public:
 
 signals:
     void busyChanged();
+    void detailedWaveformsChanged();
     void selectionChanged();
     void progressChanged();
     void currentPhaseChanged();
@@ -491,6 +512,11 @@ private:
     // tracks it stores only.
     int m_analysesToKeep = 0;
     bool m_analysesStaged = false;
+    bool m_backsUpAnalyses = false;
+    // The settings, for the stick shown.
+    infrastructure::local::AnalysisBackupOptions stickAnalysisOptions() const;
+    qint64 m_detailedWaveformBytes = 0;
+    qint64 m_analysisBytes = 0;
     qint64 m_artworkBytes = 0;
     QString m_search;
     QString m_playlist;
@@ -521,6 +547,7 @@ private:
 
     // Last, so it is destroyed first: its destructor cancels the scan and
     // lets its worker go before anything the endings touch is gone.
+    AsyncRequest<infrastructure::local::AnalysisBackupSummary> m_recount{this, [this]() { emit busyChanged(); }};
     AsyncRequest<MetadataBackupScanResult> m_scan{this, [this]() { emit busyChanged(); }};
 };
 

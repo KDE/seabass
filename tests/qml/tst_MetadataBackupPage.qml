@@ -974,6 +974,21 @@ TestCase {
         verify(findChild(page, "stagingLine"), "the line is the page's");
     }
 
+    // The detailed waveforms are a choice with its cost beside it, offered
+    // only once a stick is read.
+    function test_theDetailedWaveformsSayWhatTheyCost() {
+        const page = make();
+        const choice = findChild(page, "detailedWaveformsChoice");
+        verify(choice, "the choice must exist");
+        verify(!choice.visible, "and not be offered for a stick that cannot be read");
+        compare(findChild(page, "detailedWaveformsBox").checked, true, "on by default");
+        const cost = page.detailedWaveformsCost("RV2", 1.5 * 1024 * 1024 * 1024, 300 * 1024 * 1024);
+        verify(cost.indexOf("up to 1.50 GB") >= 0 && cost.indexOf("RV2") >= 0, cost);
+        verify(cost.indexOf("300.0 MB in the backup now") > 0, cost);
+        verify(page.detailedWaveformsCost("RV2", 0, 0).indexOf("RV2 has none.") === 0);
+        verify(cost.indexOf("--") < 0 && cost.indexOf("\u2014") < 0, "no dashes on screen");
+    }
+
     function analysesOnlyRun() {
         const names = [];
         for (let i = 0; i < 20; ++i) {
@@ -1028,6 +1043,12 @@ TestCase {
         verify(summary.detail.indexOf("1 problem with beat grids and waveforms:\nengine 7 (a.mp3)") > 0, summary.detail);
         verify(summary.detail.indexOf("The beat grids and waveforms were not kept: cannot write the part") > 0,
                summary.detail);
+
+        // An Engine 1.x library is said once, as no problem; not elsewhere.
+        const engine1x = /The Engine library on this stick is Engine 1\.x: its beat grids and waveforms are not backed up\./;
+        verify(!engine1x.test(summary.detail), summary.detail);
+        run.analysisEngine1xNotKept = true;
+        verify(engine1x.test(page.runSummary(run).detail), page.runSummary(run).detail);
 
         // Alone, the failure is the dialog's error.
         const alone = page.runSummary({tracksSeen: 0, analysisTracksKept: 0, analysesAdded: 0, analysesUnchanged: 0,

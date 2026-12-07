@@ -2418,6 +2418,15 @@ LibdjinteropEngineCueWriter::putBackAnalysis(const std::string &trackSourceId, c
     return result;
 }
 
+std::string engineGridFingerprint(const application::EngineAnalysisColumns &columns)
+{
+    const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(columns.beatData);
+    if (!existing || existing->is_beatgrid_set != 1) {
+        return {};
+    }
+    return gridFingerprint(*existing);
+}
+
 std::string LibdjinteropEngineCueWriter::gridFingerprintOf(const std::string &trackSourceId)
 {
     auto track = database().track_by_id(std::stoll(trackSourceId));
@@ -2427,12 +2436,7 @@ std::string LibdjinteropEngineCueWriter::gridFingerprintOf(const std::string &tr
     if (!m_tables) {
         return {};  // a schema whose analysis columns this writer does not know
     }
-    const RowNow now = readRowNow(track->id(), false);
-    const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(now.columns.beatData);
-    if (!existing || existing->is_beatgrid_set != 1) {
-        return {};
-    }
-    return gridFingerprint(*existing);
+    return engineGridFingerprint(readRowNow(track->id(), false).columns);
 }
 
 LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const std::string &trackSourceId,
