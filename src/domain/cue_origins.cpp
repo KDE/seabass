@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "domain/cue_origins.hpp"
+#include "domain/cue_tolerance.hpp"
 
 #include <cmath>
 #include <optional>
@@ -179,12 +180,46 @@ std::vector<std::optional<std::size_t>> linesLeaving(const CueOrigins &record, c
     return leftBy;
 }
 
-// Whether putting `cue` back at `origin` changes it.
-bool awayFrom(const CuePoint &cue, const CuePoint &origin)
+// Whether the name `cue` has now, not the line's, is the DJ's own doing:
+// given or taken away after Seabass moved the cue (#239).
+//
+// rekordbox's files: no path of Seabass's writes another name there, but
+// encoding a cue afresh dropped it. So a name is the DJ's, and no name is
+// too, unless the entry is one Seabass encoded. Engine's rows do not say
+// who wrote a label: paths that only move cues never do, so theirs is the
+// DJ's; Sync, Copy Cues and the rest write labels, and there the
+// record's goes back.
+bool nameIsTheDjs(const CueOrigin &line, const CuePoint &cue)
 {
-    return moved(cue, origin)
-        || (CueOriginRestoresColourAndName
-            && (cue.color != origin.color || withoutTrailingNuls(cue.comment) != origin.comment));
+    if (line.library != "engine") {
+        return !withoutTrailingNuls(cue.comment).empty() || !cue.bareSeabassEntry;
+    }
+    const auto onlyMoves = [](const std::string &path) {
+        return path == "align-cues" || path == "cue-offset" || path == "analyse-again" || path == "restore-analysis"
+            || path == "put-back";
+    };
+    return onlyMoves(line.movedBy) && (line.lastBy.empty() || onlyMoves(line.lastBy));
+}
+
+// `cue`, which `line` left where it is, put back.
+CuePoint putBack(const CueOrigin &line, CuePoint cue)
+{
+    cue.positionMs = line.origin.positionMs;
+    cue.loopEndMs = line.origin.isLoop ? line.origin.loopEndMs : cue.loopEndMs;
+    if (CueOriginRestoresColourAndName) {
+        cue.color = line.origin.color;
+        if (withoutTrailingNuls(cue.comment) != line.origin.comment && !nameIsTheDjs(line, cue)) {
+            cue.comment = line.origin.comment;
+        }
+    }
+    return cue;
+}
+
+// Whether putting `cue` back changes it.
+bool awayFrom(const CuePoint &cue, const CueOrigin &line)
+{
+    const CuePoint back = putBack(line, cue);
+    return moved(cue, line.origin) || cue.color != back.color || cue.comment != back.comment;
 }
 
 }  // namespace
@@ -199,19 +234,42 @@ CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &libr
             continue;
         }
         CuePoint &cue = out.cues[i];
-        const CuePoint &origin = record.cues[*leftBy[i]].origin;
-        const bool changes = awayFrom(cue, origin);
-        cue.positionMs = origin.positionMs;
-        cue.loopEndMs = origin.isLoop ? origin.loopEndMs : cue.loopEndMs;
-        if (CueOriginRestoresColourAndName) {
-            cue.color = origin.color;
-            cue.comment = origin.comment;
-        }
-        if (changes) {
+        const CueOrigin &line = record.cues[*leftBy[i]];
+        if (awayFrom(cue, line)) {
             ++out.restored;
         }
+        cue = putBack(line, std::move(cue));
     }
     return out;
+}
+
+int giveLostNamesBack(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now,
+                      std::vector<CuePoint> &after)
+{
+    int given = 0;
+    const auto leftBy = linesLeaving(record, library, now);
+    for (std::size_t i = 0; i < now.size() && i < after.size(); ++i) {
+        if (!leftBy[i] || !now[i].bareSeabassEntry || !sameCue(now[i], after[i])) {
+            continue;
+        }
+        const CuePoint &origin = record.cues[*leftBy[i]].origin;
+        // Another cue altogether may have come to the line (Sync with
+        // Engine winning): then the name is not its.
+        if (std::abs(after[i].positionMs - origin.positionMs) >= CueFallbackToleranceMs
+            || (origin.isLoop && std::abs(after[i].loopEndMs - origin.loopEndMs) >= CueFallbackToleranceMs)) {
+            continue;
+        }
+        const bool name = withoutTrailingNuls(after[i].comment).empty() && !origin.comment.empty();
+        const bool colour = after[i].color.empty() && !origin.color.empty();
+        if (name) {
+            after[i].comment = origin.comment;
+        }
+        if (colour) {
+            after[i].color = origin.color;
+        }
+        given += name || colour ? 1 : 0;
+    }
+    return given;
 }
 
 std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, const std::string &library,
@@ -233,7 +291,7 @@ std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, con
         state.line = k;
         state.cue = cueOf[k];
         state.standing = !cueOf[k]                                         ? CueOriginStanding::MovedSince
-            : awayFrom(now[*cueOf[k]], record.cues[k].origin) ? CueOriginStanding::Away
+            : awayFrom(now[*cueOf[k]], record.cues[k]) ? CueOriginStanding::Away
                                                                            : CueOriginStanding::Back;
         out.push_back(state);
     }

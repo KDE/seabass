@@ -40,6 +40,11 @@ struct CuePoint
     // needing an update for an unrelated field.
     bool isLoop = false;
     double loopEndMs = 0.0;  // meaningful only when isLoop
+    // Read from a rekordbox analysis file where Seabass encoded the cue
+    // afresh, without a name (rekordbox::isBareSeabassEntry()): a name or
+    // colour it had before went with that write, not by the DJ's hand
+    // (#239). Only the cue origins' restore asks.
+    bool bareSeabassEntry = false;
 };
 
 // A cue comment as Seabass keeps it: without trailing NUL characters.

@@ -4,6 +4,8 @@
 
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 
 #include "infrastructure/rekordbox/big_endian.hpp"
@@ -20,6 +22,7 @@ constexpr uint32_t NotALoopSentinel = 0xFFFFFFFFu;
 constexpr unsigned char Pad7FirstByte = 0x01;
 
 constexpr size_t FixedEntrySize = 40;  // magic..loop_denominator, before len_comment
+constexpr size_t ColourIdAt = 28;
 constexpr size_t NoCommentEntrySize = FixedEntrySize + 4;  // + len_comment(=0)
 constexpr size_t WithColorEntrySize = NoCommentEntrySize + 4;  // + color_code/r/g/b
 
@@ -216,8 +219,11 @@ RawHotCueEntry movedTo(RawHotCueEntry entry, uint32_t timeMs, uint32_t loopEndMs
     // bytes say (loop_numerator and loop_denominator, at 36 and 38): they
     // go to 0, as on an entry encoded fresh, rather than say three
     // quarters of a beat over a loop that is now a whole one.
-    const bool lengthChanged = entry.isLoop
-        && static_cast<std::int64_t>(loopEndMs) - timeMs != static_cast<std::int64_t>(entry.loopEndMs) - entry.timeMs;
+    // One millisecond is both ends rounded, not another length.
+    const bool moves = entry.timeMs != timeMs || (entry.isLoop && entry.loopEndMs != loopEndMs);
+    const std::int64_t longer = (static_cast<std::int64_t>(loopEndMs) - timeMs)
+        - (static_cast<std::int64_t>(entry.loopEndMs) - entry.timeMs);
+    const bool lengthChanged = entry.isLoop && (longer > 1 || longer < -1);
     entry.timeMs = timeMs;
     if (entry.isLoop) {
         entry.loopEndMs = loopEndMs;
@@ -231,8 +237,120 @@ RawHotCueEntry movedTo(RawHotCueEntry entry, uint32_t timeMs, uint32_t loopEndMs
         if (lengthChanged) {
             put(36, 0);
         }
+        // For a FLAC the forty bytes after the colour say the place again:
+        // its sample number, an offset into the file, the block size
+        // (testshark_t73, P078/0001A792). Only rekordbox can work those
+        // out, and a player may seek by them, so they go to 0 as MP3 and
+        // WAV cues have them. A FLAC cue moved and put back differs from
+        // what rekordbox wrote in these bytes.
+        const std::size_t after = NoCommentEntrySize + std::size_t{readU32BE(entry.rawBytes, FixedEntrySize)} + 4;
+        if (moves && after < entry.rawBytes.size()) {
+            entry.rawBytes.replace(after, std::string::npos, entry.rawBytes.size() - after, '\0');
+        }
     }
     return entry;
+}
+
+std::string inUpperCase(std::string colour)
+{
+    std::transform(colour.begin(), colour.end(), colour.begin(),
+                   [](char c) { return c >= 'a' && c <= 'f' ? static_cast<char>(c - 'a' + 'A') : c; });
+    return colour;
+}
+
+std::string commentOf(const RawHotCueEntry &entry)
+{
+    const std::string &raw = entry.rawBytes;
+    if (raw.size() < NoCommentEntrySize) {
+        return entry.comment;
+    }
+    const std::size_t length = std::min<std::size_t>(readU32BE(raw, FixedEntrySize), raw.size() - NoCommentEntrySize);
+    std::string out;
+    for (std::size_t i = 0; i + 1 < length; i += 2) {
+        uint32_t code = readU16BE(raw, NoCommentEntrySize + i);
+        if (code >= 0xD800 && code < 0xDC00 && i + 3 < length) {
+            const uint32_t low = readU16BE(raw, NoCommentEntrySize + i + 2);
+            if (low >= 0xDC00 && low < 0xE000) {
+                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                i += 2;
+            }
+        }
+        if (code < 0x80) {
+            out.push_back(static_cast<char>(code));
+        } else if (code < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        } else if (code < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        }
+    }
+    while (!out.empty() && out.back() == '\0') {
+        out.pop_back();
+    }
+    return out;
+}
+
+std::string colourOf(const RawHotCueEntry &entry)
+{
+    if (entry.color) {
+        const auto [r, g, b] = *entry.color;
+        char text[8];
+        std::snprintf(text, sizeof(text), "#%02X%02X%02X", r, g, b);
+        return text;
+    }
+    const int id = entry.rawBytes.size() > ColourIdAt ? static_cast<unsigned char>(entry.rawBytes[ColourIdAt]) : 0;
+    return id == 0 ? std::string() : std::to_string(id);
+}
+
+RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &wanted)
+{
+    const std::string colour = inUpperCase(wanted);
+    std::string &raw = entry.rawBytes;
+    if (colour == colourOf(entry) || raw.size() < NoCommentEntrySize) {
+        return entry;
+    }
+    const std::size_t at = NoCommentEntrySize + std::min<std::size_t>(readU32BE(raw, FixedEntrySize), raw.size() - NoCommentEntrySize);
+    const bool rgb = colour.size() == 7 && colour[0] == '#';
+    // The four colour bytes: the palette code, which no longer names this
+    // colour (0, as on a fresh entry), and the RGB. They are all that
+    // follows, or go with what follows, when the cue is to have no RGB.
+    if (rgb) {
+        const auto value = static_cast<uint32_t>(std::stoul(colour.substr(1), nullptr, 16));
+        std::string bytes;
+        appendU32BE(bytes, value);
+        raw.replace(at, std::min<std::size_t>(4, raw.size() - at), bytes);
+        entry.color = std::make_tuple(static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 8),
+                                      static_cast<uint8_t>(value));
+    } else {
+        raw.resize(at);
+        entry.color.reset();
+    }
+    const bool id = !colour.empty() && colour.find_first_not_of("0123456789") == std::string::npos && colour.size() <= 3;
+    raw[ColourIdAt] = static_cast<char>(id ? std::stoi(colour) : 0);
+    std::string length;
+    appendU32BE(length, static_cast<uint32_t>(raw.size()));
+    raw.replace(8, length.size(), length);
+    return entry;
+}
+
+bool isBareSeabassEntry(const std::string &raw)
+{
+    if (raw.size() != NoCommentEntrySize && raw.size() != WithColorEntrySize) {
+        return false;
+    }
+    const uint16_t order = readU16BE(raw, 30);
+    if (raw[ColourIdAt] != 0 || (raw.size() == WithColorEntrySize && raw[NoCommentEntrySize] != 0)) {
+        return false;
+    }
+    return static_cast<unsigned char>(raw[29]) == Pad7FirstByte && order != 0 && order < 100
+        && readU32BE(raw, 32) == 0 && readU32BE(raw, 36) == 0 && readU32BE(raw, FixedEntrySize) == 0;
 }
 
 std::string AnlzCueCodec::encodeHotCues(const std::vector<RawHotCueEntry> &cues, uint32_t listType)

@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "domain/cue_tolerance.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
@@ -104,6 +105,45 @@ bool isLegacyCueListSection(const AnlzRawSection &section, uint32_t listType)
            readU32BE(section.rawBytes, 12) == listType;
 }
 
+uint32_t storedMs(double ms)
+{
+    return static_cast<uint32_t>(domain::storedCueMs(ms));
+}
+
+// `cues`, a legacy memory list in the order its cues came in, as the file
+// would have it. A list that ran by time, earliest or latest first
+// (rekordbox writes both), still does. One in no such order keeps it
+// (`from`: each cue's index in `times`, the file's list), new cues last. A
+// file with fewer than two has no order to go by: as they came.
+std::vector<LegacyCueEntry> inStoredOrder(const std::vector<LegacyCueEntry> &cues,
+                                          const std::vector<std::optional<std::size_t>> &from,
+                                          const std::vector<uint32_t> &times)
+{
+    if (times.size() < 2) {
+        return cues;
+    }
+    std::vector<LegacyCueEntry> out;
+    for (std::size_t h = 0; h < times.size(); ++h) {
+        for (std::size_t k = 0; k < cues.size(); ++k) {
+            if (from[k] == h) {
+                out.push_back(cues[k]);
+            }
+        }
+    }
+    for (std::size_t k = 0; k < cues.size(); ++k) {
+        if (!from[k]) {
+            out.push_back(cues[k]);
+        }
+    }
+    const auto earlier = [](const LegacyCueEntry &a, const LegacyCueEntry &b) { return a.timeMs < b.timeMs; };
+    if (std::is_sorted(times.begin(), times.end())) {
+        std::stable_sort(out.begin(), out.end(), earlier);
+    } else if (std::is_sorted(times.rbegin(), times.rend())) {
+        std::stable_sort(out.begin(), out.end(), [&](const auto &a, const auto &b) { return earlier(b, a); });
+    }
+    return out;
+}
+
 // The legacy list of `listType` as the file holds it now, entry bytes
 // and all. Empty when the file has no such section, which is normal.
 std::vector<LegacyCueEntry> existingLegacyCues(const AnlzFile &file, uint32_t listType)
@@ -162,8 +202,7 @@ try {
     throw std::runtime_error(path + ": " + e.what() + "; nothing was written for this track");
 }
 
-// A cue whose bytes the file already had is written back unchanged; one
-// that is new or has moved is built fresh. Matched on slot and position,
+// The entry the file has at the place of `wanted`. Matched on slot and position,
 // the only two fields a legacy entry carries that the domain model also
 // has, and each raw entry is handed out once.
 std::optional<LegacyCueEntry> carryOverLegacy(const LegacyCueEntry &wanted, std::vector<LegacyCueEntry> &from)
@@ -178,6 +217,78 @@ std::optional<LegacyCueEntry> carryOverLegacy(const LegacyCueEntry &wanted, std:
         return taken;
     }
     return std::nullopt;
+}
+
+// Which entry of `have` each cue of `wanted` (cues[ofList[k]]) is, by
+// index: writeCuesToAnalysisFile()'s rule, each entry given out once. The
+// surest match first, so that a cue moved onto another's old place does
+// not take that one's name: at the same place and saying the same; named
+// in `moved`; saying the same with something to say; with the same name in
+// any colour; at the same place; within the tolerance, the nearest, one
+// that says the same before any other (a deleted cue's neighbour does not
+// take its name); saying the same nothing.
+std::vector<std::optional<std::size_t>> entriesKept(const std::vector<domain::CuePoint> &cues,
+                                                    const std::vector<std::size_t> &ofList,
+                                                    const std::vector<RawHotCueEntry> &wanted,
+                                                    const std::vector<RawHotCueEntry> &have, bool hot,
+                                                    const std::vector<MovedCue> &moved)
+{
+    std::vector<std::optional<std::size_t>> kept(wanted.size());
+    std::vector<bool> given(have.size(), false);
+    const auto apart = [](uint32_t a, uint32_t b) { return a > b ? a - b : b - a; };
+    const auto startsApart = [&](std::size_t k, std::size_t h) { return apart(wanted[k].timeMs, have[h].timeMs); };
+    const auto endsApart = [&](std::size_t k, std::size_t h) {
+        return wanted[k].isLoop ? apart(wanted[k].loopEndMs, have[h].loopEndMs) : 0;
+    };
+    const auto samePlace = [&](std::size_t k, std::size_t h) { return startsApart(k, h) == 0 && endsApart(k, h) == 0; };
+    std::vector<std::pair<std::string, std::string>> says;
+    for (const RawHotCueEntry &entry : have) {
+        says.emplace_back(commentOf(entry), colourOf(entry));
+    }
+    const auto sameName = [&](std::size_t k, std::size_t h) {
+        return says[h].first == domain::withoutTrailingNuls(cues[ofList[k]].comment);
+    };
+    const auto saysTheSame = [&](std::size_t k, std::size_t h) {
+        return sameName(k, h) && says[h].second == inUpperCase(cues[ofList[k]].color);
+    };
+    const auto near = [&](std::size_t k, std::size_t h) {
+        return startsApart(k, h) < domain::CueFallbackToleranceMs && endsApart(k, h) < domain::CueFallbackToleranceMs;
+    };
+    // Several entries match: the nearest, or the first, so that cues that
+    // say the same and all moved one way stay in their order.
+    const auto give = [&](const auto &matches, bool first = false) {
+        for (std::size_t k = 0; k < wanted.size(); ++k) {
+            std::optional<std::size_t> nearest;
+            for (std::size_t h = 0; h < have.size() && !kept[k]; ++h) {
+                if (!given[h] && !have[h].rawBytes.empty() && have[h].hotCueNumber == wanted[k].hotCueNumber
+                    && have[h].isLoop == wanted[k].isLoop && matches(k, h)
+                    && (!nearest || (!first && startsApart(k, h) < startsApart(k, *nearest)))) {
+                    nearest = h;
+                }
+            }
+            if (nearest) {
+                kept[k] = nearest;
+                given[*nearest] = true;
+            }
+        }
+    };
+    give([&](std::size_t k, std::size_t h) { return samePlace(k, h) && saysTheSame(k, h); });
+    give([&](std::size_t k, std::size_t h) {
+        return std::any_of(moved.begin(), moved.end(), [&](const MovedCue &move) {
+            return move.hot == hot && move.hotCueNumber == wanted[k].hotCueNumber && move.isLoop == wanted[k].isLoop
+                && move.toMs == wanted[k].timeMs && move.fromMs == have[h].timeMs
+                && (!move.isLoop || (move.toLoopEndMs == wanted[k].loopEndMs && move.fromLoopEndMs == have[h].loopEndMs));
+        });
+    });
+    give([&](std::size_t k, std::size_t h) {
+        return saysTheSame(k, h) && !(says[h].first.empty() && says[h].second.empty());
+    }, true);
+    give([&](std::size_t k, std::size_t h) { return sameName(k, h) && !says[h].first.empty(); }, true);
+    give(samePlace);
+    give([&](std::size_t k, std::size_t h) { return near(k, h) && saysTheSame(k, h); });
+    give(near);
+    give(saysTheSame, true);
+    return kept;
 }
 
 // Called after each file is written and before it is read back, so a
@@ -373,10 +484,10 @@ std::vector<MovedCue> movedCues(const std::vector<domain::CuePoint> &before, con
         cue.hot = is.kind == domain::CuePoint::Kind::Hot;
         cue.hotCueNumber = cue.hot ? static_cast<uint32_t>(is.hotCueNumber) : 0;
         cue.isLoop = is.isLoop;
-        cue.fromMs = static_cast<uint32_t>(was.positionMs);
-        cue.toMs = static_cast<uint32_t>(is.positionMs);
-        cue.fromLoopEndMs = was.isLoop ? static_cast<uint32_t>(std::max(0.0, was.loopEndMs)) : 0;
-        cue.toLoopEndMs = is.isLoop ? static_cast<uint32_t>(std::max(0.0, is.loopEndMs)) : 0;
+        cue.fromMs = storedMs(was.positionMs);
+        cue.toMs = storedMs(is.positionMs);
+        cue.fromLoopEndMs = was.isLoop ? storedMs(std::max(0.0, was.loopEndMs)) : 0;
+        cue.toLoopEndMs = is.isLoop ? storedMs(std::max(0.0, is.loopEndMs)) : 0;
         if (cue.fromMs != cue.toMs || cue.fromLoopEndMs != cue.toLoopEndMs) {
             moved.push_back(cue);
         }
@@ -394,11 +505,6 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
     auto file = AnlzFile::readRaw(extPath);
     const std::string extBefore = file.toBytes();
 
-    // Whatever the file holds now, with each entry's exact bytes. A cue
-    // in the new list that matches one of these (same slot or time, same
-    // loop, a colour that does not contradict) is written back verbatim,
-    // so its comment, legacy colour id and loop survive a rewrite the
-    // domain model cannot represent in full.
     auto existing = [&](uint32_t listType) {
         std::vector<RawHotCueEntry> entries;
         for (const auto &section : file.sections) {
@@ -419,64 +525,54 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
     };
     std::vector<RawHotCueEntry> existingHot = existing(CueListTypeHot);
     std::vector<RawHotCueEntry> existingMemory = existing(CueListTypeMemory);
-    // Each raw entry is handed out once (two memory cues at one position
-    // must not both inherit the same bytes), and a cue whose colour is
-    // new, or set where the file had none, is encoded fresh so the
-    // colour reaches the file.
-    auto carryOver = [](const RawHotCueEntry &wanted, std::vector<RawHotCueEntry> &from) -> std::optional<RawHotCueEntry> {
-        for (auto &have : from) {
-            if (have.rawBytes.empty() || have.hotCueNumber != wanted.hotCueNumber || have.timeMs != wanted.timeMs
-                || have.isLoop != wanted.isLoop || (have.isLoop && have.loopEndMs != wanted.loopEndMs)) {
-                continue;
-            }
-            if (wanted.color && (!have.color || *wanted.color != *have.color)) {
-                continue;  // a genuinely new colour: encode it fresh
-            }
-            RawHotCueEntry taken = have;
-            have.rawBytes.clear();  // consumed
-            return taken;
-        }
-        return std::nullopt;
-    };
-    // A cue the caller says is one of the file's at another place: the
-    // file's entry where it was, with its bytes, at the new times.
-    auto carryMoved = [&](const RawHotCueEntry &wanted, bool hot,
-                          std::vector<RawHotCueEntry> &from) -> std::optional<RawHotCueEntry> {
-        for (const MovedCue &move : moved) {
-            if (move.hot != hot || move.hotCueNumber != wanted.hotCueNumber || move.isLoop != wanted.isLoop
-                || move.toMs != wanted.timeMs || (wanted.isLoop && move.toLoopEndMs != wanted.loopEndMs)) {
-                continue;
-            }
-            RawHotCueEntry origin = wanted;
-            origin.timeMs = move.fromMs;
-            origin.loopEndMs = wanted.isLoop ? move.fromLoopEndMs : 0;
-            if (auto taken = carryOver(origin, from)) {
-                return movedTo(std::move(*taken), wanted.timeMs, wanted.loopEndMs);
-            }
-        }
-        return std::nullopt;
-    };
-
     std::vector<RawHotCueEntry> hotEntries;
     std::vector<RawHotCueEntry> memoryEntries;
-    for (const auto &cue : cues) {
-        RawHotCueEntry entry;
-        entry.timeMs = static_cast<uint32_t>(cue.positionMs);
-        entry.color = parseColor(cue.color);
-        entry.isLoop = cue.isLoop;
-        entry.loopEndMs = cue.isLoop ? static_cast<uint32_t>(cue.loopEndMs) : 0;
-        const auto named = [&](RawHotCueEntry chosen) {
-            return m_writesCueNames && !hasComment(chosen, cue.comment) ? withComment(std::move(chosen), cue.comment)
-                                                                        : chosen;
-        };
-        if (cue.kind == domain::CuePoint::Kind::Hot) {
-            entry.hotCueNumber = static_cast<uint32_t>(cue.hotCueNumber);
-            auto carried = carryOver(entry, existingHot);
-            hotEntries.push_back(named(carried ? *carried : carryMoved(entry, true, existingHot).value_or(entry)));
-        } else {
-            entry.hotCueNumber = 0;  // memory cues carry no hot-cue slot
-            auto carried = carryOver(entry, existingMemory);
-            memoryEntries.push_back(named(carried ? *carried : carryMoved(entry, false, existingMemory).value_or(entry)));
+    // Where each cue of `cues` was: the entry it keeps, as the file has it.
+    std::vector<std::optional<RawHotCueEntry>> was(cues.size());
+    for (const bool hot : {true, false}) {
+        std::vector<std::size_t> ofList;
+        std::vector<RawHotCueEntry> wanted;
+        for (std::size_t i = 0; i < cues.size(); ++i) {
+            const domain::CuePoint &cue = cues[i];
+            if ((cue.kind == domain::CuePoint::Kind::Hot) != hot) {
+                continue;
+            }
+            RawHotCueEntry entry;
+            entry.hotCueNumber = hot ? static_cast<uint32_t>(cue.hotCueNumber) : 0;  // memory cues carry no slot
+            entry.timeMs = storedMs(cue.positionMs);
+            entry.color = parseColor(cue.color);
+            entry.isLoop = cue.isLoop;
+            entry.loopEndMs = cue.isLoop ? storedMs(cue.loopEndMs) : 0;
+            ofList.push_back(i);
+            wanted.push_back(std::move(entry));
+        }
+        const std::vector<RawHotCueEntry> &have = hot ? existingHot : existingMemory;
+        const auto kept = entriesKept(cues, ofList, wanted, have, hot, moved);
+        for (std::size_t k = 0; k < wanted.size(); ++k) {
+            const domain::CuePoint &cue = cues[ofList[k]];
+            RawHotCueEntry entry = wanted[k];
+            if (kept[k]) {
+                was[ofList[k]] = have[*kept[k]];
+                entry = movedTo(have[*kept[k]], wanted[k].timeMs, wanted[k].loopEndMs);
+                if (wanted[k].color) {
+                    entry = withColour(std::move(entry), cue.color);
+                }
+                if (m_givesLostNamesBack && isBareSeabassEntry(entry.rawBytes)) {
+                    if (colourOf(entry).empty()) {
+                        entry = withColour(std::move(entry), cue.color);
+                    }
+                    if (!cue.comment.empty()) {
+                        entry = withComment(std::move(entry), cue.comment);
+                    }
+                }
+            }
+            if (m_writesCueNames) {
+                if (!hasComment(entry, cue.comment)) {
+                    entry = withComment(std::move(entry), cue.comment);
+                }
+                entry = withColour(std::move(entry), cue.color);
+            }
+            (hot ? hotEntries : memoryEntries).push_back(std::move(entry));
         }
     }
 
@@ -486,9 +582,11 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
     // The legacy lists, from the same cues, so the three never disagree.
     // Built from `cues` rather than from the PCO2 entries above, because
     // those may carry raw PCO2 bytes that must never reach a PCOB.
-    auto legacyOf = [&](bool wantHot, uint32_t lowSlot, uint32_t highSlot) {
+    auto legacyOf = [&](bool wantHot, uint32_t lowSlot, uint32_t highSlot, std::vector<LegacyCueEntry> have) {
         std::vector<LegacyCueEntry> out;
-        for (const auto &cue : cues) {
+        std::vector<std::size_t> sources;  // into cues
+        for (std::size_t i = 0; i < cues.size(); ++i) {
+            const domain::CuePoint &cue = cues[i];
             const bool isHot = cue.kind == domain::CuePoint::Kind::Hot;
             if (isHot != wantHot) {
                 continue;
@@ -499,35 +597,84 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
             }
             LegacyCueEntry entry;
             entry.hotCueNumber = slot;
-            entry.timeMs = static_cast<uint32_t>(cue.positionMs);
+            entry.timeMs = storedMs(cue.positionMs);
             entry.isLoop = cue.isLoop;
-            entry.loopEndMs = cue.isLoop ? static_cast<uint32_t>(cue.loopEndMs) : 0;
+            entry.loopEndMs = cue.isLoop ? storedMs(cue.loopEndMs) : 0;
             out.push_back(std::move(entry));
+            sources.push_back(i);
         }
-        // Descending slot, which is how real hot lists written by the
-        // current rekordbox generation are ordered (45 of 51 real
-        // sections; see anlz_legacy_cue_codec.hpp). A memory list has no
-        // slot to sort by, so it keeps the order the cues arrived in.
-        if (wantHot) {
-            std::stable_sort(out.begin(), out.end(), [](const LegacyCueEntry &a, const LegacyCueEntry &b) {
-                return a.hotCueNumber > b.hotCueNumber;
-            });
+        std::vector<uint32_t> times;
+        for (const LegacyCueEntry &entry : have) {
+            times.push_back(entry.timeMs);
         }
-        return out;
-    };
-
-    auto carriedOver = [](std::vector<LegacyCueEntry> wanted, std::vector<LegacyCueEntry> have) {
-        for (auto &entry : wanted) {
-            if (auto kept = carryOverLegacy(entry, have)) {
-                entry = *kept;
+        // Which entry of the file each is: the one whose bytes it took.
+        std::vector<std::optional<std::size_t>> index(out.size());
+        std::vector<bool> taken(have.size(), false);
+        const auto noteTaken = [&](std::size_t k) {
+            for (std::size_t h = 0; h < have.size(); ++h) {
+                if (have[h].rawBytes.empty() && !taken[h]) {
+                    taken[h] = true;
+                    index[k] = h;
+                }
+            }
+        };
+        // Entries the file has, moved or not, with their bytes: the older
+        // writer generation's fields are not ours to change.
+        for (std::size_t k = 0; k < out.size(); ++k) {
+            if (auto kept = carryOverLegacy(out[k], have)) {
+                out[k] = *kept;
+                noteTaken(k);
             }
         }
-        return wanted;
+        for (std::size_t k = 0; k < out.size(); ++k) {
+            const auto &from = was[sources[k]];
+            if (!out[k].rawBytes.empty() || !from) {
+                continue;
+            }
+            for (LegacyCueEntry &entry : have) {
+                if (!entry.rawBytes.empty() && entry.hotCueNumber == out[k].hotCueNumber && entry.isLoop == out[k].isLoop
+                    && (wantHot || entry.timeMs == from->timeMs)) {
+                    const LegacyCueEntry stored = entry;
+                    entry.rawBytes.clear();  // consumed
+                    out[k] = movedTo(stored, out[k].timeMs, out[k].loopEndMs);
+                    noteTaken(k);
+                    break;
+                }
+            }
+        }
+        if (!wantHot) {
+            return inStoredOrder(out, index, times);
+        }
+        // The order the file has its pads in, where it has the same pads;
+        // otherwise descending, which is how real hot lists written by the
+        // current rekordbox generation are ordered (45 of 51 real
+        // sections; see anlz_legacy_cue_codec.hpp).
+        std::stable_sort(out.begin(), out.end(), [](const LegacyCueEntry &a, const LegacyCueEntry &b) {
+            return a.hotCueNumber > b.hotCueNumber;
+        });
+        std::vector<LegacyCueEntry> asStored;
+        for (const LegacyCueEntry &stored : have) {
+            const auto it = std::find_if(out.begin(), out.end(), [&](const LegacyCueEntry &entry) {
+                return entry.hotCueNumber == stored.hotCueNumber;
+            });
+            if (it != out.end()) {
+                asStored.push_back(*it);
+                out.erase(it);
+            }
+        }
+        if (out.empty() && asStored.size() == have.size()) {
+            return asStored;
+        }
+        out.insert(out.end(), asStored.begin(), asStored.end());
+        std::stable_sort(out.begin(), out.end(), [](const LegacyCueEntry &a, const LegacyCueEntry &b) {
+            return a.hotCueNumber > b.hotCueNumber;
+        });
+        return out;
     };
 
     // Hot cues 4-8 and nothing else go in the .EXT file's own PCOB.
     writeLegacyCueList(file, CueListTypeHot,
-                        carriedOver(legacyOf(true, 4, 8), existingLegacyCues(file, CueListTypeHot)), extPath);
+                        legacyOf(true, 4, 8, existingLegacyCues(file, CueListTypeHot)), extPath);
 
     // Hot cues 1-3 and the memory cues go in the .DAT file's. A track
     // whose .DAT is missing keeps working: the .EXT is written all the
@@ -554,9 +701,9 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         };
         const std::string before = legacySectionBytes();
         writeLegacyCueList(*datFile, CueListTypeHot,
-                            carriedOver(legacyOf(true, 1, 3), existingLegacyCues(*datFile, CueListTypeHot)), datPath);
+                            legacyOf(true, 1, 3, existingLegacyCues(*datFile, CueListTypeHot)), datPath);
         writeLegacyCueList(*datFile, CueListTypeMemory,
-                            carriedOver(legacyOf(false, 0, 0), existingLegacyCues(*datFile, CueListTypeMemory)),
+                            legacyOf(false, 0, 0, existingLegacyCues(*datFile, CueListTypeMemory)),
                             datPath);
         // Only when something actually moved. Most saves change hot cues
         // in slots this file does not hold, and rewriting it anyway would

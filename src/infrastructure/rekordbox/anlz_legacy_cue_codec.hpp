@@ -37,6 +37,12 @@ struct LegacyCueEntry
     std::string rawBytes;
 };
 
+// `entry`, read from a file, at another place: its stored bytes kept but
+// the times. An older rekordbox's last 16 bytes say the place again, as
+// frames and as offsets into the audio file, which only it can work out:
+// they go to 0, as a new entry has them.
+LegacyCueEntry movedTo(LegacyCueEntry entry, uint32_t timeMs, uint32_t loopEndMs);
+
 // Encodes and decodes a PCOB section. `listType` selects which of the
 // two lists it is, using the same CueListTypeHot/CueListTypeMemory
 // constants the PCO2 codec declares (anlz_cue_codec.hpp).

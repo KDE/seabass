@@ -32,6 +32,64 @@ int main()
 {
     auto now = system_clock::now();
 
+    // One pad differs and the DJ is asked: whichever side wins, a cue that
+    // is a rounding away stays where the side written has it. One 40 ms
+    // away is the same cue too, and takes the winner's place.
+    {
+        const auto cue = [](int pad, double ms, double endMs = 0.0) {
+            CuePoint c;
+            c.kind = CuePoint::Kind::Hot;
+            c.hotCueNumber = pad;
+            c.positionMs = ms;
+            c.isLoop = endMs > 0.0;
+            c.loopEndMs = endMs;
+            return c;
+        };
+        Track r = makeTrack("r1", "song.mp3", 200.0, {cue(1, 12631.0), cue(2, 8421.0, 10000.0), cue(3, 30000.0), cue(5, 40000.0)});
+        Track e = makeTrack("e1", "song.mp3", 200.0, {cue(1, 12630.98), cue(2, 8420.98, 9999.5), cue(3, 30040.0), cue(5, 41000.0)});
+        r.format = "rekordbox";
+        e.format = "engine";
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(plan.needsChoice);
+        const auto holds = [](const std::vector<CuePoint> &cues, const std::vector<CuePoint> &expected) {
+            return cues.size() == expected.size()
+                && std::all_of(expected.begin(), expected.end(), [&](const CuePoint &want) {
+                       return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+                           return c.hotCueNumber == want.hotCueNumber && c.positionMs == want.positionMs
+                               && c.isLoop == want.isLoop && (!c.isLoop || c.loopEndMs == want.loopEndMs);
+                       });
+                   });
+        };
+        assert(holds(plan.cuesIfBWins, {r.cues[0], r.cues[1], e.cues[2], e.cues[3]}));
+        assert(holds(plan.cuesIfAWins, {e.cues[0], e.cues[1], r.cues[2], r.cues[3]}));
+        std::cout << "a rounding keeps its place OK\n";
+    }
+
+    // Two memory cues in OneLibrary, one in rekordbox near the second: no
+    // place goes missing in what a sync writes. Nor at a rounding apart.
+    for (const double off : {10.0, 1.0}) {
+        const auto memory = [](double ms) {
+            CuePoint c;
+            c.kind = CuePoint::Kind::Memory;
+            c.positionMs = ms;
+            return c;
+        };
+        const double first = off > 2.0 ? 4000.0 : 4200.0 - 1.5;
+        Track r = makeTrack("r1", "song.mp3", 200.0, {memory(4200.0 - off)});
+        Track o = makeTrack("o1", "song.mp3", 200.0, {memory(first), memory(4200.0)});
+        r.format = "rekordbox";
+        o.format = "onelibrary";
+        r.bpm = o.bpm = 128.0;
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{o, r}, now, now);
+        assert(plan.cuesToApply.size() == 2);
+        for (const CuePoint &was : o.cues) {
+            assert(std::any_of(plan.cuesToApply.begin(), plan.cuesToApply.end(), [&](const CuePoint &c) {
+                return std::abs(c.positionMs - was.positionMs) <= off;
+            }));
+        }
+    }
+    std::cout << "no memory cue lost OK\n";
+
     // Matching: same filename + duration across formats pairs up.
     {
         std::vector<Track> rekordbox = {makeTrack("r1", "song.mp3", 200.0, {})};

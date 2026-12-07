@@ -107,6 +107,7 @@ struct CueOriginsRestore
 {
     // `now` with every cue the record knows at its last place put back at
     // its origin: start, loop end, colour and name; kind and pad as matched.
+    // A name the DJ gave the cue or took away since stays (#239).
     std::vector<CuePoint> cues;
     // How many went back.
     int restored = 0;
@@ -117,6 +118,16 @@ struct CueOriginsRestore
 // Which line left which cue is decided the same either way.
 CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now,
                                const std::function<bool(std::size_t line)> &chosen = {});
+
+// For a path that puts cues back by a rule of its own (Restore original
+// analysis): `after` is `now` with cues moved, index for index. Every cue
+// of `now` that a line left where it is and whose entry Seabass encoded
+// afresh (CuePoint::bareSeabassEntry) gets in `after` the line's name, and
+// its colour where it has none, when it ends up at the line's first place
+// (CueFallbackToleranceMs): a build before #239 lost them. A colour
+// it has stays, as somebody gave it. How many cues got something.
+int giveLostNamesBack(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now,
+                      std::vector<CuePoint> &after);
 
 // Where each line of one library stands against the cues the stick holds
 // now (`now`, on the library's own timeline), for a page that lists them:

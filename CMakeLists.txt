@@ -5216,7 +5216,11 @@ if(TARGET seabass_edit)
         put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
         repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip
         cleanup-records cli-sync codec-name put-back-name keyless-refused cli-sync-write-fails memory-inserted cli-sync-engine-half settle-rekordbox settle-onelibrary settle-unreadable file-with write-whole aside-hooks
-        cli-sync-start-cue-rekordbox cli-sync-start-cue-onelibrary)
+        cli-sync-start-cue-rekordbox cli-sync-start-cue-onelibrary
+        keeps-on-align keeps-on-put-back keeps-on-sync keeps-on-cue-offset keeps-on-copy-cues keeps-on-merge-cues
+        keeps-on-repair keeps-on-restore-metadata keeps-on-cleanup keeps-engine-cues keeps-memory-step
+        put-back-lost-name put-back-keeps-dj-name put-back-engine-label
+        writer-rules legacy-memory-order flac-seek-data replaced-cue add-cue-name)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 

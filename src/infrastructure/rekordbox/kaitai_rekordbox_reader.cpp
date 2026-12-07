@@ -19,6 +19,7 @@
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
+#include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/cue_list_check.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
@@ -70,6 +71,26 @@ std::string cueColor(Anlz::cue_extended_entry_t &cue)
     return rekordboxCueColor(hasRgb, hasRgb ? cue.color_red() : 0, hasRgb ? cue.color_green() : 0,
                               hasRgb ? cue.color_blue() : 0, static_cast<int>(cue.color_id()));
 }
+
+// isBareSeabassEntry() on a parsed entry: its stored bytes, put together
+// again from the parsed fields that function looks at.
+bool bareSeabassEntry(Anlz::cue_extended_entry_t &cue)
+{
+    const std::string &pad = cue._unnamed9();
+    if (cue.len_comment() != 0 || (cue.len_entry() != 44 && cue.len_entry() != 48) || pad.size() != 7) {
+        return false;
+    }
+    std::string raw(cue.len_entry(), '\0');
+    raw[28] = static_cast<char>(cue.color_id());
+    raw.replace(29, pad.size(), pad);
+    raw[37] = static_cast<char>(cue.loop_numerator() != 0);
+    raw[39] = static_cast<char>(cue.loop_denominator() != 0);
+    if (raw.size() == 48) {
+        raw[44] = static_cast<char>(cue.color_code());
+    }
+    return isBareSeabassEntry(raw);
+}
+
 // The legacy PCOB lists, for anything they hold that PCO2 does not.
 //
 // On a modern export PCO2 is a superset and this adds nothing. It is not
@@ -189,6 +210,7 @@ std::vector<domain::CuePoint> readCues(const std::string &anlzBytes, const std::
             if (!cue->_is_null_comment()) {
                 cp.comment = domain::withoutTrailingNuls(cue->comment());
             }
+            cp.bareSeabassEntry = bareSeabassEntry(*cue);
             cues.push_back(std::move(cp));
         }
     }

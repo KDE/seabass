@@ -4,6 +4,8 @@
 
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
 
+#include "domain/cue_tolerance.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -112,7 +114,7 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
 
 double cueMoveMs(double oldMs, double newMs)
 {
-    return std::max(std::abs(newMs - oldMs), std::abs(std::trunc(newMs) - std::trunc(oldMs)));
+    return std::max(std::abs(newMs - oldMs), std::abs(domain::storedCueMs(newMs) - domain::storedCueMs(oldMs)));
 }
 
 double largestCueMoveMs(const CueGridPlan &plan)

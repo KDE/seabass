@@ -25,6 +25,7 @@ constexpr uint32_t EntryHeaderSize = 28;
 constexpr uint32_t EntrySize = 56;
 constexpr uint32_t OrderSentinel = 0xFFFF;
 constexpr size_t OrderFieldsOffset = 24;  // order_first, order_last
+constexpr size_t TimeOffset = 32;  // time, loop_time
 constexpr uint32_t NotALoopSentinel = 0xFFFFFFFFu;
 constexpr uint32_t ModernStatus = 0;
 constexpr uint32_t ModernUnknown1 = 0x00010000u;
@@ -73,6 +74,24 @@ std::string encodeEntry(const LegacyCueEntry &cue)
 }
 
 }  // namespace
+
+LegacyCueEntry movedTo(LegacyCueEntry entry, uint32_t timeMs, uint32_t loopEndMs)
+{
+    const bool moves = entry.timeMs != timeMs || (entry.isLoop && entry.loopEndMs != loopEndMs);
+    if (!moves || entry.rawBytes.size() != EntrySize) {
+        return entry;
+    }
+    entry.timeMs = timeMs;
+    std::string times;
+    appendU32(times, timeMs);
+    if (entry.isLoop) {
+        entry.loopEndMs = loopEndMs;
+        appendU32(times, loopEndMs);
+    }
+    entry.rawBytes.replace(TimeOffset, times.size(), times);
+    entry.rawBytes.replace(TimeOffset + 8, std::string::npos, EntrySize - TimeOffset - 8, '\0');
+    return entry;
+}
 
 void AnlzLegacyCueCodec::checkEntry(const std::string &entryBytes)
 {

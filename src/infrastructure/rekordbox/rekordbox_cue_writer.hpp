@@ -63,10 +63,10 @@ struct CuesWithNoPlace
 CuesWithNoPlace cuesWithNoPlace(const std::vector<domain::CuePoint> &cues);
 
 // A cue of the list being written that is a cue of the file moved: the
-// same cue (kind, pad, loop or not) at another place. The writer then
-// keeps what the file holds of it that the domain model cannot say (its
-// comment, colour id and a loop's length in beats) instead of encoding it
-// bare. Whole milliseconds, as the files hold them.
+// same cue (kind, pad, loop or not) at another place. Every writer keeps
+// the stored bytes of a cue it can tell was moved (see
+// writeCuesToAnalysisFile()); naming it settles what the files cannot.
+// Whole milliseconds, as the files hold them.
 struct MovedCue
 {
     bool hot = false;
@@ -124,8 +124,19 @@ public:
     enum class Rewrite { Always, OnlyIfChanged };
     using BeforeWrite = std::function<void(const std::vector<std::string> &files)>;
     //
-    // `moved` names the cues of the list that are cues of the file at
-    // another place (see MovedCue): each keeps its stored bytes.
+    // A cue of the list that is a cue of the file keeps its stored bytes
+    // (name, colour and colour id, a loop's length in beats) at its new
+    // place, in the PCO2 and the legacy lists alike (#239). It is one when
+    // its kind, pad and loop flag are an entry's and
+    //   - it is at that entry's place, or less than
+    //     domain::CueFallbackToleranceMs from it (Sync's "the same cue"
+    //     when no tempo helps), whatever name the list gives it: a name
+    //     from another library never goes over the stored one; or
+    //   - it has that entry's name, in any colour, or with no name its
+    //     colour, however far it went; or
+    //   - `moved` names the two.
+    // Any other cue is new and encoded afresh. A colour the list gives a
+    // kept cue is written into its entry.
     bool writeCuesToAnalysisFile(const std::string &analyzePath, const std::vector<domain::CuePoint> &cues,
                                  Rewrite rewrite = Rewrite::Always, const BeforeWrite &beforeWrite = {},
                                  const std::vector<MovedCue> &moved = {});
@@ -138,12 +149,18 @@ public:
     static void setAfterWriteForTesting(std::function<void(const std::string &path)> hook);
 
     // On: every cue written gets its name (CuePoint::comment) as its
-    // entry's comment, an empty name taking a comment away; the rest of a
-    // carried entry's bytes as they were. Off, the default: a carried
-    // entry keeps the comment it has and a fresh one gets none, whatever
-    // the name. Put Back turns it on, which puts a cue's name back too.
+    // entry's comment, an empty name taking a comment away, and exactly
+    // its colour, none or a colour id included; the rest of a carried
+    // entry's bytes as they were. Off, the default: a carried entry keeps
+    // the comment it has and a fresh one gets none, whatever the name. Put
+    // Back turns it on.
     void setWritesCueNames(bool on) { m_writesCueNames = on; }
     bool writesCueNames() const { return m_writesCueNames; }
+
+    // On: an entry Seabass encoded without a name (isBareSeabassEntry())
+    // gets the list's name, and its colour where it has none. Every other
+    // entry as with both off. For Restore original analysis (#239).
+    void setGivesLostNamesBack(bool on) { m_givesLostNamesBack = on; }
 
 private:
     std::optional<std::string> analyzePathFor(uint32_t trackId) const;
@@ -151,6 +168,7 @@ private:
     std::string m_pioneerRoot;
     const AnlzPathIndex *m_pathIndex = nullptr;
     bool m_writesCueNames = false;
+    bool m_givesLostNamesBack = false;
 };
 
 // Why the analysis file at `path` is not what was just written to it, or

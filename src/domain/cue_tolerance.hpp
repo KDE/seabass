@@ -53,6 +53,18 @@ constexpr double CueFallbackToleranceMs = 60.0;
 constexpr double TempoAgreementFraction = 0.01;
 
 
+// A place as rekordbox's analysis files hold it: whole milliseconds, cut
+// down as rekordbox cuts its own, cues and beats alike. But a whole
+// millisecond that went through Engine comes back up to a sample early
+// (0.023 ms at 44.1 kHz; 12631 as 12630.98) and is 12631 still, so the last
+// 0.05 ms counts as the next one. A cue on a beat in that twentieth says
+// one more than its beat, and is nearer to it.
+inline double storedCueMs(double ms)
+{
+    constexpr double EngineRoundingMs = 0.05;
+    return std::trunc(ms + EngineRoundingMs);
+}
+
 struct CueTolerance
 {
     double ms = CueFallbackToleranceMs;

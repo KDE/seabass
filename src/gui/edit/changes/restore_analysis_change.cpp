@@ -32,6 +32,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -893,6 +894,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         // NotAsked: some still where Analyse again put them, not moved back.
         // Gone: none still where it put them, none moved. OnKeptGrid
         // (Engine): still where it put them, on the grid Engine keeps.
+        int namesGivenBack = 0;
         enum class CueFate { None, Back, NotAsked, Gone, OnKeptGrid };
         CueFate rekordboxCues = CueFate::None;
         CueFate engineCueFate = CueFate::None;
@@ -939,6 +941,34 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             if (!switchOn) {
                 deviceLibraryCues.clear();
                 oneLibraryCues.reset();
+            }
+            // A name or colour a build before #239 lost when it moved the
+            // cue: back from the cue origins (see giveLostNamesBack()).
+            domain::Track movedFile;
+            movedFile.filePath = m_audioFile;
+            const auto lookup = infrastructure::local::StickCueOriginsStore(pathFromUtf8(m_stickRoot.toStdString()))
+                                    .find(cueOriginsKeyOf(pioneer, movedFile));
+            if (lookup.status == infrastructure::local::CueOriginsLookup::Status::Found) {
+                std::set<std::string> filesGiven;
+                for (auto &[id, moved] : deviceLibraryCues) {
+                    for (const RowCues &row : deviceLibraryRows) {
+                        if (row.sourceId == id) {
+                            const int given = domain::giveLostNamesBack(
+                                lookup.record, cueOriginsLibraryOf("rekordbox", row.analysisFile), row.cues, moved);
+                            // Rows sharing a file are one list: counted once.
+                            namesGivenBack += filesGiven.insert(row.analysisFile).second ? given : 0;
+                        }
+                    }
+                }
+                for (const RowCues &row : oneLibraryRows) {
+                    if (oneLibraryCues && cuesMovedBack(kept->cueMoves, "rekordbox", row.cues)) {
+                        namesGivenBack += domain::giveLostNamesBack(
+                            lookup.record, cueOriginsLibraryOf("onelibrary", row.analysisFile), row.cues, *oneLibraryCues);
+                    }
+                }
+            } else if (lookup.status != infrastructure::local::CueOriginsLookup::Status::None) {
+                ctx.log().record(std::string(Label) + ": " + name
+                                 + ": went on without the cue origins, which could not be read: " + lookup.error);
             }
             rekordboxCues = !still ? CueFate::Gone : switchOn ? CueFate::Back : CueFate::NotAsked;
         }
@@ -1290,8 +1320,28 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 ctx.log().record(std::string(Label) + ": went on without the cue origins of " + m_stickPath + ": "
                                  + e.what());
             }
+            // The save shares the OneLibrary writer: off again when done.
+            struct LostNames
+            {
+                infrastructure::onelibrary::OneLibraryCueWriter *writer = nullptr;
+                ~LostNames()
+                {
+                    if (writer) {
+                        writer->setGivesLostNamesBack(false);
+                    }
+                }
+            } lostNames;
+            if (namesGivenBack > 0) {
+                if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer)) {
+                    lostNames.writer = &sharedOneLibraryWriter(ctx, pioneer);
+                    lostNames.writer->setGivesLostNamesBack(true);
+                }
+                done.push_back("rekordbox: name or colour of " + std::to_string(namesGivenBack)
+                               + " cue point(s) given back from the cue origins");
+            }
             if (!deviceLibraryCues.empty()) {
                 infrastructure::rekordbox::RekordboxCueWriter writer(pioneer, sharedAnlzPathIndex(ctx, m_pioneerRoot));
+                writer.setGivesLostNamesBack(namesGivenBack > 0);
                 for (const auto &[row, moved] : deviceLibraryCues) {
                     writer.writeHotCues(row, moved);
                 }

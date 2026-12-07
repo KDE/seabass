@@ -68,6 +68,26 @@ bool hasComment(const RawHotCueEntry &entry, const std::string &utf8);
 // bytes just takes the times.
 RawHotCueEntry movedTo(RawHotCueEntry entry, uint32_t timeMs, uint32_t loopEndMs);
 
+// A colour as colourOf() spells it ("#ffcc00" is "#FFCC00").
+std::string inUpperCase(std::string colour);
+
+// An entry's name as text, and its colour as the reader spells one:
+// "#RRGGBB", a memory cue's colour id ("3"), or "" for none.
+std::string commentOf(const RawHotCueEntry &entry);
+std::string colourOf(const RawHotCueEntry &entry);
+
+// `entry` in `colour` (spelled as colourOf() gives it), every other byte
+// kept: the name, the loop's length in beats, what follows the colour.
+RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &colour);
+
+// Whether an entry's stored bytes are the ones encodeHotCues() gives a
+// nameless cue it encodes afresh. rekordbox's never are: 6 and 7 write
+// forty bytes after the colour, older ones another byte at 29 (every
+// entry of the fixtures and of the rig's stick, 2026-12-07). Such a cue
+// has no name because Seabass wrote it without one, not because the DJ
+// took the name away.
+bool isBareSeabassEntry(const std::string &rawBytes);
+
 // cue_list_type values for the PCO2 section's `type` field -- which of
 // the two independent cue lists (hot cues vs memory cues) a given PCO2
 // section holds. Matches Anlz::CUE_LIST_TYPE_HOT_CUES/_MEMORY_CUES in

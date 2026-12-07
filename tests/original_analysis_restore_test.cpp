@@ -33,7 +33,8 @@
 // 5. Undo Last Save of the restore: everything as before it, kept entries
 //    included.
 // 6. Restore with the cue switch on: the cue back on rekordbox's beat in
-//    all three libraries. "k three" byte for byte its original files.
+//    all three libraries, "k one"'s files byte for byte its originals,
+//    names included (#239); 6b: the names an older build lost.
 // 7. Refused: the audio file of another size; the grid changed by a third
 //    party. Nothing written, the kept entries stay.
 // 8. A save that goes back with a restore in it, and one with Analyse
@@ -122,6 +123,7 @@
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
 
+#include "dressed_cues.hpp"
 #include "engine_change_fixture.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "onelibrary_rows_apart.hpp"
@@ -550,6 +552,43 @@ int main(int argc, char **argv)
     require(saveNow().value("error").toString().isEmpty(), "the cues are saved");
     require(std::abs(hotCueOf(pdbRow("k one.wav")) - onBeat) < 1.0 && std::abs(hotCueOf(engineRow("k one.wav")) - onBeat) < 1.0,
             "the cue is on rekordbox's beat in rekordbox and Engine");
+    // The cue as rekordbox writes one, with a name the DJ typed, and with
+    // it a loop and a memory cue (#239).
+    const auto beatMs = [&](std::size_t beat) { return static_cast<std::uint32_t>(std::lround(rekordboxGrid[beat].timeMs)); };
+    const std::vector<testing::DressedCue> djCues{
+        {1, static_cast<std::uint32_t>(onBeat), 0, testing::DjName, 507, 0, 22, 0x00FF00},
+        {2, beatMs(12), 0, "1.1Bars", 0, 0, 0, 0x000000},
+        {4, beatMs(16), beatMs(20), testing::LoopName, 108, 0, 36, 0x24FF8C},
+        {0, beatMs(24), 0, testing::MemoryName, 260, 3, 0, 0}};
+    testing::dressAnalysisFiles(pathToUtf8(anlzOf("k one.wav", "EXT")), pathToUtf8(anlzOf("k one.wav", "DAT")), djCues);
+    // The same pads in Engine: Analyse again moves cues in all libraries
+    // or in none.
+    {
+        std::vector<domain::CuePoint> pads;
+        const domain::Track dressed = pdbRow("k one.wav");
+        for (const domain::CuePoint &cue : dressed.cues) {
+            if (cue.kind == domain::CuePoint::Kind::Hot) {
+                pads.push_back(cue);
+            }
+        }
+        require(pads.size() == 3, "k one has three pads");
+        infrastructure::engine::LibdjinteropEngineCueWriter(stick.engineUtf8())
+            .writeHotCues(engineRow("k one.wav").sourceId, pads);
+    }
+    invalidate();
+    // Name, colour, kind and loop of every cue, places aside.
+    const auto saidOf = [](const domain::Track &track) {
+        std::string out;
+        for (const auto &cue : track.cues) {
+            out += (cue.kind == domain::CuePoint::Kind::Hot ? "pad " + std::to_string(cue.hotCueNumber) : std::string("memory"))
+                + (cue.isLoop ? " loop " + std::to_string(std::lround((cue.loopEndMs - cue.positionMs) / 100.0)) : "")
+                + " '" + cue.comment + "' " + cue.color + "; ";
+        }
+        return out;
+    };
+    const std::string djSaid = saidOf(pdbRow("k one.wav"));
+    require(djSaid.find(testing::DjName) != std::string::npos && djSaid.find(testing::MemoryName) != std::string::npos,
+            "k one's cues have the DJ's names: " + djSaid);
 
     // rekordbox's analysis as it is now: what a restore has to give back.
     std::map<std::string, std::map<std::string, std::string>> original;
@@ -601,6 +640,8 @@ int main(int argc, char **argv)
         std::cerr << "  the cue from " << onBeat << " to " << moved << " ms" << std::endl;
         require(std::abs(moved - (onBeat + 30.0)) <= 3.0 && std::abs(hotCueOf(engineRow("k one.wav")) - moved) < 1.5,
                 "1: the cue followed Seabass's grid in rekordbox and Engine");
+        require(saidOf(pdbRow("k one.wav")) == djSaid && saidOf(oneLibraryRow("k one.wav")) == djSaid,
+                "1: every cue moved with its name, colour and loop: " + saidOf(pdbRow("k one.wav")));
         std::cout << "case 1 (Analyse again keeps rekordbox's and the player's analysis; nothing for a track Seabass "
                      "alone analysed) OK\n";
     }
@@ -869,6 +910,52 @@ int main(int argc, char **argv)
         { std::ofstream(record, std::ios::binary | std::ios::trunc) << originsAfterAnalyse; }
         std::cout << "case 6a (a restore over a damaged cue origins record goes on without it) OK\n";
     }
+    // 6b. A stick whose names a build before #239 lost: the cues where
+    // Analyse again put them, encoded afresh, the names in the cue origins
+    // alone. The restore gives name and colour back. A cue rekordbox wrote
+    // since with another name, or with none, is the DJ's and stays so.
+    {
+        std::vector<testing::DressedCue> now;
+        const domain::Track moved = pdbRow("k one.wav");
+        for (testing::DressedCue cue : djCues) {
+            for (const auto &at : moved.cues) {
+                if ((at.kind == domain::CuePoint::Kind::Hot ? at.hotCueNumber : 0) == static_cast<int>(cue.pad)) {
+                    cue.timeMs = static_cast<std::uint32_t>(at.positionMs);
+                    cue.endMs = at.isLoop ? static_cast<std::uint32_t>(at.loopEndMs) : 0;
+                }
+            }
+            now.push_back(cue);
+        }
+        const std::string ext = pathToUtf8(anlzOf("k one.wav", "EXT"));
+        const auto restoreCues = [&]() {
+            invalidate();
+            restore(QStringLiteral("Kept"));
+            require(restorer.setMoveCuesBack(changeIdOf("k one.wav"), true), "6b: the switch is set");
+            require(saveNow().value("error").toString().isEmpty(), "6b: the restore is saved");
+            invalidate();
+            require(std::abs(hotCueOf(pdbRow("k one.wav")) - onBeat) < 1.0, "6b: the cue is back");
+            const std::string said = saidOf(pdbRow("k one.wav"));
+            undoNow();
+            invalidate();
+            return said;
+        };
+        testing::loseNames(ext, now);
+        std::string said = restoreCues();
+        require(said == djSaid, "6b: names and colours back from the cue origins: " + said);
+        now[0].name = "Neu";
+        now[2].name = "";
+        testing::dressAnalysisFiles(ext, pathToUtf8(anlzOf("k one.wav", "DAT")), now);
+        invalidate();
+        const std::string djSince = saidOf(pdbRow("k one.wav"));
+        said = restoreCues();
+        require(said == djSince && said != djSaid, "6b: what the DJ renamed or cleared since stays: " + said);
+        for (const char *extension : {"DAT", "EXT"}) {
+            std::ofstream(anlzOf("k one.wav", extension), std::ios::binary | std::ios::trunc)
+                << beforeRestore.at(extension == std::string("DAT") ? "dat" : "ext");
+        }
+        invalidate();
+        std::cout << "case 6b (a restore gives names lost to an older build back, and leaves the DJ's later ones) OK\n";
+    }
     {
         restore(QStringLiteral("Kept"));
         require(restorer.setMoveCuesBack(changeIdOf("k one.wav"), true), "6: the switch is set");
@@ -887,6 +974,11 @@ int main(int argc, char **argv)
             }
         }
         require(engineGrid("k one.wav") == originalEngineGrid["k one.wav"], "6: Engine's grid back");
+        for (const char *extension : {"DAT", "EXT"}) {
+            require(bytesOf(anlzOf("k one.wav", extension)) == original["k one.wav"][extension],
+                    std::string("6: moved and restored, the .") + extension + " byte for byte the original");
+        }
+        require(!fs::exists(anlzOf("k one.wav", "2EX")), "6: and no .2EX, as before");
         {
             const auto before = local::parseCueOrigins(originsAfterAnalyse);
             const auto after = originsOf("k one.wav");
@@ -1433,7 +1525,8 @@ int main(int argc, char **argv)
         for (const auto &line : record.record.cues) {
             std::cerr << "  16: " << line.library << " pad " << line.origin.hotCueNumber << " at "
                       << line.origin.positionMs << ", last " << line.lastMs << " by " << line.movedBy << std::endl;
-            if (line.library == ownLibrary) {
+            if (line.library == ownLibrary && line.origin.kind == domain::CuePoint::Kind::Hot
+                && line.origin.hotCueNumber == 1) {
                 ++ownLines;
                 require(std::abs(line.origin.positionMs - ownCueBefore) < 1.0
                             && std::abs(line.lastMs - hotCueOf(*ownAfter)) < 1.0 && line.movedBy == "analyse-again",
@@ -1450,6 +1543,8 @@ int main(int argc, char **argv)
         require(saveNow().value("error").toString().isEmpty(), "16b: the restore is saved");
         invalidate();
         const auto ownBack = testing::oneLibraryRowWithCuesApart(pathToUtf8(stick.root), rows->own);
+        require(ownBack && saidOf(*ownBack) == djSaid && saidOf(pdbRow(name)) == djSaid,
+                "16b: both rows' cues with their names and colours: " + (ownBack ? saidOf(*ownBack) : std::string("unread")));
         std::cerr << "  16b: DeviceLibrary " << hotCueOf(pdbRow(name)) << ", OneLibrary own "
                   << (ownBack ? hotCueOf(*ownBack) : -1.0) << ", Engine " << hotCueOf(engineRow(name)) << std::endl;
         require(std::abs(hotCueOf(pdbRow(name)) - deviceBefore) < 1.0, "16b: DeviceLibrary's cue back");
@@ -1459,7 +1554,7 @@ int main(int argc, char **argv)
             std::cerr << "  16b: " << line.library << " pad " << line.origin.hotCueNumber << " at "
                       << line.origin.positionMs << ", last " << line.lastMs << " by " << line.movedBy << " then "
                       << line.lastBy << std::endl;
-            if (line.library == ownLibrary) {
+            if (line.library == ownLibrary && line.origin.hotCueNumber == 1) {
                 back += std::abs(line.lastMs - line.origin.positionMs) < 1.0 && line.lastBy == "restore-analysis" ? 1 : 0;
             }
         }

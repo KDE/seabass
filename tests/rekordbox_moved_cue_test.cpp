@@ -10,8 +10,8 @@
 // 2 ms earlier:
 //  - named as moved (rekordbox::movedCues), the cue is at its new place
 //    with its comment, and every other cue's bytes are as they were;
-//  - not named, the same write encodes it bare and the comment is gone,
-//    which is what this test would see if the naming did nothing.
+//  - not named, the writer sees it is the same cue and keeps it too (#239);
+//  - another cue on that pad, far from it, does not get its comment.
 
 #include <cassert>
 #include <filesystem>
@@ -189,18 +189,33 @@ int main(int argc, char **argv)
         std::cout << "case 1 (a cue named as moved keeps its comment; the others keep every byte) OK\n";
     }
 
-    // 2. The same kind of write with the move not named: the cue is at
-    //    its place, bare. What case 1 would look like were `moved` unused.
+    // 2. The same kind of write with the move not named, and with another
+    //    library's name on the cue: the stored one stays.
     {
-        std::vector<domain::CuePoint> now = movedBy(-2.0);
         std::vector<domain::CuePoint> after = movedBy(-4.0);
-        (void)now;
+        for (domain::CuePoint &cue : after) {
+            cue.comment = "from elsewhere";
+        }
         RekordboxCueWriter(root).writeHotCues("102", after);
         const RawHotCueEntry b = hotCueB();
         assert(b.timeMs == placeBefore - 4);
-        assert(u32(b.rawBytes, 40) == 0 && b.rawBytes.find(comment) == std::string::npos
-               && "not named as moved: encoded afresh, without the comment");
-        std::cout << "case 2 (the same move not named loses the comment) OK\n";
+        assert(u32(b.rawBytes, 40) == comment.size() && b.rawBytes.find(comment) != std::string::npos
+               && "its comment went with it, not named as moved");
+        std::cout << "case 2 (the same move not named keeps the comment) OK\n";
+    }
+
+    // 3. Another cue on the pad, ten seconds on and with another name:
+    //    new, so the old one's comment is not its.
+    {
+        std::vector<domain::CuePoint> after = movedBy(10000.0);
+        for (domain::CuePoint &cue : after) {
+            cue.comment = "another cue";
+        }
+        RekordboxCueWriter(root).writeHotCues("102", after);
+        const RawHotCueEntry b = hotCueB();
+        assert(b.timeMs == placeBefore + 10000);
+        assert(u32(b.rawBytes, 40) == 0 && "another cue: without the comment");
+        std::cout << "case 3 (another cue on the pad does not take the comment) OK\n";
     }
 
     fs::remove_all(stick);

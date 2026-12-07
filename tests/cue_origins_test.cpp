@@ -81,6 +81,7 @@
 #include "domain/metadata_restore.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
@@ -106,7 +107,9 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "dressed_cues.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
 
@@ -236,6 +239,7 @@ void firstWins()
     // The move a writer may make: a rekordbox cue encoded afresh loses its
     // name; the record still has it.
     first[0].comment.clear();
+    first[0].bareSeabassEntry = true;
     const CueOrigins once = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", dj, first,
                                                  "align-cues", 100);
     check(once.cues.size() == 3, "one line per moved cue after the first move: " + describe(once));
@@ -1263,9 +1267,8 @@ std::vector<std::pair<std::int64_t, std::string>> oneLibraryCommentsOf(const Sti
     return out;
 }
 
-// Align moves the named hot cue, another writer then recolours it and
-// its name goes with the fresh entry; Put Back puts place, colour AND
-// name back, the line stands back, and nothing is left to put back. The
+// Align moves the named hot cue, another writer then recolours it, which
+// leaves its name alone (#239); Put Back puts place and colour back, the line stands back, and nothing is left to put back. The
 // OneLibrary row sharing the files says the same name in its table.
 void putBackName()
 {
@@ -1285,15 +1288,16 @@ void putBackName()
     std::vector<CuePoint> recoloured = aligned->cues;
     recoloured.front().color = "#00FF00";
     rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(aligned->analysisFile, recoloured);
-    const std::optional<Track> nameless = rekordboxRow(stick);
-    check(nameless && !nameless->cues.empty() && nameless->cues.front().comment.empty(),
-          "the recolouring lost the name: " + (nameless ? describe(nameless->cues) : std::string("unread")));
+    const std::optional<Track> recolouredRow = rekordboxRow(stick);
+    check(recolouredRow && !recolouredRow->cues.empty() && recolouredRow->cues.front().comment == dj->cues.front().comment
+              && recolouredRow->cues.front().color == "#00FF00",
+          "recoloured, the name kept: " + (recolouredRow ? describe(recolouredRow->cues) : std::string("unread")));
     const std::optional<CueOrigins> record = recordOf(stick.pioneer(), *dj);
-    if (!nameless || !record) {
+    if (!recolouredRow || !record) {
         return check(false, "the row and the record");
     }
-    const domain::CueOriginsRestore rest = domain::restoredCues(*record, library, nameless->cues);
-    result = save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *nameless, rest.cues, 0.0, rest.restored)});
+    const domain::CueOriginsRestore rest = domain::restoredCues(*record, library, recolouredRow->cues);
+    result = save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *recolouredRow, rest.cues, 0.0, rest.restored)});
     check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the put-back saves");
     const std::optional<Track> home = rekordboxRow(stick);
     check(home && exactly(home->cues, dj->cues),
@@ -1663,6 +1667,564 @@ void cleanupRecords()
         plan.mergedCuesForSurvivor.push_back(memory(7000.0));
         return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), row.catalog, plan, 1);
     });
+}
+
+// ---- a cue that moves keeps its name, colour and the rest (#239) ----------
+
+using testing::DjName;
+using testing::DressedCue;
+using testing::dressedCues;
+using testing::LoopName;
+using testing::MemoryName;
+
+void dress(const Stick &stick, const Track &row, const std::vector<DressedCue> &cues = dressedCues())
+{
+    testing::dressAnalysisFiles(rb::extAnlzPath(stick.pioneer(), row.analysisFile),
+                                rb::datAnlzPath(stick.pioneer(), row.analysisFile), cues);
+}
+
+std::map<std::string, std::string> analysisBytes(const Stick &stick, const Track &row)
+{
+    const std::string ext = rb::extAnlzPath(stick.pioneer(), row.analysisFile);
+    std::map<std::string, std::string> out{{"EXT", readAll(pathFromUtf8(ext))},
+                                           {"DAT", readAll(pathFromUtf8(rb::datAnlzPath(stick.pioneer(), row.analysisFile)))}};
+    const fs::path twoEx = pathFromUtf8(ext.substr(0, ext.size() - 3) + "2EX");
+    out["2EX"] = fs::exists(twoEx) ? readAll(twoEx) : "absent";
+    return out;
+}
+
+void sameFiles(const std::map<std::string, std::string> &before, const std::map<std::string, std::string> &after,
+               const std::string &what)
+{
+    for (const auto &[extension, bytes] : before) {
+        check(bytes == after.at(extension), what + ": the ." + extension + " byte for byte (" + std::to_string(bytes.size())
+                                                + " bytes before, " + std::to_string(after.at(extension).size()) + " after)");
+    }
+}
+
+// The path moves every cue 150 ms later (the cue offset
+// fix, which moves by little, 3) and then back: after the first save
+// the analysis files are the dressed ones with nothing but times changed,
+// and OneLibrary's table names the cues; after the second they are as
+// before, byte for byte. With `growing` the path adds a memory cue of its
+// own, so only the names and colours are looked at.
+void keeps(const std::string &name, const std::string &format, const MakeChange &make, bool growing = false)
+{
+    const Stick stick = freshStick("keeps_" + name);
+    PathRow row = pathRow(stick, format);
+    if (!row.stored) {
+        return check(false, name + ": the fixture's row");
+    }
+    dress(stick, *row.stored);
+    row.stored = row.asRead = storedRow(stick, format);
+    const std::vector<CuePoint> dj = row.stored->cues;
+    if (dj.size() != 6 || dj.front().comment != DjName) {
+        return check(false, name + ": the dressed cues read: " + describe(dj));
+    }
+    const std::uint32_t by = name.starts_with("cue-offset") ? 3 : 150;
+    const auto before = analysisBytes(stick, *row.stored);
+    SaveLoopResult result = save(stick, {make(stick, row, movedBy(dj, by))});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), name + ": the move saves");
+    std::optional<Track> after = storedRow(stick, format);
+    if (!after) {
+        return check(false, name + ": the row after the move");
+    }
+    const std::vector<CuePoint> expected = movedBy(dj, by);
+    for (const CuePoint &cue : expected) {
+        check(std::any_of(after->cues.begin(), after->cues.end(), [&](const CuePoint &now) { return exactly(now, cue); }),
+              name + ": moved with its name, colour and loop: " + describe({cue}) + " in " + describe(after->cues));
+    }
+    std::map<std::int64_t, std::string> table;
+    for (const auto &[kind, comment] : oneLibraryCommentsOf(stick, File)) {
+        table[kind] += comment;
+    }
+    check(table[1].find(DjName) != std::string::npos && table[4].find(LoopName) != std::string::npos
+              && table[0].find(MemoryName) != std::string::npos,
+          name + ": OneLibrary's table has the names");
+    if (growing) {
+        return;
+    }
+    const auto moved = analysisBytes(stick, *row.stored);
+    std::vector<DressedCue> later = dressedCues();
+    for (DressedCue &cue : later) {
+        cue.timeMs += by;
+        cue.endMs += cue.endMs ? by : 0;
+    }
+    dress(stick, *row.stored, later);
+    sameFiles(analysisBytes(stick, *row.stored), moved, name + ", moved: only times differ");
+    row.stored = row.asRead = after;
+    result = save(stick, {make(stick, row, movedBy(after->cues, -static_cast<double>(by)))});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), name + ": the move back saves");
+    sameFiles(before, analysisBytes(stick, *row.stored), name + ", moved and back");
+}
+
+// Sync onto the rekordbox side: `target` says which catalog it is.
+std::shared_ptr<SyncPlanChange> syncOntoRekordbox(const Stick &stick, const PathRow &row, const std::vector<CuePoint> &cues)
+{
+    domain::SyncPlan plan;
+    plan.kind = domain::SyncPlan::Kind::Conflict;
+    plan.match.trackA = *row.asRead;
+    plan.match.trackB = *engineRowAsRead(stick);
+    plan.direction = domain::SyncPlan::Direction::ToA;
+    plan.cuesToApply = cues;
+    return std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), plan, 1);
+}
+
+void keepsOnPath(const std::string &path)
+{
+    for (const std::string &format : {std::string("rekordbox"), std::string("onelibrary")}) {
+        const QString f = QString::fromStdString(format);
+        const std::string name = path + "_" + format;
+        if (path == "align") {
+            keeps(name, format, [](const Stick &, const PathRow &row, const auto &cues) {
+                return std::make_shared<AlignCuesChange>(row.catalog, *row.asRead, cues, 0.0, 1);
+            });
+        } else if (path == "put-back") {
+            keeps(name, format, [](const Stick &, const PathRow &row, const auto &cues) {
+                return std::make_shared<PutBackCuesChange>(row.catalog, *row.asRead, cues, 0.0, 1);
+            });
+        } else if (path == "sync") {
+            keeps(name, format, [](const Stick &stick, const PathRow &row, const auto &cues) {
+                return syncOntoRekordbox(stick, row, cues);
+            });
+        } else if (path == "cue-offset") {
+            keeps(name, format, [](const Stick &stick, const PathRow &row, const auto &cues) {
+                auto change = syncOntoRekordbox(stick, row, cues);
+                change->setCheckTargetAsRead(true);
+                return change;
+            });
+        } else if (path == "copy-cues") {
+            keeps(name, format, [f](const Stick &, const PathRow &row, const auto &cues) {
+                return std::make_shared<CopyCuesChange>(f, row.catalog, QStringLiteral("group"), copyOnto(row, cues, 0.0));
+            });
+        } else if (path == "merge-cues") {
+            keeps(name, format, [f](const Stick &, const PathRow &row, const auto &cues) {
+                domain::RestoreCandidate candidate;
+                candidate.stickTrack = *row.asRead;
+                candidate.localTrack = candidate.stickTrack;
+                candidate.mergedCues = cues;
+                return std::make_shared<MergeCuesChange>(f, row.catalog, candidate);
+            });
+        } else if (path == "repair") {
+            keeps(name, format, [](const Stick &, const PathRow &row, const auto &cues) {
+                domain::LibraryConsistencyIssue issue;
+                issue.survivor = *row.asRead;
+                issue.survivorCues = cues;
+                return std::make_shared<RepairIssueChange>(row.catalog, issue, 1);
+            });
+        } else if (path == "restore-metadata") {
+            keeps(name, format, [f](const Stick &, const PathRow &row, const auto &cues) {
+                return std::make_shared<RestoreMetadataChange>(f, row.catalog, QString::fromStdString(row.asRead->sourceId),
+                                                               restoreOf(row, cues), 1);
+            });
+        } else if (path == "cleanup" && format == "rekordbox") {
+            keeps(name, format, [](const Stick &stick, const PathRow &row, const auto &cues) {
+                domain::DuplicateCleanupPlan plan;
+                plan.survivor = *row.asRead;
+                plan.toRemove = {deviceLibraryCopyOf(stick, *row.asRead).value_or(Track{})};
+                plan.group.tracks = {plan.survivor, plan.toRemove.front()};
+                plan.removedShiftMs = {0.0};
+                plan.mergedCuesForSurvivor = cues;
+                plan.mergedCuesForSurvivor.push_back(memory(7000.0));
+                return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), row.catalog, plan, 1);
+            }, /*growing=*/true);
+        }
+    }
+}
+
+// Sync writes Engine's cues over rekordbox's where Engine has a pad more:
+// the same cues, one of them a millisecond earlier, in Engine's
+// colours and with Engine's labels or none. rekordbox's stored names stay,
+// as they do for a cue at the very same place; the colour is the plan's.
+// A pad holding another cue altogether takes no name from the one it had.
+void keepsEngineCues()
+{
+    const Stick stick = freshStick("keeps_engine_cues");
+    PathRow row = pathRow(stick, "rekordbox");
+    if (!row.stored) {
+        return check(false, "the fixture's row");
+    }
+    dress(stick, *row.stored);
+    row.stored = row.asRead = rekordboxRow(stick);
+    const std::vector<CuePoint> engines = {hot(1, 999.4, "#00FF00", "Cue 1"), hot(2, 60000.0, "#112233", "elsewhere"),
+                                           hot(3, 9000.0, "#445566", "added"), loop(4, 3352.0, 5007.0), hot(5, 90000.0)};
+    const SaveLoopResult result = save(stick, {syncOntoRekordbox(stick, row, engines)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the sync saves");
+    std::map<int, CuePoint> now;
+    const std::vector<CuePoint> stored = rekordboxRow(stick).value_or(Track{}).cues;
+    for (const CuePoint &cue : stored) {
+        now[cue.kind == CuePoint::Kind::Hot ? cue.hotCueNumber : 0] = cue;
+    }
+    check(now[1].comment == DjName && now[1].positionMs == 999.0 && now[1].color == "#00FF00",
+          "a millisecond away, recoloured: the name stays, the colour is Engine's: " + describe(stored));
+    check(now[4].comment == LoopName && now[4].color == "#00FF00" && now[4].loopEndMs == 5007.0,
+          "at its very place, recoloured: the loop's name stays: " + describe({now[4]}));
+    check(now[2].comment.empty() && now[2].positionMs == 60000.0, "another cue on pad 2: no name: " + describe({now[2]}));
+    check(now[5].comment.empty() && now[5].positionMs == 90000.0,
+          "another cue on pad 5: not the old cue's name: " + describe({now[5]}));
+    check(now[3].comment.empty(), "the new pad 3: as Sync wrote it before: " + describe({now[3]}));
+}
+
+// Two memory cues a step apart, both moved by that step: the second's new
+// place is free, the first's is the second's old one. Each keeps its own.
+void keepsMemoryStep()
+{
+    const Stick stick = freshStick("keeps_memory_step");
+    const std::optional<Track> row = rekordboxRow(stick);
+    if (!row) {
+        return check(false, "the fixture's row");
+    }
+    dress(stick, *row, {{0, 4000, 0, "first", 1, 3, 0, 0}, {0, 4500, 0, "second", 2, 5, 0, 0}, {0, 5000, 0, "", 3, 0, 0, 0}});
+    const std::vector<CuePoint> dj = rekordboxRow(stick)->cues;
+    rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row->analysisFile, movedBy(dj, 500.0));
+    const std::vector<CuePoint> now = rekordboxRow(stick)->cues;
+    check(exactly(now, movedBy(dj, 500.0)), "each with its own name and colour: " + describe(now));
+}
+
+// The writer's matching rules the paths above do not settle alone, each on
+// cues of its own: what is written over `stored`, and what it leaves.
+void writerRules()
+{
+    const Stick stick = freshStick("writer_rules");
+    const std::optional<Track> row = rekordboxRow(stick);
+    if (!row) {
+        return check(false, "the fixture's row");
+    }
+    const auto written = [&](const std::vector<DressedCue> &stored, const std::vector<CuePoint> &cues,
+                             const std::vector<rb::MovedCue> &moved = {}) {
+        dress(stick, *row, stored);
+        rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(
+            row->analysisFile, cues, rb::RekordboxCueWriter::Rewrite::Always, {}, moved);
+        return rekordboxRow(stick).value_or(Track{}).cues;
+    };
+    const auto names = [](const std::vector<CuePoint> &cues) {
+        std::string out;
+        for (const CuePoint &cue : cues) {
+            out += std::to_string(std::lround(cue.positionMs)) + " '" + cue.comment + "' ";
+        }
+        return out;
+    };
+    const auto is = [&](const std::string &what, const std::vector<CuePoint> &cues, const std::string &expected) {
+        check(names(cues) == expected, what + ": " + names(cues) + "for " + expected);
+    };
+    const std::vector<DressedCue> pad{{1, 1000, 0, DjName, 507, 0, 42, 0x305AFF}};
+    is("another name, far away", written(pad, {hot(1, 6000.0, "#00FF00", "Cue 1")}), "6000 '' ");
+    is("the same, named as moved",
+       written(pad, {hot(1, 6000.0, "#00FF00", "Cue 1")}, rb::movedCues({hot(1, 1000.0)}, {hot(1, 6000.0)})),
+       std::string("6000 '") + DjName + "' ");
+    is("the same name in another colour, 100 ms away", written(pad, {hot(1, 1100.0, "#00FF00", DjName)}),
+       std::string("1100 '") + DjName + "' ");
+    is("a new cue beside one at its place, which keeps its name",
+       written({{0, 4000, 0, "x", 1, 3, 0, 0}}, {memory(4020.0), memory(4000.0)}), "4020 '' 4000 'x' ");
+    is("two cues at one place, each entry given out once",
+       written({{0, 4000, 0, "x", 1, 3, 0, 0}, {0, 4000, 0, "y", 2, 5, 0, 0}}, {memory(4000.0), memory(4000.0), memory(4000.0)}),
+       "4000 'x' 4000 'y' 4000 '' ");
+    const auto over = [&](const std::vector<CuePoint> &first, const std::vector<CuePoint> &then) {
+        rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row->analysisFile, first);
+        rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row->analysisFile, then);
+        return rekordboxRow(stick).value_or(Track{}).cues;
+    };
+    dress(stick, *row, {{0, 4000, 0, "deleted one", 1, 3, 0, 0}});
+    is("a deleted cue's name does not go to its nameless neighbour",
+       over({memory(4000.0, "deleted one"), memory(4040.0)}, {memory(4015.0)}), "4015 '' ");
+    // Nothing said, moved far, the cue before it deleted: the entry is
+    // still the file's second (the number Seabass gives it at 30).
+    dress(stick, *row, {});
+    CuePoint red = memory(4000.0);
+    red.color = "#FF0000";
+    over({red, memory(5000.0)}, {memory(9000.0)});
+    bool kept = false;
+    for (const auto &section : rb::AnlzFile::readRaw(rb::extAnlzPath(stick.pioneer(), row->analysisFile)).sections) {
+        if (section.fourcc == 0x50434F32u && section.rawBytes[15] == 0) {
+            for (const rb::RawHotCueEntry &entry : rb::AnlzCueCodec::decodeHotCues(section.rawBytes, rb::CueListTypeMemory)) {
+                kept = kept || (entry.timeMs == 9000 && entry.rawBytes[31] == 2);
+            }
+        }
+    }
+    check(kept, "a nameless cue moved far keeps its entry");
+}
+
+// The .DAT's memory list latest first, as rekordbox wrote testshark_t73's
+// N2: moved cues keep that order, a new one goes in by its time, and the
+// entries link up in the order they are in (#33). Earliest first stays too.
+// And a place that went through Engine is the millisecond it was.
+void legacyMemoryOrder()
+{
+    const Stick stick = freshStick("legacy_memory_order");
+    const std::optional<Track> row = rekordboxRow(stick);
+    if (!row) {
+        return check(false, "the fixture's row");
+    }
+    const std::string dat = rb::datAnlzPath(stick.pioneer(), row->analysisFile);
+    const auto be = [](const std::string &bytes, std::size_t at, std::size_t size) {
+        std::uint32_t value = 0;
+        for (std::size_t i = 0; i < size; ++i) {
+            value = (value << 8) | static_cast<unsigned char>(bytes[at + i]);
+        }
+        return value;
+    };
+    // The times in file order, with the links read by hand.
+    const auto list = [&] {
+        std::string out;
+        for (const auto &section : rb::AnlzFile::readRaw(dat).sections) {
+            const std::string &b = section.rawBytes;
+            if (section.fourcc != 0x50434F42u || be(b, 12, 4) != 0) {
+                continue;
+            }
+            const std::uint32_t count = be(b, 18, 2);
+            bool linked = be(b, 20, 4) == count - 1;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const std::size_t at = 24 + std::size_t{56} * i;
+                out += std::to_string(be(b, at + 32, 4)) + " ";
+                linked = linked && be(b, at + 24, 2) == (i == 0 ? 0xFFFFu : i - 1)
+                    && be(b, at + 26, 2) == (i + 1 == count ? 0xFFFFu : i + 1);
+            }
+            out += linked ? "linked" : "NOT LINKED";
+        }
+        return out;
+    };
+    const auto is = [&](const std::string &what, const std::vector<CuePoint> &cues, const std::string &expected) {
+        rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row->analysisFile, cues);
+        check(list() == expected, what + ": " + list() + " for " + expected);
+    };
+    const auto dressed = [&](std::vector<std::uint32_t> times) {
+        std::vector<std::string> names;
+        for (const std::uint32_t ms : times) {
+            names.push_back("at " + std::to_string(ms));
+        }
+        std::vector<DressedCue> cues;
+        for (std::size_t i = 0; i < times.size(); ++i) {
+            cues.push_back({0, times[i], 0, names[i].c_str(), 0, 0, 0, 0});
+        }
+        dress(stick, *row, cues);
+    };
+    const auto at = [](double ms, double was) { return memory(ms, "at " + std::to_string(std::lround(was))); };
+    dressed({9000, 5000, 1000});
+    is("moved, given earliest first", {at(1100, 1000), at(5100, 5000), at(9100, 9000)}, "9100 5100 1100 linked");
+    is("one new", {at(1100, 1000), at(5100, 5000), memory(7000.0, "new"), at(9100, 9000)}, "9100 7000 5100 1100 linked");
+    is("one gone", {at(1100, 1000), memory(7000.0, "new"), at(9100, 9000)}, "9100 7000 1100 linked");
+    dressed({1000, 5000, 9000});
+    is("earliest first, given latest first, one new", {memory(9500.0, "new"), at(9000, 9000), at(5000, 5000), at(1000, 1000)},
+       "1000 5000 9000 9500 linked");
+    is("one moved past another", {at(6000, 1000), at(5000, 5000), at(9000, 9000), memory(9500.0, "new")},
+       "5000 6000 9000 9500 linked");
+    is("then a new one", {at(6000, 1000), at(5000, 5000), memory(5500.0, "newer"), at(9000, 9000)},
+       "5000 5500 6000 9000 linked");
+    dressed({5000, 1000, 9000});
+    is("in no order, one new", {at(1000, 1000), memory(3000.0, "new"), at(5000, 5000), at(9000, 9000)},
+       "5000 1000 9000 3000 linked");
+    dressed({1000, 5000, 9000});
+    is("through Engine, and really between two", {at(1000, 1000), at(4999.98, 5000), at(9000.7, 9000)}, "1000 5000 9000 linked");
+}
+
+// A FLAC's cues as rekordbox 7 wrote them say their place a second time
+// after the colour; moved, that is zeroed and the rest kept. A cue that
+// does not move keeps every byte.
+void flacSeekData()
+{
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_flac";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const std::string at = "/PIONEER/USBANLZ/P078/0001A792/ANLZ0000.DAT";
+    const fs::path folder = root / "PIONEER" / "USBANLZ" / "P078" / "0001A792";
+    fs::create_directories(folder);
+    fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "testshark_t73" / "stick" / "PIONEER" / "USBANLZ"
+                 / "P078" / "0001A792", folder, fs::copy_options::recursive);
+    const std::string pioneer = pathToUtf8(root / "PIONEER");
+    const auto hotEntries = [&] {
+        std::vector<rb::RawHotCueEntry> out;
+        for (const auto &section : rb::AnlzFile::readRaw(rb::extAnlzPath(pioneer, at)).sections) {
+            if (section.fourcc == 0x50434F32u) {
+                for (const rb::RawHotCueEntry &entry : rb::AnlzCueCodec::decodeHotCues(section.rawBytes)) {
+                    out.push_back(entry);
+                }
+            }
+        }
+        return out;
+    };
+    const auto seek = [](const rb::RawHotCueEntry &entry) {
+        const std::size_t comment = static_cast<unsigned char>(entry.rawBytes[43]);
+        return entry.rawBytes.size() > 48 + comment ? entry.rawBytes.substr(48 + comment) : std::string();
+    };
+    const auto source = rb::anlzSourceForPioneerRoot(pioneer);
+    const std::vector<CuePoint> cues = rb::readAnalysisFileCues(*source, at).value_or(std::vector<CuePoint>{});
+    const std::vector<rb::RawHotCueEntry> before = hotEntries();
+    if (cues.size() < 2 || before.size() != cues.size()
+        || seek(before.back()).find_first_not_of('\0') == std::string::npos) {
+        return check(false, "the fixture's cues, with seek data: " + describe(cues));
+    }
+    std::vector<CuePoint> one = cues;
+    for (CuePoint &cue : one) {
+        cue.positionMs += static_cast<std::uint32_t>(cue.positionMs) == before.back().timeMs ? 1000.0 : 0.0;
+    }
+    rb::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(at, one);
+    const std::vector<rb::RawHotCueEntry> after = hotEntries();
+    check(after.size() == before.size(), "as many cues");
+    for (std::size_t i = 0; i < before.size() && i < after.size(); ++i) {
+        if (before[i].timeMs != before.back().timeMs) {
+            check(after[i].rawBytes == before[i].rawBytes, "a cue that stays keeps every byte");
+            continue;
+        }
+        check(after[i].timeMs == before[i].timeMs + 1000 && after[i].rawBytes.size() == before[i].rawBytes.size()
+                  && seek(after[i]).find_first_not_of('\0') == std::string::npos,
+              "the moved cue has no seek data of its old place, at the same length");
+        const std::size_t end = before[i].rawBytes.size() - seek(before[i]).size();
+        check(after[i].rawBytes.substr(24, end - 24) == before[i].rawBytes.substr(24, end - 24),
+              "its name and colour as they were");
+    }
+}
+
+// Pad 1 "Intro"; Sync puts another cue on it, a minute on, Engine's and
+// nameless; Analyse again moves that 5 ms and Restore original analysis
+// back: it is not "Intro", though the record's one line went with it.
+void replacedCueKeepsItsOwn()
+{
+    const std::vector<CuePoint> intro{hot(1, 1000.0, "#FF0000", "Intro")};
+    std::vector<CuePoint> other{hot(1, 60000.0, "", "")};
+    other.front().bareSeabassEntry = true;
+    const std::vector<CuePoint> again = movedBy(other, 5.0);
+    CueOrigins record = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", intro, other, "sync", 100);
+    record = domain::withCueMoves(record, "rekordbox", other, again, "analyse-again", 200);
+    std::vector<CuePoint> back = other;
+    check(domain::giveLostNamesBack(record, "rekordbox", again, back) == 0 && exactly(back, other),
+          "the other cue gets nothing of Intro's: " + describe(back));
+    std::vector<CuePoint> home = movedBy(other, -59000.0);
+    check(domain::giveLostNamesBack(record, "rekordbox", again, home) == 1 && exactly(home, intro),
+          "one that goes to Intro's place does: " + describe(home));
+}
+
+// Add Cue on a taken pad: the typed name is the cue's, in the analysis
+// files and OneLibrary's table, and an empty one leaves it nameless; the
+// other cues keep theirs.
+void addCueName()
+{
+    for (const double off : {0.0, 40.0, 500.0}) {
+        for (const std::string &typed : {std::string("TYPED \xc3\xbc"), std::string()}) {
+            const Stick stick = freshStick("add_cue_name");
+            const std::optional<Track> row = rekordboxRow(stick);
+            if (!row) {
+                return check(false, "the fixture's row");
+            }
+            dress(stick, *row);
+            const SaveLoopResult result = save(
+                stick, {std::make_shared<AddCueChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                       QString::fromStdString(row->sourceId), 1000.0 + off,
+                                                       QStringLiteral("hot"), 1, QStringLiteral("#ffcc00"),
+                                                       QString::fromStdString(typed), false, 0.0, QStringLiteral("t"))});
+            check(result.error.isEmpty(), "the cue is added");
+            const std::vector<CuePoint> now = rekordboxRow(stick).value_or(Track{}).cues;
+            const std::string at = "at +" + std::to_string(std::lround(off)) + " ms, typed '" + typed + "': " + describe(now);
+            for (const CuePoint &cue : now) {
+                if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == 1) {
+                    check(cue.comment == typed && cue.color == "#FFCC00" && cue.positionMs == 1000.0 + off, at);
+                } else if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == 4) {
+                    check(cue.comment == LoopName, "the loop keeps its name, " + at);
+                }
+            }
+            check(now.size() == 6, "six cues, " + at);
+            for (const auto &[kind, comment] : oneLibraryCommentsOf(stick, File)) {
+                check(kind != 1 || comment == typed, "OneLibrary's table says '" + comment + "', " + at);
+            }
+        }
+    }
+}
+
+// A stick that lost its names to a build before #239, the cues back at
+// their first place (Analyse again, then Restore original analysis, both
+// the old ones): the record alone has the names. Put Back offers each and
+// gives name and colour back.
+void putBackLostName()
+{
+    const Stick stick = freshStick("put_back_lost_name");
+    const std::optional<Track> found = rekordboxRow(stick);
+    if (!found) {
+        return check(false, "the fixture's row");
+    }
+    dress(stick, *found);
+    const std::optional<Track> dj = rekordboxRow(stick);
+    const std::string library = cueOriginsLibraryOf("rekordbox", dj->analysisFile);
+    for (const double by : {3.0, -3.0}) {
+        const std::optional<Track> now = rekordboxRow(stick);
+        const SaveLoopResult moved = save(
+            stick, {std::make_shared<AlignCuesChange>(stick.pioneerQ(), *now, movedBy(now->cues, by), 0.0, 5)});
+        check(moved.error.isEmpty() && moved.skippedIds.isEmpty(), "moved");
+    }
+    testing::loseNames(rb::extAnlzPath(stick.pioneer(), dj->analysisFile), dressedCues());
+    const std::optional<Track> nameless = rekordboxRow(stick);
+    const std::optional<CueOrigins> record = recordOf(stick.pioneer(), *dj);
+    if (!nameless || !record || !nameless->cues.front().comment.empty()) {
+        return check(false, "the names are gone and the record is there");
+    }
+    const domain::CueOriginsRestore rest = domain::restoredCues(*record, library, nameless->cues);
+    check(rest.restored == 5, "the five named cues are offered: " + std::to_string(rest.restored));
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *nameless, rest.cues, 0.0, rest.restored)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the put-back saves");
+    const std::optional<Track> home = rekordboxRow(stick);
+    check(home && exactly(home->cues, dj->cues), "every name and colour back, the memory cue's too: "
+                                                     + (home ? describe(home->cues) : std::string("unread")));
+    check(home && domain::restoredCues(*record, library, home->cues).restored == 0, "nothing left to put back");
+}
+
+// The DJ renamed one cue in rekordbox and took another's name away after
+// Seabass moved them: putting them back moves them and leaves both names
+// as the DJ left them, and once they are back nothing is offered.
+void putBackKeepsDjName()
+{
+    const Stick stick = freshStick("put_back_keeps_dj_name");
+    const std::optional<Track> found = rekordboxRow(stick);
+    if (!found) {
+        return check(false, "the fixture's row");
+    }
+    dress(stick, *found);
+    const std::optional<Track> dj = rekordboxRow(stick);
+    const std::string library = cueOriginsLibraryOf("rekordbox", dj->analysisFile);
+    save(stick, {std::make_shared<AlignCuesChange>(stick.pioneerQ(), *dj, movedBy(dj->cues, 3.0), 0.0, 5)});
+    std::vector<DressedCue> since = dressedCues();
+    for (DressedCue &cue : since) {
+        cue.timeMs += 3;
+        cue.endMs += cue.endMs ? 3 : 0;
+        cue.name = cue.pad == 1 ? "Neu \xc3\xb6" : cue.pad == 4 ? "" : cue.name;
+    }
+    dress(stick, *dj, since);
+    const std::optional<Track> now = rekordboxRow(stick);
+    const std::optional<CueOrigins> record = recordOf(stick.pioneer(), *dj);
+    if (!now || !record) {
+        return check(false, "the row and the record");
+    }
+    const domain::CueOriginsRestore rest = domain::restoredCues(*record, library, now->cues);
+    check(rest.restored == 6, "six to put back");
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *now, rest.cues, 0.0, rest.restored)});
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the put-back saves");
+    std::vector<CuePoint> expected = dj->cues;
+    for (CuePoint &cue : expected) {
+        if (cue.hotCueNumber == 1) {
+            cue.comment = "Neu \xc3\xb6";
+        } else if (cue.hotCueNumber == 4) {
+            cue.comment.clear();
+        }
+    }
+    const std::optional<Track> home = rekordboxRow(stick);
+    check(home && exactly(home->cues, expected), "at their first places, named as the DJ left them: "
+                                                     + (home ? describe(home->cues) : std::string("unread")));
+    const std::optional<CueOrigins> after = recordOf(stick.pioneer(), *dj);
+    check(home && after && domain::restoredCues(*after, library, home->cues).restored == 0, "nothing offered again");
+}
+
+// The same on Engine, whose rows say nothing of who wrote a label: paths
+// that never write one (Align) leave a changed label the DJ's; Sync does
+// write labels, so there the record's goes back.
+void putBackEngineLabel()
+{
+    CueOrigins record{"k", "/k", {}};
+    record = domain::withCueMoves(record, "engine", {hot(1, 1000.0, "", "DJ")}, {hot(1, 1003.0, "", "DJ")}, "align-cues", 1);
+    auto back = domain::restoredCues(record, "engine", {hot(1, 1003.0, "", "renamed")});
+    check(back.cues.front().comment == "renamed" && near(back.cues.front().positionMs, 1000.0) && back.restored == 1,
+          "moved by Align alone: the DJ's new label stays: " + describe(back.cues));
+    record = domain::withCueMoves(record, "engine", {hot(1, 1003.0)}, {hot(1, 1010.0)}, "sync", 2);
+    back = domain::restoredCues(record, "engine", {hot(1, 1010.0, "", "rekordbox's")});
+    check(back.cues.front().comment == "DJ", "written by Sync: the label goes back: " + describe(back.cues));
 }
 
 // ---- the command line's sync ----------------------------------------------
@@ -2368,6 +2930,28 @@ int main(int argc, char **argv)
         cliSyncWriteFails();
     } else if (which == "cli-sync") {
         cliSyncRecords();
+    } else if (which.rfind("keeps-on-", 0) == 0) {
+        keepsOnPath(which.substr(9));
+    } else if (which == "writer-rules") {
+        writerRules();
+    } else if (which == "legacy-memory-order") {
+        legacyMemoryOrder();
+    } else if (which == "flac-seek-data") {
+        flacSeekData();
+    } else if (which == "replaced-cue") {
+        replacedCueKeepsItsOwn();
+    } else if (which == "add-cue-name") {
+        addCueName();
+    } else if (which == "keeps-engine-cues") {
+        keepsEngineCues();
+    } else if (which == "keeps-memory-step") {
+        keepsMemoryStep();
+    } else if (which == "put-back-lost-name") {
+        putBackLostName();
+    } else if (which == "put-back-keeps-dj-name") {
+        putBackKeepsDjName();
+    } else if (which == "put-back-engine-label") {
+        putBackEngineLabel();
     } else if (which == "time-align" && argc > 2) {
         timeAlign(pathFromUtf8(argv[2]));
     } else {

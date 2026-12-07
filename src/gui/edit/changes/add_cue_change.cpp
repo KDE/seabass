@@ -129,6 +129,32 @@ std::vector<RekordboxWrite> AddCueChange::rekordboxWrites() const
     return {*m_written};
 }
 
+namespace
+{
+
+// The name typed for the cue, or that none was, goes into the analysis
+// files: on a taken pad the old cue's would stay otherwise (#239). The
+// other cues are written with the names just read. On while it lives, as
+// the save shares the writer.
+class TypedName
+{
+public:
+    explicit TypedName(infrastructure::onelibrary::OneLibraryCueWriter &writer)
+        : m_writer(writer), m_was(writer.writesCueNames())
+    {
+        m_writer.setWritesCueNames(true);
+    }
+    ~TypedName() { m_writer.setWritesCueNames(m_was); }
+    TypedName(const TypedName &) = delete;
+    TypedName &operator=(const TypedName &) = delete;
+
+private:
+    infrastructure::onelibrary::OneLibraryCueWriter &m_writer;
+    bool m_was;
+};
+
+}  // namespace
+
 ChangeOutcome AddCueChange::apply(SaveContext &ctx)
 {
     m_written.reset();
@@ -207,7 +233,9 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot), "add-cue");
         // The row listed and the rows naming its analysis file, never
         // another row of the file: `cues` is this row's list.
-        writeOneLibraryRow(sharedOneLibraryWriter(ctx, pioneerRoot), std::stoll(id), cues);
+        auto &oneLibrary = sharedOneLibraryWriter(ctx, pioneerRoot);
+        const TypedName typedName(oneLibrary);
+        writeOneLibraryRow(oneLibrary, std::stoll(id), cues);
         recordCuesLeftOut(ctx, track->filePath, id, cues);
         ctx.log().record("add-cue: added " + kind + " cue at " + positionText + "ms to OneLibrary track id=" + id
                          + " (\"" + track->title + "\")");
@@ -219,7 +247,9 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     std::unique_ptr<application::CueWriter> ownedWriter;
     if (m_format == "rekordbox") {
         const auto *pathIndex = sharedAnlzPathIndex(ctx, m_path);
-        ownedWriter = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(pioneerRoot, pathIndex);
+        auto rekordboxWriter = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(pioneerRoot, pathIndex);
+        rekordboxWriter->setWritesCueNames(true);  // see TypedName
+        ownedWriter = std::move(rekordboxWriter);
         writer = ownedWriter.get();
         auto analyzePath = pathIndex
             ? pathIndex->pathFor(static_cast<uint32_t>(std::stoul(id)))
@@ -288,6 +318,7 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
         try {
             auto &oneLibrary = sharedOneLibraryWriter(ctx, pioneerRoot);
+            const TypedName typedName(oneLibrary);
             if (!mirrorIntoRowsSharingFiles(ctx, oneLibrary, pioneerRoot, track->filePath,
                                             deviceLibraryCueFiles(ctx, m_path, id), cues, {}, "add-cue", "add-cue")
                      .empty()) {

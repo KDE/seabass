@@ -374,6 +374,8 @@ public:
     // setWritesCueNames() says; the cue table always takes the names.
     void setWritesCueNames(bool on) { m_writesCueNames = on; }
     bool writesCueNames() const { return m_writesCueNames; }
+    // As RekordboxCueWriter::setGivesLostNamesBack().
+    void setGivesLostNamesBack(bool on) { m_givesLostNamesBack = on; }
 
     // Removes a track's row entirely, along with its dependent cue/
     // playlist-membership rows, for cleanup call sites that just
@@ -859,6 +861,7 @@ private:
     // itself, or realStickRoot/PIONEER when the database is a copy.
     std::string m_anlzRoot;
     bool m_writesCueNames = false;
+    bool m_givesLostNamesBack = false;
     std::function<void(const std::string &file)> m_beforeCueFileWrite;
     std::function<void()> m_readBackHook;
     std::string m_dbPath;

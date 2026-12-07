@@ -97,7 +97,7 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
 
 // One move from `oldMs` to `newMs` as an amount (earlier and later
 // alike), and as it is stored: rekordbox's analysis files keep whole ms,
-// each position cut to the whole ms below it, so a move of 9.3 ms from
+// each position cut to the whole ms below it (storedCueMs()), so a move of 9.3 ms from
 // 1000.0 to 990.7 is stored as 1000 to 990, 10 ms. The larger of the two.
 double cueMoveMs(double oldMs, double newMs);
 
