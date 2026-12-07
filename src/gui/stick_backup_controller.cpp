@@ -28,6 +28,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
@@ -367,7 +368,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         // when the destination is free, since renaming over another
         // backup would destroy it. Never after a typed name: that name
         // chose this file, and a move would point it at another.
-        if (!m_archiveChosenByName && !stored.isEmpty() && !busy() && !m_backupDirectory.isEmpty()) {
+        if (!p.stickNotRead && !m_archiveChosenByName && !stored.isEmpty() && !busy() && !m_backupDirectory.isEmpty()) {
             const QString target = archivePathFor(m_backupDirectory, stored, m_stickLabel, 1);
             // Never back onto the plain label when this page stepped off
             // it on purpose: that file is the other stick's backup, and
@@ -767,7 +768,30 @@ void StickBackupController::replaceCollidingBackup()
     // every one of its files removed, producing something that looks
     // like a backup of neither stick.
     const QString colliding = m_collidedArchivePath;
+    const auto refuse = [this](const QString &message) {
+        setErrorMessage(message);
+        emit actionFeedback(m_errorMessage, true);
+    };
     std::error_code ec;
+    // Whose backup it is was decided with the stick there. With the stick
+    // pulled, its own backup looked like another one's (#249).
+    std::error_code libraryEc;
+    const infrastructure::DirectoryReader library(
+        pathFromQString(m_enginePath.isEmpty() ? m_rekordboxPath : m_enginePath), libraryEc);
+    if (libraryEc) {
+        refuse(QStringLiteral("The stick could not be read, so %1 was not replaced.").arg(QFileInfo(colliding).fileName()));
+        return;
+    }
+    const auto info = readStick(m_stickRoot, m_stickLabel.toStdString());
+    if (m_collidedStickIdentifier == info.stickIdentifier || m_collidedStickIdentifier == info.legacyStickIdentifier) {
+        refuse(QStringLiteral("%1 is this stick's own backup, so it was not replaced.").arg(QFileInfo(colliding).fileName()));
+        m_nameCollidedWith.clear();
+        m_archiveAttempt = 1;
+        m_archivePath = colliding;
+        emit configuredChanged();
+        refreshPreview(true);
+        return;
+    }
     // Only the backup the dialog named: another may have the file by now.
     if (fs::exists(pathFromQString(colliding), ec) || ec) {
         const application::StickBackupDescription now =

@@ -698,6 +698,8 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
     reporter.finish();
     if (!plan.walk.rootError.empty()) {
         preview.error = "The stick could not be read.";
+        preview.stickNotRead = true;
+        preview.identifierMismatch = false;
         return preview;
     }
     preview.entriesOnStick = plan.walk.entries.size();

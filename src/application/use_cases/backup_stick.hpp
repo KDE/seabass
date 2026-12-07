@@ -126,6 +126,9 @@ struct BackupPreview
     // The name the existing backup carries, so a page can show it and
     // offer to change it without opening the archive a second time.
     std::string previousUserName;
+    // The stick could not be read (`error` says so), so which stick it is
+    // is not known either: never an identifierMismatch.
+    bool stickNotRead = false;
     bool identifierMismatch = false;  // same archive name, different stick
 
     std::size_t entriesOnStick = 0;

@@ -229,6 +229,56 @@ void goneAtThePress()
            "gone at the press: said on the page");
 }
 
+// A stick that is gone has no identifier to compare: its own backup is not
+// another stick's, and is never offered for deletion as one.
+void goneWhileThePageLooksAgain()
+{
+    Fixture f;
+    f.backUpA(f.archive);
+    f.open();
+    const std::string before = readFile(f.archive);
+    f.pull();
+    f.page->refresh();
+    f.settle();
+    expect(f.page->nameCollidedWith().isEmpty() && f.page->archivePath().endsWith(QStringLiteral("MYSTICK.zip")),
+           "gone while the page looks again: its backup is not taken for another stick's");
+    f.page->replaceCollidingBackup();
+    expect(readFile(f.archive) == before, "gone while the page looks again: its backup cannot be replaced");
+}
+
+// Another stick's backup has the name, and the stick goes before "Replace
+// it" is confirmed. Or it was this stick's all along, seen at a moment when
+// the system could not say which stick it was.
+void replaceAsksWhichStickIsThere()
+{
+    Fixture f;
+    f.backUpA(f.archive);
+    const std::string before = readFile(f.archive);
+    f.pull();
+    f.plugInB();
+    f.open();
+    assert(f.page->nameCollidedWith() == QStringLiteral("MYSTICK"));
+    fs::rename(f.mount, f.root / "B");
+    f.page->replaceCollidingBackup();
+    expect(readFile(f.archive) == before
+               && f.page->errorMessage() == QStringLiteral("The stick could not be read, so MYSTICK.zip was not replaced."),
+           "Replace it, with the stick gone: refused, and said");
+    fs::rename(f.root / "A", f.mount);
+    f.page->replaceCollidingBackup();
+    expect(readFile(f.archive) == before
+               && f.page->errorMessage() == QStringLiteral("MYSTICK.zip is this stick's own backup, so it was not replaced."),
+           "Replace it, with the backup's own stick there: refused, and said");
+    f.settle();
+    expect(f.page->nameCollidedWith().isEmpty() && f.page->archivePath().endsWith(QStringLiteral("MYSTICK.zip")),
+           "Replace it, with the backup's own stick there: the page goes back to it");
+    f.page.reset();
+    f.pull();
+    f.plugInB();
+    f.open();
+    f.page->replaceCollidingBackup();
+    expect(!fs::exists(f.archive), "Replace it, with the other stick there: done as before");
+}
+
 // The folder is still there, but no longer the stick: the moment between
 // pulling it and the system noticing, when FAT lists only what it has in
 // memory.
@@ -264,6 +314,8 @@ int main(int argc, char **argv)
     pulledWhileThePageLooks();
     startedAtOnce();
     goneAtThePress();
+    goneWhileThePageLooksAgain();
+    replaceAsksWhichStickIsThere();
     pulledDuringTheWalk();
 
     fs::remove_all(sandbox, ec);
