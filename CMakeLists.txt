@@ -1881,6 +1881,13 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_ScanLifetime=1200
                 tst_ScanPage=1200
                 tst_StagedScanRequests=1200)
+            # tst_OwnRecordings: 75 cases, most copying a stick, keeping a
+            # recording as FLAC and saving; none dominates (the slowest
+            # 25 s of 433 s in cases in RelWithDebInfo, 54 s in Debug).
+            # Alone on this laptop (2026-12-07): 557 s RelWithDebInfo,
+            # 1139 s Debug, so past 600 s in Debug always. Twice the Debug
+            # figure, and alone, as the seven above (#214).
+            list(APPEND _seabass_qml_slow_files tst_OwnRecordings=2400)
             # These wait a fixed time for a cover to load or a scan to end
             # and lost that wait beside five other tests in the same round
             # ("property showing", "property visible", "the scan must
@@ -1896,6 +1903,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_CueTablePage
                 tst_JunkCuePage
                 tst_LibraryHealthHub
+                tst_OwnRecordings
                 tst_PlayerBar
                 tst_PlaylistSummary
                 tst_RekordboxExportSyncPage
