@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -197,14 +198,21 @@ public:
             // library: checked with Windows, a refused one is a look that
             // failed, and one made again between the looks is looked at
             // again (#217).
-            fs::file_status walStatus;
-            for (int look = 0; look < 3; ++look) {
-                ec.clear();
-                walStatus = fs::status(wal, ec);
-                absenceAsWindowsSaysIt(wal, ec);
+            // Asked again after 1, 2, 4 ... 32 ms, as askSidecar() waits out
+            // a sidecar in the middle of changing: 63 ms at most, and only
+            // when the name changed between the two looks. A GUI-thread read
+            // that only asks whether a copy is ready (mayCopy false) never
+            // makes one, so never waits here.
+            fs::file_status walStatus = fs::status(wal, ec);
+            absenceAsWindowsSaysIt(wal, ec);
+            for (const int waitMs : {1, 2, 4, 8, 16, 32}) {
                 if (ec != std::errc::resource_unavailable_try_again) {
                     break;
                 }
+                std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+                ec.clear();
+                walStatus = fs::status(wal, ec);
+                absenceAsWindowsSaysIt(wal, ec);
             }
             if (ec && ec != std::errc::no_such_file_or_directory) {
                 walStatus = fs::file_status(fs::file_type::none);
@@ -223,6 +231,13 @@ public:
             // A pending journal goes with it: without it the copy would be
             // the pages a save left half written. The copy's first
             // read-write connection rolls it back, in the copy.
+            //
+            // Not asked of Windows as the -wal is: a journal on its way out
+            // belongs to a transaction that has committed, and is left out
+            // under every library alike (MSVC's answers permission_denied,
+            // MinGW's "no such file", both false here). One a later
+            // transaction makes changes the stamp, and the copy is taken
+            // again (#217).
             fs::path journal = db;
             journal += "-journal";
             if (fs::is_regular_file(journal, ec)) {
