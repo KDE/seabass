@@ -13,8 +13,9 @@
 // buildAnlzFiles() from a waveform of its own (so no two tracks share a
 // part, as on a real stick), each named by an export.pdb row and a
 // OneLibrary row (one record each, the files shared), and adds the
-// anonymised library's Engine rows. Then times backUpAnalyses() on a
-// fresh store, a second run (nothing changed) and prints the store's
+// anonymised library's Engine rows. Then times, on a fresh store and again
+// with nothing changed, what the GUI runs: the scan's count of analyses to
+// keep, the Save's rowIdsFor() and backUpAnalyses(), and prints the store's
 // size and the process's peak memory. The work folder is never the
 // system's temporary folder: that may be RAM.
 
@@ -179,17 +180,32 @@ int main(int argc, char **argv)
     std::cout << "rows stored: " << stored.tracksAdded << " in " << seconds(at) << " s, peak " << peakKb() / 1024
               << " MB" << std::endl;
 
+    // As the GUI runs it (#149, second review): the scan counts what a
+    // Save would keep (countOnly), the Save finds every stored track's row
+    // (rowIdsFor()) and keeps the analyses of the whole stick, and the read
+    // after it counts again.
+    source.wholeStick = tracks;
     for (int run = 1; run <= 2; ++run) {
+        local::AnalysisBackupOptions counting;
+        counting.countOnly = true;
         at = std::chrono::steady_clock::now();
-        const auto summary = local::backUpAnalyses(store, tracks, stored.rowIds, stick, {}, progress, cancel);
+        const auto counted = local::backUpAnalyses(store, tracks, store.rowIdsFor(tracks, source), stick, counting,
+                                                   progress, cancel);
+        std::cout << "run " << run << ", the scan's count: " << seconds(at) << " s, " << counted.tracksToKeep
+                  << " tracks to keep" << std::endl;
+        at = std::chrono::steady_clock::now();
+        const auto rowIds = store.rowIdsFor(tracks, source);
+        const double rowsSeconds = seconds(at);
+        at = std::chrono::steady_clock::now();
+        const auto summary = local::backUpAnalyses(store, tracks, rowIds, stick, {}, progress, cancel);
         int files = 0;
         const std::uint64_t bytes = bytesUnder(store.analysisDir(), &files);
-        std::cout << "run " << run << ": " << seconds(at) << " s; read " << summary.analysesRead << ", unchanged "
-                  << summary.analysesUnchanged << ", records added " << summary.analysesAdded << ", parts written "
-                  << summary.filesAdded << ", unreadable " << summary.unreadable << "; store's analysis folder "
-                  << files << " files, " << bytes / 1024 / 1024 << " MB; metadata.db "
-                  << fs::file_size(storeDir / "metadata.db") / 1024 << " kB; peak " << peakKb() / 1024 << " MB"
-                  << std::endl;
+        std::cout << "run " << run << ", the Save: rows found in " << rowsSeconds << " s, analyses " << seconds(at)
+                  << " s; read " << summary.analysesRead << ", unchanged " << summary.analysesUnchanged
+                  << ", records added " << summary.analysesAdded << ", parts written " << summary.filesAdded
+                  << ", unreadable " << summary.unreadable << "; store's analysis folder " << files << " files, "
+                  << bytes / 1024 / 1024 << " MB; metadata.db " << fs::file_size(storeDir / "metadata.db") / 1024
+                  << " kB; peak " << peakKb() / 1024 << " MB" << std::endl;
     }
     return 0;
 }

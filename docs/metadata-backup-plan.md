@@ -280,7 +280,7 @@ What a run keeps, per track and per library, beside the row:
 |---|---|---|
 | rekordbox (export.pdb) | the .DAT, .EXT and .2EX the row names, whole; the row's tempo | `CatalogRowRef::analysisFile`, `bpm` |
 | OneLibrary (exportLibrary.db) | the same, of the files its own row names (they may be other files than export.pdb's) | the same |
-| Engine (m.db) | the row's analysis columns as SQLite stores them, its overview file, and whether it carries the mark of Engine's rekordbox import (#50) | `EngineAnalysisRowAccess` |
+| Engine (m.db) | the row's analysis columns as SQLite stores them (the bpm, bpmAnalyzed and key among them), its overview file, and whether it carries the mark of Engine's rekordbox import (#50) | `EngineAnalysisRowAccess` |
 
 Kept as the stick holds them, not decoded: putting back needs no
 encoder, and every waveform variant goes back, the ones Seabass does not
@@ -293,7 +293,9 @@ change).
 **Records.** Each different analysis of a library seen for a row is a
 record, never overwritten: a backup after Analyse again replaced the
 DJ's grid keeps the grid an earlier one took. A record's identity is its
-parts, the row tempo, the mark and the audio file's size; the same
+parts, the row tempo, the mark, the parts it left out on purpose
+(`partsNotKept`: the .EXT and .2EX with the detailed waveforms off, or one
+that could not be read) and the audio file's size; the same
 analysis seen again only becomes the newest again. A record kept while
 the audio's size was not known takes it on the first run that knows it.
 Parts are files named by the SHA-256 of their bytes (deflated, the
@@ -309,32 +311,64 @@ at 4, so every shipped Seabass opens a store this one wrote, and this one
 gives a 1.0.x store the tables with its rows intact
 (`metadata_analysis_backup_test`'s store cases). A row deleted takes its
 records with it (ON DELETE CASCADE); the parts no record names any more
-are swept at the end of each run, only once an hour old, so a run in
-another process keeps the parts it has not named yet.
+are swept at the end of each run, only once an hour old. A run touches
+every part it finds there and will name, and the sweep takes each part
+inside a write transaction that checks again that no record names it and
+that it is still that old; a run's commit, in its own write transaction,
+checks every part its records name is still there and leaves out (and
+names) a record whose part a sweep took. A run that fails takes away the
+parts it wrote by the same rule, never one another run has touched since.
 
 **A run.** After the rows are stored, in the same Save, one tick a track
-(`runStoreTask`). Each part is written as it comes, under a name of its
-own and renamed into place; at the end one flush of the filesystem
-(`flushFilesystemOf`, else one fsync per file) and then every record in
-one transaction. A run that fails or is not committed takes away the
-parts it wrote that no record names. A rekordbox or OneLibrary set whose
-files have the same place, size and modification time (within FAT's
-2 s) as at the newest record, and whose row tempo and audio size are the
-same, is not read again. Nothing is held in memory but the records'
-names.
+(`runStoreTask`), over every stored track on the stick
+(`MetadataStore::rowIdsFor()`), not only the ones the Save stored: a grid
+replaced by Analyse again, Copy Beat Grids or a player, with nothing else
+changed, is kept too, and a store a 1.0.x Seabass filled gains the
+analyses of all its rows. The scan counts the stored tracks whose
+analysis the store does not hold as the stick has it (`countOnly`), and
+those are staged (`analysesToKeep`, in `pendingCount`): Save is there to
+press when only analyses changed. Unstaged with the rest, a Save keeps
+the analyses of the tracks it stores only.
+
+Each part is written as it comes, under a name of its own (pid, clock,
+serial) and renamed into place; at the end one flush of the filesystem
+(`flushFilesystemOf`; on Windows, where there is none, one `_commit` per
+file, all at the end) and then every record in one transaction. A record
+whose row was taken out of the store since is left out and named; the
+rest of the run is kept. A run whose analysis phase fails after the rows
+committed says so: the rows are kept, and the result names what failed.
+
+What a run skips (`SkipAnalysisFilesUnchangedSinceLastRun`), only where
+the newest record's parts are all on disk at the size they were written
+(one gone or cut short is read again and named):
+
+- rekordbox and OneLibrary: the .DAT is read every run and compared with
+  the record's (it is small, and a player without a clock writes fixed
+  times); the .EXT and .2EX only where their place, size or modification
+  time (within FAT's 2 s) changed; and the row tempo and audio size must
+  be the same.
+- Engine: a fingerprint of the row's analysis columns, its mark and its
+  overview file's size and time (`engineAnalysisStamp()`).
+
+A file over the part limit (64 MiB) on the stick is not kept, and named.
+Every problem (a library's analysis that cannot be read, a part left out,
+a record damaged on disk, a record left out at the commit) goes to the
+log with the track's name, and the page's summary gets the count and the
+first twenty (`lastRun`: `analysisProblemCount`, `analysisProblems`).
+Nothing is held in memory but the records' names.
 
 **Choices, each a constant in `analysis_backup.hpp` so it can turn**
 (the open questions of the design note; Sebastian's answers pending):
 
 | Constant | Default | What it decides |
 |---|---|---|
-| `BackUpDetailedWaveformsByDefault` (setting `metadataBackup/detailedWaveforms`) | on | the .EXT and .2EX, most of the size, are kept; off, a restore onto a track with an .EXT is refused (next row) |
-| `RefuseWhereBackupLacksAPart` | on | a restore never leaves two analyses mixed: a stick file of the set the backup lacks (Engine's overview file too) refuses it; nothing is deleted to make them match |
+| `BackUpDetailedWaveformsByDefault` (setting `metadataBackup/detailedWaveforms`) | on | the .EXT and .2EX, most of the size, are kept; off, the record says so, and a restore puts back the .DAT and leaves the stick's .EXT and .2EX as they are, saying so |
+| `RefuseWhereBackupLacksAPart` | on | a restore never leaves two analyses mixed unsaid: a stick file of the set the backup lacks and did not leave out on purpose (Engine's overview file too) refuses it; nothing is deleted to make them match |
 | `RestoreKeptCueListsWithoutCues` | off | a set whose files are gone goes back without the kept cue lists unless the cues go back in the same restore |
 | `RestoreOntoAnotherAudioSize` | off | an analysis of another encoding (another size, an ID3 edit too), or of an unknown size, is not put back |
-| `RestoreRowTempoOnlyWhereItFollowsTheGrid` | on | a row's tempo goes back only where it is its current grid's tempo; one set by hand since stays. The key is not kept |
+| `RestoreRowTempoOnlyWhereItFollowsTheGrid` | on | rekordbox and OneLibrary: a row's tempo goes back only where it is its current grid's tempo; one set by hand since stays (their key is not kept). Engine keeps its key with the columns: its bpm goes back only where it equals its bpmAnalyzed, its key only where it equals its analysis record's; the grid lock is never changed |
 | `SkipAnalysisFilesUnchangedSinceLastRun` | on | the skip above |
-| `KeepTheDatWhereASiblingIsDamaged` | on | a damaged .EXT or .2EX is left out and named, the .DAT kept |
+| `KeepTheDatWhereASiblingIsDamaged` | on | a damaged .EXT or .2EX (or one over the part limit) is left out and named, the .DAT kept; a restore leaves the stick's as it is |
 
 The whole feature has its own setting too
 (`metadataBackup/beatGridsAndWaveforms`, on).
@@ -342,15 +376,24 @@ The whole feature has its own setting too
 **Putting back.** rekordbox and OneLibrary: the kept sections with the
 stick's cue lists (the DJ's, restored or not on their own) and the
 stick's PPTH (an export since may have moved the audio), every file of
-the set written beside first and then moved into place, a failure part
-way moving back what moved: all of the set or none. Engine: through
+the set written beside first and then moved into place (the file there
+moved aside first), each read back, a failure part way moving back what
+moved: all of the set or none, except on a crash part way, where Undo
+Last Save puts the set back from the save's backup. Leftovers of an
+earlier write beside the set are taken away first; a set an earlier
+write left cut short (a file moved aside, its place empty) is refused.
+Where putting a file back fails too, the error says which, and the
+save's rollback puts it back from its backup. Engine: through
 `LibdjinteropEngineCueWriter::putBackAnalysis()`, the overview file
 first and then the columns in one transaction (a failure puts the file
-back); a grid kept from a marked row onto a row that still carries the
-mark goes as it is, the mark kept; onto a row the player has loaded since
-it is moved onto Engine's timeline by the file's lead-in first (refused
-where that is not known); a grid on Engine's timeline onto a marked row
-takes the mark off and moves its cues, as every grid write does.
+back). The grid goes on as kept, never moved: a marked row's beatData is
+already on Engine's timeline (the player moves a marked row's hot cues
+on its first load and only draws the grid 52 ms early for that load; it
+never rewrites the beatData: Prime 4 and Go+, 2026-11-22). On the row it
+goes to, the mark follows the rule of every grid write: a row without
+cues loses it; a marked row with cues has them moved onto Engine's
+timeline and loses it where the shift is known, else keeps both. Not yet
+checked on a player: that restore is owed a hardware round.
 
 The restore is `RestoreBackedUpAnalysisChange`, a staged change: the
 save backs up every analysis file, export.pdb, exportLibrary.db, m.db
@@ -362,27 +405,41 @@ track where Engine's grid is not its own any more. The Restore Metadata
 page does not offer it yet.
 
 **What it costs.** `metadata_analysis_backup_benchmark` (built with the
-tests, run by hand) on miro, 6 December 2026, a Release build, the
-machine heavily loaded (load average 50 to 70 on 16 cores): a stick of
-5,000 synthetic six-minute tracks, each a .DAT, .EXT and .2EX built by
-`buildAnlzFiles()` from a random waveform of its own (1,649 MB of
-analysis files, about 330 kB a track), each named by an export.pdb and a
-OneLibrary row, plus the anonymised library's 1,469 Engine rows (257 of
-them analysed).
+tests, run by hand) on miro, 7 December 2026, a Release build, the
+machine loaded by other work (load average 16 to 25 on 16 cores), the
+stick and the store both on the local NVMe disk with a warm page cache
+(the stick had just been written). These are not the times of a real
+stick: over USB a first run reads 1.6 GB off the stick and is bound by
+that, and every run reads each .DAT (about 15 MB here) and stats the
+rest. A stick of 5,000 synthetic six-minute tracks, each a .DAT, .EXT
+and .2EX built by `buildAnlzFiles()` from a random waveform of its own
+(1,649 MB of analysis files, about 330 kB a track), each named by an
+export.pdb and a OneLibrary row, plus the anonymised library's 1,469
+Engine rows (257 of them analysed). The scan's count is the pass the
+page makes before a Save to offer the analyses to keep; the Save finds
+the stored rows of the whole stick, then keeps.
 
 | | First run | Second run, nothing changed |
 |---|---|---|
-| time | 144 s (101 s CPU) | 0.5 s |
-| records | 10,257 added | 10,000 sets skipped, 257 Engine rows read, none added |
+| the scan's count | 18.0 s, 5,257 tracks to keep | 1.2 s, none |
+| the Save | 87.4 s (rows found 0.2 s) | 1.2 s (rows found 0.1 s) |
+| records | 10,257 added | 10,257 skipped, none added |
 | parts written | 15,235 files, 1,360 MB | none |
-| metadata.db | 11.8 MB (with the 6,469 rows) | same |
-| peak memory of the process | 43 MB | 43 MB |
+| metadata.db | 11.3 MB (with the 6,469 rows) | same |
+| peak memory of the process | 49 MB | 49 MB |
 
 Random waveforms are the worst case for deflate (the store is 82% of the
 stick); a real track's waveforms are smoother and keep smaller. The CPU
 goes into deflate and SHA-256: where a first run is too slow, a faster
 deflate level for the waveforms is the lever. A Debug build takes
-about three times as long.
+about three times as long. The run makes its parts durable with one
+flush of the filesystem on Linux and macOS; on Windows it commits each
+part, all at the end of the run, and that has not been measured.
+
+Through the page (`metadata_backup_controller_test`, a Debug build, the
+anonymised library of 2,920 tracks on a RAM disk): reading the stick with
+1,708 stored tracks' analyses to keep takes 1.9 s, the Save keeping them
+8.2 s with the read after it, and reading the stick again 2.8 s.
 
 ## Waveforms on the rows
 
