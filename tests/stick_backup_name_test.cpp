@@ -92,12 +92,12 @@ bool cancellingScan(const std::string &)
 }
 
 // Write-protected the way the release rig keeps its references, or not.
+// All three in one call: MSVC marks a file read-only only when a single
+// call takes every write permission away.
 void protect(const fs::path &path, bool on)
 {
-    fs::permissions(path, fs::perms::owner_write, on ? fs::perm_options::remove : fs::perm_options::add);
-    if (on) {
-        fs::permissions(path, fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
-    }
+    const fs::perms allWrite = fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write;
+    fs::permissions(path, on ? allWrite : fs::perms::owner_write, on ? fs::perm_options::remove : fs::perm_options::add);
 }
 
 bool endsWith(const QString &path, const char *fileName)

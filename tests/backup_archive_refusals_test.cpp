@@ -408,7 +408,9 @@ void restoreAfterAnUnfinishedUpdate()
         }
         std::ofstream(f.real, std::ios::binary | std::ios::app) << std::string(4096, 'x');
         if (isProtected) {
-            fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::remove);
+            // All three in one call, or MSVC leaves the file writable.
+            fs::permissions(f.real, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                            fs::perm_options::remove);
         }
         RestoreOptions options;
         options.archivePath = f.archive;
