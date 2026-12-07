@@ -11,6 +11,9 @@
 //
 // TRACK_EDIT_CASE=<n> runs that case alone.
 
+#include <QCoreApplication>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
 
@@ -414,11 +417,18 @@ std::pair<domain::Track, infrastructure::rekordbox::PdbRowWriter::TrackCommentCa
 
 int main(int argc, char **argv)
 {
+    // A second process of this test, run by case 18 to sweep the shared
+    // temporary folder the way a Seabass started later would (#235).
+    if (argc >= 2 && std::string(argv[1]) == "--sweep-stale-read-copies") {
+        infrastructure::removeStaleReadCopies();
+        return 0;
+    }
     if (argc < 2) {
         std::cerr << "usage: track_field_edit_change_test <tests/fixtures/one_stick_two_catalogs>\n";
         return 1;
     }
     const fs::path fixture = pathFromUtf8(argv[1]);
+    QCoreApplication app(argc, argv);
     const auto runs = [](int n) {
         const char *only = std::getenv("TRACK_EDIT_CASE");
         return only == nullptr || std::atoi(only) == n;
@@ -1174,7 +1184,25 @@ int main(int argc, char **argv)
         // A copy a crashed run left in the temporary folder goes when the
         // index is next read; anything else there, and a copy made since
         // this process started, stays.
-        const fs::path temp = fs::temp_directory_path();
+        const fs::path sharedTemp = fs::temp_directory_path();
+        // The folder is this case's own, not the one every Seabass process on
+        // the machine shares: a second process started after `fresh` was
+        // made sweeps that one and takes `fresh` with it (#235).
+        const fs::path temp = testing::scratchRoot() / "case-18-temp";
+        fs::remove_all(temp);
+        fs::create_directories(temp);
+        const QByteArray oldTmpdir = qgetenv("TMPDIR");
+#ifdef _WIN32
+        // Windows takes its temporary folder from TMP, then TEMP, and never
+        // from TMPDIR (testshark_t73_test.cpp says the same).
+        const QByteArray oldTmp = qgetenv("TMP");
+        const QByteArray oldTemp = qgetenv("TEMP");
+        qputenv("TMP", QByteArray::fromStdString(pathToUtf8(temp)));
+        qputenv("TEMP", QByteArray::fromStdString(pathToUtf8(temp)));
+#endif
+        qputenv("TMPDIR", QByteArray::fromStdString(pathToUtf8(temp)));
+        // Asked of the filesystem: Windows ends this path in a backslash.
+        assert(fs::equivalent(fs::temp_directory_path(), temp) && "the case's own temporary folder is in use");
         const fs::path stale = temp / (std::string(infrastructure::ReadCopyPrefix) + "left-by-a-crash");
         const fs::path fresh = temp / (std::string(infrastructure::ReadCopyPrefix) + "made-just-now");
         const fs::path other = temp / "seabass-something-else";
@@ -1194,6 +1222,28 @@ int main(int argc, char **argv)
             // folder's time ("Permission denied", #218).
             infrastructure::setLastWriteTime(dir, infrastructure::readCopiesSince() - std::chrono::hours(1));
         }
+        // A second Seabass process started after `fresh` was made sweeps the
+        // shared temporary folder and takes it (#235): run one, pointed at
+        // the shared folder, and watch it take a copy left there.
+        const fs::path swept =
+            sharedTemp / (std::string(infrastructure::ReadCopyPrefix) + "swept-by-the-second-process");
+        fs::create_directories(swept / "rekordbox");
+        {
+            QProcess sweeper;
+            QProcessEnvironment sweeperEnv = QProcessEnvironment::systemEnvironment();
+            sweeperEnv.insert(QStringLiteral("TMPDIR"), pathToQString(sharedTemp));
+#ifdef _WIN32
+            // Windows takes its temporary folder from TMP, then TEMP, and
+            // never from TMPDIR (testshark_t73_test.cpp says the same).
+            sweeperEnv.insert(QStringLiteral("TMP"), pathToQString(sharedTemp));
+            sweeperEnv.insert(QStringLiteral("TEMP"), pathToQString(sharedTemp));
+#endif
+            sweeper.setProcessEnvironment(sweeperEnv);
+            sweeper.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--sweep-stale-read-copies")});
+            assert(sweeper.waitForStarted(10000) && "the second process started");
+            assert(sweeper.waitForFinished(60000) && sweeper.exitCode() == 0 && "it ran the sweep");
+        }
+        assert(!fs::exists(swept) && "the second process took the copy left in the shared folder");
         (void)buildStickPathIndex(s.pioneerQ(), s.engineQ());
         assert(!fs::exists(stale) && "an untagged copy older than this process is removed");
         assert(!fs::exists(orphan) && "a copy whose process is gone is removed");
@@ -1202,6 +1252,24 @@ int main(int argc, char **argv)
         fs::remove_all(fresh);
         fs::remove_all(other);
         fs::remove_all(live);
+        if (oldTmpdir.isNull()) {
+            qunsetenv("TMPDIR");
+        } else {
+            qputenv("TMPDIR", oldTmpdir);
+        }
+#ifdef _WIN32
+        if (oldTmp.isNull()) {
+            qunsetenv("TMP");
+        } else {
+            qputenv("TMP", oldTmp);
+        }
+        if (oldTemp.isNull()) {
+            qunsetenv("TEMP");
+        } else {
+            qputenv("TEMP", oldTemp);
+        }
+#endif
+        fs::remove_all(temp);
         std::cout << "case 18 (reading the stick's index changes no file on it) OK\n";
     }
 
