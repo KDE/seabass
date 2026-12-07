@@ -55,9 +55,6 @@ SeabassDialog {
     bottomPadding: Theme.tightSpacing
     leftPadding: Theme.tightSpacing
     rightPadding: Theme.tightSpacing
-    // As tall as what it holds, also when that grows while it is open
-    // (both sides, stacked): the dialog does not follow on its own.
-    contentHeight: popupBody.implicitHeight
 
     // ---- Opening ---------------------------------------------------
 

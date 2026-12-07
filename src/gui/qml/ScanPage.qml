@@ -436,7 +436,6 @@ Page {
     SeabassDialog {
         id: importPlaylistDialog
         objectName: "importPlaylistDialog"
-        contentHeightFollowsContent: true
         property var files: []
         severity: SeabassDialog.Question
         title: qsTr("Import into a new playlist")
@@ -469,7 +468,6 @@ Page {
     SeabassDialog {
         id: importResultDialog
         objectName: "importResultDialog"
-        contentHeightFollowsContent: true
         property var outcome: ({})
         readonly property int staged: outcome.staged ?? 0
         readonly property var notImported: outcome.notImported ?? []
@@ -690,7 +688,6 @@ Page {
     SeabassDialog {
         id: reanalysisResultDialog
         objectName: "reanalysisResultDialog"
-        contentHeightFollowsContent: true
         property var outcome: ({})
         readonly property int analysed: outcome.analysed ?? 0
         readonly property int leftAlone: outcome.leftAlone ?? 0
@@ -863,7 +860,6 @@ Page {
     SeabassDialog {
         id: cueReviewDialog
         objectName: "cueReviewDialog"
-        contentHeightFollowsContent: true
         readonly property var tracks: root.trackImportController.cueReview ?? []
         readonly property var tooDifferent: root.trackImportController.cueReviewTooDifferent ?? []
         readonly property int thresholdMs: root.trackImportController.cueFollowThresholdMs ?? 0

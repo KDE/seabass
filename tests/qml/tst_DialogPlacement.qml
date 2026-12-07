@@ -43,7 +43,6 @@ TestCase {
             title: "Where it sits"
             headline: "A headline with enough words in it to be selected by the mouse."
             detailText: "And a detail under it, which can be selected too."
-            contentHeightFollowsContent: true
             property int okClicks: 0
             footer: DialogButtonBox {
                 Button { objectName: "ok"; text: "OK"; highlighted: true; onClicked: ++okClicks }

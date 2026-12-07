@@ -54,16 +54,6 @@ Dialog {
     // never on an error, where "do not tell me again" is not a safe answer.
     property bool dontAskVisible: false
     property alias dontAskChecked: dontAskBox.checked
-    // The content's height follows the content as it grows or shrinks
-    // while the dialog is open. Off, the style decides, as every dialog
-    // had it. The desktop style gives a dialog a content item of its own
-    // and keeps the content height it had when the dialog was made, so a
-    // dialog whose text or list changes after that (the track import's
-    // result, which opens on the next import's numbers and shows its
-    // left-out files on request) had its buttons over its text there.
-    // Set where the dialog is declared: switched off later, the content
-    // height keeps the last one it had.
-    property bool contentHeightFollowsContent: false
 
     // Re-based dialogs keep whatever names their tests already look for.
     property string messageObjectName: "messageLabel"
@@ -151,6 +141,7 @@ Dialog {
         root.resetFooterDefault();
         root.keyboardItem = null;
         root.heldText = null;
+        scroller.contentY = 0;
     }
 
     // --- One palette for the whole dialog ---
@@ -463,15 +454,32 @@ Dialog {
     // does not replace the one here (tst_DialogPlacement checks both).
     onOpened: Qt.callLater(root.focusDefaultFooterButton)
 
-    // See contentHeightFollowsContent: only a dialog that asks for it.
-    // A dialog that does not ask is never touched by it, so the style's
-    // own content height stays.
-    Binding {
-        target: root
-        property: "contentHeight"
-        value: contentRow.implicitHeight
-        when: root.contentHeightFollowsContent
-        restoreMode: Binding.RestoreBindingOrValue
+    // As tall as the body, up to what the window has room for; the rest
+    // scrolls. Bound here for every dialog: the desktop style gives a
+    // dialog a content item of its own and keeps the content height from
+    // when the dialog was made, so a text set later ran over the buttons.
+    contentHeight: {
+        const margin = Math.max(root.margins, Theme.tightSpacing);
+        const around = root.topPadding + root.bottomPadding + 2 * root.spacing
+            + (root.header ? root.header.implicitHeight : 0) + (root.footer ? root.footer.implicitHeight : 0);
+        const room = (root.parent ? root.parent.height : 0) - 2 * margin - around;
+        return room > 0 ? Math.min(contentRow.implicitHeight, room) : contentRow.implicitHeight;
+    }
+
+    // The keyboard on a control under the fold brings it into view. Not
+    // for a click: the control would move away under the pointer.
+    function scrollToItem(item) {
+        if (!item || !scroller.interactive || item.focusReason === Qt.MouseFocusReason) {
+            return;
+        }
+        for (let up = item; up !== contentRow; up = up.parent) {
+            if (!up) {
+                return;
+            }
+        }
+        const top = item.mapToItem(contentRow, 0, 0).y;
+        const least = top + item.height - scroller.height;
+        scroller.contentY = Math.min(top, Math.max(least, scroller.contentY));
     }
 
     // --- Keyboard while text in the dialog has the focus ---
@@ -553,6 +561,7 @@ Dialog {
                 if (!root.isFooterFrame(item)) {
                     root.keyboardItem = item;
                 }
+                Qt.callLater(root.scrollToItem, item);
             } else if (item.held !== undefined) {
                 root.heldText = item;
             }
@@ -608,68 +617,86 @@ Dialog {
         }
     }
 
-    RowLayout {
-        id: contentRow
-        objectName: "seabassDialogContent"
-        width: parent.width
-        spacing: 14
-        Keys.onPressed: (event) => root.handleTextKey(event)
+    Flickable {
+        id: scroller
+        objectName: "seabassDialogScroller"
+        // The scroll bar sits in the dialog's padding, so the body is as
+        // wide with it as without.
+        readonly property real gutter: Math.min(root.rightPadding, 12)
+        anchors.fill: parent
+        anchors.rightMargin: -scroller.gutter
+        contentWidth: width
+        contentHeight: contentRow.implicitHeight
+        // Off while everything fits, so a press on an empty part still
+        // reaches the area the dialog is moved by.
+        interactive: contentHeight > height + 1
+        clip: interactive
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: BigScrollBar {}
 
-        Rectangle {
-            objectName: "severityBadge"
-            visible: root.showBadge
-            Layout.alignment: Qt.AlignTop
-            Layout.preferredWidth: Theme.iconSizeSmall
-            Layout.preferredHeight: Theme.iconSizeSmall
-            radius: width / 2
-            color: Qt.rgba(root.severityColor.r, root.severityColor.g, root.severityColor.b, 0.14)
-            border.width: 1
-            border.color: Qt.rgba(root.severityColor.r, root.severityColor.g, root.severityColor.b, 0.45)
+        RowLayout {
+            id: contentRow
+            objectName: "seabassDialogContent"
+            width: scroller.width - scroller.gutter
+            spacing: 14
+            Keys.onPressed: (event) => root.handleTextKey(event)
 
-            Label {
-                anchors.centerIn: parent
-                text: root.severityGlyph
-                color: root.severityColor
-                font.bold: true
-                font.pointSize: Theme.fontMedium
-            }
-        }
+            Rectangle {
+                objectName: "severityBadge"
+                visible: root.showBadge
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: Theme.iconSizeSmall
+                Layout.preferredHeight: Theme.iconSizeSmall
+                radius: width / 2
+                color: Qt.rgba(root.severityColor.r, root.severityColor.g, root.severityColor.b, 0.14)
+                border.width: 1
+                border.color: Qt.rgba(root.severityColor.r, root.severityColor.g, root.severityColor.b, 0.45)
 
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            // Selectable, both: a message is often the string someone
-            // needs to quote back, and Label cannot be selected.
-            SelectableText {
-                objectName: root.messageObjectName
-                Layout.fillWidth: true
-                visible: root.headline.length > 0
-                text: root.headline
-                color: Theme.text
-                wrapMode: TextEdit.WordWrap
-            }
-
-            SelectableText {
-                objectName: root.detailObjectName
-                visible: root.detailText.length > 0
-                text: root.detailText
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
+                Label {
+                    anchors.centerIn: parent
+                    text: root.severityGlyph
+                    color: root.severityColor
+                    font.bold: true
+                    font.pointSize: Theme.fontMedium
+                }
             }
 
             ColumnLayout {
-                id: extraColumn
                 Layout.fillWidth: true
                 spacing: 8
-            }
 
-            SeabassCheckBox {
-                id: dontAskBox
-                objectName: "dontAskCheckBox"
-                visible: root.dontAskVisible
-                text: "Do not ask again"
-                font.pointSize: Theme.fontSmall
+                // Selectable, both: a message is often the string someone
+                // needs to quote back, and Label cannot be selected.
+                SelectableText {
+                    objectName: root.messageObjectName
+                    Layout.fillWidth: true
+                    visible: root.headline.length > 0
+                    text: root.headline
+                    color: Theme.text
+                    wrapMode: TextEdit.WordWrap
+                }
+
+                SelectableText {
+                    objectName: root.detailObjectName
+                    visible: root.detailText.length > 0
+                    text: root.detailText
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
+                }
+
+                ColumnLayout {
+                    id: extraColumn
+                    Layout.fillWidth: true
+                    spacing: 8
+                }
+
+                SeabassCheckBox {
+                    id: dontAskBox
+                    objectName: "dontAskCheckBox"
+                    visible: root.dontAskVisible
+                    text: "Do not ask again"
+                    font.pointSize: Theme.fontSmall
+                }
             }
         }
     }

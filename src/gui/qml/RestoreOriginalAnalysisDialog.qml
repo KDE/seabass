@@ -25,7 +25,6 @@ SeabassDialog {
 
     required property var controller
 
-    contentHeightFollowsContent: true
     // The reason of the last refusal; empty for an outcome.
     property string refusal: ""
     readonly property bool refused: refusal.length > 0

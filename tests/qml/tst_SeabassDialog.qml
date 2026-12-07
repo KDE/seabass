@@ -74,67 +74,133 @@ TestCase {
         }
     }
 
-    // A style that gives the dialog a content item of its own, as the
-    // desktop style does: the content height is then the style's to
-    // decide, unless the dialog asks for it to follow the content.
     Component {
-        id: ownContentItemComponent
+        id: summaryComponent
+        OperationSummaryDialog {}
+    }
+    Component {
+        id: messageComponent
+        MessageDialog { title: "Message"; headline: "One line."; acceptObjectName: "okButton" }
+    }
+    Component {
+        id: lowFieldComponent
         SeabassDialog {
-            title: "A content item of the style's"
-            headline: "One line."
-            contentItem: Item {}
+            title: "A field under a long text"
+            TextField { objectName: "field" }
             footer: DialogButtonBox {
-                Button { objectName: "close"; text: "Close" }
+                Button { objectName: "okButton"; text: "OK" }
             }
         }
     }
 
-    Component {
-        id: growingComponent
-        SeabassDialog {
-            title: "Content that grows"
-            headline: "One line."
-            contentHeightFollowsContent: true
-            footer: DialogButtonBox {
-                Button { objectName: "close"; text: "Close" }
-            }
-        }
+    function sentences(count) {
+        return Array(count).fill("On 4 restored tracks, Engine keeps the grid it has.").join(" ");
     }
 
-    // The content height is the style's for a dialog that does not ask
-    // (every dialog but the track import's), as it was before that option
-    // came; one that asks has it follow its content as it grows.
-    function test_theContentHeightFollowsTheContentOnlyWhenAsked() {
-        const plain = createTemporaryObject(ownContentItemComponent, testCase);
-        plain.open();
-        tryCompare(plain, "opened", true);
-        const plainRow = findChild(plain, "seabassDialogContent");
-        verify(plainRow.implicitHeight > 0);
-        compare(plain.contentHeightFollowsContent, false);
-        compare(plain.contentHeight, plain.implicitContentHeight, "the style's");
-        verify(plain.contentHeight !== plainRow.implicitHeight,
-               "not the content's: " + plain.contentHeight + " and " + plainRow.implicitHeight);
-        plain.close();
-        tryCompare(plain, "visible", false);
+    // Laid out: until then a wrapped text still has the height of a line.
+    function settle(label) {
+        tryVerify(() => label.width > 0 && label.lineCount > 3, 2000, "wrapped: " + label.lineCount + " lines");
+        waitForPolish(label.Window.window);
+    }
 
-        const asking = createTemporaryObject(ownContentItemComponent, testCase, {contentHeightFollowsContent: true});
-        asking.open();
-        tryCompare(asking, "opened", true);
-        const row = findChild(asking, "seabassDialogContent");
-        compare(asking.contentHeight, row.implicitHeight, "the content's, not the style's");
-        asking.close();
-        tryCompare(asking, "visible", false);
+    // The text's bottom edge in the window is above the buttons and inside
+    // the dialog, and the dialog is inside the window.
+    function verifyTextFits(dialog, label, what) {
+        settle(label);
+        const bottomOf = (item) => item.mapToItem(null, 0, item.height).y;
+        const numbers = () => what + ": text to " + bottomOf(label) + ", buttons from "
+            + dialog.footer.mapToItem(null, 0, 0).y + ", dialog " + dialog.y + " to " + (dialog.y + dialog.height)
+            + ", window " + dialog.parent.height;
+        tryVerify(() => label.height > 0 && label.height >= label.contentHeight
+                  && bottomOf(label) <= dialog.footer.mapToItem(null, 0, 0).y
+                  && bottomOf(label) <= bottomOf(dialog.background), 2000, numbers());
+        tryVerify(() => dialog.y >= 0 && bottomOf(dialog.footer) <= dialog.parent.height, 2000, numbers());
+    }
 
-        // And as the content grows while the dialog is open.
-        const growing = createTemporaryObject(growingComponent, testCase);
-        growing.open();
-        tryCompare(growing, "opened", true);
-        const grows = findChild(growing, "seabassDialogContent");
-        const before = growing.contentHeight;
-        compare(before, grows.implicitHeight);
-        growing.detailText = "A second line.\nA third.\nAnd a fourth.";
-        tryVerify(() => grows.implicitHeight > before, 5000, "the content grows: " + grows.implicitHeight);
-        compare(growing.contentHeight, grows.implicitHeight, "and the content height with it");
+    function test_aLongTextFits_data() {
+        return [
+            {tag: "save summary", component: summaryComponent, label: "detailLabel",
+             set: (dialog, text) => dialog.summary = {written: 8, total: 8, unit: "tracks", verb: "saved", notes: text}},
+            {tag: "message", component: messageComponent, label: "messageDetailLabel",
+             set: (dialog, text) => dialog.detailText = text},
+        ];
+    }
+
+    // Set before the dialog opens or while it is open, the text fits; and
+    // the dialog gets smaller again with it.
+    function test_aLongTextFits(row) {
+        const before = createTemporaryObject(row.component, testCase);
+        row.set(before, sentences(8));
+        before.open();
+        tryCompare(before, "opened", true);
+        verifyTextFits(before, findChild(before, row.label), "set before opening");
+        before.close();
+        tryCompare(before, "visible", false);
+
+        const during = createTemporaryObject(row.component, testCase);
+        row.set(during, "Short.");
+        during.open();
+        tryCompare(during, "opened", true);
+        waitForPolish(during.contentItem.Window.window);
+        const small = during.height;
+        row.set(during, sentences(8));
+        verifyTextFits(during, findChild(during, row.label), "set while open");
+        row.set(during, "Short.");
+        tryVerify(() => during.height === small, 2000, "small again: " + during.height + ", was " + small);
+        during.close();
+        tryCompare(during, "visible", false);
+    }
+
+    // Taller than the window: the buttons stay in the window, and the
+    // wheel brings the end of the text above them.
+    function test_aTextTallerThanTheWindowScrolls(row) {
+        const dialog = createTemporaryObject(row.component, testCase);
+        row.set(dialog, sentences(60));
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        const label = findChild(dialog, row.label);
+        settle(label);
+        verify(label.height > dialog.parent.height, "taller than the window: " + label.height);
+        tryVerify(() => dialog.y >= 0 && dialog.y + dialog.height <= dialog.parent.height, 2000,
+                  "the dialog is in the window: " + dialog.y + " and " + dialog.height);
+        const scroller = findChild(dialog, "seabassDialogScroller");
+        verify(scroller !== null, "the body scrolls");
+        compare(scroller.clip, true, "nothing drawn over the buttons");
+        verify(scroller.mapToItem(null, 0, scroller.height).y <= dialog.footer.mapToItem(null, 0, 0).y);
+        compare(scroller.contentY, 0, "opened at the top");
+        for (let i = 0; i < 100 && !scroller.atYEnd; ++i) {
+            mouseWheel(scroller, scroller.width / 2, scroller.height / 2, 0, -240);
+            wait(20);
+        }
+        tryCompare(scroller, "atYEnd", true);
+        verifyTextFits(dialog, label, "scrolled to the end");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        compare(scroller.contentY, 0, "at the top again at the next opening");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+    function test_aTextTallerThanTheWindowScrolls_data() {
+        return test_aLongTextFits_data();
+    }
+
+    // The keyboard moving to a control under the fold brings it into view.
+    function test_aFocusedFieldIsScrolledIntoView() {
+        const dialog = createTemporaryObject(lowFieldComponent, testCase);
+        dialog.detailText = sentences(60);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        settle(findChild(dialog, "messageDetailLabel"));
+        const field = findChild(dialog, "field");
+        const top = () => field.mapToItem(null, 0, 0).y;
+        const buttons = () => dialog.footer.mapToItem(null, 0, 0).y;
+        verify(top() > buttons(), "under the fold");
+        field.forceActiveFocus();
+        tryVerify(() => top() > dialog.y && top() + field.height <= buttons(), 2000, "in view");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
     }
 
     // A relayout of the button box, as a button joining it, its alignment
