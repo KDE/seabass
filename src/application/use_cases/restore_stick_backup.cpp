@@ -84,30 +84,6 @@ std::size_t countUnreadableEntries(const Zip64Reader &reader)
     return unreadable;
 }
 
-// A read-only view of an archive's first `length` bytes: the generation an
-// unfinished update started from, which is exactly what rolling that update
-// back will leave. Lets a preview read it without truncating anything.
-class SettledArchiveView final : public ArchiveFile
-{
-public:
-    SettledArchiveView(const ArchiveFile &file, std::uint64_t length) : m_file(file), m_length(length) {}
-    std::uint64_t size() const override { return m_length; }
-    void readAt(std::uint64_t offset, std::span<std::byte> out) const override
-    {
-        if (offset > m_length || out.size() > m_length - offset) {
-            throw ArchiveIoError("read past the settled end of the backup");
-        }
-        m_file.readAt(offset, out);
-    }
-    void append(std::span<const std::byte>) override { throw ArchiveIoError("a settled view of a backup is read-only"); }
-    void truncate(std::uint64_t) override { throw ArchiveIoError("a settled view of a backup is read-only"); }
-    void barrier() override { throw ArchiveIoError("a settled view of a backup is read-only"); }
-
-private:
-    const ArchiveFile &m_file;
-    std::uint64_t m_length;
-};
-
 struct Opened
 {
     std::unique_ptr<PosixArchiveFile> archive;

@@ -3119,6 +3119,20 @@ if(TARGET seabass_edit)
     set_tests_properties(stick_backup_swapped_test PROPERTIES
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+    # Full Stick Backup and Clone after an update that did not finish (#255).
+    add_executable(stick_backup_interrupted_test
+        src/gui/stick_backup_controller.cpp
+        src/gui/backup_changelog_text.cpp
+        src/gui/library_fingerprint_reader.cpp
+        src/gui/sleep_inhibitor.cpp
+        tests/stick_backup_interrupted_test.cpp
+    )
+    target_include_directories(stick_backup_interrupted_test PRIVATE src tests)
+    target_link_libraries(stick_backup_interrupted_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Gui)
+    add_test(NAME stick_backup_interrupted_test COMMAND stick_backup_interrupted_test)
+    set_tests_properties(stick_backup_interrupted_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     # Compare Playlists over the anonymized Engine fixture: the playlists
     # listed, the pair the page opens on, the counts and the folded rows.
     # Metadata Backup's Select All stays inside the picked playlist.
