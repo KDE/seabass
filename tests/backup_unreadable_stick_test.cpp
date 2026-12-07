@@ -208,25 +208,22 @@ void theStickGoesDuringTheWalk()
     }
 }
 
-// Such a folder opens as if it were empty. Nothing but permissions does
-// this, and a superuser is not held by them: no such folder, no case.
 void theRootMayNotBeRead()
 {
-#if !defined(_WIN32)
-    Fixture f;
-    f.backUp();
-    const std::string before = readFile(f.archive);
-    fs::permissions(f.stick, fs::perms::none);
-    std::error_code ec;
-    const fs::directory_iterator readable(f.stick, ec);
-    if (ec) {
+    for (const bool first : {false, true}) {
+        Fixture f;
+        if (!first) {
+            f.backUp();
+        }
+        const std::string before = readFile(f.archive);
+        walkErrorForTesting = [](WalkStep step, const std::string &path) {
+            return step == WalkStep::Open && path.empty() ? std::make_error_code(std::errc::permission_denied)
+                                                          : std::error_code();
+        };
         const BackupStickOutcome outcome = BackupStick::execute(f.options);
-        expect(outcome.message == NotRead && readFile(f.archive) == before, "the root may not be read: refused");
-    } else {
-        std::cout << "the root may not be read: this user may read everything\n";
+        expect(outcome.message == NotRead && readFile(f.archive) == before && fs::exists(f.archive) == !first,
+               std::string("the root may not be read") + (first ? ", first backup" : "") + ": refused");
     }
-    fs::permissions(f.stick, fs::perms::owner_all);
-#endif
 }
 
 // What a healthy stick has that cannot be read: the system's own folders,
