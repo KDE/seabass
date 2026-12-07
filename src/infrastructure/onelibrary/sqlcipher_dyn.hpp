@@ -78,6 +78,7 @@ private:
 // (sqlcipher_dyn.cpp, libraryStartLock). One instance kept for the life
 // of the process would end the reloading; it is not what the callers do
 // today, and the lock is what makes either way correct.
+// On Windows the library that qualified is never unloaded (keepLibrary).
 class SqlCipherLibrary
 {
 public:

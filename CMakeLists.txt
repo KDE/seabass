@@ -6448,6 +6448,15 @@ add_test(NAME onelibrary_reads_together_test COMMAND onelibrary_reads_together_t
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(onelibrary_reads_together_test PROPERTIES LABELS "integration")
 
+# SQLCipher is loaded for each read and write: 400 times in one process.
+add_executable(sqlcipher_load_again_test tests/sqlcipher_load_again_test.cpp)
+target_link_libraries(sqlcipher_load_again_test PRIVATE seabass_core_testing)
+target_include_directories(sqlcipher_load_again_test PRIVATE src tests)
+if(NOT WIN32)
+    target_link_libraries(sqlcipher_load_again_test PRIVATE ${CMAKE_DL_LIBS})
+endif()
+add_test(NAME sqlcipher_load_again_test COMMAND sqlcipher_load_again_test)
+
 # Issue #59: OneLibrary's cues are its analysis files', read, written and
 # paired for Sync as such, on a copy of the anonymized fixture.
 add_executable(onelibrary_anlz_cues_test tests/onelibrary_anlz_cues_test.cpp)

@@ -62,6 +62,16 @@ void unloadLibrary(void *mod)
 {
     FreeLibrary(static_cast<HMODULE>(mod));
 }
+// MSYS2's SQLCipher loses thread-storage slots of the process each time it
+// is started and unloaded (4 of about 1070), and once they are gone it
+// does not start again: measured at load 269. So the library that
+// qualified stays for as long as the process runs.
+void keepLibrary(void *mod)
+{
+    HMODULE pinned = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                       static_cast<LPCWSTR>(mod), &pinned);
+}
 const char *libraryNotFoundHint()
 {
     return "could not load libsqlcipher-0.dll or libsqlcipher.dll: is the mingw-w64-ucrt-x86_64-sqlcipher "
@@ -269,6 +279,9 @@ SqlCipherLibrary::SqlCipherLibrary()
             versionProblem = cipherVersionProblem(4);
         }
         if (versionProblem.empty()) {
+#ifdef _WIN32
+            keepLibrary(mod);
+#endif
             return;
         }
         tooOld = versionProblem;
