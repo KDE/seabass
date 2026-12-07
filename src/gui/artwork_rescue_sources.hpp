@@ -38,6 +38,10 @@ public:
     infrastructure::engine::ArtworkSourceProbe probe();
     infrastructure::engine::ArtworkSourceReader reader();
 
+    // The stick backups that could not be searched, as a sentence for the
+    // page; empty when all of those asked could be.
+    std::string backupProblem() const;
+
 private:
     std::string bytesFor(const infrastructure::engine::ArtworkEntry &entry);
     // The track's path as a backup archive spells it, or empty when this

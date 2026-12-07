@@ -13,6 +13,7 @@
 #include <optional>
 
 #include "application/ports/cancellation_token.hpp"
+#include "infrastructure/system/available_memory.hpp"
 
 namespace seabass::gui
 {
@@ -46,10 +47,7 @@ int analysisJobsFor(CpuCores cores, int threads);
 // its performance cores). Nothing elsewhere.
 void markAnalysisThread();
 
-// Memory a new allocation could have now without the system swapping:
-// MemAvailable on Linux, free, inactive and purgeable pages on macOS,
-// available physical memory on Windows. nullopt when it cannot be read.
-std::optional<std::uint64_t> availableMemoryBytes();
+using infrastructure::system::availableMemoryBytes;
 
 // What a track takes while it is analysed, read piece by piece and never
 // held whole (the analysis library's own numbers, lib/musicanalyze's

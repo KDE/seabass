@@ -756,8 +756,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             // anyway: one read of Track/AlbumArt and a stat per image,
             // nothing next to the scan itself.
             // The rescue sources outlive the scan: the repair that
-            // follows asks the same object for the bytes, so a backup
-            // archive is opened once rather than once per cover.
+            // follows asks the same object for the bytes, so each
+            // backup's library is read once rather than once per cover.
             //
             // Each audit checks the token per row, and the scan checks it
             // between them: the controller's destructor waits for this
@@ -767,6 +767,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 pathToUtf8(pathFromQString(path).parent_path()));
             result.artwork = infrastructure::engine::auditArtwork(path.toStdString(), artSources,
                                                                   result.rescue->probe(), cancel, progress);
+            result.artwork.backupProblem = result.rescue->backupProblem();
             cancel.throwIfCancelled();
             // The same pass asks each row for its sample rate, and each
             // file whose row cannot say. A library where nothing is
@@ -2086,8 +2087,10 @@ void LibraryConsistencyController::repairArtwork()
         }
     }
     if (repairable.empty()) {
-        setErrorMessage("No copy of these covers was found on this stick, in the tracks themselves, or in a backup, "
-                        "so there is nothing to put back.");
+        setErrorMessage(m_artwork.backupProblem.empty()
+                            ? QStringLiteral("No copy of these covers was found on this stick, in the tracks "
+                                             "themselves, or in a backup, so there is nothing to put back.")
+                            : QStringLiteral("No copy of these covers was found. ") + artworkBackupProblem());
         return;
     }
     if (!ensureSessionForStaging()) {

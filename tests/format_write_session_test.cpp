@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -22,6 +23,7 @@
 #include "gui/edit/save_context.hpp"
 
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "scratch_path.hpp"
@@ -192,5 +194,78 @@ int main()
         std::cout << "case 5 (one session per database, whatever the spelling) OK\n";
     }
 
+    // 6. Space (#228). A temporary folder in memory has no more room than
+    //    the memory: too little for the scratch copy goes direct, too
+    //    little for the checkpoint refuses before anything is written. One
+    //    that cannot be measured refuses as that, not as "0 MB free".
+    {
+        namespace backup = seabass::infrastructure::backup;
+        const fs::path engine = makeStick(root);  // a 1 MB database
+        const fs::path db = engine / "Database2" / "m.db";
+        std::optional<std::uint64_t> memory;
+        const auto meter = [&memory](const fs::path &, std::error_code &ec) -> std::optional<backup::SpaceFigures> {
+            if (!memory) {
+                ec = std::make_error_code(std::errc::io_error);
+                return std::nullopt;
+            }
+            return backup::SpaceFigures{std::uint64_t(16) << 30, true, memory};
+        };
+        CancellationToken token;
+        const auto refusal = [&] {
+            SaveContext ctx(token, noProgress, {}, {}, seabass::gui::pathToQString(engine));
+            backup::spaceMeterForTesting() = meter;
+            std::string said;
+            try {
+                ctx.beginChange({{seabass::pathToUtf8(db), "test"}});
+            } catch (const std::exception &e) {
+                said = e.what();
+            }
+            backup::spaceMeterForTesting() = {};
+            return said;
+        };
+        memory = (1024 * 1024) - 1;
+        assert(refusal().find("not enough temporary space") != std::string::npos);
+        memory = 1024 * 1024;
+        assert(refusal().empty());
+        memory.reset();
+        const std::string unmeasured = refusal();
+        assert(unmeasured.find("could not measure the free space") != std::string::npos);
+        assert(unmeasured.find("MB free") == std::string::npos);
+
+        memory = (2 * 1024 * 1024) - 1;
+        SaveContext ctx(token, noProgress, {}, {}, seabass::gui::pathToQString(engine));
+        backup::spaceMeterForTesting() = meter;
+        const FormatWriteSession session("engine", seabass::pathToUtf8(engine), 1000, "test", ctx);
+        backup::spaceMeterForTesting() = {};
+        assert(!session.usesScratch());
+        std::cout << "case 6 (temporary space in memory is counted by the memory) OK\n";
+    }
+
+    // 7. A direct save makes no scratch folder, not even for a moment: the
+    //    temporary folder's own time does not move. POSIX only: MinGW's
+    //    library may not set a folder's time.
+#if !defined(_WIN32)
+    {
+        const fs::path engine = makeStick(root);
+        const fs::path temp = root / "temp";
+        fs::create_directories(temp);
+        for (const char *variable : {"TMPDIR", "TMP", "TEMP"}) {
+            seabass::testing::detail::setPathEnv(variable, temp);
+        }
+        assert(fs::equivalent(fs::temp_directory_path(), temp));
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, {}, seabass::gui::pathToQString(engine));
+        // The checkpoint goes to the temporary folder too: made first.
+        ctx.backupOnce(FormatWriteSession::databaseFileFor("engine", seabass::pathToUtf8(engine)), "test");
+        fs::last_write_time(temp, fs::last_write_time(temp) - std::chrono::hours(1));
+        const auto before = fs::last_write_time(temp);
+        const FormatWriteSession session("engine", seabass::pathToUtf8(engine), 1, "test", ctx);
+        assert(!session.usesScratch());
+        assert(fs::last_write_time(temp) == before);
+        std::cout << "case 7 (a direct save makes no scratch folder) OK\n";
+    }
+#endif
+
+    fs::remove_all(root);
     return 0;
 }

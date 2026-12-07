@@ -24,6 +24,7 @@
 
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stale_leftovers.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
@@ -134,31 +135,27 @@ inline bool readCopyOwner(const std::string &afterPrefix, std::int64_t &pid, std
     }
 }
 
-inline void removeStaleReadCopies()
+// Never throws: main() calls it.
+inline void removeStaleReadCopies(const LeftoverRemover &remove = removeWholeTree) noexcept
 {
     namespace fs = std::filesystem;
     const auto since = readCopiesSince();
-    const std::string prefix = ReadCopyPrefix;
-    std::error_code ec;
-    for (const auto &entry : fs::directory_iterator(fs::temp_directory_path(ec), ec)) {
-        const std::string name = pathToUtf8(entry.path().filename());
+    const auto isStale = [since](const fs::directory_entry &entry, const std::string &name) {
+        const std::string_view prefix = ReadCopyPrefix;
+        std::error_code ec;
         if (name.rfind(prefix, 0) != 0 || !entry.is_directory(ec)) {
-            continue;
+            return false;
         }
         std::int64_t pid = 0;
         std::uint64_t startId = 0;
         if (readCopyOwner(name.substr(prefix.size()), pid, startId)) {
-            if (!system::isProcessAlive(pid, startId)) {
-                fs::remove_all(entry.path(), ec);
-            }
-            continue;
+            return !system::isProcessAlive(pid, startId);
         }
-        std::error_code timeEc;
-        const auto written = entry.last_write_time(timeEc);
-        if (!timeEc && written < since) {
-            fs::remove_all(entry.path(), ec);
-        }
-    }
+        const auto written = entry.last_write_time(ec);
+        return !ec && written < since;
+    };
+    std::error_code ec;
+    removeStaleEntries(fs::temp_directory_path(ec), isStale, remove);
 }
 
 class DatabaseReadCopy

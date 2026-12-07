@@ -183,7 +183,7 @@ int main(int argc, char **argv)
                   << (preview.archiveCurrent ? " and current" : "") << "; backup reads " << gib(preview.backup.bytesToRead)
                   << " (added " << preview.backup.added << ", changed " << preview.backup.changed << ", removed "
                   << preview.backup.removed << "); source " << gib(preview.sourceBytes) << ", about "
-                  << gib(preview.bytesToTarget) << " to the target, " << gib(preview.targetFreeBytes) << " free"
+                  << gib(preview.bytesToTarget) << " to the target, " << gib(preview.targetFreeBytes.value_or(0)) << " free"
                   << (preview.enoughTargetSpace ? "" : " (NOT ENOUGH)");
         if (preview.restore) {
             std::cout << "; restore would write " << preview.restore->filesToWrite << " files, extras "
@@ -196,7 +196,7 @@ int main(int argc, char **argv)
             const bool somethingToCopy = preview.bytesToTarget > 0;
             const bool refused = !preview.enoughTargetSpace && somethingToCopy;
             std::cout << "target space: needs " << gib(preview.bytesToTarget) << " plus the app's margin, has "
-                      << gib(preview.targetFreeBytes) << " -> "
+                      << gib(preview.targetFreeBytes.value_or(0)) << " -> "
                       << (refused ? "too small, as expected"
                                   : (somethingToCopy ? "BIG ENOUGH: this target cannot check C6"
                                                      : "NOTHING TO COPY: the source scanned to zero bytes"))

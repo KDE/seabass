@@ -310,9 +310,14 @@ Page {
                                                                                        : root.artworkRepairableCount + " of them")
                  + " can be rebuilt, from the rekordbox art on this stick, the tracks' own tags, or a backup on "
                  + "this computer.";
+        } else if ((healthController.artworkBackupProblem ?? "").length > 0) {
+            text += " No copy of them was found on this stick or in the tracks themselves.";
         } else {
             text += " No copy of them was found on this stick, in the tracks themselves, or in a backup, so "
                  + "re-importing in Engine DJ is what would rebuild them.";
+        }
+        if ((healthController.artworkBackupProblem ?? "").length > 0) {
+            text += " " + healthController.artworkBackupProblem;
         }
         return text;
     }

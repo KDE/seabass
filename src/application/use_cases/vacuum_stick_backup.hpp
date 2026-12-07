@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "application/ports/cancellation_token.hpp"
@@ -27,7 +28,7 @@ struct VacuumPreflight
     bool suggested = false;             // reclaimableBytes > 0
     std::uint64_t estimatedBytes = 0;   // what the archive weighs after vacuuming
     std::uint64_t requiredFreeBytes = 0;  // for the temporary copy
-    std::uint64_t availableFreeBytes = 0;
+    std::optional<std::uint64_t> availableFreeBytes;  // none: could not be measured
     bool enoughFreeSpace = false;
 };
 
@@ -57,7 +58,7 @@ struct VacuumOutcome
     std::uint64_t reclaimedBytes = 0;
     std::size_t databasesVacuumed = 0;
     std::uint64_t requiredFreeBytes = 0;
-    std::uint64_t availableFreeBytes = 0;
+    std::optional<std::uint64_t> availableFreeBytes;  // none: could not be measured
 };
 
 // Vacuuming a backup: unpack each SQLite database inside the archive,

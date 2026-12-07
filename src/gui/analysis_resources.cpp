@@ -14,7 +14,6 @@
 #include <vector>
 
 #if defined(__APPLE__)
-#include <mach/mach.h>
 #include <pthread.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
@@ -149,48 +148,6 @@ void markAnalysisThread()
 {
 #if defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
-#endif
-}
-
-std::optional<std::uint64_t> availableMemoryBytes()
-{
-#if defined(__APPLE__)
-    vm_statistics64_data_t stats{};
-    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
-    vm_size_t page = 0;
-    // Asked a few times a second while a track waits: the port is given
-    // back each time, or its references pile up.
-    const mach_port_t host = mach_host_self();
-    const bool read = host_page_size(host, &page) == KERN_SUCCESS
-                      && host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count)
-                             == KERN_SUCCESS;
-    mach_port_deallocate(mach_task_self(), host);
-    if (!read) {
-        return std::nullopt;
-    }
-    return (static_cast<std::uint64_t>(stats.free_count) + stats.inactive_count + stats.purgeable_count)
-           * static_cast<std::uint64_t>(page);
-#elif defined(__linux__)
-    std::ifstream in("/proc/meminfo");
-    std::string name;
-    std::uint64_t kilobytes = 0;
-    std::string unit;
-    while (in >> name >> kilobytes) {
-        if (name == "MemAvailable:") {
-            return kilobytes * 1024;
-        }
-        std::getline(in, unit);
-    }
-    return std::nullopt;
-#elif defined(_WIN32)
-    MEMORYSTATUSEX status{};
-    status.dwLength = sizeof(status);
-    if (!GlobalMemoryStatusEx(&status)) {
-        return std::nullopt;
-    }
-    return static_cast<std::uint64_t>(status.ullAvailPhys);
-#else
-    return std::nullopt;
 #endif
 }
 

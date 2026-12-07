@@ -4,6 +4,8 @@
 
 #include "infrastructure/bulk_write_strategy.hpp"
 
+#include "infrastructure/backup/stick_space.hpp"
+
 namespace seabass::infrastructure
 {
 
@@ -60,20 +62,14 @@ bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs)
     return wholeFileSeconds * SafetyMargin < directSeconds;
 }
 
-bool hasRoomForWholeFileReplace(const std::filesystem::path &targetDir, std::uintmax_t existingFileBytes)
+bool hasRoomForWholeFileReplace(const std::filesystem::path &targetDir, const std::filesystem::path &scratchParent,
+                                std::uintmax_t existingFileBytes)
 {
-    std::error_code ec;
-    auto targetSpace = std::filesystem::space(targetDir, ec);
-    if (ec) {
-        return false;
-    }
-    auto tempSpace = std::filesystem::space(std::filesystem::temp_directory_path(), ec);
-    if (ec) {
-        return false;
-    }
-    // Temp holds the scratch copy and, while each change runs, that copy's
-    // checkpoint (SaveContext::protectForThisChange()): two of it.
-    return targetSpace.available >= 2 * existingFileBytes && tempSpace.available >= 2 * existingFileBytes;
+    const auto target = backup::availableBytes(targetDir);
+    const auto scratch = backup::availableBytes(scratchParent);
+    // The scratch side holds the scratch copy and, while each change runs,
+    // that copy's checkpoint (SaveContext::protectForThisChange()): two of it.
+    return target && scratch && *target / 2 >= existingFileBytes && *scratch / 2 >= existingFileBytes;
 }
 
 }  // namespace seabass::infrastructure

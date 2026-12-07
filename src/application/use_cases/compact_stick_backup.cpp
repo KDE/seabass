@@ -59,7 +59,7 @@ CompactionPreflight CompactStickBackup::preflight(const fs::path &archivePath, s
     result.reclaimableBytes = report.fileSize > result.compactedBytes ? report.fileSize - result.compactedBytes : 0;
     result.requiredFreeBytes = result.compactedBytes + freeSpaceMarginBytes;
     result.availableFreeBytes = availableBytes(archivePath.parent_path());
-    result.enoughFreeSpace = result.availableFreeBytes >= result.requiredFreeBytes;
+    result.enoughFreeSpace = result.availableFreeBytes && *result.availableFreeBytes >= result.requiredFreeBytes;
     return result;
 }
 
@@ -111,10 +111,11 @@ CompactionOutcome CompactStickBackup::execute(const CompactStickBackupOptions &o
         outcome.bytesAfter = report.fileSize;
         return outcome;
     }
-    if (outcome.availableFreeBytes < outcome.requiredFreeBytes) {
+    if (!outcome.availableFreeBytes || *outcome.availableFreeBytes < outcome.requiredFreeBytes) {
         outcome.status = CompactionOutcome::Status::NotEnoughSpace;
         outcome.message = "compacting needs " + std::to_string(outcome.requiredFreeBytes) + " bytes free, "
-                          + std::to_string(outcome.availableFreeBytes) + " available";
+                          + (outcome.availableFreeBytes ? std::to_string(*outcome.availableFreeBytes) + " available"
+                                                        : "and the free space could not be measured");
         return outcome;
     }
 

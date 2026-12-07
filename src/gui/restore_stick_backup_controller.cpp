@@ -394,7 +394,9 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
             preview["bytesToWrite"] = static_cast<qlonglong>(p.bytesToWrite);
             preview["extras"] = static_cast<qlonglong>(p.extras);
             preview["targetHasEngineLibrary"] = p.targetHasEngineLibrary;
-            preview["freeBytes"] = static_cast<qlonglong>(p.freeBytesAtTarget);
+            if (p.freeBytesAtTarget) {  // left out when it could not be measured
+                preview["freeBytes"] = static_cast<qlonglong>(*p.freeBytesAtTarget);
+            }
             preview["enoughFreeSpace"] = p.enoughFreeSpace;
             preview["rollsBackUnfinishedUpdate"] = p.rollsBackUnfinishedUpdate;
         }

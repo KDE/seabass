@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <system_error>
 
 namespace seabass::infrastructure::backup
@@ -51,15 +53,40 @@ struct StickSpace
 // warning nobody can act on.
 StickSpace measureStickSpace(const std::filesystem::path &stickRoot);
 
-// The bytes a write at `path` can use, 0 when the volume cannot be asked:
-// for a caller that would rather refuse than write on a guess. The one
-// measurement for the whole write side -- restore, clone, compact and the
-// backup store all call this.
-inline std::uint64_t availableBytes(const std::filesystem::path &path)
+// What availableBytes() goes by.
+struct SpaceFigures
 {
-    std::error_code ec;
-    const std::filesystem::space_info info = std::filesystem::space(path, ec);
-    return ec ? 0 : info.available;
-}
+    // Free on the filesystem. None for a tmpfs or ramfs mounted without a
+    // size limit, which reports a size of zero.
+    std::optional<std::uint64_t> filesystemBytes;
+    // A filesystem that keeps its files in memory (Linux: tmpfs, ramfs).
+    bool inMemory = false;
+    // Memory free now; none when it cannot be read.
+    std::optional<std::uint64_t> memoryBytes;
+    // Free swap the files can move to: none for a ramfs.
+    std::uint64_t swapBytes = 0;
+};
+
+// Asked of the system; nullopt and `ec` set when the volume cannot be asked.
+std::optional<SpaceFigures> measureSpaceFigures(const std::filesystem::path &folder, std::error_code &ec);
+
+// The bytes a write there can use. On a filesystem kept in memory the
+// smaller of its own figure and memory plus swap: a tmpfs reports what is left of its size
+// limit, usually half the RAM, whether or not that much RAM is free
+// (#228). Either figure alone when the other is missing.
+std::optional<std::uint64_t> usableBytes(const SpaceFigures &figures);
+
+// The bytes a write in the folder `path` can use, nullopt and `ec` set
+// when that cannot be measured: never to be shown as "0 free". A caller
+// that would rather refuse than write on a guess refuses, and says the
+// space could not be measured. The one measurement for the whole write
+// side: saves, restore, clone, compact and the backup store all call this.
+std::optional<std::uint64_t> availableBytes(const std::filesystem::path &path, std::error_code &ec);
+std::optional<std::uint64_t> availableBytes(const std::filesystem::path &path);
+
+// When set, asked instead of the system; nullopt is "cannot be measured"
+// and sets `ec`. Set only while nothing else measures.
+using SpaceMeter = std::function<std::optional<SpaceFigures>(const std::filesystem::path &, std::error_code &)>;
+SpaceMeter &spaceMeterForTesting();
 
 }  // namespace seabass::infrastructure::backup

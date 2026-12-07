@@ -86,7 +86,7 @@ int main(int argc, char **argv)
                   << " live, " << preflight.deadBytes << " dead (" << preflight.deadRatio * 100.0 << "%), reclaimable "
                   << preflight.reclaimableBytes << " (compacted " << preflight.compactedBytes << "), suggested "
                   << (preflight.suggested ? "yes" : "no") << "; needs " << preflight.requiredFreeBytes << " free, "
-                  << preflight.availableFreeBytes << " available\n";
+                  << preflight.availableFreeBytes.value_or(0) << " available\n";
         if (!preflight.error.empty()) {
             std::cout << "preflight failed: " << preflight.error << "\nRIG RESULT: FAIL\n";
             return 1;

@@ -638,6 +638,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/file_library_edit_lock_store.cpp
     src/infrastructure/system/rekordbox_process_detector.cpp
     src/infrastructure/system/process_liveness.cpp
+    src/infrastructure/system/available_memory.cpp
     src/infrastructure/system/stick_hardware_info.cpp
     src/infrastructure/zip_archive_writer.cpp
     src/infrastructure/hashing/sha256.cpp
@@ -796,6 +797,7 @@ add_library(seabass_core_testing STATIC
     src/domain/track_matching.cpp
     src/domain/usb_filesystem.cpp
     src/infrastructure/backup/filesystem_backup_store.cpp
+    src/infrastructure/backup/stick_space.cpp
     src/infrastructure/utc_timestamp.cpp
     src/infrastructure/backup/stick_write_lock.cpp
     src/infrastructure/benchmark/stick_performance_probe.cpp
@@ -863,6 +865,7 @@ add_library(seabass_core_testing STATIC
     # The read copies it makes are named after their process
     # (database_read_copy.hpp).
     src/infrastructure/system/process_liveness.cpp
+    src/infrastructure/system/available_memory.cpp
     src/infrastructure/onelibrary/onelibrary_key.cpp
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/onelibrary/onelibrary_reader.cpp
@@ -3361,6 +3364,8 @@ add_test(NAME own_folder_test COMMAND own_folder_test)
 
 add_executable(bulk_write_strategy_test
     src/infrastructure/bulk_write_strategy.cpp
+    src/infrastructure/backup/stick_space.cpp
+    src/infrastructure/system/available_memory.cpp
     tests/bulk_write_strategy_test.cpp
 )
 target_include_directories(bulk_write_strategy_test PRIVATE src)
@@ -3368,6 +3373,7 @@ add_test(NAME bulk_write_strategy_test COMMAND bulk_write_strategy_test)
 
 add_executable(stick_space_test
     src/infrastructure/backup/stick_space.cpp
+    src/infrastructure/system/available_memory.cpp
     tests/stick_space_test.cpp
 )
 target_include_directories(stick_space_test PRIVATE src)
@@ -7066,7 +7072,7 @@ set_tests_properties(rekordbox_cue_writer_negative_position_test PROPERTIES LABE
 
 # End to end: back a library up, open the backup, read it. Asserts the
 # cues match the original folder even though USBANLZ was never extracted.
-add_executable(backup_artwork_lookup_test tests/backup_artwork_lookup_test.cpp)
+add_executable(backup_artwork_lookup_test tests/backup_artwork_lookup_test.cpp src/gui/artwork_rescue_sources.cpp)
 target_include_directories(backup_artwork_lookup_test PRIVATE src tests)
 target_link_libraries(backup_artwork_lookup_test PRIVATE seabass_core SQLite::SQLite3)
 add_test(NAME backup_artwork_lookup_test COMMAND backup_artwork_lookup_test)

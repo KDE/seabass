@@ -230,7 +230,9 @@ void CloneStickController::onPreviewFinished(const std::shared_ptr<PreviewResult
         map["backupFreeBytes"] = static_cast<qlonglong>(p.backup.freeBytesAtDestination);
         map["enoughBackupSpace"] = p.backup.enoughFreeSpace;
         map["bytesToTarget"] = static_cast<qlonglong>(p.bytesToTarget);
-        map["targetFreeBytes"] = static_cast<qlonglong>(p.targetFreeBytes);
+        if (p.targetFreeBytes) {  // left out when it could not be measured
+            map["targetFreeBytes"] = static_cast<qlonglong>(*p.targetFreeBytes);
+        }
         map["enoughTargetSpace"] = p.enoughTargetSpace;
         map["targetHasEngineLibrary"] = p.targetHasEngineLibrary;
         map["restoreKnown"] = p.restore.has_value();

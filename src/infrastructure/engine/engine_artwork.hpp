@@ -145,8 +145,19 @@ struct ArtworkAudit
     std::string stickLabel;
     // Set when the database could not be read at all.
     std::string error;
+    // A sentence for the page when some stick backups could not be
+    // searched for covers: "no backup has it" is then not known. Filled in
+    // by whoever gave auditArtwork() its probe.
+    std::string backupProblem;
 
     int repairable() const;
+
+    // backupProblem while some cover has no copy yet, and empty when every
+    // one was found: then no unsearched backup matters.
+    std::string backupProblemLeft() const
+    {
+        return static_cast<std::size_t>(repairable()) < unreadable.size() ? backupProblem : std::string();
+    }
 };
 
 // Reads <engineLibraryPath>/Database2/m.db read-only. Never writes.

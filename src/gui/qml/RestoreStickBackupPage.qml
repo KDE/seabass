@@ -767,11 +767,21 @@ Page {
                             text: (root.preview.extras || 0) + " file(s) or folder(s) not in the backup"
                                 + (root.exact ? ", will be removed" : ", kept")
                         }
-                        Label { text: "Free space"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Label {
+                            visible: freeSpaceLabel.visible
+                            text: "Free space"
+                            color: Theme.textMuted
+                            font.pointSize: Theme.fontSmall
+                        }
+                        Label {
+                            id: freeSpaceLabel
+                            objectName: "freeSpaceLabel"
+                            visible: root.preview.filesToWrite !== undefined
                             font.family: Theme.dataFamily
                             color: root.preview.enoughFreeSpace === false ? Theme.danger : Theme.good
-                            text: Theme.humanBytes(root.preview.freeBytes) + " available, " + Theme.humanBytes(root.preview.bytesToWrite) + " needed"
+                            text: (root.preview.freeBytes !== undefined
+                                    ? Theme.humanBytes(root.preview.freeBytes) + " available, " : "Could not be measured, ")
+                                + Theme.humanBytes(root.preview.bytesToWrite) + " needed"
                         }
                     }
                     // Not a reason to stop: the figures already describe what

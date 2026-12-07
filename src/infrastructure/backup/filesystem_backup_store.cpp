@@ -934,8 +934,9 @@ bool FilesystemBackupStore::restoreFromArchive(const OpenedArchive &opened,
         fs::create_directories(target.parent_path(), ec);
         if (!writeFileDurablyAtomic(pathToUtf8(target), contents)) {
             // A write, not a read: the archive was fine, the volume was not.
-            *failure = "could not write " + pathToUtf8(target) + " (" + megabytes(availableBytes(target.parent_path()))
-                       + " MB free there)";
+            const auto available = availableBytes(target.parent_path());
+            *failure = "could not write " + pathToUtf8(target)
+                       + (available ? " (" + megabytes(*available) + " MB free there)" : std::string());
             return false;
         }
         ++*filesWritten;

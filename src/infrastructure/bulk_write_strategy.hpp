@@ -39,7 +39,10 @@ bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs);
 // per-change checkpoint on temp storage) would be a strictly worse failure mode than the simpler path
 // this falls back to. Shared by every call site that stages a whole-file
 // replace (sync, cleanup, library-consistency repair) rather than
-// duplicating the same two fs::space() checks in each.
-bool hasRoomForWholeFileReplace(const std::filesystem::path &targetDir, std::uintmax_t existingFileBytes);
+// duplicating the same two checks in each. `scratchParent` is the folder
+// the scratch copy's own folder will be made in. A folder that cannot be
+// measured has no room.
+bool hasRoomForWholeFileReplace(const std::filesystem::path &targetDir, const std::filesystem::path &scratchParent,
+                                std::uintmax_t existingFileBytes);
 
 }  // namespace seabass::infrastructure

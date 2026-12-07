@@ -115,7 +115,8 @@ CloneStickPreview CloneStick::preview(const CloneStickOptions &options)
     }
     preview.targetHasEngineLibrary = fs::exists(infrastructure::engine::engineMainDatabasePath(options.targetRoot), ec);
     preview.targetFreeBytes = availableBytes(options.targetRoot);
-    preview.enoughTargetSpace = preview.targetFreeBytes >= preview.bytesToTarget + options.freeSpaceMarginBytes;
+    preview.enoughTargetSpace = preview.targetFreeBytes
+        && *preview.targetFreeBytes >= preview.bytesToTarget + options.freeSpaceMarginBytes;
     return preview;
 }
 

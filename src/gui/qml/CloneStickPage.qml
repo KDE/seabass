@@ -291,8 +291,10 @@ Page {
                             text: (root.preview.restoreKnown === true
                                     ? (root.preview.restoreFilesToWrite || 0) + " file(s), about " + Theme.humanBytes(root.preview.bytesToTarget || 0)
                                     : "About " + Theme.humanBytes(root.preview.bytesToTarget || 0))
-                                + " onto " + root.targetName + "; " + Theme.humanBytes(root.preview.targetFreeBytes || 0) + " free"
-                                + (root.preview.enoughTargetSpace === false ? ": not enough space." : ".")
+                                + " onto " + root.targetName + "; " + (root.preview.targetFreeBytes === undefined
+                                    ? "its free space could not be measured."
+                                    : Theme.humanBytes(root.preview.targetFreeBytes) + " free"
+                                      + (root.preview.enoughTargetSpace === false ? ": not enough space." : "."))
                         }
                         SeabassCheckBox {
                             id: exactCheckBox

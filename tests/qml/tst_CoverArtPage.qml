@@ -328,6 +328,43 @@ TestCase {
         compare(controller.statusMessage, "", "and taking it back takes the line with it");
     }
 
+    Component {
+        id: scannedControllerComponent
+        QtObject {
+            property bool busy: false
+            property bool writing: false
+            property bool stickReadOnly: false
+            property string artworkError: ""
+            property string artworkBackupProblem: ""
+            property string artworkPlayerOnlyLabel: ""
+            property int artworkTracksWithArt: 3
+            property int artworkReadableCount: 0
+            property int artworkUnreadableCount: 3
+            property int artworkRepairableCount: 0
+            property int artworkImportedCount: 0
+            property int artworkMissingFileCount: 3
+            property int artworkEmptyFileCount: 0
+            property int artworkBrokenRowCount: 0
+            property int artworkEmptyInDatabaseCount: 0
+            property int artworkLeftAloneCount: 0
+            property int artworkPlayerOnlyCount: 0
+            property int artworkUncheckedCount: 0
+            property bool artworkRepairStaged: false
+        }
+    }
+
+    // #228: "no backup has it" is said only when every backup was searched.
+    function test_aBackupThatCouldNotBeSearchedIsSaid() {
+        const controller = createTemporaryObject(scannedControllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        const explanation = findChild(page, "coverArtExplanation");
+        verify(explanation.text.indexOf("or in a backup on this computer") >= 0, explanation.text);
+        controller.artworkBackupProblem = "A stick backup could not be searched.";
+        verify(explanation.text.indexOf("or in a backup on this computer") < 0, explanation.text);
+        verify(explanation.text.endsWith("A stick backup could not be searched."), explanation.text);
+    }
+
     function test_theCoverArtNoticeStaysAwayWithNothingToReport() {
         var page = createTemporaryObject(pageComponent, testCase);
         verify(page !== null, "the page must instantiate");

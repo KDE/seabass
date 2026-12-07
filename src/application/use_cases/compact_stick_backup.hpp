@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "application/ports/cancellation_token.hpp"
@@ -31,7 +32,7 @@ struct CompactionPreflight
     std::uint64_t compactedBytes = 0;
     std::uint64_t reclaimableBytes = 0;
     std::uint64_t requiredFreeBytes = 0;  // for the temporary copy
-    std::uint64_t availableFreeBytes = 0;
+    std::optional<std::uint64_t> availableFreeBytes;  // none: could not be measured
     bool enoughFreeSpace = false;
 };
 
@@ -59,7 +60,7 @@ struct CompactionOutcome
     std::uint64_t bytesBefore = 0;
     std::uint64_t bytesAfter = 0;
     std::uint64_t requiredFreeBytes = 0;
-    std::uint64_t availableFreeBytes = 0;
+    std::optional<std::uint64_t> availableFreeBytes;  // none: could not be measured
 };
 
 // Copy-to-temp + verify + atomic rename (docs/stick-backup-plan.md, "Dead

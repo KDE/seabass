@@ -695,7 +695,9 @@ QVariantMap StickBackupController::compactionPreflight()
     map["ratio"] = pre.deadRatio;
     map["suggested"] = pre.suggested;
     map["requiredFreeBytes"] = static_cast<qlonglong>(pre.requiredFreeBytes);
-    map["availableFreeBytes"] = static_cast<qlonglong>(pre.availableFreeBytes);
+    if (pre.availableFreeBytes) {  // left out when it could not be measured
+        map["availableFreeBytes"] = static_cast<qlonglong>(*pre.availableFreeBytes);
+    }
     map["enoughFreeSpace"] = pre.enoughFreeSpace;
     return map;
 }

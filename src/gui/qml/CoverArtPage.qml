@@ -223,12 +223,18 @@ Page {
                         + "to check. Nothing is changed for those; a later check may read them.");
                 }
                 if (consistencyController?.artworkUnreadableCount > 0) {
+                    const backupProblem = consistencyController?.artworkBackupProblem ?? "";
                     parts.push(fixable > 0
                         ? fixable + " of " + consistencyController?.artworkUnreadableCount + " can be put back: Seabass "
                           + "takes the image from the rekordbox art on this stick, the track's own tags, or a stick "
                           + "backup on this computer, whichever still has a copy, in that order."
+                        : backupProblem.length > 0
+                        ? "None of them has a copy left on this stick or in the tracks themselves."
                         : "None of them has a copy left on this stick, in the tracks themselves, or in a backup on this "
                           + "computer. Re-importing or re-analysing in Engine DJ is what would rebuild them.");
+                    if (backupProblem.length > 0) {
+                        parts.push(backupProblem);
+                    }
                 }
                 return parts.join(" ");
             }

@@ -6,6 +6,7 @@
 #include "infrastructure/backup/interrupted_save.hpp"
 
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/own_folder.hpp"
@@ -698,12 +699,19 @@ void SaveContext::protectForThisChange(const std::string &file)
             // space left" halfway through a copy. Either way the change
             // fails before it has written anything.
             const std::uintmax_t size = fs::file_size(memberPath);
-            const std::uintmax_t available = fs::space(dir->path).available;
-            if (available < size) {
+            std::error_code spaceEc;
+            const auto available = infrastructure::backup::availableBytes(dir->path, spaceEc);
+            if (!available) {
+                throw std::runtime_error("could not measure the free space in "
+                                         + pathToUtf8(dir->path.parent_path()) + " to protect "
+                                         + pathToUtf8(memberPath.filename()) + " before writing it: "
+                                         + spaceEc.message());
+            }
+            if (*available < size) {
                 throw std::runtime_error("not enough temporary space to protect " + pathToUtf8(memberPath.filename())
                                          + " before writing it: needs " + std::to_string(size / (1024 * 1024))
                                          + " MB in " + pathToUtf8(dir->path.parent_path()) + ", "
-                                         + std::to_string(available / (1024 * 1024)) + " MB free");
+                                         + std::to_string(*available / (1024 * 1024)) + " MB free");
             }
             // A counter, not m_checkpoints.size(): see the member's own
             // comment. The vector shrinks under redirectWrites() and the

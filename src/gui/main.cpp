@@ -18,6 +18,7 @@
 #include "application/prefetch_registry.hpp"
 #include "gui/async_request.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/stick_backup/backup_artwork_lookup.hpp"
 #include "gui/process_end.hpp"
 #include "gui/qt_workarounds.hpp"
 
@@ -140,6 +141,8 @@ int main(int argc, char **argv)
     // Read copies of stick databases a Seabass that crashed left in the
     // temporary folder (#110): its own are dropped as it closes.
     seabass::infrastructure::removeStaleReadCopies();
+    // And what its search of the stick backups for lost covers left (#228).
+    seabass::infrastructure::stick_backup::sweepStaleRescueFolders();
 
 #ifdef Q_OS_LINUX
     // Qt Quick's default text renderer draws glyphs from a distance

@@ -337,6 +337,8 @@ Page {
         id: compactDialog
         objectName: "compactDialog"
         property var preflight: ({})
+        // The backup could not be looked at: there are no figures to show.
+        readonly property bool preflightFailed: (compactDialog.preflight.error ?? "").length > 0
         severity: SeabassDialog.Question
         title: "Compact " + root.stickLabel + ".zip?"
         headline: "Rewrites the backup without the space left behind by replaced and removed files."
@@ -410,16 +412,26 @@ Page {
                         + Math.round((compactDialog.preflight.reclaimableBytes || 0)
                                      / Math.max(1, compactDialog.preflight.archiveBytes || 0) * 100) + "%)"
                 }
-                Label { text: "Needs free space"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                Label { visible: !compactDialog.preflightFailed; text: "Needs free space"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                 Label {
+                    objectName: "compactSpaceLabel"
+                    visible: !compactDialog.preflightFailed
                     font.family: Theme.dataFamily
                     color: compactDialog.preflight.enoughFreeSpace === true ? Theme.text : Theme.danger
                     text: Theme.humanBytes(compactDialog.preflight.requiredFreeBytes) + "  ·  "
-                        + Theme.humanBytes(compactDialog.preflight.availableFreeBytes) + " available"
+                        + (compactDialog.preflight.availableFreeBytes !== undefined
+                           ? Theme.humanBytes(compactDialog.preflight.availableFreeBytes) + " available"
+                           : "free space could not be measured")
                 }
             }
             WarningBanner {
+                objectName: "compactErrorBanner"
+                visible: compactDialog.preflightFailed
+                text: "The backup could not be checked: " + (compactDialog.preflight.error ?? "")
+            }
+            WarningBanner {
                 visible: compactDialog.preflight.enoughFreeSpace === false
+                    && compactDialog.preflight.availableFreeBytes !== undefined
                 text: "Not enough free space on this drive. Compacting writes a fresh copy of the backup before "
                     + "removing the old one, so it needs room for both. Free some space and try again. The "
                     + "backup is complete and usable as it is."

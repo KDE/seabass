@@ -7,6 +7,12 @@
 #include <algorithm>
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/system/available_memory.hpp"
+
+#if defined(__linux__)
+#include <linux/magic.h>
+#include <sys/vfs.h>
+#endif
 
 namespace seabass::infrastructure::backup
 {
@@ -63,7 +69,88 @@ std::uint64_t catalogBytes(const fs::path &stickRoot)
     return total;
 }
 
+enum class Medium
+{
+    Disk,
+    Memory,         // ramfs
+    MemoryAndSwap,  // tmpfs
+};
+
+// Where the folder's filesystem keeps its files. macOS and Windows have
+// their temporary folder on disk.
+Medium mediumOf(const fs::path &folder)
+{
+#if defined(__linux__)
+    struct statfs info = {};
+    if (::statfs(folder.c_str(), &info) == 0) {
+        switch (static_cast<std::uint32_t>(info.f_type)) {
+        case TMPFS_MAGIC:
+            return Medium::MemoryAndSwap;
+        case RAMFS_MAGIC:
+            return Medium::Memory;
+        }
+    }
+#else
+    (void)folder;
+#endif
+    return Medium::Disk;
+}
+
 }  // namespace
+
+std::optional<SpaceFigures> measureSpaceFigures(const fs::path &folder, std::error_code &ec)
+{
+    const fs::space_info info = fs::space(folder, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    SpaceFigures figures;
+    const Medium medium = mediumOf(folder);
+    figures.inMemory = medium != Medium::Disk;
+    if (!figures.inMemory || info.capacity != 0) {
+        figures.filesystemBytes = info.available;
+    }
+    if (figures.inMemory) {
+        figures.memoryBytes = system::availableMemoryBytes();
+    }
+    if (medium == Medium::MemoryAndSwap) {
+        figures.swapBytes = system::freeSwapBytes();
+    }
+    return figures;
+}
+
+std::optional<std::uint64_t> usableBytes(const SpaceFigures &figures)
+{
+    if (!figures.inMemory || !figures.memoryBytes) {
+        return figures.filesystemBytes;
+    }
+    const std::uint64_t memory = *figures.memoryBytes + figures.swapBytes;
+    return std::min(figures.filesystemBytes.value_or(memory), memory);
+}
+
+SpaceMeter &spaceMeterForTesting()
+{
+    static SpaceMeter meter;
+    return meter;
+}
+
+std::optional<std::uint64_t> availableBytes(const fs::path &path, std::error_code &ec)
+{
+    ec.clear();
+    const SpaceMeter &meter = spaceMeterForTesting();
+    const std::optional<SpaceFigures> figures = meter ? meter(path, ec) : measureSpaceFigures(path, ec);
+    const std::optional<std::uint64_t> usable = figures ? usableBytes(*figures) : std::nullopt;
+    if (!usable && !ec) {
+        ec = std::make_error_code(std::errc::not_supported);
+    }
+    return usable;
+}
+
+std::optional<std::uint64_t> availableBytes(const fs::path &path)
+{
+    std::error_code ec;
+    return availableBytes(path, ec);
+}
 
 std::uint64_t StickSpace::headroomBytes() const
 {

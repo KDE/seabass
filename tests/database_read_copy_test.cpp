@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -194,6 +195,38 @@ int main()
         std::cout << "case 3 (a -wal that cannot be looked at refuses the copy) OK\n";
     }
 #endif
+
+    // 4. The sweep of copies a crashed Seabass left never throws, and one
+    //    that cannot be removed does not keep the rest: the remover here
+    //    takes empty folders only, and one has a file in it (#228). In a
+    //    temporary folder of its own, as the sweep takes all it finds.
+    {
+        using namespace seabass::infrastructure;
+        const fs::path temp = root / "temp";
+        const std::string dead = std::string(ReadCopyPrefix) + "999999999-1-1-";
+        for (int i = 0; i < 20; ++i) {
+            fs::create_directories(temp / (dead + std::to_string(i)));
+        }
+        std::ofstream(temp / (dead + "0") / "m.db") << "stuck";
+        fs::create_directories(temp / (ReadCopyPrefix + readCopyOwnerTag() + "1-1"));
+        fs::create_directories(temp / "someone-elses");
+        for (const char *variable : {"TMPDIR", "TMP", "TEMP"}) {
+            seabass::testing::detail::setPathEnv(variable, temp);
+        }
+        assert(fs::equivalent(fs::temp_directory_path(), temp));
+        const auto left = [&temp] { return std::distance(fs::directory_iterator(temp), fs::directory_iterator()); };
+        int asked = 0;
+        removeStaleReadCopies([&asked](const fs::path &, std::error_code &) {
+            ++asked;
+            throw std::runtime_error("stuck");
+        });
+        assert(asked == 20 && left() == 22);
+        removeStaleReadCopies([](const fs::path &path, std::error_code &ec) { fs::remove(path, ec); });
+        assert(left() == 3 && "the stuck one, the live one and someone else's");
+        removeStaleReadCopies();
+        assert(left() == 2);
+        std::cout << "case 4 (the sweep of stale copies survives a stuck one) OK\n";
+    }
 
     fs::remove_all(root);
     return 0;

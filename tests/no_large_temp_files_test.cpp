@@ -59,8 +59,6 @@ const std::vector<Allowed> &smallFiles()
          "one cover JPEG handed to Engine for an imported track, a QTemporaryFile gone at the end of its block"},
         {"src/infrastructure/media/windows_usb_formatter.cpp", 1,
          "a PowerShell script and its one-line result file; Windows only, where %TEMP% is on disk"},
-        {"src/infrastructure/bulk_write_strategy.cpp", 1,
-         "writes nothing: asks how much room temp has for FormatWriteSession's scratch copy (see knownLargeFiles)"},
     };
     return all;
 }
@@ -79,8 +77,6 @@ const std::vector<Allowed> &knownLargeFiles()
          "DATABASE COPY: per-save and per-change checkpoints of every file a change writes, databases included"},
         {"src/infrastructure/engine/libdjinterop_engine_library_creator.cpp", 1,
          "DATABASE BUILD: Create Engine Library builds the whole new m.db in temp, then copies it to the stick"},
-        {"src/infrastructure/stick_backup/backup_artwork_lookup.cpp", 1,
-         "ARCHIVE EXTRACT: m.db pulled out of each backup zip searched for a cover, kept until the lookup goes"},
     };
     return all;
 }

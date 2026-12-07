@@ -167,6 +167,22 @@ TestCase {
         return createTemporaryObject(pageComponent, testCase, props);
     }
 
+    // #228: while the preview is still being worked out there are no
+    // figures, and the free space line stays away.
+    function test_freeSpaceIsShownOnceTheFiguresAreKnown() {
+        const analysing = makePage([makeDisk({})], {preview: {}});
+        compare(findChild(analysing, "previewLabel").text, "Analyzing…");
+        compare(findChild(analysing, "freeSpaceLabel").visible, false);
+        const figures = {filesToWrite: 14, filesUnchanged: 0, bytesToWrite: 500 * 1024 * 1024, extras: 0,
+                         targetHasEngineLibrary: false, enoughFreeSpace: false};
+        const unmeasured = findChild(makePage([makeDisk({})], {preview: figures}), "freeSpaceLabel");
+        compare(unmeasured.visible, true);
+        verify(unmeasured.text.startsWith("Could not be measured"), unmeasured.text);
+        const known = findChild(makePage([makeDisk({})], {}), "freeSpaceLabel");
+        compare(known.visible, true);
+        verify(known.text.indexOf(" available, ") > 0, known.text);
+    }
+
     // The first *usable* drive is preselected, not merely the first one:
     // an unmounted or unformatted drive cannot receive a restore.
     function test_screenshots() {

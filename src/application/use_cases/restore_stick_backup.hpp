@@ -113,7 +113,7 @@ struct RestorePreview
     std::size_t extras = 0;    // on the target, not in the backup (removed only in exact mode)
     std::vector<std::pair<std::string, std::string>> rejected;  // entry name, reason
     bool targetHasEngineLibrary = false;
-    std::uint64_t freeBytesAtTarget = 0;
+    std::optional<std::uint64_t> freeBytesAtTarget;  // none: could not be measured
     bool enoughFreeSpace = true;
     // How many of the archive's entries do not have their bytes where the
     // central directory says they are. The central directory itself can

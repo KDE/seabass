@@ -30,7 +30,9 @@ std::vector<fs::path> stickBackupArchives(const std::string &backupDirectory)
         if (!entry.is_regular_file(ec)) {
             continue;
         }
-        if (entry.path().extension() == ".zip") {
+        // macOS leaves a "._STICK.zip" beside a file it copied to a drive
+        // that cannot hold its attributes.
+        if (entry.path().extension() == ".zip" && !pathToUtf8(entry.path().filename()).starts_with("._")) {
             archives.push_back(entry.path());
         }
     }
@@ -99,6 +101,19 @@ std::string ArtworkRescueSources::bytesFor(const infrastructure::engine::Artwork
     // than a provably identical file, but a cover is a cover, and this is
     // the last place left to look.
     return m_impl->backups.findForTrack(archivePathFor(entry.trackFile));
+}
+
+std::string ArtworkRescueSources::backupProblem() const
+{
+    const auto &notSearched = m_impl->backups.notSearched();
+    if (notSearched.empty()) {
+        return {};
+    }
+    const auto &[name, reason] = *notSearched.begin();
+    return (notSearched.size() == 1 ? std::string("A stick backup")
+                                    : std::to_string(notSearched.size()) + " stick backups")
+        + " could not be searched, so a cover may still be in " + (notSearched.size() == 1 ? "it" : "them") + " ("
+        + name + ": " + reason + ").";
 }
 
 infrastructure::engine::ArtworkSourceProbe ArtworkRescueSources::probe()

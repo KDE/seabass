@@ -412,6 +412,9 @@ private:
     Q_PROPERTY(QString artworkPlayerOnlyLabel READ artworkPlayerOnlyLabel NOTIFY artworkChanged)
     Q_PROPERTY(int artworkUncheckedCount READ artworkUncheckedCount NOTIFY artworkChanged)
     Q_PROPERTY(QString artworkError READ artworkError NOTIFY artworkChanged)
+    // Why some stick backups could not be searched for covers; empty when
+    // all could.
+    Q_PROPERTY(QString artworkBackupProblem READ artworkBackupProblem NOTIFY artworkChanged)
     // Tracks whose Engine row does not say what sample rate they are, and
     // how many of those the files themselves can answer for. Engine turns
     // every cue position into a time with this number, so a missing one
@@ -606,6 +609,7 @@ public:
     // that failed looks exactly like a library with nothing wrong: no
     // counts, no notice, no word to the user.
     QString artworkError() const { return QString::fromStdString(m_artwork.error); }
+    QString artworkBackupProblem() const { return QString::fromStdString(m_artwork.backupProblemLeft()); }
     // Staged as one change per track (the unit the save summary counts),
     // so "staged" is "any of them is".
     bool artworkRepairStaged() const { return !m_stagedArtwork.empty(); }

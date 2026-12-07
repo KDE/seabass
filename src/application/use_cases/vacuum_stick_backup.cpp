@@ -100,7 +100,7 @@ VacuumPreflight VacuumStickBackup::preflight(const fs::path &archivePath, std::u
     result.estimatedBytes = compacted > report.sqliteFreeBytes ? compacted - report.sqliteFreeBytes : 0;
     result.requiredFreeBytes = result.estimatedBytes + 2 * largestDatabaseSetBytes(*opened.reader) + freeSpaceMarginBytes;
     result.availableFreeBytes = availableBytes(archivePath.parent_path());
-    result.enoughFreeSpace = result.availableFreeBytes >= result.requiredFreeBytes;
+    result.enoughFreeSpace = result.availableFreeBytes && *result.availableFreeBytes >= result.requiredFreeBytes;
     return result;
 }
 
@@ -149,10 +149,11 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
         outcome.bytesAfter = report.archiveBytes;
         return outcome;
     }
-    if (outcome.availableFreeBytes < outcome.requiredFreeBytes) {
+    if (!outcome.availableFreeBytes || *outcome.availableFreeBytes < outcome.requiredFreeBytes) {
         outcome.status = VacuumOutcome::Status::NotEnoughSpace;
         outcome.message = "Vacuuming needs " + humanBytes(outcome.requiredFreeBytes) + " free, "
-                          + humanBytes(outcome.availableFreeBytes) + " available.";
+                          + (outcome.availableFreeBytes ? humanBytes(*outcome.availableFreeBytes) + " available."
+                                                        : "and the free space could not be measured.");
         return outcome;
     }
 

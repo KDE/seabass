@@ -1696,6 +1696,19 @@ int main(int argc, char **argv)
                      "Track.albumArt names stays) OK\n";
     }
 
+    // 29. A backup that could not be searched matters only while some cover
+    //     has no copy (#228).
+    {
+        ArtworkAudit audit;
+        audit.backupProblem = "A stick backup could not be searched.";
+        audit.unreadable.resize(2);
+        audit.unreadable[0].otherSource = true;
+        assert(audit.backupProblemLeft() == audit.backupProblem);
+        audit.unreadable[1].imageOnStick = "/stick/PIONEER/Artwork/1.jpg";
+        assert(audit.backupProblemLeft().empty());
+        std::cout << "case 29 (an unsearched backup is said only while a cover has no copy) OK\n";
+    }
+
     std::cout << "engine_artwork_test: all cases passed\n";
     return 0;
 }

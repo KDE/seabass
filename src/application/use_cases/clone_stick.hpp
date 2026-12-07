@@ -68,7 +68,7 @@ struct CloneStickPreview
     std::optional<RestorePreview> restore;
     std::uint64_t sourceBytes = 0;  // every file on the source stick
     std::uint64_t bytesToTarget = 0;  // best estimate of what the restore step writes
-    std::uint64_t targetFreeBytes = 0;
+    std::optional<std::uint64_t> targetFreeBytes;  // none: could not be measured
     bool enoughTargetSpace = true;
     bool targetHasEngineLibrary = false;
 };

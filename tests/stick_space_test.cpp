@@ -19,6 +19,7 @@
 #include <string>
 
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/system/available_memory.hpp"
 
 #include "scratch_path.hpp"
 
@@ -139,6 +140,54 @@ int main()
     // iterator's, and the body's calls get their own. It is untested
     // because I could not find a way to test it that did not depend on
     // readdir order.
+
+    // ---- what a write can use (#228) --------------------------------------
+    {
+        // On disk the memory figure does not count.
+        assert(usableBytes({10 * Gb, false, 1 * Gb}) == 10 * Gb);
+        // In memory the smaller one does, whichever it is.
+        assert(usableBytes({10 * Gb, true, 1 * Gb}) == 1 * Gb);
+        assert(usableBytes({1 * Gb, true, 10 * Gb}) == 1 * Gb);
+        // Files in a tmpfs can move to swap, so free swap counts with it.
+        assert(usableBytes({10 * Gb, true, 1 * Gb, 2 * Gb}) == 3 * Gb);
+        assert(usableBytes({2 * Gb, true, 1 * Gb, 2 * Gb}) == 2 * Gb);
+        assert(usableBytes({std::nullopt, true, 1 * Gb, 2 * Gb}) == 3 * Gb);
+        assert(usableBytes({10 * Gb, false, 1 * Gb, 2 * Gb}) == 10 * Gb);
+        // Memory that cannot be read refuses nothing by itself.
+        assert(usableBytes({10 * Gb, true, std::nullopt}) == 10 * Gb);
+        // A tmpfs without a size limit is as large as the memory, not full.
+        assert(usableBytes({std::nullopt, true, 1 * Gb}) == 1 * Gb);
+        assert(!usableBytes({std::nullopt, true, std::nullopt}));
+
+        // The figures reach the one measurement everybody asks.
+        spaceMeterForTesting() = [](const fs::path &, std::error_code &) { return SpaceFigures{10 * Gb, true, 3 * Mb}; };
+        assert(availableBytes("anywhere") == 3 * Mb);
+        spaceMeterForTesting() = {};
+
+        // Not measured is not zero, and says why.
+        std::error_code ec;
+        assert(!availableBytes(seabass::testing::scratchRoot() / "not-there", ec) && ec);
+        assert(availableBytes(seabass::testing::scratchRoot(), ec) && !ec);
+#if defined(__linux__)
+        // A real tmpfs is known for one. Every Linux system has one, if
+        // only /dev.
+        std::ifstream mounts("/proc/self/mounts");
+        std::string device, folder, type, rest;
+        bool checked = false;
+        while (!checked && mounts >> device >> folder >> type && std::getline(mounts, rest)) {
+            if (type == "tmpfs" || type == "devtmpfs") {
+                const auto figures = measureSpaceFigures(folder, ec);
+                checked = figures && figures->inMemory && figures->memoryBytes;
+                // Only whether there is any: the amount changes by itself.
+                assert(!checked || (figures->swapBytes > 0) == (seabass::infrastructure::system::freeSwapBytes() > 0));
+            }
+        }
+        assert(checked);
+        const auto proc = measureSpaceFigures("/proc", ec);
+        assert(proc && !proc->inMemory);
+#endif
+        std::cout << "case 5 (a folder in memory has no more room than the memory) OK\n";
+    }
 
     std::cout << "all cases passed\n";
     return 0;

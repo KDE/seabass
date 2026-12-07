@@ -58,12 +58,16 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
     infrastructure::BulkWriteStrategyInputs inputs;
     inputs.itemCount = itemCountHint;
     inputs.existingFileBytes = sizeEc ? 0 : m_existingBytes;
+    // Empty when there is no temporary folder: no room there, so direct.
+    std::error_code tempEc;
+    const fs::path scratchParent = fs::temp_directory_path(tempEc);
     bool useWholeFile = !sizeEc && infrastructure::shouldUseWholeFileReplace(inputs)
-        && infrastructure::hasRoomForWholeFileReplace(pathFromUtf8(m_dbFile).parent_path(), m_existingBytes);
+        && infrastructure::hasRoomForWholeFileReplace(pathFromUtf8(m_dbFile).parent_path(), scratchParent,
+                                                      m_existingBytes);
 
     if (useWholeFile) {
         const fs::path scratchDir = infrastructure::makeOwnFolder(
-            fs::temp_directory_path(), "seabass-" + m_label + "-scratch-" + m_format + "-");
+            scratchParent, "seabass-" + m_label + "-scratch-" + m_format + "-");
         m_scratch.emplace(scratchDir);
         const fs::path scratchFile = scratchDir / m_scratchSubdir / m_scratchFilename;
         fs::create_directories(scratchFile.parent_path());

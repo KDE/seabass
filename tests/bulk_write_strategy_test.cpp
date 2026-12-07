@@ -5,6 +5,7 @@
 #include <cassert>
 #include <iostream>
 
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/bulk_write_strategy.hpp"
 
 using namespace seabass::infrastructure;
@@ -63,6 +64,38 @@ int main()
         inputs.existingFileBytes = 1024;
         assert(shouldUseWholeFileReplace(inputs));
         std::cout << "case 5 (unknown throughput -> conservative fallback still decides) OK\n";
+    }
+
+    // Room for two copies on both sides, the scratch side counted by the
+    // memory when it is in memory (#228). Not measured is no room.
+    {
+        constexpr std::uint64_t Mb = 1024 * 1024;
+        std::optional<backup::SpaceFigures> target;
+        std::optional<backup::SpaceFigures> scratch;
+        backup::spaceMeterForTesting() = [&](const std::filesystem::path &folder, std::error_code &ec) {
+            const auto &figures = folder == "target" ? target : scratch;
+            if (!figures) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            return figures;
+        };
+        const auto room = [] { return hasRoomForWholeFileReplace("target", "scratch", 10 * Mb); };
+        target = backup::SpaceFigures{20 * Mb, false, std::nullopt};
+        scratch = backup::SpaceFigures{16000 * Mb, true, 20 * Mb};
+        assert(room());
+        scratch->memoryBytes = 20 * Mb - 1;
+        assert(!room() && "the tmpfs limit is not the memory there is");
+        scratch->memoryBytes.reset();
+        assert(room() && "no memory figure, no refusal");
+        target->filesystemBytes = 20 * Mb - 1;
+        assert(!room());
+        target.reset();
+        assert(!room());
+        target = backup::SpaceFigures{20 * Mb, false, std::nullopt};
+        scratch.reset();
+        assert(!room());
+        backup::spaceMeterForTesting() = {};
+        std::cout << "case 6 (room for two copies on both sides, memory counted) OK\n";
     }
 
     std::cout << "all cases passed\n";

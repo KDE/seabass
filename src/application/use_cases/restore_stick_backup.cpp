@@ -1068,7 +1068,8 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
         preview.extras = extrasOnTarget(options.targetRoot, plan).size();
         preview.targetHasEngineLibrary = fs::exists(engine::engineMainDatabasePath(options.targetRoot), ec);
         preview.freeBytesAtTarget = availableBytes(options.targetRoot);
-        preview.enoughFreeSpace = preview.freeBytesAtTarget >= plan.bytesToWrite + options.freeSpaceMarginBytes;
+        preview.enoughFreeSpace = preview.freeBytesAtTarget
+            && *preview.freeBytesAtTarget >= plan.bytesToWrite + options.freeSpaceMarginBytes;
     }
     return preview;
 }
@@ -1185,14 +1186,18 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     std::vector<std::string> extras =
         options.exact ? extrasOnTarget(options.targetRoot, plan, &leftoversOnTarget) : std::vector<std::string>{};
 
-    const auto freeBytesAtTarget = [&options]() {
+    const auto freeBytesAtTarget = [&options]() -> std::optional<std::uint64_t> {
         return options.freeBytesForTesting ? options.freeBytesForTesting(options.targetRoot)
                                            : availableBytes(options.targetRoot);
     };
-    std::uint64_t freeBytes = freeBytesAtTarget();
-    if (freeBytes < plan.bytesToWrite + options.freeSpaceMarginBytes) {
+    const std::optional<std::uint64_t> freeBytes = freeBytesAtTarget();
+    if (!freeBytes) {
+        summary.message = "the free space on the target could not be measured";
+        return summary;
+    }
+    if (*freeBytes < plan.bytesToWrite + options.freeSpaceMarginBytes) {
         summary.message = "not enough free space on the target: needs " + std::to_string(plan.bytesToWrite + options.freeSpaceMarginBytes)
-                          + " bytes, " + std::to_string(freeBytes) + " available";
+                          + " bytes, " + std::to_string(*freeBytes) + " available";
         return summary;
     }
 
@@ -1688,7 +1693,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         report(RestoreProgress::Phase::Writing);
         const engine::LabelProofArtwork proof = engine::makeArtworkLinksLabelProof(
             seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), options.targetLabel,
-            freeBytesAtTarget(), options.freeSpaceMarginBytes);
+            freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes);  // 0: unknown, not checked there
         if (!proof.error.empty()) {
             // Not recorded below: the next run writes the database again
             // and tries again, rather than taking this for its result.

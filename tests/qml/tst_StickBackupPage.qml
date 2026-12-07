@@ -356,6 +356,35 @@ TestCase {
         compare(findChild(cramped, "compactAcceptButton").enabled, false);
     }
 
+    // #228: free space that could not be measured is left out of the
+    // preflight, and is not shown as none.
+    function test_compactDialogDoesNotShowUnmeasuredSpaceAsNone() {
+        const page = makePage({preflight: {deadBytes: 4 * 1024 * 1024, reclaimableBytes: 4 * 1024 * 1024,
+                                           archiveBytes: 25 * 1024 * 1024, ratio: 0.18,
+                                           requiredFreeBytes: 19 * 1024 * 1024, enoughFreeSpace: false}});
+        findChild(page, "compactButton").clicked();
+        const dialog = findChild(page, "compactDialog");
+        tryVerify(function() { return dialog.visible; });
+        compare(findChild(page, "compactAcceptButton").enabled, false);
+        const space = findChild(page, "compactSpaceLabel").text;
+        verify(space.endsWith("free space could not be measured"), space);
+    }
+
+    // A preflight that failed has no figures: the dialog gives its reason
+    // and says nothing about the free space.
+    function test_compactDialogSaysWhyItsPreflightFailed() {
+        const page = makePage({preflight: {error: "the backup archive is unreadable: torn", deadBytes: 0, reclaimableBytes: 0,
+                                           archiveBytes: 0, ratio: 0, requiredFreeBytes: 0, enoughFreeSpace: false}});
+        findChild(page, "compactButton").clicked();
+        const dialog = findChild(page, "compactDialog");
+        tryVerify(function() { return dialog.visible; });
+        compare(findChild(page, "compactAcceptButton").enabled, false);
+        compare(findChild(page, "compactSpaceLabel").visible, false);
+        const banner = findChild(page, "compactErrorBanner");
+        compare(banner.visible, true);
+        verify(banner.text.endsWith("the backup archive is unreadable: torn"), banner.text);
+    }
+
     function test_compactDialogPromisesWhatCompactingFrees() {
         // Dead bytes and what compacting frees differ when entries move
         // across 4 GiB. A sliver of dead space that frees nothing does not
