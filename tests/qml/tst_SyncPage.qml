@@ -920,11 +920,16 @@ TestCase {
     // Sync pages, and while changes are staged the unsaved-changes dialog
     // opens first and no page is pushed until it is answered. Deleting an
     // onCuesAtZeroRequested handler in Main.qml fails these.
+    // Held here until the next one: it has no parent, and collected as
+    // garbage before its destroy() runs, its popups warn that their own
+    // functions are gone, which fails the test.
+    property var openedMain: null
     function openMain() {
         const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
         compare(comp.status, Component.Ready, "Main.qml compiles: " + comp.errorString());
         const win = createTemporaryObject(comp, null, {});
         verify(win !== null, "Main.qml instantiates");
+        testCase.openedMain = win;
         const stack = findChild(win, "stackView");
         verify(stack !== null, "the app's stack is found");
         return {win: win, stack: stack};
