@@ -14,6 +14,7 @@ SPDX-License-Identifier: CC0-1.0
   <name xml:lang="ca-valencia">Seabass</name>
   <name xml:lang="cs">Seabass</name>
   <name xml:lang="es">Seabass</name>
+  <name xml:lang="fi">Seabass</name>
   <name xml:lang="he">Seabass</name>
   <name xml:lang="it">Seabass</name>
   <name xml:lang="ka">Seabass</name>
@@ -28,12 +29,14 @@ SPDX-License-Identifier: CC0-1.0
   <name xml:lang="sr-ijekavianlatin">Seabass</name>
   <name xml:lang="tr">Seabass</name>
   <name xml:lang="uk">Seabass</name>
+  <name xml:lang="uz">Seabass</name>
   <summary>Keep the rekordbox and Engine DJ libraries on a USB stick in step</summary>
   <summary xml:lang="ar">أبقِ مكتبتي rekordbox وEngine DJ على ذاكرة USB متزامنتين</summary>
   <summary xml:lang="ca">Manté les biblioteques de DJ de «rekordbox» i «Engine» en una memòria USB</summary>
   <summary xml:lang="ca-valencia">Manté les biblioteques de DJ de «rekordbox» i «Engine» en una memòria USB</summary>
   <summary xml:lang="cs">Udržujte knihovny rekordboxu a jádro DJ na USB flash disku synchronizované</summary>
   <summary xml:lang="es">Mantenga las bibliotecas rekordbox y Engine DJ en una memoria USB en sincronización.</summary>
+  <summary xml:lang="fi">Pidä rekordbox- ja moottorin DJ-kirjastot USB-tikulla ajan tasalla</summary>
   <summary xml:lang="he">שמירה על ספריות rekordbox ו־Engine DJ על כונן USB בלחיצה פשוטה</summary>
   <summary xml:lang="it">Mantieni sincronizzate le librerie di rekordbox e Engine DJ su una chiavetta USB</summary>
   <summary xml:lang="ka">შეინარჩუნებს ბიბლიოთკეებს rekordbox და Engine DJ USB დისკზე ერთ ნაბიჯში</summary>
@@ -48,6 +51,7 @@ SPDX-License-Identifier: CC0-1.0
   <summary xml:lang="sr-ijekavianlatin">Održavajte usklađenim biblioteke rekordbox‑a i Engine DJ‑a na USB stiku</summary>
   <summary xml:lang="tr">rekordbox ve Engine DJ kitaplıklarını, bir USB bellekte eşzamanlı tutar</summary>
   <summary xml:lang="uk">Підтримання синхронності бібліотек rekordbox та Engine DJ на USB-накопичувачі</summary>
+  <summary xml:lang="uz">USB fleşkadagi rekordbox va Engine DJ kutubxonalarini bir-biriga mos holda saqlang</summary>
   <developer id="org.kde">
     <name>Sebastian Kügler</name>
   </developer>
@@ -77,12 +81,14 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="sr-ijekavianlatin">Seabass je skup alatki za di‑džejske USB stikove. Stik pripremljen i za Pioneer i za Denon opremu nosi dvije ili tri nezavisne kopije iste biblioteke, koje međusobno ne komuniciraju: postavite brzu oznaku u jednoj, a ostale za to nikad neće saznati. Seabass te kopije smatra jednom bibliotekom upisanom više puta i drži ih usklađenim.</p>
     <p xml:lang="tr">Seabass, DJ USB bellekleri için bir araç kutusudur. Hem Pioneer hem de Denon donanımı için hazırlanan bir bellek, aynı kitaplığın iki veya üç bağımsız kopyasını taşır ve birbirleriyle konuşmazlar: Birine anlık bir işaret noktası koyduğunuzda normalde diğerleri bunu asla bilmezler. Seabass, bu kopyaları birden fazla kez yazılmış bir kitaplık gibi ele alır ve onları birbirlerinden haberdar tutar.</p>
     <p xml:lang="uk">Seabass — це набір інструментів для USB-накопичувачів, що використовуються ді-джеями. Накопичувач, підготовлений для роботи з обладнанням Pioneer і Denon, містить дві або три незалежні копії однієї і тієї ж бібліотеки, які ніяк не взаємодіють між собою: якщо ви встановите «гарячу мітку» в одній із них, інші про це навіть «не дізнаються». Seabass розглядає ці копії як єдину бібліотеку, записану кілька разів, і стежить за тим, щоб усі вони залишалися узгодженими.</p>
+    <p xml:lang="uz">Seabass — DJ USB fleşkalari uçun asboblar töplami. Ham Pioneer, ham Denon uskunalari uçun tayyorlangan fleşka bir xil kutubxonaning ikki yoki üçta mustaqil nusxasini saqlaydi va ular özaro aloqa qilmaydi: birida hot cue belgilasangiz, boşqalari bundan xabar topmaydi. Seabass bu nusxalarni bir neça marta yozilgan yagona kutubxona sifatida qaraydi va ularni doimo mos holda saqlaydi.</p>
     <p>Features:</p>
     <p xml:lang="ar">الميزات:</p>
     <p xml:lang="ca">Característiques:</p>
     <p xml:lang="ca-valencia">Característiques:</p>
     <p xml:lang="cs">Vlastnosti:</p>
     <p xml:lang="es">Funciones:</p>
+    <p xml:lang="fi">Ominaisuuksia:</p>
     <p xml:lang="he">יכולות:</p>
     <p xml:lang="it">Funzionalità:</p>
     <p xml:lang="ka">თვისებები:</p>
@@ -97,6 +103,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="sr-ijekavianlatin">Mogućnosti:</p>
     <p xml:lang="tr">Özellikler:</p>
     <p xml:lang="uk">Можливості:</p>
+    <p xml:lang="uz">Imkoniyatlari:</p>
     <ul>
       <li>Browse the library on a stick, with waveforms, hot cues and playback</li>
       <li xml:lang="ar">تصفح المكتبة على الذاكرة، مع أشكال الموجات والإشارات الساخنة والتشغيل</li>
@@ -104,6 +111,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="ca-valencia">Navegueu per la biblioteca en una memòria, amb formes d'ona, «cues» actius i reproducció</li>
       <li xml:lang="cs">Procházejte knihovnu na USB flash disku, včetně grafických zobrazení, hot cue a přehrávání</li>
       <li xml:lang="es">Explore la biblioteca existente en un dispositivo USB, con formas de onda, «hot cues» y reproducción.</li>
+      <li xml:lang="fi">Selaa kirjastoa tikulla ääniaaltoineen, vihjeineen ja toistoineen</li>
       <li xml:lang="he">עיון בספרייה שבכונן, עם צורות גלים, נקודות סימון ונגינה</li>
       <li xml:lang="it">Mantiene allineate le librerie di rekordbox ed Engine DJ su una chiavetta USB.</li>
       <li xml:lang="ka">დაათვალიერეთ ბიბლიოთეკა USB-ზე, ტალღებით, hot cue-ებით და დაკვრის შესაძლებლობით</li>
@@ -118,6 +126,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="sr-ijekavianlatin">Pregledajte biblioteku na stiku, sa talasnim oblicima, brzim oznakama i puštanjem</li>
       <li xml:lang="tr">Kitaplığınızı bir USB bellekte; dalga biçimleri, anlık işaret noktaları ve çalma bilgisi aynı olarak tutun.</li>
       <li xml:lang="uk">Навігація бібліотекою на зовнішньому носії — з показом форм хвиль, гарячими мітками та відтворенням</li>
+      <li xml:lang="uz">Fleşkadagi kutubxonani tölqin şakllari, hot cue belgilari va ijro bilan körib çiqiş</li>
       <li>Sync cue points between rekordbox and Engine DJ</li>
       <li xml:lang="ar">زامن نقاط الإشارة بين rekordbox وEngine DJ</li>
       <li xml:lang="ca">Sincronitzeu els punts de «cue» entre els DJ «rekordbox» i l'«Engine»</li>
@@ -138,12 +147,14 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="sr-ijekavianlatin">Usklađujte tačke oznaka između rekordbox‑a i Engine DJ‑a</li>
       <li xml:lang="tr">İşaret noktalarını rekordbox ve Engine DJ ile eşzamanlı tutun.</li>
       <li xml:lang="uk">Синхронізація точок міток між rekordbox і Engine DJ</li>
+      <li xml:lang="uz">rekordbox va Engine DJ orasida cue nuqtalarini sinxronlaş</li>
       <li>Full backups of a stick, and restoring them onto any drive</li>
       <li xml:lang="ar">نسخ احتياطية كاملة للذاكرة، واستعادتها على أي قرص</li>
       <li xml:lang="ca">Còpies de seguretat completes d'una memòria, i restaurar-les a qualsevol unitat</li>
       <li xml:lang="ca-valencia">Còpies de seguretat completes d'una memòria, i restaurar-les a qualsevol unitat</li>
       <li xml:lang="cs">Úplné zálohy z USB flash disku a jejich obnovení na libovolný disk</li>
       <li xml:lang="es">Copias de seguridad completas de una memoria USB y restauración de las mismas en cualquier unidad.</li>
+      <li xml:lang="fi">Tikun täydet varmuuskopiot ja palautus mille tahansa asemalle</li>
       <li xml:lang="he">גיבויים מלאים של כונן ושחזורם לכל כונן שהוא</li>
       <li xml:lang="it">Backup completi di una chiavetta e relativo ripristino su un'unità qualsiasi</li>
       <li xml:lang="ka">USB დისკების სრული მარქაფი და მათი აღდგენა ნებისმიერ დისკზე</li>
@@ -158,6 +169,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="sr-ijekavianlatin">Potpune rezervne kopije stika i njihovo vraćanje na bilo koju jedinicu</li>
       <li xml:lang="tr">Tam bellek yedekleme ve herhangi bir belleğe geri yükleme desteği</li>
       <li xml:lang="uk">Створення повних резервних копій флеш-накопичувача та їхнє відновлення на будь-який диск</li>
+      <li xml:lang="uz">Fleşkaning töliq zaxira nusxalarini oliş va ularni istalgan diskka tiklaş</li>
       <li>Back up cues, ratings and other metadata, and restore them later</li>
       <li xml:lang="ar">نسخ الإشارات والتقييمات وغيرها من البيانات الوصفية احتياطيًا، واستعدها لاحقًا</li>
       <li xml:lang="ca">Còpies de seguretat dels «cues», les valoracions i altres metadades, i restaurar-les més tard</li>
@@ -178,12 +190,14 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="sr-ijekavianlatin">Pravite rezervne kopije oznaka, ocjena i drugih metapodataka i kasnije ih vratite</li>
       <li xml:lang="tr">İşaret noktaları, derecelendirmeler ve diğer üst veriyi yedekleyin ve daha sonra geri yükleyin.</li>
       <li xml:lang="uk">Створюйте резервних копій міток, оцінок та інших метаданих, а згодом їхнє відновлення</li>
+      <li xml:lang="uz">Cue belgilari, baholar va boşqa meta-maʼlumotlarni zaxiralab, keyinroq tiklaş</li>
       <li>Find and clean up duplicate tracks, resolving conflicting cues by hand</li>
       <li xml:lang="ar">العثور على المقاطع المكررة وتنظيفها، وحل الإشارات المتعارضة يدويًا</li>
       <li xml:lang="ca">Cerca i neteja de pistes duplicades, resolent «cues» conflictius a mà</li>
       <li xml:lang="ca-valencia">Busca i neteja de pistes duplicades, resolent «cues» conflictius a mà</li>
       <li xml:lang="cs">Vyhledejte a odstraňte duplicitní stopy a ručně vyřešte konflikty mezi jednotlivými cue body</li>
       <li xml:lang="es">Encontrar y eliminar pistas duplicadas, resolviendo manualmente las «cues» en conflicto.</li>
+      <li xml:lang="fi">Etsi ja siivoa raitojen kaksoiskappaleita, ratkaise ristiriitaiset vihjeet käsin</li>
       <li xml:lang="he">איתור וניקוי רצועות כפולות, פתרון נקודות סימון סותרות ידנית</li>
       <li xml:lang="it">Individua ed elimina le tracce duplicate, risolvendo manualmente i conflitti tra i cue</li>
       <li xml:lang="ka">იპოვეთ და გასუფთავეთ დუბლირებული ტრეკები და გადაწყვიტეთ კონფლიქტები ხელით</li>
@@ -198,12 +212,14 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="sr-ijekavianlatin">Nađite i počistite duplikate numera, uz ručno razrješavanje sukobljenih oznaka</li>
       <li xml:lang="tr">Yinelenmiş parçaları bulun ve temizleyin; çakışan işaret noktalarını çözün.</li>
       <li xml:lang="uk">Пошук і вилучення композицій-дублікатів, з вирішенням конфліктів між мітками вручну</li>
+      <li xml:lang="uz">Takroriy treklarni topiş va tozalaş, ziddiyatli cue belgilarini qölda hal qiliş</li>
       <li>Library health checks that find and repair missing files</li>
       <li xml:lang="ar">فحوص سلامة المكتبة التي تعثر على الملفات المفقودة وتصلحها</li>
       <li xml:lang="ca">Comprovacions de l'estat de la biblioteca que troben i reparen els fitxers que manquin</li>
       <li xml:lang="ca-valencia">Comprovacions de l'estat de la biblioteca que troben i reparen els fitxers que falten</li>
       <li xml:lang="cs">Kontroly stavu knihovny, které vyhledávají a opravují chybějící soubory</li>
       <li xml:lang="es">Comprobaciones del estado de la biblioteca que detectan y reparan archivos ausentes.</li>
+      <li xml:lang="fi">Kirjaston terveystarkistukset, jotka etsivät ja korjaavat puuttuvia tiedostoja</li>
       <li xml:lang="he">בדיקות בריאות ספרייה שמאתרות ומתקנות קבצים חסרים</li>
       <li xml:lang="it">Controlli di integrità della libreria che individuano e riparano i file mancanti</li>
       <li xml:lang="ka">ბიბლიოთეკის შემოწმებები, რომლებიც პოულობენ და ასწორებენ ნაკლულ ფაილებს</li>
@@ -218,12 +234,14 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="sr-ijekavianlatin">Provjere zdravlja biblioteke koje nalaze i popravljaju nedostajuće fajlove</li>
       <li xml:lang="tr">Eksik dosyaları bulup onaran kitaplık sağlığı denetimleri</li>
       <li xml:lang="uk">Перевірки цілісності бібліотеки, що виявляють і відновлюють файли, яких не вистачає</li>
+      <li xml:lang="uz">Yöqolgan fayllarni topuvçi va tuzatuvçi kutubxona holati tekşiruvi</li>
       <li>Statistics about a library and health checks for the stick itself</li>
       <li xml:lang="ar">إحصاءات عن المكتبة وفحوص سلامة للذاكرة نفسها</li>
       <li xml:lang="ca">Estadístiques sobre una biblioteca i controls d'estat per a la pròpia memòria</li>
       <li xml:lang="ca-valencia">Estadístiques sobre una biblioteca i controls d'estat per a la pròpia memòria</li>
       <li xml:lang="cs">Statistiky týkající se knihovny a kontroly stavu samotného flash disku</li>
       <li xml:lang="es">Estadísticas sobre una biblioteca y comprobaciones de estado del propio dispositivo.</li>
+      <li xml:lang="fi">Tilastot kirjastosta ja tikun itsensä terveystarkistukset</li>
       <li xml:lang="he">סטטיסטיקה על ספרייה ובדיקות בריאות לכונן עצמו</li>
       <li xml:lang="it">Statistiche relative a una libreria e controlli dello stato di salute del supporto stesso</li>
       <li xml:lang="ka">სტატისტიკა ბიბლიოთეკისა და მთლიანობის შემოწმებების შესახებ დისკისთვის</li>
@@ -238,6 +256,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="sr-ijekavianlatin">Statistika o biblioteci i provjere zdravlja samog stika</li>
       <li xml:lang="tr">Kitaplık istatistikleri ve USB bellek için sağlık denetimi</li>
       <li xml:lang="uk">Статистика щодо бібліотеки та перевірки справності самого носія</li>
+      <li xml:lang="uz">Kutubxona statistikasi va fleşkaning özining holatini tekşiriş</li>
     </ul>
     <p>
       Seabass works on the library already on your stick. It makes no network request
@@ -248,6 +267,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="ca-valencia">El Seabass funciona ja a la biblioteca a la memòria. No fa cap sol·licitud de xarxa a menys que activeu la comprovació d'actualització.</p>
     <p xml:lang="cs">Seabass využívá knihovnu, která je již na vaší paměťové kartě. Neprovádí žádné síťové požadavky, pokud nezapnete kontrolu aktualizací.</p>
     <p xml:lang="es">Seabass funciona con la biblioteca que ya tiene en su dispositivo. No realiza ninguna petición a la red, a menos que active la comprobación de actualizaciones.</p>
+    <p xml:lang="fi">Seabass toimii tikullasi olevalla kirjastolla. Se ei tee verkkopyyntöjä, ellet ota käyttöön päivitystarkistusta.</p>
     <p xml:lang="he">Seabass עובד על הספרייה שכבר נמצאת בכונן שלך. לא מגישה בקשות לרשת אלא אם כן מופעל איתור עדכונים.</p>
     <p xml:lang="it">Seabass opera sulla libreria già presente sulla tua chiavetta. Non effettua alcuna richiesta di rete, a meno che non attivi il controllo degli aggiornamenti.</p>
     <p xml:lang="ka">Seabass მუშაობს ბიბლიოთეკასთან, რომელიც უკვე გაქვთ USB დისკზე. ის არ უკავშირდება ქსელს, თუ თქვენ ამას ხელით არ გადართავთ.</p>
@@ -262,6 +282,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="sr-ijekavianlatin">Seabass radi nad bibliotekom koja je već na vašem stiku. Ne šalje nikakve mrežne zahtjeve osim ako ne uključite provjeru dopuna.</p>
     <p xml:lang="tr">Seabass, hâlihazırda çubuğunuzda bulunan kitaplıkta çalışır. Güncelleme denetimini açmadığınız sürece ağ isteğinde bulunmaz.</p>
     <p xml:lang="uk">Seabass працює з бібліотекою, яка вже є на вашому пристрої. Вона не виконує жодних запитів до мережі, якщо ви не увімкнете перевірку оновлень.</p>
+    <p xml:lang="uz">Seabass fleşkangizda allaqaçon mavjud bölgan kutubxona bilan işlaydi. Yangilanişlarni tekşirişni yoqmasangiz, u heç qanday tarmoq sörovi yubormaydi.</p>
   </description>
   <categories>
     <category>AudioVideo</category>
@@ -286,6 +307,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ca-valencia">La finestra principal amb una memòria USB i què es pot fer amb ella</caption>
       <caption xml:lang="cs">Hlavní okno s USB flash diskem a možnosti jeho využití</caption>
       <caption xml:lang="es">La ventana principal con una memoria USB y lo que se puede hacer con ella</caption>
+      <caption xml:lang="fi">Pääikkuna, missä näkyy USB-tikku ja mitä sille voi tehdä</caption>
       <caption xml:lang="he">החלון הראשי עם כונן USB ומה שניתן לעשות איתו</caption>
       <caption xml:lang="it">La finestra principale con una chiavetta USB e le operazioni che è possibile eseguire con essa</caption>
       <caption xml:lang="ka">მთავარი ფანჯარა USB დისკით და რა შეიძლება, მას უქნათ</caption>
@@ -300,6 +322,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="sr-ijekavianlatin">Glavni prozor sa USB stikom i onim što se sa njim može uraditi</caption>
       <caption xml:lang="tr">Bir USB bellek ile ana pencere ve onunla yapabilecekleriniz</caption>
       <caption xml:lang="uk">Головне вікно з USB-накопичувачем і варіантами дій із ним</caption>
+      <caption xml:lang="uz">USB fleşka va u bilan bajarilişi mumkin bölgan amallar körsatilgan asosiy oyna</caption>
       <image>https://vizzzion.org/seabass/screenshots/hub-redacted.png</image>
     </screenshot>
     <screenshot>
@@ -309,6 +332,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ca-valencia">Navegar per una biblioteca, amb una pista en reproducció i els seus «cues» actius</caption>
       <caption xml:lang="cs">Procházení knihovny při přehrávání skladby a jejích hot cue</caption>
       <caption xml:lang="es">Exploración de una biblioteca, con una pista sonando y sus «hot cues»</caption>
+      <caption xml:lang="fi">Selataan kirjastoa, missä näkyy toistettava raita vihjeineen</caption>
       <caption xml:lang="he">עיון בספרייה, עם רצועה מתנגנת ונקודות הסימון שלה</caption>
       <caption xml:lang="it">Esplorare una libreria, con un brano in riproduzione e i relativi hot cue</caption>
       <caption xml:lang="ka">ბიბლიოთეკის დათვალიერება მისი ტრეკის დაკვრით და მისი hot cue-ებით</caption>
@@ -323,6 +347,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="sr-ijekavianlatin">Pregledanje biblioteke, dok se pušta numera, sa njenim brzim oznakama</caption>
       <caption xml:lang="tr">Bir parça çalarken ve işaret noktaları belliyken kitaplığa göz atma</caption>
       <caption xml:lang="uk">Навігація бібліотекою: відтворення композиції і її гарячі мітки</caption>
+      <caption xml:lang="uz">Ijro etilayotgan trek va uning hot cue belgilari bilan kutubxonani körib çiqiş</caption>
       <image>https://vizzzion.org/seabass/screenshots/browse-library.png</image>
     </screenshot>
     <screenshot>
@@ -332,6 +357,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ca-valencia">Duplica les pistes i quant espai s'allibera quan les consolida</caption>
       <caption xml:lang="cs">Duplicitní stopy a kolik místa se uvolní jejich sloučením</caption>
       <caption xml:lang="es">Pistas duplicadas y cuánto espacio se libera al consolidarlas</caption>
+      <caption xml:lang="fi">Monista raitoja ja paljonko tilaa niiden yhdistäminen vapauttaisi</caption>
       <caption xml:lang="he">רצועות כפולות וכמה מקום יפנה האיחוד שלהן</caption>
       <caption xml:lang="it">Tracce duplicate e quanto spazio si libera consolidandole</caption>
       <caption xml:lang="ka">დუბლირებული ტრეკები და რამდენი ადგილი გათავისუფლდება მათი გაერთიანებით</caption>
@@ -346,6 +372,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="sr-ijekavianlatin">Duplikati numera i koliko prostora oslobađa njihovo objedinjavanje</caption>
       <caption xml:lang="tr">Yinelenmiş parçalar ve onları temizlemenin ne kadar alan açacağı</caption>
       <caption xml:lang="uk">Дубльовані композиції і обсяг місця, яке звільняється внаслідок їхнього об'єднання</caption>
+      <caption xml:lang="uz">Takroriy treklar va ularni birlaştiriş qança joy böşatişi</caption>
       <image>https://vizzzion.org/seabass/screenshots/duplicates.png</image>
     </screenshot>
     <screenshot>
@@ -355,6 +382,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ca-valencia">Estat de la biblioteca, amb les files que es poden reparar</caption>
       <caption xml:lang="cs">Stav knihovny s řádky, které lze opravit</caption>
       <caption xml:lang="es">Estado de la biblioteca, con las filas que pueden repararse</caption>
+      <caption xml:lang="fi">Kirjaston terveydentila sekä korjattavissa olevat rivit</caption>
       <caption xml:lang="he">בריאות הספריות, עם השורות שאפשר לתקן</caption>
       <caption xml:lang="it">Integrità della libreria, con le righe che possono essere riparate</caption>
       <caption xml:lang="ka">ბიბლიოთეკის მთლიანობა მწკრივებით, რომლებიც შეკეთებაც შესაძლებელია</caption>
@@ -369,6 +397,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="sr-ijekavianlatin">Zdravlje biblioteke, sa redovima koji se mogu popraviti</caption>
       <caption xml:lang="tr">Onarılabilecek satırları gösteren kitaplık sağlığı</caption>
       <caption xml:lang="uk">Стан бібліотеки, разом із рядками, які можна відновити</caption>
+      <caption xml:lang="uz">Tuzatilişi mumkin bölgan qatorlar bilan kutubxona holati</caption>
       <image>https://vizzzion.org/seabass/screenshots/library-health.png</image>
     </screenshot>
     <screenshot>
@@ -378,6 +407,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="ca-valencia">Còpies de seguretat d'una memòria, cadascuna amb una nota i una acció de restauració</caption>
       <caption xml:lang="cs">Zálohy na paměťovém médiu, z nichž každá obsahuje poznámku a akci Obnovit</caption>
       <caption xml:lang="es">Copias de seguridad de un dispositivo, cada una con una nota y una acción de restauración</caption>
+      <caption xml:lang="fi">Tikun varmuuskopiot, kukin muistiinpanolla ja palautustoiminnolla</caption>
       <caption xml:lang="he">גיבויים של כונן, לכל אחד מהם הערה ופעולת שחזור</caption>
       <caption xml:lang="it">Backup di un dispositivo, ciascuno corredato da una nota e da un'azione di ripristino</caption>
       <caption xml:lang="ka">USB დისკის მარქაფები, თითოეული შენიშვნით და აღდგენის ქმედებით</caption>
@@ -392,6 +422,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="sr-ijekavianlatin">Rezervne kopije stika, svaka sa bilješkom i radnjom „Vrati“</caption>
       <caption xml:lang="tr">Her biri bir not ve “Geri Yükle” eylemi ile bellek yedekleri</caption>
       <caption xml:lang="uk">Резервні копії носія — кожна з приміткою та дією відновлення</caption>
+      <caption xml:lang="uz">Har biri izoh va Tiklaş amaliga ega bölgan fleşka zaxira nusxalari</caption>
       <image>https://vizzzion.org/seabass/screenshots/backups.png</image>
     </screenshot>
   </screenshots>
@@ -416,6 +447,7 @@ SPDX-License-Identifier: CC0-1.0
         <p xml:lang="ca-valencia">La segona alfa del Seabass 0.8.</p>
         <p xml:lang="cs">Druhá alfa verze Seabass 0.8.</p>
         <p xml:lang="es">La segunda alfa de Seabass 0.8.</p>
+        <p xml:lang="fi">Seabass 0.8:n toinen alfa.</p>
         <p xml:lang="he">האלפא השנייה של Seabass 0.8.</p>
         <p xml:lang="it">La seconda alpha di Seabass 0.8.</p>
         <p xml:lang="ka">Seabass 0.8-ის მეორე ალფა ვერსია.</p>
@@ -430,6 +462,7 @@ SPDX-License-Identifier: CC0-1.0
         <p xml:lang="sr-ijekavianlatin">Drugo alfa izdanje Seabass‑a 0.8.</p>
         <p xml:lang="tr">Seabass 0.8’in ikinci alfa sürümü</p>
         <p xml:lang="uk">Друга альфа-версія Seabass 0.8.</p>
+        <p xml:lang="uz">Seabass 0.8 ning ikkinçi alfa versiyasi.</p>
       </description>
     </release>
   </releases>
