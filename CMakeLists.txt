@@ -782,6 +782,8 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/stick_backup/restore_path_sanitizer.cpp
     src/infrastructure/stick_backup/stick_tree_walker.cpp
     src/infrastructure/work_counters.cpp
+    # makeOwnFolder() names folders after their process (own_folder.hpp).
+    src/infrastructure/system/process_liveness.cpp
     src/infrastructure/engine/engine_analysis_state.cpp
     src/infrastructure/onelibrary/onelibrary_cue_writer.cpp
     src/infrastructure/onelibrary/onelibrary_key.cpp
@@ -2661,6 +2663,11 @@ add_executable(scratch_dir_guard_test
 )
 target_include_directories(scratch_dir_guard_test PRIVATE src)
 add_test(NAME scratch_dir_guard_test COMMAND scratch_dir_guard_test)
+
+add_executable(own_folder_test tests/own_folder_test.cpp src/infrastructure/system/process_liveness.cpp)
+target_include_directories(own_folder_test PRIVATE src tests)
+target_link_libraries(own_folder_test PRIVATE Threads::Threads)
+add_test(NAME own_folder_test COMMAND own_folder_test)
 
 add_executable(bulk_write_strategy_test
     src/infrastructure/bulk_write_strategy.cpp

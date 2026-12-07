@@ -23,6 +23,7 @@
 
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/system/process_liveness.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::gui;
@@ -139,6 +140,32 @@ int main()
         assert(session.writeRoot() == session.realRoot());
         assert(!ctx.runFinishHooks(true).error);
         std::cout << "case 4 (direct writes for a small batch) OK\n";
+    }
+
+    // 4b. The scratch copy and both kinds of checkpoint are in folders named
+    //     for this process (makeOwnFolder()), not for the time alone (#244).
+    {
+        namespace system = seabass::infrastructure::system;
+        const std::string own =
+            std::to_string(system::currentPid()) + "-" + std::to_string(system::currentProcessStartId()) + "-";
+        const auto foldersOf = [&own](const std::string &prefix) {
+            int count = 0;
+            for (const auto &entry : fs::directory_iterator(fs::temp_directory_path())) {
+                count += seabass::pathToUtf8(entry.path().filename()).starts_with(prefix + own) ? 1 : 0;
+            }
+            return count;
+        };
+        const fs::path engine = makeStick(root);
+        const std::string db = FormatWriteSession::databaseFileFor("engine", seabass::pathToUtf8(engine));
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, {}, seabass::gui::pathToQString(engine));
+        ctx.beginChange({{db, "test"}});
+        assert(foldersOf("seabass-save-checkpoint-") == 1);
+        FormatWriteSession session("engine", seabass::pathToUtf8(engine), 1000, "test", ctx);
+        assert(session.usesScratch());
+        assert(foldersOf("seabass-test-scratch-engine-") == 1);
+        assert(foldersOf("seabass-change-checkpoint-") == 1 && "the scratch copy's own checkpoint");
+        std::cout << "case 4b (a save's temporary folders are its own) OK\n";
     }
 
     fs::remove_all(root);
