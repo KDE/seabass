@@ -301,11 +301,16 @@ another case or accent form of one file's path keeps one history): two
 files of one song (the same file in two folders, an MP3 and a WAV) are
 one stored row, so each keeps records of its own, is compared with its
 own newest, and gets its own back (`analysisFor(row, library, stickFile,
-audioBytes)`). Where the file has none, as after a move: the newest
-record where all of the row's records are of one stick file; else, of
-each stick file's newest, the one whose audio size is the file's, where
-exactly one is; else refused as ambiguous ("more than one copy; cannot
-tell which"), never another copy's analysis. The same
+audioBytes, present)`). Where the file has none, another copy's record
+stands in only where the move is certain, since the store knows only
+the copies it kept and a copy never backed up is no moved one: all of
+the row's records are of one stick file and that file is gone from the
+stick (`present`, from the stick's own file list); or, of each stick
+file's newest, exactly one has the file's audio size and its file is
+gone. Anything else (an identical copy of the same size, a copy still
+on the stick, a caller that does not say what the stick has) is refused
+as ambiguous ("more than one copy; cannot tell which"), never another
+copy's analysis. The same
 analysis seen again only becomes the newest again. A record kept while
 the audio's size was not known takes it on the first run that knows it.
 Parts are files named by the SHA-256 of their bytes (deflated, the
@@ -320,11 +325,15 @@ of their own (`beat_grid_tables_version`, at 1): the store stays at 4,
 so every shipped Seabass opens a store this one wrote, and this one gives
 a 1.0.x store the tables with its rows intact
 (`metadata_analysis_backup_test`'s store cases). `CREATE TABLE IF NOT
-EXISTS` leaves a table of an older shape as it is, so tables of another
-version (or of none: a development build before the version) are dropped
-and made anew, their records gone and their parts left to the sweep; no
-released Seabass wrote them. A later change to their shape raises the
-version and migrates. A row deleted takes its
+EXISTS` leaves a table of an older shape as it is, so tables of an
+older version (or of none: a development build before the version) are
+dropped and made anew, their records gone and their parts left to the
+sweep; no released Seabass wrote them. Tables of a newer version are a
+newer Seabass's and are left exactly as they are: this build neither
+backs up nor gives back beat grids and waveforms with them, sweeps
+nothing, and the run says why ("made by a newer Seabass"); the scan
+counts nothing to keep. A later change to their shape raises the version
+and migrates. A row deleted takes its
 records with it (ON DELETE CASCADE); the parts no record names any more
 are swept at the end of each run, only once an hour old. A run touches
 every part it finds there and will name, and the sweep takes each part
