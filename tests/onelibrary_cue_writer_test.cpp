@@ -1356,6 +1356,28 @@ int main()
 
         const std::string filePath = pathToUtf8(scratch / "Contents" / "Test Track.mp3");
         OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+#if defined(_WIN32)
+        // Windows renames no file the writer holds open, so the database is
+        // damaged in place instead, from the read-back hook: after the write
+        // committed, before the verify connection keys the path. Its first
+        // bytes (SQLCipher's salt) overwritten, it reads as NOTADB, as a
+        // swapped file does; SQLite opens it sharing reads and writes, so
+        // this needs no rename. The bytes are put back below (#161).
+        std::string headerBefore;
+        writer.setReadBackHook([&dbPath, &headerBefore] {
+            if (!headerBefore.empty()) {
+                return;
+            }
+            std::fstream file(pathFromUtf8(dbPath), std::ios::in | std::ios::out | std::ios::binary);
+            headerBefore.assign(100, 'x');
+            file.read(headerBefore.data(), 100);
+            assert(file.gcount() == 100 && "the database's first bytes are read");
+            file.seekp(0);
+            const std::string damage(100, 'x');
+            file.write(damage.data(), 100);
+            assert(file.good() && "the database is damaged in place");
+        });
+#else
         writer.setBeforeCueFileWrite([&dbPath](const std::string &) {
             // The path no longer names this database: what opens it now
             // reads it as NOTADB, not as a lock.
@@ -1363,6 +1385,7 @@ int main()
             std::ofstream out(pathFromUtf8(dbPath), std::ios::binary | std::ios::trunc);
             out << "not the database this writer opened";
         });
+#endif
         bool threwNotadb = false;
         std::string what;
         try {
@@ -1385,8 +1408,17 @@ int main()
         // The write had committed before the check failed -- the rollback
         // is the save loop's to make from its backup, not the writer's to
         // assume nothing landed.
+#if defined(_WIN32)
+        assert(headerBefore.size() == 100 && "the database was damaged before the read-back");
+        {
+            std::fstream file(pathFromUtf8(dbPath), std::ios::in | std::ios::out | std::ios::binary);
+            file.write(headerBefore.data(), 100);
+            assert(file.good() && "the database's first bytes are put back");
+        }
+#else
         fs::remove(pathFromUtf8(dbPath));
         fs::rename(pathFromUtf8(dbPath + ".kept"), pathFromUtf8(dbPath));
+#endif
         {
             SqlCipherLibrary lib;
             SqlCipherDb db(lib, dbPath, /*readOnly=*/true);

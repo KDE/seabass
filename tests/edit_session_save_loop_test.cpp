@@ -956,6 +956,25 @@ int main()
         const auto cueWrite = [&](SaveContext &c) {
             auto &writer = sharedOneLibraryWriter(c, pathToUtf8(pioneerRoot));
             c.backupOnce(dbPath, "onelibrary-db");
+#if defined(_WIN32)
+            // Windows renames no file the writer holds open: the rename
+            // threw in the hook, before the transaction, and the save rolled
+            // back without a commit or a NOTADB, so every assert below held
+            // for the wrong reason. The database is damaged in place instead,
+            // from the read-back hook: after the write committed, before the
+            // verify connection keys the path. Its first bytes (SQLCipher's
+            // salt) overwritten, it reads as NOTADB (#161).
+            writer.setReadBackHook([&dbPath, &swapped] {
+                if (swapped) {
+                    return;
+                }
+                swapped = true;
+                std::fstream file(pathFromUtf8(dbPath), std::ios::in | std::ios::out | std::ios::binary);
+                const std::string damage(100, 'x');
+                file.write(damage.data(), 100);
+                assert(file.good() && "the database is damaged in place");
+            });
+#else
             writer.setBeforeCueFileWrite([&dbPath, &swapped](const std::string &) {
                 if (swapped) {
                     return;
@@ -967,6 +986,7 @@ int main()
                 std::ofstream out(pathFromUtf8(dbPath), std::ios::binary | std::ios::trunc);
                 out << "not the database this writer opened";
             });
+#endif
             writer.writeCuesForPath(filePath, cues);
         };
 
@@ -978,6 +998,13 @@ int main()
         };
         auto result = runSaveLoop(changes, ctx);
         assert(!result.error.isEmpty() && "the save reports the failure");
+        // The failed check itself, SQLite's NOTADB, not some earlier error
+        // that would roll the save back as well.
+        assert(swapped && "the database was damaged");
+        if (!result.error.contains(QStringLiteral("not a database"))) {
+            std::cerr << "case 21: the save failed for another reason: " << result.error.toStdString() << std::endl;
+            assert(false && "the save fails on the NOTADB check");
+        }
         assert(result.rolledBack && "the save is rolled back from its backup");
         assert(result.appliedIds.isEmpty() && "no change is reported as landed");
         assert(result.notes.isEmpty() && "nothing is reported as written-but-unchecked");
