@@ -16,7 +16,11 @@
 //
 // One ctest per case: the case is the first argument.
 
+#include <QCoreApplication>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QString>
+#include <QStringList>
 
 #include <algorithm>
 #include <cmath>
@@ -1155,15 +1159,62 @@ void writerSharingFiles()
 
 int lastExit = -1;
 
-std::string run(const std::string &command, const fs::path &out)
+// This test's own path, for the probe below.
+std::string selfPath;
+constexpr const char *PrintRemovableMediaSetting = "--print-removable-media-setting";
+
+// The environment the CLI runs in: this one, with removable media ignored,
+// so a run never finds the developer's own sticks. Set on the process, not
+// as a shell prefix: std::system() is cmd.exe on Windows, which took
+// "SEABASS_IGNORE_REMOVABLE_MEDIA=1" for a command and never ran the CLI.
+QProcessEnvironment cliEnvironment()
 {
-    const std::string line = command + " > \"" + pathToUtf8(out) + "\" 2>&1";
-    std::cout << "running: " << line << "\n";
-    const int status = std::system(line.c_str());
-    lastExit = status;
-    std::ifstream in(out);
-    std::string text((std::istreambuf_iterator<char>(in)), {});
-    std::cout << text << "(exit " << status << ")\n";
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("SEABASS_IGNORE_REMOVABLE_MEDIA"), QStringLiteral("1"));
+    return environment;
+}
+
+// Whether a process started that way really has the setting: this test,
+// started again with the same environment, says what it was given, before
+// the CLI is run at all.
+bool settingReachesAStartedProcess()
+{
+    static int verdict = -1;
+    if (verdict < 0) {
+        QProcess probe;
+        probe.setProcessEnvironment(cliEnvironment());
+        probe.start(QString::fromStdString(selfPath), {QString::fromLatin1(PrintRemovableMediaSetting)});
+        const bool finished = probe.waitForFinished(60000);
+        const QString said = QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
+        verdict = finished && said == QStringLiteral("1") ? 1 : 0;
+        if (verdict == 0) {
+            std::cerr << "a started process was given SEABASS_IGNORE_REMOVABLE_MEDIA=[" << said.toStdString() << "]"
+                      << std::endl;
+        }
+    }
+    return verdict == 1;
+}
+
+// seabass-cli with these arguments, as a list: no shell, no quoting rules.
+std::string runCli(const QStringList &arguments, const fs::path &out)
+{
+    if (!settingReachesAStartedProcess()) {
+        // Never run the CLI where it could find a real stick.
+        check(false, "SEABASS_IGNORE_REMOVABLE_MEDIA reaches the CLI");
+        lastExit = -1;
+        return {};
+    }
+    std::cout << "running: seabass-cli " << arguments.join(QLatin1Char(' ')).toStdString() << "\n";
+    QProcess cli;
+    cli.setProcessEnvironment(cliEnvironment());
+    cli.setProcessChannelMode(QProcess::MergedChannels);
+    cli.start(QString::fromUtf8(SEABASS_CLI), arguments);
+    const bool finished = cli.waitForFinished(600000);
+    lastExit = finished && cli.exitStatus() == QProcess::NormalExit ? cli.exitCode() : -1;
+    const std::string text = cli.readAll().toStdString();
+    // Kept beside the stick as before, for a look after a failure.
+    std::ofstream(out, std::ios::binary) << text;
+    std::cout << text << "(exit " << lastExit << ")\n";
     return text;
 }
 
@@ -1225,16 +1276,18 @@ void cliSync()
     auto t = twoRows("cli_sync");
     if (!t) return ++failures, void();
     check(engineHotCuesForDeviceLibrary(*t), "only Engine holds hot cues for 102's file");
-    const std::string cli = std::string("SEABASS_IGNORE_REMOVABLE_MEDIA=1 \"") + SEABASS_CLI + "\"";
-    const std::string args = " sync --rekordbox \"" + t->stick.pioneer() + "\" --engine \""
-        + pathToUtf8(t->stick.root / "Engine Library") + "\"";
-    const std::string dry = run(cli + args + " --dry-run", t->stick.root.parent_path() / "cli_sync_dry.txt");
+    const QStringList args = {QStringLiteral("sync"), QStringLiteral("--rekordbox"),
+                              QString::fromStdString(t->stick.pioneer()), QStringLiteral("--engine"),
+                              QString::fromStdString(pathToUtf8(t->stick.root / "Engine Library"))};
+    const std::string dry = runCli(args + QStringList{QStringLiteral("--dry-run")},
+                                   t->stick.root.parent_path() / "cli_sync_dry.txt");
     check(dry.find(deviceRow(*t).filename) != std::string::npos, "the dry run names 102's file");
     check(dry.find("Left alone, 1 track(s): sync cannot tell which OneLibrary row their cue points belong to.")
               != std::string::npos,
           "the dry run says the track will be left alone");
     check(dry.find("Would copy cues to rekordbox") == std::string::npos, "and does not offer to copy onto it");
-    const std::string out = run(cli + args + " --auto", t->stick.root.parent_path() / "cli_sync.txt");
+    const std::string out = runCli(args + QStringList{QStringLiteral("--auto")},
+                                   t->stick.root.parent_path() / "cli_sync.txt");
     check(lastExit == 0, "the sync exits 0");
     check(out.find("left 1 track(s) alone: sync cannot tell which OneLibrary row their cue points belong to")
               != std::string::npos,
@@ -1357,9 +1410,9 @@ void cliScanConsolidation(bool folded)
         testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = upper(path) WHERE content_id = " + d->sharedRow);
         testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = lower(path) WHERE content_id = " + d->ownRow);
     }
-    const std::string cli = std::string("SEABASS_IGNORE_REMOVABLE_MEDIA=1 \"") + SEABASS_CLI + "\"";
-    const std::string out = run(cli + " scan --auto --rekordbox \"" + t->stick.pioneer() + "\"",
-                                t->stick.root.parent_path() / "cli_scan.txt");
+    const std::string out = runCli({QStringLiteral("scan"), QStringLiteral("--auto"), QStringLiteral("--rekordbox"),
+                                    QString::fromStdString(t->stick.pioneer())},
+                                   t->stick.root.parent_path() / "cli_scan.txt");
     check(out.find("also wrote them to the OneLibrary copy") != std::string::npos, "the copy's shared row is mirrored");
     check(out.find("could not mirror into OneLibrary") == std::string::npos, "and the mirror does not fail");
     // The console line is what scan says; the copy's DeviceLibrary file is
@@ -1385,6 +1438,15 @@ void cliScanConsolidation(bool folded)
 
 int main(int argc, char **argv)
 {
+    // The probe of settingReachesAStartedProcess().
+    if (argc == 2 && std::string(argv[1]) == PrintRemovableMediaSetting) {
+        const char *value = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
+        std::cout << (value ? value : "") << std::endl;
+        return 0;
+    }
+    selfPath = argv[0];
+    // For QProcess (the CLI cases).
+    QCoreApplication app(argc, argv);
     const std::map<std::string, std::function<void()>> cases = {
         {"remove-junk-mirror", removeJunkMirror},
         {"remove-junk-own", removeJunkOwnRow},

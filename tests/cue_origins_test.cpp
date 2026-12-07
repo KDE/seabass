@@ -51,6 +51,9 @@
 //
 // One ctest per case: the case is the first argument.
 
+#include <QCoreApplication>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QString>
 
 #include <algorithm>
@@ -1699,13 +1702,62 @@ std::optional<Track> onlyCliFileOnEngine(const Stick &stick)
 
 int lastExit = -1;
 
+// This test's own path, for the probe below.
+std::string selfPath;
+constexpr const char *PrintRemovableMediaSetting = "--print-removable-media-setting";
+
+// The environment the CLI runs in: this one, with removable media ignored,
+// so a run never finds the developer's own sticks. Set on the process, not
+// as a shell prefix: std::system() is cmd.exe on Windows, which took
+// "SEABASS_IGNORE_REMOVABLE_MEDIA=1" for a command and never ran the CLI.
+QProcessEnvironment cliEnvironment()
+{
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("SEABASS_IGNORE_REMOVABLE_MEDIA"), QStringLiteral("1"));
+    return environment;
+}
+
+// Whether a process started that way really has the setting: this test,
+// started again with the same environment, says what it was given, before
+// the CLI is run at all.
+bool settingReachesAStartedProcess()
+{
+    static int verdict = -1;
+    if (verdict < 0) {
+        QProcess probe;
+        probe.setProcessEnvironment(cliEnvironment());
+        probe.start(QString::fromStdString(selfPath), {QString::fromLatin1(PrintRemovableMediaSetting)});
+        const bool finished = probe.waitForFinished(60000);
+        const QString said = QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
+        verdict = finished && said == QStringLiteral("1") ? 1 : 0;
+        if (verdict == 0) {
+            std::cerr << "a started process was given SEABASS_IGNORE_REMOVABLE_MEDIA=[" << said.toStdString() << "]"
+                      << std::endl;
+        }
+    }
+    return verdict == 1;
+}
+
 std::string runCli(const Stick &stick, const std::string &name)
 {
-    const fs::path out = stick.root.parent_path() / (name + ".txt");
-    const std::string line = std::string("SEABASS_IGNORE_REMOVABLE_MEDIA=1 \"") + SEABASS_CLI + "\" sync --rekordbox \""
-        + stick.pioneer() + "\" --engine \"" + stick.engine() + "\" --auto > \"" + pathToUtf8(out) + "\" 2>&1";
-    lastExit = std::system(line.c_str());
-    const std::string text = readAll(out);
+    if (!settingReachesAStartedProcess()) {
+        // Never run the CLI where it could find a real stick.
+        check(false, "SEABASS_IGNORE_REMOVABLE_MEDIA reaches the CLI");
+        lastExit = -1;
+        return {};
+    }
+    // An argument list, not a command line: no shell, no quoting rules.
+    QProcess cli;
+    cli.setProcessEnvironment(cliEnvironment());
+    cli.setProcessChannelMode(QProcess::MergedChannels);
+    cli.start(QString::fromUtf8(SEABASS_CLI),
+              {QStringLiteral("sync"), QStringLiteral("--rekordbox"), QString::fromStdString(stick.pioneer()),
+               QStringLiteral("--engine"), QString::fromStdString(stick.engine()), QStringLiteral("--auto")});
+    const bool finished = cli.waitForFinished(600000);
+    lastExit = finished && cli.exitStatus() == QProcess::NormalExit ? cli.exitCode() : -1;
+    const std::string text = cli.readAll().toStdString();
+    // Kept beside the stick as before, for a look after a failure.
+    std::ofstream(stick.root.parent_path() / (name + ".txt"), std::ios::binary) << text;
     std::cout << text << "(exit " << lastExit << ")\n";
     return text;
 }
@@ -2220,6 +2272,15 @@ void cliSyncStartCue(const std::string &format)
 
 int main(int argc, char **argv)
 {
+    // The probe of settingReachesAStartedProcess().
+    if (argc == 2 && std::string(argv[1]) == PrintRemovableMediaSetting) {
+        const char *value = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
+        std::cout << (value ? value : "") << std::endl;
+        return 0;
+    }
+    selfPath = argv[0];
+    // For QProcess (the CLI cases).
+    QCoreApplication app(argc, argv);
     if (argc < 2) {
         std::cerr << "usage: cue_origins_test CASE\n";
         return 2;

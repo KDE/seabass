@@ -57,6 +57,11 @@ TestCase {
         }
     }
 
+    // A path with "/" for every separator, to compare two spellings of it.
+    function slashes(path) {
+        return String(path).replace(/\\/g, "/");
+    }
+
     function saveAndWait(libraryId) {
         const session = EditSessionRegistry.sessionFor(libraryId);
         verify(session !== null);
@@ -272,8 +277,10 @@ TestCase {
         const asked = signalSpy.createObject(testCase, {target: section, signalName: "putBackRequested"});
         mouseClick(button);
         compare(asked.count, 1);
-        compare(asked.signalArguments[0][0], s.stick + "/PIONEER");
-        compare(asked.signalArguments[0][1], s.stick + "/Engine Library");
+        // In one spelling: the stick's path is the system's own (backslashes
+        // on Windows), the section hands over "/".
+        compare(slashes(asked.signalArguments[0][0]), slashes(s.stick + "/PIONEER"));
+        compare(slashes(asked.signalArguments[0][1]), slashes(s.stick + "/Engine Library"));
         compare(asked.signalArguments[0][2], filePath);
 
         const untouched = createTemporaryObject(sectionComponent, testCase, {
