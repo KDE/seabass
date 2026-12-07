@@ -47,9 +47,23 @@ inline domain::TempoRange tempoRangeOf(const QString &choice)
     return {ends.at(0).toDouble(), ends.at(1).toDouble()};
 }
 
+// Whether a track whose tempo seems to move gets a straight grid at a
+// whole BPM where one fits (TempoRange::preferWholeBpm). Off by default:
+// by ear it was better about as often as it was worse.
+inline constexpr char AnalysisPreferWholeBpmKey[] = "music/analysisPreferWholeBpm";
+
+// Whether every track gets a static grid, one tempo all through
+// (TempoRange::straightOnly). Off by default.
+inline constexpr char AnalysisStaticGridsOnlyKey[] = "music/analysisStaticGridsOnly";
+
+// What the analyser is given: the range and the two choices above.
 inline domain::TempoRange storedAnalysisTempoRange(const QSettings &settings)
 {
-    return tempoRangeOf(settings.value(QLatin1String(AnalysisTempoRangeKey), defaultAnalysisTempoRange()).toString());
+    domain::TempoRange range =
+        tempoRangeOf(settings.value(QLatin1String(AnalysisTempoRangeKey), defaultAnalysisTempoRange()).toString());
+    range.preferWholeBpm = settings.value(QLatin1String(AnalysisPreferWholeBpmKey), false).toBool();
+    range.straightOnly = settings.value(QLatin1String(AnalysisStaticGridsOnlyKey), false).toBool();
+    return range;
 }
 
 // Analyse again: a track whose cues on the old grid all move by less than

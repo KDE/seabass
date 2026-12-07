@@ -1199,6 +1199,10 @@ the range Seabass's own analyser gives its tempos in; the default is
 were analysed with. Run a collection with another range only to see what
 the range does: its rekordbox grids were not made with it.
 
+`--grid-choice whole-bpm|static|both`, in the same modes, turns on the
+choices Preferences has about the grid, off by default: prefer a whole
+BPM, only static grids.
+
 `--beats DIR`, in the `synth` and the `audio` mode, writes every grid
 that was compared as `<track>.<analyser>.tsv` and the grid it was
 compared against as `<track>.reference.tsv`, one beat a line (ms and the

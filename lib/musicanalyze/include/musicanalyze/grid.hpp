@@ -30,10 +30,23 @@ namespace musicanalyze
 // Ranges are kept between 40 and 240 BPM, which is as slow and as fast
 // as the analyzer reads a beat; where the top would pass 240 the bottom
 // comes down instead.
+//
+// preferWholeBpm: a track whose tempo would be followed gets a straight
+// grid at a whole number of BPM instead, where one explains the track
+// clearly better than the tempos beside it and the track does not hold
+// another tempo for a tenth of its length. Suits music made on a
+// computer; off unless asked for.
+//
+// straightOnly: every track gets a straight grid, one tempo from its
+// first beat to its last, however its tempo moves. Off unless asked for.
+// With both, a track that would be followed gets the straight grid at a
+// whole BPM where one explains it, and the one measured where none does.
 struct TempoRange
 {
     double lowBpm = 70.0;
     double highBpm = 180.0;
+    bool preferWholeBpm = false;
+    bool straightOnly = false;
 };
 
 // The range an analysis works with when given `range`: the same, made
@@ -174,11 +187,13 @@ constexpr int GridLowestSampleRateHz = 8000;
 // millisecond, where the track's beats have their clicks at one place
 // (HitBeforeTheClickMs above).
 //
-// No whole-number rule: the tempo is what was measured.
+// No whole-number rule unless TempoRange::preferWholeBpm asks for one:
+// the tempo is what was measured.
 //
 // A tempo that moves: where the straight grid explains fewer than three
 // quarters of the windows that lie in a stretch with a rhythm (their own
-// peak within 10 ms of it), the track is followed instead. A tempo
+// peak within 10 ms of it), the track is followed instead, unless
+// TempoRange::straightOnly asks for straight grids. A tempo
 // curve is read from it every 2 s (from the onset function with every
 // rise spread over some 10 ms either way: a drummer's hits do not come
 // back to the millisecond, and 8 s of them repeat only for a listener

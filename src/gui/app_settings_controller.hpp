@@ -63,6 +63,11 @@ class AppSettingsController : public QObject
     // choices is not taken.
     Q_PROPERTY(QString analysisTempoRange READ analysisTempoRange WRITE setAnalysisTempoRange NOTIFY
                    analysisTempoRangeChanged)
+    // Off by default: gui/analysis_settings.hpp.
+    Q_PROPERTY(bool analysisPreferWholeBpm READ analysisPreferWholeBpm WRITE setAnalysisPreferWholeBpm NOTIFY
+                   analysisPreferWholeBpmChanged)
+    Q_PROPERTY(bool analysisStaticGridsOnly READ analysisStaticGridsOnly WRITE setAnalysisStaticGridsOnly NOTIFY
+                   analysisStaticGridsOnlyChanged)
     Q_PROPERTY(QStringList analysisTempoRanges READ analysisTempoRanges CONSTANT)
     Q_PROPERTY(int analysisTempoLowBpm READ analysisTempoLowBpm NOTIFY analysisTempoRangeChanged)
     Q_PROPERTY(int analysisTempoHighBpm READ analysisTempoHighBpm NOTIFY analysisTempoRangeChanged)
@@ -188,6 +193,10 @@ public:
 
     QString analysisTempoRange() const { return m_analysisTempoRange; }
     void setAnalysisTempoRange(const QString &value);
+    bool analysisPreferWholeBpm() const { return m_analysisPreferWholeBpm; }
+    void setAnalysisPreferWholeBpm(bool value);
+    bool analysisStaticGridsOnly() const { return m_analysisStaticGridsOnly; }
+    void setAnalysisStaticGridsOnly(bool value);
     static QStringList analysisTempoRanges();
     int analysisTempoLowBpm() const;
     int analysisTempoHighBpm() const;
@@ -276,6 +285,8 @@ signals:
     void copyBeatGridsOnSyncChanged();
     void copyWaveformsOnSyncChanged();
     void analysisTempoRangeChanged();
+    void analysisPreferWholeBpmChanged();
+    void analysisStaticGridsOnlyChanged();
     void stickBackupDirectoryChanged();
     void seabassHomeDirectoryChanged();
     void lastPlaylistNameChanged();
@@ -301,6 +312,8 @@ private:
     bool m_copyBeatGridsOnSync = true;
     bool m_copyWaveformsOnSync = true;
     QString m_analysisTempoRange = QStringLiteral("70-180");
+    bool m_analysisPreferWholeBpm = false;
+    bool m_analysisStaticGridsOnly = false;
 
     // Pushes the trio into domain::MatchingPolicy, which is where every
     // layer below the GUI actually reads them. One function called by

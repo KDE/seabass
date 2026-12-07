@@ -93,10 +93,10 @@ void MetronomeTrack::load(const QUrl &file)
     // which the end of the process waits for without limit.
     const QString path = file.toLocalFile();
     const std::shared_ptr<std::atomic<bool>> stop = m_stop;
-    watcher->setFuture(runRead([path, range, stop] { return analyseFile(path, range.lowBpm, range.highBpm, stop); }));
+    watcher->setFuture(runRead([path, range, stop] { return analyseFile(path, range, stop); }));
 }
 
-MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, double lowBpm, double highBpm,
+MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, const musicanalyze::TempoRange &range,
                                                    const std::shared_ptr<std::atomic<bool>> &stop)
 {
     Result result;
@@ -116,7 +116,7 @@ MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, double l
         result.error = QStringLiteral("This file could not be decoded");
         return result;
     }
-    musicanalyze::Analyzer analyzer(decoder.sampleRate(), musicanalyze::TempoRange{lowBpm, highBpm});
+    musicanalyze::Analyzer analyzer(decoder.sampleRate(), range);
     std::vector<float> piece(65536);
     QElapsedTimer inAnalyzer;
     qint64 analyzerNs = 0;

@@ -51,6 +51,8 @@ AppSettingsController::AppSettingsController(QObject *parent)
     if (!analysisTempoRangeChoices().contains(m_analysisTempoRange)) {
         m_analysisTempoRange = defaultAnalysisTempoRange();
     }
+    m_analysisPreferWholeBpm = m_settings.value(QLatin1String(AnalysisPreferWholeBpmKey), false).toBool();
+    m_analysisStaticGridsOnly = m_settings.value(QLatin1String(AnalysisStaticGridsOnlyKey), false).toBool();
     m_exactMatchSeconds = m_settings.value("music/exactMatchSeconds",
                                             static_cast<int>(domain::MatchingPolicy::DefaultExactMatchSeconds))
                               .toInt();
@@ -297,6 +299,26 @@ void AppSettingsController::setAnalysisTempoRange(const QString &value)
     m_analysisTempoRange = value;
     m_settings.setValue(QLatin1String(AnalysisTempoRangeKey), value);
     emit analysisTempoRangeChanged();
+}
+
+void AppSettingsController::setAnalysisPreferWholeBpm(bool value)
+{
+    if (m_analysisPreferWholeBpm == value) {
+        return;
+    }
+    m_analysisPreferWholeBpm = value;
+    m_settings.setValue(QLatin1String(AnalysisPreferWholeBpmKey), value);
+    emit analysisPreferWholeBpmChanged();
+}
+
+void AppSettingsController::setAnalysisStaticGridsOnly(bool value)
+{
+    if (m_analysisStaticGridsOnly == value) {
+        return;
+    }
+    m_analysisStaticGridsOnly = value;
+    m_settings.setValue(QLatin1String(AnalysisStaticGridsOnlyKey), value);
+    emit analysisStaticGridsOnlyChanged();
 }
 
 QStringList AppSettingsController::analysisTempoRanges()

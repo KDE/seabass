@@ -2261,6 +2261,150 @@ bool goesOnWithout(const OnTheHits &straight, const OnTheHits &followed, double 
     return static_cast<double>(outside) > Share * static_cast<double>(followed.beats);
 }
 
+// How many of the windows that lie in a stretch with a rhythm have their
+// own peak within 10 ms of a straight grid (of the grid's middle distance
+// from them, so that which moment of the beat it sits on does not count).
+struct Explained
+{
+    std::size_t windows = 0;
+    std::size_t withRhythm = 0;
+    double share() const { return withRhythm > 0 ? static_cast<double>(windows) / static_cast<double>(withRhythm) : 0.0; }
+};
+
+Explained explainedBy(const std::vector<double> &onsets, const TempoCurve &curve, double period, double phase)
+{
+    constexpr double OnTheGridWithinMs = 10.0;
+    Explained explained;
+    std::vector<double> offsets;
+    for (const WindowReading &reading : readWindows(onsets, period, phase)) {
+        if (reading.highest > 0.0 && curve.rhythmAt(reading.centerMs)) {
+            ++explained.withRhythm;
+            if (std::isfinite(reading.offsetMs)) {
+                offsets.push_back(reading.offsetMs);
+            }
+        }
+    }
+    const double middle = quantile(offsets, 0.5);
+    for (const double offset : offsets) {
+        explained.windows += std::abs(offset - middle) <= OnTheGridWithinMs ? 1 : 0;
+    }
+    return explained;
+}
+
+// The beats of a straight grid that lie in the track, up to `last` ms.
+std::vector<double> straightBeats(double period, double phase, double last)
+{
+    double first = std::fmod(phase, period);
+    if (first < 0.0) {
+        first += period;
+    }
+    std::vector<double> beats;
+    for (std::size_t k = 0;; ++k) {
+        const double time = first + static_cast<double>(k) * period;
+        if (time > last) {
+            break;
+        }
+        beats.push_back(time);
+    }
+    return beats;
+}
+
+// Whether the beats hold another tempo than a straight grid's for a
+// tenth of the track: one after the other, so many spans of 32 beats are
+// longer than the grid's by over 0.4 percent, or so many are shorter. A
+// track that goes from 124 BPM to 125 (0.8 percent) is that, at whatever
+// place; kicks a little early for one stretch and late for the next are
+// not. Where the two grids come back into line, which any two tempos do,
+// does not matter here, as it does to onTheHits().
+bool holdsAnotherTempo(const std::vector<double> &beats, double period)
+{
+    constexpr std::size_t Span = 32;
+    constexpr double Off = 0.004;
+    constexpr double Share = 0.10;
+    std::size_t longest = 0;
+    std::size_t run = 0;
+    int before = 0;
+    for (std::size_t i = Span; i < beats.size(); ++i) {
+        const double off = (beats[i] - beats[i - Span]) / (static_cast<double>(Span) * period) - 1.0;
+        const int side = off > Off ? 1 : off < -Off ? -1 : 0;
+        run = side == 0 ? 0 : side == before ? run + 1 : 1;
+        before = side;
+        longest = std::max(longest, run);
+    }
+    return static_cast<double>(longest) > Share * static_cast<double>(beats.size());
+}
+
+// Music made on a computer is mostly at a whole number of BPM. With
+// TempoRange::preferWholeBpm a track that would be followed is asked
+// whether it is such a one whose windows say little: the straight grids
+// at the whole BPMs within 2 percent of the two tempos found (the
+// straight grid's and the followed one's) and inside the tempo range,
+// and between them, as the measure of what any tempo explains here by
+// chance, those at the quarters and halves. The best whole one is the
+// grid if it
+//  - explains half of the windows with a rhythm, and as many as the
+//    straight grid that was measured;
+//  - explains a fifth of them more than any tempo between;
+//  - sits on the hits nearly as tightly as the grid the track gets
+//    otherwise: the followed one, which was set on them one by one, or
+//    with `straightOnly` the straight one that was measured;
+//  - is not left behind by the track after a jump (goesOnWithout());
+//  - and, unless the track is to be straight whatever it does, the track
+//    does not hold another tempo for a stretch (holdsAnotherTempo()).
+struct StraightGrid
+{
+    double period = 0.0;
+    double phase = 0.0;
+    double share = 0.0;
+};
+
+std::optional<StraightGrid> wholeBpmGrid(const std::vector<double> &onsets, const TempoCurve &curve, const Periods &allowed,
+                                         const StraightGrid &measured, const std::vector<double> &followed, bool straightOnly)
+{
+    constexpr double Near = 0.02;
+    constexpr double ExplainsAtLeast = 0.5;
+    constexpr double MoreThanBetween = 0.2;
+    constexpr double LooserByAtMost = 0.3;
+    std::vector<double> gaps;
+    for (std::size_t i = 1; i < followed.size(); ++i) {
+        gaps.push_back(followed[i] - followed[i - 1]);
+    }
+    const double followedPeriod = quantile(gaps, 0.5);
+    if (!(followedPeriod > 0.0)) {
+        return std::nullopt;
+    }
+    const double slower = 60000.0 / std::max(measured.period, followedPeriod);
+    const double faster = 60000.0 / std::min(measured.period, followedPeriod);
+    StraightGrid best;
+    double between = 0.0;
+    const auto lastQuarter = static_cast<int>(std::floor(faster * (1.0 + Near) * 4.0));
+    for (auto quarter = static_cast<int>(std::ceil(slower * (1.0 - Near) * 4.0)); quarter <= lastQuarter; ++quarter) {
+        const double period = 60000.0 / (static_cast<double>(quarter) / 4.0);
+        if (period < allowed.shortest || period > allowed.longest) {
+            continue;
+        }
+        const double phase = wholeTrackPhase(onsets, period);
+        const double share = explainedBy(onsets, curve, period, phase).share();
+        if (quarter % 4 != 0) {
+            between = std::max(between, share);
+        } else if (share > best.share) {
+            best = {period, phase, share};
+        }
+    }
+    if (best.share < ExplainsAtLeast || best.share < measured.share || best.share - between < MoreThanBetween) {
+        return std::nullopt;
+    }
+    const double last = static_cast<double>(onsets.size() - 1);
+    const std::optional<OnTheHits> ofWhole = onTheHits(straightBeats(best.period, best.phase, last), onsets);
+    const std::optional<OnTheHits> ofOther =
+        onTheHits(straightOnly ? straightBeats(measured.period, measured.phase, last) : followed, onsets);
+    if (!ofOther || !ofWhole || ofOther->tight - ofWhole->tight > LooserByAtMost || goesOnWithout(*ofWhole, *ofOther, best.period)
+        || (!straightOnly && holdsAnotherTempo(followed, best.period))) {
+        return std::nullopt;
+    }
+    return best;
+}
+
 // How far the tempo wanders: the spread of the curve's periods (5th to
 // 95th percentile) over their middle, in the windows that have a rhythm.
 // A drum machine holds to a thousandth; a drummer wanders by percents.
@@ -2453,7 +2597,9 @@ TempoRange usableTempoRange(TempoRange range)
     constexpr double Lowest = 40.0;
     constexpr double Highest = 240.0;
     if (!(range.lowBpm > 0.0) || !(range.highBpm >= range.lowBpm) || !std::isfinite(range.highBpm)) {
-        range = TempoRange{};
+        const TempoRange standard;
+        range.lowBpm = standard.lowBpm;
+        range.highBpm = standard.highBpm;
     }
     range.lowBpm = std::clamp(range.lowBpm, Lowest, Highest / 2.0);
     range.highBpm = std::clamp(range.highBpm, 2.0 * range.lowBpm, Highest);
@@ -2522,18 +2668,7 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
     }
 
     const double last = static_cast<double>(onsets.size() - 1);
-    double first = std::fmod(phase, period);
-    if (first < 0.0) {
-        first += period;
-    }
-    std::vector<double> straight;
-    for (std::size_t k = 0;; ++k) {
-        const double time = first + static_cast<double>(k) * period;
-        if (time > last) {
-            break;
-        }
-        straight.push_back(time);
-    }
+    std::vector<double> straight = straightBeats(period, phase, last);
 
     // Is the tempo constant? The windows say. Of those in a stretch that
     // has a rhythm (the tempo curve knows: its 8 s there repeat, at
@@ -2560,23 +2695,9 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
     double sure = 0.0;
     const std::vector<double> forCurve = leveled(both.forTempo);
     if (const std::optional<TempoCurve> curve = tempoCurve(broadened(forCurve, CurveHearsWithinMs), period, allowed)) {
-        const std::vector<WindowReading> readings = readWindows(onsets, period, phase);
-        std::vector<double> offsets;
-        std::size_t withRhythm = 0;
-        for (const WindowReading &reading : readings) {
-            if (reading.highest > 0.0 && curve->rhythmAt(reading.centerMs)) {
-                ++withRhythm;
-                if (std::isfinite(reading.offsetMs)) {
-                    offsets.push_back(reading.offsetMs);
-                }
-            }
-        }
-        const double middle = quantile(offsets, 0.5);
-        std::size_t explained = 0;
-        constexpr double OnTheGridWithinMs = 10.0;
-        for (const double offset : offsets) {
-            explained += std::abs(offset - middle) <= OnTheGridWithinMs ? 1 : 0;
-        }
+        const Explained windows = explainedBy(onsets, *curve, period, phase);
+        const std::size_t explained = windows.windows;
+        const std::size_t withRhythm = windows.withRhythm;
         constexpr double ExplainsTheTrack = 0.75;
         // Between three quarters and 85 percent the windows do not say: a
         // drummer who keeps close to one tempo is there, and so is a drum
@@ -2600,7 +2721,7 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
         // come to the same within a track or two.
         constexpr double NearlyExplainsTheTrack = 0.85;
         constexpr double TighterBy = 0.10;
-        sure = withRhythm > 0 ? static_cast<double>(explained) / static_cast<double>(withRhythm) : 0.0;
+        sure = windows.share();
         if (withRhythm > 0 && static_cast<double>(explained) < NearlyExplainsTheTrack * static_cast<double>(withRhythm)) {
             // The periods a grid is followed at, read as finely as the
             // track allows (measuredSharply()). A straight grid asks the
@@ -2692,7 +2813,21 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
             }
             moves = taken && followed.size() >= 8;
             if (moves) {
-                sure = followedSure;
+                const std::optional<StraightGrid> whole =
+                    range.preferWholeBpm
+                        ? wholeBpmGrid(onsets, *curve, allowed, {period, phase, sure}, followed, range.straightOnly)
+                        : std::nullopt;
+                if (whole) {
+                    period = whole->period;
+                    phase = whole->phase;
+                    straight = straightBeats(period, phase, last);
+                    sure = whole->share;
+                    moves = false;
+                } else if (range.straightOnly) {
+                    moves = false;
+                } else {
+                    sure = followedSure;
+                }
             }
         }
     } else {

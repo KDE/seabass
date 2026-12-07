@@ -340,15 +340,15 @@ public:
 
     // A mono 16-bit WAV at 22050 Hz with a beat in it: `seconds` long, a
     // short low thump with a click on top every beat of `bpm`, the first
-    // at 0.25 s.
-    Q_INVOKABLE bool writeBeatWav(const QString &file, double seconds, double bpm)
+    // at 0.25 s; from halfway every beat of `thenBpm` where one is given.
+    Q_INVOKABLE bool writeBeatWav(const QString &file, double seconds, double bpm, double thenBpm = 0.0)
     {
         const int rate = 22050;
         const std::uint32_t frames = static_cast<std::uint32_t>(seconds * rate);
         std::vector<double> samples(frames, 0.0);
         std::mt19937 rng(7);
         std::uniform_real_distribution<double> noise(-1.0, 1.0);
-        for (double at = 0.25; at < seconds; at += 60.0 / bpm) {
+        for (double at = 0.25; at < seconds; at += 60.0 / (thenBpm > 0.0 && at > seconds / 2.0 ? thenBpm : bpm)) {
             const std::uint32_t first = static_cast<std::uint32_t>(at * rate);
             for (std::uint32_t i = first; i < frames && i < first + rate / 5; ++i) {
                 const double t = static_cast<double>(i - first) / rate;

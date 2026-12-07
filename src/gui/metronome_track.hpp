@@ -16,6 +16,8 @@
 #include <memory>
 #include <vector>
 
+#include "musicanalyze/grid.hpp"
+
 namespace seabass::gui
 {
 
@@ -92,7 +94,7 @@ signals:
     void ready();
 
 private:
-    static Result analyseFile(const QString &path, double lowBpm, double highBpm,
+    static Result analyseFile(const QString &path, const musicanalyze::TempoRange &range,
                               const std::shared_ptr<std::atomic<bool>> &stop);
     void take(const QUrl &file, const Result &result);
 

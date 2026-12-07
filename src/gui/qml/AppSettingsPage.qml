@@ -42,7 +42,8 @@ Page {
     // The breadcrumb's Back keeps them, as it always did.
     readonly property var appSettingKeys: ["keyNotation", "hideStreamingTracks", "showPlayCount", "exactMatchSeconds",
         "compareAudioSeconds", "ignoreCuesAtStart", "correctMp3CueTiming", "copyBeatGridsOnSync",
-        "copyWaveformsOnSync", "analysisTempoRange", "seabassHomeDirectory", "stickBackupDirectory",
+        "copyWaveformsOnSync", "analysisTempoRange", "analysisPreferWholeBpm", "analysisStaticGridsOnly",
+        "seabassHomeDirectory", "stickBackupDirectory",
         "useSystemTheme", "experimentalFeaturesEnabled"]
     readonly property var updateSettingKeys: ["automatic", "includeTesting"]
     property var openedWith: ({})
@@ -624,6 +625,49 @@ Page {
                     text: "Many tracks can be counted at one tempo or at half or double of it. Seabass takes the "
                         + "tempo that lies in this range. It applies to tracks analysed from now on, not to "
                         + "grids already on a stick."
+                }
+            }
+
+            // Both off by default, and experimental like the analysis itself.
+            ColumnLayout {
+                objectName: "analysisGridSetting"
+                visible: root.appSettingsController.experimentalFeaturesEnabled === true
+                spacing: 6 * Theme.iconScale
+                Subtitle { text: "Beat grid when Seabass analyses a track" }
+                RowLayout {
+                    Layout.leftMargin: root.settingIndent
+                    spacing: 8 * Theme.iconScale
+                    SeabassCheckBox {
+                        objectName: "analysisPreferWholeBpmCheck"
+                        text: "Prefer a whole BPM"
+                        checked: root.appSettingsController.analysisPreferWholeBpm
+                        onToggled: root.appSettingsController.analysisPreferWholeBpm = checked
+                    }
+                    InfoButton {
+                        objectName: "analysisPreferWholeBpmInfo"
+                        explanationTitle: "Prefer a whole BPM"
+                        explanationText: "If the tempo seems to move a little but a steady whole BPM, such as 122, fits well, "
+                            + "the track gets a static grid at that BPM. Can help with electronic music. Applies to "
+                            + "tracks analysed from now on. Use Analyse again for tracks already on a stick."
+                    }
+                }
+                RowLayout {
+                    Layout.leftMargin: root.settingIndent
+                    spacing: 8 * Theme.iconScale
+                    SeabassCheckBox {
+                        objectName: "analysisStaticGridsOnlyCheck"
+                        text: "Only static grids"
+                        checked: root.appSettingsController.analysisStaticGridsOnly
+                        onToggled: root.appSettingsController.analysisStaticGridsOnly = checked
+                    }
+                    InfoButton {
+                        objectName: "analysisStaticGridsOnlyInfo"
+                        explanationTitle: "Only static grids"
+                        explanationText: "Every track gets one tempo from start to end. Without this, the grid follows a tempo "
+                            + "that moves. On live drums or a tempo change, a static grid drifts off the beat. "
+                            + "Applies to tracks analysed from now on. Use Analyse again for tracks already on a "
+                            + "stick."
+                    }
                 }
             }
 

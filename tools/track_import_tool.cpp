@@ -23,6 +23,8 @@
 //   confidence, reason (for an imported file: what is said of damaged
 //   audio, damaged_audio.hpp, empty otherwise), heard key.
 // --low/--high: the tempo range of the analysis (default 70 to 180).
+// --prefer-whole-bpm, --static-grids: the two choices Preferences has
+//   about the grid (domain::TempoRange), both off by default.
 //
 // Exit code 0 when the save succeeded (or there was nothing to save), 1
 // on a refusal or a failed save, 2 on a wrong call.
@@ -64,7 +66,8 @@ int usage()
 {
     std::fprintf(stderr,
                  "usage: track_import_tool --stick <root> [--playlist NAME [--create]] [--jobs N]\n"
-                 "                         [--low BPM --high BPM] [--no-analysis] [--no-covers]\n"
+                 "                         [--low BPM --high BPM] [--prefer-whole-bpm] [--static-grids]\n"
+                 "                         [--no-analysis] [--no-covers]\n"
                  "                         [--tsv out.tsv] [--list FILE] [file or folder ...]\n");
     return 2;
 }
@@ -102,6 +105,10 @@ int main(int argc, char **argv)
             covers = false;
         } else if (arg == "--jobs") {
             jobs = std::atoi(value().c_str());
+        } else if (arg == "--prefer-whole-bpm") {
+            range.preferWholeBpm = true;
+        } else if (arg == "--static-grids") {
+            range.straightOnly = true;
         } else if (arg == "--low") {
             range.lowBpm = std::atof(value().c_str());
         } else if (arg == "--high") {

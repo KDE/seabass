@@ -344,23 +344,48 @@ Audio snareBetweenTheBeats(int rate, double bpm, double seconds, double firstBea
     return audio;
 }
 
-// A drum machine that stops halfway for a pause which is no whole number
-// of beats long, and goes on at the tempo it had: a kick on every beat,
-// with a hat between the beats where `hats` says so.
-Audio pausedOffTheBeat(int rate, double bpm, double seconds, double firstBeat, double pauseBeats, bool hats, std::vector<double> &kicks)
+// A drum machine that stops, `pauseAfter` of the way through, for a pause
+// which is no whole number of beats long, and goes on at the tempo it
+// had: a kick on every beat, with a hat between the beats where `hats`
+// says so.
+Audio pausedOffTheBeat(int rate, double bpm, double seconds, double firstBeat, double pauseBeats, bool hats, std::vector<double> &kicks,
+                       double pauseAfter = 0.5)
 {
     Audio audio = silence(rate, seconds);
     Noise noise(1);
     const double beat = 60.0 / bpm;
     bool paused = false;
     for (double at = firstBeat; at < seconds - 0.5; at += beat) {
-        if (!paused && at > seconds / 2.0) {
+        if (!paused && at > seconds * pauseAfter) {
             at += pauseBeats * beat;
             paused = true;
         }
         addKick(audio, at, 0.7);
         kicks.push_back(at * 1000.0);
         if (hats) {
+            addBurst(audio, at + beat / 2.0, 0.15, 0.05, false, noise);
+        }
+    }
+    return audio;
+}
+
+// A drum machine whose kicks are nudged off the beat for stretches: of
+// every nine stretches of 16 beats the first `nudged` have their kicks
+// `byMs` early and late in turn, the others have them on the beat, with a
+// hat between. `beats` gets where the beats are, in ms.
+Audio nudgedForStretches(int rate, double bpm, double seconds, double byMs, std::size_t nudged, std::vector<double> &beats)
+{
+    Audio audio = silence(rate, seconds);
+    Noise noise(1);
+    const double beat = 60.0 / bpm;
+    std::size_t count = 0;
+    for (double at = 0.25; at < seconds - 0.5; at += beat, ++count) {
+        const std::size_t stretch = (count / 16) % 9;
+        beats.push_back(at * 1000.0);
+        if (stretch < nudged) {
+            addKick(audio, at + (stretch % 2 == 0 ? -byMs : byMs) / 1000.0, 0.7);
+        } else {
+            addKick(audio, at, 0.7);
             addBurst(audio, at + beat / 2.0, 0.15, 0.05, false, noise);
         }
     }
@@ -510,6 +535,7 @@ std::vector<Line> resultsNow()
     std::vector<double> kickPlaces;
     const Audio snare = snareBetweenTheBeats(44100, 124.0, 300.0, 0.25, 1.0, 0.0, 1, kickPlaces);
     const Audio paused = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, 8.3, true, kickPlaces);
+    const Audio nudged = nudgedForStretches(44100, 124.0, 240.0, 30.0, 3, kickPlaces);
     return {gridLine("house-126", house126),
             gridLine("house-126-at-48-khz", house126at48),
             gridLine("kick-and-snare-170", turns170),
@@ -518,6 +544,8 @@ std::vector<Line> resultsNow()
             gridLine("loosely-played", loose),
             gridLine("snare-between-the-beats", snare),
             gridLine("paused-off-the-beat", paused),
+            gridLine("nudged-for-stretches", nudged),
+            gridLine("nudged-for-stretches-whole-bpm", nudged, TempoRange{70.0, 180.0, true}),
             gridLine("drums-across-a-passage", passage),
             gridLine("tempo-map-140-then-90", jumpFarOff),
             gridLine("tempo-map-128-then-100", jumpToTheEdge),
@@ -789,6 +817,11 @@ void theRangeIsMadeValid()
     check(clamped.lowBpm == 40.0 && clamped.highBpm == 240.0, "a range is kept between 40 and 240");
     const TempoRange none = usableTempoRange({-1.0, 0.0});
     check(none.lowBpm == 70.0 && none.highBpm == 180.0, "what is no range is the default one");
+    const TempoRange whole = usableTempoRange({-1.0, 0.0, true, false});
+    const TempoRange straight = usableTempoRange({-1.0, 0.0, false, true});
+    check(!standard.preferWholeBpm && !standard.straightOnly, "a whole BPM and straight grids only when asked for");
+    check(whole.preferWholeBpm && !whole.straightOnly && straight.straightOnly && !straight.preferWholeBpm,
+          "what is no range keeps what was asked for beside it");
 }
 
 void piecesGiveTheWhole()
@@ -1339,6 +1372,105 @@ void theVersionIsTheHeaders()
     check(revisions().grid >= 1 && revisions().key >= 1 && revisions().waveform >= 1, "every part has a revision");
 }
 
+// With a whole BPM preferred, kicks nudged off the beat for a stretch
+// here and there do not bend the grid of a track at a whole BPM: the
+// straight grid at that BPM explains the rest of it, which no tempo
+// beside it does.
+void aWholeBpmIsKeptThroughNudgedStretches()
+{
+    struct Case
+    {
+        double byMs;
+        std::size_t nudged;
+    };
+    for (const Case &made : {Case{15.0, 2}, Case{20.0, 2}, Case{30.0, 2}, Case{30.0, 3}, Case{45.0, 2}, Case{45.0, 3}}) {
+        std::vector<double> beats;
+        const Audio audio = nudgedForStretches(44100, 124.0, 240.0, made.byMs, made.nudged, beats);
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, TempoRange{70.0, 180.0, true});
+        const std::string name = "kicks nudged by " + number(made.byMs, 0) + " ms in " + std::to_string(made.nudged) + " stretches of 9";
+        check(gridFromSamples(audio.samples, audio.rate).followsTempo, name + ": followed unless a whole BPM is preferred");
+        check(!grid.followsTempo, name + ": the grid is straight");
+        check(std::abs(usualBpm(grid.beats) - 124.0) < 0.001, name + ": at 124 BPM, not " + number(usualBpm(grid.beats), 4));
+        const std::size_t on = withABeatNear(grid, beats, 10.0);
+        check(on == beats.size(), name + ": " + std::to_string(on) + " of " + std::to_string(beats.size()) + " beats in the grid");
+    }
+}
+
+// Nor one that goes over to another tempo partway, which it would be off
+// the beat for from there on.
+void aWholeBpmDoesNotHoldATrackThatChangesTempo()
+{
+    std::size_t followed = 0;
+    for (const auto &[from, to] : {std::pair{120.0, 128.0}, {124.0, 120.0}, {124.0, 126.0}, {124.0, 125.0}, {174.0, 175.0}}) {
+        for (const double after : {0.3, 0.5, 0.65}) {
+            std::vector<double> kicks;
+            const Audio audio = byTempoMap(44100, {{180.0 * after, from, from}, {180.0 * (1.0 - after), to, to}}, kicks);
+            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, TempoRange{70.0, 180.0, true});
+            const GridAnalysis usual = gridFromSamples(audio.samples, audio.rate);
+            const bool same = std::equal(grid.beats.begin(), grid.beats.end(), usual.beats.begin(), usual.beats.end(),
+                                         [](const Beat &one, const Beat &other) { return one.timeMs == other.timeMs; });
+            followed += usual.followsTempo ? 1 : 0;
+            check(same,
+                  number(from, 0) + " BPM, then " + number(to, 0) + " after " + number(after, 2)
+                      + " of the track: the grid it has without the preference; kicks on a beat " + std::to_string(withABeatNear(grid, kicks, 20.0))
+                      + " with it, " + std::to_string(withABeatNear(usual, kicks, 20.0)) + " without, of " + std::to_string(kicks.size()));
+        }
+    }
+    // From 120 to 128 after 0.3 is straight at 128 either way.
+    check(followed == 14, "followed without the preference: " + std::to_string(followed) + " of 15");
+}
+
+// Asked for straight grids only, a track whose tempo moves gets one tempo
+// all through, and a steady one the grid it has anyway.
+void onlyStraightGridsWhenAskedFor()
+{
+    TempoRange straightOnly;
+    straightOnly.straightOnly = true;
+    std::vector<double> kicks;
+    const Audio paused = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, 8.3, true, kicks);
+    const Audio nudged = nudgedForStretches(44100, 124.0, 240.0, 30.0, 3, kicks);
+    for (const Audio *audio : {&paused, &nudged}) {
+        check(gridFromSamples(audio->samples, audio->rate).followsTempo, "followed unless straight grids are asked for");
+        for (const bool whole : {false, true}) {
+            straightOnly.preferWholeBpm = whole;
+            const GridAnalysis grid = gridFromSamples(audio->samples, audio->rate, straightOnly);
+            check(!grid.followsTempo && grid.beats.size() > 400, "only straight grids: a straight grid, with its beats");
+            double least = 1e9;
+            double most = 0.0;
+            for (std::size_t i = 1; i < grid.beats.size(); ++i) {
+                const double gap = grid.beats[i].timeMs - grid.beats[i - 1].timeMs;
+                least = std::min(least, gap);
+                most = std::max(most, gap);
+            }
+            check(most - least < 0.001, "only straight grids: every beat as long as the others");
+        }
+    }
+    straightOnly.preferWholeBpm = false;
+    const Audio steady = pausedOffTheBeat(44100, 124.0, 120.0, 0.25, 8.0, true, kicks);
+    const GridAnalysis usual = gridFromSamples(steady.samples, steady.rate);
+    const GridAnalysis asked = gridFromSamples(steady.samples, steady.rate, straightOnly);
+    check(!usual.followsTempo && usual.beats.size() == asked.beats.size()
+              && usual.beats.front().timeMs == asked.beats.front().timeMs && usual.beats.back().timeMs == asked.beats.back().timeMs,
+          "only straight grids: a steady track's grid is the one it has anyway");
+}
+
+// A preferred whole BPM does not keep a track that jumps: with the pause late in
+// the track a straight grid explains well over half of it, and none of
+// the rest.
+void aWholeBpmDoesNotHoldATrackThatJumps()
+{
+    for (const double after : {0.6, 0.7}) {
+        for (const double pause : {4.25, 8.3, 12.5}) {
+            std::vector<double> kicks;
+            const Audio audio = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, pause, true, kicks, after);
+            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, TempoRange{70.0, 180.0, true});
+            const std::size_t on = withABeatNear(grid, kicks, 10.0);
+            check(on * 100 >= kicks.size() * 95, "a pause of " + number(pause, 2) + " beats after " + number(after, 1) + " of the track: "
+                                                     + std::to_string(on) + " of " + std::to_string(kicks.size()) + " kicks on a beat");
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1366,6 +1498,10 @@ int main(int argc, char **argv)
     tempoMapsWithinAQuarterAreFollowed();
     aTempoThatHoldsIsNotFollowedOffItsBeats();
     aJumpAcrossAPauseIsFollowedThoughTheTempoHolds();
+    aWholeBpmIsKeptThroughNudgedStretches();
+    aWholeBpmDoesNotHoldATrackThatJumps();
+    aWholeBpmDoesNotHoldATrackThatChangesTempo();
+    onlyStraightGridsWhenAskedFor();
     checkResults(arguments[0]);
     if (failures != 0) {
         std::cerr << failures << " failed\n";

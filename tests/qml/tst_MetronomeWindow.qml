@@ -99,6 +99,27 @@ TestCase {
         compare(track.beatCount, beats);
     }
 
+    // What Preferences says about the grid reaches the metronome: a track
+    // that goes from 120 to 126 BPM halfway is followed, and gets one
+    // tempo with only static grids.
+    function test_onlyStaticGridsHoldsHereToo() {
+        const file = stickFixture.scratchDirectory() + "/metronome/another tempo halfway.wav";
+        verify(artworkFixture.writeBeatWav(file, 90, 120, 126));
+        const before = controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", undefined);
+        const metronome = createTemporaryObject(windowComponent, testCase, { firstFile: fileUrl(file) });
+        verify(metronome !== null);
+        const track = findChild(metronome, "metronomeTrack");
+        tryCompare(track, "busy", false, 60000);
+        const usual = track.summary;
+        controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", true);
+        track.load(fileUrl(file));
+        tryCompare(track, "busy", false, 60000);
+        const asked = track.summary;
+        controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", before);
+        verify(usual.indexOf("tempo moves") >= 0, usual);
+        verify(asked.indexOf("steady tempo") >= 0, asked);
+    }
+
     // A link dropped while a file is listened to: refused, and the words
     // are there once the listening ends, beside the file's beats. Dropped
     // again while the file plays, it does not stop the file.

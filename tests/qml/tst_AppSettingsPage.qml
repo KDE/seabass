@@ -280,6 +280,53 @@ TestCase {
         settings.analysisTempoRange = "70-180";
     }
 
+    // The two choices about the analyser's grids: off when nothing is
+    // stored, each kept under its own key, turned on by a click, with an
+    // explanation beside it. Experimental: hidden with it off, the choice
+    // kept.
+    function test_the_analysis_grid_choices_are_off_until_chosen_data() {
+        return [{tag: "whole BPM", key: "analysisPreferWholeBpm", other: "analysisStaticGridsOnly"},
+                {tag: "static only", key: "analysisStaticGridsOnly", other: "analysisPreferWholeBpm"}];
+    }
+    function test_the_analysis_grid_choices_are_off_until_chosen(data) {
+        const before = controllerFixture.storeRawSetting("music/" + data.key, undefined);
+        const fresh = createTemporaryObject(freshSettingsComponent, testCase);
+        compare(fresh[data.key], false, "off when nothing is stored");
+        fresh[data.key] = true;
+        const again = createTemporaryObject(freshSettingsComponent, testCase);
+        compare(again[data.key], true, "a new controller reads it back");
+        compare(again[data.other], false, "the other one is its own");
+        controllerFixture.storeRawSetting("music/" + data.key, undefined);
+        const cleared = createTemporaryObject(freshSettingsComponent, testCase);
+        compare(cleared[data.key], false, "stored as music/" + data.key);
+        controllerFixture.storeRawSetting("music/" + data.key, before);
+
+        settings.experimentalFeaturesEnabled = true;
+        settings[data.key] = false;
+        const page = make(900, 700);
+        const setting = findChild(page, "analysisGridSetting");
+        const box = findChild(page, data.key + "Check");
+        const info = findChild(page, data.key + "Info");
+        verify(setting !== null && box !== null && info !== null);
+        compare(setting.visible, true);
+        compare(box.checked, false);
+        verify(info.x >= box.x + box.width, "the explanation is beside the box");
+        for (const text of [box.text, info.explanationTitle, info.explanationText]) {
+            verify(text.length > 0 && text.indexOf("\u2014") < 0 && text.indexOf("\u2013") < 0 && text.indexOf("--") < 0, text);
+        }
+        const scroll = findChild(page, "settingsScroll");
+        scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height,
+                                               box.mapToItem(scroll.contentItem, 0, 0).y - 200));
+        wait(50);
+        mouseClick(box);
+        compare(settings[data.key], true, "a click turns it on");
+        compare(settings[data.other], false, "and only it");
+        settings.experimentalFeaturesEnabled = false;
+        compare(setting.visible, false, "hidden with Experimental off");
+        compare(settings[data.key], true, "the choice is kept");
+        settings[data.key] = false;
+    }
+
     // Anonymize Library graduated on 2026-11-19: its button is there with
     // Experimental off (init() turns it off), and asks for the page.
     function test_anonymize_library_needs_no_experimental_setting() {

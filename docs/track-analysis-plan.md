@@ -998,7 +998,8 @@ and gives the grid, its tempo as one number, the key and the waveform.
   away, 57 the parallel key, 7 the relative, 110 something else.
 - **The tempo range** is a setting (`music/analysisTempoRange`, four
   ranges, 70 to 180 when nothing is set), in Preferences under
-  Experimental.
+  Experimental. So are the preference for a whole BPM and
+  only static grids (below), both off.
 
 **Nothing is lost on the way to the stick.** The 751 tracks of the
 collection's tuning half were imported into a folder standing in for a
@@ -1925,6 +1926,68 @@ apart is in both runs the FLAC whose decoding differed between Qt's
 decoder and the FFmpeg decoder in the decoder check of 29 November. That
 this is why its grid differs is inferred from that check and was not
 looked at again here.
+
+### A whole BPM keeps a track straight (a setting, off by default)
+
+By ear the rule is no clear gain, so it is a setting
+(`music/analysisPreferWholeBpm`, `TempoRange::preferWholeBpm`), in
+Preferences under Experimental, and off unless someone turns it on. With
+it off every grid is what it was: GridRevision stays 6. Blind, with and
+without the rule, on 21 of the tracks it changes: the rule's grid 5, the
+grid without it 4, both 1, neither 2 (7 could not be told, 2 not
+answered).
+
+Beside it is a second setting, only static grids
+(`music/analysisStaticGridsOnly`, `TempoRange::straightOnly`), off as
+well: a track that would be followed keeps the straight grid, at the
+whole BPM where both are on and one fits. The stick's analysis ledger
+records neither setting, so grids made with different ones cannot be
+told apart (analysis_ledger_status.cpp compares the range only). That
+has to be solved before the app offers to renew an older analysis.
+
+A public test set (the 140 tracks of Mixxx's draft benchmark, #15763) has
+one tempo a track, nearly always a whole number of BPM, and our grid bent
+on about 15 of them. With the rule a track that would be followed is asked
+whether the straight grid at a whole BPM near its tempo explains it
+clearly better than the quarter and half BPMs between do, sits on the
+hits nearly as tightly as the followed grid, and is not left behind by a
+jump (wholeBpmGrid() in grid.cpp). A track that holds another tempo, more
+than 0.4 percent off, for over a tenth of its length is followed all the
+same (holdsAnotherTempo()): without that a track going from 120 to 128
+halfway was held at 128.
+
+The limits were chosen on the tuning halves; the held-back halves were
+looked at once with the rule on paper and once as built. A grid counts as
+right here with 80 percent of rekordbox's beats within 10 ms of it, after
+one common offset of at most 25 ms. The first number is the rule before
+holdsAnotherTempo(), the second with it (worked out from the grids of
+that run):
+
+| | tuning halves | held-back halves |
+|---|---|---|
+| grids that change | 27, 21 | 33, 26 |
+| clearly nearer rekordbox's | 11, 8 | 12, 12 |
+| clearly further from it | 2, 2 | 6, 5 |
+| right, net | +7, +5 | +8, +8 |
+
+All five grids preferred by ear are among those it still changes, and
+three of the four that were not. Before holdsAnotherTempo(), 100 of the
+public set's 140 tempos were right with the rule and 97 without (with
+the range at 78 to 155, 106 and 103), and 217 of the 285 cha cha, rumba
+and samba clips of the Ballroom set had a grid good to 20 ms, 219 without.
+
+Nudging a grid that is straight already onto the nearest whole BPM was
+tried as well and gained nothing.
+
+What the library's test holds: the rule (kicks nudged off the beat for
+two or three stretches in nine), and that a jump is still followed (17
+checks fail without goesOnWithout()), and so is a change of tempo. What it does not hold: the limit on
+the tightness, which only real music showed the need of.
+
+Ranges by genre, against rekordbox's tempos on 209 labelled tracks:
+70 to 140 agrees on fewer in every group than the default does (soul and
+R&B 14 for 16 of 19, hip-hop 45 for 52 of 59). Only drum and bass gains by
+a range: 13 of 16 at 70 to 180, 14 at 88 to 175, 15 at 90 to 180.
 
 ## Denon again: the new music, and the players
 

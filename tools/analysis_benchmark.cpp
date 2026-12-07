@@ -43,6 +43,9 @@
 // --tempo-range LOW-HIGH (in BPM, in the synth and the audio mode) is
 // the range Seabass's own analyser gives its tempos in, rekordbox's
 // "BPM range": the default is rekordbox's default, 70-180.
+// --grid-choice whole-bpm|static|both (same modes) turns on the choices
+// Preferences has about the grid, off by default: prefer a whole BPM,
+// only static grids.
 //
 //   analysis_benchmark audio <stick root> --analyser NAME[,NAME]|all [--audio-root DIR] [--limit N]
 //                      [--half tuning|heldback|all] [--tsv out.tsv] [--jobs N] [--scratch DIR]
@@ -172,11 +175,11 @@ int usage()
     std::fprintf(stderr,
                  "usage: analysis_benchmark libraries <stick root> [--tsv out.tsv] [--audio-root DIR] [--scratch DIR]\n"
                  "       analysis_benchmark synth [--preset NAME|all] [--analyser NAME[,NAME]|all] [--shift-ms X] [--check]\n"
-                 "                          [--beats DIR] [--tempo-range LOW-HIGH]\n"
+                 "                          [--beats DIR] [--tempo-range LOW-HIGH] [--grid-choice whole-bpm|static|both]\n"
 #ifdef SEABASS_ANALYSIS_AUDIO
                  "       analysis_benchmark audio <stick root|track list.tsv> --analyser NAME[,NAME]|all [--audio-root DIR]\n"
                  "                          [--limit N] [--half tuning|heldback|all] [--tsv out.tsv] [--jobs N]\n"
-                 "                          [--scratch DIR] [--beats DIR] [--tempo-range LOW-HIGH]\n"
+                 "                          [--scratch DIR] [--beats DIR] [--tempo-range LOW-HIGH] [--grid-choice whole-bpm|static|both]\n"
                  "                          [--decoder analysis|qt]\n"
                  "       analysis_benchmark grids <dir> <name> <reference dir> --tsv out.tsv [--reference NAME]\n"
 #endif
@@ -706,7 +709,19 @@ bool parseTempoRange(const std::string &text, domain::TempoRange &range)
     if (end == high.c_str() || *end != '\0' || !(lowBpm > 0.0) || !(highBpm > lowBpm) || !std::isfinite(highBpm)) {
         return false;
     }
-    range = domain::TempoRange{lowBpm, highBpm};
+    range.lowBpm = lowBpm;
+    range.highBpm = highBpm;
+    return true;
+}
+
+// --grid-choice. False for a word that is none of the three.
+bool parseGridChoice(const std::string &text, domain::TempoRange &range)
+{
+    if (text != "whole-bpm" && text != "static" && text != "both") {
+        return false;
+    }
+    range.preferWholeBpm = text != "static";
+    range.straightOnly = text != "whole-bpm";
     return true;
 }
 
@@ -718,7 +733,8 @@ void printTempoRange(const std::vector<std::string> &analyserNames)
         return;
     }
     const domain::TempoRange range = domain::SeabassGridAnalyser(seabassTempoRange).tempoRange();
-    std::printf("seabass: tempo range %g to %g BPM\n", range.lowBpm, range.highBpm);
+    std::printf("seabass: tempo range %g to %g BPM%s%s\n", range.lowBpm, range.highBpm,
+                range.preferWholeBpm ? ", a whole BPM preferred" : "", range.straightOnly ? ", only static grids" : "");
 }
 
 // A grid analyser by its name: Seabass's own, or one of the baseline's
@@ -848,6 +864,10 @@ int synthMode(int argc, char **argv)
             analyserList = argv[++i];
         } else if (arg == "--tempo-range" && i + 1 < argc) {
             if (!parseTempoRange(argv[++i], seabassTempoRange)) {
+                return usage();
+            }
+        } else if (arg == "--grid-choice" && i + 1 < argc) {
+            if (!parseGridChoice(argv[++i], seabassTempoRange)) {
                 return usage();
             }
         } else if (arg == "--preset" && i + 1 < argc) {
@@ -1422,6 +1442,10 @@ int audioMode(int argc, char **argv)
             audioRoot = pathFromUtf8(value);
         } else if (arg == "--tempo-range") {
             if (!parseTempoRange(value, seabassTempoRange)) {
+                return usage();
+            }
+        } else if (arg == "--grid-choice") {
+            if (!parseGridChoice(value, seabassTempoRange)) {
                 return usage();
             }
         } else if (arg == "--scratch") {

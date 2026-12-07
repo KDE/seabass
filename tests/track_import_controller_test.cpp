@@ -201,12 +201,12 @@ void writeMonoWav(const fs::path &file, const std::vector<std::int16_t> &samples
 
 // A 16 bit, 44.1 kHz, mono WAV of `seconds` with a kick on every beat at
 // `bpm`, the first at 0.25 s: a 60 Hz thump that dies away in 150 ms.
-void writeBeatWav(const fs::path &file, int seconds, double bpm)
+// Kicks at `bpm`, and from halfway at `thenBpm` where one is given.
+void writeBeatWav(const fs::path &file, int seconds, double bpm, double thenBpm = 0.0)
 {
     const std::uint32_t frames = static_cast<std::uint32_t>(seconds) * 44100;
     std::vector<std::int16_t> samples(frames, 0);
-    const double beat = 60.0 / bpm * 44100.0;
-    for (double at = 0.25 * 44100.0; at < frames; at += beat) {
+    for (double at = 0.25 * 44100.0; at < frames; at += 60.0 / (thenBpm > 0.0 && at > frames / 2.0 ? thenBpm : bpm) * 44100.0) {
         for (std::uint32_t i = 0; i < 6615 && static_cast<std::uint32_t>(at) + i < frames; ++i) {
             const double t = i / 44100.0;
             samples[static_cast<std::uint32_t>(at) + i] =
@@ -983,6 +983,36 @@ int main(int argc, char **argv)
             const double inRange = tempoOf("m slow.wav", 31);
             std::cerr << "  80 BPM kicks: " << asDefault << " by default, " << inRange << " in 88 to 175" << std::endl;
             assert(std::abs(asDefault - 80.0) < 0.3 && std::abs(inRange - 160.0) < 0.6);
+            // And what Preferences says about the grid reaches the
+            // analyser: kicks that go from 120 to 126 halfway are followed,
+            // and not with only static grids.
+            const auto followed = [&](const char *name, int seconds) {
+                writeBeatWav(computer / name, seconds, 120.0, 126.0);
+                assert(offer(QVariantList{pathToQString(computer / name)}, QString(), false));
+                assert(controller.lastResult().value("withGrid").toInt() == 1);
+                const qsizetype count = controller.lastResult().value("followedGrids").toList().size();
+                finished.clear();
+                session->save();
+                assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+                return count;
+            };
+            assert(followed("m step.wav", 90) == 1);
+            {
+                QSettings settings = openSeabassSettings();
+                settings.setValue(QLatin1String(AnalysisStaticGridsOnlyKey), true);
+                settings.sync();
+            }
+            assert(followed("m step static.wav", 91) == 0);
+            {
+                QSettings settings = openSeabassSettings();
+                settings.remove(QLatin1String(AnalysisStaticGridsOnlyKey));
+                // The whole BPM travels in the same value.
+                assert(!storedAnalysisTempoRange(settings).preferWholeBpm && !storedAnalysisTempoRange(settings).straightOnly);
+                settings.setValue(QLatin1String(AnalysisPreferWholeBpmKey), true);
+                assert(storedAnalysisTempoRange(settings).preferWholeBpm && !storedAnalysisTempoRange(settings).straightOnly);
+                settings.remove(QLatin1String(AnalysisPreferWholeBpmKey));
+                settings.sync();
+            }
             std::cout << "case 12 (the tempo range of Preferences: 80 BPM by default, 160 in 88 to 175) OK\n";
         }
 
