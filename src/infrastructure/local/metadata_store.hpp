@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -298,8 +299,11 @@ public:
         BackedUpAnalysis analysis;
         std::string error;
     };
-    // The newest record of `library` for the row.
-    AnalysisLookup analysisFor(std::int64_t trackId, const std::string &library);
+    // The newest record of `library` for the row: of the stick file
+    // `stickFile` (stickFileOf()) where the row has one of it, else the
+    // newest of any (the file moved, or `stickFile` is empty). Two files of
+    // one song are one row, and each gets its own back.
+    AnalysisLookup analysisFor(std::int64_t trackId, const std::string &library, const std::string &stickFile = {});
     // Every record of `library` for the row, the newest first, each Found
     // or Damaged.
     std::vector<AnalysisLookup> analysisHistory(std::int64_t trackId, const std::string &library);
@@ -321,7 +325,13 @@ public:
         };
         std::vector<Part> parts;
     };
-    std::map<std::pair<std::int64_t, std::string>, NewestAnalysis> newestAnalyses();
+    // By row, library and stick file (BackedUpAnalysis::stickFile): two
+    // files of one song share a row and each is compared with its own.
+    using AnalysisKey = std::tuple<std::int64_t, std::string, std::string>;
+    std::map<AnalysisKey, NewestAnalysis> newestAnalyses();
+    // A track's audio file as the analyses name it: its place under
+    // `stickRoot`, "Contents/...", or its file name where it is not under it.
+    static std::string stickFileOf(const std::string &filePath, const std::filesystem::path &stickRoot);
     // Whether every part `newest` names is on disk at the size it was
     // written: a record with one missing or cut short is not one to skip
     // a run over (it is read off the stick again and kept anew). Does not

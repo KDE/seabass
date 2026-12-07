@@ -38,6 +38,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -107,7 +108,7 @@ int records(const std::string &library = {})
     local::MetadataStore store;
     int n = 0;
     for (const auto &[key, newest] : store.newestAnalyses()) {
-        n += library.empty() || key.second == library ? 1 : 0;
+        n += library.empty() || std::get<1>(key) == library ? 1 : 0;
     }
     return n;
 }

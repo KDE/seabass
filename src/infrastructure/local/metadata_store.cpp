@@ -647,10 +647,11 @@ void MetadataStore::openAndMigrate()
             engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
             source_stamp TEXT NOT NULL DEFAULT '',
             parts_not_kept TEXT NOT NULL DEFAULT '',
+            stick_file TEXT NOT NULL DEFAULT '',
             first_seen TEXT NOT NULL,
             last_seen TEXT NOT NULL,
             seen_order INTEGER NOT NULL,
-            UNIQUE (track_id, library, content_sha, audio_bytes)
+            UNIQUE (track_id, library, stick_file, content_sha, audio_bytes)
         );
     )sql");
     exec(m_db, R"sql(
@@ -1633,6 +1634,7 @@ MetadataStore::AnalysisLookup lookupRecord(sqlite3 *db, const fs::path &dir, std
     }
     lookup.analysis.engineOnRekordboxTimeline = row.columnInt(3) != 0;
     lookup.analysis.partsNotKept = partsNotKeptOf(row.columnText(4));
+    lookup.analysis.stickFile = row.columnText(5);
     const auto damaged = [&](const std::string &why) {
         lookup.status = Status::Damaged;
         lookup.error = why;
@@ -1680,6 +1682,7 @@ struct MetadataStore::AnalysisRun::Pending
     bool rekordboxTimeline = false;
     std::string partsNotKept;
     std::string sourceStamp;
+    std::string stickFile;
 };
 
 namespace
@@ -1783,6 +1786,7 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
     pending.rekordboxTimeline = analysis.engineOnRekordboxTimeline;
     pending.partsNotKept = partsNotKeptText(analysis);
     pending.sourceStamp = sourceStamp;
+    pending.stickFile = analysis.stickFile;
     static std::atomic<std::uint64_t> serial{0};
     const auto parts = partsOf(analysis);
     for (const auto &[name, bytes] : parts) {
@@ -1920,15 +1924,17 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             }
             std::int64_t newestId = 0;
             {
-                Stmt newest(db, "SELECT id FROM analyses WHERE track_id = ? AND library = ? "
+                Stmt newest(db, "SELECT id FROM analyses WHERE track_id = ? AND library = ? AND stick_file = ? "
                                 "ORDER BY seen_order DESC LIMIT 1");
                 newest.bindInt64(1, p.trackId);
                 newest.bind(2, p.library);
+                newest.bind(3, p.stickFile);
                 if (newest.step()) {
                     newestId = newest.columnInt64(0);
                 }
             }
-            // The record this is: the same content for the same audio; else
+            // The record this is, among the records of the same stick file:
+            // the same content for the same audio; else
             // one kept while the audio's size was not known, which takes it
             // now; else, with no size known now, the newest of the same
             // content.
@@ -1936,12 +1942,13 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             std::uint64_t sameBytes = 0;
             {
                 Stmt same(db, "SELECT id, audio_bytes FROM analyses WHERE track_id = ? AND library = ? "
-                              "AND content_sha = ? ORDER BY (audio_bytes = ?) DESC, (audio_bytes = 0) DESC, "
-                              "seen_order DESC");
+                              "AND stick_file = ? AND content_sha = ? ORDER BY (audio_bytes = ?) DESC, "
+                              "(audio_bytes = 0) DESC, seen_order DESC");
                 same.bindInt64(1, p.trackId);
                 same.bind(2, p.library);
-                same.bind(3, p.contentSha);
-                same.bindInt64(4, static_cast<sqlite3_int64>(p.audioBytes));
+                same.bind(3, p.stickFile);
+                same.bind(4, p.contentSha);
+                same.bindInt64(5, static_cast<sqlite3_int64>(p.audioBytes));
                 while (same.step()) {
                     const auto bytes = static_cast<std::uint64_t>(same.columnInt64(1));
                     if (bytes == p.audioBytes || bytes == 0 || p.audioBytes == 0) {
@@ -1974,7 +1981,7 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             }
             Stmt insert(db, "INSERT INTO analyses (track_id, library, content_sha, audio_bytes, row_tempo, "
                             "engine_rekordbox_timeline, source_stamp, parts_not_kept, first_seen, last_seen, "
-                            "seen_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                            "seen_order, stick_file) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             insert.bindInt64(1, p.trackId);
             insert.bind(2, p.library);
             insert.bind(3, p.contentSha);
@@ -1990,6 +1997,7 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             insert.bind(9, now);
             insert.bind(10, now);
             insert.bindInt64(11, order++);
+            insert.bind(12, p.stickFile);
             insert.run();
             const std::int64_t id = sqlite3_last_insert_rowid(db);
             for (std::size_t i = 0; i < p.parts.size(); ++i) {
@@ -2047,12 +2055,15 @@ std::uint64_t MetadataStore::analysisBytesOnDisk() const
     return total;
 }
 
-MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library)
+MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library,
+                                                       const std::string &stickFile)
 {
-    Stmt newest(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept FROM analyses "
-                      "WHERE track_id = ? AND library = ? ORDER BY seen_order DESC LIMIT 1");
+    Stmt newest(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept, stick_file "
+                      "FROM analyses WHERE track_id = ? AND library = ? "
+                      "ORDER BY (stick_file = ?) DESC, seen_order DESC LIMIT 1");
     newest.bindInt64(1, trackId);
     newest.bind(2, library);
+    newest.bind(3, stickFile);
     if (!newest.step()) {
         return {};
     }
@@ -2065,8 +2076,8 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
                                                                           const std::string &library)
 {
     std::vector<AnalysisLookup> history;
-    Stmt all(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept FROM analyses "
-                   "WHERE track_id = ? AND library = ? ORDER BY seen_order DESC");
+    Stmt all(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept, stick_file "
+                   "FROM analyses WHERE track_id = ? AND library = ? ORDER BY seen_order DESC");
     all.bindInt64(1, trackId);
     all.bind(2, library);
     while (all.step()) {
@@ -2075,15 +2086,15 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
     return history;
 }
 
-std::map<std::pair<std::int64_t, std::string>, MetadataStore::NewestAnalysis> MetadataStore::newestAnalyses()
+std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis> MetadataStore::newestAnalyses()
 {
-    std::map<std::pair<std::int64_t, std::string>, NewestAnalysis> newest;
+    std::map<AnalysisKey, NewestAnalysis> newest;
     Stmt all(m_db, "SELECT a.track_id, a.library, a.source_stamp, a.row_tempo, a.audio_bytes, p.name, p.sha, "
-                   "p.file_bytes FROM analyses a LEFT JOIN analysis_parts p ON p.analysis_id = a.id "
+                   "p.file_bytes, a.stick_file FROM analyses a LEFT JOIN analysis_parts p ON p.analysis_id = a.id "
                    "WHERE a.seen_order = (SELECT MAX(b.seen_order) FROM analyses b WHERE b.track_id = a.track_id "
-                   "AND b.library = a.library) ORDER BY a.id, p.name");
+                   "AND b.library = a.library AND b.stick_file = a.stick_file) ORDER BY a.id, p.name");
     while (all.step()) {
-        NewestAnalysis &one = newest[{all.columnInt64(0), all.columnText(1)}];
+        NewestAnalysis &one = newest[{all.columnInt64(0), all.columnText(1), all.columnText(8)}];
         one.sourceStamp = all.columnText(2);
         one.rowTempo.reset();
         if (!all.columnIsNull(3)) {
@@ -2095,6 +2106,11 @@ std::map<std::pair<std::int64_t, std::string>, MetadataStore::NewestAnalysis> Me
         }
     }
     return newest;
+}
+
+std::string MetadataStore::stickFileOf(const std::string &filePath, const fs::path &stickRoot)
+{
+    return stickRelativePath(filePath, stickRoot);
 }
 
 bool MetadataStore::partsOnDisk(const NewestAnalysis &newest) const

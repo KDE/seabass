@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <exception>
+#include <functional>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -67,18 +68,23 @@ std::string engineDatabase(const fs::path &engineLibraryDir)
     return pathToUtf8(engineLibraryDir / std::string(engine::Database2Dir) / std::string(engine::MainDbName));
 }
 
-// Seconds since 1970: the file clock's own epoch is the library's (2174
-// in libstdc++), so it is taken through the system clock, the way every
-// library allows.
+// Seconds since 1970, rounded down. Through the file clock's own
+// conversion to the system clock: one through two now()s lands a second
+// early on most calls, and the stamps compare seconds exactly.
 std::int64_t mtimeSeconds(const fs::path &path, std::error_code &ec)
 {
     const auto time = fs::last_write_time(path, ec);
     if (ec) {
         return 0;
     }
-    const auto system = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-        time - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-    return std::chrono::duration_cast<std::chrono::seconds>(system.time_since_epoch()).count();
+    const auto system = std::chrono::file_clock::to_sys(time);
+    return std::chrono::floor<std::chrono::seconds>(system).time_since_epoch().count();
+}
+
+std::function<void(const fs::path &)> &movedIntoPlaceHook()
+{
+    static std::function<void(const fs::path &)> hook;
+    return hook;
 }
 
 const rekordbox::AnlzRawSection *sectionOf(const rekordbox::AnlzFile &file, std::uint32_t fourcc)
@@ -145,39 +151,10 @@ bool anlzSetStampsMatch(const std::string &a, const std::string &b)
     if (a.empty() || b.empty()) {
         return false;
     }
-    std::istringstream left(a);
-    std::istringstream right(b);
-    std::string l;
-    std::string r;
-    while (true) {
-        const bool moreLeft = static_cast<bool>(std::getline(left, l));
-        const bool moreRight = static_cast<bool>(std::getline(right, r));
-        if (moreLeft != moreRight) {
-            return false;
-        }
-        if (!moreLeft) {
-            return true;
-        }
-        if (l.find(" ? ") != std::string::npos || r.find(" ? ") != std::string::npos) {
-            return false;  // a time not known is not a time that matches
-        }
-        if (l == r) {
-            continue;
-        }
-        std::istringstream ls(l);
-        std::istringstream rs(r);
-        std::string le, re, lsize, rsize, lpath, rpath;
-        std::int64_t lt = 0;
-        std::int64_t rt = 0;
-        if (!(ls >> le >> lsize >> lt) || !(rs >> re >> rsize >> rt)) {
-            return false;
-        }
-        std::getline(ls, lpath);
-        std::getline(rs, rpath);
-        if (le != re || lsize != rsize || lpath != rpath || std::abs(lt - rt) > 2) {
-            return false;
-        }
+    if (a.find(" ? ") != std::string::npos || b.find(" ? ") != std::string::npos) {
+        return false;  // a time not known is not a time that matches
     }
+    return a == b;
 }
 
 std::optional<BackedUpAnalysis> readAnlzAnalysisForBackup(const fs::path &pioneerRoot, const std::string &library,
@@ -505,6 +482,9 @@ bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::
         }
         staged[i].clear();
         moved.push_back(i);
+        if (movedIntoPlaceHook()) {
+            movedIntoPlaceHook()(file.path);
+        }
         std::optional<std::string> readBack;
         try {
             readBack = readIfThere(file.path);
@@ -552,6 +532,11 @@ bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::
         noteAnalysisFileWritten(pathToUtf8(files[i].path));
     }
     return true;
+}
+
+void setAnlzMovedIntoPlaceHookForTests(std::function<void(const fs::path &)> hook)
+{
+    movedIntoPlaceHook() = std::move(hook);
 }
 
 std::optional<std::int64_t> anlzGridTempo(const std::string &datBytes)

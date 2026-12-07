@@ -97,9 +97,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     if (fs::exists(engine::engineMainDatabasePath(stickRoot), ec)) {
         engineRows = std::make_unique<engine::EngineAnalysisRowAccess>(pathToUtf8(engine::engineMainDatabasePath(stickRoot)));
     }
-    const auto newest = SkipAnalysisFilesUnchangedSinceLastRun ? store.newestAnalyses()
-                                                               : std::map<std::pair<std::int64_t, std::string>,
-                                                                          MetadataStore::NewestAnalysis>{};
+    const auto newest = SkipAnalysisFilesUnchangedSinceLastRun
+                            ? store.newestAnalyses()
+                            : std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis>{};
 
     const auto note = [&](const std::string &what) { summary.problems.push_back(what); };
     std::optional<MetadataStore::AnalysisRun> run;
@@ -124,6 +124,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
             rows.push_back({track.format, track.sourceId, {}, track.analysisFile, track.bpm});
         }
         const std::uint64_t audioBytes = audioBytesOf(track);
+        // Two files of one song are one stored row: each is compared with,
+        // and keeps, records of its own.
+        const std::string stickFile = MetadataStore::stickFileOf(track.filePath, stickRoot);
         // One record per library: the first row of a library that has an
         // analysis is the track's in that library.
         std::set<std::string> done;
@@ -136,7 +139,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 continue;
             }
             const std::string who = row.format + " " + row.sourceId + " (" + track.filename + ")";
-            const auto last = newest.find({rowId, row.format});
+            const auto last = newest.find({rowId, row.format, stickFile});
             // The newest record, where its parts are all on disk; one with a
             // part gone or cut short is no reason to skip, and is named.
             const MetadataStore::NewestAnalysis *kept = nullptr;
@@ -188,17 +191,38 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 } else {
                     analysis = readAnlzAnalysisForBackup(pioneer, row.format, row.analysisFile, audioBytes, &error,
                                                          options.detailedWaveforms, &leftOut);
+                    if (options.afterSetRead) {
+                        options.afterSetRead(row.analysisFile);
+                    }
+                    // Read without the stick's lock (a save holds none for
+                    // readers): a set a save rewrote while it was read could be
+                    // half before and half after. Its stamp and its .DAT are
+                    // checked again, and a set that moved is kept next run.
+                    if (analysis) {
+                        std::string stampNow;
+                        try {
+                            stampNow = anlzSetStamp(pioneer, row.analysisFile, options.detailedWaveforms);
+                        } catch (const std::exception &) {
+                        }
+                        const auto datRead = analysis->anlzFiles.find("DAT");
+                        if (stampNow != stamp || datRead == analysis->anlzFiles.end()
+                            || hashing::toHex(hashing::Sha256::of(datRead->second)) != shaOfFile(dat)) {
+                            summary.changedWhileRead++;
+                            note(who + ": changed on the stick while it was read: kept on the next run");
+                            continue;
+                        }
+                    }
                     if (analysis && leftOut.empty()) {
                         readHere.emplace(setKey, *analysis);
                     }
                 }
+                // A file left out is named on the run that reads it. Its
+                // stamp is kept all the same: the next run compares the same
+                // files and skips them, so a damaged .EXT does not keep a
+                // Save pending; one rewritten since is read again.
                 for (const std::string &part : leftOut) {
                     summary.partsLeftOut++;
                     note(who + ": left out " + part);
-                }
-                if (!leftOut.empty()) {
-                    // Read again next time: what was left out may read then.
-                    stamp.clear();
                 }
                 if (analysis) {
                     analysis->rowTempo = tempoOf(row.bpm);
@@ -225,6 +249,16 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 }
                 damagedRecord();
                 analysis = readEngineAnalysisForBackup(*engineRows, engineDir, id, audioBytes, &error);
+                if (analysis) {
+                    // Checked again, as a rekordbox set is: a row a save
+                    // rewrote while it was read is kept next run.
+                    std::string again;
+                    if (engineAnalysisStamp(*engineRows, engineDir, id, &again) != stamp) {
+                        summary.changedWhileRead++;
+                        note(who + ": changed on the stick while it was read: kept on the next run");
+                        continue;
+                    }
+                }
             } else {
                 continue;
             }
@@ -235,6 +269,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 }
                 continue;
             }
+            analysis->stickFile = stickFile;
             done.insert(row.format);
             summary.analysesRead++;
             toKeep = true;

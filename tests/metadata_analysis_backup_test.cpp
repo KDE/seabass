@@ -58,9 +58,17 @@
 //    and will name, and a run whose part a sweep took leaves its record
 //    out; a restore's leftovers beside a set taken away, and one cut short
 //    refused.
+// 7. The third review's cases: two files of one song (one stored row)
+//    each keep and get back their own analysis, nothing pending after one
+//    Save; a damaged .EXT, or one over the limit, pends no Save; a file's
+//    time reads its whole second; the time compared exactly; the audio
+//    size decides a skip; a set that changed while it was read is not
+//    kept; a sweep checks again under the lock; a file changed since a
+//    restore read it, or one that does not read back, fails the write.
 
 #include <sqlite3.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -667,6 +675,42 @@ void reviewAnlzCases(const Stick &s, const std::string &library, const TwoRows &
         writeSet(s, path, originalSet);
     }
 
+    // R3 (third review). A file that changed since the restore read it is
+    // refused before anything moves.
+    {
+        replaceAnlzAnalysis(s, path, otherPath);
+        const auto plan = local::planAnlzPutBack(s.pioneer, path, kept, true);
+        require(plan.refusal.empty() && !plan.files.empty(), library + ": planned");
+        // The DJ's player writes the .DAT between the plan and the write.
+        const fs::path dat = anlzFile(s, path, "DAT");
+        std::string meanwhile = readFile(dat);
+        meanwhile[meanwhile.size() - 1] = static_cast<char>(meanwhile[meanwhile.size() - 1] ^ 0x01);
+        replaceFile(dat, meanwhile);
+        const auto before = setOnStick(s, path);
+        const bool wrote = local::writeAnlzFilesAllOrNothing(plan.files, &error);
+        check(!wrote && error.find("changed since") != std::string::npos && setOnStick(s, path) == before,
+              library + ": a file changed since the restore read it is refused, nothing written (" + error + ")");
+        writeSet(s, path, originalSet);
+    }
+
+    // R2 (third review). A file that does not read back as written once in
+    // place: the write fails and every file moved is put back.
+    {
+        replaceAnlzAnalysis(s, path, otherPath);
+        const auto before = setOnStick(s, path);
+        local::setAnlzMovedIntoPlaceHookForTests([](const fs::path &moved) {
+            if (moved.extension() == ".EXT") {
+                std::ofstream(moved, std::ios::binary | std::ios::app) << "written over";
+            }
+        });
+        const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error);
+        local::setAnlzMovedIntoPlaceHookForTests({});
+        check(!back && error.find("does not read back") != std::string::npos,
+              library + ": a file that does not read back as written fails the write (" + error + ")");
+        check(setOnStick(s, path) == before, library + ": and the files moved are put back");
+        writeSet(s, path, originalSet);
+    }
+
     // 11. A path that is not a .DAT names no set.
     {
         bool threw = false;
@@ -830,6 +874,59 @@ void storeCases(const Stick &s, const domain::Track &track, const local::BackedU
             }
         }
     }
+    // B4 (third review). A sweep that listed a part as unnamed, and then
+    // waits for the write lock while another handle names it, checks
+    // again under the lock and keeps it.
+    {
+        const StoredRow row = storeTrack(s, track, "sweep-recheck");
+        local::MetadataStore store(row.databasePath);
+        local::BackedUpAnalysis orphan = kept;
+        orphan.anlzFiles = {{"DAT", kept.anlzFiles.at("DAT") + "named meanwhile"}};
+        store.storeAnalysis(row.id, orphan);
+        check(sqlExec(row.databasePath, "DELETE FROM analysis_parts; DELETE FROM analyses"),
+              "store: the record taken away, its part left");
+        const std::string sha =
+            infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(orphan.anlzFiles.at("DAT")));
+        const fs::path part = store.analysisDir() / sha.substr(0, 2) / (sha + ".z");
+        if (require(fs::exists(part), "store: the unnamed part is on disk")) {
+            fs::last_write_time(part, fs::file_time_type::clock::now() - std::chrono::hours(2));
+            const auto size = fs::file_size(part);
+            std::atomic<bool> holding{false};
+            std::atomic<bool> ok{true};
+            // Another process naming the part: inside its own write
+            // transaction, committed only after the sweep has listed it.
+            std::thread other([&]() {
+                sqlite3 *db = nullptr;
+                if (sqlite3_open_v2(pathToUtf8(row.databasePath).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
+                    ok = false;
+                    holding = true;
+                    sqlite3_close(db);
+                    return;
+                }
+                sqlite3_busy_timeout(db, 5000);
+                const std::string insert =
+                    "BEGIN IMMEDIATE; INSERT INTO analyses (track_id, library, content_sha, first_seen, last_seen, "
+                    "seen_order) VALUES (" + std::to_string(row.id) + ", 'rekordbox', 'x', 'now', 'now', 1); "
+                    "INSERT INTO analysis_parts (analysis_id, name, sha, file_bytes) VALUES (last_insert_rowid(), "
+                    "'DAT', '" + sha + "', " + std::to_string(size) + ");";
+                ok = sqlite3_exec(db, insert.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+                holding = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                ok = ok && sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
+                sqlite3_close(db);
+            });
+            while (!holding) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            const int swept = store.sweepAnalysisParts();
+            other.join();
+            check(ok, "store: the other handle named the part");
+            check(swept == 0 && fs::exists(part),
+                  "store: a part named while the sweep waited for the lock is kept (" + std::to_string(swept)
+                      + " swept)");
+        }
+    }
+
     // 1. A store as an older Seabass writes it (schema 4, no analyses
     // tables) gains the tables, its rows intact, its version kept.
     {
@@ -855,6 +952,148 @@ void storeCases(const Stick &s, const domain::Track &track, const local::BackedU
         check(beside == 0, "store: nothing moved aside");
     }
     (void)name;
+}
+
+// The third review's run cases (#149).
+void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
+{
+    application::NullProgressReporter progress;
+    application::CancellationToken cancel;
+    local::AnalysisBackupOptions options;
+    local::AnalysisBackupOptions counting;
+    counting.countOnly = true;
+    const std::string &path = pick.track.analysisFile;
+
+    // 1. Two files of one song (the same file in two folders) are one
+    //    stored row, each with its own analysis files: one Save keeps both,
+    //    nothing is pending after it, and each gets its own back.
+    {
+        domain::Track a = pick.track;
+        a.filePath = pathToUtf8(s.root / "Contents" / "copy-a" / "song.mp3");
+        a.catalogRows = {{local::AnalysisLibraryRekordbox, a.sourceId, {}, pick.track.analysisFile, 120.0}};
+        domain::Track b = a;
+        b.filePath = pathToUtf8(s.root / "Contents" / "copy-b" / "song.mp3");
+        b.catalogRows = {{local::AnalysisLibraryRekordbox, pick.other.sourceId, {}, pick.other.analysisFile, 120.0}};
+        const StoredRow row = storeTrack(s, a, "two-copies");
+        local::MetadataStore store(row.databasePath);
+        const std::vector<std::int64_t> ids{row.id, row.id};
+        auto summary = local::backUpAnalyses(store, {a, b}, ids, s.root, options, progress, cancel);
+        check(summary.analysesAdded == 2, "copies: one Save keeps both (" + std::to_string(summary.analysesAdded) + ")");
+        for (int round = 2; round <= 4; ++round) {
+            summary = local::backUpAnalyses(store, {a, b}, ids, s.root, counting, progress, cancel);
+            check(summary.tracksToKeep == 0, "copies: round " + std::to_string(round) + ": nothing pending ("
+                                                 + std::to_string(summary.tracksToKeep) + ")");
+            summary = local::backUpAnalyses(store, {a, b}, ids, s.root, options, progress, cancel);
+            check(summary.analysesRead == 0 && summary.analysesUnchanged == 2,
+                  "copies: round " + std::to_string(round) + ": both skipped (" + std::to_string(summary.analysesRead)
+                      + " read)");
+        }
+        const auto ofA = store.analysisFor(row.id, local::AnalysisLibraryRekordbox,
+                                           local::MetadataStore::stickFileOf(a.filePath, s.root));
+        const auto ofB = store.analysisFor(row.id, local::AnalysisLibraryRekordbox,
+                                           local::MetadataStore::stickFileOf(b.filePath, s.root));
+        check(ofA.status == found() && setOf(ofA.analysis) == setOnStick(s, pick.track.analysisFile),
+              "copies: the first copy's restore gives its own analysis");
+        check(ofB.status == found() && setOf(ofB.analysis) == setOnStick(s, pick.other.analysisFile),
+              "copies: and the second copy's its own");
+    }
+
+    // 2. A damaged .EXT, and one over the part limit: left out and named
+    //    once, and no Save pending after (three rounds).
+    for (const bool overLimit : {false, true}) {
+        const std::string what = overLimit ? "an .EXT over the limit" : "a damaged .EXT";
+        const fs::path ext = anlzFile(s, path, "EXT");
+        const std::string extBytes = readFile(ext);
+        if (overLimit) {
+            std::error_code ec;
+            fs::remove(ext, ec);
+            { std::ofstream(ext, std::ios::binary); }
+            fs::resize_file(ext, local::AnalysisPartLimit + 1, ec);
+        } else {
+            replaceFile(ext, "not an analysis file");
+        }
+        domain::Track track = pick.track;
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        const StoredRow row = storeTrack(s, track, overLimit ? "ext-over-limit" : "ext-damaged");
+        local::MetadataStore store(row.databasePath);
+        auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        check(summary.analysesAdded == 1 && summary.partsLeftOut == 1 && !summary.problems.empty(),
+              "left out: " + what + " is left out and named, the rest kept");
+        for (int round = 2; round <= 3; ++round) {
+            summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, counting, progress, cancel);
+            check(summary.tracksToKeep == 0, "left out: " + what + ", round " + std::to_string(round)
+                                                 + ": the scan counts 0 (" + std::to_string(summary.tracksToKeep) + ")");
+            summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            check(summary.analysesRead == 0 && summary.analysesUnchanged == 1,
+                  "left out: " + what + ", round " + std::to_string(round) + ": skipped");
+        }
+        replaceFile(ext, extBytes);
+    }
+
+    // 4. A file's time at a whole second T reads T, every time.
+    {
+        const fs::path ext = anlzFile(s, path, "EXT");
+        ownCopy(ext);
+        const std::int64_t t = 1'750'000'000;
+        fs::last_write_time(ext, std::chrono::time_point_cast<fs::file_time_type::duration>(
+                                     std::chrono::file_clock::from_sys(std::chrono::sys_seconds(std::chrono::seconds(t)))));
+        int wrong = 0;
+        std::string seen;
+        for (int i = 0; i < 1000; ++i) {
+            seen = local::anlzSetStamp(s.pioneer, path, true);
+            wrong += seen.find(" " + std::to_string(t) + " ") == std::string::npos ? 1 : 0;
+        }
+        check(wrong == 0, "stamp: a file written at second " + std::to_string(t) + " reads that second ("
+                              + std::to_string(wrong) + " of 1000 did not: " + seen + ")");
+    }
+
+    // B11. The audio file another size than when kept: kept again.
+    {
+        domain::Track track = pick.track;
+        track.filePath = pathToUtf8(s.root / "Contents" / "sized" / "song.mp3");
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        fs::create_directories(s.root / "Contents" / "sized");
+        std::ofstream(pathFromUtf8(track.filePath), std::ios::binary | std::ios::trunc) << std::string(1000, 'a');
+        const StoredRow row = storeTrack(s, track, "audio-size-run");
+        local::MetadataStore store(row.databasePath);
+        auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        check(summary.analysesAdded == 1, "audio size: kept");
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, counting, progress, cancel);
+        check(summary.tracksToKeep == 0, "audio size: unchanged, nothing to keep");
+        std::ofstream(pathFromUtf8(track.filePath), std::ios::binary | std::ios::app) << std::string(500, 'b');
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, counting, progress, cancel);
+        check(summary.tracksToKeep == 1, "audio size: the audio file grown since is counted to keep ("
+                                             + std::to_string(summary.tracksToKeep) + ")");
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        check(summary.analysesAdded == 1
+                  && store.analysisFor(row.id, local::AnalysisLibraryRekordbox).analysis.audioBytes == 1500,
+              "audio size: and kept again, for the new size");
+    }
+
+    // 6. A set that changes while it is read (a save writing it then) is
+    //    not kept as a mix of before and after: named, kept next run.
+    {
+        domain::Track track = pick.track;
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        const StoredRow row = storeTrack(s, track, "changed-while-read");
+        local::MetadataStore store(row.databasePath);
+        const fs::path ext = anlzFile(s, path, "EXT");
+        const std::string extBytes = readFile(ext);
+        local::AnalysisBackupOptions racing = options;
+        racing.afterSetRead = [&](const std::string &) {
+            std::string other = extBytes;
+            other += "a save wrote it";
+            replaceFile(ext, other);
+        };
+        auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, racing, progress, cancel);
+        check(summary.changedWhileRead == 1 && summary.analysesAdded == 0 && !summary.problems.empty()
+                  && summary.problems.back().find("while it was read") != std::string::npos,
+              "changed while read: not kept, named (" + std::to_string(summary.changedWhileRead) + ", "
+                  + std::to_string(summary.analysesAdded) + " added)");
+        replaceFile(ext, extBytes);
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        check(summary.changedWhileRead == 0 && summary.analysesAdded == 1, "changed while read: kept on the next run");
+    }
 }
 
 // backUpAnalyses(): a track whose OneLibrary row names other analysis
@@ -898,11 +1137,15 @@ void runCases(const Stick &s, const TwoRows &pick)
     summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
     check(summary.analysesRead == 1 && summary.analysesUnchanged == 1 && summary.analysesAdded == 0,
           "run: an .EXT touched since is read again, and is no new record");
+    // 5 (third review). The time is compared exactly: an .EXT rewritten at
+    // the same size a second later is another .EXT, read again.
     fs::last_write_time(ext0, fs::last_write_time(ext0) + std::chrono::seconds(1));
     summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
-    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0,
-          "run: a time within FAT's 2 s of the last run's is the same time (" + std::to_string(summary.analysesUnchanged)
+    check(summary.analysesRead == 1 && summary.analysesUnchanged == 1,
+          "run: an .EXT a second newer than the last run's is read again (" + std::to_string(summary.analysesUnchanged)
               + " unchanged, " + std::to_string(summary.analysesRead) + " read)");
+    summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0, "run: and the next run skips it");
     // 5b. The .DAT is read every run: one touched but the same is not read
     // again; one changed at the same size and time (a player without a
     // clock) is.
@@ -1129,6 +1372,7 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
     if (library == local::AnalysisLibraryRekordbox) {
         storeCases(s, track, *kept);
         runCases(s, *pick);
+        thirdReviewRunCases(s, *pick);
     }
 }
 

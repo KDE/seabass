@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -77,9 +78,10 @@ inline constexpr bool RestoreRowTempoOnlyWhereItFollowsTheGrid = true;
 //   are all still on disk at their size.
 //   - rekordbox and OneLibrary: the .DAT (small) is read every run and
 //     compared with the record's; the .EXT and .2EX are read again only
-//     where one's path, size or modification time changed (the time
-//     within FAT's 2 s; a player without a clock writes a fixed time, but
-//     it rewrites the .DAT with any change it makes).
+//     where one's path, size or modification time changed (the time to
+//     the second, exactly; a player without a clock writes a fixed time,
+//     but it rewrites the .DAT with any change it makes). Each copy of a
+//     song on the stick is compared with its own record (stickFile).
 //   - Engine: the row's analysis columns, its mark and its overview
 //     file's size and time, as one fingerprint (engineAnalysisStamp()).
 inline constexpr bool SkipAnalysisFilesUnchangedSinceLastRun = true;
@@ -124,6 +126,12 @@ struct BackedUpAnalysis
     // detailed waveforms turned off (Q1), or one that could not be read
     // (F). A restore leaves those as the stick has them.
     std::vector<std::string> partsNotKept;
+    // The audio file the analysis was read for, by its place on the stick
+    // (MetadataStore::stickFileOf(): "Contents/..."), empty where not known.
+    // Two files of one song (the same file in two folders, an MP3 and a
+    // WAV of it) are one stored row: each keeps records of its own, and
+    // each is compared with and put back from its own.
+    std::string stickFile;
 
     friend bool operator==(const BackedUpAnalysis &, const BackedUpAnalysis &) = default;
 };
@@ -142,8 +150,10 @@ std::filesystem::path anlzSetFile(const std::filesystem::path &pioneerRoot, cons
 // is false. Not the .DAT: that one is read every run.
 std::string anlzSetStamp(const std::filesystem::path &pioneerRoot, const std::string &analyzePath,
                          bool detailedWaveforms);
-// Whether two stamps name the same files, of the same sizes, modified
-// within FAT's 2 s of each other.
+// Whether two stamps name the same files, of the same sizes, modified at
+// the same second. Exactly: a tolerance would let an .EXT rewritten at the
+// same size within it pass for the one kept. A time not known matches
+// nothing.
 bool anlzSetStampsMatch(const std::string &a, const std::string &b);
 
 // The analysis files `analyzePath` names under `pioneerRoot`. nullopt
@@ -226,6 +236,10 @@ AnlzPutBackPlan planAnlzPutBack(const std::filesystem::path &pioneerRoot, const 
 // putting a file back failed too, *error says which, and that the save's
 // rollback from its backup puts it back.
 bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::string *error);
+// For tests only: called with each file writeAnlzFilesAllOrNothing() has
+// just moved into place, before it is read back (a test changes it there).
+// Empty to clear.
+void setAnlzMovedIntoPlaceHookForTests(std::function<void(const std::filesystem::path &)> hook);
 
 // The first beat's tempo, in hundredths of a BPM, of the grid in a .DAT's
 // bytes; nullopt where it has none.

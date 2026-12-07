@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,10 @@ struct AnalysisBackupOptions
     // store, writes nothing. What a scan asks, so a Save is there to press
     // when only analyses changed.
     bool countOnly = false;
+    // Called with a rekordbox or OneLibrary set's analysis path after the
+    // set is read and before it is checked again: a test changes the set
+    // there, as a save running at that moment would.
+    std::function<void(const std::string &analyzePath)> afterSetRead;
 };
 
 struct AnalysisBackupSummary
@@ -62,6 +67,9 @@ struct AnalysisBackupSummary
     std::uint64_t bytesAdded = 0;
     // A library's analysis that could not be read: it is left out.
     int unreadable = 0;
+    // An analysis that changed on the stick while it was read (a save
+    // writing it then): not kept this run, read again on the next.
+    int changedWhileRead = 0;
     // Every problem above, one line each naming the track and the library
     // (unreadable, parts left out, damaged records, records left out),
     // for the log and the page's summary.
