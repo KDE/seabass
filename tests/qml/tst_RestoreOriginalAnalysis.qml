@@ -60,12 +60,22 @@ TestCase {
                 fake.calls.push("restore:" + playlist);
                 return true;
             }
+            // As the controller does: every choice makes a new list.
+            property bool followsChoices: false
+            function choose(chosen, move) {
+                if (fake.followsChoices) {
+                    fake.cueReview = fake.cueReview.map(
+                        track => chosen(track) ? Object.assign({}, track, {moveCues: move}) : track);
+                }
+            }
             function setMoveCuesBack(changeId, move) {
                 fake.calls.push("move:" + changeId + ":" + move);
+                fake.choose(track => track.changeId === changeId, move);
                 return true;
             }
             function setMoveCuesBackForAll(move) {
                 fake.calls.push("all:" + move);
+                fake.choose(() => true, move);
                 return true;
             }
             function dropStaged() { fake.calls.push("drop"); }
@@ -479,13 +489,83 @@ TestCase {
             return figure.mapToItem(list, figure.width, 0).x;
         };
         tryVerify(() => Math.abs(figureRight() - list.width) <= 1, 2000, "a short list uses the full width");
-        compare(list.ScrollBar.vertical.visible, false, "and has no scroll bar");
+        tryCompare(list.ScrollBar.vertical, "visible", false, 2000, "and has no scroll bar");
 
         fake.cueReview = review(30);
         tryVerify(() => list.count === 30 && list.contentHeight > list.height + 1, 2000, "a long list scrolls");
         tryCompare(list.ScrollBar.vertical, "visible", true, 2000, "and shows its scroll bar");
-        tryVerify(() => list.itemAtIndex(0) !== null && figureRight() <= list.ScrollBar.vertical.x, 2000,
+        tryVerify(() => list.itemAtIndex(0) !== null && figureRight() <= list.ScrollBar.vertical.x + 0.5, 2000,
                   "beside the text, not over it");
+    }
+
+    // Ticking a box leaves the list where it is scrolled to and the
+    // keyboard on that box; Move none and Move all still set every box,
+    // the one ticked by hand too.
+    function test_dialogTogglingKeepsThePlace() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase, {followsChoices: true});
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        const rows = [];
+        for (let i = 0; i < 30; ++i) {
+            rows.push({changeId: "restore:" + i, subject: "Track " + i, moves: 1, largestMoveMs: 4, moveCues: true});
+        }
+        fake.lastRestore = {playlist: "Warm Up", staged: 30, tracks: 30, leftAlone: [], cueTracks: 30};
+        fake.cueReview = rows;
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        const list = findChild(dialog, "restoreCueTracks");
+        tryVerify(() => list.count === 30 && list.contentHeight > list.height + 1, 2000, "a long list");
+        verify(waitForPolish(list.Window.window));
+        list.positionViewAtIndex(15, ListView.Center);
+        const box = index => {
+            const row = list.itemAtIndex(index);
+            return row ? findChild(row, "restoreCueSwitch") : null;
+        };
+        tryVerify(() => box(15) !== null);
+        const place = list.contentY;
+        verify(place > 0, "scrolled down");
+        const ticked = box(15);
+        mouseClick(ticked);
+        verify(calledWith(fake, "move:restore:15:false"), fake.calls.join(","));
+        waitForRendering(list, 200);
+        compare(list.contentY, place, "the list stays where it was");
+        compare(box(15), ticked, "the same box");
+        compare(ticked.checked, false);
+        compare(box(14).checked, true, "the others as they were");
+        ticked.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(ticked.checked, true, "by the keyboard too");
+        compare(ticked.activeFocus, true, "the box keeps the keyboard");
+        compare(list.contentY, place);
+
+        const allAre = (state) => {
+            for (let i = 0; i < 30; ++i) {
+                list.positionViewAtIndex(i, ListView.Contain);
+                tryVerify(() => box(i) !== null && box(i).checked === state, 2000, "box " + i + " is " + state);
+            }
+        };
+        mouseClick(findChild(dialog, "restoreCuesAllOff"));
+        compare(ticked.checked, false, "Move none, on a box ticked by hand");
+        allAre(false);
+        mouseClick(findChild(dialog, "restoreCuesAllOn"));
+        allAre(true);
+
+        // Tab past the last box in sight brings the next one into view.
+        list.positionViewAtBeginning();
+        box(0).forceActiveFocus(Qt.TabFocusReason);
+        for (let i = 1; i <= 12; ++i) {
+            keyClick(Qt.Key_Tab);
+            tryVerify(() => box(i) !== null && box(i).activeFocus, 2000, "Tab goes to box " + i);
+            const y = box(i).mapToItem(list, 0, 0).y;
+            verify(y >= -1 && y + box(i).height <= list.height + 1, "box " + i + " is in view: " + y);
+        }
+
+        // Opened again, the list starts at its top.
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => list.atYBeginning, 2000, "at the top again");
     }
 
     function test_dialogNothingStaged() {

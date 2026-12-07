@@ -57,6 +57,7 @@ SeabassDialog {
         }
     }
 
+    onAboutToShow: cueTrackList.positionViewAtBeginning()
     severity: staged > 0 || alreadyStaged > 0 ? SeabassDialog.Info : SeabassDialog.Warning
     title: qsTr("Restore original analysis")
     headline: refused ? refusal
@@ -156,10 +157,15 @@ SeabassDialog {
         interactive: contentHeight > height
         spacing: Theme.rowSpacing
         ScrollBar.vertical: BigScrollBar {}
-        model: dialog.tracks
+        // The number of tracks, not the list: every choice makes a new
+        // list, which would rebuild the rows, send the view back to the
+        // top and take the keyboard off the box just ticked.
+        model: dialog.tracks.length
         delegate: ColumnLayout {
             id: track
-            required property var modelData
+            required property int index
+            readonly property var modelData: dialog.tracks[index]
+                ?? ({changeId: "", subject: "", moves: 0, largestMoveMs: 0, moveCues: false})
             readonly property string cannotMove: modelData.cannotMove ?? ""
             width: ListView.view.width
             spacing: 0
@@ -172,6 +178,13 @@ SeabassDialog {
                     enabled: track.cannotMove.length === 0
                     checked: track.modelData.moveCues
                     onToggled: dialog.controller.setMoveCuesBack(track.modelData.changeId, checked)
+                    onActiveFocusChanged: {
+                        // Not while opening, which hands the focus back to the
+                        // box that had it last.
+                        if (activeFocus && dialog.opened && focusReason !== Qt.MouseFocusReason) {
+                            cueTrackList.positionViewAtIndex(track.index, ListView.Contain);
+                        }
+                    }
                 }
                 Label {
                     Layout.fillWidth: true
