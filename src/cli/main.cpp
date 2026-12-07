@@ -58,6 +58,7 @@
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
 #include "infrastructure/local/analysis_file_facts.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
+#include "infrastructure/local/cue_origins_record.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/local/engine_update_stick_facts.hpp"
@@ -2101,6 +2102,71 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             rekordboxLogOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(seabass::pathFromUtf8(rekordboxRootDir))));
         }
 
+        // Where each target's cues were first (#192): its record's file,
+        // backed up with the sync (noted absent when there is none yet, so
+        // a restore takes the new one away). A folder in its place is not
+        // backed up: the track's record is refused below, and the track
+        // left alone.
+        namespace origins = seabass::infrastructure::local;
+        const auto originsFileOf = [](const std::string &catalogPath, const seabass::domain::Track &target) {
+            const std::string file = origins::cueOriginsFileOf(catalogPath, target);
+            std::error_code ec;
+            const auto type = file.empty() ? std::filesystem::file_type::none
+                                           : std::filesystem::symlink_status(seabass::pathFromUtf8(file), ec).type();
+            return type == std::filesystem::file_type::regular || type == std::filesystem::file_type::not_found
+                ? file
+                : std::string();
+        };
+        std::set<std::string> rekordboxOrigins;
+        for (const auto *targets : {&toRekordbox, &toOneLibrary}) {
+            for (const auto *plan : *targets) {
+                if (const std::string file = originsFileOf(*resolved.rekordboxPath, *targetOf(*plan)); !file.empty()) {
+                    rekordboxOrigins.insert(file);
+                }
+            }
+        }
+        std::set<std::string> engineOrigins;
+        for (const auto *plan : toEngine) {
+            if (const std::string file = originsFileOf(*resolved.enginePath, *targetOf(*plan)); !file.empty()) {
+                engineOrigins.insert(file);
+            }
+        }
+        // The files of `wanted` there now (to back up) and not (to note
+        // absent in the backup's record).
+        const auto splitByPresence = [](const std::set<std::string> &wanted, std::set<std::string> &present,
+                                        std::vector<std::string> &absent) {
+            for (const std::string &file : wanted) {
+                std::error_code ec;
+                if (std::filesystem::exists(seabass::pathFromUtf8(file), ec)) {
+                    present.insert(file);
+                } else {
+                    absent.push_back(file);
+                }
+            }
+        };
+
+        // A track's record of where its cues were first, written just
+        // before its cues: a track whose record cannot be written (read,
+        // damaged, a folder in its place) is left alone, nothing of it
+        // written.
+        size_t leftAloneForOrigins = 0;
+        const auto recordOrLeaveAlone = [&](const std::string &catalogPath, const seabass::domain::Track &target,
+                                            const std::vector<seabass::domain::CuePoint> &before,
+                                            const std::vector<seabass::domain::CuePoint> &after,
+                                            seabass::infrastructure::logging::FileOperationLog &log) {
+            try {
+                origins::recordCueMovesNow(catalogPath, target, before, after, "sync");
+                return true;
+            } catch (const std::exception &e) {
+                ++leftAloneForOrigins;
+                Console::warn("left \"" + target.filename + "\" alone: where its cue points were first could not be "
+                              "recorded: " + e.what());
+                log.record("sync: left " + target.format + " track id=" + target.sourceId
+                           + " alone: its cue origins could not be recorded: " + e.what());
+                return false;
+            }
+        };
+
         // Everything this sync will overwrite, resolved before a single
         // byte is written, and backed up as ONE record per stick rather
         // than one per file. The CLI used to call backup() inside the write
@@ -2135,9 +2201,14 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             }
         }
 
-        if (!rekordboxFiles.empty()) {
+        std::vector<std::string> rekordboxOriginsAbsent;
+        splitByPresence(rekordboxOrigins, rekordboxFiles, rekordboxOriginsAbsent);
+        if (!rekordboxFiles.empty() || !rekordboxOriginsAbsent.empty()) {
             auto record = rekordboxBackupStoreOpt->backup(
                 std::vector<std::string>(rekordboxFiles.begin(), rekordboxFiles.end()), "sync");
+            if (!rekordboxOriginsAbsent.empty()) {
+                rekordboxBackupStoreOpt->recordAbsent(record.id, rekordboxOriginsAbsent);
+            }
             Console::info("");
             Console::info("backed up " + std::to_string(rekordboxFiles.size()) + " file(s) to " + record.path);
             rekordboxLogOpt->record("sync: backed up " + std::to_string(rekordboxFiles.size())
@@ -2145,17 +2216,42 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         }
 
         size_t engineCuesCopied = 0;
+        size_t engineSynced = 0;
         int engineMemoryCuesInLeadIn = 0;
         int engineLoopsInLeadIn = 0;
         if (!toEngine.empty()) {
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(*resolved.enginePath);
-            auto record = engineBackupStoreOpt->backup({engineDbFile}, "sync");
+            std::set<std::string> engineFiles{engineDbFile};
+            std::vector<std::string> engineOriginsAbsent;
+            splitByPresence(engineOrigins, engineFiles, engineOriginsAbsent);
+            auto record = engineBackupStoreOpt->backup(std::vector<std::string>(engineFiles.begin(), engineFiles.end()),
+                                                       "sync");
+            if (!engineOriginsAbsent.empty()) {
+                engineBackupStoreOpt->recordAbsent(record.id, engineOriginsAbsent);
+            }
             Console::info("");
             Console::info("backed up Engine to " + record.path);
             engineLogOpt->record("sync: backed up before cross-format sync -> " + record.path);
 
             for (const auto *plan : toEngine) {
-                writer.writeHotCues(targetOf(*plan)->sourceId, plan->cuesToApply);
+                const auto *target = targetOf(*plan);
+                // The record holds Engine's cues as Engine stores them;
+                // the writer takes the file's shift off what it is given.
+                const auto stored = writer.storedCues(target->sourceId);
+                if (!stored) {
+                    ++leftAloneForOrigins;
+                    Console::warn("left \"" + target->filename + "\" alone: its Engine row is not there");
+                    engineLogOpt->record("sync: left engine track id=" + target->sourceId + " alone: no such row");
+                    continue;
+                }
+                if (!recordOrLeaveAlone(*resolved.enginePath, *target, *stored,
+                                        origins::onEngineTimeline(plan->cuesToApply,
+                                                                  writer.cueTimelineShiftMs(target->sourceId)),
+                                        *engineLogOpt)) {
+                    continue;
+                }
+                writer.writeHotCues(target->sourceId, plan->cuesToApply);
+                ++engineSynced;
                 engineCuesCopied += plan->cuesToApply.size();
                 engineLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) +
                                   ") from rekordbox track \"" + plan->match.trackA.title +
@@ -2211,6 +2307,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                         leaveAlone(*target, why);
                         continue;
                     }
+                }
+                if (!recordOrLeaveAlone(*resolved.rekordboxPath, *target, target->cues, plan->cuesToApply,
+                                        *rekordboxLogOpt)) {
+                    continue;
                 }
                 writer.writeHotCues(target->sourceId, plan->cuesToApply);
                 rekordboxCuesCopied += plan->cuesToApply.size();
@@ -2270,6 +2370,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                     continue;
                 }
                 const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(target->sourceId));
+                if (!recordOrLeaveAlone(*resolved.rekordboxPath, *target, target->cues, plan->cuesToApply,
+                                        *rekordboxLogOpt)) {
+                    continue;
+                }
                 const size_t readBacksBefore = writer.unmadeReadBacks().size();
                 try {
                     writer.writeCuesForContents(rows, plan->cuesToApply);
@@ -2302,7 +2406,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         Console::info("");
         Console::heading("sync summary");
         if (!toEngine.empty()) {
-            Console::info("  synced " + std::to_string(toEngine.size()) + " track(s) to Engine: copied " +
+            Console::info("  synced " + std::to_string(engineSynced) + " track(s) to Engine: copied " +
                            std::to_string(engineCuesCopied) + " cue(s) total");
             if (engineMemoryCuesInLeadIn > 0) {
                 Console::warn("  left out " + std::to_string(engineMemoryCuesInLeadIn)
@@ -2337,6 +2441,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         if (leftAloneAsUnknown > 0) {
             Console::warn("  left " + std::to_string(leftAloneAsUnknown) + " track(s) alone: sync cannot tell which "
                           "OneLibrary row their cue points belong to");
+        }
+        if (leftAloneForOrigins > 0) {
+            Console::warn("  left " + std::to_string(leftAloneForOrigins) + " track(s) alone: where their cue points "
+                          "were first could not be recorded");
         }
     } catch (const std::exception &e) {
         Console::error(e.what());

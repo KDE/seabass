@@ -54,6 +54,7 @@
 #include <QString>
 
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -99,6 +100,9 @@
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
+
+// After the project headers: sqlcipher_dyn.hpp names SQLITE_OK itself.
+#include <sqlite3.h>
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -1427,6 +1431,107 @@ void cleanupRecords()
     });
 }
 
+// ---- the command line's sync ----------------------------------------------
+
+// The fixture's file whose Engine hot cue Sync moves onto rekordbox's.
+const char *const CliFile = "beats-B-lavc-44100.mp3";
+
+std::optional<Track> engineRowOf(const Stick &stick, const std::string &file)
+{
+    infrastructure::engine::LibdjinteropEngineReader reader(stick.engine());
+    reader.setCorrectMp3CueTiming(false);
+    return rowOf(reader.readAll(), file);
+}
+
+// Every Engine row but CliFile's taken away: Sync plans that one track
+// onto Engine and nothing onto rekordbox (whose other rows name analysis
+// files that are not on the fixture, which a copy onto them cannot write).
+std::optional<Track> onlyCliFileOnEngine(const Stick &stick)
+{
+    const std::optional<Track> row = engineRowOf(stick, CliFile);
+    if (!row) {
+        return std::nullopt;
+    }
+    sqlite3 *db = nullptr;
+    const std::string mdb = pathToUtf8(stick.root / "Engine Library" / "Database2" / "m.db");
+    if (sqlite3_open(mdb.c_str(), &db) != SQLITE_OK) {
+        sqlite3_close(db);
+        return std::nullopt;
+    }
+    const std::string sql = "DELETE FROM Track WHERE id != " + row->sourceId + ";";
+    const bool ok = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+    sqlite3_close(db);
+    return ok ? row : std::nullopt;
+}
+
+int lastExit = -1;
+
+std::string runCli(const Stick &stick, const std::string &name)
+{
+    const fs::path out = stick.root.parent_path() / (name + ".txt");
+    const std::string line = std::string("SEABASS_IGNORE_REMOVABLE_MEDIA=1 \"") + SEABASS_CLI + "\" sync --rekordbox \""
+        + stick.pioneer() + "\" --engine \"" + stick.engine() + "\" --auto > \"" + pathToUtf8(out) + "\" 2>&1";
+    lastExit = std::system(line.c_str());
+    const std::string text = readAll(out);
+    std::cout << text << "(exit " << lastExit << ")\n";
+    return text;
+}
+
+// seabass-cli sync records where Engine's cue was before it moves it, and
+// backs the new record up as absent; with a folder where the record goes,
+// it leaves the track alone and says so.
+void cliSyncRecords()
+{
+    {
+        const Stick stick = freshStick("cli_sync");
+        const std::optional<Track> before = onlyCliFileOnEngine(stick);
+        if (!before || before->cues.empty()) {
+            return check(false, "the fixture's Engine row of " + std::string(CliFile) + " with cues");
+        }
+        runCli(stick, "cli_sync");
+        check(lastExit == 0, "the sync exits 0");
+        const std::optional<Track> after = engineRowOf(stick, CliFile);
+        check(after && !exactly(after->cues, before->cues),
+              "Engine's cues moved: " + (after ? describe(after->cues) : std::string("unread")));
+        const std::optional<CueOrigins> record = recordOf(stick.engine(), *before);
+        bool held = false;
+        if (record && after) {
+            for (const CueOrigin &line : record->cues) {
+                held = held || (line.library == "engine" && line.movedBy == "sync"
+                                && near(line.origin.positionMs, before->cues.front().positionMs));
+            }
+        }
+        check(held, "the record holds where Engine's cue was, moved by sync: "
+                        + (record ? describe(*record) : std::string("no record")));
+        bool noted = false;
+        const std::string recordFile = cueOriginsFileOf(stick.engine(), *before);
+        for (const auto &entry : fs::directory_iterator(stick.root / "Seabass" / "backups")) {
+            if (fs::exists(entry.path() / ".manifest")) {
+                noted = noted || readAll(entry.path() / ".manifest").find(fs::relative(pathFromUtf8(recordFile), stick.root).generic_string())
+                                     != std::string::npos;
+            }
+        }
+        check(noted, "the sync's backup notes the new record");
+    }
+    {
+        const Stick stick = freshStick("cli_sync_refused");
+        const std::optional<Track> before = onlyCliFileOnEngine(stick);
+        if (!before) {
+            return check(false, "the fixture's Engine row of " + std::string(CliFile));
+        }
+        const fs::path recordFile = pathFromUtf8(cueOriginsFileOf(stick.engine(), *before));
+        fs::create_directories(recordFile);
+        const std::string out = runCli(stick, "cli_sync_refused");
+        check(lastExit == 0, "refused: the sync exits 0");
+        check(out.find("where their cue points were first could not be recorded") != std::string::npos,
+              "refused: the summary counts the track left alone");
+        check(out.find("synced 0 track(s) to Engine") != std::string::npos, "refused: and does not count it synced");
+        const std::optional<Track> after = engineRowOf(stick, CliFile);
+        check(after && exactly(after->cues, before->cues), "refused: Engine's cues are untouched");
+        check(fs::is_directory(recordFile), "refused: the folder is left as it was");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1488,6 +1593,8 @@ int main(int argc, char **argv)
         restoreMetadataSkip();
     } else if (which == "cleanup-records") {
         cleanupRecords();
+    } else if (which == "cli-sync") {
+        cliSyncRecords();
     } else if (which == "time-align" && argc > 2) {
         timeAlign(pathFromUtf8(argv[2]));
     } else {

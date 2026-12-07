@@ -5160,7 +5160,9 @@ if(TARGET seabass_edit)
     # tests/fixtures/cue-offsets. One ctest per case.
     add_executable(cue_origins_test tests/cue_origins_test.cpp)
     target_include_directories(cue_origins_test PRIVATE src tests)
-    target_compile_definitions(cue_origins_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(cue_origins_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SEABASS_CLI="$<TARGET_FILE:seabass-cli>")
+    add_dependencies(cue_origins_test seabass-cli)
     target_link_libraries(cue_origins_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB SQLite::SQLite3)
     if(NOT WIN32)
         target_link_libraries(cue_origins_test PRIVATE ${CMAKE_DL_LIBS})
@@ -5169,7 +5171,7 @@ if(TARGET seabass_edit)
         read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
         put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
         repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip
-        cleanup-records)
+        cleanup-records cli-sync)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 
