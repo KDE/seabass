@@ -43,8 +43,8 @@ fs::path asked(const fs::path &file)
 __int128 fileNanosecondsAt1970()
 {
     using namespace std::chrono;
-    // file-clock-ok: MinGW's libstdc++ only, which has from_sys().
-    return duration_cast<nanoseconds>(file_clock::from_sys(sys_time<nanoseconds>{}).time_since_epoch()).count();
+    const auto at1970 = file_clock::from_sys(sys_time<nanoseconds>{});  // file-clock-ok: MinGW's libstdc++ only
+    return duration_cast<nanoseconds>(at1970.time_since_epoch()).count();
 }
 
 // A FILETIME as a file_time_type. One the file clock cannot hold

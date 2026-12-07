@@ -17,8 +17,8 @@
 // lib/, tools/ and tests/, whatever clock it is called on (none of the
 // others needs it here). Comments are not read. A call that is right
 // where it stands (built for one standard library only) carries a
-// "file-clock-ok:" comment with the reason, on its line or the line
-// before, and is skipped. What it cannot see: a call through an alias or
+// "file-clock-ok:" comment with the reason on its own line, and only that
+// line is skipped. What it cannot see: a call through an alias or
 // a macro; third_party/.
 
 #include <cstddef>
@@ -51,16 +51,18 @@ void scan(const fs::path &file, const std::string &relative, std::vector<Hit> &h
 {
     std::ifstream in(file);
     std::string line;
-    std::string before;
     int number = 0;
     static const std::regex call(R"(\b(to_sys|from_sys)\s*\(|\bclock_cast\s*<)");
-    const auto marked = [](const std::string &text) { return text.find("file-clock-ok:") != std::string::npos; };
     while (std::getline(in, line)) {
         ++number;
-        if (std::regex_search(codeOf(line), call) && !marked(line) && !marked(before)) {
+        // A plain search first: the regex on every line of the tree takes
+        // tens of seconds.
+        if (line.find("_sys") == std::string::npos && line.find("clock_cast") == std::string::npos) {
+            continue;
+        }
+        if (line.find("file-clock-ok:") == std::string::npos && std::regex_search(codeOf(line), call)) {
             hits.push_back({relative, number, line});
         }
-        before = line;
     }
 }
 
