@@ -100,7 +100,14 @@ TestCase {
         const row = combo.popup.contentItem.itemAtIndex(2);
         const name = findChild(row, "pickerRowName");
         compare(name.text, "House");
-        verify(!Qt.colorEqual(row.color, Theme.rowHover));
+        // The pointer is wherever the test before left it: over this very
+        // row, which that test clicked, and the popup opens under it.
+        // Under FluentWinUI3 the row hears that hover the moment the popup
+        // shows (the pinned style only once the pointer moves), and was
+        // shaded before this test moved anything. Away from the popup
+        // first; then the row must not be shaded.
+        mouseMove(testCase, testCase.width - 2, testCase.height - 2);
+        tryVerify(() => !Qt.colorEqual(row.color, Theme.rowHover), 1000, "not shaded with the pointer away: " + row.color);
         mouseMove(name, 4, name.height / 2);
         tryVerify(() => Qt.colorEqual(row.color, Theme.rowHover), 1000, "shaded under the name: " + row.color);
         combo.popup.close();
