@@ -438,6 +438,14 @@ int main()
                                  && ::GetLastError() == ERROR_ACCESS_DENIED;
             assert(refused && "precondition: the journal is refused, not absent");
             (void)refused;
+#if !defined(__GLIBCXX__)
+            // And what the standard library says, which the code under test asks
+            // first: MSVC's answers permission_denied (libstdc++'s, "no such file").
+            std::error_code refusedEc;
+            (void)fs::is_regular_file(journal, refusedEc);
+            assert(refusedEc == std::errc::permission_denied
+                   && "precondition: the journal is refused, not absent, to the standard library too");
+#endif
             return handle;
         };
 

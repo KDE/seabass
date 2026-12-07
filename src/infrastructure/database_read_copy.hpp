@@ -21,6 +21,7 @@
 #include <string_view>
 #include <system_error>
 
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -192,7 +193,22 @@ public:
             // an empty -wal in its place would lose the rows only the
             // stick's -wal holds.
             std::error_code ec;
-            const fs::file_status walStatus = fs::status(wal, ec);
+            // A -wal on its way out reads as not there under MinGW's
+            // library: checked with Windows, a refused one is a look that
+            // failed, and one made again between the looks is looked at
+            // again (#217).
+            fs::file_status walStatus;
+            for (int look = 0; look < 3; ++look) {
+                ec.clear();
+                walStatus = fs::status(wal, ec);
+                absenceAsWindowsSaysIt(wal, ec);
+                if (ec != std::errc::resource_unavailable_try_again) {
+                    break;
+                }
+            }
+            if (ec && ec != std::errc::no_such_file_or_directory) {
+                walStatus = fs::file_status(fs::file_type::none);
+            }
             if (walStatus.type() == fs::file_type::regular) {
                 fs::copy_file(wal, walCopy);
             } else if (walStatus.type() != fs::file_type::not_found) {
@@ -255,10 +271,12 @@ inline bool readWritesBeside(const std::filesystem::path &db)
     wal += "-wal";
     std::filesystem::path journal = db;
     journal += "-journal";
-    if (isWalModeSqlite(db) || std::filesystem::exists(wal, ec) || ec) {
+    // A sidecar on its way out still counts: under MinGW's library it read
+    // as not there, so it is checked with Windows (#217).
+    if (isWalModeSqlite(db) || existsAsWindowsSaysIt(wal, ec) || ec) {
         return true;
     }
-    return std::filesystem::exists(journal, ec) || ec;
+    return existsAsWindowsSaysIt(journal, ec) || ec;
 }
 
 // Makes a fresh read copy of a plain SQLite database a database with a
