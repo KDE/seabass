@@ -33,6 +33,17 @@ TestCase {
     readonly property double day: 24 * 3600
     readonly property double base: 1795255200
 
+    // A path with "/" for every separator, to compare two spellings of it.
+    function slashes(path) {
+        return String(path).replace(/\\/g, "/");
+    }
+
+    // A local file as a URL: "file:///C:/..." on Windows, where
+    // "file://" + "C:/..." would name a host C (#214).
+    function fileUrl(path) {
+        return path.startsWith("/") ? "file://" + path : "file:///" + path;
+    }
+
     function cleanup() {
         EditSessionRegistry.discardAll();
         realPlayback.stop();
@@ -2001,8 +2012,11 @@ TestCase {
         compare(importer.stagedPlaylist, "Own Recordings");
         const rows = importer.stagedImport.rows;
         compare(rows.length, 2);
-        compare(rows[0].sourceFile, keep.keptFlacFor(scan.recordingsRoot, unfinished), "the one added last on top");
-        compare(rows[1].sourceFile, keep.keptFlacFor(scan.recordingsRoot, finishedWav));
+        // The staged rows spell their files with "/", the kept FLAC as the
+        // system does, with backslashes on Windows (#214).
+        compare(slashes(rows[0].sourceFile), slashes(keep.keptFlacFor(scan.recordingsRoot, unfinished)),
+                "the one added last on top");
+        compare(slashes(rows[1].sourceFile), slashes(keep.keptFlacFor(scan.recordingsRoot, finishedWav)));
 
         const summary = saveStick(stick);
         compare(summary.error, "", JSON.stringify(summary));
@@ -2064,7 +2078,7 @@ TestCase {
         // A track in every library: imported into none, and saved.
         const computer = stickFixture.scratchDirectory();
         verify(artworkFixture.writeNoiseWav(computer + "/dragged set.wav", 3, 0, 31));
-        page.importFiles(["file://" + computer + "/dragged set.wav"], "", false, -1);
+        page.importFiles([fileUrl(computer + "/dragged set.wav")], "", false, -1);
         const importer = page.trackImportController;
         tryCompare(importer, "busy", false, 120000);
         compare(importer.errorMessage, "");
@@ -2543,7 +2557,7 @@ TestCase {
 
         const computer = stickFixture.scratchDirectory();
         verify(artworkFixture.writeNoiseWav(computer + "/late set.wav", 3, 0, 22));
-        page.importFiles(["file://" + computer + "/late set.wav"], "Own Recordings", false, -1);
+        page.importFiles([fileUrl(computer + "/late set.wav")], "Own Recordings", false, -1);
         const importer = page.trackImportController;
         tryCompare(importer, "busy", false, 120000);
         compare(importer.errorMessage, "");
@@ -2863,7 +2877,7 @@ TestCase {
         tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 60000, "the stick is read");
         const computer = stickFixture.scratchDirectory();
         verify(artworkFixture.writeNoiseWav(computer + "/late set.wav", 3, 0, 21));
-        page.importFiles(["file://" + computer + "/late set.wav"], "Own Recordings", false, -1);
+        page.importFiles([fileUrl(computer + "/late set.wav")], "Own Recordings", false, -1);
         const importer = page.trackImportController;
         tryCompare(importer, "busy", false, 120000);
         compare(importer.errorMessage, "");
