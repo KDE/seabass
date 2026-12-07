@@ -1879,6 +1879,48 @@ void cliSyncEngineHalfLanded()
           "the record matches the cues on the row: " + (record ? describe(*record) : std::string("none")));
 }
 
+// cueOriginsFileWith(), what a settle writes: the record's own block
+// replaced, every other block of the shard byte for byte in its place,
+// a damaged one too; a record the file lacks added after them.
+void fileWith()
+{
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_file_with";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    const std::vector<std::string> keys = keysOfOneShard(root, 4);
+    // Made without the store, which places records the same way.
+    std::string bytes =
+        local::serializeCueOriginsFile({oneLine(keys[0], 1000.0), oneLine(keys[1], 2000.0), oneLine(keys[2], 3000.0)});
+    // The second record damaged.
+    const std::size_t second = bytes.find("record\t" + keys[1]);
+    bytes[bytes.find("2003", second)] = '7';
+    const local::CueOriginsFileContent content = local::parseCueOriginsFile(bytes);
+    if (content.damagedWhole || content.blocks.size() != 3 || content.blocks[1].record) {
+        return check(false, "a shard of a good record, a damaged one and the track's own");
+    }
+
+    const std::string out = local::cueOriginsFileWith(bytes, oneLine(keys[2], 3500.0));
+    std::string expected = bytes;
+    expected.replace(expected.find(content.blocks[2].raw), content.blocks[2].raw.size(),
+                     local::serializeCueOrigins(oneLine(keys[2], 3500.0)));
+    check(out == expected, "the track's block replaced, the rest byte for byte");
+    const local::CueOriginsFileContent back = local::parseCueOriginsFile(out);
+    check(back.blocks.size() == 3 && back.blocks[0].raw == content.blocks[0].raw
+              && back.blocks[1].raw == content.blocks[1].raw && !back.blocks[1].record,
+          "the other record and the damaged one stay as they were");
+    check(back.blocks.size() == 3 && back.blocks[2].record
+              && near(back.blocks[2].record->cues.front().origin.positionMs, 3500.0),
+          "the track's own record is the new one");
+
+    const std::string added = local::cueOriginsFileWith(bytes, oneLine(keys[3], 4000.0));
+    check(added == bytes + local::serializeCueOrigins(oneLine(keys[3], 4000.0)),
+          "a record the file lacks is added after the others, which stay byte for byte");
+    check(local::cueOriginsFileWith({}, oneLine(keys[3], 4000.0))
+              == local::serializeCueOriginsFile({oneLine(keys[3], 4000.0)}),
+          "a new file holds the record alone");
+}
+
 // A failed write after its record, as seen through the writer that
 // failed: an earlier line, the move recorded, the write failing with the
 // row as it was, and the record settled with what the row holds. The
@@ -2068,6 +2110,10 @@ void cliSyncStartCue(const std::string &format)
         out = runCli(stick, "cli_sync_start_cue_rekordbox");
         fs::remove_all(inTheWay);
         check(lastExit != 0, "rekordbox: the sync fails at the .DAT");
+        check(out.find("failed to durably write") != std::string::npos
+                  && out.find("ANLZ0000.DAT") != std::string::npos,
+              "rekordbox: it is the .DAT's write that fails");
+        check(out.find("was put back as it was") != std::string::npos, "rekordbox: and the .EXT is put back");
     } else {
         namespace ol = infrastructure::onelibrary;
         const std::string db = ol::OneLibraryCueWriter::dbPathFor(stick.pioneer());
@@ -2151,6 +2197,8 @@ int main(int argc, char **argv)
         cleanupRecords();
     } else if (which == "cli-sync-engine-half") {
         cliSyncEngineHalfLanded();
+    } else if (which == "file-with") {
+        fileWith();
     } else if (which == "settle-unreadable") {
         settleUnreadable();
     } else if (which == "cli-sync-start-cue-rekordbox") {
