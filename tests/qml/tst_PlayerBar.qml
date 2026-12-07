@@ -29,6 +29,20 @@ TestCase {
                 stop: function() { this.calls.push("stop"); }};
     }
 
+    // The bar's two small buttons have no padding on any side, under any
+    // style: FluentWinUI3 sets a button's sides itself, which `padding`
+    // alone does not reach (#230).
+    function test_theSmallButtonsHaveNoPadding() {
+        const bar = createTemporaryObject(barComponent, testCase, {controller: fakeController()});
+        verify(bar !== null);
+        for (const name of ["closePlayerButton", "openWaveformPopupButton"]) {
+            const button = findChild(bar, name);
+            verify(button !== null, name);
+            compare([button.topPadding, button.bottomPadding, button.leftPadding, button.rightPadding],
+                    [0, 0, 0, 0], name);
+        }
+    }
+
     // Out of the way until the pointer is over the player, in its top
     // right corner, and closing stops playback.
     function test_closeAppearsOnHoverAndStopsPlayback() {

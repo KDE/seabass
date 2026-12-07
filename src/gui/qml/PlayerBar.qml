@@ -430,7 +430,13 @@ Frame {
                         objectName: "openWaveformPopupButton"
                         implicitWidth: Theme.snap(Theme.iconSizeSmall * 0.75)
                         implicitHeight: Theme.snap(Theme.iconSizeSmall * 0.75)
+                        // Every side named: FluentWinUI3 sets a button's sides itself
+                        // (8 and 11 here), which `padding` alone does not reach (#230).
                         padding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        leftPadding: 0
+                        rightPadding: 0
                         flat: true
                         text: "Zoom into the waveform"
                         iconName: "waveform"
@@ -500,7 +506,13 @@ Frame {
         z: 1
         implicitWidth: Theme.snap(Theme.iconSizeSmall * 0.75)
         implicitHeight: Theme.snap(Theme.iconSizeSmall * 0.75)
+        // Every side named: FluentWinUI3 sets a button's sides itself
+        // (8 and 11 here), which `padding` alone does not reach (#230).
         padding: 0
+        topPadding: 0
+        bottomPadding: 0
+        leftPadding: 0
+        rightPadding: 0
         flat: true
         text: "Close the player"
         iconName: "window-close"
