@@ -41,6 +41,7 @@
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -1803,7 +1804,7 @@ void MetadataStore::AnalysisRun::dropUnnamedParts()
             continue;
         }
         std::error_code ec;
-        const auto time = fs::last_write_time(infrastructure::longPathSafe(m_written[i]), ec);
+        const auto time = infrastructure::lastWriteTime(infrastructure::longPathSafe(m_written[i]), ec);
         if (ec || time != m_writtenTimes[i]) {
             continue;
         }
@@ -1865,7 +1866,7 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
         // Touched, so that a sweep running now (here or in another
         // process) takes it for one in use.
         if (there && readAnalysisPart(dir, sha, &why)) {
-            fs::last_write_time(safePath, fs::file_time_type::clock::now(), ec);
+            infrastructure::setLastWriteTime(safePath, fs::file_time_type::clock::now(), ec);
             const auto size = fs::file_size(safePath, ec);
             m_checked[sha] = ec ? 0 : static_cast<std::uint64_t>(size);
             pending.partFileBytes.push_back(m_checked[sha]);
@@ -1901,7 +1902,7 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
         }
         m_written.push_back(path);
         m_writtenShas.push_back(sha);
-        m_writtenTimes.push_back(fs::last_write_time(safePath, ec));
+        m_writtenTimes.push_back(infrastructure::lastWriteTime(safePath, ec));
         m_checked[sha] = file.size();
         pending.partFileBytes.push_back(file.size());
         m_intake.filesAdded++;
@@ -2268,7 +2269,7 @@ int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
     }
     const auto oldEnough = [&](const fs::path &path) {
         std::error_code ec;
-        const auto time = fs::last_write_time(infrastructure::longPathSafe(path), ec);
+        const auto time = infrastructure::lastWriteTime(infrastructure::longPathSafe(path), ec);
         return !ec && time <= fs::file_time_type::clock::now() - minimumAge;
     };
     std::vector<std::pair<fs::path, std::string>> candidates;  // path, sha ("" for a leftover)
