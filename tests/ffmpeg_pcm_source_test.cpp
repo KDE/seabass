@@ -28,7 +28,12 @@
 #include <vector>
 
 #include <fcntl.h>
+#if defined(_WIN32)
+#include <io.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
+#endif
 
 extern "C" {
 #include <libavutil/log.h>
@@ -60,6 +65,77 @@ void captureFfmpegCategory(QtMsgType type, const QMessageLogContext &context, co
         capturedFfmpegLogs->push_back(CapturedMessage{type, message.toStdString()});
     }
 }
+
+// Everything written to file descriptor 2 goes into a file from
+// construction until restore(): what a library prints by itself, which
+// no Qt message handler sees.
+class StderrCapture
+{
+public:
+    explicit StderrCapture(const QString &path)
+    {
+        std::fflush(stderr);
+#if defined(_WIN32)
+        m_stderr = _fileno(stderr);
+        m_saved = _dup(m_stderr);
+        // The wide name: _open would read the bytes as the ANSI code page.
+        const int file =
+            _wopen(path.toStdWString().c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+        m_active = m_saved >= 0 && file >= 0 && _dup2(file, m_stderr) == 0;
+        if (file >= 0) {
+            _close(file);
+        }
+#else
+        m_stderr = STDERR_FILENO;
+        m_saved = dup(m_stderr);
+        const int file = open(path.toUtf8().constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        m_active = m_saved >= 0 && file >= 0 && dup2(file, m_stderr) >= 0;
+        if (file >= 0) {
+            close(file);
+        }
+#endif
+    }
+
+    ~StderrCapture()
+    {
+        restore();
+    }
+
+    StderrCapture(const StderrCapture &) = delete;
+    StderrCapture &operator=(const StderrCapture &) = delete;
+
+    bool active() const
+    {
+        return m_active;
+    }
+
+    void restore()
+    {
+        std::fflush(stderr);
+#if defined(_WIN32)
+        if (m_active) {
+            _dup2(m_saved, m_stderr);
+        }
+        if (m_saved >= 0) {
+            _close(m_saved);
+        }
+#else
+        if (m_active) {
+            dup2(m_saved, m_stderr);
+        }
+        if (m_saved >= 0) {
+            close(m_saved);
+        }
+#endif
+        m_active = false;
+        m_saved = -1;
+    }
+
+private:
+    int m_stderr = -1;
+    int m_saved = -1;
+    bool m_active = false;
+};
 
 void check(bool ok, const std::string &what)
 {
@@ -232,64 +308,64 @@ int main(int argc, char **argv)
     FfmpegPcmSource notAudio(std::string(argv[1]) + "/README.md");
     check(!notAudio.error().empty() && notAudio.read(chunk) == 0, "a file that is not audio is an error");
 
-    // FFmpeg's own printing must not reach stderr (issue #196): neither
-    // the stream dump of a file it opens nor a LAME MP3's timestamp
-    // note. What it still has to say at AV_LOG_ERROR goes to Seabass's
-    // own logging category instead, as a warning: decode errors on
-    // damaged files are ordinary, not critical.
+    // What our FFmpeg prints must not reach stderr (issue #196): what it
+    // still has to say at AV_LOG_ERROR goes to Seabass's own logging
+    // category instead, as a warning (decode errors on damaged files are
+    // ordinary, not critical), and anything below is dropped.
+    //
+    // Ours only. Qt Multimedia prints a stream dump ("Input #0, mp3, from
+    // ...") of every file it opens through the FFmpeg its plugin loads.
+    // Where that is the one linked here, our callback takes the dump too;
+    // where it is another (a package with FFmpeg linked in, a distribution
+    // with two FFmpegs), Qt's never passes through our libavutil. So Qt
+    // decodes before the capture starts: it must not have put a log
+    // callback of its own back over ours, which the messages below would
+    // show on stderr.
     {
+        std::string lameClick;
+        for (int i = 1; i < argc; ++i) {
+            const QString candidate = QDir(QCoreApplication::arguments().at(i)).filePath("click-D-lame-44100.mp3");
+            if (QFile::exists(candidate)) {
+                lameClick = candidate.toStdString();
+            }
+        }
+        check(!lameClick.empty(), "the LAME click MP3 is among the fixture folders");
+        {
+            QtMultimediaPcmSource qt(lameClick);
+            all(qt);
+            check(qt.error().empty(), "the LAME click MP3 decodes through Qt Multimedia");
+        }
+
         std::vector<CapturedMessage> ffmpegLogs;
-        capturedFfmpegLogs = &ffmpegLogs;
-        const QtMessageHandler previousHandler = qInstallMessageHandler(&captureFfmpegCategory);
         QTemporaryDir scratch;
         check(scratch.isValid(), "a scratch folder for the stderr capture");
         const QString capturePath = scratch.filePath("stderr.txt");
-        std::fflush(stderr);
-        const int savedStderr = dup(STDERR_FILENO);
-        const int capture = open(capturePath.toUtf8().constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        check(savedStderr >= 0 && capture >= 0, "stderr is captured into a file");
-        if (savedStderr >= 0 && capture >= 0) {
-            dup2(capture, STDERR_FILENO);
-            // A LAME MP3 decoded to its end through both decoders (they
-            // share FFmpeg's logging here), and a file that is not audio.
-            std::string lameClick;
-            for (int i = 1; i < argc; ++i) {
-                const QString candidate = QDir(QCoreApplication::arguments().at(i)).filePath("click-D-lame-44100.mp3");
-                if (QFile::exists(candidate)) {
-                    lameClick = candidate.toStdString();
-                }
-            }
-            check(!lameClick.empty(), "the LAME click MP3 is among the fixture folders");
-            if (!lameClick.empty()) {
-                FfmpegPcmSource ours(lameClick);
-                all(ours);
-                QtMultimediaPcmSource qt(lameClick);
-                all(qt);
-                check(ours.error().empty() && qt.error().empty(), "the LAME click MP3 decodes through both");
-            }
-            FfmpegPcmSource notAudio2(std::string(argv[1]) + "/README.md");
-            notAudio2.read(chunk);
-            std::fflush(stderr);
-            dup2(savedStderr, STDERR_FILENO);
-        }
-        if (savedStderr >= 0) {
-            close(savedStderr);
-        }
-        if (capture >= 0) {
-            close(capture);
-        }
+        capturedFfmpegLogs = &ffmpegLogs;
+        const QtMessageHandler previousHandler = qInstallMessageHandler(&captureFfmpegCategory);
+        StderrCapture capture(capturePath);
+        const bool capturing = capture.active();
+        // A LAME MP3 decoded to its end, a file that is not audio, and
+        // one message of each level that matters, at the level FFmpeg
+        // itself uses for a stream dump (info), a LAME MP3's timestamp
+        // note (warning) and a decode error.
+        FfmpegPcmSource ours(lameClick);
+        all(ours);
+        FfmpegPcmSource notAudio2(std::string(argv[1]) + "/README.md");
+        notAudio2.read(chunk);
+        av_log(nullptr, AV_LOG_INFO, "seabass ffmpeg below-error check, info\n");
+        av_log(nullptr, AV_LOG_WARNING, "seabass ffmpeg below-error check, warning\n");
+        av_log(nullptr, AV_LOG_ERROR, "seabass ffmpeg log routing check\n");
+        capture.restore();
+        qInstallMessageHandler(previousHandler);
+        capturedFfmpegLogs = nullptr;
+
+        check(capturing, "stderr is captured into a file");
+        check(ours.error().empty(), "the LAME click MP3 decodes through ours");
         QFile captured(capturePath);
         check(captured.open(QIODevice::ReadOnly), "the captured stderr is read back");
         const std::string onStderr = captured.readAll().toStdString();
         captured.close();
-        check(onStderr.empty(), "nothing of FFmpeg's is on stderr while it decodes: " + onStderr.substr(0, 200));
-        // An error-level message from FFmpeg lands in our category as a
-        // warning, not on stderr and not as a critical; one below
-        // AV_LOG_ERROR is dropped.
-        av_log(nullptr, AV_LOG_ERROR, "seabass ffmpeg log routing check\n");
-        av_log(nullptr, AV_LOG_WARNING, "seabass ffmpeg below-error check\n");
-        qInstallMessageHandler(previousHandler);
-        capturedFfmpegLogs = nullptr;
+        check(onStderr.empty(), "nothing of our FFmpeg's is on stderr: " + onStderr.substr(0, 400));
         bool routed = false;
         bool routedAsWarning = false;
         bool belowErrorDropped = true;
