@@ -325,9 +325,21 @@ TestCase {
                 engineRows.push(broken[0]);
             }
         }
-        const survivors = engineRows.filter((r) => controller.noPlaylistTracks.some(
-            (t) => t.filePath === String(r.filePath) && t.libraries === "Engine")).slice(0, 2);
-        const doomed = engineRows.filter((r) => r.cues.length === 0 && !inNoPlaylist(String(r.filePath))).slice(0, 2);
+        // The files in no playlist as plain strings, once, for the 1469
+        // rows: asked per row, every entry's fields were converted from
+        // C++ again on each read, about 180,000 times, which took 100 s of
+        // this case's 115 in an MSVC Release build and 1,500 s in Debug.
+        const inNoPlaylistNow = new Set();
+        const engineOnlyNow = new Set();
+        for (const t of controller.noPlaylistTracks) {
+            inNoPlaylistNow.add(String(t.filePath));
+            if (t.libraries === "Engine") {
+                engineOnlyNow.add(String(t.filePath));
+            }
+        }
+        const survivors = engineRows.filter((r) => engineOnlyNow.has(String(r.filePath))).slice(0, 2);
+        const doomed = engineRows.filter((r) => r.cues.length === 0 && !inNoPlaylistNow.has(String(r.filePath)))
+                           .slice(0, 2);
         verify(survivors.length === 2 && doomed.length === 2, "precondition: Engine rows of both kinds");
         const library = checked.stick + "/Engine Library";
         const paths = [];
