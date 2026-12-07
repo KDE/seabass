@@ -1125,6 +1125,29 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "Engine DJ or rekordbox started during the backup; what was copied is kept, the database was not read";
     }
 
+    // A stick that went while it was read: the files it no longer gave are
+    // missing from this run, their old copies with them. A backup that was
+    // there stays as it was. A first one keeps what was copied, as a
+    // cancelled one does, and is never complete.
+    std::error_code goneEc;
+    const infrastructure::DirectoryReader rootAfterReading(options.stickRoot, goneEc);
+    if (goneEc || (options.stickStillThere && !options.stickStillThere())) {
+        if (!impl->firstBackup) {
+            try {
+                updater.abort();
+            } catch (const std::exception &) {
+                // The journal stays, and the next open rolls back.
+            }
+            BackupStickOutcome gone;
+            gone.message = StickNotRead;
+            return gone;
+        }
+        status = BackupStatus::PartialSkipped;
+        outcome.status = BackupOutcomeStatus::KeptPartial;
+        outcome.message = "The stick could not be read to the end. What was copied is kept, and the next backup continues "
+                          "from here.";
+    }
+
     // A file that could not be read, or changed while it was, is not in
     // this backup, and if it was in the previous one it was not carried
     // either. A record with holes must not present itself as complete:

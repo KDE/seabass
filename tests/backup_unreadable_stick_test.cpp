@@ -17,6 +17,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/clone_stick.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -182,6 +183,81 @@ void theStickGoesDuringTheWalk()
     expect(outcome.message == NotRead && readFile(f.archive) == before, "the root lists only in part: refused");
 }
 
+// Pulled while the files are read: before the new track, between it and the
+// changed export.pdb, or before the changed database.
+void theStickGoesDuringTheReading()
+{
+    const std::string pdb = "PIONEER/rekordbox/export.pdb";
+    for (const bool folderStays : {false, true}) {
+        for (const int pulledAt : {1, 2, 3}) {
+            for (const bool first : {false, true}) {
+                for (const bool clone : {false, true}) {
+                    const std::string what = "pulled at file " + std::to_string(pulledAt)
+                        + (folderStays ? ", its folder stays" : "") + (first ? ", first backup" : "") + (clone ? ", clone: " : ": ");
+                    Fixture f;
+                    writeFile(f.stick / pdb, std::string(4'096, 'p'));
+                    if (!first) {
+                        f.backUp();
+                        writeFile(f.stick / "Contents" / "Album" / "new.mp3", std::string(6'000, 'n'));
+                        writeFile(f.stick / pdb, std::string(8'192, 'q'));
+                        runSql(f.db, "INSERT INTO T VALUES(zeroblob(50000));");
+                    }
+                    const std::string before = readFile(f.archive);
+                    // Asked before each file, with none of them open.
+                    int asked = 0;
+                    bool there = true;
+                    f.options.probeInterval = {};
+                    f.options.conflictingProcessProbe = [&] {
+                        if (++asked == pulledAt) {
+                            there = false;
+                            if (folderStays) {
+                                fs::remove_all(f.stick / "PIONEER");
+                            } else {
+                                fs::rename(f.stick, f.root / "pulled");
+                            }
+                        }
+                        return false;
+                    };
+                    if (folderStays) {
+                        f.options.stickStillThere = [&there] { return there; };
+                    }
+                    CloneStickOptions options;
+                    options.targetRoot = f.root / "target";
+                    fs::create_directories(options.targetRoot);
+                    BackupOutcomeStatus status;
+                    if (clone) {
+                        options.backup = f.options;
+                        const CloneStickOutcome outcome = CloneStick::execute(options);
+                        status = outcome.backupStatus;
+                        expect(!outcome.restoreStarted && fs::is_empty(options.targetRoot), what + "the target is not touched");
+                    } else {
+                        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+                        status = outcome.status;
+                        expect(first || outcome.message == NotRead, what + "said");
+                    }
+                    assert(asked >= pulledAt);
+                    if (first) {
+                        expect(status == BackupOutcomeStatus::KeptPartial
+                                   && manifestOf(f.archive).status == BackupStatus::PartialSkipped,
+                               what + "kept, and not complete");
+                        continue;
+                    }
+                    RestoreOptions restore;
+                    restore.archivePath = f.archive;
+                    restore.targetRoot = f.root / "restored";
+                    fs::create_directories(restore.targetRoot);
+                    const RestoreSummary restored = RestoreStickBackup::execute(restore);
+                    expect(status == BackupOutcomeStatus::Failed && readFile(f.archive) == before, what + "the backup is as it was");
+                    expect(restored.status == RestoreSummary::Status::Restored
+                               && readFile(restore.targetRoot / pdb) == std::string(4'096, 'p')
+                               && fs::exists(restore.targetRoot / "Engine Library" / "Database2" / "m.db"),
+                           what + "it restores as before");
+                }
+            }
+        }
+    }
+}
+
 void aFolderCannotBeRead()
 {
     struct Case
@@ -277,6 +353,7 @@ int main()
 {
     theStickIsGone();
     theStickGoesDuringTheWalk();
+    theStickGoesDuringTheReading();
     aFolderCannotBeRead();
     oneFileOfADatabaseCannotBeRead();
     aCloneSaysSo();

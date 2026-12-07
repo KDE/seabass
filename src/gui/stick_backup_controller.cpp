@@ -856,6 +856,11 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
         setStatusMessage(QString::fromStdString(outcome.message));
         break;
     case BackupOutcomeStatus::KeptPartial:
+        if (!outcome.message.empty()) {
+            setErrorMessage(QString::fromStdString(outcome.message));
+            emit actionFeedback(m_errorMessage, true);
+            break;
+        }
         setStatusMessage(QStringLiteral("Kept what was copied so far; the next backup continues from here."));
         emit actionFeedback(m_statusMessage, false);
         break;

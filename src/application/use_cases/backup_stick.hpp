@@ -50,7 +50,7 @@ struct BackupStickOptions
     // it is this stick's, and an update records stickIdentifier instead.
     std::string legacyStickIdentifier;
     // Whether the stick at stickRoot is still the one stickIdentifier was
-    // read from, asked after the walk and before anything is written. A
+    // read from, asked after the walk and again after the reading. A
     // pulled stick can go on listing folders for a moment, and FAT leaves
     // out what it can no longer read without an error. Unset: not asked.
     std::function<bool()> stickStillThere;
@@ -155,7 +155,7 @@ enum class BackupOutcomeStatus
     Complete,
     NothingToDo,      // stick matches the archive; nothing written
     Cancelled,        // stopped; `pending` (if set) awaits keep()/discard()
-    KeptPartial,      // PendingBackup::keep() committed the partial run
+    KeptPartial,      // PendingBackup::keep() committed the partial run, or the stick went during a first backup
     Discarded,        // PendingBackup::discard() rolled it back
     ConflictAborted,  // Engine DJ / rekordbox appeared; files committed, DB set skipped
     DbTooLarge,       // committed without the DB set (>= 1 GiB)
