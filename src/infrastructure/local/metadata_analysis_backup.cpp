@@ -12,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -89,6 +90,14 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     AnalysisBackupSummary summary;
     if (!options.analyses) {
         return summary;
+    }
+    // A newer Seabass's tables: nothing read, written or swept. The scan
+    // counts nothing to keep (no Save pending for it); a run says why.
+    if (store.analysisTablesFromNewerBuild()) {
+        if (options.countOnly) {
+            return summary;
+        }
+        throw std::runtime_error(MetadataStore::NewerAnalysisTables);
     }
     const fs::path pioneer = stickRoot / "PIONEER";
     const fs::path engineDir = engine::engineLibraryPath(stickRoot);

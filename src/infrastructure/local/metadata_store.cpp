@@ -28,6 +28,7 @@
 #include <iterator>
 #include <optional>
 #include <map>
+#include <stdexcept>
 #include <system_error>
 
 #include "application/path_key.hpp"
@@ -635,20 +636,23 @@ void MetadataStore::openAndMigrate()
     // Beat grids and waveforms (#149): the tables carry a version of their
     // own (beat_grid_tables_version), since CREATE TABLE IF NOT EXISTS
     // leaves a table of an older shape as it is and every query on it then
-    // fails. No released Seabass wrote these tables, so tables of another
+    // fails. No released Seabass wrote these tables, so tables of an older
     // version (or of none: a build before the version) are rebuilt: their
     // records go, and the next run's sweep takes the parts they named.
+    // Tables of a newer version are a newer Seabass's: left exactly as they
+    // are, and this build neither backs up nor restores beat grids and
+    // waveforms with them (analysisTablesFromNewerBuild()).
     exec(m_db, "CREATE TABLE IF NOT EXISTS beat_grid_tables_version (version INTEGER NOT NULL);");
     const auto analysisTablesVersion = [&]() {
         Stmt v(m_db, "SELECT version FROM beat_grid_tables_version");
         return v.step() ? v.columnInt(0) : 0;
     };
-    if (analysisTablesVersion() != AnalysisTablesVersion) {
+    if (analysisTablesVersion() < AnalysisTablesVersion) {
         exec(m_db, "BEGIN IMMEDIATE");
         try {
             // Checked again under the write lock: another handle may have
-            // rebuilt them meanwhile.
-            if (analysisTablesVersion() != AnalysisTablesVersion) {
+            // rebuilt them meanwhile, or a newer Seabass made them.
+            if (analysisTablesVersion() < AnalysisTablesVersion) {
                 exec(m_db, "DROP TABLE IF EXISTS analysis_parts;");
                 exec(m_db, "DROP TABLE IF EXISTS analyses;");
                 exec(m_db, "DELETE FROM beat_grid_tables_version;");
@@ -662,43 +666,45 @@ void MetadataStore::openAndMigrate()
             throw;
         }
     }
-    // One record per
-    // distinct analysis of a library seen for a track; content_sha is the
-    // SHA-256 of its parts' names and shas and of the row tempo and the
-    // mark beside them (row_tempo: hundredths of a BPM, NULL unknown;
-    // engine_rekordbox_timeline: Engine's grid on rekordbox's timeline);
-    // audio_bytes the audio file's size (0 unknown); seen_order says which
-    // was seen last (larger is later, across the whole table);
-    // source_stamp what the run compares to skip unchanged files.
-    exec(m_db, R"sql(
-        CREATE TABLE IF NOT EXISTS analyses (
-            id INTEGER PRIMARY KEY,
-            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-            library TEXT NOT NULL,
-            content_sha TEXT NOT NULL,
-            audio_bytes INTEGER NOT NULL DEFAULT 0,
-            row_tempo INTEGER,
-            engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
-            source_stamp TEXT NOT NULL DEFAULT '',
-            parts_not_kept TEXT NOT NULL DEFAULT '',
-            stick_file TEXT NOT NULL DEFAULT '',
-            first_seen TEXT NOT NULL,
-            last_seen TEXT NOT NULL,
-            seen_order INTEGER NOT NULL,
-            UNIQUE (track_id, library, stick_file, content_sha, audio_bytes)
-        );
-    )sql");
-    exec(m_db, R"sql(
-        CREATE TABLE IF NOT EXISTS analysis_parts (
-            analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
-            name TEXT NOT NULL,
-            sha TEXT NOT NULL,
-            file_bytes INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (analysis_id, name)
-        );
-    )sql");
-    exec(m_db, "CREATE INDEX IF NOT EXISTS analyses_by_track ON analyses(track_id, library, seen_order);");
-    exec(m_db, "CREATE INDEX IF NOT EXISTS analysis_parts_by_sha ON analysis_parts(sha);");
+    m_analysisTablesNewer = analysisTablesVersion() > AnalysisTablesVersion;
+    if (!m_analysisTablesNewer) {
+        // One record per distinct analysis of a library seen for a track; content_sha is the
+        // SHA-256 of its parts' names and shas and of the row tempo and the
+        // mark beside them (row_tempo: hundredths of a BPM, NULL unknown;
+        // engine_rekordbox_timeline: Engine's grid on rekordbox's timeline);
+        // audio_bytes the audio file's size (0 unknown); seen_order says which
+        // was seen last (larger is later, across the whole table);
+        // source_stamp what the run compares to skip unchanged files.
+        exec(m_db, R"sql(
+            CREATE TABLE IF NOT EXISTS analyses (
+                id INTEGER PRIMARY KEY,
+                track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+                library TEXT NOT NULL,
+                content_sha TEXT NOT NULL,
+                audio_bytes INTEGER NOT NULL DEFAULT 0,
+                row_tempo INTEGER,
+                engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
+                source_stamp TEXT NOT NULL DEFAULT '',
+                parts_not_kept TEXT NOT NULL DEFAULT '',
+                stick_file TEXT NOT NULL DEFAULT '',
+                first_seen TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                seen_order INTEGER NOT NULL,
+                UNIQUE (track_id, library, stick_file, content_sha, audio_bytes)
+            );
+        )sql");
+        exec(m_db, R"sql(
+            CREATE TABLE IF NOT EXISTS analysis_parts (
+                analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                sha TEXT NOT NULL,
+                file_bytes INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (analysis_id, name)
+            );
+        )sql");
+        exec(m_db, "CREATE INDEX IF NOT EXISTS analyses_by_track ON analyses(track_id, library, seen_order);");
+        exec(m_db, "CREATE INDEX IF NOT EXISTS analysis_parts_by_sha ON analysis_parts(sha);");
+    }
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_match_key ON tracks(match_key);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_fallback_key ON tracks(fallback_key);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS cues_by_track ON cues(track_id);");
@@ -1900,6 +1906,9 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
 
 MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
 {
+    if (m_store.analysisTablesFromNewerBuild()) {
+        throw std::runtime_error(MetadataStore::NewerAnalysisTables);
+    }
     sqlite3 *db = m_store.m_db;
     const fs::path dir = m_store.analysisDir();
     try {
@@ -2092,8 +2101,15 @@ std::uint64_t MetadataStore::analysisBytesOnDisk() const
 }
 
 MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library,
-                                                       const std::string &stickFile, std::uint64_t audioBytes)
+                                                       const std::string &stickFile, std::uint64_t audioBytes,
+                                                       const StickFilePresent &present)
 {
+    if (m_analysisTablesNewer) {
+        AnalysisLookup newer;
+        newer.status = AnalysisLookup::Status::Unavailable;
+        newer.error = NewerAnalysisTables;
+        return newer;
+    }
     const std::string wanted = stickFile.empty() ? std::string() : application::normalizedPathKey(stickFile);
     // The newest record of each stick file the row has records of.
     struct Candidate
@@ -2115,25 +2131,30 @@ MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, c
     if (newestOfFile.empty()) {
         return {};
     }
+    // Another copy's record stands in only for a file gone from the stick
+    // (where a file is named): one still there is a copy of its own.
+    const auto gone = [&](const std::string &file) { return wanted.empty() || (present && !present(file)); };
     std::optional<std::int64_t> chosen;
     if (const auto own = newestOfFile.find(wanted); !wanted.empty() && own != newestOfFile.end()) {
         chosen = own->second.id;
     } else if (newestOfFile.size() == 1) {
-        // Every record is of one stick file: the file moved (or no file
-        // was named), and there is no other copy it could be confused with.
-        chosen = newestOfFile.begin()->second.id;
+        if (gone(newestOfFile.begin()->first)) {
+            chosen = newestOfFile.begin()->second.id;
+        }
     } else if (audioBytes != 0) {
         // Several copies: the one whose audio is this file's size, where
-        // exactly one is.
+        // exactly one is (an identical copy of the same size leaves it
+        // open), and only where that one's file is gone.
+        const std::pair<const std::string, Candidate> *match = nullptr;
         int matching = 0;
-        for (const auto &[file, candidate] : newestOfFile) {
-            if (candidate.audioBytes == audioBytes) {
+        for (const auto &entry : newestOfFile) {
+            if (entry.second.audioBytes == audioBytes) {
                 ++matching;
-                chosen = candidate.id;
+                match = &entry;
             }
         }
-        if (matching != 1) {
-            chosen.reset();
+        if (matching == 1 && gone(match->first)) {
+            chosen = match->second.id;
         }
     }
     if (!chosen) {
@@ -2157,6 +2178,13 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
                                                                           const std::string &library)
 {
     std::vector<AnalysisLookup> history;
+    if (m_analysisTablesNewer) {
+        AnalysisLookup newer;
+        newer.status = AnalysisLookup::Status::Unavailable;
+        newer.error = NewerAnalysisTables;
+        history.push_back(newer);
+        return history;
+    }
     Stmt all(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept, stick_file "
                    "FROM analyses WHERE track_id = ? AND library = ? ORDER BY seen_order DESC");
     all.bindInt64(1, trackId);
@@ -2170,6 +2198,9 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
 std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis> MetadataStore::newestAnalyses()
 {
     std::map<AnalysisKey, NewestAnalysis> newest;
+    if (m_analysisTablesNewer) {
+        return newest;
+    }
     Stmt all(m_db, "SELECT a.track_id, a.library, a.source_stamp, a.row_tempo, a.audio_bytes, p.name, p.sha, "
                    "p.file_bytes, a.stick_file, a.parts_not_kept FROM analyses a LEFT JOIN analysis_parts p ON p.analysis_id = a.id "
                    "WHERE a.seen_order = (SELECT MAX(b.seen_order) FROM analyses b WHERE b.track_id = a.track_id "
@@ -2216,6 +2247,10 @@ bool MetadataStore::partsOnDisk(const NewestAnalysis &newest) const
 
 int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
 {
+    // A newer Seabass's records name parts this build cannot see.
+    if (m_analysisTablesNewer) {
+        return 0;
+    }
     // The candidates, listed without a lock: old enough, and named by no
     // record as the table stands now.
     std::set<std::string> named;

@@ -68,6 +68,7 @@
 
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -80,6 +81,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1129,6 +1131,16 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
     }
 
     using Status = local::MetadataStore::AnalysisLookup::Status;
+    // What the stick has, as a caller answers it: its files' keys.
+    const auto onStick = [&](std::vector<std::string> files) {
+        std::set<std::string> keys;
+        for (const std::string &file : files) {
+            keys.insert(local::MetadataStore::stickFileOf(pathToUtf8(s.root / file), s.root));
+        }
+        return local::MetadataStore::StickFilePresent(
+            [keys](const std::string &key) { return keys.count(key) != 0; });
+    };
+    const std::string moved = "Contents/Moved/song.mp3";
     // Fourth review, item 2. A copy that moved, where the row has records
     // of another copy too: its own record by its audio size, else refused
     // as ambiguous; never the other copy's.
@@ -1162,15 +1174,23 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         std::ofstream(pathFromUtf8(b.filePath), std::ios::binary | std::ios::trunc) << std::string(2000, 'b');
         summary = local::backUpAnalyses(store, {a, b}, ids, s.root, options, progress, cancel);
         check(summary.analysesRead == 2, "moved: both copies read again, and take their sizes");
-        check(ofSet(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3", 1000),
+        // The first copy moved (gone from its place), the second still there.
+        const auto aMoved = onStick({"Contents/size-b/song.mp3", moved});
+        const auto bMoved = onStick({"Contents/size-a/song.mp3", moved});
+        check(ofSet(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, moved, 1000, aMoved),
                     pick.track.analysisFile),
               "moved: a moved copy gets its own record by its audio size");
-        check(ofSet(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3", 2000),
+        check(ofSet(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, moved, 2000, bMoved),
                     pick.other.analysisFile),
               "moved: and the other copy its own");
-        check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3", 3000).status
+        check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, moved, 3000, aMoved).status
                   == Status::Ambiguous,
               "moved: a size neither copy has is refused");
+        check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, moved, 2000, aMoved).status
+                  == Status::Ambiguous,
+              "moved: the size of a copy still on the stick is refused: that one is a copy of its own");
+        check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, moved, 1000).status == Status::Ambiguous,
+              "moved: not told what the stick has: refused");
         check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3").status
                   == Status::Ambiguous,
               "moved: no size given, two copies: not guessed");
@@ -1181,9 +1201,50 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         const StoredRow onlyRow = storeTrack(s, only, "moved-one-copy");
         local::MetadataStore onlyStore(onlyRow.databasePath);
         local::backUpAnalyses(onlyStore, {only}, {onlyRow.id}, s.root, options, progress, cancel);
-        check(ofSet(onlyStore.analysisFor(onlyRow.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3"),
+        check(ofSet(onlyStore.analysisFor(onlyRow.id, local::AnalysisLibraryRekordbox, moved, 0, onStick({moved})),
                     pick.track.analysisFile),
-              "moved: one copy only, moved: its record");
+              "moved: one copy only, gone from its place: its record");
+
+        // Fifth review, item 1. A copy never backed up beside the one
+        // that was (both on the stick): not given the other's analysis.
+        domain::Track never = only;
+        never.filePath = pathToUtf8(s.root / "Contents" / "never" / "song.mp3");
+        const auto both = onStick({"Contents/only/song.mp3", "Contents/never/song.mp3"});
+        const auto forNever = onlyStore.analysisFor(onlyRow.id, local::AnalysisLibraryRekordbox,
+                                                    local::MetadataStore::stickFileOf(never.filePath, s.root), 0, both);
+        check(forNever.status == Status::Ambiguous,
+              "moved: a copy never backed up, the backed-up one still there: refused, not given its sibling's ("
+                  + forNever.error + ")");
+        check(onlyStore.analysisFor(onlyRow.id, local::AnalysisLibraryRekordbox,
+                                    local::MetadataStore::stickFileOf(never.filePath, s.root))
+                      .status
+                  == Status::Ambiguous,
+              "moved: and refused where the caller does not say what the stick has");
+    }
+
+    // Fifth review, item 3. A moved copy beside an identical copy, both
+    // sizes known and equal: refused, whichever of the two is gone.
+    {
+        fs::create_directories(s.root / "Contents" / "f3-a");
+        fs::create_directories(s.root / "Contents" / "f3-z");
+        domain::Track a = pick.track;
+        a.filePath = pathToUtf8(s.root / "Contents" / "f3-a" / "song.mp3");
+        a.catalogRows = {{local::AnalysisLibraryRekordbox, a.sourceId, {}, pick.track.analysisFile, 120.0}};
+        domain::Track z = a;
+        z.filePath = pathToUtf8(s.root / "Contents" / "f3-z" / "song.mp3");
+        z.catalogRows = {{local::AnalysisLibraryRekordbox, pick.other.sourceId, {}, pick.other.analysisFile, 120.0}};
+        std::ofstream(pathFromUtf8(a.filePath), std::ios::binary | std::ios::trunc) << std::string(1000, 'a');
+        std::ofstream(pathFromUtf8(z.filePath), std::ios::binary | std::ios::trunc) << std::string(1000, 'a');
+        const StoredRow row = storeTrack(s, a, "identical-sizes");
+        local::MetadataStore store(row.databasePath);
+        const auto summary = local::backUpAnalyses(store, {a, z}, {row.id, row.id}, s.root, options, progress, cancel);
+        check(summary.analysesAdded == 2, "identical: both copies kept, each 1000 bytes");
+        for (const std::string &left : {std::string("Contents/f3-a/song.mp3"), std::string("Contents/f3-z/song.mp3")}) {
+            const auto lookup =
+                store.analysisFor(row.id, local::AnalysisLibraryRekordbox, moved, 1000, onStick({left, moved}));
+            check(lookup.status == Status::Ambiguous,
+                  "identical: a moved copy beside " + left + ", the same size: refused");
+        }
     }
 
     // Fourth review, item 4. Another spelling of one file (its case) keeps
@@ -1263,6 +1324,70 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "1",
               "old tables: the tables are at their version");
         check(sqlText(row.databasePath, "SELECT version FROM schema_version") == "4", "old tables: the store at 4");
+    }
+
+    // Fifth review, item 2. A store whose tables a newer Seabass made
+    // (version 2) is left as it is: nothing dropped, read, written or
+    // swept, the run says why, and the record is still there for the
+    // newer Seabass.
+    {
+        domain::Track track = pick.track;
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        const StoredRow row = storeTrack(s, track, "newer-analysis-tables");
+        fs::path analysisDir;
+        {
+            local::MetadataStore store(row.databasePath);
+            analysisDir = store.analysisDir();
+            check(local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel).analysesAdded == 1,
+                  "newer tables: kept by this build first");
+        }
+        const auto partFiles = [&]() {
+            std::vector<std::string> files;
+            std::error_code ec;
+            for (auto it = fs::recursive_directory_iterator(analysisDir, ec);
+                 !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (it->is_regular_file()) {
+                    files.push_back(pathToUtf8(it->path()));
+                }
+            }
+            std::sort(files.begin(), files.end());
+            return files;
+        };
+        const std::vector<std::string> partsBefore = partFiles();
+        const std::string recordsBefore = sqlText(row.databasePath, "SELECT id, content_sha FROM analyses ORDER BY id");
+        check(!partsBefore.empty() && !recordsBefore.empty()
+                  && sqlExec(row.databasePath, "UPDATE beat_grid_tables_version SET version = 2"),
+              "newer tables: the tables marked as a newer Seabass's");
+        try {
+            local::MetadataStore store(row.databasePath);
+            check(store.analysisTablesFromNewerBuild(), "newer tables: seen as a newer Seabass's");
+            check(local::backUpAnalyses(store, {track}, {row.id}, s.root, counting, progress, cancel).tracksToKeep == 0,
+                  "newer tables: the scan counts nothing to keep");
+            std::string said;
+            try {
+                local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            } catch (const std::exception &e) {
+                said = e.what();
+            }
+            check(said.find("made by a newer Seabass") != std::string::npos,
+                  "newer tables: a run keeps nothing and says why (" + said + ")");
+            check(store.sweepAnalysisParts(std::chrono::seconds(0)) == 0, "newer tables: the sweep takes nothing");
+            const auto lookup = store.analysisFor(row.id, local::AnalysisLibraryRekordbox);
+            check(lookup.status == Status::Unavailable && lookup.error.find("newer Seabass") != std::string::npos,
+                  "newer tables: nothing is given back from them either");
+        } catch (const std::exception &e) {
+            check(false, std::string("newer tables: the store does not open: ") + e.what());
+        }
+        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "2",
+              "newer tables: still at 2");
+        check(sqlText(row.databasePath, "SELECT id, content_sha FROM analyses ORDER BY id") == recordsBefore,
+              "newer tables: the records untouched");
+        check(partFiles() == partsBefore, "newer tables: every part file still there");
+        // As the newer Seabass reads it (the same shape here): Found.
+        check(sqlExec(row.databasePath, "UPDATE beat_grid_tables_version SET version = 1"), "newer tables: read back");
+        local::MetadataStore store(row.databasePath);
+        check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox).status == found(),
+              "newer tables: the record is still Found");
     }
 }
 

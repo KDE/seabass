@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -291,25 +292,45 @@ public:
 
     // A record read back: Damaged where a part is missing or does not read
     // back as its name says (`error` says which); never an older record in
-    // its place.
+    // its place. Unavailable where the tables are a newer Seabass's
+    // (analysisTablesFromNewerBuild()).
     struct AnalysisLookup
     {
-        enum class Status { None, Found, Damaged, Ambiguous };
+        enum class Status { None, Found, Damaged, Ambiguous, Unavailable };
         Status status = Status::None;
         BackedUpAnalysis analysis;
         std::string error;
     };
+    // Whether the stick still has the file a stickFileOf() key names; the
+    // caller answers from the stick's own file list (the key is folded,
+    // so it is no path to stat on a case-sensitive filesystem).
+    using StickFilePresent = std::function<bool(const std::string &stickFileKey)>;
     // The newest record of `library` for the row: of the stick file
     // `stickFile` (stickFileOf(); compared by normalizedPathKey) where the
-    // row has one of it. Otherwise (the file moved, or `stickFile` is
-    // empty): the newest record where all of the row's records are of one
-    // stick file; else, of the newest record of each stick file, the one
-    // whose audio size is `audioBytes` where exactly one is; else
-    // Ambiguous ("more than one copy; cannot tell which"), never another
-    // copy's analysis. Two files of one song are one row, and each gets
-    // its own back.
+    // row has one of it. Where it has none, another copy's record only
+    // where the move is certain, since the store knows only the copies it
+    // kept, and a copy never backed up is no moved one:
+    // - the row's records are all of one stick file, and `present` says
+    //   that file is gone from the stick;
+    // - else, of the newest record of each stick file, exactly one has
+    //   `audioBytes` as its audio size, and its file is gone from the stick.
+    // Otherwise (no `present` given included) Ambiguous: "more than one
+    // copy; cannot tell which", never another copy's analysis.
+    // With `stickFile` empty (no file in mind): the newest record where
+    // they are all of one stick file, else the one copy of `audioBytes`,
+    // else Ambiguous. Two files of one song are one row, and each gets its
+    // own back.
     AnalysisLookup analysisFor(std::int64_t trackId, const std::string &library, const std::string &stickFile = {},
-                               std::uint64_t audioBytes = 0);
+                               std::uint64_t audioBytes = 0, const StickFilePresent &present = {});
+    // The tables are a newer Seabass's (their version is above this
+    // build's): left as they are, and this build neither keeps nor gives
+    // back beat grids and waveforms with them (NewerAnalysisTables).
+    bool analysisTablesFromNewerBuild() const
+    {
+        return m_analysisTablesNewer;
+    }
+    static constexpr const char *NewerAnalysisTables =
+        "this backup's beat grids and waveforms were made by a newer Seabass, so this one leaves them as they are";
     // Every record of `library` for the row, the newest first, each Found
     // or Damaged.
     std::vector<AnalysisLookup> analysisHistory(std::int64_t trackId, const std::string &library);
@@ -403,6 +424,7 @@ private:
 
     std::filesystem::path m_databasePath;
     sqlite3 *m_db = nullptr;
+    bool m_analysisTablesNewer = false;
 };
 
 }  // namespace seabass::infrastructure::local
