@@ -449,6 +449,45 @@ TestCase {
         verify(!calledWith(fake, "move:restore:two:true"), "a disabled switch asks nothing: " + fake.calls.join(","));
     }
 
+    // The rows keep some room between their boxes, and a list longer than
+    // its space shows a scroll bar that covers none of the text.
+    function test_dialogCueRowsHaveRoom() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        const review = count => {
+            const rows = [];
+            for (let i = 0; i < count; ++i) {
+                rows.push({changeId: "restore:" + i, subject: "Track " + i, moves: 1, largestMoveMs: 4,
+                           moveCues: true, chosen: false});
+            }
+            return rows;
+        };
+        fake.lastRestore = {playlist: "Warm Up", staged: 30, tracks: 30, leftAlone: [],
+                            cueTracks: 30, cuesToMove: 30, autoCueTracks: 30, askedCueTracks: 0,
+                            cueFollowThresholdMs: 10, blockedCueTracks: 0, unknownOriginTracks: 0};
+        fake.cueReview = review(3);
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        const list = findChild(dialog, "restoreCueTracks");
+        tryVerify(() => list.itemAtIndex(1) !== null, 2000, "a row per track");
+        const box = index => findChild(list.itemAtIndex(index), "restoreCueSwitch");
+        const top = index => box(index).mapToItem(list, 0, 0).y;
+        tryVerify(() => top(1) - top(0) - box(0).height >= Theme.tightSpacing, 2000, "room between two boxes");
+        const figureRight = () => {
+            const figure = findChild(list.itemAtIndex(0), "restoreCueFigure");
+            return figure.mapToItem(list, figure.width, 0).x;
+        };
+        tryVerify(() => Math.abs(figureRight() - list.width) <= 1, 2000, "a short list uses the full width");
+        compare(list.ScrollBar.vertical.visible, false, "and has no scroll bar");
+
+        fake.cueReview = review(30);
+        tryVerify(() => list.count === 30 && list.contentHeight > list.height + 1, 2000, "a long list scrolls");
+        tryCompare(list.ScrollBar.vertical, "visible", true, 2000, "and shows its scroll bar");
+        tryVerify(() => list.itemAtIndex(0) !== null && figureRight() <= list.ScrollBar.vertical.x, 2000,
+                  "beside the text, not over it");
+    }
+
     function test_dialogNothingStaged() {
         const fake = createTemporaryObject(fakeControllerComponent, testCase);
         const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});

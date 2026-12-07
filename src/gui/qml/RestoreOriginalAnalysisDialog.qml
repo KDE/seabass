@@ -146,12 +146,17 @@ SeabassDialog {
     }
 
     ListView {
+        id: cueTrackList
         objectName: "restoreCueTracks"
+        // The bar's room, where there is one to show.
+        readonly property real scrollBarGutter: 10
         visible: dialog.tracks.length > 0
         Layout.fillWidth: true
         Layout.preferredHeight: Math.min(contentHeight, Theme.scaled(240))
         clip: true
         interactive: contentHeight > height
+        spacing: Theme.rowSpacing
+        ScrollBar.vertical: BigScrollBar {}
         model: dialog.tracks
         delegate: ColumnLayout {
             id: track
@@ -161,6 +166,7 @@ SeabassDialog {
             spacing: 0
             RowLayout {
                 Layout.fillWidth: true
+                Layout.rightMargin: cueTrackList.interactive ? cueTrackList.scrollBarGutter : 0
                 spacing: Theme.rowSpacing
                 SeabassCheckBox {
                     objectName: "restoreCueSwitch"
@@ -174,6 +180,7 @@ SeabassDialog {
                     text: track.modelData.subject
                 }
                 Label {
+                    objectName: "restoreCueFigure"
                     color: Theme.textMuted
                     text: qsTr("%n cue point(s), up to %1 ms", "", track.modelData.moves).arg(track.modelData.largestMoveMs)
                 }
@@ -182,6 +189,9 @@ SeabassDialog {
                 objectName: "restoreCueCannotMove"
                 visible: track.cannotMove.length > 0
                 Layout.fillWidth: true
+                // Always: this one wraps, so a margin that came and went
+                // with the bar would change the height that decides it.
+                Layout.rightMargin: cueTrackList.scrollBarGutter
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
                 text: qsTr("Its cue points cannot go back: %1.").arg(track.cannotMove)
