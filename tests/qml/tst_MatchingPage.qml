@@ -193,6 +193,21 @@ TestCase {
         compare(page.targetPlaylistName, "", "All tracks: no target");
     }
 
+    // The playlist combo's popup keeps its own 1 px on every side:
+    // FluentWinUI3, the Windows style, gives a Popup 16 on each side
+    // itself, which `padding` alone does not reach (#230). Under that
+    // style on Windows and in the Fluent lane elsewhere.
+    function test_thePlaylistPopupKeepsItsOwnPadding() {
+        const scan = createTemporaryObject(fakeScanComponent, testCase);
+        namesFor(scan, 3, "Playlist ");
+        const page = createTemporaryObject(fakeScanPageComponent, testCase, {scanController: scan});
+        const popup = findChild(page, "playlistCombo").popup;
+        compare(popup.topPadding, 1, "top");
+        compare(popup.bottomPadding, 1, "bottom");
+        compare(popup.leftPadding, 1, "left");
+        compare(popup.rightPadding, 1, "right");
+    }
+
     function test_thePlaylistComboHasNoBlankRows() {
         const scan = createTemporaryObject(fakeScanComponent, testCase);
         namesFor(scan, 30, "Playlist ");

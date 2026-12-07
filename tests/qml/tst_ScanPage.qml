@@ -1352,6 +1352,19 @@ TestCase {
         cleanupExperimental();
     }
 
+    // The sort combo's popup keeps its own 1 px on every side: FluentWinUI3,
+    // the Windows style, gives a Popup 16 on each side itself, which
+    // `padding` alone does not reach (#230). Under that style on Windows and
+    // in the Fluent lane elsewhere.
+    function test_theSortPopupKeepsItsOwnPadding() {
+        const page = makePage();
+        const popup = findChild(page, "sortCombo").popup;
+        compare(popup.topPadding, 1, "top");
+        compare(popup.bottomPadding, 1, "bottom");
+        compare(popup.leftPadding, 1, "left");
+        compare(popup.rightPadding, 1, "right");
+    }
+
     // The sort combo stands in the same page as the library picker, one
     // row down, and is as tall as it.
     function test_theSortComboIsAsTallAsTheLibraryPicker() {
