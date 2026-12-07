@@ -19,6 +19,7 @@
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
@@ -69,15 +70,16 @@ std::string engineDatabase(const fs::path &engineLibraryDir)
 }
 
 // Seconds since 1970, rounded down. Through the file clock's own
-// conversion to the system clock: one through two now()s lands a second
-// early on most calls, and the stamps compare seconds exactly.
+// conversion to the system clock (toSystemClock(): MSVC's file_clock has
+// no to_sys()): one through two now()s lands a second early on most
+// calls, and the stamps compare seconds exactly.
 std::int64_t mtimeSeconds(const fs::path &path, std::error_code &ec)
 {
     const auto time = fs::last_write_time(path, ec);
     if (ec) {
         return 0;
     }
-    const auto system = std::chrono::file_clock::to_sys(time);
+    const auto system = infrastructure::toSystemClock(time);
     return std::chrono::floor<std::chrono::seconds>(system).time_since_epoch().count();
 }
 

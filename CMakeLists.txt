@@ -2432,6 +2432,13 @@ add_executable(no_float_charconv_test tests/no_float_charconv_test.cpp)
 target_compile_definitions(no_float_charconv_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_float_charconv_test COMMAND no_float_charconv_test)
 
+# Source guard: no file clock time converted to or from the system clock
+# but in infrastructure/file_clock.hpp. MSVC's file_clock has no to_sys()
+# or from_sys() and Apple's libc++ no clock_cast: silent on Linux.
+add_executable(no_file_clock_conversions_test tests/no_file_clock_conversions_test.cpp)
+target_compile_definitions(no_file_clock_conversions_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_file_clock_conversions_test COMMAND no_file_clock_conversions_test)
+
 # What takes their place for a double in a file of Seabass's own
 # (infrastructure/exact_double_text.hpp): to the bit, whatever the locale.
 add_executable(exact_double_text_test tests/exact_double_text_test.cpp)

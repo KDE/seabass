@@ -96,6 +96,7 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1035,8 +1036,7 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         const fs::path ext = anlzFile(s, path, "EXT");
         ownCopy(ext);
         const std::int64_t t = 1'750'000'000;
-        fs::last_write_time(ext, std::chrono::time_point_cast<fs::file_time_type::duration>(
-                                     std::chrono::file_clock::from_sys(std::chrono::sys_seconds(std::chrono::seconds(t)))));
+        fs::last_write_time(ext, infrastructure::toFileClock(std::chrono::system_clock::time_point(std::chrono::seconds(t))));
         int wrong = 0;
         std::string seen;
         for (int i = 0; i < 1000; ++i) {
