@@ -8,6 +8,7 @@
 #include "domain/library_fingerprint.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "application/find_stick_archive.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/stick_backup_paths.hpp"
 #include "gui/future_result.hpp"
 
@@ -310,7 +311,12 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         // on a page that looks merely slow.
         static constexpr int MaxNameAttempts = 20;
         if (p.identifierMismatch && m_archiveAttempt < MaxNameAttempts) {
-            m_nameCollidedWith = QString::fromStdString(p.previousLabel);
+            // The first one only: further on are other sticks' backups.
+            if (m_archiveAttempt == 1) {
+                m_nameCollidedWith = QString::fromStdString(p.previousLabel);
+                m_collidedArchivePath = m_archivePath;
+                m_collidedStickIdentifier = p.previousIdentifier;
+            }
             ++m_archiveAttempt;
             m_archivePath = namedArchivePath(m_archiveAttempt);
             emit configuredChanged();
@@ -731,8 +737,19 @@ void StickBackupController::replaceCollidingBackup()
     // the point: an update would keep that stick's manifest and call
     // every one of its files removed, producing something that looks
     // like a backup of neither stick.
-    const QString colliding = namedArchivePath(1);
+    const QString colliding = m_collidedArchivePath;
     std::error_code ec;
+    // Only the backup the dialog named: another may have the file by now.
+    if (fs::exists(pathFromQString(colliding), ec) || ec) {
+        const application::StickBackupDescription now =
+            application::RestoreStickBackup::describe(pathFromQString(colliding));
+        if (!now.error.empty() || now.stickIdentifier != m_collidedStickIdentifier) {
+            setErrorMessage(QStringLiteral("%1 is no longer the backup of %2, so it was not replaced.")
+                                .arg(QFileInfo(colliding).fileName(), m_nameCollidedWith));
+            emit actionFeedback(m_errorMessage, true);
+            return;
+        }
+    }
     fs::remove(pathFromQString(colliding), ec);
     if (ec) {
         setErrorMessage(QStringLiteral("Could not remove ") + colliding + QStringLiteral(": ")
