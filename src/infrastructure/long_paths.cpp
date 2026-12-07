@@ -210,6 +210,37 @@ bool isSymlinkOrJunction(const fs::path &path, std::error_code &ec) noexcept
     }
 }
 
+fs::path linkResolved(const fs::path &path, std::error_code &ec) noexcept
+{
+    ec.clear();
+    try {
+#if defined(_WIN32)
+        const fs::path full = longPathSafe(path);
+        const HANDLE handle = ::CreateFileW(full.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            ec = std::error_code(static_cast<int>(::GetLastError()), std::system_category());
+            return {};
+        }
+        std::wstring name(32768, L'\0');
+        const DWORD length = ::GetFinalPathNameByHandleW(handle, name.data(), static_cast<DWORD>(name.size()), 0);
+        const DWORD error = ::GetLastError();
+        ::CloseHandle(handle);
+        if (length == 0 || length >= name.size()) {
+            ec = std::error_code(static_cast<int>(length == 0 ? error : ERROR_INSUFFICIENT_BUFFER), std::system_category());
+            return {};
+        }
+        name.resize(length);
+        return fs::path(name);
+#else
+        return fs::canonical(path, ec);
+#endif
+    } catch (...) {
+        ec = std::make_error_code(std::errc::not_enough_memory);
+        return {};
+    }
+}
+
 bool isWriteProtectedFile(const fs::path &path, std::error_code &ec) noexcept
 {
     ec.clear();

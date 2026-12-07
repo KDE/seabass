@@ -360,7 +360,14 @@ void deletion()
 void restoreAfterAnUnfinishedUpdate()
 {
     using namespace seabass::infrastructure::stick_backup;
-    for (const Kind kind : {Kind::WriteProtected, Kind::FileLink, Kind::LinkUnchecked, Kind::ProtectionUnchecked}) {
+    struct Case
+    {
+        Kind kind;
+        bool besideTheRealFile = false;
+    };
+    for (const Case &c : {Case{Kind::WriteProtected}, Case{Kind::FileLink}, Case{Kind::FileLink, true},
+                          Case{Kind::LinkUnchecked}, Case{Kind::ProtectionUnchecked}}) {
+        const Kind kind = c.kind;
         Fixture f(kind, false);
         if (!fs::is_regular_file(f.archive)) {
             // Windows without the file-link right: the fallback junction
@@ -369,7 +376,7 @@ void restoreAfterAnUnfinishedUpdate()
             std::cout << "restore through a link: no file link here (a junction), so nothing to restore from\n";
             continue;
         }
-        const std::string what = "restore, " + f.label;
+        const std::string what = "restore, " + f.label + (c.besideTheRealFile ? ", journal beside the real file" : "");
         const bool isProtected = kind == Kind::WriteProtected;
         fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::add);
         std::uint64_t eocd = 0;
@@ -378,7 +385,8 @@ void restoreAfterAnUnfinishedUpdate()
             eocd = Zip64Reader::open(archive).layout().endOfCentralDirectoryOffset;
         }
         {
-            PosixArchiveFile journalFile(journal::journalPathFor(f.archive), PosixArchiveFile::OpenMode::ReadWrite);
+            PosixArchiveFile journalFile(journal::journalPathFor(c.besideTheRealFile ? f.real : f.archive),
+                                         PosixArchiveFile::OpenMode::ReadWrite);
             journal::write(journalFile, JournalRecord{fs::file_size(f.real), eocd});
         }
         std::ofstream(f.real, std::ios::binary | std::ios::app) << std::string(4096, 'x');
@@ -391,6 +399,8 @@ void restoreAfterAnUnfinishedUpdate()
         options.freeSpaceMarginBytes = 0;
         fs::create_directories(options.targetRoot);
         auto before = stateOf(f.root);
+        const std::string listed = RestoreStickBackup::describe(f.archive).error;
+        check(listed.empty(), what + ": listed as readable (" + listed + ")");
         const RestoreSummary summary = RestoreStickBackup::execute(options);
         check(summary.status == RestoreSummary::Status::Restored, what + ": restored (" + summary.message + ")");
         check(readFile(options.targetRoot / "Contents" / "a.mp3") == pseudoRandom(31'000, 3),

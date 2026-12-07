@@ -26,12 +26,14 @@
 #include <set>
 #include <span>
 #include <system_error>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -242,9 +244,8 @@ struct Opened
     // bytes an update appended the way the rollback does -- an archive can
     // open from its end and still be unfinished, when an update wrote its
     // central directory and then failed its own verification.
-    std::optional<JournalRecord> unfinishedUpdate(const fs::path &archivePath, bool thorough) const
+    std::optional<JournalRecord> unfinishedUpdate(const fs::path &journalPath, bool thorough) const
     {
-        const fs::path journalPath = journal::journalPathFor(archivePath);
         std::error_code ec;
         if (!fs::exists(journalPath, ec) || fs::file_size(journalPath, ec) == 0) {
             return std::nullopt;
@@ -318,8 +319,21 @@ struct Opened
                     recovered = true;
                 }
             }
-            if (!recovered && journalPresent) {
-                if (std::optional<JournalRecord> record = unfinishedUpdate(archivePath, mode != Journal::List)) {
+            // For a link, the journal may lie beside the file it points to,
+            // where an update of that file put it.
+            std::vector<fs::path> journals;
+            if (infrastructure::isSymlinkOrJunction(archivePath, ec) || ec) {
+                const fs::path real = infrastructure::linkResolved(archivePath, ec);
+                if (!ec) {
+                    journals.push_back(journal::journalPathFor(real));
+                }
+            }
+            journals.push_back(journalPath);
+            for (const fs::path &candidate : journals) {
+                if (recovered || settled) {
+                    break;
+                }
+                if (std::optional<JournalRecord> record = unfinishedUpdate(candidate, mode != Journal::List)) {
                     readSettled(*record);
                 }
             }

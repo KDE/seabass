@@ -118,6 +118,11 @@ bool isLink(const std::filesystem::path &path, std::error_code &ec) noexcept;
 // (a missing path is not one, without an error).
 bool isSymlinkOrJunction(const std::filesystem::path &path, std::error_code &ec) noexcept;
 
+// The file or folder `path` leads to, every link resolved, on every
+// toolchain (MinGW's library resolves none). Empty with `ec` set when it
+// leads nowhere or the system could not say. Never throws.
+std::filesystem::path linkResolved(const std::filesystem::path &path, std::error_code &ec) noexcept;
+
 // Whether this user may not write the file at `path`: on Windows its
 // read-only attribute, elsewhere access(W_OK) (its mode, or a read-only
 // mount). POSIX follows a link; Windows answers for the link itself. Ask
