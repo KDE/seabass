@@ -30,6 +30,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
@@ -988,7 +989,13 @@ bool StickBackupController::renameArchiveTo(const QString &target)
         emit configuredChanged();
         return true;
     }
-    if (fs::exists(to, ec)) {
+    // Not fs::exists(): that follows a link, so a dead one looked free and
+    // the rename replaced it. And not onto another archive's unfinished
+    // journal, which would roll this one back to that one's length.
+    const fs::path toJournal = BackupStick::journalPathFor(to);
+    if (infrastructure::isSymlinkOrJunction(to, ec) || ec
+        || fs::symlink_status(to, ec).type() != fs::file_type::not_found
+        || (fs::exists(toJournal, ec) && fs::file_size(toJournal, ec) > 0)) {
         // Someone else's archive already has this name. The collision
         // path handles choosing another; silently overwriting here would
         // destroy a backup.

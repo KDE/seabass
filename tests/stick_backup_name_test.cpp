@@ -413,6 +413,21 @@ int main(int argc, char **argv)
             assert(seabass::testing::unlinkFolder(a).empty());
         }
         fs::rename(elsewhere / "REAL.zip", a);
+        // The new name is taken by a dead link, or by a journal.
+        for (const bool refuseFileLink : {false, true}) {
+            const auto dead = seabass::testing::linkFileOrFolder(scratch / "nowhere.zip", scratch / "nowhere", b, refuseFileLink);
+            assert(dead.error.empty());
+            stays();
+            assert(seabass::infrastructure::isSymlinkOrJunction(b, ec) && "the dead link is still there");
+            if (dead.kind == "file symlink") {
+                fs::remove(b);
+            } else {
+                assert(seabass::testing::unlinkFolder(b).empty());
+            }
+        }
+        writeFile(BackupStick::journalPathFor(b), "another archive's");
+        stays();
+        fs::remove(BackupStick::journalPathFor(b));
         open();
         assert(endsWith(controller.archivePath(), "B.zip") && !fs::exists(a) && sha(b) == storedBSha
                && "an ordinary one is called after its name, as before");
