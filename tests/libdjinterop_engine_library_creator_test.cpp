@@ -57,6 +57,7 @@ private:
 }  // namespace
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/system/process_liveness.hpp"
 
 #include "scratch_path.hpp"
 
@@ -532,6 +533,23 @@ int main()
         assert(std::abs(loop->positionMs - 4000.0) < 2.0);
         assert(std::abs(loop->loopEndMs - 12000.0) < 2.0);
         std::cout << "case (a hot loop is written as a loop, with its out point) OK\n";
+    }
+
+    // The library is built in a folder named for this process
+    // (makeOwnFolder()), not for the time alone (#244).
+    {
+        namespace system = seabass::infrastructure::system;
+        const std::string own = "seabass-engine-build-" + std::to_string(system::currentPid()) + "-"
+            + std::to_string(system::currentProcessStartId()) + "-";
+        std::string builtIn;
+        const std::vector<Track> tracks = {makeTrack("o1", "Own", "Artist", pathToUtf8(root / "song1.mp3"))};
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(root / "own folder" / "Engine Library"), tracks, EngineSchemaGeneration::V2,
+            seabass::application::NullProgressReporter::instance(), seabass::application::CancellationToken::none(),
+            std::nullopt, {}, [&](const std::string &scratch, const auto &) { builtIn = scratch; });
+        assert(result.errorMessage.empty());
+        assert(builtIn.find(own) != std::string::npos);
+        std::cout << "case (the library is built in a folder of its own) OK\n";
     }
 
     fs::remove_all(root);

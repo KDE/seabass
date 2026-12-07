@@ -3354,6 +3354,11 @@ add_executable(scratch_dir_guard_test
 target_include_directories(scratch_dir_guard_test PRIVATE src)
 add_test(NAME scratch_dir_guard_test COMMAND scratch_dir_guard_test)
 
+add_executable(own_folder_test tests/own_folder_test.cpp src/infrastructure/system/process_liveness.cpp)
+target_include_directories(own_folder_test PRIVATE src tests)
+target_link_libraries(own_folder_test PRIVATE Threads::Threads)
+add_test(NAME own_folder_test COMMAND own_folder_test)
+
 add_executable(bulk_write_strategy_test
     src/infrastructure/bulk_write_strategy.cpp
     tests/bulk_write_strategy_test.cpp

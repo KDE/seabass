@@ -33,6 +33,7 @@
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
+#include "infrastructure/own_folder.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
 
 namespace seabass::infrastructure::engine
@@ -722,11 +723,13 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
     // yanked cable during the (now fast) build phase leaves the real stick
     // completely untouched, instead of the half-written "Engine Library"
     // folder this feature used to leave behind before this change.
-    fs::path scratchDir = fs::temp_directory_path() /
-                           ("seabass-engine-build-" +
-                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::error_code cleanupBeforeStart;
-    fs::remove_all(scratchDir, cleanupBeforeStart);
+    fs::path scratchDir;
+    try {
+        scratchDir = makeOwnFolder(fs::temp_directory_path(), "seabass-engine-build-");
+    } catch (const std::exception &e) {
+        result.errorMessage = e.what();
+        return result;
+    }
     ScratchDirGuard scratchGuard{scratchDir};
 
     // Each created track's path in the new library, against the image the

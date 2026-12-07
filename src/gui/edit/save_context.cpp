@@ -8,10 +8,10 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include <algorithm>
 #include <fstream>
-#include <chrono>
 #include <array>
 
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
@@ -691,11 +691,8 @@ void SaveContext::protectForThisChange(const std::string &file)
         if (isFile) {
             std::optional<infrastructure::ScratchDirGuard> &dir = firstInSave ? m_saveCheckpointDir : m_checkpointDir;
             if (!dir) {
-                fs::path made = fs::temp_directory_path()
-                    / (std::string(firstInSave ? "seabass-save-checkpoint-" : "seabass-change-checkpoint-")
-                       + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-                fs::create_directories(made);
-                dir.emplace(made);
+                dir.emplace(infrastructure::makeOwnFolder(
+                    fs::temp_directory_path(), firstInSave ? "seabass-save-checkpoint-" : "seabass-change-checkpoint-"));
             }
             // Refused up front with the numbers, rather than as a bare "no
             // space left" halfway through a copy. Either way the change

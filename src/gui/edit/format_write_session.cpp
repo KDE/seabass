@@ -4,13 +4,13 @@
 
 #include "gui/edit/format_write_session.hpp"
 
-#include <chrono>
 #include <stdexcept>
 #include <system_error>
 
 #include "infrastructure/bulk_write_strategy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/own_folder.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
@@ -62,15 +62,12 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
         && infrastructure::hasRoomForWholeFileReplace(pathFromUtf8(m_dbFile).parent_path(), m_existingBytes);
 
     if (useWholeFile) {
-        fs::path scratchDir = fs::temp_directory_path()
-            / ("seabass-" + m_label + "-scratch-" + m_format + "-"
-               + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::error_code cleanupEc;
-        fs::remove_all(scratchDir, cleanupEc);
+        const fs::path scratchDir = infrastructure::makeOwnFolder(
+            fs::temp_directory_path(), "seabass-" + m_label + "-scratch-" + m_format + "-");
+        m_scratch.emplace(scratchDir);
         const fs::path scratchFile = scratchDir / m_scratchSubdir / m_scratchFilename;
         fs::create_directories(scratchFile.parent_path());
         fs::copy_file(pathFromUtf8(m_dbFile), scratchFile);
-        m_scratch.emplace(scratchDir);
         m_writeRoot = pathToUtf8(scratchDir);
         // From here on this save writes the scratch copy, so that is what a
         // failed change has to put back -- starting with this change.
