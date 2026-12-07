@@ -805,6 +805,31 @@ void alignRefused()
     check(fs::is_directory(a.record), "the folder is left as it was");
 }
 
+// A row naming neither an audio file nor an analysis file has no record
+// key: a change that would move one of its cues leaves it alone and says
+// why, its cues where they were.
+void keylessRefused()
+{
+    const Stick stick = freshStick("keyless_refused");
+    const std::optional<Track> dj = rekordboxRow(stick);
+    if (!dj || dj->cues.empty()) {
+        return check(false, "the fixture's row with cues");
+    }
+    Track keyless = *dj;
+    keyless.filePath.clear();
+    keyless.analysisFile.clear();
+    check(cueOriginsKeyOf(stick.pioneer(), keyless).empty(), "the row has no record key");
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<AlignCuesChange>(stick.pioneerQ(), keyless, firstMoved(dj->cues, 3.0), 0.0, 1)});
+    check(result.error.isEmpty(), "the save itself goes through");
+    check(result.skippedIds.size() == 1, "the track is left alone: " + std::to_string(result.skippedIds.size()));
+    check(notesSay(result, QStringLiteral("could not be recorded")),
+          "the summary says so: " + result.notes.join(QLatin1Char('|')).toStdString());
+    const std::optional<Track> after = rekordboxRow(stick);
+    check(after && exactly(after->cues, dj->cues), "its cues are untouched: "
+                                                       + (after ? describe(after->cues) : std::string("unread")));
+}
+
 // A damaged record: moved aside beside where it was, bytes kept; a new
 // record started with the move; the cue moved; the summary says so.
 void alignDamaged()
@@ -1756,6 +1781,8 @@ int main(int argc, char **argv)
         restoreMetadataSkip();
     } else if (which == "cleanup-records") {
         cleanupRecords();
+    } else if (which == "keyless-refused") {
+        keylessRefused();
     } else if (which == "codec-name") {
         codecName();
     } else if (which == "put-back-name") {
