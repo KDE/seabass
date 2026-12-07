@@ -155,6 +155,7 @@ TestCase {
             {card: "brokenFilesCard", section: "broken"},
             {card: "junkCuesCard", section: "junkcues"},
             {card: "cueAlignmentCard", section: "aligncues"},
+            {card: "cueOriginsCard", section: "cueorigins"},
             {card: "importPromptCard", section: "import"},
             {card: "sampleRateCard", section: "samplerates"},
             {card: "coverArtCard", section: "artwork"},

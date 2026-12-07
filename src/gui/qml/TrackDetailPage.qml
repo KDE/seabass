@@ -110,6 +110,14 @@ Page {
         }
     }
 
+    Component {
+        id: cueOriginsPageComponent
+        CueOriginsPage {
+            playbackController: root.playbackController
+            appSettingsController: root.appSettingsController
+        }
+    }
+
     header: ToolBar {
         // Every side zeroed so the header's inset is Theme.pageMargin
         // and nothing else. `padding` alone does not do it: styles set
@@ -237,6 +245,18 @@ Page {
         CueFallbackNotice {
             cues: root.track ? root.track.cues : []
             durationMs: root.track ? root.track.durationSeconds * 1000 : 0
+        }
+        // Where Seabass first found the cue points it moved (#192).
+        CueOriginsSection {
+            Layout.fillWidth: true
+            libraryPath: root.libraryPath
+            filePath: root.track && root.track.filePath ? root.track.filePath : ""
+            onPutBackRequested: (rekordboxPath, enginePath, filePath) => root.StackView.view.push(cueOriginsPageComponent, {
+                hubLabel: "Browse Library",
+                rekordboxPath: rekordboxPath,
+                enginePath: enginePath,
+                onlyFilePath: filePath,
+            })
         }
 
         RowLayout {

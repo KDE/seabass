@@ -165,6 +165,8 @@ set(SEABASS_GUI_QML_FILES
     qml/RecordingSave.js
     qml/JunkCuePage.qml
     qml/AlignCuePointsPage.qml
+    qml/CueOriginsPage.qml
+    qml/CueOriginsSection.qml
     qml/LibraryConsistencyPage.qml
     qml/CuesAtZeroPage.qml
     qml/ImportPromptPage.qml
@@ -265,6 +267,8 @@ set(SEABASS_GUI_SOURCES
     playlist_edit_controller.cpp
     cue_alignment_controller.hpp
     cue_alignment_controller.cpp
+    cue_origins_controller.hpp
+    cue_origins_controller.cpp
     track_edit_controller.hpp
     track_edit_controller.cpp
     track_import_controller.hpp

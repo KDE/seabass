@@ -729,6 +729,14 @@ ApplicationWindow {
     }
 
     Component {
+        id: cueOriginsPageComponent
+        CueOriginsPage {
+            playbackController: playbackCtrl
+            appSettingsController: appSettingsCtrl
+        }
+    }
+
+    Component {
         id: junkCuePageComponent
         JunkCuePage {
             playbackController: playbackCtrl
@@ -866,6 +874,16 @@ ApplicationWindow {
                 // this page's crumb.
                 if (section === "aligncues") {
                     stackView.push(alignCuePointsPageComponent, {
+                        stickLabel: healthHub.stickLabel,
+                        hubLabel: "Library Health",
+                        rekordboxPath: healthHub.rekordboxPath,
+                        enginePath: healthHub.enginePath,
+                    });
+                    return;
+                }
+                // Its own controller and editor, as Align Cue Points.
+                if (section === "cueorigins") {
+                    stackView.push(cueOriginsPageComponent, {
                         stickLabel: healthHub.stickLabel,
                         hubLabel: "Library Health",
                         rekordboxPath: healthHub.rekordboxPath,

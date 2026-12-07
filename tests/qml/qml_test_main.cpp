@@ -764,6 +764,14 @@ public:
         return out;
     }
 
+    // The catalog cache forgets every catalog of the stick, as when it is
+    // plugged in again: what moveCueOnStick() wrote behind it (a player's
+    // edit) is read at the next scan.
+    Q_INVOKABLE void forgetCatalogs(const QString &stickRoot)
+    {
+        seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(stickRoot.toStdString());
+    }
+
     // Moves the row's cue at `index` (as cuesOnStick lists them) by
     // `deltaMs`, written straight to the stick as something other than
     // the page under test would: what a second program does behind it.

@@ -76,6 +76,16 @@ Page {
     readonly property int cueAlignmentFound: root.cueAlignmentFailed
                                              ? 0 : cueAlignment.alignableSongCount + cueAlignment.heldSongCount
 
+    // Cue points Seabass moved that are still where it left them (#192):
+    // read once the catalogs are (from the cache), and again when that
+    // page hands back.
+    CueOriginsController {
+        id: cueOrigins
+    }
+    readonly property var cueOriginsController: cueOrigins
+    readonly property bool cueOriginsFailed: cueOrigins.errorMessage.length > 0
+    readonly property int cueOriginsFound: root.cueOriginsFailed ? 0 : cueOrigins.awayTrackCount
+
     readonly property bool scanning: healthController.busy
     readonly property bool scanned: internal.hasScanned && !root.scanning
 
@@ -84,6 +94,8 @@ Page {
         property bool hasScanned: false
         // Align Cue Points was opened from here: its cues may have moved.
         property bool cueAlignmentOpened: false
+        // Cue Points Seabass Moved was opened from here.
+        property bool cueOriginsOpened: false
     }
 
     function measureCueAlignment() {
@@ -91,9 +103,14 @@ Page {
     }
 
     StackView.onActivated: {
-        if (internal.cueAlignmentOpened) {
-            internal.cueAlignmentOpened = false;
+        // Both pages move cue points: each one's list is read again after
+        // either.
+        const cuesMayHaveMoved = internal.cueAlignmentOpened || internal.cueOriginsOpened;
+        internal.cueAlignmentOpened = false;
+        internal.cueOriginsOpened = false;
+        if (cuesMayHaveMoved) {
             root.measureCueAlignment();
+            cueOrigins.scan(root.rekordboxPath, root.enginePath);
         }
     }
 
@@ -123,6 +140,7 @@ Page {
             if (!healthController.busy) {
                 internal.hasScanned = true;
                 root.measureCueAlignment();
+                cueOrigins.scan(root.rekordboxPath, root.enginePath);
             }
         }
         // Both outcomes get said, in the same place, in so many words.
@@ -505,6 +523,29 @@ Page {
         return parts.join(" ");
     }
 
+    readonly property string cueOriginsSummary: {
+        if (root.scanning || cueOrigins.busy) {
+            return "Reading where the cue points were first...";
+        }
+        if (root.cueOriginsFailed) {
+            return cueOrigins.errorMessage;
+        }
+        if (!cueOrigins.checked) {
+            return "Not checked yet.";
+        }
+        const unreadable = cueOrigins.unreadableRecords > 0
+            ? " " + (cueOrigins.unreadableRecords === 1 ? "One track's record" : cueOrigins.unreadableRecords
+                     + " tracks' records") + " of where they were first could not be read."
+            : "";
+        if (root.cueOriginsFound === 0) {
+            return "Every cue point Seabass moved is back where you put it, or you moved it on a player since."
+                + unreadable;
+        }
+        return (root.cueOriginsFound === 1 ? "One track has" : root.cueOriginsFound + " tracks have")
+            + " cue points that Seabass moved and that are still where it left them. Seabass noted where you "
+            + "put each one first and can put it back." + unreadable;
+    }
+
     readonly property string junkCueSummary: {
         if (root.scanning) {
             return "Looking for cues sitting at the very start of a track...";
@@ -669,6 +710,24 @@ Page {
                 onActionRequested: {
                     internal.cueAlignmentOpened = true;
                     root.detailRequested("aligncues");
+                }
+            }
+
+            HealthCheckCard {
+                objectName: "cueOriginsCard"
+                fixableCount: root.cueOriginsFound
+                foundCount: root.cueOriginsFound
+                actionEnabled: !healthController.stickReadOnly
+                actionDisabledReason: root.blockedByReadOnly
+                title: "Cue points Seabass moved"
+                summary: root.cueOriginsSummary
+                running: root.scanning || cueOrigins.busy
+                ok: root.cueOriginsFound === 0 && !root.cueOriginsFailed
+                failed: root.cueOriginsFailed
+                actionLabel: root.cueOriginsFound > 0 ? "Review cue points" : ""
+                onActionRequested: {
+                    internal.cueOriginsOpened = true;
+                    root.detailRequested("cueorigins");
                 }
             }
 

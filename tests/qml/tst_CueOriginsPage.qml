@@ -1,0 +1,310 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import SeabassGui
+
+// Cue Points Seabass Moved (#192) with its real controller, on a scratch
+// copy of the cue-offsets stick (tests/fixtures/cue-offsets) whose cue
+// points Align Cue Points moved first, through its own page and save:
+// DeviceLibrary's hot cue B of rows 102 and 105 a few ms onto their beat,
+// Engine's pad 1 of row 107. Each test aligns a fresh copy.
+TestCase {
+    id: testCase
+    name: "CueOriginsPage"
+    width: 900
+    height: 700
+    visible: true
+    when: windowShown
+
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+
+    Component {
+        id: alignPageComponent
+        AlignCuePointsPage {
+            width: 880
+            height: 660
+            stickLabel: "TESTSTICK"
+        }
+    }
+    Component {
+        id: pageComponent
+        CueOriginsPage {
+            width: 880
+            height: 660
+            stickLabel: "TESTSTICK"
+        }
+    }
+    Component {
+        id: sectionComponent
+        CueOriginsSection {
+            width: 600
+        }
+    }
+    Component {
+        id: hubComponent
+        LibraryHealthHubPage {
+            width: 880
+            height: 660
+            stickLabel: "TESTSTICK"
+            playbackController: null
+        }
+    }
+
+    function saveAndWait(libraryId) {
+        const session = EditSessionRegistry.sessionFor(libraryId);
+        verify(session !== null);
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        return summary;
+    }
+
+    function hotCueB(cues) {
+        return cues.find(cue => cue.hot && cue.number === 2);
+    }
+
+    // A fresh copy with Align Cue Points' moves saved, and every row's
+    // cues before and after them.
+    function alignedStick() {
+        const stick = stickFixture.wholeStickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const before = {
+            r102: stickFixture.cuesOnStick(stick, "rekordbox", "102"),
+            r105: stickFixture.cuesOnStick(stick, "rekordbox", "105"),
+            e107: stickFixture.cuesOnStick(stick, "engine", "107"),
+        };
+        const align = createTemporaryObject(alignPageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        verify(align !== null);
+        tryVerify(() => align.controller.checked && !align.controller.busy, 120000, "the stick is measured");
+        align.controller.toleranceMs = 100;
+        align.controller.tickAll(true);
+        compare(align.controller.tickedCount, 3);
+        align.controller.stage();
+        compare(align.controller.stagedCount, 3);
+        const summary = saveAndWait(libraryId);
+        compare(summary.written, 3, JSON.stringify(summary));
+        align.destroy();
+        const after = {
+            r102: stickFixture.cuesOnStick(stick, "rekordbox", "102"),
+            r105: stickFixture.cuesOnStick(stick, "rekordbox", "105"),
+            e107: stickFixture.cuesOnStick(stick, "engine", "107"),
+        };
+        verify(hotCueB(after.r102).positionMs !== hotCueB(before.r102).positionMs, "Align moved 102's hot cue B");
+        return {stick: stick, libraryId: libraryId, before: before, after: after};
+    }
+
+    function openOn(s, props) {
+        const page = createTemporaryObject(pageComponent, testCase, Object.assign({
+            rekordboxPath: s.stick + "/PIONEER", enginePath: s.stick + "/Engine Library"}, props || {}));
+        verify(page !== null, "the page must instantiate");
+        const c = page.controller;
+        tryVerify(() => c.checked && !c.busy, 120000, "the records are read");
+        compare(c.errorMessage, "");
+        return {page: page, c: c, list: findChild(page, "cueOriginsList")};
+    }
+
+    function rows(c) {
+        const out = [];
+        for (let i = 0; i < c.tracks.count; ++i) {
+            out.push(c.tracks.get(i));
+        }
+        return out;
+    }
+
+    // The listed track whose lines include `library`'s `cue`.
+    function rowWith(c, library, cue) {
+        return rows(c).findIndex(row => row.lines.some(line => line.library === library && line.cue === cue));
+    }
+
+    // Every cue Align moved is listed with where it was first and where it
+    // is now, the way the page says it.
+    function test_listsWhatSeabassMoved() {
+        const s = alignedStick();
+        const o = openOn(s);
+        compare(o.c.awayCount, 3, JSON.stringify(rows(o.c)));
+        compare(o.c.movedSinceCount, 0);
+        compare(o.c.awayTrackCount, o.c.tracks.count);
+        const at = rowWith(o.c, "Engine OS", "Pad 1");
+        verify(at >= 0, "Engine's pad 1 is listed");
+        const engineLine = o.c.tracks.get(at).lines.find(line => line.library === "Engine OS");
+        compare(engineLine.standing, "away");
+        compare(Math.round(engineLine.firstMs), Math.round(s.before.e107[0].positionMs));
+        compare(Math.round(engineLine.nowMs), Math.round(s.after.e107[0].positionMs));
+        compare(engineLine.history.indexOf("First moved by Align Cue Points"), 0, engineLine.history);
+        const deviceRows = rows(o.c).filter(row => row.lines.some(line => line.library === "DeviceLibrary"));
+        compare(deviceRows.length, 2, "rows 102 and 105");
+
+        // The line as written on the page, under the opened row.
+        const row = findChild(o.page, "cueOriginsRow_" + at);
+        verify(row !== null);
+        mouseClick(findChild(row, "expandButton"));
+        const line = findChild(row, "cueLine_" + engineLine.id);
+        verify(line !== null, "the cue's line is shown");
+        const where = findChild(line, "cueWhere").text;
+        verify(where.indexOf("Engine OS, Pad 1") === 0 && where.indexOf(": first at ") > 0, where);
+        verify(where.indexOf(" ms later)") > 0 || where.indexOf(" ms earlier)") > 0, where);
+        verify(where.indexOf("--") < 0 && where.indexOf(String.fromCharCode(0x2014)) < 0, "no dashes on screen: " + where);
+        compare(line.opacity, 1);
+        compare(findChild(row, "rowCover").playFilePath, o.c.tracks.get(at).filePath, "the cover plays the track");
+    }
+
+    // One cue chosen, staged and put back: on the stick at the DJ's place
+    // with its colour and comment, no longer listed; Undo Last Save puts
+    // Align's place back, and the page lists it again.
+    function test_putBackOneCueAndUndo() {
+        const s = alignedStick();
+        const o = openOn(s);
+        const at = rows(o.c).findIndex(row => row.sourceId === "102" && row.format === "rekordbox");
+        verify(at >= 0, "row 102 is listed: " + JSON.stringify(rows(o.c).map(r => r.format + ":" + r.sourceId)));
+        const line = o.c.tracks.get(at).lines[0];
+        o.c.setLineSelected(at, line.id, true);
+        compare(o.c.selectedCount, 1);
+        compare(o.c.tracks.get(at).selectedCount, 1);
+        const stage = findChild(o.page, "stageButton");
+        verify(stage.enabled);
+        mouseClick(stage);
+        compare(o.c.stagedCount, 1);
+        const session = EditSessionRegistry.sessionFor(s.libraryId);
+        compare(session.pendingCount, 1);
+        compare(session.editorOwner, "cue-origins");
+        compare(findChild(o.page, "selectAllButton").enabled, false, "what is staged is fixed");
+
+        const summary = saveAndWait(s.libraryId);
+        compare(summary.written, 1, JSON.stringify(summary));
+        const back = stickFixture.cuesOnStick(s.stick, "rekordbox", "102");
+        compare(back.length, s.before.r102.length);
+        for (let i = 0; i < back.length; ++i) {
+            compare(back[i].positionMs, s.before.r102[i].positionMs, "cue " + i + " where the DJ put it");
+            compare(back[i].color, s.before.r102[i].color, "cue " + i + " keeps its colour");
+            compare(back[i].comment, s.before.r102[i].comment, "cue " + i + " keeps its comment");
+        }
+        // OneLibrary's row of the song names the same analysis file.
+        const oneLibraryRows = stickFixture.oneLibraryRowsOf(s.stick, "102");
+        compare(oneLibraryRows.length, 1);
+        compare(JSON.stringify(stickFixture.cuesOnStick(s.stick, "onelibrary", oneLibraryRows[0])), JSON.stringify(back));
+        tryVerify(() => o.c.checked && !o.c.busy && o.c.stagedCount === 0, 120000, "read again after the save");
+        tryVerify(() => o.c.awayCount === 2, 120000, "102 is no longer listed");
+        compare(rows(o.c).findIndex(row => row.sourceId === "102" && row.format === "rekordbox"), -1);
+
+        tryVerify(() => !findChild(o.page, "writeProgressDialog").visible, 10000, "the save's progress is gone");
+        let undone = null;
+        const done = (result) => { undone = result; };
+        session.saveFinished.connect(done);
+        session.undoLastSave();
+        tryVerify(() => undone !== null, 120000, "Undo Last Save finishes");
+        session.saveFinished.disconnect(done);
+        compare(JSON.stringify(stickFixture.cuesOnStick(s.stick, "rekordbox", "102")), JSON.stringify(s.after.r102),
+                "Undo puts Align's place back");
+        tryVerify(() => o.c.checked && !o.c.busy && o.c.awayCount === 3, 120000, "listed again after Undo");
+    }
+
+    // A cue the DJ moved on a player after Align did: not listed for the
+    // whole stick (nothing of it can go back); for that track alone it is,
+    // dimmed, and cannot be chosen.
+    function test_movedOnAPlayerSince() {
+        const s = alignedStick();
+        const index = s.after.r105.findIndex(cue => cue.hot && cue.number === 2);
+        verify(stickFixture.moveCueOnStick(s.stick, "rekordbox", "105", index, 40));
+        // The stick back from the player.
+        stickFixture.forgetCatalogs(s.stick);
+        let o = openOn(s);
+        compare(o.c.awayCount, 2, "105 is not listed");
+        compare(rows(o.c).findIndex(row => row.sourceId === "105" && row.format === "rekordbox"), -1);
+        const file = stickFixture.oneLibraryPath(s.stick, stickFixture.oneLibraryRowsOf(s.stick, "105")[0]);
+        o.page.destroy();
+
+        o = openOn(s, {onlyFilePath: s.stick + file});
+        compare(o.c.tracks.count, 1, "the track alone");
+        compare(o.c.awayCount, 0);
+        compare(o.c.movedSinceCount, 1);
+        const line = o.c.tracks.get(0).lines[0];
+        compare(line.standing, "movedSince");
+        o.c.setLineSelected(0, line.id, true);
+        compare(o.c.selectedCount, 0, "it cannot be chosen");
+        o.c.selectAll(true);
+        compare(o.c.selectedCount, 0);
+        compare(findChild(o.page, "stageButton").enabled, false);
+        const row = findChild(o.page, "cueOriginsRow_0");
+        const shown = findChild(row, "cueLine_" + line.id);
+        verify(shown !== null, "one track's details open with its lines");
+        compare(shown.opacity, 0.5, "dimmed");
+        compare(findChild(shown, "cueTick").enabled, false);
+        verify(findChild(shown, "cueWhere").text.indexOf("moved on a player since") > 0);
+        compare(findChild(row, "trackTick").enabled, false);
+    }
+
+    // The track's details: the section lists the track's moved cue points
+    // and asks for the page for that track; a track Seabass did not touch
+    // shows no section.
+    function test_trackDetailSection() {
+        const s = alignedStick();
+        const o = openOn(s);
+        const at = rows(o.c).findIndex(row => row.sourceId === "102" && row.format === "rekordbox");
+        const filePath = o.c.tracks.get(at).filePath;
+        o.page.destroy();
+
+        const section = createTemporaryObject(sectionComponent, testCase,
+                                              {libraryPath: s.stick + "/PIONEER", filePath: filePath});
+        tryVerify(() => section.controller.checked && !section.controller.busy, 120000, "the record is read");
+        verify(section.visible);
+        // DeviceLibrary's hot cue B, and Engine's pad 1 of the same file.
+        compare(JSON.stringify(section.track.lines.map(line => line.library + " " + line.cue).sort()),
+                JSON.stringify(["DeviceLibrary Hot cue B", "Engine OS Pad 1"]));
+        compare(findChild(section, "cueOriginsLine") !== null, true, "the lines are shown");
+        const button = findChild(section, "putBackButton");
+        verify(button.enabled);
+        const asked = signalSpy.createObject(testCase, {target: section, signalName: "putBackRequested"});
+        mouseClick(button);
+        compare(asked.count, 1);
+        compare(asked.signalArguments[0][0], s.stick + "/PIONEER");
+        compare(asked.signalArguments[0][1], s.stick + "/Engine Library");
+        compare(asked.signalArguments[0][2], filePath);
+
+        const untouched = createTemporaryObject(sectionComponent, testCase, {
+            libraryPath: s.stick + "/PIONEER",
+            filePath: s.stick + "/Contents/UnknownArtist/UnknownAlbum/beats-C-badcrc-44100.mp3"});
+        tryVerify(() => untouched.controller.checked && !untouched.controller.busy, 120000);
+        compare(untouched.visible, false, "nothing moved, no section");
+    }
+
+    Component {
+        id: signalSpy
+        SignalSpy {}
+    }
+
+    // Library Health's card counts the tracks with a cue point that can go
+    // back, and opens the page.
+    function test_libraryHealthCard() {
+        const s = alignedStick();
+        const hub = createTemporaryObject(hubComponent, testCase, {
+            rekordboxPath: s.stick + "/PIONEER", enginePath: s.stick + "/Engine Library"});
+        verify(hub !== null);
+        tryVerify(() => hub.cueOriginsController.checked && !hub.cueOriginsController.busy && !hub.scanning, 240000,
+                  "the checks ran");
+        const card = findChild(hub, "cueOriginsCard");
+        verify(card !== null);
+        compare(card.foundCount, hub.cueOriginsController.awayTrackCount);
+        verify(card.foundCount >= 2, "Align's tracks are counted: " + card.foundCount);
+        compare(card.actionLabel, "Review cue points");
+        const asked = signalSpy.createObject(testCase, {target: hub, signalName: "detailRequested"});
+        card.actionRequested();
+        compare(asked.count, 1);
+        compare(asked.signalArguments[0][0], "cueorigins");
+    }
+}

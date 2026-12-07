@@ -549,6 +549,7 @@ Item {
         case "localcue": return "Local Cue Backup";
         case "addcue": return "Browse Library";
         case "align-cues": return "Align Cue Points";
+        case "cue-origins": return "Cue Points Seabass Moved";
         default: return "another page";
         }
     }
