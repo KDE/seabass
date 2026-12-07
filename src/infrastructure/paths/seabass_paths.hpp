@@ -198,6 +198,8 @@ fs::path stickKeptRekordboxAnalysisDir(const fs::path &stickRoot);
 // Where the DJ first put every cue Seabass moved (#192,
 // local/cue_origins_file.hpp): one small file per audio file.
 fs::path stickCueOriginsDir(const fs::path &stickRoot);
+// Whether `file` is in such a folder, on whatever stick.
+bool isInCueOriginsDir(const fs::path &file);
 fs::path stickDurationCache(const fs::path &stickRoot);
 // Where the music starts and stops inside each file, once measured.
 // Separate from the duration cache because it costs a full decode to

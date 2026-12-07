@@ -116,7 +116,9 @@ CueOriginsWritten recordCueMovesNow(const std::string &catalogPath, const domain
         return {};
     }
     CueOriginsWritten written{pathToUtf8(file), found.status == Status::Found, found.bytes};
-    store.write(file, StickCueOriginsStore::Update{{updated}, {}, {}});
+    // Both places of a cue that had a line already, should the sync stop
+    // before it writes the cue (cueOriginsAhead()).
+    store.write(file, StickCueOriginsStore::Update{{domain::cueOriginsAhead(record, updated)}, {}, {}, {}});
     return written;
 }
 

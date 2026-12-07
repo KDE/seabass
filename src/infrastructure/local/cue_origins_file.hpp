@@ -131,8 +131,10 @@ public:
 
     // Where a damaged record (or a file damaged whole) goes aside, beside
     // the file: "<file>.damaged-<unix>", a number after it where that is
-    // taken. Throws when the names cannot be looked at, or after 100 taken.
-    std::string asideNameFor(const std::filesystem::path &file, std::int64_t nowUnix) const;
+    // taken, on the stick or in `given`. Throws when the names cannot be
+    // looked at, or after 100 taken.
+    std::string asideNameFor(const std::filesystem::path &file, std::int64_t nowUnix,
+                             const std::set<std::string> &given = {}) const;
 
     // One write of one file: `records` put in place of theirs or added,
     // the blocks of `asideKeys` (the whole file, when it is damaged whole)
@@ -141,12 +143,15 @@ public:
     // back as meant is put back as it was (or taken away when new), and
     // the aside file with it, then write() throws. Throws, writing
     // nothing, when the file is Blocked or Unreadable, or a record to
-    // write has a damaged block not set aside.
+    // write has a damaged block not set aside. A file that says it already
+    // is not written.
     struct Update
     {
         std::vector<domain::CueOrigins> records;
         std::set<std::string> asideKeys;
         std::string asideName;
+        // Records taken away; a file left with none goes too.
+        std::set<std::string> takeAway;
     };
     void write(const std::filesystem::path &file, const Update &update);
     // One write of a file's whole text (`bytes`), the way write() writes

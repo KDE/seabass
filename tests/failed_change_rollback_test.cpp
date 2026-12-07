@@ -909,5 +909,38 @@ int main()
     }
 
     std::cout << "failed_change_rollback_test: all cases passed\n";
+    // 14. Where cues were first goes back after the cues, wherever it was
+    //     declared: m.db, protected first, would go back last.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_failed_change_rollback_origins");
+        const fs::path &stick = scratch.path;
+        const fs::path db = stick / "Engine Library" / "Database2" / "cues";
+        const fs::path origins = stick / "Seabass" / "cue-origins" / "3f.txt";
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P001" / "ANLZ0000.EXT";
+        const std::vector<fs::path> files{db, origins, anlz};
+        std::vector<std::string> declared;
+        for (const fs::path &file : files) {
+            write(file, "original");
+            declared.push_back(pathToUtf8(file));
+        }
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, pathToQString(stick / "PIONEER"), {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<ScriptedChange>("a", declared, [&](SaveContext &) {
+                for (const fs::path &file : files) {
+                    write(file, "moved");
+                }
+                return ChangeOutcome::failure("refused");
+            }),
+        };
+        const auto result = runSaveLoop(changes, ctx);
+        assert(result.rolledBack);
+        for (const fs::path &file : files) {
+            assert(read(file) == "original");
+            assert(fs::last_write_time(file) <= fs::last_write_time(origins) && "the record goes back last");
+        }
+        std::cout << "case 14 (where cues were first goes back after the cues) OK\n";
+    }
+
     return 0;
 }

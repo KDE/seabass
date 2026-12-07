@@ -606,11 +606,30 @@ int main(int argc, char **argv)
     require(pdbTempoKey("k one.wav").tempo == 11950 && oneLibraryTempo("k one.wav") == 11950,
             "rekordbox's tempo in both libraries");
 
+    // A save's first write of the record finds every cue where it was, in
+    // both libraries (#241).
+    const auto recordFirst = [&](const std::string &at, const auto &saveIt) {
+        const double device = hotCueOf(pdbRow("k one.wav"));
+        const double own = hotCueOf(engineRow("k one.wav"));
+        int writes = 0;
+        bool unmoved = true;
+        local::setCueOriginsAfterWriteHookForTesting([&](const std::string &) {
+            if (writes++ == 0) {
+                unmoved = std::abs(hotCueOf(pdbRow("k one.wav")) - device) < 0.5
+                    && std::abs(hotCueOf(engineRow("k one.wav")) - own) < 0.5;
+            }
+        });
+        const QVariantMap summary = saveIt();
+        local::setCueOriginsAfterWriteHookForTesting(nullptr);
+        require(writes > 0 && unmoved, at + ": the record is on the stick before a cue moves");
+        return summary;
+    };
+
     // 1. Analyse again, the cues moved with the grid.
     {
         const QVariantMap again = analyseAgain(QStringLiteral("Kept"), true);
         require(again.value("analysed").toInt() == 3, "three tracks analysed again");
-        require(saveNow().value("error").toString().isEmpty(), "Analyse again is saved");
+        require(recordFirst("1", saveNow).value("error").toString().isEmpty(), "Analyse again is saved");
         for (const auto &[name, unused] : rekordboxNames) {
             (void)unused;
             local::StickKeptRekordboxAnalysisStore store(stick.root);
@@ -959,7 +978,7 @@ int main(int argc, char **argv)
     {
         restore(QStringLiteral("Kept"));
         require(restorer.setMoveCuesBack(changeIdOf("k one.wav"), true), "6: the switch is set");
-        require(saveNow().value("error").toString().isEmpty(), "6: the restore is saved");
+        require(recordFirst("6", saveNow).value("error").toString().isEmpty(), "6: the restore is saved");
         require(std::abs(hotCueOf(pdbRow("k one.wav")) - onBeat) < 1.0
                     && std::abs(hotCueOf(oneLibraryRow("k one.wav")) - onBeat) < 1.0
                     && std::abs(hotCueOf(engineRow("k one.wav")) - onBeat) < 1.5,

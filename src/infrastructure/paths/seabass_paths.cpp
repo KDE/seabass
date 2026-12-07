@@ -420,6 +420,16 @@ fs::path stickCueOriginsDir(const fs::path &stickRoot)
     return stickDir(stickRoot) / "cue-origins";
 }
 
+bool isInCueOriginsDir(const fs::path &file)
+{
+    for (fs::path folder = file.parent_path(); folder.has_relative_path(); folder = folder.parent_path()) {
+        if (folder == stickCueOriginsDir(folder.parent_path().parent_path())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fs::path stickDurationCache(const fs::path &stickRoot)
 {
     return stickCachesDir(stickRoot) / "durations.jsonl";

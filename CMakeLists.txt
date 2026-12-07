@@ -5220,7 +5220,11 @@ if(TARGET seabass_edit)
         keeps-on-align keeps-on-put-back keeps-on-sync keeps-on-cue-offset keeps-on-copy-cues keeps-on-merge-cues
         keeps-on-repair keeps-on-restore-metadata keeps-on-cleanup keeps-engine-cues keeps-memory-step
         put-back-lost-name put-back-keeps-dj-name put-back-engine-label
-        writer-rules legacy-memory-order flac-seek-data replaced-cue add-cue-name)
+        writer-rules legacy-memory-order flac-seek-data ahead-order replaced-cue add-cue-name
+        first-on-align first-on-put-back first-on-sync first-on-cue-offset first-on-copy-cues first-on-merge-cues
+        first-on-repair first-on-restore-metadata first-on-cleanup first-engine-align first-engine-put-back
+        first-engine-sync first-engine-copy-cues first-engine-merge-cues first-engine-restore-metadata
+        first-engine-repair)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 

@@ -82,6 +82,8 @@
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
@@ -1459,6 +1461,122 @@ void skippedWritesNothing(const std::string &name, const Stick &stick, const Pat
     check(!fs::exists(recordFile), name + ": and nothing is recorded");
 }
 
+// Has the save write Engine's m.db in a scratch copy, as one of many
+// changes to a small library does.
+class ScratchCopyForTest : public AlignCuesChange
+{
+public:
+    explicit ScratchCopyForTest(const std::string &engine)
+        : AlignCuesChange(QString::fromStdString(engine), Track{}, {}, 0.0, 1), m_engine(engine)
+    {
+    }
+    QString id() const override { return QStringLiteral("scratch-copy"); }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_engine, 100000, "test");
+        check(session.usesScratch(), "m.db is written in a scratch copy");
+        return ChangeOutcome::success();
+    }
+
+private:
+    std::string m_engine;
+};
+
+// On: keepsOnPath() checks recordedFirst() instead of what a cue keeps.
+bool &recordFirstOnly()
+{
+    static bool on = false;
+    return on;
+}
+
+// The stick as a save stopped at the first write of the record leaves it
+// (#241): copied there at that moment.
+struct StoppedSave
+{
+    explicit StoppedSave(const Stick &from) : stick{fs::path(from.root).concat("_stopped")}
+    {
+        std::error_code ec;
+        fs::remove_all(stick.root, ec);
+        local::setCueOriginsAfterWriteHookForTesting([this, root = from.root](const std::string &) {
+            if (!stopped) {
+                stopped = true;
+                fs::copy(root, stick.root, fs::copy_options::recursive);
+            }
+        });
+    }
+    ~StoppedSave() { local::setCueOriginsAfterWriteHookForTesting(nullptr); }
+    Stick stick;
+    bool stopped = false;
+};
+
+// Two saves over one row through the path, each first stopped once its
+// record is on the stick. Stopped there no cue has moved, and nothing is
+// offered that was not before: after the first stop nothing at all, after
+// the second the first place, by the first save's line. `scratch`: in a
+// scratch copy of m.db, which lands when the save ends.
+void recordedFirst(const std::string &name, const std::string &format, const MakeChange &make, bool scratch = false,
+                   int rounds = 2)
+{
+    const Stick stick = freshStick(name);
+    const PathRow first = pathRow(stick, format);
+    if (!first.stored || !first.asRead || first.stored->cues.empty()) {
+        return check(false, name + ": the fixture's row with cues");
+    }
+    const std::string library = cueOriginsLibraryOf(format, first.stored->analysisFile);
+    for (int round = 1; round <= rounds; ++round) {
+        const std::string at = name + (scratch ? ", scratch copy, save " : ", save ") + std::to_string(round);
+        PathRow row = first;
+        row.stored = storedRow(stick, format);
+        row.asRead = format == "engine" ? engineRowAsRead(stick) : row.stored;
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        if (scratch) {
+            changes.push_back(std::make_shared<ScratchCopyForTest>(stick.engine()));
+        }
+        // Put Back writes on in a line there is: Align makes it one.
+        if (round == 1 && name.find("put-back") != std::string::npos) {
+            changes.push_back(std::make_shared<AlignCuesChange>(row.catalog, *row.stored,
+                                                                firstMoved(row.stored->cues, 3.0), 0.0, 1));
+        } else {
+            changes.push_back(make(stick, row, firstMoved(row.asRead->cues, 3.0)));
+        }
+        StoppedSave stop(stick);
+        const SaveLoopResult result = save(stick, changes);
+        check(result.error.isEmpty() && result.skippedIds.isEmpty(), at + ": saves");
+        if (!stop.stopped) {
+            return check(false, at + ": a record is written");
+        }
+        if (format == "onelibrary") {
+            oneLibraryRows()[stop.stick.str()] = oneLibraryRows()[stick.str()];
+        }
+        const std::optional<Track> left = storedRow(stop.stick, format);
+        check(left && exactly(left->cues, row.stored->cues),
+              at + ": stopped once the record is written, no cue has moved: "
+                  + (left ? describe(left->cues) : std::string("unread")));
+        Track there = *row.stored;
+        there.filePath = pathToUtf8(stop.stick.root / fs::relative(pathFromUtf8(there.filePath), stick.root));
+        const std::optional<CueOrigins> record =
+            recordOf(format == "engine" ? stop.stick.engine() : stop.stick.pioneer(), there);
+        check(record.has_value(), at + ": stopped, the record reads");
+        if (record && left) {
+            const domain::CueOriginsRestore back = domain::restoredCues(*record, library, left->cues);
+            check(back.restored == round - 1 && exactly(back.cues, first.stored->cues),
+                  at + ": stopped, the first places: " + std::to_string(back.restored) + " " + describe(back.cues));
+            for (const auto &state : domain::cueOriginStandings(*record, library, left->cues)) {
+                check(state.standing == (round == 1 ? CueOriginStanding::Back : CueOriginStanding::Away),
+                      at + ": stopped, the line stands as before the save");
+            }
+        }
+        const std::optional<CueOrigins> ended = recordOf(row.catalogPath, *row.stored);
+        std::size_t lines = 0;
+        for (const CueOrigin &line : ended ? ended->cues : std::vector<CueOrigin>{}) {
+            lines += line.library == library ? 1 : 0;
+        }
+        check(lines == 1, at + ": ended, one line: " + (ended ? describe(*ended) : std::string("no record")));
+    }
+}
+
 domain::SyncPlan syncPlanOnto(const Stick &stick, const PathRow &engine, const std::vector<CuePoint> &cues)
 {
     domain::SyncPlan plan;
@@ -1710,6 +1828,9 @@ void sameFiles(const std::map<std::string, std::string> &before, const std::map<
 // own, so only the names and colours are looked at.
 void keeps(const std::string &name, const std::string &format, const MakeChange &make, bool growing = false)
 {
+    if (recordFirstOnly()) {
+        return recordedFirst("first_" + name, format, make, /*scratch=*/false, growing ? 1 : 2);
+    }
     const Stick stick = freshStick("keeps_" + name);
     PathRow row = pathRow(stick, format);
     if (!row.stored) {
@@ -1829,6 +1950,47 @@ void keepsOnPath(const std::string &path)
                 return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), row.catalog, plan, 1);
             }, /*growing=*/true);
         }
+    }
+}
+
+void engineRecordedFirst(const std::string &path)
+{
+    const QString engine = QStringLiteral("engine");
+    const MakeChange make = [&](const Stick &stick, const PathRow &row,
+                                const std::vector<CuePoint> &cues) -> std::shared_ptr<PendingChange> {
+        if (path == "align" || path == "put-back") {
+            // On Engine's own timeline, as these two write.
+            const std::vector<CuePoint> own = firstMoved(row.stored->cues, 3.0);
+            if (path == "align") {
+                return std::make_shared<AlignCuesChange>(row.catalog, *row.stored, own, 0.0, 1);
+            }
+            return std::make_shared<PutBackCuesChange>(row.catalog, *row.stored, own, 0.0, 1);
+        }
+        if (path == "sync") {
+            return std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), syncPlanOnto(stick, row, cues), 1);
+        }
+        if (path == "copy-cues") {
+            return std::make_shared<CopyCuesChange>(engine, row.catalog, QStringLiteral("group"), copyOnto(row, cues, 0.0));
+        }
+        if (path == "merge-cues") {
+            domain::RestoreCandidate candidate;
+            candidate.stickTrack = *row.asRead;
+            candidate.localTrack = candidate.stickTrack;
+            candidate.mergedCues = cues;
+            return std::make_shared<MergeCuesChange>(engine, row.catalog, candidate);
+        }
+        if (path == "restore-metadata") {
+            return std::make_shared<RestoreMetadataChange>(engine, row.catalog,
+                                                           QString::fromStdString(row.asRead->sourceId),
+                                                           restoreOf(row, cues), 1);
+        }
+        domain::LibraryConsistencyIssue issue;
+        issue.survivor = *row.asRead;
+        issue.survivorCues = cues;
+        return std::make_shared<RepairIssueChange>(row.catalog, issue, 1);
+    };
+    for (const bool scratch : {false, true}) {
+        recordedFirst("first_engine_" + path + (scratch ? "_scratch" : ""), "engine", make, scratch);
     }
 }
 
@@ -2091,6 +2253,34 @@ void replacedCueKeepsItsOwn()
     std::vector<CuePoint> home = movedBy(other, -59000.0);
     check(domain::giveLostNamesBack(record, "rekordbox", again, home) == 1 && exactly(home, intro),
           "one that goes to Intro's place does: " + describe(home));
+}
+
+// Align 990 to 1000, the DJ moves the cue to 1020, Align to 1000 again: two
+// lines end at 1000, and the second is the cue's. As the next save writes
+// the record ahead of its move (to 1003), that is still so whether the cue
+// moved or not.
+void aheadOrder()
+{
+    const auto at = [](double ms) { return std::vector<CuePoint>{hot(1, ms)}; };
+    CueOrigins was = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", at(990.0), at(1000.0), "align", 100);
+    was = domain::withCueMoves(was, "rekordbox", at(1020.0), at(1000.0), "align", 200);
+    const CueOrigins updated = domain::withCueMoves(was, "rekordbox", at(1000.0), at(1003.0), "align", 300);
+    const CueOrigins ahead = domain::cueOriginsAhead(was, updated);
+    check(was.cues.size() == 2 && ahead.cues.size() == 3, "two lines, three ahead: " + std::to_string(ahead.cues.size()));
+    const auto backFrom = [&](const std::string &what, const CueOrigins &record, double ms) {
+        const domain::CueOriginsRestore back = domain::restoredCues(record, "rekordbox", at(ms));
+        check(back.restored == 1 && back.cues.front().positionMs == 1020.0, what + ": back to 1020: " + describe(back.cues));
+    };
+    backFrom("before the save", was, 1000.0);
+    backFrom("stopped before the cue moved", ahead, 1000.0);
+    backFrom("stopped after", ahead, 1003.0);
+    backFrom("saved", updated, 1003.0);
+
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_aside_names";
+    const fs::path file = local::cueOriginsFile(root, "key");
+    const local::StickCueOriginsStore store(root);
+    const std::string first = store.asideNameFor(file, 5);
+    check(store.asideNameFor(file, 5, {first}) == first + "-2", "a name given out is not given out again");
 }
 
 // Add Cue on a taken pad: the typed name is the cue's, in the analysis
@@ -2426,8 +2616,11 @@ void cliSyncWriteFails()
     runCli(stick, "cli_sync_write_fails_again");
     check(lastExit == 0, "without the lock the sync goes through");
     const std::optional<CueOrigins> continued = recordOf(stick.engine(), *before);
-    check(continued && continued->cues.size() == 1 && continued->cues.front().movedBy == "align-cues"
-              && continued->cues.front().lastBy == "sync",
+    // The line as it was stays before it, for a sync that stops between
+    // the record and the cue (#241); it says nothing once the cue moved.
+    const std::optional<Track> synced = engineRowOf(stick, CliFile);
+    check(continued && synced && continued->cues.back().movedBy == "align-cues" && continued->cues.back().lastBy == "sync"
+              && domain::cueOriginStandings(*continued, "engine", synced->cues).size() == 1,
           "and the record continues the line then: " + (continued ? describe(*continued) : std::string("none")));
 }
 
@@ -2930,6 +3123,11 @@ int main(int argc, char **argv)
         cliSyncWriteFails();
     } else if (which == "cli-sync") {
         cliSyncRecords();
+    } else if (which.rfind("first-engine-", 0) == 0) {
+        engineRecordedFirst(which.substr(13));
+    } else if (which.rfind("first-on-", 0) == 0) {
+        recordFirstOnly() = true;
+        keepsOnPath(which.substr(9));
     } else if (which.rfind("keeps-on-", 0) == 0) {
         keepsOnPath(which.substr(9));
     } else if (which == "writer-rules") {
@@ -2938,6 +3136,8 @@ int main(int argc, char **argv)
         legacyMemoryOrder();
     } else if (which == "flac-seek-data") {
         flacSeekData();
+    } else if (which == "ahead-order") {
+        aheadOrder();
     } else if (which == "replaced-cue") {
         replacedCueKeepsItsOwn();
     } else if (which == "add-cue-name") {

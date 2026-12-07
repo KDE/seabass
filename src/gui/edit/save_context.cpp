@@ -752,6 +752,11 @@ std::string SaveContext::writeTargetFor(const std::string &liveFile) const
     return liveFile;
 }
 
+bool SaveContext::writesScratchCopyOf(const std::string &liveFile) const
+{
+    return m_redirects.count(application::normalizedPathKey(liveFile)) != 0;
+}
+
 void SaveContext::redirectWrites(const std::string &liveFile, const std::string &writtenFile)
 {
     m_redirects[application::normalizedPathKey(liveFile)] = writtenFile;
@@ -810,7 +815,16 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                                             std::set<std::string> &notPutBack, int &putBackCount)
 {
     std::optional<QString> firstError;
+    // Where cues were first goes back after the cues: a stick pulled in
+    // between still says it for every cue that is moved yet (#241).
+    std::vector<const Checkpoint *> order;
     for (auto it = checkpoints.rbegin(); it != checkpoints.rend(); ++it) {
+        order.push_back(&*it);
+    }
+    std::stable_partition(order.begin(), order.end(), [](const Checkpoint *checkpoint) {
+        return !infrastructure::paths::isInCueOriginsDir(pathFromUtf8(checkpoint->original));
+    });
+    for (const Checkpoint *it : order) {
         try {
             std::error_code ec;
             if (it->copy.empty()) {
@@ -1158,7 +1172,10 @@ SaveContext::FinishOutcome SaveContext::runFinishHooks(bool ok)
         return outcome;
     }
     m_hooksRan = true;
-    for (auto &hook : m_finishHooks) {
+    std::vector<std::function<void(bool)>> hooks = m_finishFirstHooks;
+    hooks.insert(hooks.end(), m_finishHooks.begin(), m_finishHooks.end());
+    hooks.insert(hooks.end(), m_finishLastHooks.begin(), m_finishLastHooks.end());
+    for (auto &hook : hooks) {
         try {
             hook(ok);
         } catch (const SaveTidyUpFailed &e) {

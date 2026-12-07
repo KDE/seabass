@@ -129,6 +129,15 @@ CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &libr
 int giveLostNamesBack(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now,
                       std::vector<CuePoint> &after);
 
+// `updated` as it goes on the stick before the cues it records do (#241):
+// with the lines of `was` the move changes as they were, each directly
+// before the line that goes on from it: of two lines that left a cue at one
+// place the later counts, and that stays so. A save stopped in between leaves a cue at its old place or its new
+// one, and a line for both. The save takes the old lines out when it ends;
+// left there, they say nothing (cueOriginStandings()) and the next move of
+// the cue drops them.
+CueOrigins cueOriginsAhead(const CueOrigins &was, const CueOrigins &updated);
+
 // Where each line of one library stands against the cues the stick holds
 // now (`now`, on the library's own timeline), for a page that lists them:
 //
@@ -139,6 +148,11 @@ int giveLostNamesBack(const CueOrigins &record, const std::string &library, cons
 // - MovedSince: no cue is where Seabass last left it: the DJ moved it on
 //   a player since (or took it away), and that place is the DJ's again.
 //   Never put back.
+//
+// A line whose last place no cue is at, with a cue at its first place, is
+// Back: the save that wrote it stopped before it moved the cue, or the DJ
+// moved it back. One whose first place is that of a line still followed
+// is left out: a stopped save's other line of the same cue.
 enum class CueOriginStanding { Away, Back, MovedSince };
 struct CueOriginLineState
 {

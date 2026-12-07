@@ -403,11 +403,15 @@ CueOriginsLookup StickCueOriginsStore::find(const std::string &pathKey) const
     return out;
 }
 
-std::string StickCueOriginsStore::asideNameFor(const fs::path &file, std::int64_t nowUnix) const
+std::string StickCueOriginsStore::asideNameFor(const fs::path &file, std::int64_t nowUnix,
+                                               const std::set<std::string> &given) const
 {
     const std::string base = pathToUtf8(file) + ".damaged-" + std::to_string(nowUnix);
     for (int n = 1; n <= AsideNamesTried; ++n) {
         const std::string name = n == 1 ? base : base + "-" + std::to_string(n);
+        if (given.count(name) != 0) {
+            continue;
+        }
         std::error_code ec;
         const fs::file_type type = fs::symlink_status(pathFromUtf8(name), ec).type();
         if (type == fs::file_type::not_found) {
@@ -490,7 +494,7 @@ void StickCueOriginsStore::write(const fs::path &file, const Update &update)
         } else {
             std::string moved;
             std::erase_if(blocks, [&](const CueOriginsBlock &block) {
-                if (update.asideKeys.count(block.key) == 0) {
+                if (block.record || update.asideKeys.count(block.key) == 0) {
                     return false;
                 }
                 moved += block.raw;
@@ -504,7 +508,27 @@ void StickCueOriginsStore::write(const fs::path &file, const Update &update)
     if (was.status == Status::Found && was.content.damagedWhole && asideBytes.empty()) {
         throw std::runtime_error(name + " is damaged (" + was.content.error + "); it is not written over");
     }
+    std::erase_if(blocks, [&](const CueOriginsBlock &block) {
+        return block.record && update.takeAway.count(block.key) != 0;
+    });
+    if (blocks.empty() && update.records.empty() && asideBytes.empty()) {
+        if (was.status == Status::Found) {
+            if (m_beforeChange) {
+                m_beforeChange(name);
+            }
+            std::error_code ec;
+            fs::remove(file, ec);
+            if (ec) {
+                throw std::runtime_error("cannot take away " + name + " (" + ec.message() + ")");
+            }
+            fsyncDirectoryContaining(name);
+        }
+        return;
+    }
     const std::string text = withRecordsPlaced(std::move(blocks), update.records, name);
+    if (asideBytes.empty() && was.status == Status::Found && was.bytes == text) {
+        return;
+    }
     if (!asideBytes.empty() && update.asideName.empty()) {
         throw std::invalid_argument("a record set aside needs a name to go to");
     }

@@ -39,6 +39,12 @@ bool lastLeftAt(const CueOrigin &line, const std::string &library, const CuePoin
         && (!cue.isLoop || near(line.lastEndMs, cue.loopEndMs));
 }
 
+// Two lines of one library's cue (kind, pad) with the same first place.
+bool sameFirstPlace(const CueOrigin &a, const CueOrigin &b)
+{
+    return a.library == b.library && sameCue(a.origin, b.origin) && !moved(a.origin, b.origin);
+}
+
 // Each cue of `before` paired with its place in `after`: by index where
 // the two lists line up cue for cue (every writer here passes the list it
 // read with only positions changed). Otherwise a cue still where it was
@@ -116,6 +122,7 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
                         CueOriginLines lines)
 {
     CueOrigins out = record;
+    std::vector<bool> written(out.cues.size(), false);  // lines this move wrote
     const auto pairs = pairing(before, after);
     // A line continued by one cue of this move is not continued by another
     // (two memory cues at one place).
@@ -139,6 +146,7 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
             out.cues[*line].lastEndMs = to.isLoop ? to.loopEndMs : 0.0;
             out.cues[*line].lastUnix = nowUnix;
             out.cues[*line].lastBy = movedBy;
+            written[*line] = true;
             continue;
         }
         if (lines == CueOriginLines::ContinueOnly) {
@@ -154,7 +162,53 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
         added.firstUnix = nowUnix;
         added.lastUnix = nowUnix;
         out.cues.push_back(std::move(added));
+        written.push_back(true);
     }
+    // A line a stopped save left beside one written now (cueOriginsAhead()):
+    // the same first place, and no cue where it says.
+    std::vector<CueOrigin> kept;
+    for (std::size_t k = 0; k < out.cues.size(); ++k) {
+        const CueOrigin &line = out.cues[k];
+        bool stale = false;
+        for (std::size_t w = 0; w < out.cues.size() && !written[k] && !stale; ++w) {
+            stale = written[w] && sameFirstPlace(line, out.cues[w]);
+        }
+        stale = stale && std::none_of(before.begin(), before.end(), [&](const CuePoint &cue) {
+            return lastLeftAt(line, library, cue);
+        });
+        if (!stale) {
+            kept.push_back(line);
+        }
+    }
+    out.cues = std::move(kept);
+    return out;
+}
+
+CueOrigins cueOriginsAhead(const CueOrigins &was, const CueOrigins &updated)
+{
+    const auto holds = [](const CueOrigins &record, const CueOrigin &line) {
+        return std::find(record.cues.begin(), record.cues.end(), line) != record.cues.end();
+    };
+    std::vector<CueOrigin> old;
+    for (const CueOrigin &line : was.cues) {
+        if (!holds(updated, line)) {
+            old.push_back(line);
+        }
+    }
+    CueOrigins out = updated;
+    out.cues.clear();
+    for (const CueOrigin &line : updated.cues) {
+        for (auto it = old.begin(); it != old.end() && !holds(was, line);) {
+            if (sameFirstPlace(*it, line)) {
+                out.cues.push_back(*it);
+                it = old.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        out.cues.push_back(line);
+    }
+    out.cues.insert(out.cues.begin(), old.begin(), old.end());
     return out;
 }
 
@@ -286,6 +340,25 @@ std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, con
     for (std::size_t k = 0; k < record.cues.size(); ++k) {
         if (record.cues[k].library != library) {
             continue;
+        }
+        if (!cueOf[k]) {
+            bool followed = false;
+            for (std::size_t other = 0; other < record.cues.size() && !followed; ++other) {
+                followed = cueOf[other] && sameFirstPlace(record.cues[k], record.cues[other]);
+            }
+            if (followed) {
+                continue;
+            }
+            for (std::size_t i = 0; i < now.size(); ++i) {
+                if (!leftBy[i] && sameCue(record.cues[k].origin, now[i]) && !moved(record.cues[k].origin, now[i])) {
+                    out.push_back({k, CueOriginStanding::Back, i});
+                    followed = true;
+                    break;
+                }
+            }
+            if (followed) {
+                continue;
+            }
         }
         CueOriginLineState state;
         state.line = k;

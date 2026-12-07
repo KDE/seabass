@@ -421,6 +421,13 @@ public:
     void landHeldWrites();
 
     void onFinish(std::function<void(bool ok)> hook);
+    // As onFinish(), before any of those: what has to be on the stick
+    // before a scratch copy is. One that throws fails the save, and
+    // nothing is committed. onFinishLast(): after all of them.
+    void onFinishFirst(std::function<void(bool ok)> hook) { m_finishFirstHooks.push_back(std::move(hook)); }
+    void onFinishLast(std::function<void(bool ok)> hook) { m_finishLastHooks.push_back(std::move(hook)); }
+    // Whether this save writes a scratch copy of `liveFile`.
+    bool writesScratchCopyOf(const std::string &liveFile) const;
     // Runs every hook once, creation order; a throwing hook does not stop
     // the rest.
     struct FinishOutcome
@@ -478,6 +485,8 @@ private:
     };
     std::map<std::string, WalDatabase> m_walDatabases;  // normalizedPathKey -> how to fold it
     std::vector<std::function<void(bool)>> m_finishHooks;
+    std::vector<std::function<void(bool)>> m_finishFirstHooks;
+    std::vector<std::function<void(bool)>> m_finishLastHooks;
     std::vector<std::function<void()>> m_landHeldWrites;
     bool m_hooksRan = false;
     std::vector<std::function<void(const AfterCommit &)>> m_afterCommitHooks;
@@ -501,8 +510,9 @@ private:
         // change that drops this checkpoint must not delete the copy.
         bool keptForSave = false;
     };
-    // Puts every checkpoint in `checkpoints` back, newest first: copies
-    // over, files that did not exist removed. Fills `notPutBack` with the
+    // Puts every checkpoint in `checkpoints` back, newest first, the
+    // cue-origins files after all others: copies over, files that did not
+    // exist removed. Fills `notPutBack` with the
     // ones that did not go back and counts in `putBack` the ones that did;
     // returns the first error.
     std::optional<QString> putBack(const std::vector<Checkpoint> &checkpoints, std::set<std::string> &notPutBack,
