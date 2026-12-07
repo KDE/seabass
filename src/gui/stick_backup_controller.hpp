@@ -19,6 +19,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "infrastructure/system/stick_hardware_info.hpp"
 
 namespace seabass::gui
 {
@@ -83,6 +84,11 @@ class StickBackupController : public QObject
 
 public:
     explicit StickBackupController(QObject *parent = nullptr);
+    // Tests: stands in for reading the stick at a path, which in a test is
+    // a folder on the developer's disk. Called off the GUI thread. Empty
+    // restores the real one.
+    using StickReader = std::function<infrastructure::system::StickHardwareInfo(const QString &stickRoot)>;
+    static void setStickReaderForTesting(StickReader reader);
     ~StickBackupController() override;
 
     QString stickLabel() const { return m_stickLabel; }
@@ -202,6 +208,9 @@ private:
     // configure() put there, so a stored name may still replace it. A typed
     // name never may -- see setBackupName.
     bool m_backupNameIsDefault = false;
+    // What the last preview said when the stick could not be read, so a
+    // stick that is back is looked at again and the message goes.
+    QString m_notReadMessage;
     // Whether a preview has come back and said what name this stick's
     // backup already carries. Until it has, the default in the field is
     // not something to write down: see baseOptions().
@@ -229,6 +238,10 @@ private:
     // told apart from a page that simply loaded.
     QString m_savedBackupName;
     DirectWriteHold m_writeHold;
+    // Which stick was there when the page was opened on it, when that can
+    // be told for certain (strongStickIdentityAt). A backup of another one
+    // is refused, and the page then starts over with the one that is there.
+    QString m_stickIdAtRead;
     QString m_stickIdentifier;
     QString m_legacyStickIdentifier;
     QString m_rekordboxPath;

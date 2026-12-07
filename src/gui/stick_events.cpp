@@ -27,6 +27,7 @@ void StickEvents::announceStickBack(const QString &mountPoint, const QString &id
                            || identityStrength == QLatin1String("filesystem")
                            || identityStrength == QLatin1String("folder");
     application::PrefetchRegistry::instance().stickBack(mountPoint.toStdString(), strongId.toStdString(), returning);
+    emit stickBack(mountPoint);
 }
 
 void StickEvents::announceLibraryClosed(const QString &mountPoint)

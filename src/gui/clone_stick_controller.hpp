@@ -11,12 +11,14 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <functional>
 #include <memory>
 
 #include "gui/async_request.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "infrastructure/system/stick_hardware_info.hpp"
 
 namespace seabass::gui
 {
@@ -71,6 +73,10 @@ class CloneStickController : public QObject
 
 public:
     explicit CloneStickController(QObject *parent = nullptr);
+    // Tests: as StickBackupController::setStickReaderForTesting, for the
+    // source stick.
+    using StickReader = std::function<infrastructure::system::StickHardwareInfo(const QString &stickRoot)>;
+    static void setStickReaderForTesting(StickReader reader);
     ~CloneStickController() override;
 
     QString sourceLabel() const { return m_sourceLabel; }

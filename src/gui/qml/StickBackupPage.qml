@@ -99,7 +99,7 @@ Page {
         case "partial-cancelled": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "The last backup was cancelled and kept; the next run continues from there."};
         case "partial-conflict": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "The database was not captured: Engine DJ or rekordbox was running, or the database kept changing."};
         case "partial-db-too-large": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "The Engine database is too large for Seabass to back up safely; back it up by hand."};
-        case "partial-skipped": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "Some files could not be read and are not in this backup; see the last run's warnings and back up again."};
+        case "partial-skipped": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "Some files could not be read, so they are missing here or are from an earlier backup. Back up again to complete it."};
         default: return {label: "", color: Theme.textMuted, tip: ""};
         }
     }

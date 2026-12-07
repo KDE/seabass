@@ -28,6 +28,7 @@
 #include <filesystem>
 
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -57,6 +58,20 @@ using infrastructure::stick_backup::BackupStatus;
 namespace
 {
 
+StickBackupController::StickReader &stickReaderForTesting()
+{
+    static StickBackupController::StickReader reader;
+    return reader;
+}
+
+infrastructure::system::StickHardwareInfo readStick(const QString &root, const std::string &label)
+{
+    if (const auto &reader = stickReaderForTesting()) {
+        return reader(root);
+    }
+    return infrastructure::system::readStickHardwareInfo(root.toStdString(), label);
+}
+
 QString statusToString(BackupStatus status)
 {
     return QString::fromUtf8(std::string(infrastructure::stick_backup::toString(status)).c_str());
@@ -77,6 +92,11 @@ QString phaseName(BackupProgress::Phase phase)
 
 }  // namespace
 
+
+void StickBackupController::setStickReaderForTesting(StickReader reader)
+{
+    stickReaderForTesting() = std::move(reader);
+}
 
 struct StickBackupController::PreviewResult
 {
@@ -110,6 +130,11 @@ StickBackupController::StickBackupController(QObject *parent) : QObject(parent)
 {
     connect(&m_runWatcher, &QFutureWatcher<std::shared_ptr<RunResult>>::finished, this,
             &StickBackupController::onRunFinished);
+    connect(&StickEvents::instance(), &StickEvents::stickBack, this, [this](const QString &mountPoint) {
+        if (mountPoint == m_stickRoot && !m_notReadMessage.isEmpty()) {
+            refreshPreview(true);
+        }
+    });
 }
 
 StickBackupController::~StickBackupController()
@@ -134,6 +159,7 @@ void StickBackupController::configure(const QString &stickLabel, const QString &
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
     m_stickRoot = pathToQString(pathFromQString(anyPath).parent_path());
+    m_stickIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_stickRoot);
     m_backupDirectory = backupDirectory;
     m_archiveAttempt = 1;
     m_nameCollidedWith.clear();
@@ -214,11 +240,10 @@ void StickBackupController::refreshPreview(bool restart)
         cancel.throwIfCancelled();
         options.cancel = cancel;
         auto result = std::make_shared<PreviewResult>();
-        if (options.stickIdentifier.empty()) {
-            auto info = infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
-            options.stickIdentifier = info.stickIdentifier;
-            options.legacyStickIdentifier = info.legacyStickIdentifier;
-        }
+        // Each time: another stick with this name may be there by now.
+        const auto info = readStick(root, label.toStdString());
+        options.stickIdentifier = info.stickIdentifier;
+        options.legacyStickIdentifier = info.legacyStickIdentifier;
         result->stickIdentifier = QString::fromStdString(options.stickIdentifier);
         result->legacyStickIdentifier = QString::fromStdString(options.legacyStickIdentifier);
         // Only when the page's guess is not there: an archive that exists
@@ -287,10 +312,23 @@ void StickBackupController::refreshPreview(bool restart)
 
 void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResult> &result, const QString &thrown)
 {
+    // A run or "Replace it" that met the same has also said what became of
+    // the backup: that stays.
+    const auto showNotRead = [this](const QString &message) {
+        if (!m_errorMessage.startsWith(QStringLiteral("The stick could not be read"))) {
+            setErrorMessage(message);
+        }
+    };
     if (!thrown.isEmpty()) {
-        setErrorMessage(QStringLiteral("Could not read the stick or its backup: ") + thrown);
+        m_notReadMessage = QStringLiteral("Could not read the stick or its backup: ") + thrown;
+        showNotRead(m_notReadMessage);
+        m_notReadMessage = m_errorMessage;
     }
     if (result) {
+        if (!result->preview.stickNotRead && !m_notReadMessage.isEmpty() && m_errorMessage == m_notReadMessage) {
+            setErrorMessage({});
+        }
+        m_notReadMessage = result->preview.stickNotRead ? QString::fromStdString(result->preview.error) : QString();
         m_stickIdentifier = result->stickIdentifier;
         m_legacyStickIdentifier = result->legacyStickIdentifier;
         // The preview found this stick's backup under a name the page did
@@ -366,7 +404,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         // when the destination is free, since renaming over another
         // backup would destroy it. Never after a typed name: that name
         // chose this file, and a move would point it at another.
-        if (!m_archiveChosenByName && !stored.isEmpty() && !busy() && !m_backupDirectory.isEmpty()) {
+        if (!p.stickNotRead && !m_archiveChosenByName && !stored.isEmpty() && !busy() && !m_backupDirectory.isEmpty()) {
             const QString target = archivePathFor(m_backupDirectory, stored, m_stickLabel, 1);
             // Never back onto the plain label when this page stepped off
             // it on purpose: that file is the other stick's backup, and
@@ -423,7 +461,10 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         m_deadSpace = dead;
         m_blockedBy = result->blockedBy;
         m_stickReadOnly = result->stickReadOnly;
-        if (!p.error.empty()) {
+        if (p.stickNotRead) {
+            showNotRead(QString::fromStdString(p.error));
+            m_notReadMessage = m_errorMessage;
+        } else if (!p.error.empty()) {
             setErrorMessage(QString::fromStdString(p.error));
         }
     }
@@ -499,7 +540,19 @@ void StickBackupController::backUp()
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true);
         return;
     }
-    if (!enterDirectWrite([this] { backUp(); })) {
+    // Only the stick the page looked at: its name, its backup and what has
+    // changed since are all on the page.
+    const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
+    if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, [this] { backUp(); }, {m_stickRoot},
+                                          {m_stickIdAtRead})) {
+        if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
+            configure(m_stickLabel, m_rekordboxPath, m_enginePath, m_backupDirectory);
+            setStatusMessage({});
+            setErrorMessage(refusal->message);
+            emit actionFeedback(refusal->message, true);
+        } else if (refusal->showsLockedDialog()) {
+            emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
+        }
         return;
     }
     setErrorMessage({});
@@ -530,15 +583,26 @@ void StickBackupController::backUp()
     };
     const QString rekordboxPath = m_rekordboxPath;
     const QString enginePath = m_enginePath;
+    const QString stickRoot = m_stickRoot;
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up a USB stick"));
-    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, rekordboxPath, enginePath]() mutable {
+    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, stickRoot, rekordboxPath, enginePath]() mutable {
         auto result = std::make_shared<RunResult>();
         result->activity = QStringLiteral("backup");
         result->refusal = refuseIfDjSoftwareRunning();
         if (!result->refusal.isEmpty()) {
             return result;
         }
+        // Read here, not taken from the preview, which may not have come
+        // back yet, may have failed, or may have looked at another stick
+        // with this name: that one's backup would be updated with this
+        // one's files, and without an identifier any stick's would.
+        const auto info = readStick(stickRoot, options.stickLabel);
+        options.stickIdentifier = info.stickIdentifier;
+        options.legacyStickIdentifier = info.legacyStickIdentifier;
+        options.stickStillThere = [stickRoot, label = options.stickLabel, identifier = info.stickIdentifier] {
+            return readStick(stickRoot, label).stickIdentifier == identifier;
+        };
         // The library's content identity goes into the manifest header so
         // the stick list can later tell "this backup is of that library"
         // regardless of which stick (or format) it ends up on. Read-only,
@@ -769,6 +833,25 @@ void StickBackupController::replaceCollidingBackup()
         setErrorMessage(message);
         emit actionFeedback(m_errorMessage, true);
     };
+    // Whose backup it is was decided with the stick there. With the stick
+    // pulled, its own backup looked like another one's (#249).
+    std::error_code libraryEc;
+    const infrastructure::DirectoryReader library(
+        pathFromQString(m_enginePath.isEmpty() ? m_rekordboxPath : m_enginePath), libraryEc);
+    if (libraryEc) {
+        refuse(QStringLiteral("The stick could not be read, so %1 was not replaced.").arg(QFileInfo(colliding).fileName()));
+        return;
+    }
+    const auto info = readStick(m_stickRoot, m_stickLabel.toStdString());
+    if (m_collidedStickIdentifier == info.stickIdentifier || m_collidedStickIdentifier == info.legacyStickIdentifier) {
+        refuse(QStringLiteral("%1 is this stick's own backup, so it was not replaced.").arg(QFileInfo(colliding).fileName()));
+        m_nameCollidedWith.clear();
+        m_archiveAttempt = 1;
+        m_archivePath = colliding;
+        emit configuredChanged();
+        refreshPreview(true);
+        return;
+    }
     // As Manage Backups deletes one: under the archive's own lock, so not
     // while something writes it, with its journal, and not a write-protected
     // one or a link. One that is gone by now is as good as deleted.
@@ -797,6 +880,7 @@ void StickBackupController::replaceCollidingBackup()
         return;
     }
 
+    setErrorMessage({});
     m_nameCollidedWith.clear();
     m_archiveAttempt = 1;
     m_archivePath = colliding;
@@ -820,6 +904,14 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
     QString bytes = QString::number(static_cast<double>(outcome.bytesRead) / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MiB");
     switch (outcome.status) {
     case BackupOutcomeStatus::Complete:
+        if (outcome.partOfStickNotRead) {
+            setStatusMessage(outcome.keptUnseen > 0
+                                 ? QStringLiteral("Part of the stick could not be read. The rest is backed up, and what the "
+                                                  "backup already had from that part is kept.")
+                                 : QStringLiteral("Part of the stick could not be read. The rest is backed up."));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         setStatusMessage(QStringLiteral("Backup complete and verified: %1 added, %2 changed, %3 removed (%4 read from the stick).")
                              .arg(outcome.added)
                              .arg(outcome.changed)
@@ -835,6 +927,11 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
         setStatusMessage(QString::fromStdString(outcome.message));
         break;
     case BackupOutcomeStatus::KeptPartial:
+        if (!outcome.message.empty()) {
+            setErrorMessage(QString::fromStdString(outcome.message));
+            emit actionFeedback(m_errorMessage, true);
+            break;
+        }
         setStatusMessage(QStringLiteral("Kept what was copied so far; the next backup continues from here."));
         emit actionFeedback(m_statusMessage, false);
         break;

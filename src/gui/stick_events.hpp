@@ -44,6 +44,8 @@ public:
 
 signals:
     void stickGone(const QString &mountPoint);
+    // Any stick: whether it is the one that went is for the listener.
+    void stickBack(const QString &mountPoint);
     void stickContentsChanged(const QString &stickRoot);
 
 private:
