@@ -5171,7 +5171,7 @@ if(TARGET seabass_edit)
         read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
         put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
         repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip
-        cleanup-records cli-sync codec-name put-back-name keyless-refused cli-sync-write-fails memory-inserted cli-sync-engine-half settle-rekordbox settle-onelibrary settle-unreadable file-with
+        cleanup-records cli-sync codec-name put-back-name keyless-refused cli-sync-write-fails memory-inserted cli-sync-engine-half settle-rekordbox settle-onelibrary settle-unreadable file-with write-whole aside-hooks
         cli-sync-start-cue-rekordbox cli-sync-start-cue-onelibrary)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()

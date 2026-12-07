@@ -514,9 +514,21 @@ void StickCueOriginsStore::write(const fs::path &file, const Update &update)
 void StickCueOriginsStore::writeWhole(const fs::path &file, const std::string &bytes)
 {
     using Status = CueOriginsLookup::Status;
+    const std::string name = pathToUtf8(file);
+    // What goes on the stick reads as records (a damaged block of another
+    // track it carries is that track's, kept as it was).
+    if (const CueOriginsFileContent incoming = parseCueOriginsFile(bytes); incoming.damagedWhole) {
+        throw std::invalid_argument(name + ": what was to be written does not read as records of cue origins ("
+                                    + incoming.error + "); nothing was written");
+    }
     const File was = load(file);
     if (was.status == Status::Blocked || was.status == Status::Unreadable) {
         throw std::runtime_error(was.error);
+    }
+    // As write() refuses it: and a file too large to be read is loaded
+    // without its bytes, which a failed read-back would put back as none.
+    if (was.status == Status::Found && was.content.damagedWhole) {
+        throw std::runtime_error(name + " is damaged (" + was.content.error + "); it is not written over");
     }
     commit(file, was, bytes, {}, {});
 }

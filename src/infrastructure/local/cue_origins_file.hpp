@@ -152,8 +152,9 @@ public:
     // One write of a file's whole text (`bytes`), the way write() writes
     // what it builds: the before-change hook, durably, counted, the
     // after-write hook, read back and compared, put back as it was (or
-    // taken away when new) when it does not read back. Throws when the
-    // file is Blocked or Unreadable, writing nothing.
+    // taken away when new) when it does not read back. Throws, writing
+    // nothing, when `bytes` do not read as a file of records, or the file
+    // is Blocked, Unreadable or damaged whole (too large to read, too).
     void writeWhole(const std::filesystem::path &file, const std::string &bytes);
     // write() of one record to its file.
     void keep(const domain::CueOrigins &record);

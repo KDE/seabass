@@ -53,6 +53,7 @@
 
 #include <QString>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
@@ -1879,6 +1880,87 @@ void cliSyncEngineHalfLanded()
           "the record matches the cues on the row: " + (record ? describe(*record) : std::string("none")));
 }
 
+// writeWhole() refuses bytes that do not read as records, and a file on
+// the stick damaged whole (as write() does), writing nothing.
+void writeWhole()
+{
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_write_whole";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    local::StickCueOriginsStore store(root);
+    const std::vector<std::string> keys = keysOfOneShard(root, 2);
+    const fs::path file = local::cueOriginsFile(root, keys[0]);
+    store.write(file, {{oneLine(keys[0], 1000.0)}, {}, {}});
+    const std::string good = readAll(file);
+    const auto refused = [&](const std::string &bytes) {
+        try {
+            store.writeWhole(file, bytes);
+        } catch (const std::exception &) {
+            return true;
+        }
+        return false;
+    };
+    check(refused("not records of cue origins\n") && readAll(file) == good,
+          "bytes that are not records are not written");
+
+    const std::string damaged = "not records of cue origins either\n";
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << damaged;
+    check(refused(local::serializeCueOriginsFile({oneLine(keys[1], 2000.0)})) && readAll(file) == damaged,
+          "a file damaged whole is not written over");
+}
+
+// The aside file of write(): announced to the before-change hook (so
+// Undo takes it away), and taken away again with a write that does not
+// read back.
+void asideHooks()
+{
+    const fs::path root = testing::scratchRoot() / "seabass_cue_origins_aside_hooks";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    const std::vector<std::string> keys = keysOfOneShard(root, 2);
+    const fs::path file = local::cueOriginsFile(root, keys[0]);
+    const auto damagedShard = [&]() {
+        local::StickCueOriginsStore(root).write(file, {{oneLine(keys[0], 1000.0), oneLine(keys[1], 2000.0)}, {}, {}});
+        std::string bytes = readAll(file);
+        bytes[bytes.find("2003", bytes.find("record\t" + keys[1]))] = '7';
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+        return bytes;
+    };
+    {
+        damagedShard();
+        local::StickCueOriginsStore store(root);
+        std::vector<std::string> announced;
+        store.setBeforeChange([&](const std::string &name) { announced.push_back(name); });
+        const std::string aside = store.asideNameFor(file, 600);
+        store.write(file, {{oneLine(keys[1], 2500.0)}, {keys[1]}, aside});
+        check(fs::exists(pathFromUtf8(aside)), "the damaged record is set aside");
+        check(std::find(announced.begin(), announced.end(), aside) != announced.end(),
+              "the aside file is announced before it is written");
+        fs::remove(pathFromUtf8(aside), ec);
+    }
+    {
+        const std::string bytes = damagedShard();
+        local::StickCueOriginsStore store(root);
+        const std::string aside = store.asideNameFor(file, 700);
+        local::setCueOriginsAfterWriteHookForTesting([&](const std::string &name) {
+            if (pathFromUtf8(name) == file) {
+                std::ofstream(file, std::ios::binary | std::ios::app) << "x";
+            }
+        });
+        bool threw = false;
+        try {
+            store.write(file, {{oneLine(keys[1], 2500.0)}, {keys[1]}, aside});
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        local::setCueOriginsAfterWriteHookForTesting(nullptr);
+        check(threw && readAll(file) == bytes, "a write that does not read back is put back");
+        check(!fs::exists(pathFromUtf8(aside)), "and its aside file is taken away again");
+    }
+}
+
 // cueOriginsFileWith(), what a settle writes: the record's own block
 // replaced, every other block of the shard byte for byte in its place,
 // a damaged one too; a record the file lacks added after them.
@@ -2197,6 +2279,10 @@ int main(int argc, char **argv)
         cleanupRecords();
     } else if (which == "cli-sync-engine-half") {
         cliSyncEngineHalfLanded();
+    } else if (which == "write-whole") {
+        writeWhole();
+    } else if (which == "aside-hooks") {
+        asideHooks();
     } else if (which == "file-with") {
         fileWith();
     } else if (which == "settle-unreadable") {
