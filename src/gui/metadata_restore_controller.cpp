@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -16,6 +17,7 @@
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_merge.hpp"
 #include "gui/stick_path.hpp"
+#include "gui/edit/changes/restore_backed_up_analysis_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -24,6 +26,8 @@
 #include "gui/local_file_url.hpp"
 #include "gui/metadata_row_text.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/local/metadata_analysis_restore.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 
 namespace seabass::gui
@@ -34,6 +38,99 @@ using infrastructure::local::MetadataStore;
 
 namespace
 {
+
+// The catalogs' rows folded into files first, so a track three catalogs
+// list is one proposal carrying all three rows -- not three proposals,
+// each of which would look like a separate track to restore.
+// OneLibrary's rating and comment left out of the fold, as before its
+// reader read them: see withoutOneLibraryAnnotations().
+template<typename Catalogs>
+std::vector<domain::Track> filesOf(const Catalogs &catalogs)
+{
+    std::vector<domain::Track> rows;
+    for (const auto *catalog : {&catalogs.rekordbox, &catalogs.oneLibrary, &catalogs.engine}) {
+        if (*catalog) {
+            rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
+        }
+    }
+    return application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+}
+
+// Where a stored track was last backed up from, for the row and the stick
+// picker. storedId is the row id as text, which is how the store spells it
+// on a domain::Track; stoll is safe on anything readAll() produced and
+// guarded for anything that was not: a row that cannot say where it came
+// from is filed under "A stick with no name", not worth failing a scan.
+template<typename Sources>
+void sayWhereFrom(MetadataRestoreProposal &proposal, const Sources &sources)
+{
+    try {
+        const auto found = sources.find(std::stoll(proposal.storedId));
+        if (found != sources.end()) {
+            proposal.storedFrom = found->second.stickLabel;
+            proposal.storedFromLibraryId = found->second.libraryId;
+        }
+    } catch (const std::exception &) {
+    }
+}
+
+// The stick against the backup's beat grids and waveforms (#149): every
+// matched track, the ones with nothing else to restore too. On a
+// background thread, like the scan.
+MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrackCount,
+                                              MetadataStore::AnalysisFrom from,
+                                              std::shared_ptr<QtProgressReporter> reporter,
+                                              application::CancellationToken cancel)
+{
+    MetadataRestoreAnalysisResult result;
+    try {
+        const auto readUnits = plannedUnitsForAllStickCatalogs(libraryPath.toStdString(), cancel);
+        application::PhasedProgress progress(*reporter, "Reading this stick",
+                                             readUnits ? *readUnits + static_cast<size_t>(stickTrackCount) : 0);
+        const auto read = readAllStickCatalogs(libraryPath.toStdString(), progress, cancel);
+        const auto stickTracks = filesOf(read.catalogs);
+        MetadataStore store;
+        if (store.analysisTablesFromNewerBuild()) {
+            result.errorMessage = QString::fromUtf8(MetadataStore::NewerAnalysisTables);
+            return result;
+        }
+        const auto sources = store.stickSourcesByTrackId();
+        auto matched = domain::planMetadataRestore(stickTracks, store.readAll(),
+                                                   catalogsLastModified(libraryPath.toStdString()), true);
+        infrastructure::local::AnalysisRestorePlanner planner(store, stickTracks,
+                                                              pathFromQString(libraryPath).parent_path(), from);
+        result.sticks = store.analysisSticks();
+        progress.start("Comparing beat grids and waveforms", matched.size());
+        for (std::size_t i = 0; i < matched.size(); ++i) {
+            if (cancel.cancelled()) {
+                result.cancelled = true;
+                return result;
+            }
+            progress.tick(i);
+            MetadataRestoreProposal &proposal = matched[i];
+            std::int64_t rowId = 0;
+            try {
+                rowId = std::stoll(proposal.storedId);
+            } catch (const std::exception &) {
+                continue;
+            }
+            proposal.analysis = planner.offerFor(proposal.stickTrack, rowId);
+            if (proposal.analysis.kind != domain::RestoreAnalysisOffer::Kind::Nothing) {
+                sayWhereFrom(proposal, sources);
+                proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
+                    proposal.stickTrack, pathFromQString(libraryPath).parent_path());
+                proposal.offerCuesWhereLost();
+                result.proposals.push_back(std::move(proposal));
+            }
+        }
+        progress.finish();
+    } catch (const application::OperationCancelled &) {
+        result.cancelled = true;
+    } catch (const std::exception &e) {
+        result.errorMessage = QString::fromUtf8(e.what());
+    }
+    return result;
+}
 
 // Runs entirely on a background thread -- no access to the controller.
 MetadataRestoreTaskResult runScanTask(QString libraryPath, std::shared_ptr<QtProgressReporter> reporter,
@@ -58,18 +155,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::shared_ptr<QtPro
             return result;
         }
 
-        // Folded into files first, so a track three catalogs list is one
-        // proposal carrying all three rows -- not three proposals, each
-        // of which would look like a separate track to restore.
-        std::vector<domain::Track> rows;
-        for (const auto *catalog : {&read.catalogs.rekordbox, &read.catalogs.oneLibrary, &read.catalogs.engine}) {
-            if (*catalog) {
-                rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
-            }
-        }
-        // OneLibrary's rating and comment left out of the fold, as before
-        // its reader read them: see withoutOneLibraryAnnotations().
-        const auto stickTracks = application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+        const auto stickTracks = filesOf(read.catalogs);
         result.stickTrackCount = static_cast<int>(stickTracks.size());
 
         progress.start("Reading the metadata store", 0);
@@ -107,19 +193,10 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::shared_ptr<QtPro
             if (proposal.cuesConflict) {
                 result.conflictCount++;
             }
-            // storedId is the row id as text, which is how the store
-            // spells it on a domain::Track; stoll is safe on anything
-            // readAll() produced and guarded for anything that was not.
-            try {
-                const auto found = stickSources.find(std::stoll(proposal.storedId));
-                if (found != stickSources.end()) {
-                    proposal.storedFrom = found->second.stickLabel;
-                    proposal.storedFromLibraryId = found->second.libraryId;
-                }
-            } catch (const std::exception &) {
-                // No label, so the row simply does not say where it came
-                // from, and the stick picker files it under "A stick with
-                // no name". Not worth failing a scan over.
+            sayWhereFrom(proposal, stickSources);
+            if (proposal.cuesOffered) {
+                proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
+                    proposal.stickTrack, pathFromQString(libraryPath).parent_path());
             }
         }
     } catch (const application::OperationCancelled &) {
@@ -184,6 +261,7 @@ void MetadataRestoreController::scan(const QString &libraryPath)
     if (m_scan.busy() && m_scan.key() == libraryPath) {
         return;
     }
+    m_analyses.cancel();
     m_libraryPath = libraryPath;
     setErrorMessage({});
     m_catalogsUnreadable.clear();
@@ -208,6 +286,7 @@ void MetadataRestoreController::scan(const QString &libraryPath)
 void MetadataRestoreController::cancelScan()
 {
     m_scan.cancel();
+    m_analyses.cancel();
 }
 
 void MetadataRestoreController::onScanFinished(MetadataRestoreTaskResult &&result)
@@ -233,9 +312,17 @@ void MetadataRestoreController::applyScanResult(MetadataRestoreTaskResult result
     // What the last scan could not read, so the page can say which
     // catalog's rows are missing from the proposals below (#158).
     m_catalogsUnreadable = std::move(result.catalogsUnreadable);
+    // A list made anew starts without them, as the page does.
+    m_analysisSticks.clear();
+    m_analysisStickIndex = 0;
+    m_analysesChosen = false;
+    m_analysesRefused.clear();
+    m_analysesRefusedCount = 0;
+    m_recordedIdsByLabel = result.recordedIdsByLabel;
     // Once, over the whole set: which stick an unstamped row belongs to
     // depends on every stick the store recorded under its label.
     domain::resolveRestoreSources(result.proposals, result.recordedIdsByLabel);
+    m_model.setAnalysesCompared(false);
     m_model.setProposals(std::move(result.proposals));
     m_stickTrackCount = result.stickTrackCount;
     m_storedTrackCount = result.storedTrackCount;
@@ -382,6 +469,163 @@ void MetadataRestoreController::applyScope(domain::MetadataRestoreScope scope)
     }
 }
 
+void MetadataRestoreController::setAnalysesChosen(bool chosen)
+{
+    if (chosen == m_analysesChosen || writing()) {
+        return;
+    }
+    if (!chosen) {
+        m_analysesChosen = false;
+        m_analyses.cancel();
+        clearAnalysisOffers();
+        return;
+    }
+    if (busy() || !m_hasScanned) {
+        return;
+    }
+    compareAnalyses();
+}
+
+void MetadataRestoreController::setAnalysisStickIndex(int index)
+{
+    if (index == m_analysisStickIndex || index < 0 || index > static_cast<int>(m_analysisSticks.size())
+        || !m_analysesChosen || busy() || writing()) {
+        return;
+    }
+    // What was ticked is of the other choice.
+    clearAnalysisOffers();
+    m_analysisStickIndex = index;
+    compareAnalyses();
+}
+
+QStringList MetadataRestoreController::analysisSticks() const
+{
+    QStringList names{QStringLiteral("This stick, then the newest")};
+    std::map<std::string, int> labels;
+    for (const auto &stick : m_analysisSticks) {
+        labels[stick.label]++;
+    }
+    for (const auto &stick : m_analysisSticks) {
+        QString name = stick.key.empty()     ? QStringLiteral("Earlier backups")
+                       : stick.label.empty() ? QStringLiteral("A stick with no name")
+                                             : QString::fromStdString(stick.label);
+        if (stick.key == m_thisStick) {
+            name += QStringLiteral(" (this stick)");
+        } else if (!stick.key.empty() && labels[stick.label] > 1) {
+            // Two sticks of one name: told apart by when they were backed up.
+            name += QStringLiteral(" (%1)").arg(QString::fromStdString(stick.lastSeen.substr(0, 10)));
+        }
+        names << name;
+    }
+    return names;
+}
+
+void MetadataRestoreController::compareAnalyses()
+{
+    m_thisStick = MetadataStore::stickKeyOf(
+        EditSessionRegistry::instance()->libraryIdForPath(m_libraryPath).toStdString(),
+        pathFromQString(m_libraryPath).parent_path());
+    MetadataStore::AnalysisFrom from{m_thisStick, std::nullopt};
+    if (m_analysisStickIndex > 0) {
+        from.only = m_analysisSticks[static_cast<std::size_t>(m_analysisStickIndex) - 1].key;
+    }
+    m_analysesChosen = true;
+    setErrorMessage({});
+    setProgress(0, 0);
+    setCurrentPhase(QStringLiteral("Comparing beat grids and waveforms"));
+    noteAnalysisChanged();
+    auto reporter = makeReporter(m_analyses.speaksForNext());
+    const auto giveUp = [this](const QString &message) {
+        setCurrentPhase({});
+        m_analysesChosen = false;
+        noteAnalysisChanged();
+        setErrorMessage(message);
+    };
+    m_analyses.start(
+        m_libraryPath, stickRootOf(m_libraryPath),
+        [libraryPath = m_libraryPath, count = m_stickTrackCount, from, reporter](application::CancellationToken cancel) {
+            return runAnalysisTask(libraryPath, count, from, reporter, cancel);
+        },
+        {
+            [this, giveUp](MetadataRestoreAnalysisResult &&result) {
+                if (result.cancelled || !result.errorMessage.isEmpty()) {
+                    giveUp(result.errorMessage);
+                    return;
+                }
+                setCurrentPhase({});
+                applyAnalysisResult(std::move(result));
+            },
+            giveUp,
+            [giveUp]() { giveUp({}); },
+        });
+}
+
+void MetadataRestoreController::applyAnalysisResult(MetadataRestoreAnalysisResult result)
+{
+    using Kind = domain::RestoreAnalysisOffer::Kind;
+    AnalysisBatch batch(*this);
+    m_analysesChosen = true;
+    // The one picked stays picked, wherever it is in the list now.
+    if (m_analysisStickIndex > 0) {
+        const std::string picked = m_analysisSticks[static_cast<std::size_t>(m_analysisStickIndex) - 1].key;
+        const auto at = std::find_if(result.sticks.begin(), result.sticks.end(),
+                                     [&](const auto &stick) { return stick.key == picked; });
+        if (at == result.sticks.end()) {
+            result.sticks.push_back(m_analysisSticks[static_cast<std::size_t>(m_analysisStickIndex) - 1]);
+            m_analysisStickIndex = static_cast<int>(result.sticks.size());
+        } else {
+            m_analysisStickIndex = static_cast<int>(at - result.sticks.begin()) + 1;
+        }
+    }
+    m_analysisSticks = std::move(result.sticks);
+    std::map<std::string, int> refusals;
+    m_analysesRefusedCount = 0;
+    for (const auto &proposal : result.proposals) {
+        if (proposal.analysis.kind == Kind::Refused) {
+            refusals[proposal.analysis.refusal]++;
+            m_analysesRefusedCount++;
+        }
+    }
+    m_analysesRefused.clear();
+    for (const auto &[why, count] : refusals) {
+        m_analysesRefused << QStringLiteral("%1: %2.")
+                                 .arg(count == 1 ? QStringLiteral("1 track") : QStringLiteral("%1 tracks").arg(count),
+                                      QString::fromStdString(why));
+    }
+    domain::resolveRestoreSources(result.proposals, m_recordedIdsByLabel);
+    m_model.setAnalysesCompared(true);
+    m_model.setAnalysisOffers(std::move(result.proposals));
+    refreshScope();
+    // What the stick has lost is ticked; another grid there is the DJ's
+    // to decide about, track by track.
+    std::vector<Wanted> gaps;
+    for (int index = 0; index < m_model.totalCount(); ++index) {
+        if (m_model.inScope(index) && m_model.proposals()[static_cast<std::size_t>(index)].analysis.kind == Kind::FillsAGap) {
+            gaps.push_back({index, m_model.isMetadataStaged(index), true});
+        }
+    }
+    stageAs(gaps, static_cast<int>(gaps.size()));
+    noteAnalysisChanged();
+}
+
+void MetadataRestoreController::clearAnalysisOffers()
+{
+    AnalysisBatch batch(*this);
+    std::vector<Wanted> without;
+    for (int index = 0; index < m_model.totalCount(); ++index) {
+        if (m_model.isAnalysisStaged(index)) {
+            without.push_back({index, m_model.isMetadataStaged(index), false});
+        }
+    }
+    stageAs(without, static_cast<int>(without.size()));
+    m_model.setAnalysesCompared(false);
+    m_model.setAnalysisOffers({});
+    m_analysesRefused.clear();
+    m_analysesRefusedCount = 0;
+    refreshScope();
+    noteAnalysisChanged();
+}
+
 QVariantMap MetadataRestoreController::waveformSourceAt(int row) const
 {
     const int index = m_model.sourceIndexOfRow(row);
@@ -443,6 +687,10 @@ void MetadataRestoreController::takeAppliedChanges()
         return;
     }
     const QSet<QString> applied = std::exchange(m_appliedChanges, {});
+    // Applied and not written (ChangeOutcome::skip): no longer pending, and
+    // still to offer.
+    const QStringList skippedIds = m_session ? m_session->lastSkippedIds() : QStringList();
+    const QSet<QString> skipped(skippedIds.begin(), skippedIds.end());
     // A proposal disappears once every change it staged has landed: the
     // stick now has what the store had, so there is nothing left to
     // offer it. One that landed only in part keeps what is still to go.
@@ -453,14 +701,30 @@ void MetadataRestoreController::takeAppliedChanges()
         if (before == 0) {
             continue;
         }
-        changes.removeIf([&applied](const QString &changeId) { return applied.contains(changeId); });
+        bool metadataSkipped = false;
+        bool analysisSkipped = false;
+        changes.removeIf([&](const QString &changeId) {
+            if (!applied.contains(changeId)) {
+                return false;
+            }
+            if (skipped.contains(changeId)) {
+                (RestoreProposalListModel::isAnalysisChange(changeId) ? analysisSkipped : metadataSkipped) = true;
+            }
+            return true;
+        });
         if (changes.size() == before) {
             continue;
         }
-        if (changes.isEmpty()) {
+        const bool hadMetadata = m_model.isMetadataStaged(index);
+        const bool hadAnalysis = m_model.isAnalysisStaged(index);
+        m_model.setStagedChanges(index, changes);
+        // Each half that landed whole is done with; the row stays while
+        // the other has something to offer.
+        m_model.landed(index, hadMetadata && !metadataSkipped && !m_model.isMetadataStaged(index),
+                       hadAnalysis && !analysisSkipped && !m_model.isAnalysisStaged(index));
+        const MetadataRestoreProposal &proposal = m_model.proposals()[static_cast<std::size_t>(index)];
+        if (changes.isEmpty() && !proposal.offersAnything() && !proposal.analysis.offered()) {
             landed.push_back(index);
-        } else {
-            m_model.setStagedChanges(index, changes);
         }
     }
     m_model.removeAll(std::move(landed));
@@ -492,53 +756,116 @@ void MetadataRestoreController::stage(int row)
     // page-level write cannot. Staging four hundred tracks one at a time
     // therefore does not earn the scratch copy. Staging a selection,
     // which is how that is actually done, passes the real count and does.
-    stageOne(index, 1);
+    // Cues that can go nowhere without the beat grid and waveforms bring
+    // them along where they fill a gap; a replace is the DJ's to tick.
+    const MetadataRestoreProposal &proposal = m_model.proposals()[static_cast<std::size_t>(index)];
+    const bool ticked = m_model.isAnalysisStaged(index);
+    if (!proposal.ticksMetadata()) {
+        stageAs({{index, false, true}}, 1);
+    } else if (proposal.metadataCanBeTicked(ticked)) {
+        stageAs({{index, true, ticked || !proposal.metadataGoes(false)}}, 1);
+    }
 }
 
-// itemCountHint is what the save is expected to write in total, which
-// decides whether the catalog is worth copying to local scratch first.
-// stageAll() knows that number; a single row's tick box does not, and
-// does not need to.
-// The changes one proposal stages, or none when it is not one to stage:
-// already staged, out of scope, or offering nothing.
-std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFor(int index, int itemCountHint) const
+void MetadataRestoreController::unstage(int row)
+{
+    const int index = m_model.sourceIndexOfRow(row);
+    if (index < 0) {
+        return;
+    }
+    const bool metadata = m_model.proposals()[static_cast<std::size_t>(index)].ticksMetadata();
+    stageAs({{index, false, metadata && m_model.isAnalysisStaged(index)}}, 1);
+}
+
+void MetadataRestoreController::stageAnalysis(int row)
+{
+    const int index = m_model.sourceIndexOfRow(row);
+    if (index >= 0) {
+        stageAs({{index, m_model.isMetadataStaged(index), true}}, 1);
+    }
+}
+
+void MetadataRestoreController::unstageAnalysis(int row)
+{
+    const int index = m_model.sourceIndexOfRow(row);
+    if (index >= 0) {
+        stageAs({{index, m_model.isMetadataStaged(index), false}}, 1);
+    }
+}
+
+std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFor(const Wanted &wanted,
+                                                                                  int itemCountHint) const
 {
     std::vector<std::unique_ptr<PendingChange>> changes;
     const auto &proposals = m_model.proposals();
-    if (index < 0 || static_cast<std::size_t>(index) >= proposals.size()) {
-        return changes;
-    }
-    const MetadataRestoreProposal &proposal = proposals[static_cast<std::size_t>(index)];
-    if (m_model.isStaged(index)) {
-        return changes;
-    }
     // Only what the stick and playlist pickers include. Every caller
     // passes an in-scope index today; this is what keeps the next one
     // from staging a track the page says it is not restoring.
-    if (!m_model.inScope(index)) {
+    if (wanted.index < 0 || static_cast<std::size_t>(wanted.index) >= proposals.size() || !m_model.inScope(wanted.index)) {
         return changes;
     }
-    if (!proposal.offersAnything()) {
+    const MetadataRestoreProposal &proposal = proposals[static_cast<std::size_t>(wanted.index)];
+    const bool withAnalysis = wanted.analysis && proposal.analysis.offered();
+    const bool metadata = wanted.metadata && proposal.metadataGoes(withAnalysis);
+
+    // Before the cues: analysis files that are gone are there again when
+    // the cues are written into them.
+    if (withAnalysis) {
+        bool pioneer = false;
+        bool engine = false;
+        std::vector<RestoreBackedUpAnalysisChange::Analysis> analyses;
+        for (const auto &part : proposal.analysis.parts) {
+            RestoreBackedUpAnalysisChange::Analysis analysis;
+            analysis.analysis.library = part.library;
+            analysis.analyzePath = part.analyzePath;
+            // The record compared with the stick, whatever a backup keeps
+            // in the meantime.
+            analysis.load = [id = part.recordId, contentSha = part.contentSha](
+                                std::string *error) -> std::optional<infrastructure::local::BackedUpAnalysis> {
+                MetadataStore store;
+                auto lookup = store.analysisRecord(id, contentSha);
+                if (lookup.status != MetadataStore::AnalysisLookup::Status::Found) {
+                    *error = lookup.error.empty() ? "the backup does not hold it any more" : lookup.error;
+                    return std::nullopt;
+                }
+                return std::move(lookup.analysis);
+            };
+            (part.library == infrastructure::local::AnalysisLibraryEngine ? engine : pioneer) = true;
+            analyses.push_back(std::move(analysis));
+        }
+        const auto &rows = proposal.stickTrack.catalogRows;
+        const bool rekordboxCues = metadata && std::any_of(rows.begin(), rows.end(), [&](const auto &row) {
+                                       return row.format != "engine" && proposal.cuesGoTo(row, true);
+                                   });
+        const std::string &file = proposal.stickTrack.filePath;
+        changes.push_back(std::make_unique<RestoreBackedUpAnalysisChange>(
+            file, proposal.analysis.stickPath, pathToQString(pathFromQString(m_libraryPath).parent_path()),
+            pioneer ? catalogQtPathForFormat(m_libraryPath, "rekordbox") : QString(),
+            engine ? catalogQtPathForFormat(m_libraryPath, "engine") : QString(), std::move(analyses),
+            proposal.analysis.engineRows, QString::fromStdString(proposal.stickTrack.title), itemCountHint,
+            rekordboxCues));
+    }
+    if (!metadata) {
         return changes;
     }
 
     // One change per catalog that lists this file. OneLibrary is skipped
     // when rekordbox is present, because the rekordbox change already
     // mirrors into it -- staging both would write the same cues twice
-    // and report the track as two restores.
-    bool hasRekordbox = false;
+    // and report the track as two restores. A row the cues cannot go to
+    // gets the rating and the comment.
     for (const auto &row : proposal.stickTrack.catalogRows) {
-        if (row.format == "rekordbox") {
-            hasRekordbox = true;
+        MetadataRestoreProposal forRow = proposal;
+        if (proposal.cuesOffered && !proposal.cuesGoTo(row, withAnalysis)) {
+            forRow.cuesOffered = false;
+            forRow.cues.clear();
         }
-    }
-    for (const auto &row : proposal.stickTrack.catalogRows) {
-        if (row.format == "onelibrary" && hasRekordbox) {
+        if (!proposal.writesRow(row) || !forRow.offersAnything()) {
             continue;
         }
         changes.push_back(std::make_unique<RestoreMetadataChange>(
             QString::fromStdString(row.format), catalogQtPathForFormat(m_libraryPath, row.format),
-            QString::fromStdString(row.sourceId), proposal, itemCountHint));
+            QString::fromStdString(row.sourceId), std::move(forRow), itemCountHint));
     }
     return changes;
 }
@@ -555,23 +882,73 @@ bool MetadataRestoreController::ensureSession()
     return true;
 }
 
-void MetadataRestoreController::stageOne(int index, int itemCountHint)
+// itemCountHint is what the save is expected to write in total, which
+// decides whether the catalog is worth copying to local scratch first.
+//
+// In one call, as Library Health's Fix Cover Art does and for the same
+// reason. One stage() per change was quadratic twice over -- a
+// duplicate-id scan per change, and a pendingChanged() per change that
+// has QML rebuild the Save button's whole pending list -- and Select All
+// on a real restore froze the window: 2,796 changes took 306 s in
+// tst_MetadataRestorePage's real-scale case on Windows, about 110 ms each
+// on the UI thread. And a track's restore is one unit, staged whole or
+// not at all, never in rekordbox and not in Engine. Refused (another
+// page's edits, the lock, a browsed backup), the session reports why and
+// the page shows it.
+void MetadataRestoreController::stageAs(const std::vector<Wanted> &wanted, int itemCountHint)
 {
-    auto changes = changesFor(index, itemCountHint);
-    if (changes.empty() || !ensureSession()) {
+    if (writing()) {
         return;
     }
-    // In one call: a track's restore is one unit, staged whole or not at
-    // all, never in rekordbox and not in Engine. Refused, the session
-    // reports why and the page shows it.
-    QStringList staged;
-    for (const auto &change : changes) {
-        staged << change->id();
+    QStringList off;
+    std::vector<std::shared_ptr<PendingChange>> changes;
+    std::vector<std::pair<int, QStringList>> stagedByIndex;
+    for (const Wanted &one : wanted) {
+        if (m_model.isMetadataStaged(one.index) == one.metadata && m_model.isAnalysisStaged(one.index) == one.analysis) {
+            continue;
+        }
+        // Taken off and staged anew, so the analysis stays ahead of the
+        // cues, and knows whether they go back too.
+        off << m_model.stagedChanges(one.index);
+        QStringList ids;
+        for (auto &change : changesFor(one, itemCountHint)) {
+            ids << change->id();
+            changes.push_back(std::move(change));
+        }
+        stagedByIndex.emplace_back(one.index, ids);
     }
-    if (!m_session->stageAll(std::move(changes))) {
+    if (stagedByIndex.empty() || (!changes.empty() && !ensureSession())) {
         return;
     }
-    m_model.setStagedChanges(index, staged);
+    // The new ones first: refused, what was ticked before stays so, and in
+    // between the session never runs empty and lets its lock go.
+    if (!changes.empty() && !m_session->stageAll(changes)) {
+        return;
+    }
+    if (m_session && !off.isEmpty()) {
+        // One staged before has kept its place in the session: cues that
+        // an analysis joined now are staged again, to go behind it.
+        const QSet<QString> before(off.begin(), off.end());
+        const bool joined = std::any_of(changes.begin(), changes.end(),
+                                        [&](const auto &change) { return !before.contains(change->id()); });
+        QSet<QString> takeOff = before;
+        std::vector<std::shared_ptr<PendingChange>> again;
+        for (const auto &change : changes) {
+            if (joined && before.contains(change->id()) && !RestoreProposalListModel::isAnalysisChange(change->id())) {
+                again.push_back(change);
+            } else {
+                takeOff.remove(change->id());
+            }
+        }
+        m_session->unstageAll(QStringList(takeOff.begin(), takeOff.end()));
+        if (!again.empty()) {
+            m_session->stageAll(std::move(again));
+        }
+    }
+    AnalysisBatch batch(*this);
+    for (const auto &[index, ids] : stagedByIndex) {
+        m_model.setStagedChanges(index, ids);
+    }
     noteAnalysisChanged();
 }
 
@@ -586,54 +963,30 @@ void MetadataRestoreController::stageAll()
         emit actionFeedback(QStringLiteral("A save is running. Stage more once it has finished."), true);
         return;
     }
+    // In scope only: the stick and playlist pickers say what this restore
+    // is for, and Select All must not reach past them. A beat grid the
+    // stick has another of is never ticked by it: that is decided track by
+    // track.
+    std::vector<Wanted> all;
+    for (int index = 0; index < m_model.totalCount(); ++index) {
+        if (!m_model.inScope(index)) {
+            continue;
+        }
+        const MetadataRestoreProposal &proposal = m_model.proposals()[static_cast<std::size_t>(index)];
+        const bool analysis = m_model.isAnalysisStaged(index)
+                              || proposal.analysis.kind == domain::RestoreAnalysisOffer::Kind::FillsAGap;
+        const Wanted one{index, proposal.metadataGoes(analysis), analysis};
+        if (one.metadata != m_model.isMetadataStaged(index) || one.analysis != m_model.isAnalysisStaged(index)) {
+            all.push_back(one);
+        }
+    }
     // The real number about to be staged, which is what decides whether
-    // the save copies a catalog to local scratch first. Taken before
-    // staging anything, because staging changes what a later pass would
-    // count. In scope only: the stick and playlist pickers say what this
-    // restore is for, and Select All must not reach past them.
-    const std::vector<int> toStage = m_model.unstagedInScope();
-    if (toStage.empty()) {
-        return;
-    }
-
-    // Staged in one call, as Library Health's Fix Cover Art does and for
-    // the same reason. One stage() per change was quadratic twice over --
-    // a duplicate-id scan per change, and a pendingChanged() per change
-    // that has QML rebuild the Save button's whole pending list -- and
-    // Select All on a real restore froze the window: 2,796 changes took
-    // 306 s in tst_MetadataRestorePage's real-scale case on Windows, about
-    // 110 ms each on the UI thread. What could refuse a batch -- another
-    // page's edits, the lock, a browsed backup, a save running -- refuses
-    // every change alike, which is what stopping at the first refusal
-    // amounted to before.
-    const int hint = static_cast<int>(toStage.size());
-    std::vector<std::unique_ptr<PendingChange>> changes;
-    std::vector<std::pair<int, QStringList>> stagedByIndex;
-    for (const int index : toStage) {
-        QStringList ids;
-        for (auto &change : changesFor(index, hint)) {
-            ids << change->id();
-            changes.push_back(std::move(change));
-        }
-        if (!ids.isEmpty()) {
-            stagedByIndex.emplace_back(index, ids);
-        }
-    }
-    if (changes.empty() || !ensureSession()) {
-        return;
-    }
-    if (!m_session->stageAll(std::move(changes))) {
-        return;  // the session reported why; the page shows it
-    }
-
+    // the save copies a catalog to local scratch first.
+    //
     // No confirmation afterwards: the toolbar already says how many are
     // staged, and a popup for what the button's own name promised is one
     // more thing to dismiss.
-    AnalysisBatch batch(*this);
-    for (const auto &[index, ids] : stagedByIndex) {
-        m_model.setStagedChanges(index, ids);
-    }
-    noteAnalysisChanged();
+    stageAs(all, static_cast<int>(all.size()));
 }
 
 void MetadataRestoreController::unstageAll()
@@ -648,39 +1001,13 @@ void MetadataRestoreController::unstageAll()
     unstageIndices(staged);
 }
 
-void MetadataRestoreController::unstage(int row)
-{
-    unstageAt(m_model.sourceIndexOfRow(row));
-}
-
-void MetadataRestoreController::unstageAt(int index)
-{
-    unstageIndices({index});
-}
-
-// Every unstage funnels here, a single row's tick box included, so a bulk
-// unstage cannot drift from what unticking one row does.
 void MetadataRestoreController::unstageIndices(const std::vector<int> &indices)
 {
-    QStringList changes;
-    std::vector<int> staged;
+    std::vector<Wanted> none;
     for (const int index : indices) {
-        const QStringList mine = m_model.stagedChanges(index);
-        if (!mine.isEmpty()) {
-            changes << mine;
-            staged.push_back(index);
-        }
+        none.push_back({index, false, false});
     }
-    if (staged.empty()) {
-        return;
-    }
-    if (m_session) {
-        m_session->unstageAll(changes);
-    }
-    for (const int index : staged) {
-        m_model.setStagedChanges(index, {});
-    }
-    noteAnalysisChanged();
+    stageAs(none, static_cast<int>(none.size()));
 }
 
 std::shared_ptr<QtProgressReporter> MetadataRestoreController::makeReporter(std::function<bool()> speaks)

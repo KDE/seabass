@@ -6,6 +6,8 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -360,6 +362,39 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
     return {};
 }
 
+// The tracks whose cues had no analysis file to go into, by change id.
+struct WithoutCueFile
+{
+    std::set<QString> ids;
+};
+
+// Said once the save has committed, in one sentence however many.
+void noteWithoutCueFile(SaveContext &ctx, const QString &id)
+{
+    static const std::string key = "metadata-restore:without-cue-file";
+    bool created = false;
+    auto &notes = ctx.sharedForWholeSave<WithoutCueFile>(key, [&]() {
+        created = true;
+        return std::make_unique<WithoutCueFile>();
+    });
+    notes.ids.insert(id);
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *notes = ctx.sharedForWholeSaveIfPresent<WithoutCueFile>(key);
+        const auto count = !notes ? 0 : std::count_if(notes->ids.begin(), notes->ids.end(), [&](const QString &id) {
+            return after.appliedIds.contains(id);
+        });
+        if (count > 0) {
+            ctx.addSummaryNote(
+                QStringLiteral("%1 left alone in DeviceLibrary and OneLibrary: the analysis file that holds the cues "
+                               "is not on the stick.")
+                    .arg(count == 1 ? QStringLiteral("1 track was") : QStringLiteral("%1 tracks were").arg(count)));
+        }
+    });
+}
+
 }  // namespace
 
 RestoreMetadataChange::RestoreMetadataChange(QString format, QString path, QString sourceId,
@@ -489,6 +524,38 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     // cost two opens per track, ~115 ms of PBKDF2 each -- see
     // tests/restore_metadata_change_test.cpp case 6, which counts them.
     const std::string key = "metadata-restore:" + m_format.toStdString();
+
+    // rekordbox's cues go into the track's .EXT. The page offers none where
+    // it is gone; one that went since, or an analysis this save did not put
+    // back, leaves the rekordbox half of this track alone, and only that.
+    if (m_proposal.cuesOffered && m_format != "engine") {
+        const std::string root = m_path.toStdString();
+        std::optional<std::string> analyzePath;
+        bool known = true;
+        if (m_format == "rekordbox") {
+            const auto *pathIndex = sharedAnlzPathIndex(ctx, m_path);
+            const auto trackId = static_cast<uint32_t>(std::stoul(sourceId));
+            analyzePath = pathIndex ? pathIndex->pathFor(trackId)
+                                    : infrastructure::rekordbox::findAnlzPathForTrackId(root, trackId);
+        } else {
+            known = false;
+            for (const auto &row : track.catalogRows) {
+                if (row.format == "onelibrary" && row.sourceId == sourceId && !row.analysisFile.empty()) {
+                    known = true;
+                    analyzePath = row.analysisFile;
+                }
+            }
+        }
+        std::error_code ec;
+        if (known
+            && (!analyzePath
+                || !fs::is_regular_file(pathFromUtf8(infrastructure::rekordbox::extAnlzPath(root, *analyzePath)), ec))) {
+            ctx.log().record(std::string(LogTag) + ": " + m_format.toStdString() + " track id=" + sourceId + " (\"" +
+                             track.title + "\") left alone: its analysis file for cues is not on the stick");
+            noteWithoutCueFile(ctx, id());
+            return ChangeOutcome::leaveAlone();
+        }
+    }
     RestoreWriterContext &writer = ctx.shared<RestoreWriterContext>(
         key, [&]() { return std::make_unique<RestoreWriterContext>(m_format, m_path, ctx, m_itemCountHint); });
     if (auto *adapter = dynamic_cast<OneLibraryCueWriterAdapter *>(writer.writer.get())) {

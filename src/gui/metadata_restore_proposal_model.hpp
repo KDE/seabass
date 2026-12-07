@@ -21,8 +21,10 @@ namespace seabass::gui
 // One sentence for a person: what restoring this proposal writes to the
 // track on the stick, in which catalogs, and -- when the same stored track
 // matches more than one track there (copiesOnStick > 1) -- that the others
-// get it too, each on its own row.
-QString restoreSummaryFor(const domain::MetadataRestoreProposal &proposal, int copiesOnStick);
+// get it too, each on its own row. `analysesCompared`: see
+// RestoreProposalListModel::setAnalysesCompared().
+QString restoreSummaryFor(const domain::MetadataRestoreProposal &proposal, int copiesOnStick,
+                          bool analysesCompared = false);
 
 // Read-only model over the proposals the controller last planned.
 class RestoreProposalListModel : public QAbstractListModel
@@ -59,6 +61,20 @@ public:
         // The playlists the row counts as in for the playlist picker,
         // joined for the opened-up detail.
         PlaylistNamesRole,
+        // The backed-up beat grid and waveforms: "", "gap", "replaces" or
+        // "refused"; whether they are staged; whether the grid is one
+        // Seabass made; and a sentence saying what becomes of them.
+        AnalysisOfferRole,
+        AnalysisStagedRole,
+        SeabassGridRole,
+        AnalysisNoteRole,
+        // Cues, a rating or a comment are on offer: the row's tick is
+        // theirs. Without them it is the analysis's.
+        OffersMetadataRole,
+        // Its tick can be ticked: not where its cues have no analysis file to
+        // go into, or only one that a replace brings and the DJ has not
+        // ticked, and there is nothing else.
+        TickableRole,
     };
 
     explicit RestoreProposalListModel(QObject *parent = nullptr);
@@ -79,6 +95,24 @@ public:
     void setStagedChanges(int index, QStringList changeIds);
     QStringList stagedChanges(int index) const;
     bool isStaged(int index) const;
+    // The two halves of it, each with a tick of its own: the cues, rating
+    // and comment, and the beat grid and waveforms.
+    bool isMetadataStaged(int index) const;
+    bool isAnalysisStaged(int index) const;
+    // Whether a staged change id is the analysis's
+    // (RestoreBackedUpAnalysisChange::idFor()).
+    static bool isAnalysisChange(const QString &changeId);
+    // Gives each proposal its analysis offer, matched by stored row and
+    // file, and adds the ones with nothing else to offer at the end. The
+    // ticks stay. An empty list takes every offer, and those rows, away
+    // again: nothing of an analysis may be staged then.
+    void setAnalysisOffers(std::vector<domain::MetadataRestoreProposal> offers);
+    // Whether the beat grids are chosen, and the offers say what the backup
+    // has: until then a row with a lost file says they may bring it back.
+    // Set ahead of the list it goes with, whose reset repaints the rows.
+    void setAnalysesCompared(bool compared) { m_analysesCompared = compared; }
+    // A save landed what was staged of one half: it is off the proposal.
+    void landed(int index, bool metadata, bool analysis);
     // Kept as staging changes rather than counted on each read: the page
     // reads these on every analysisChanged, and a count over thousands of
     // proposals per read made every bulk operation quadratic.
@@ -119,6 +153,8 @@ public:
     int scopedCount() const { return m_scopedCount; }
     // In scope and not yet staged, in list order: what Select All stages.
     std::vector<int> unstagedInScope() const;
+    // How many rows of the scope have something to tick.
+    int tickableInScope() const;
     // Staged and out of scope: what a scope change has to unstage.
     std::vector<int> stagedOutsideScope() const;
 
@@ -131,6 +167,7 @@ private:
     // How many proposals each stored track has, for the row that says a
     // restore also goes to other tracks on the stick.
     std::map<std::string, int> m_copiesByStoredId;
+    bool m_analysesCompared = false;
     // Indices into m_proposals, in order, for the rows this model shows.
     std::vector<int> m_visible;
     QString m_filter;

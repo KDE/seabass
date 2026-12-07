@@ -397,6 +397,77 @@ Page {
             color: Theme.danger
         }
 
+        // Beside the cues, ratings and comments the list is of, and off
+        // until asked for: comparing the stick takes a while, and a grid on
+        // the stick is never replaced without its own tick.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: controller.hasScanned && controller.storedTrackCount > 0
+            spacing: Theme.tightSpacing
+
+            RowLayout {
+                spacing: Theme.rowSpacing
+
+                SeabassCheckBox {
+                    id: analysesBox
+                    objectName: "analysesBox"
+                    leftPadding: 0
+                    text: "Beat grids and waveforms"
+                    enabled: !editHost.writing && (controller.analysesChosen || !controller.busy)
+                    checked: controller.analysesChosen
+                    onToggled: {
+                        controller.analysesChosen = checked;
+                        // The controller's, whether it took the click or not.
+                        checked = Qt.binding(() => controller.analysesChosen);
+                    }
+                }
+                Label {
+                    visible: analysisStickPicker.visible
+                    text: "from:"
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontNormal
+                }
+                ComboBox {
+                    id: analysisStickPicker
+                    objectName: "analysisStickPicker"
+                    Layout.preferredWidth: Theme.snap(Math.max(180, Math.min(300, root.width * 0.3)))
+                    // The default and one stick more is no choice.
+                    visible: controller.analysesChosen && controller.analysisSticks.length > 2
+                    enabled: !controller.busy && !editHost.writing
+                    model: controller.analysisSticks
+                    currentIndex: controller.analysisStickIndex
+                    onActivated: index => {
+                        controller.analysisStickIndex = index;
+                        analysisStickPicker.currentIndex = Qt.binding(() => controller.analysisStickIndex);
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "Each stick's beat grids are kept apart in the backup. Pick a stick to put its own "
+                        + "back, one you no longer have too."
+                }
+            }
+            Label {
+                objectName: "analysesHelp"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                text: "Puts back the last ones backed up. Tracks that lost theirs are ticked; a track with another "
+                    + "beat grid on the stick keeps it unless you tick it. Cue points stay where they are when a "
+                    + "beat grid is replaced."
+            }
+        }
+
+        WarningBanner {
+            objectName: "analysesRefusedLabel"
+            visible: controller.analysesRefusedCount > 0 && !controller.busy
+            text: (controller.analysesRefusedCount === 1
+                   ? "The beat grid and waveforms of 1 track cannot be put back:\n"
+                   : "The beat grids and waveforms of " + controller.analysesRefusedCount
+                     + " tracks cannot be put back:\n")
+                + controller.analysesRefused.join("\n")
+        }
+
         // Said before the save, as the backup page says it (#158): a
         // catalog the scan could not read is missing from the proposals
         // below, and a restore that leaves its rows as they are names the
@@ -457,6 +528,7 @@ Page {
             // is for. The search does not narrow it (see stageAll()).
             selectAllTooltip: "Stage every track the stick and playlist pickers include, "
                 + "including any the search is hiding"
+                + (controller.analysesChosen ? ". Beat grids that would replace another are left as they are" : "")
             // Counted over the pickers' selection, which is what a
             // restore covers: "3 of 1,200 staged" on a page narrowed to a
             // playlist of forty would be a number about something else.
@@ -499,6 +571,15 @@ Page {
                 required property string restoreSummary
                 required property var cues
                 required property real durationMs
+                required property string analysisOffer
+                required property bool analysisStaged
+                required property bool seabassGrid
+                required property string analysisNote
+                required property bool offersMetadata
+                required property bool tickable
+
+                readonly property bool analysisOffered: analysisOffer === "gap" || analysisOffer === "replaces"
+                readonly property string analysisLabel: analysisOffer === "replaces" ? "Replace beat grid" : "Beat grid"
 
                 // And the ones it does, marked required here so the
                 // model fills them.
@@ -519,6 +600,8 @@ Page {
                 // selection to keep in step with this one, and so no way
                 // for the two to disagree.
                 selected: proposalRow.staged
+                selectable: proposalRow.tickable
+                reserveSelectionSpace: true
                 cueTooltip: proposalRow.cueSummary
                 // The badge is the "replaces 4" a person hovers to ask what
                 // exactly would happen: what goes to this track, where, and
@@ -559,7 +642,8 @@ Page {
                 // promise a cue replacement that was never going to
                 // happen -- with no badge beside it to contradict the
                 // claim, because an unoffered cue set has no count.
-                detailNote: proposalRow.conflict && proposalRow.cuesOffered
+                detailNote: [proposalRow.cuesNote, proposalRow.analysisNote].filter(s => s.length > 0).join(" ")
+                readonly property string cuesNote: proposalRow.conflict && proposalRow.cuesOffered
                     ? "This track has cues of its own. Restoring replaces them with the stored ones."
                     : (proposalRow.conflict
                         ? "This track's own cues are staying: the stored ones did not beat them."
@@ -570,6 +654,50 @@ Page {
                 onExpandToggled: root.expandedKey =
                     proposalRow.expanded ? "" : proposalRow.storedId + "\n" + proposalRow.relativePath
 
+                // The beat grid's own tick, on a row whose tick is its cues'
+                // (or rating's, or comment's); on a row with nothing else the
+                // row's tick is the beat grid's, and a badge says so.
+                actionItems: [
+                    StatusBadge {
+                        objectName: "noCueFileBadge"
+                        visible: !proposalRow.tickable
+                        label: "No analysis file"
+                        badgeColor: Theme.warnIcon
+                        tooltipText: proposalRow.restoreSummary
+                    },
+                    StatusBadge {
+                        objectName: "seabassGridBadge"
+                        visible: proposalRow.seabassGrid
+                        label: "Seabass's grid"
+                        badgeColor: Theme.textMuted
+                        tooltipText: "Seabass's own analysis made this beat grid"
+                    },
+                    StatusBadge {
+                        objectName: "analysisBadge"
+                        visible: proposalRow.analysisOffered && !proposalRow.offersMetadata
+                        label: proposalRow.analysisLabel
+                        badgeColor: proposalRow.analysisOffer === "replaces" ? Theme.warnIcon : Theme.good
+                        tooltipText: proposalRow.analysisNote
+                    },
+                    SeabassCheckBox {
+                        objectName: "analysisCheckBox"
+                        visible: proposalRow.analysisOffered && proposalRow.offersMetadata
+                        text: proposalRow.analysisLabel
+                        enabled: !editHost.writing
+                        checked: proposalRow.analysisStaged
+                        onToggled: {
+                            if (checked) {
+                                controller.stageAnalysis(proposalRow.index);
+                            } else {
+                                controller.unstageAnalysis(proposalRow.index);
+                            }
+                            checked = Qt.binding(() => proposalRow.analysisStaged);
+                        }
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: proposalRow.analysisNote
+                    }
+                ]
             }
 
             EmptyState {

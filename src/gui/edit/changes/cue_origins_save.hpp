@@ -106,6 +106,13 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
 std::vector<domain::CuePoint> cuesForRecord(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                                             infrastructure::engine::LibdjinteropEngineCueWriter *engine = nullptr);
 
+// The analysis files `analyzePath` names ("/PIONEER/...") were put back by
+// this save, cue lists of the backup's in them: the stick had `cues` there
+// before (none where the .EXT was gone), and the next recordCueWrite() of
+// that set goes by those. A place only the backup knows is no place the
+// stick had.
+void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues);
+
 // How a writer takes the cue list it is handed.
 enum class CueListTimeline {
     // rekordbox's: what writeHotCues() takes; an Engine writer takes the
@@ -117,7 +124,8 @@ enum class CueListTimeline {
 
 // recordCueMoves() for a change about to write `after` onto `row`
 // (rekordbox, OneLibrary or Engine, row.format) through a cue writer: the
-// cues the row holds now (cuesForRecord()) against `after`, on the
+// cues the row holds now (cuesForRecord(); or noteCuesBeforePutBack()'s)
+// against `after`, on the
 // library's own timeline. For an Engine row `engine` is the writer that
 // will write it. Throws as recordCueMoves() does, and when the row's cues
 // cannot be read: the change then writes no cue of the track.

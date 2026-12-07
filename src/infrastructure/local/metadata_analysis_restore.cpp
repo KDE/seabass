@@ -1,0 +1,374 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "application/path_key.hpp"
+#include "infrastructure/local/metadata_analysis_restore.hpp"
+
+#include <algorithm>
+#include <exception>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <system_error>
+#include <utility>
+
+#include "infrastructure/engine/engine_library_layout.hpp"
+#include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+
+namespace seabass::infrastructure::local
+{
+
+namespace fs = std::filesystem;
+using Offer = domain::RestoreAnalysisOffer;
+using Kind = Offer::Kind;
+
+namespace
+{
+
+// How one library's analysis on the stick stands to the backup's.
+struct Standing
+{
+    Kind kind = Kind::Nothing;
+    std::string refusal;
+};
+
+Standing refused(std::string why)
+{
+    return {Kind::Refused, std::move(why)};
+}
+
+const MetadataStore::NewestAnalysis::Part *partNamed(const MetadataStore::NewestAnalysis &facts, const std::string &name)
+{
+    const auto at = std::find_if(facts.parts.begin(), facts.parts.end(), [&](const auto &part) { return part.name == name; });
+    return at == facts.parts.end() ? nullptr : &*at;
+}
+
+std::string analysisOfDat(const std::string &bytes)
+{
+    BackedUpAnalysis dat;
+    dat.anlzFiles["DAT"] = bytes;
+    return MetadataStore::analysisShaOf(dat);
+}
+
+constexpr const char *BackupDamaged = "the backup of it is damaged";
+
+Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAnalysis &facts, const fs::path &pioneer,
+                      const std::string &analyzePath)
+{
+    const auto *kept = partNamed(facts, "DAT");
+    if (!kept) {
+        return refused(BackupDamaged);
+    }
+    const auto there = [&](const char *extension) {
+        std::error_code ec;
+        return fs::exists(anlzSetFile(pioneer, analyzePath, extension), ec);
+    };
+    Standing standing;
+    std::optional<std::string> datNow;
+    if (!there("DAT")) {
+        standing.kind = Kind::FillsAGap;
+    } else {
+        std::ifstream in(anlzSetFile(pioneer, analyzePath, "DAT"), std::ios::binary);
+        const std::string now((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (!in.is_open() || in.bad()) {
+            return refused("its analysis files on the stick cannot be read");
+        }
+        if (hashing::toHex(hashing::Sha256::of(now)) != kept->sha) {
+            std::string error;
+            const auto before = store.analysisPart(kept->sha, &error);
+            if (!before) {
+                return refused(BackupDamaged);
+            }
+            if (analysisOfDat(now) != analysisOfDat(*before)) {
+                standing.kind = Kind::Replaces;
+            }
+        }
+        datNow = now;
+    }
+    for (const char *extension : {"EXT", "2EX"}) {
+        if (partNamed(facts, extension) && !there(extension) && standing.kind == Kind::Nothing) {
+            standing.kind = Kind::FillsAGap;
+        }
+    }
+    if (standing.kind == Kind::Nothing) {
+        return standing;
+    }
+    // Never two analyses mixed (RefuseWhereBackupLacksAPart).
+    for (const char *extension : {"EXT", "2EX"}) {
+        const bool leftOut = std::find(facts.partsNotKept.begin(), facts.partsNotKept.end(), extension)
+                             != facts.partsNotKept.end();
+        if (RefuseWhereBackupLacksAPart && !partNamed(facts, extension) && !leftOut && there(extension)) {
+            return refused("the stick has a waveform file for it that the backup has not");
+        }
+    }
+    if (RefuseTwoGridsInOneSet && !partNamed(facts, "EXT") && there("EXT")) {
+        std::string error;
+        const auto dat = store.analysisPart(kept->sha, &error);
+        if (!dat) {
+            return refused(BackupDamaged);
+        }
+        std::ifstream in(anlzSetFile(pioneer, analyzePath, "EXT"), std::ios::binary);
+        const std::string ext((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (leavesTwoGrids(*dat, ext, datNow)) {
+            return refused(TwoGridsRefusal);
+        }
+    }
+    return standing;
+}
+
+Standing engineStanding(MetadataStore &store, const MetadataStore::AnalysisRecord &record,
+                        engine::EngineAnalysisRowAccess &rows, const fs::path &engineDir,
+                        const std::vector<std::int64_t> &ids)
+{
+    Standing standing;
+    std::optional<BackedUpAnalysis> kept;
+    for (const std::int64_t id : ids) {
+        std::string error;
+        const std::string stamp = engineAnalysisStamp(rows, engineDir, id, &error);
+        if (!error.empty()) {
+            return refused("its Engine row cannot be read");
+        }
+        if (!stamp.empty() && stamp == record.facts.sourceStamp && !record.completed) {
+            continue;
+        }
+        if (!kept) {
+            const auto lookup = store.analysisRecord(record.id, record.contentSha);
+            if (lookup.status != MetadataStore::AnalysisLookup::Status::Found || !lookup.analysis.engineColumns) {
+                return refused(BackupDamaged);
+            }
+            kept = lookup.analysis;
+        }
+        if (stamp.empty()) {
+            if (standing.kind == Kind::Nothing) {
+                standing.kind = Kind::FillsAGap;
+            }
+            continue;
+        }
+        const auto now = readEngineAnalysisForBackup(rows, engineDir, id, 0, &error);
+        if (!now || !now->engineColumns) {
+            return refused("its Engine row cannot be read");
+        }
+        // The mark is not compared: the beats go back as kept, and the
+        // restore takes the mark off the row.
+        auto there = *now;
+        auto backup = *kept;
+        there.engineOnRekordboxTimeline = backup.engineOnRekordboxTimeline = false;
+        if (MetadataStore::analysisShaOf(there) == MetadataStore::analysisShaOf(backup)) {
+            if (kept->engineColumns->overviewFile && !now->engineColumns->overviewFile
+                && standing.kind == Kind::Nothing) {
+                standing.kind = Kind::FillsAGap;
+            }
+            continue;
+        }
+        if (RefuseWhereBackupLacksAPart && now->engineColumns->overviewFile && !kept->engineColumns->overviewFile) {
+            return refused("the stick has a waveform file for it that the backup has not");
+        }
+        standing.kind = Kind::Replaces;
+    }
+    return standing;
+}
+
+bool onStick(const fs::path &stickRoot, const std::string &analyzePath, const char *extension)
+{
+    std::error_code ec;
+    return !analyzePath.empty() && fs::is_regular_file(anlzSetFile(stickRoot / "PIONEER", analyzePath, extension), ec);
+}
+
+}  // namespace
+
+std::set<std::string> rowsWithoutCueFile(const domain::Track &track, const fs::path &stickRoot)
+{
+    std::set<std::string> rows;
+    for (const domain::CatalogRowRef &row : track.catalogRows) {
+        if ((row.format == AnalysisLibraryRekordbox || row.format == AnalysisLibraryOneLibrary)
+            && !onStick(stickRoot, row.analysisFile, "EXT")) {
+            rows.insert(domain::MetadataRestoreProposal::rowKey(row));
+        }
+    }
+    return rows;
+}
+
+AnalysisRestorePlanner::AnalysisRestorePlanner(MetadataStore &store, const std::vector<domain::Track> &stickTracks,
+                                               fs::path stickRoot, MetadataStore::AnalysisFrom from)
+    : m_store(store), m_stickRoot(std::move(stickRoot)), m_from(std::move(from))
+{
+    for (const domain::Track &track : stickTracks) {
+        if (!track.filePath.empty()) {
+            m_present.insert(MetadataStore::stickFileOf(track.filePath, m_stickRoot));
+        }
+    }
+    std::error_code ec;
+    const fs::path database = engine::engineMainDatabasePath(m_stickRoot);
+    if (fs::exists(database, ec)) {
+        try {
+            m_engineRows = std::make_unique<engine::EngineAnalysisRowAccess>(pathToUtf8(database));
+        } catch (const std::exception &) {
+            // Engine's library cannot be read: the catalog read says so on
+            // the page, and the other libraries are compared all the same.
+        }
+    }
+}
+
+AnalysisRestorePlanner::~AnalysisRestorePlanner() = default;
+
+Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t storedRowId)
+{
+    Offer offer;
+    if (track.filePath.empty() || storedRowId == 0) {
+        return offer;
+    }
+    const std::string relative =
+        pathToGenericUtf8(pathFromUtf8(track.filePath).lexically_normal().lexically_relative(m_stickRoot.lexically_normal()));
+    if (relative.empty() || relative == "." || relative.rfind("..", 0) == 0) {
+        return offer;
+    }
+    offer.stickPath = "/" + relative;
+    const std::string stickFile = MetadataStore::stickFileOf(track.filePath, m_stickRoot);
+    std::error_code ec;
+    const auto size = fs::file_size(pathFromUtf8(track.filePath), ec);
+    const std::uint64_t audioBytes = ec ? 0 : static_cast<std::uint64_t>(size);
+    const auto present = [this](const std::string &key) { return m_present.count(key) != 0; };
+    // What each library of the track has to offer.
+    struct Found
+    {
+        std::string library;
+        std::string analyzePath;
+        std::vector<std::int64_t> engineIds;
+        MetadataStore::AnalysisRecord record;
+        Standing standing;
+    };
+    std::vector<Found> found;
+    for (const char *library : {AnalysisLibraryRekordbox, AnalysisLibraryOneLibrary, AnalysisLibraryEngine}) {
+        const bool isEngine = library == std::string(AnalysisLibraryEngine);
+        bool listed = false;
+        Found one;
+        one.library = library;
+        for (const domain::CatalogRowRef &row : track.catalogRows) {
+            if (row.format != library) {
+                continue;
+            }
+            listed = true;
+            if (isEngine) {
+                try {
+                    one.engineIds.push_back(std::stoll(row.sourceId));
+                } catch (const std::exception &) {
+                }
+            } else if (one.analyzePath.empty()) {
+                one.analyzePath = row.analysisFile;
+            }
+        }
+        if (!listed || (isEngine && (!m_engineRows || one.engineIds.empty()))) {
+            continue;
+        }
+        one.record = m_store.analysisRecordFor(storedRowId, library, stickFile, audioBytes, present, m_from);
+        using Status = MetadataStore::AnalysisLookup::Status;
+        if (one.record.status == Status::None || one.record.status == Status::Unavailable) {
+            continue;
+        }
+        const fs::path engineDir = engine::engineLibraryPath(m_stickRoot);
+        try {
+            if (one.record.status == Status::Ambiguous) {
+                // Nothing to compare with: it counts only where the track
+                // has no analysis of its own.
+                bool lost = false;
+                if (isEngine) {
+                    for (const std::int64_t id : one.engineIds) {
+                        std::string error;
+                        lost = lost || engineAnalysisStamp(*m_engineRows, engineDir, id, &error).empty();
+                    }
+                } else {
+                    lost = !onStick(m_stickRoot, one.analyzePath, "DAT") || !onStick(m_stickRoot, one.analyzePath, "EXT");
+                }
+                if (lost) {
+                    one.standing = refused("the backup has another copy of it, and cannot tell whose beat grid this is");
+                }
+            } else if (isEngine) {
+                one.standing = engineStanding(m_store, one.record, *m_engineRows, engineDir, one.engineIds);
+            } else if (one.analyzePath.empty()) {
+                one.standing = refused("rekordbox's library names no analysis files for it");
+            } else {
+                one.standing = anlzStanding(m_store, one.record.facts, m_stickRoot / "PIONEER", one.analyzePath);
+            }
+        } catch (const std::exception &) {
+            one.standing = refused("its analysis on the stick cannot be read");
+        }
+        const bool offers = one.standing.kind == Kind::FillsAGap || one.standing.kind == Kind::Replaces;
+        if (offers && audioBytes == 0) {
+            one.standing = refused("its audio file is not on the stick");
+        } else if (offers && !RestoreOntoAnotherAudioSize && one.record.facts.audioBytes != audioBytes) {
+            one.standing = refused(one.record.facts.audioBytes == 0
+                                       ? "the backup does not know the size of the audio file it was made for"
+                                       : "its audio file has another size than when it was backed up");
+        } else if (offers && !m_store.partsOnDisk(one.record.facts)) {
+            one.standing = refused(BackupDamaged);
+        }
+        found.push_back(std::move(one));
+    }
+
+    // rekordbox's two libraries name one set of files: one backup of it, or
+    // none.
+    if (found.size() > 1 && found[0].library == AnalysisLibraryRekordbox && found[1].library == AnalysisLibraryOneLibrary
+        && application::normalizedPathKey(found[0].analyzePath) == application::normalizedPathKey(found[1].analyzePath)) {
+        Standing &a = found[0].standing;
+        Standing &b = found[1].standing;
+        const auto partsOf = [](const Found &one) {
+            std::map<std::string, std::string> parts;
+            for (const auto &part : one.record.facts.parts) {
+                parts[part.name] = part.sha;
+            }
+            return parts;
+        };
+        if (a.kind == Kind::Refused || b.kind == Kind::Refused) {
+            (a.kind == Kind::Refused ? b : a) = a.kind == Kind::Refused ? a : b;
+        } else if ((a.kind != Kind::Nothing || b.kind != Kind::Nothing) && partsOf(found[0]) != partsOf(found[1])) {
+            // As one of them has it, and neither misses a file: a healthy
+            // track, whatever an older backup of the other says.
+            const bool healthy = (a.kind == Kind::Nothing || b.kind == Kind::Nothing)
+                                 && a.kind != Kind::FillsAGap && b.kind != Kind::FillsAGap
+                                 && onStick(m_stickRoot, found[0].analyzePath, "DAT")
+                                 && onStick(m_stickRoot, found[0].analyzePath, "EXT");
+            a = b = healthy ? Standing{} : refused("the backups of it from rekordbox's two libraries differ");
+        }
+    }
+
+    for (const Found &one : found) {
+        if (one.standing.kind == Kind::Nothing) {
+            continue;
+        }
+        if (one.standing.kind == Kind::Refused) {
+            offer.leftOut.emplace_back(one.library, one.standing.refusal);
+            continue;
+        }
+        const bool isEngine = one.library == AnalysisLibraryEngine;
+        if (offer.kind != Kind::Replaces) {
+            offer.kind = one.standing.kind;
+        }
+        offer.seabassGrid = offer.seabassGrid || one.record.facts.seabassGrid == true;
+        if (one.record.stick != m_from.stick) {
+            offer.otherStick = one.record.stickLabel.empty() ? "another stick" : one.record.stickLabel;
+        }
+        const bool cueFile = !isEngine && partNamed(one.record.facts, "EXT");
+        offer.withoutDetailedWaveforms = offer.withoutDetailedWaveforms
+                                         || (!isEngine && !cueFile && !onStick(m_stickRoot, one.analyzePath, "EXT"));
+        offer.parts.push_back({one.library, one.record.id, one.record.contentSha, one.analyzePath, cueFile});
+        if (isEngine) {
+            offer.engineRows = one.engineIds;
+        }
+    }
+    if (offer.parts.empty() && !offer.leftOut.empty()) {
+        offer.kind = Kind::Refused;
+        offer.refusal = offer.leftOut.front().second;
+        offer.leftOut.clear();
+    }
+    return offer;
+}
+
+}  // namespace seabass::infrastructure::local

@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/restore_backed_up_analysis_change.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -14,6 +15,7 @@
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -26,6 +28,8 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
@@ -58,6 +62,49 @@ bool isAnlzLibrary(const std::string &library)
     return library == AnalysisLibraryRekordbox || library == AnalysisLibraryOneLibrary;
 }
 
+// The analyses the save did not put back, by change id: the track and why.
+struct NotPutBack
+{
+    std::map<QString, std::pair<QString, QString>> tracks;
+};
+
+// Said once the save has committed, in one sentence however many.
+void noteNotPutBack(SaveContext &ctx, const QString &id, const QString &track, const std::string &why)
+{
+    static const std::string key = "metadata-restore:analysis-not-put-back";
+    bool created = false;
+    auto &notes = ctx.sharedForWholeSave<NotPutBack>(key, [&]() {
+        created = true;
+        return std::make_unique<NotPutBack>();
+    });
+    notes.tracks[id] = {track, QString::fromStdString(why)};
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *notes = ctx.sharedForWholeSaveIfPresent<NotPutBack>(key);
+        if (!notes) {
+            return;
+        }
+        int count = 0;
+        std::pair<QString, QString> first;
+        for (const auto &[id, track] : notes->tracks) {
+            if (after.appliedIds.contains(id) && count++ == 0) {
+                first = track;
+            }
+        }
+        if (count == 1) {
+            ctx.addSummaryNote(QStringLiteral("The backed-up beat grid and waveforms of \"%1\" were not put back: %2.")
+                                   .arg(first.first, first.second));
+        } else if (count > 1) {
+            ctx.addSummaryNote(QStringLiteral("The backed-up beat grids and waveforms of %1 tracks were not put back. "
+                                              "\"%2\": %3. The save log names the others.")
+                                   .arg(count)
+                                   .arg(first.first, first.second));
+        }
+    });
+}
+
 }  // namespace
 
 RestoreBackedUpAnalysisChange::RestoreBackedUpAnalysisChange(std::string audioFile, std::string stickPath,
@@ -78,12 +125,12 @@ RestoreBackedUpAnalysisChange::RestoreBackedUpAnalysisChange(std::string audioFi
     }
     for (const Analysis &a : m_analyses) {
         if (isAnlzLibrary(a.analysis.library)) {
-            if (m_pioneerRoot.isEmpty() || a.analyzePath.rfind("/PIONEER/", 0) != 0 || a.analysis.anlzFiles.empty()) {
+            if (m_pioneerRoot.isEmpty() || a.analyzePath.rfind("/PIONEER/", 0) != 0 || (!a.load && a.analysis.anlzFiles.empty())) {
                 throw std::invalid_argument("RestoreBackedUpAnalysisChange: \"" + a.analyzePath
                                             + "\" is no analysis file on this stick");
             }
         } else if (a.analysis.library == AnalysisLibraryEngine) {
-            if (m_enginePath.isEmpty() || !a.analysis.engineColumns) {
+            if (m_enginePath.isEmpty() || (!a.load && !a.analysis.engineColumns)) {
                 throw std::invalid_argument("RestoreBackedUpAnalysisChange: an Engine analysis with no Engine library");
             }
         } else {
@@ -103,6 +150,11 @@ QString RestoreBackedUpAnalysisChange::idFor(const std::string &stickPath)
 QString RestoreBackedUpAnalysisChange::id() const
 {
     return idFor(m_stickPath);
+}
+
+QStringList RestoreBackedUpAnalysisChange::unitKeys() const
+{
+    return {QStringLiteral("metadata-restore:") + QString::fromStdString(application::normalizedPathKey(m_audioFile))};
 }
 
 QString RestoreBackedUpAnalysisChange::description() const
@@ -212,9 +264,24 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
     const auto refuse = [&](const std::string &why) {
         ctx.log().record(std::string(Label) + ": " + name
                          + ": the backed-up beat grid and waveforms not restored, nothing written: " + why);
+        noteNotPutBack(ctx, id(), subject(), why);
         return ChangeOutcome::skip();
     };
     auto &catalogs = LibraryCatalogCache::instance();
+    std::vector<Analysis> analyses = m_analyses;
+    for (Analysis &a : analyses) {
+        if (!a.load) {
+            continue;
+        }
+        std::string error;
+        const std::string library = a.analysis.library;
+        auto loaded = a.load(&error);
+        if (!loaded || loaded->library != library) {
+            return refuse("the " + library + " analysis cannot be read from the backup"
+                          + (error.empty() ? std::string() : ": " + error));
+        }
+        a.analysis = std::move(*loaded);
+    }
 
     try {
         // The audio: the analysis is of one encoding of it (Q8).
@@ -223,7 +290,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         if (ec) {
             return refuse("its audio file is not on the stick");
         }
-        for (const Analysis &a : m_analyses) {
+        for (const Analysis &a : analyses) {
             if (!local::RestoreOntoAnotherAudioSize
                 && (a.analysis.audioBytes == 0 || a.analysis.audioBytes != audioBytes)) {
                 return refuse(a.analysis.audioBytes == 0
@@ -237,7 +304,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         // rekordbox's libraries: each set planned, the rows that name it
         // checked, before anything is written.
         std::map<std::string, const Analysis *> bySet;
-        for (const Analysis &a : m_analyses) {
+        for (const Analysis &a : analyses) {
             if (!isAnlzLibrary(a.analysis.library)) {
                 continue;
             }
@@ -291,7 +358,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             return gridTempo && rowTempo && *gridTempo == *rowTempo;
         };
         int tempoLeft = 0;
-        for (const Analysis &a : m_analyses) {
+        for (const Analysis &a : analyses) {
             const std::string setKey = application::normalizedPathKey(a.analyzePath);
             if (a.analysis.library == AnalysisLibraryRekordbox) {
                 if (!isFile(exportPdbUnder(pioneer))) {
@@ -329,19 +396,17 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                     return refuse("the stick has no exportLibrary.db for the OneLibrary analysis");
                 }
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-                bool named = false;
-                for (const std::string &file : writer.cueFilesForPath(m_audioFile)) {
-                    const fs::path p = pathFromUtf8(file);
-                    if (p.extension() == ".DAT") {
-                        const std::string relative =
-                            "/" + pathToGenericUtf8(fs::relative(p, pathFromUtf8(m_stickRoot.toStdString())));
-                        named = named || application::normalizedPathKey(relative) == setKey;
-                    }
-                }
+                // By what the rows name, whether or not the files are there:
+                // a set that is gone is what a restore puts back.
+                const auto naming = writer.contentIdsNamingAnalysisSet(a.analyzePath);
+                const auto rows = writer.tempoAndKeyIdsForPath(m_audioFile);
+                const bool named = std::any_of(rows.begin(), rows.end(), [&](const auto &row) {
+                    return std::find(naming.begin(), naming.end(), row.contentId) != naming.end();
+                });
                 if (!named) {
                     return refuse("no exportLibrary.db row of the file names " + a.analyzePath + " now");
                 }
-                for (const auto &row : writer.tempoAndKeyIdsForPath(m_audioFile)) {
+                for (const auto &row : rows) {
                     if (!a.analysis.rowTempo || !row.bpmx100) {
                         continue;
                     }
@@ -375,7 +440,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         // Engine: the rows staged must be the file's rows now, and the
         // writer's preview must take each.
         const Analysis *engineAnalysis = nullptr;
-        for (const Analysis &a : m_analyses) {
+        for (const Analysis &a : analyses) {
             if (a.analysis.library == AnalysisLibraryEngine) {
                 engineAnalysis = &a;
             }
@@ -405,10 +470,34 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
 
         // The writes: every analysis file or none, then the rows.
         if (!files.empty()) {
+            // The cues of each set that gets a file it had not, as the stick
+            // has them until now.
+            std::map<std::string, std::vector<domain::CuePoint>> cuesBefore;
+            for (const auto &[setKey, a] : bySet) {
+                const bool putBack = std::any_of(files.begin(), files.end(), [&, set = a](const auto &file) {
+                    const std::string extension = pathToUtf8(file.path.extension());
+                    return !file.current && extension != ".2EX"
+                           && file.path == local::anlzSetFile(pathFromUtf8(pioneer), set->analyzePath, extension.substr(1));
+                });
+                if (!putBack) {
+                    continue;
+                }
+                try {
+                    cuesBefore[a->analyzePath] =
+                        rekordbox::readAnalysisFileCues(*rekordbox::anlzSourceForPioneerRoot(pioneer), a->analyzePath, nullptr)
+                            .value_or(std::vector<domain::CuePoint>{});
+                } catch (const rekordbox::AnalysisFileUnreadable &) {
+                    // The cue write reads the file itself, and leaves the
+                    // track alone where it cannot.
+                }
+            }
             std::string error;
             if (!local::writeAnlzFilesAllOrNothing(files, &error)) {
                 return ChangeOutcome::failure(QStringLiteral("Could not put back the analysis files of %1: %2")
                                                   .arg(subject(), QString::fromStdString(error)));
+            }
+            for (auto &[analyzePath, cues] : cuesBefore) {
+                noteCuesBeforePutBack(ctx, analyzePath, std::move(cues));
             }
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
             done.push_back(std::to_string(files.size()) + " analysis file(s) put back");

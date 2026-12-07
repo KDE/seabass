@@ -703,6 +703,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/metadata_store.cpp
     src/infrastructure/local/analysis_backup.cpp
     src/infrastructure/local/metadata_analysis_backup.cpp
+    src/infrastructure/local/metadata_analysis_restore.cpp
 )
 # generated/ alongside src/: seabass_version.hpp is written there at
 # configure time, and everything that links the core can ask what it is.
@@ -4421,6 +4422,37 @@ if(TARGET seabass_edit)
     add_test(NAME metadata_backup_controller_test COMMAND metadata_backup_controller_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library
         ${CMAKE_BINARY_DIR}/test-scratch/metadata_backup_controller_test)
+
+    # #149: Restore Metadata's beat grids and waveforms, through its
+    # controller and the real session.
+    add_executable(metadata_restore_controller_test
+        src/gui/metadata_restore_controller.hpp
+        src/gui/metadata_restore_controller.cpp
+        src/gui/metadata_restore_proposal_model.hpp
+        src/gui/metadata_restore_proposal_model.cpp
+        src/gui/stick_catalogs.cpp
+        tests/metadata_restore_controller_test.cpp
+    )
+    target_include_directories(metadata_restore_controller_test PRIVATE src tests)
+    target_link_libraries(metadata_restore_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
+    add_test(NAME metadata_restore_controller_test COMMAND metadata_restore_controller_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick)
+
+    # #149: the same on sticks that lost analysis files.
+    add_executable(metadata_restore_lost_files_test
+        src/gui/metadata_restore_controller.hpp
+        src/gui/metadata_restore_controller.cpp
+        src/gui/metadata_restore_proposal_model.hpp
+        src/gui/metadata_restore_proposal_model.cpp
+        src/gui/stick_catalogs.cpp
+        tests/metadata_restore_lost_files_test.cpp
+    )
+    target_include_directories(metadata_restore_lost_files_test PRIVATE src tests)
+    target_link_libraries(metadata_restore_lost_files_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml SQLite::SQLite3)
+    add_test(NAME metadata_restore_lost_files_test COMMAND metadata_restore_lost_files_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick)
 
     # #105: the track details' edit controller with the real session.
     add_executable(track_edit_controller_test

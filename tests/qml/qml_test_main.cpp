@@ -3916,6 +3916,56 @@ public:
         emit restore->analysisChanged();
     }
 
+    // What choosing beat grids and waveforms finds (#149): the first
+    // proposal has another grid on the stick, the second's cannot go back,
+    // and one more track has nothing but its beat grid to offer, one
+    // Seabass made.
+    Q_INVOKABLE bool offerAnalyses(QObject *controller)
+    {
+        auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
+        if (restore == nullptr || restore->proposals()->totalCount() < 2) {
+            return false;
+        }
+        using Kind = seabass::domain::RestoreAnalysisOffer::Kind;
+        seabass::gui::MetadataRestoreAnalysisResult result;
+        result.proposals = {restore->proposals()->proposals()[0], restore->proposals()->proposals()[1],
+                            restore->proposals()->proposals()[0]};
+        result.proposals[0].analysis.kind = Kind::Replaces;
+        result.proposals[1].analysis.kind = Kind::Refused;
+        result.proposals[1].analysis.refusal = "its audio file is not on the stick";
+        auto &alone = result.proposals[2];
+        alone.storedId = "9000";
+        alone.stickTrack.title = "Only A Grid";
+        alone.stickTrack.filePath = "/nonexistent/TESTSTICK/Contents/Only A Grid.mp3";
+        alone.analysis.kind = Kind::Replaces;
+        alone.analysis.seabassGrid = true;
+        result.sticks = {{"uuid-rv2", "RV2", "2026-12-07T08:00:00Z"}, {"uuid-old", "RV2", "2026-11-01T08:00:00Z"}};
+        restore->applyAnalysisResult(std::move(result));
+        return true;
+    }
+
+    // The second track: only rekordbox lists it, and its .EXT is gone.
+    Q_INVOKABLE bool loseACueFile(QObject *controller)
+    {
+        auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
+        if (restore == nullptr || restore->proposals()->totalCount() < 2) {
+            return false;
+        }
+        seabass::gui::MetadataRestoreTaskResult result;
+        result.proposals = restore->proposals()->proposals();
+        result.stickTrackCount = result.storedTrackCount = static_cast<int>(result.proposals.size());
+        auto &lost = result.proposals[1];
+        seabass::domain::CatalogRowRef row;
+        row.format = "rekordbox";
+        row.sourceId = "9001";
+        lost.stickTrack.catalogRows = {row};
+        lost.cueFileGone = {"rekordbox:9001"};
+        lost.ratingOffered = lost.commentOffered = false;
+        lost.cuesOffered = true;
+        restore->applyScanResult(std::move(result));
+        return true;
+    }
+
     // The proposal count, or -1 when the copy or the read failed.
     Q_INVOKABLE int prepareFromLibrary(const QString &fixtureRoot)
     {

@@ -1,0 +1,938 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Restore Metadata on sticks that lost analysis files (#149, the review of
+// the restore), through the controller and the real edit session. Every
+// case has its own copy of the cue offsets fixture and its own backup:
+//
+//   metadata_restore_lost_files_test <tests/fixtures/cue-offsets/stick>
+//
+//  1. Select All and Save with every track ticked: one that lost its files
+//     gets them and its cues back, and nothing stops the save.
+//  2. The same with a backup made without the detailed waveforms: the .DAT
+//     goes back, DeviceLibrary's cues do not, Engine's do, the row says so.
+//  3. Without the beat grids chosen, the lost track's cues go to Engine
+//     only; one that only rekordbox lists is listed, not tickable.
+//  4. An .EXT that goes after the staging, and an analysis the save
+//     refuses: both said in the summary, Engine written, the row stays.
+//  5. A lost set whose cues Engine still has: they are offered to
+//     DeviceLibrary alone.
+//  6. A .DAT changed by no new analysis and kept without the detailed
+//     waveforms takes them from the fuller record: all gone, the .EXT and
+//     .2EX gone, another grid on the stick.
+//  7. With no fuller record, a replace that would leave the stick's .EXT
+//     under another grid is refused.
+//  8. One library refused, the others offered.
+//  9. A copy whose record cannot be told counts only where it lost its own.
+// 10. rekordbox's two libraries with different backups of one set: refused
+//     on the page.
+// 11. A staging that is refused keeps the earlier ticks.
+// 12. Files put back from a fuller, older record: the cues in them are not
+//     where the DJ had them, so the cue origins record gets no line of it.
+// 13. A row ticked for its rating, then its beat grid: the cues that can go
+//     back now go behind the files.
+// 14. Cues whose file only a replace brings back wait for the DJ to tick
+//     the replace.
+// 15. What a row says of a lost file: "may bring it back" only before the
+//     comparison.
+// 16. A set that is as rekordbox's record has it, beside an older backup of
+//     OneLibrary's: a healthy track.
+// 17. Case 12 with only the .DAT lost: the cue's line starts at the place
+//     the stick's .EXT still had, not at the backup's older one.
+// 18. A lost .2EX that only OneLibrary's backup has: not a healthy track, so
+//     it is said.
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QSettings>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <sqlite3.h>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
+#include "fixture_copy.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/metadata_restore_controller.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/stick_catalogs.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/local/cue_origins_record.hpp"
+#include "infrastructure/local/metadata_analysis_backup.hpp"
+#include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+namespace fs = std::filesystem;
+namespace local = infrastructure::local;
+using Kind = domain::RestoreAnalysisOffer::Kind;
+using gui::MetadataRestoreController;
+using gui::RestoreProposalListModel;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << std::endl;
+        ++failures;
+    }
+}
+
+bool waitFor(const std::function<bool()> &done, const std::string &what)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!done()) {
+        if (timer.elapsed() > 60'000) {
+            check(false, "timed out waiting for " + what);
+            return false;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
+std::string readFile(const fs::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// A file of its own: the fixture's copy may be read-only.
+void writeFile(const fs::path &path, const std::string &bytes)
+{
+    fs::remove(path);
+    std::ofstream(path, std::ios::binary) << bytes;
+}
+
+bool sqlExec(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    bool ok = sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+    char *message = nullptr;
+    ok = ok && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
+    if (!ok) {
+        std::cerr << sql << ": " << (message ? message : "cannot be opened") << std::endl;
+    }
+    sqlite3_free(message);
+    sqlite3_close(handle);
+    return ok;
+}
+
+constexpr std::uint32_t Ppth = 0x50505448;
+constexpr std::uint32_t Pqtz = 0x5051545a;
+constexpr std::uint32_t Pqt2 = 0x50515432;
+
+std::string sectionBytes(const fs::path &file, std::uint32_t fourcc)
+{
+    if (!fs::exists(file)) {
+        return {};
+    }
+    for (const auto &section : infrastructure::rekordbox::AnlzFile::fromBytes(readFile(file), "a set's file").sections) {
+        if (section.fourcc == fourcc) {
+            return std::string(section.rawBytes.begin(), section.rawBytes.end());
+        }
+    }
+    return {};
+}
+
+// What a cue edit or a moved file does to a .DAT: other bytes, the same
+// analysis.
+void changeWithoutAnalysing(const fs::path &dat)
+{
+    auto file = infrastructure::rekordbox::AnlzFile::fromBytes(readFile(dat), "the .DAT");
+    for (auto &section : file.sections) {
+        if (section.fourcc == Ppth) {
+            auto &last = section.rawBytes[section.rawBytes.size() - 3];
+            last = static_cast<char>(last == 'x' ? 'y' : 'x');
+        }
+    }
+    writeFile(dat, file.toBytes());
+}
+
+// What analysing again does: another grid, in both files that have it.
+void analyseAgain(const fs::path &dat, const fs::path &ext)
+{
+    const auto addOne = [](auto &bytes, std::size_t lastByte) {
+        for (std::size_t at = lastByte; at > lastByte - 4; --at) {
+            bytes[at] = static_cast<char>(bytes[at] + 1);
+            if (bytes[at] != 0) {
+                return;
+            }
+        }
+    };
+    for (const fs::path &path : {dat, ext}) {
+        auto file = infrastructure::rekordbox::AnlzFile::fromBytes(readFile(path), "a set's file");
+        for (auto &section : file.sections) {
+            if (section.fourcc == Pqtz || section.fourcc == Pqt2) {
+                addOne(section.rawBytes, 31);  // the first beat's time
+            }
+            if (section.fourcc == Pqt2) {
+                addOne(section.rawBytes, 47);  // and the sum
+            }
+        }
+        writeFile(path, file.toBytes());
+    }
+}
+
+std::vector<domain::Track> tracksOf(const fs::path &root)
+{
+    const std::string pioneer = pathToUtf8(root / "PIONEER");
+    // The cache goes by export.pdb, which a lost analysis file leaves alone.
+    gui::LibraryCatalogCache::instance().invalidateWithOneLibraryMirror("rekordbox", pioneer);
+    gui::LibraryCatalogCache::instance().invalidate("engine", pathToUtf8(root / "Engine Library"));
+    const auto read = gui::readAllStickCatalogs(pioneer, application::NullProgressReporter::instance(),
+                                                application::CancellationToken::none());
+    std::vector<domain::Track> rows;
+    for (const auto *catalog : {&read.catalogs.rekordbox, &read.catalogs.oneLibrary, &read.catalogs.engine}) {
+        if (*catalog) {
+            rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
+        }
+    }
+    return application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+}
+
+std::size_t cuesIn(const std::vector<domain::Track> &tracks, const std::string &file, const std::string &format)
+{
+    for (const auto &track : tracks) {
+        for (const auto &row : track.catalogRows) {
+            if (track.filePath == file && row.format == format) {
+                return row.cues.size();
+            }
+        }
+    }
+    return 0;
+}
+
+// The one backUp() adds.
+constexpr double CueMoreMs = 5'000.0;
+bool hasCueMore(const std::vector<domain::Track> &tracks, const std::string &file, const std::string &format)
+{
+    for (const auto &track : tracks) {
+        for (const auto &row : track.catalogRows) {
+            if (track.filePath == file && row.format == format
+                && std::any_of(row.cues.begin(), row.cues.end(), [](const domain::CuePoint &cue) {
+                       return cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 7
+                              && std::abs(cue.positionMs - CueMoreMs) < 2.0;
+                   })) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+struct Picked
+{
+    std::string file;
+    std::string engineId;
+    fs::path dat;
+
+    fs::path part(const char *extension) const
+    {
+        fs::path path = dat;
+        return path.replace_extension(extension);
+    }
+    void lose(std::initializer_list<const char *> extensions) const
+    {
+        for (const char *extension : extensions) {
+            fs::remove(part(extension));
+        }
+    }
+};
+
+class AnotherPagesChange : public gui::PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("another-page:1"); }
+    QString description() const override { return QStringLiteral("another page's change"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    gui::ChangeOutcome apply(gui::SaveContext &) override { return gui::ChangeOutcome::success(); }
+};
+
+fs::path fixture;
+fs::path scratch;
+
+struct Case
+{
+    std::string name;
+    fs::path root;
+    std::vector<domain::Track> tracks;  // as the fixture has them
+    std::vector<Picked> picked;         // with cues and a set, in all three libraries
+    std::unique_ptr<MetadataRestoreController> controller;
+    gui::LibraryEditSession *session = nullptr;
+    RestoreProposalListModel *model = nullptr;
+    std::string ratedFile;  // the backup has four stars for it
+
+    explicit Case(const std::string &caseName) : name(caseName), root(scratch / caseName / "stick")
+    {
+        fs::create_directories(scratch / name);
+        qputenv("SEABASS_HOME", QByteArray::fromStdString(pathToUtf8(scratch / name / "home")));
+        fs::copy(fixture, root, fs::copy_options::recursive);
+        tracks = tracksOf(root);
+        for (const auto &track : tracks) {
+            Picked one{track.filePath, {}, {}};
+            for (const auto &row : track.catalogRows) {
+                if (row.format == local::AnalysisLibraryRekordbox && !row.analysisFile.empty() && !row.cues.empty()) {
+                    one.dat = local::anlzSetFile(root / "PIONEER", row.analysisFile, "DAT");
+                } else if (row.format == local::AnalysisLibraryEngine) {
+                    one.engineId = row.sourceId;
+                }
+            }
+            if (!one.dat.empty() && !one.engineId.empty() && fs::exists(pathFromUtf8(one.file)) && fs::exists(one.dat)) {
+                picked.push_back(one);
+            }
+        }
+        check(picked.size() >= 3, name + ": three tracks to work with");
+    }
+    ~Case()
+    {
+        controller.reset();
+        gui::EditSessionRegistry::instance()->discardAll();
+    }
+
+    // As Metadata Backup makes it; `cueMore`: the store has a cue more of
+    // every track, so the cues are offered; `engineCues`: its cues of that
+    // track are the ones Engine has.
+    void backUp(bool cueMore, bool detailed = true, const std::string &engineCues = {})
+    {
+        auto then = tracks;
+        for (auto &track : then) {
+            if (cueMore) {
+                domain::CuePoint cue;
+                cue.kind = domain::CuePoint::Kind::Hot;
+                cue.hotCueNumber = 7;
+                cue.positionMs = CueMoreMs;
+                track.cues.push_back(cue);
+            }
+            if (track.filePath == ratedFile) {
+                track.rating = 4;
+            }
+            for (const auto &row : track.catalogRows) {
+                if (track.filePath == engineCues && row.format == local::AnalysisLibraryEngine) {
+                    track.cues = row.cues;
+                }
+            }
+        }
+        local::MetadataStore store;
+        local::MetadataSource source;
+        source.stickRoot = root;
+        source.libraryId = "library-149";
+        source.stickLabel = "FIX149";
+        source.wholeStick = tracks;
+        application::NullProgressReporter quiet;
+        application::CancellationToken cancel;
+        store.store(then, source, quiet, cancel);
+        local::AnalysisBackupOptions options;
+        options.libraryId = "library-149";
+        options.stickLabel = "FIX149";
+        options.detailedWaveforms = detailed;
+        const auto kept =
+            local::backUpAnalyses(store, tracks, store.rowIdsFor(tracks, source), root, options, quiet, cancel);
+        check(kept.analysesAdded > 0, name + ": the analyses are backed up");
+    }
+    // The cues of this track as the backup has them, whatever it had.
+    void storeCues(const std::string &file, const std::vector<domain::CuePoint> &cues)
+    {
+        check(sqlExec(local::MetadataStore::defaultDatabasePath(), "DELETE FROM cues"), name + ": the old cues go");
+        for (auto &track : tracks) {
+            if (track.filePath == file) {
+                track.cues = cues;
+            }
+        }
+    }
+    void scan()
+    {
+        tracksOf(root);
+        if (!controller) {
+            controller = std::make_unique<MetadataRestoreController>();
+            model = controller->proposals();
+        }
+        const QString libraryPath = gui::pathToQString(root / "PIONEER");
+        controller->scan(libraryPath);
+        waitFor([&] { return !controller->busy(); }, name + ": the scan");
+        auto *registry = gui::EditSessionRegistry::instance();
+        session = registry->sessionFor(registry->libraryIdForPath(libraryPath));
+        session->setLibraryPaths(libraryPath, gui::pathToQString(root / "Engine Library"));
+    }
+    void choose()
+    {
+        controller->setAnalysesChosen(true);
+        waitFor([&] { return !controller->busy(); }, name + ": the comparison");
+        check(controller->analysesChosen(), name + ": chosen: " + controller->errorMessage().toStdString());
+    }
+    QVariantMap save()
+    {
+        QVariantMap summary;
+        bool finished = false;
+        const auto connection = QObject::connect(session, &gui::LibraryEditSession::saveFinished, session,
+                                                 [&](const QVariantMap &map) {
+                                                     summary = map;
+                                                     finished = true;
+                                                 });
+        session->save();
+        waitFor([&] { return finished; }, name + ": the save");
+        QObject::disconnect(connection);
+        QCoreApplication::processEvents();
+        check(summary.value(QStringLiteral("error")).toString().isEmpty(),
+              name + ": the save succeeds: " + summary.value(QStringLiteral("error")).toString().toStdString());
+        return summary;
+    }
+    int indexOf(const Picked &track) const
+    {
+        for (int i = 0; i < model->totalCount(); ++i) {
+            if (model->proposals()[static_cast<std::size_t>(i)].stickTrack.filePath == track.file) {
+                return i;
+            }
+        }
+        return -1;
+    }
+    int rowOf(const Picked &track) const { return model->rowOfSourceIndex(indexOf(track)); }
+    Kind kindOf(const Picked &track) const
+    {
+        const int i = indexOf(track);
+        return i < 0 ? Kind::Nothing : model->proposals()[static_cast<std::size_t>(i)].analysis.kind;
+    }
+    QString text(const Picked &track, const char *role) const
+    {
+        const int at = model->roleNames().key(role, -1);
+        return model->data(model->index(rowOf(track)), at).toString();
+    }
+    std::string refusals() const { return controller->analysesRefused().join(QStringLiteral(" | ")).toStdString(); }
+};
+
+const char *const Rekordbox = local::AnalysisLibraryRekordbox;
+const char *const Engine = local::AnalysisLibraryEngine;
+
+void everythingTicked()
+{
+    Case c("everything");
+    c.backUp(true);
+    const Picked lost = c.picked[0];
+    lost.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    c.controller->stageAll();
+    c.save();
+    const auto now = tracksOf(c.root);
+    check(fs::exists(lost.part("EXT")), "1: the lost files are back");
+    for (const Picked &track : c.picked) {
+        check(hasCueMore(now, track.file, Rekordbox)
+                  && hasCueMore(now, track.file, Engine),
+              "1: the backup's cue more is in both libraries: " + track.file);
+    }
+}
+
+void detailedWaveformsOff()
+{
+    Case c("detailed-off");
+    c.backUp(true, false);
+    const Picked lost = c.picked[0];
+    lost.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    check(c.kindOf(lost) == Kind::FillsAGap, "2: the .DAT alone is offered: " + c.refusals());
+    const QString note = c.text(lost, "analysisNote");
+    check(note.contains(QStringLiteral("detailed waveforms are not in the backup")),
+          "2: the row says what stays away: " + note.toStdString());
+    check(note.contains(QStringLiteral("cannot go to DeviceLibrary")),
+          "2: and that its cues cannot go back there: " + note.toStdString());
+    c.controller->stageAll();
+    c.save();
+    check(fs::exists(lost.dat) && !fs::exists(lost.part("EXT")), "2: the .DAT is back, alone");
+    const auto now = tracksOf(c.root);
+    check(hasCueMore(now, lost.file, Engine), "2: Engine has its cues");
+    check(hasCueMore(now, c.picked[1].file, Rekordbox),
+          "2: the rest is saved");
+}
+
+void withoutTheChoice()
+{
+    Case c("not-chosen");
+    c.backUp(true);
+    const Picked lost = c.picked[0];
+    const Picked rekordboxOnly = c.picked[1];
+    lost.lose({"DAT", "EXT", "2EX"});
+    rekordboxOnly.lose({"DAT", "EXT", "2EX"});
+    check(sqlExec(c.root / "Engine Library" / "Database2" / "m.db",
+                  "DELETE FROM Track WHERE id = " + rekordboxOnly.engineId),
+          "3: a track Engine does not list");
+    c.scan();
+    check(c.text(lost, "restoreSummary").contains(QStringLiteral("cannot go to DeviceLibrary")),
+          "3: the row says why: " + c.text(lost, "restoreSummary").toStdString());
+    c.controller->stageAll();
+    check(c.model->isMetadataStaged(c.indexOf(lost)), "3: Engine's half is ticked");
+    check(c.indexOf(rekordboxOnly) >= 0 && !c.model->isStaged(c.indexOf(rekordboxOnly)),
+          "3: one only rekordbox lists is listed and not ticked");
+    check(c.controller->allStaged(), "3: and all that can be ticked is");
+    c.save();
+    const auto now = tracksOf(c.root);
+    check(hasCueMore(now, lost.file, Engine), "3: Engine has its cues");
+    // With the beat grids: its cues need them, and bring them.
+    c.choose();
+    c.controller->unstageAll();
+    c.controller->stage(c.rowOf(rekordboxOnly));
+    check(c.model->isMetadataStaged(c.indexOf(rekordboxOnly)) && c.model->isAnalysisStaged(c.indexOf(rekordboxOnly)),
+          "3: cues that need the analysis files tick them too");
+    c.controller->unstageAnalysis(c.rowOf(rekordboxOnly));
+    check(!c.model->isStaged(c.indexOf(rekordboxOnly)), "3: and go with them");
+}
+
+void goneDuringTheSave()
+{
+    Case c("during-the-save");
+    c.backUp(true);
+    const Picked lost = c.picked[0];
+    const Picked grown = c.picked[1];
+    grown.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    c.controller->stageAll();
+    lost.lose({"EXT"});
+    std::ofstream(pathFromUtf8(grown.file), std::ios::binary | std::ios::app) << "a tag";
+    const std::string notes = c.save().value(QStringLiteral("notes")).toString().toStdString();
+    check(notes.find("2 tracks") != std::string::npos && notes.find("DeviceLibrary") != std::string::npos,
+          "4: the summary counts the cues left out: " + notes);
+    check(notes.find("beat grid") != std::string::npos && notes.find("another size") != std::string::npos,
+          "4: and says why the beat grid stayed out: " + notes);
+    const auto now = tracksOf(c.root);
+    for (const Picked &track : {lost, grown}) {
+        check(hasCueMore(now, track.file, Engine), "4: Engine's half is written");
+        check(c.indexOf(track) >= 0 && !c.model->isStaged(c.indexOf(track)), "4: the row stays, unticked");
+    }
+    check(c.kindOf(grown) == Kind::FillsAGap, "4: its beat grid is still offered");
+    check(hasCueMore(now, c.picked[2].file, Rekordbox),
+          "4: the rest is saved");
+}
+
+void cuesEngineStillHas()
+{
+    Case c("engine-has-them");
+    const Picked lost = c.picked[0];
+    c.backUp(false, true, lost.file);
+    lost.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    check(c.indexOf(lost) < 0, "5: the file has its cues, in Engine");
+    c.choose();
+    const int index = c.indexOf(lost);
+    check(index >= 0 && c.model->proposals()[static_cast<std::size_t>(index)].cuesOffered
+              && !c.model->isMetadataStaged(index) && c.model->isAnalysisStaged(index),
+          "5: the cues are offered with the lost set, and not ticked by it");
+    c.controller->stage(c.rowOf(lost));
+    for (const QString &id : c.model->stagedChanges(index)) {
+        check(!id.contains(QStringLiteral(":engine:")), "5: nothing for Engine: " + id.toStdString());
+    }
+    const auto engineBefore = cuesIn(c.tracks, lost.file, Engine);
+    c.save();
+    const auto now = tracksOf(c.root);
+    check(cuesIn(now, lost.file, Rekordbox) == engineBefore
+              && cuesIn(now, lost.file, Rekordbox) > 0,
+          "5: DeviceLibrary has its cues again (" + std::to_string(cuesIn(now, lost.file, Rekordbox)) + ")");
+    check(cuesIn(now, lost.file, Engine) == engineBefore, "5: Engine's are as they were");
+}
+
+void fullerRecord()
+{
+    Case c("fuller");
+    c.backUp(false);
+    const Picked allGone = c.picked[0];
+    const Picked detailGone = c.picked[1];
+    const Picked replaced = c.picked[2];
+    for (const Picked &track : {allGone, detailGone, replaced}) {
+        changeWithoutAnalysing(track.dat);
+    }
+    const std::string ext = readFile(allGone.part("EXT"));
+    const std::string grid = sectionBytes(replaced.dat, Pqtz);
+    const std::string extGrid = sectionBytes(replaced.part("EXT"), Pqt2);
+    const std::string path = sectionBytes(allGone.dat, Ppth);
+    c.backUp(false, false);
+    analyseAgain(replaced.dat, replaced.part("EXT"));
+    allGone.lose({"DAT", "EXT", "2EX"});
+    detailGone.lose({"EXT", "2EX"});
+    c.scan();
+    c.choose();
+    check(c.kindOf(allGone) == Kind::FillsAGap && c.kindOf(detailGone) == Kind::FillsAGap,
+          "6: both gaps are offered");
+    check(c.kindOf(replaced) == Kind::Replaces, "6: and the other grid: " + c.refusals());
+    c.controller->stageAnalysis(c.rowOf(replaced));
+    c.save();
+    check(fs::exists(allGone.part("EXT")) && fs::exists(detailGone.part("EXT"))
+              && fs::exists(allGone.part("2EX")) && fs::exists(detailGone.part("2EX")),
+          "6: the detailed waveforms are back");
+    check(sectionBytes(allGone.part("EXT"), Ppth) == path && sectionBytes(allGone.part("EXT"), Pqt2) != "",
+          "6: an .EXT from the older record names the file the newer .DAT names");
+    check(sectionBytes(replaced.dat, Pqtz) == grid && sectionBytes(replaced.part("EXT"), Pqt2) == extGrid,
+          "6: a replaced grid is one grid in both files");
+}
+
+void replaceWithoutTheExt()
+{
+    Case c("mixed");
+    c.backUp(false, false);
+    const Picked replaced = c.picked[0];
+    const Picked datGone = c.picked[1];
+    analyseAgain(replaced.dat, replaced.part("EXT"));
+    // The stick's .EXT is of the backup's grid: the .DAT goes back.
+    datGone.lose({"DAT"});
+    c.scan();
+    c.choose();
+    check(c.kindOf(replaced) != Kind::Replaces && c.controller->analysesRefusedCount() == 1
+              && c.refusals().find("another beat grid") != std::string::npos,
+          "7: two grids in one track are refused: " + c.refusals());
+    check(c.kindOf(datGone) == Kind::FillsAGap, "7: a .DAT that fits the .EXT goes back");
+    analyseAgain(datGone.part("EXT"), datGone.part("EXT"));
+    c.scan();
+    c.choose();
+    check(c.kindOf(datGone) != Kind::FillsAGap && c.controller->analysesRefusedCount() == 2,
+          "7: one that does not fit it does not: " + c.refusals());
+}
+
+void oneLibraryRefused()
+{
+    Case c("one-refused");
+    c.backUp(false);
+    const Picked lost = c.picked[0];
+    check(sqlExec(c.root / "Engine Library" / "Database2" / "m.db",
+                  "UPDATE PerformanceData SET beatData = NULL, trackData = NULL, overviewWaveFormData = NULL "
+                  "WHERE trackId = " + lost.engineId),
+          "8: Engine's analysis gone");
+    local::MetadataStore store;
+    for (const auto &[key, facts] : store.newestAnalyses()) {
+        for (const auto &part : facts.parts) {
+            if (part.name == "DAT") {
+                fs::remove(store.analysisDir() / part.sha.substr(0, 2) / (part.sha + ".z"));
+            }
+        }
+    }
+    lost.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    const int index = c.indexOf(lost);
+    check(c.kindOf(lost) == Kind::FillsAGap, "8: Engine's is offered: " + c.refusals());
+    check(index >= 0 && c.model->proposals()[static_cast<std::size_t>(index)].analysis.parts.size() == 1,
+          "8: and only Engine's");
+    check(c.text(lost, "analysisNote").contains(QStringLiteral("damaged")),
+          "8: the row says why the others are not: " + c.text(lost, "analysisNote").toStdString());
+}
+
+void copiesThatCannotBeTold()
+{
+    Case c("ambiguous");
+    c.backUp(false);
+    const fs::path db = local::MetadataStore::defaultDatabasePath();
+    const auto fileKey = [&](const Picked &track) { return local::MetadataStore::stickFileOf(track.file, c.root); };
+    // The records of the first two are of a third file, still there.
+    for (int i : {0, 1}) {
+        check(sqlExec(db, "UPDATE analyses SET stick_file = '" + fileKey(c.picked[2]) + "' WHERE stick_file = '"
+                              + fileKey(c.picked[static_cast<std::size_t>(i)]) + "' COLLATE NOCASE"),
+              "9: another file's record");
+    }
+    c.picked[1].lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    check(c.controller->analysesRefusedCount() == 1 && c.refusals().find("another copy") != std::string::npos,
+          "9: only the one that lost its files counts: " + c.refusals());
+}
+
+void twoBackupsOfOneSet()
+{
+    Case c("two-backups");
+    c.backUp(false);
+    const Picked lost = c.picked[0];
+    check(sqlExec(local::MetadataStore::defaultDatabasePath(),
+                  "DELETE FROM analysis_parts WHERE name = '2EX' AND analysis_id IN "
+                  "(SELECT id FROM analyses WHERE library = 'onelibrary')"),
+          "10: OneLibrary's records differ");
+    lost.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    check(c.kindOf(lost) != Kind::FillsAGap && c.controller->analysesRefusedCount() == 1
+              && c.refusals().find("differ") != std::string::npos,
+          "10: refused on the page, not in the save: " + c.refusals());
+}
+
+void refusedStaging()
+{
+    Case c("refused-staging");
+    c.backUp(true);
+    const Picked lost = c.picked[0];
+    lost.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    check(c.model->isAnalysisStaged(c.indexOf(lost)), "11: the gap is ticked");
+    // Another page that stages the moment nothing is pending here.
+    const auto connection = QObject::connect(c.session, &gui::LibraryEditSession::pendingChanged, c.session, [&] {
+        if (c.session->pendingCount() == 0) {
+            c.session->stage(std::make_unique<AnotherPagesChange>());
+        }
+    });
+    c.controller->stage(c.rowOf(lost));
+    QObject::disconnect(connection);
+    const QStringList staged = c.model->stagedChanges(c.indexOf(lost));
+    check(c.model->isAnalysisStaged(c.indexOf(lost)) && c.model->isMetadataStaged(c.indexOf(lost)),
+          "11: the earlier tick is kept, the new one added");
+    check(!staged.isEmpty() && RestoreProposalListModel::isAnalysisChange(staged.front()), "11: the analysis first");
+    // And an analysis ticked after the cues goes ahead of them.
+    c.controller->unstageAnalysis(c.rowOf(lost));
+    c.controller->stage(c.rowOf(lost));
+    c.controller->stageAnalysis(c.rowOf(lost));
+    const QVariantMap summary = c.save();
+    check(summary.value(QStringLiteral("skipped")).toInt() == 0 && fs::exists(lost.part("EXT"))
+              && hasCueMore(tracksOf(c.root), lost.file, Rekordbox),
+          "11: and the session saves them in that order");
+}
+
+// The backup has hot cue 1 two seconds after its first place. `datOnly`:
+// the DJ then moved it three seconds on, and the stick lost only its .DAT.
+void originsAfterPuttingBack(bool datOnly)
+{
+    const std::string at = datOnly ? "17" : "12";
+    Case c(datOnly ? "origins-dat" : "origins");
+    c.backUp(false);
+    const Picked lost = c.picked[0];
+    std::string analyzePath;
+    std::vector<domain::CuePoint> cues;
+    for (const auto &track : c.tracks) {
+        for (const auto &row : track.catalogRows) {
+            if (track.filePath == lost.file && row.format == Rekordbox) {
+                analyzePath = row.analysisFile;
+                cues = row.cues;
+            }
+        }
+    }
+    const auto hotCue = [](std::vector<domain::CuePoint> &list) {
+        return std::find_if(list.begin(), list.end(),
+                            [](const auto &cue) { return cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 1; });
+    };
+    if (hotCue(cues) == cues.end()) {
+        check(false, at + ": the track has a hot cue 1");
+        return;
+    }
+    const double first = hotCue(cues)->positionMs;
+    hotCue(cues)->positionMs = first + 2000.0;
+    for (const char *extension : {"DAT", "EXT"}) {
+        writeFile(lost.part(extension), readFile(lost.part(extension)));
+    }
+    infrastructure::rekordbox::RekordboxCueWriter writer(pathToUtf8(c.root / "PIONEER"));
+    writer.writeCuesToAnalysisFile(analyzePath, cues);
+    auto stored = cues;
+    if (datOnly) {
+        // A cue more, so the cues are offered.
+        domain::CuePoint more;
+        more.kind = domain::CuePoint::Kind::Hot;
+        more.hotCueNumber = 7;
+        more.positionMs = CueMoreMs;
+        stored.push_back(more);
+    }
+    c.storeCues(lost.file, stored);
+    c.backUp(false, false);
+    if (datOnly) {
+        hotCue(cues)->positionMs = first + 5000.0;
+        writer.writeCuesToAnalysisFile(analyzePath, cues);
+        lost.lose({"DAT"});
+    } else {
+        lost.lose({"DAT", "EXT", "2EX"});
+    }
+    c.scan();
+    c.choose();
+    c.controller->stage(c.rowOf(lost));
+    check(c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)), at + ": both ticked");
+    c.save();
+    bool moved = false;
+    domain::Track row;
+    for (auto &track : tracksOf(c.root)) {
+        for (auto &ref : track.catalogRows) {
+            if (track.filePath == lost.file && ref.format == Rekordbox) {
+                moved = hotCue(ref.cues) != ref.cues.end() && std::abs(hotCue(ref.cues)->positionMs - first - 2000.0) < 2.0;
+                row = track;
+            }
+        }
+    }
+    check(moved, at + ": the cue is where the backup has it");
+    row.format = Rekordbox;
+    const auto record = local::StickCueOriginsStore(c.root).find(local::cueOriginsKeyOf(pathToUtf8(c.root / "PIONEER"), row));
+    int fromTheDjs = 0;
+    for (const auto &line : record.record.cues) {
+        if (datOnly && line.library != Engine && std::abs(line.origin.positionMs - first - 5000.0) < 2.0
+            && std::abs(line.lastMs - first - 2000.0) < 2.0) {
+            ++fromTheDjs;
+            continue;
+        }
+        check(line.library == Engine, at + ": no line of a place the stick did not have: " + line.library + " "
+                                          + std::to_string(line.origin.positionMs));
+    }
+    check(fromTheDjs == (datOnly ? 1 : 0), at + ": one line, from the DJ's place to the backup's");
+}
+
+void noOriginsFromFilesPutBack()
+{
+    originsAfterPuttingBack(false);
+}
+
+void gridTickedAfterTheRating()
+{
+    Case c("rating-first");
+    const Picked lost = c.picked[0];
+    c.ratedFile = lost.file;
+    c.backUp(true);
+    lost.lose({"EXT"});
+    c.scan();
+    c.controller->stage(c.rowOf(lost));
+    check(c.model->stagedChanges(c.indexOf(lost)).join(QString()).contains(QStringLiteral("rekordbox")),
+          "13: rekordbox gets its rating");
+    c.choose();  // ticks the gap behind it
+    check(c.model->isAnalysisStaged(c.indexOf(lost)), "13: the gap is ticked");
+    const QVariantMap summary = c.save();
+    check(summary.value(QStringLiteral("skipped")).toInt() == 0 && hasCueMore(tracksOf(c.root), lost.file, Rekordbox),
+          "13: the cues went behind the files: " + summary.value(QStringLiteral("notes")).toString().toStdString());
+}
+
+void cuesBehindAReplace()
+{
+    Case c("behind-a-replace");
+    c.backUp(true);
+    const Picked track = c.picked[0];
+    analyseAgain(track.dat, track.part("EXT"));
+    track.lose({"EXT"});
+    check(sqlExec(c.root / "Engine Library" / "Database2" / "m.db", "DELETE FROM Track WHERE id = " + track.engineId),
+          "14: a track Engine does not list");
+    c.scan();
+    c.choose();
+    const auto tickable = [&] {
+        return c.model->data(c.model->index(c.rowOf(track)), c.model->roleNames().key("tickable", -1)).toBool();
+    };
+    check(c.kindOf(track) == Kind::Replaces && !c.model->isStaged(c.indexOf(track)), "14: a replace, not ticked");
+    check(!tickable(), "14: no tick for the cues yet");
+    c.controller->stage(c.rowOf(track));
+    check(!c.model->isStaged(c.indexOf(track)), "14: the cues do not tick the replace");
+    c.controller->stageAnalysis(c.rowOf(track));
+    check(tickable() && !c.model->isMetadataStaged(c.indexOf(track)), "14: ticked by the DJ, the cues can be too");
+    c.controller->stage(c.rowOf(track));
+    check(c.model->isMetadataStaged(c.indexOf(track)), "14: and are");
+    c.controller->unstageAnalysis(c.rowOf(track));
+    check(!c.model->isStaged(c.indexOf(track)) && !tickable(), "14: without it they go again");
+}
+
+void whatTheRowSays()
+{
+    Case c("retagged");
+    c.backUp(true);
+    const Picked lost = c.picked[0];
+    lost.lose({"DAT", "EXT", "2EX"});
+    std::ofstream(pathFromUtf8(lost.file), std::ios::binary | std::ios::app) << "a tag";
+    c.scan();
+    check(c.text(lost, "restoreSummary").contains(QStringLiteral("may bring it back")),
+          "15: before: " + c.text(lost, "restoreSummary").toStdString());
+    c.choose();
+    for (const char *role : {"restoreSummary", "analysisNote"}) {
+        const QString text = c.text(lost, role);
+        check(text.contains(QStringLiteral("cannot go to DeviceLibrary")) && !text.contains(QStringLiteral("bring it back")),
+              "15: compared: " + text.toStdString());
+    }
+    c.controller->setAnalysesChosen(false);
+    check(c.text(lost, "analysisNote").contains(QStringLiteral("may bring it back")), "15: and after it is turned off");
+}
+
+void originOfTheCueStillThere()
+{
+    originsAfterPuttingBack(true);
+}
+
+void olderBackupBesideAHealthySet()
+{
+    Case c("healthy");
+    c.backUp(false);
+    const Picked track = c.picked[0];
+    analyseAgain(track.dat, track.part("EXT"));
+    c.backUp(false);
+    check(sqlExec(local::MetadataStore::defaultDatabasePath(),
+                  "DELETE FROM analyses WHERE library = 'onelibrary' AND id NOT IN "
+                  "(SELECT MIN(id) FROM analyses GROUP BY track_id, library, stick_file)"),
+          "16: OneLibrary's newer record gone");
+    c.scan();
+    c.choose();
+    check(c.controller->analysesRefusedCount() == 0 && c.kindOf(track) == Kind::Nothing,
+          "16: a healthy track does not count: " + c.refusals());
+}
+
+void lost2exOneLibraryKnows()
+{
+    Case c("lost-2ex");
+    c.backUp(false);
+    check(sqlExec(local::MetadataStore::defaultDatabasePath(), "DELETE FROM analyses WHERE library = 'rekordbox'"),
+          "18: DeviceLibrary's full records gone");
+    c.backUp(false, false);
+    const Picked track = c.picked[0];
+    check(fs::exists(track.part("2EX")), "18: the track has a .2EX");
+    track.lose({"2EX"});
+    c.scan();
+    c.choose();
+    check(c.controller->analysesRefusedCount() == 1 && c.refusals().find("differ") != std::string::npos,
+          "18: the lost .2EX is said: " + c.refusals());
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: metadata_restore_lost_files_test <tests/fixtures/cue-offsets/stick> [case]\n";
+        return 2;
+    }
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    fixture = pathFromUtf8(argv[1]);
+    scratch = testing::scratchRoot() / "metadata_restore_lost_files_test";
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    testing::sandboxSeabassHome(scratch / "home");
+    testing::sandboxSettings(scratch / "config");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QCoreApplication app(argc, argv);
+
+    const std::vector<std::function<void()>> cases{
+        everythingTicked, detailedWaveformsOff,   withoutTheChoice,     goneDuringTheSave,
+        cuesEngineStillHas, fullerRecord,         replaceWithoutTheExt, oneLibraryRefused,
+        copiesThatCannotBeTold, twoBackupsOfOneSet, refusedStaging,
+        noOriginsFromFilesPutBack, gridTickedAfterTheRating, cuesBehindAReplace, whatTheRowSays,
+        olderBackupBesideAHealthySet, originOfTheCueStillThere, lost2exOneLibraryKnows};
+    const int only = argc > 2 ? std::atoi(argv[2]) : 0;
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        if (only == 0 || static_cast<std::size_t>(only) == i + 1) {
+            cases[i]();
+        }
+    }
+    if (failures) {
+        std::cerr << failures << " check(s) failed" << std::endl;
+        return 1;
+    }
+    std::cout << "metadata_restore_lost_files_test: all cases passed" << std::endl;
+    return 0;
+}

@@ -18,12 +18,61 @@
 namespace seabass::domain
 {
 
+bool RestoreAnalysisOffer::bringsCueFile(const std::string &analyzePath) const
+{
+    return offered() && std::any_of(parts.begin(), parts.end(), [&](const Part &part) {
+               return part.cueFile && part.analyzePath == analyzePath;
+           });
+}
+
+bool MetadataRestoreProposal::writesRow(const CatalogRowRef &row) const
+{
+    return row.format != "onelibrary"
+           || std::none_of(stickTrack.catalogRows.begin(), stickTrack.catalogRows.end(),
+                           [](const CatalogRowRef &other) { return other.format == "rekordbox"; });
+}
+
+bool MetadataRestoreProposal::cuesGoTo(const CatalogRowRef &row, bool withAnalysis) const
+{
+    if (!cuesOffered || !writesRow(row) || (!cuesOnlyTo.empty() && !cuesOnlyTo.count(rowKey(row)))) {
+        return false;
+    }
+    return !cueFileGone.count(rowKey(row)) || (withAnalysis && analysis.bringsCueFile(row.analysisFile));
+}
+
+bool MetadataRestoreProposal::metadataGoes(bool withAnalysis) const
+{
+    if (ratingOffered || commentOffered) {
+        return true;
+    }
+    const auto &rows = stickTrack.catalogRows;
+    return cuesOffered && (rows.empty() || std::any_of(rows.begin(), rows.end(), [&](const CatalogRowRef &row) {
+               return cuesGoTo(row, withAnalysis);
+           }));
+}
+
+void MetadataRestoreProposal::offerCuesWhereLost()
+{
+    if (cuesOffered || cuesConflict || cues.empty()) {
+        return;
+    }
+    for (const CatalogRowRef &row : stickTrack.catalogRows) {
+        if (writesRow(row) && cueFileGone.count(rowKey(row)) && analysis.bringsCueFile(row.analysisFile)) {
+            cuesOnlyTo.insert(rowKey(row));
+        }
+    }
+    cuesOffered = !cuesOnlyTo.empty();
+}
+
 int MetadataRestoreProposal::cuesAdded() const
 {
     if (!cuesOffered) {
         return 0;
     }
     const int after = static_cast<int>(cues.size());
+    if (!cuesOnlyTo.empty()) {
+        return after;  // those libraries have none now
+    }
     // Against the cues that count: a stick whose three cues are all
     // strays gains every cue this writes, and saying "adds 1" because it
     // had three of something the write drops is the wrong number.
@@ -33,7 +82,7 @@ int MetadataRestoreProposal::cuesAdded() const
 
 std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track> &stickTracks,
                                                           const std::vector<Track> &storedTracks,
-                                                          std::int64_t stickModifiedAt)
+                                                          std::int64_t stickModifiedAt, bool everyMatch)
 {
     std::vector<MetadataRestoreProposal> proposals;
 
@@ -85,6 +134,9 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
             proposal.cuesOffered = true;
             proposal.cues = storedCues;
             proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
+        } else if (everyMatch && !proposal.cuesConflict) {
+            proposal.cues = storedCues;
+            proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
         }
 
         // ---- rating ----
@@ -102,7 +154,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
             proposal.comment = stored->comment;
         }
 
-        if (proposal.offersAnything()) {
+        if (everyMatch || proposal.offersAnything()) {
             proposals.push_back(std::move(proposal));
         }
     }

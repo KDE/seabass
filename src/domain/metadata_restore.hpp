@@ -9,12 +9,63 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "domain/track.hpp"
 
 namespace seabass::domain
 {
+
+// A track's backed-up beat grid and waveforms (#149), offered beside its
+// cues, rating and comment as a choice of its own. Says which records go
+// where; the bytes stay in the store until the save.
+struct RestoreAnalysisOffer
+{
+    enum class Kind {
+        // The stick has the newest backed-up analysis, or the backup none.
+        Nothing,
+        // No library on the stick has another: the analysis files, one of
+        // them, or Engine's grid are gone.
+        FillsAGap,
+        // A library on the stick has another grid or overview waveform.
+        Replaces,
+        // There is one to put back, and it cannot be: `refusal` says why.
+        Refused,
+    };
+    Kind kind = Kind::Nothing;
+    std::string refusal;
+    // Offered, the libraries of the track that are left out all the same:
+    // the catalog format and why.
+    std::vector<std::pair<std::string, std::string>> leftOut;
+    // Neither the backup nor the stick has the detailed waveforms (the
+    // .EXT): the overview and the grid go back alone.
+    bool withoutDetailedWaveforms = false;
+    // The grid is one Seabass's own analysis made.
+    bool seabassGrid = false;
+    // The name of the stick it was kept from, where that is another one.
+    std::string otherStick;
+    struct Part
+    {
+        std::string library;
+        std::int64_t recordId = 0;
+        // That record's content: an id can be given out again.
+        std::string contentSha;
+        // rekordbox and onelibrary: the .DAT the track's row names now.
+        std::string analyzePath;
+        // It has the .EXT, which is where rekordbox's cues go.
+        bool cueFile = false;
+    };
+    std::vector<Part> parts;
+    // Every Engine row of the file, where a part is Engine's.
+    std::vector<std::int64_t> engineRows;
+    // The audio file from the stick's root, "/Contents/...".
+    std::string stickPath;
+
+    bool offered() const { return kind == Kind::FillsAGap || kind == Kind::Replaces; }
+    // Put back, the set `analyzePath` names has its .EXT.
+    bool bringsCueFile(const std::string &analyzePath) const;
+};
 
 // One stick track and what the store has to offer it.
 //
@@ -82,7 +133,47 @@ struct MetadataRestoreProposal
     bool commentOffered = false;
     bool commentConflict = false;
 
+    // Apart from the fields above: filled in, and offered, only once the
+    // person chooses beat grids and waveforms.
+    RestoreAnalysisOffer analysis;
+
+    // The rekordbox and OneLibrary rows (rowKey()) whose analysis file for
+    // cues, the .EXT, is not on the stick: no cues can be written there
+    // unless the same save brings it back. Filled by the caller, which can
+    // look.
+    std::set<std::string> cueFileGone;
+    // The cues are for these rows alone (rowKey()); empty: for every row.
+    // See offerCuesWhereLost().
+    std::set<std::string> cuesOnlyTo;
+    static std::string rowKey(const CatalogRowRef &row) { return row.format + ":" + row.sourceId; }
+
+    // Cues, rating or comment: what there is to restore. Whether it can be
+    // is metadataGoes().
     bool offersAnything() const { return cuesOffered || ratingOffered || commentOffered; }
+    // A rekordbox row's write goes into OneLibrary too, so a OneLibrary row
+    // beside one is never written by itself.
+    bool writesRow(const CatalogRowRef &row) const;
+    // Whether the cues can be written to `row`; `withAnalysis`: with the
+    // beat grid and waveforms restored in the same save.
+    bool cuesGoTo(const CatalogRowRef &row, bool withAnalysis) const;
+    bool metadataGoes(bool withAnalysis) const;
+    // Whether ticking the row's cues, rating and comment does anything with
+    // the beat grid ticked or not (`analysisTicked`). Cues may bring along
+    // one that fills a gap, never one that replaces another: that is the
+    // DJ's to tick first.
+    bool metadataCanBeTicked(bool analysisTicked) const
+    {
+        return metadataGoes(analysisTicked || analysis.kind == RestoreAnalysisOffer::Kind::FillsAGap);
+    }
+    // The row's tick is its cues', rating's and comment's; otherwise it is
+    // its beat grid's, or there is nothing to tick.
+    bool ticksMetadata() const { return metadataGoes(analysis.offered()); }
+    bool tickable() const { return ticksMetadata() || analysis.offered(); }
+    // A library that lost its analysis files lost its cues with them, also
+    // where another still has the same ones and the file has "its" cues.
+    // Offers the backup's to the rows `analysis` brings the files back for.
+    // Not where the cues the stick still has differ from the backup's.
+    void offerCuesWhereLost();
     // How many cues the write would add, for a sentence a person reads.
     int cuesAdded() const;
 };
@@ -109,9 +200,13 @@ struct MetadataRestoreProposal
 // everything the store has is not a decision anyone needs to make.
 // An Engine streaming link on the stick is never one: it has no catalog
 // row to write, and the store never takes one in either.
+//
+// `everyMatch`: the pairs that offer nothing too, for a caller that has
+// something else to offer them (RestoreAnalysisOffer). Those whose cues are
+// the stick's carry them all the same (offerCuesWhereLost()).
 std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track> &stickTracks,
                                                           const std::vector<Track> &storedTracks,
-                                                          std::int64_t stickModifiedAt);
+                                                          std::int64_t stickModifiedAt, bool everyMatch = false);
 
 // ---- narrowing a restore to one stick's backup, or one playlist ------
 //

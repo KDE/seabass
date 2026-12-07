@@ -260,6 +260,52 @@ int main(int argc, char **argv)
         std::cout << "case 6 (a row hands the waveform the cues the restore would leave) OK\n";
     }
 
+    // ---- case 7: beat grids and waveforms (#149) are a half of their own
+    {
+        using Offer = seabass::domain::RestoreAnalysisOffer;
+        MetadataRestoreProposal forFirst = first;
+        forFirst.analysis.kind = Offer::Kind::Replaces;
+        MetadataRestoreProposal alone = proposal("40", "Alone.mp3", {"rekordbox"});
+        alone.ratingOffered = true;  // not the scan's to offer: dropped
+        alone.analysis.kind = Offer::Kind::FillsAGap;
+        alone.analysis.seabassGrid = true;
+        MetadataRestoreProposal refused = proposal("41", "Refused.mp3", {"rekordbox"});
+        refused.analysis.kind = Offer::Kind::Refused;
+        refused.analysis.refusal = "why";
+
+        RestoreProposalListModel model;
+        model.setProposals({first, other});
+        const QString cues = QStringLiteral("metadata-restore:rekordbox:100");
+        const QString grid = QStringLiteral("metadata-restore:analysis:/contents/a.mp3");
+        model.setStagedChanges(0, {cues});
+        model.setAnalysisOffers({alone, forFirst, refused});
+        assert(model.totalCount() == 3 && "the one with only an analysis is added, the refused one is not");
+        assert(model.isMetadataStaged(0) && !model.isAnalysisStaged(0) && "the ticks stay");
+        const auto at = [&](int row, int role) { return model.data(model.index(row), role); };
+        assert(at(0, RestoreProposalListModel::AnalysisOfferRole).toString() == QStringLiteral("replaces"));
+        assert(at(1, RestoreProposalListModel::AnalysisOfferRole).toString().isEmpty());
+        assert(at(2, RestoreProposalListModel::AnalysisOfferRole).toString() == QStringLiteral("gap"));
+        assert(!at(2, RestoreProposalListModel::OffersMetadataRole).toBool());
+        assert(at(2, RestoreProposalListModel::SeabassGridRole).toBool());
+        assert(summaryAtRow(model, 2).contains(QStringLiteral("beat grid, made by Seabass")));
+
+        // The row's tick is the cues', or the analysis's where it is alone.
+        model.setStagedChanges(0, {grid});
+        assert(!stagedAtRow(model, 0) && model.isAnalysisStaged(0) && model.isStaged(0));
+        model.setStagedChanges(2, {grid});
+        assert(stagedAtRow(model, 2));
+
+        // One half landed: the other is still on offer.
+        model.setStagedChanges(0, {});
+        model.landed(0, true, false);
+        assert(!model.proposals()[0].offersAnything() && model.proposals()[0].analysis.offered());
+        model.setStagedChanges(2, {});
+        model.setAnalysisOffers({});
+        assert(model.totalCount() == 1 && "without the choice, rows with nothing else are gone");
+        assert(model.proposals()[0].storedId == "9");
+        std::cout << "case 7 (beat grids and waveforms are a half of their own) OK\n";
+    }
+
     std::cout << "metadata_restore_proposal_model_test: all cases passed\n";
     return 0;
 }

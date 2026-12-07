@@ -20,6 +20,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "domain/metadata_restore.hpp"
+#include "infrastructure/local/metadata_store.hpp"
 #include "gui/async_request.hpp"
 #include "gui/metadata_restore_proposal_model.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -29,6 +30,17 @@ namespace seabass::gui
 
 class LibraryEditSession;
 class PendingChange;
+
+// What choosing beat grids and waveforms finds: every matched track whose
+// backed-up analysis the stick has not, offered or refused.
+struct MetadataRestoreAnalysisResult
+{
+    std::vector<domain::MetadataRestoreProposal> proposals;
+    // The sticks with a beat grid in the backup, to pick one of.
+    std::vector<infrastructure::local::MetadataStore::AnalysisStick> sticks;
+    QString errorMessage;
+    bool cancelled = false;
+};
 
 struct MetadataRestoreTaskResult
 {
@@ -117,6 +129,21 @@ class MetadataRestoreController : public QObject
     // Rows on the list: the scope, narrowed further by the search.
     Q_PROPERTY(int visibleProposalCount READ visibleProposalCount NOTIFY analysisChanged)
     Q_PROPERTY(bool allStaged READ allStaged NOTIFY analysisChanged)
+    // ---- beat grids and waveforms (#149) -------------------------------
+    // A choice beside cues, ratings and comments, off until it is made:
+    // turned on, the stick is compared with the backup, the tracks that
+    // lost theirs are ticked, and the ones that have another grid are
+    // listed unticked. Turned off, they leave the save and the list.
+    Q_PROPERTY(bool analysesChosen READ analysesChosen WRITE setAnalysesChosen NOTIFY analysisChanged)
+    // Why the rest cannot be put back, a line a reason, its count first;
+    // empty when there is none. And how many tracks that is.
+    Q_PROPERTY(QStringList analysesRefused READ analysesRefused NOTIFY analysisChanged)
+    // Whose they are: 0 this stick's and, where it has none, the newest of
+    // any stick's; then one stick each, its and no other's, a lost one's
+    // too. Choosing one compares again.
+    Q_PROPERTY(QStringList analysisSticks READ analysisSticks NOTIFY analysisChanged)
+    Q_PROPERTY(int analysisStickIndex READ analysisStickIndex WRITE setAnalysisStickIndex NOTIFY analysisChanged)
+    Q_PROPERTY(int analysesRefusedCount READ analysesRefusedCount NOTIFY analysisChanged)
     // The merge rule as prose, from the domain function that implements
     // it, so this page's help and the backup page's say the same thing
     // because they are the same string.
@@ -126,7 +153,7 @@ public:
     explicit MetadataRestoreController(QObject *parent = nullptr);
     ~MetadataRestoreController() override;
 
-    bool busy() const { return m_scan.busy(); }
+    bool busy() const { return m_scan.busy() || m_analyses.busy(); }
     bool writing() const;
     int progressCurrent() const { return m_progressCurrent; }
     int progressTotal() const { return m_progressTotal; }
@@ -151,8 +178,15 @@ public:
     int scopedProposalCount() const { return m_model.scopedCount(); }
     int sourceProposalCount() const { return m_sourceProposalCount; }
     int visibleProposalCount() const { return m_model.rowCount(); }
-    bool allStaged() const { return scopedProposalCount() > 0 && stagedCount() == scopedProposalCount(); }
+    bool allStaged() const { return stagedCount() > 0 && stagedCount() == m_model.tickableInScope(); }
     QString mergeRuleHelp() const;
+    bool analysesChosen() const { return m_analysesChosen; }
+    void setAnalysesChosen(bool chosen);
+    QStringList analysesRefused() const { return m_analysesRefused; }
+    QStringList analysisSticks() const;
+    int analysisStickIndex() const { return m_analysisStickIndex; }
+    void setAnalysisStickIndex(int index);
+    int analysesRefusedCount() const { return m_analysesRefusedCount; }
 
     // libraryPath is any catalog directory on the stick; every catalog
     // on it is read and folded into files first, so one proposal covers
@@ -172,6 +206,10 @@ public:
     // thing. The floating Save, labelled Restore, writes what is staged.
     Q_INVOKABLE void stage(int row);
     Q_INVOKABLE void unstage(int row);
+    // The beat grid and waveforms of a row that has both halves to offer;
+    // on a row with nothing else, its own tick is theirs.
+    Q_INVOKABLE void stageAnalysis(int row);
+    Q_INVOKABLE void unstageAnalysis(int row);
     Q_INVOKABLE void search(const QString &text);
     // Narrow the restore to one stick's backup (a key from sourceSticks,
     // empty for every stick) or one playlist (empty for every track).
@@ -189,13 +227,6 @@ public:
     // they say what the restore is for, and they stay on screen.
     Q_INVOKABLE void stageAll();
     Q_INVOKABLE void unstageAll();
-    // Both row-taking entry points above funnel here, so a bulk unstage
-    // cannot drift from what ticking one row does.
-    void unstageAt(int index);
-    // stage(), plus what the save is expected to write in total -- see
-    // RestoreMetadataChange's own itemCountHint.
-    void stageOne(int index, int itemCountHint);
-
     // Where the waveform of the track on list row `row` can be read:
     // {format, libraryPath, sourceId} for PlaybackController::waveformFor,
     // or an empty map when no catalog on the stick has one to offer. A
@@ -207,6 +238,8 @@ public:
     // What a finished scan hands over, and the one way proposals reach
     // the page. Public so a test can fill the page without a stick.
     void applyScanResult(MetadataRestoreTaskResult result);
+    // And what choosing beat grids and waveforms found.
+    void applyAnalysisResult(MetadataRestoreAnalysisResult result);
 
 signals:
     void busyChanged();
@@ -224,10 +257,20 @@ private:
     // attachSession() when there is none yet; false, with the page told
     // why, when this stick's library cannot be identified.
     bool ensureSession();
-    // What stageOne() and stageAll() stage for one proposal: one change
-    // per catalog that lists the file, none for one already staged, out
-    // of scope, or offering nothing.
-    std::vector<std::unique_ptr<PendingChange>> changesFor(int index, int itemCountHint) const;
+    // What one proposal should have staged. Every tick goes through
+    // stageAs(), as one batch, so a bulk tick cannot drift from one row's.
+    struct Wanted
+    {
+        int index = -1;
+        bool metadata = false;
+        bool analysis = false;
+    };
+    void stageAs(const std::vector<Wanted> &wanted, int itemCountHint);
+    // The changes for it, the analysis first: one for the analysis and one
+    // per catalog that lists the file; none for one out of scope.
+    std::vector<std::unique_ptr<PendingChange>> changesFor(const Wanted &wanted, int itemCountHint) const;
+    void clearAnalysisOffers();
+    void compareAnalyses();
     void setProgress(int current, int total);
     void setCurrentPhase(const QString &phase);
     void setErrorMessage(const QString &message);
@@ -274,8 +317,18 @@ private:
     QString m_currentPhase;
     QString m_errorMessage;
     QStringList m_catalogsUnreadable;
+    bool m_analysesChosen = false;
+    // The last scan's, for the rows the analyses add to its list.
+    domain::RecordedIdsByLabel m_recordedIdsByLabel;
+    QStringList m_analysesRefused;
+    int m_analysesRefusedCount = 0;
+    std::vector<infrastructure::local::MetadataStore::AnalysisStick> m_analysisSticks;
+    int m_analysisStickIndex = 0;
+    // stickKeyOf() of the stick compared last.
+    std::string m_thisStick;
 
     // Last, so it is destroyed first. See docs/async-requests.md.
+    AsyncRequest<MetadataRestoreAnalysisResult> m_analyses{this, [this]() { emit busyChanged(); }};
     AsyncRequest<MetadataRestoreTaskResult> m_scan{this, [this]() { emit busyChanged(); }};
 };
 

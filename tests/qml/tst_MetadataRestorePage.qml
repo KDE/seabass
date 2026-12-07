@@ -823,4 +823,78 @@ TestCase {
         verify(crumb.middleIsLink);
         saveCrumbShot(page, "metadata-restore-from-backup");
     }
+
+    // ---- beat grids and waveforms (#149) --------------------------------
+
+    function test_beatGridsAreAChoiceOffUntilMade() {
+        const page = makeFilled();
+        const box = findChild(page, "analysesBox");
+        verify(box && box.visible, "the choice is there once a stick is read");
+        compare(box.checked, false, "and off");
+        compare(findChild(page, "analysesRefusedLabel").visible, false);
+        compare(findChild(page, "analysisStickPicker").visible, false);
+        const row = findChild(page, "proposalList").itemAtIndex(0);
+        compare(findChild(row, "analysisCheckBox").visible, false, "no row offers a beat grid before");
+    }
+
+    function test_aBeatGridHasATickOfItsOwn() {
+        const page = makeFilled();
+        verify(metadataRestoreFixture.offerAnalyses(page.controller));
+        waitForRendering(page);
+        const list = findChild(page, "proposalList");
+        compare(findChild(page, "analysesBox").checked, true);
+        compare(list.count, 6, "the track with only a beat grid to offer is listed too");
+        compare(page.controller.stagedCount, 0, "another grid on the stick is never ticked by itself");
+        const picker = findChild(page, "analysisStickPicker");
+        verify(picker.visible, "two sticks in the backup: one to pick");
+        compare(picker.count, 3);
+        compare(picker.currentIndex, 0);
+        compare(picker.textAt(2), "RV2 (2026-11-01)", "two sticks of one name are told apart");
+        const first = list.itemAtIndex(0);
+        const tick = findChild(first, "analysisCheckBox");
+        verify(tick.visible && !tick.checked);
+        compare(tick.text, "Replace beat grid");
+        compare(findChild(first, "seabassGridBadge").visible, false);
+        compare(findChild(list.itemAtIndex(1), "analysisCheckBox").visible, false, "a refused one has no tick");
+        const refused = findChild(page, "analysesRefusedLabel");
+        verify(refused.visible && refused.text.indexOf("of 1 track cannot be put back") > 0, refused.text);
+        verify(refused.text.indexOf("its audio file is not on the stick") > 0, refused.text);
+
+        list.positionViewAtEnd();
+        waitForRendering(page);
+        const alone = list.itemAtIndex(5);
+        verify(alone, "the last row is shown");
+        compare(findChild(alone, "analysisCheckBox").visible, false, "its own tick is the beat grid's");
+        compare(findChild(alone, "analysisBadge").visible, true);
+        compare(findChild(alone, "seabassGridBadge").visible, true);
+
+        list.positionViewAtBeginning();
+        waitForRendering(page);
+        saveCrumbShot(page, "metadata-restore-beat-grids");
+
+        // Off again: the rows that had nothing else go, the rest stay.
+        mouseClick(findChild(page, "analysesBox"));
+        compare(page.controller.analysesChosen, false);
+        compare(list.count, 5);
+        compare(refused.visible, false);
+    }
+
+    // Cues with no analysis file to go into: listed, saying why, no tick.
+    function test_cuesWithNoAnalysisFileHaveNoTick() {
+        const page = makeFilled();
+        verify(findChild(page, "analysesHelp").text.indexOf("Cue points stay where they are") > 0);
+        verify(metadataRestoreFixture.loseACueFile(page.controller));
+        waitForRendering(page);
+        const list = findChild(page, "proposalList");
+        const lost = list.itemAtIndex(1);
+        const other = list.itemAtIndex(0);
+        compare(findChild(lost, "selectCheckBox").enabled, false);
+        compare(findChild(lost, "selectCheckBox").opacity, 0);
+        const badge = findChild(lost, "noCueFileBadge");
+        verify(badge.visible);
+        verify(badge.tooltipText.indexOf("The cues cannot go to DeviceLibrary") >= 0, badge.tooltipText);
+        compare(findChild(other, "selectCheckBox").enabled, true);
+        compare(findChild(other, "noCueFileBadge").visible, false);
+        saveCrumbShot(page, "metadata-restore-no-analysis-file");
+    }
 }

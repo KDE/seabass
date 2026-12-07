@@ -291,8 +291,8 @@ restore_backed_up_analysis_change.{hpp,cpp}` (the restore, a staged
 change).
 
 **Records.** Each different analysis of a library seen for a row is a
-record, never overwritten: a backup after Analyse again replaced the
-DJ's grid keeps the grid an earlier one took. A record's identity is its
+record of its own: a backup after Analyse again replaced the DJ's grid
+keeps the grid an earlier one took, as far back as "History" says. A record's identity is its
 parts, the row tempo, the mark, the parts it left out on purpose
 (`partsNotKept`: the .EXT and .2EX with the detailed waveforms off, or one
 that could not be read), the audio file's size, and the audio file's
@@ -314,8 +314,8 @@ copy's analysis, with one exception the store cannot see: where the
 backed-up copy is gone and a byte-identical copy that was never backed
 up is still on the stick, that copy is taken for the moved one and gets
 the gone file's analysis (the same audio, so the same grid). The Restore
-page, when it stages these, must pass `present` built from the
-`stickFileOf()` keys of the stick's files. The same
+page passes `present` built from the `stickFileOf()` keys of the stick's
+files. The same
 analysis seen again only becomes the newest again. A record kept while
 the audio's size was not known takes it on the first run that knows it.
 Parts are files named by the SHA-256 of their bytes (deflated, the
@@ -325,15 +325,116 @@ one: a damaged part is written again. A record whose part is missing or
 damaged reads back as Damaged (`AnalysisLookup`), never as an older
 record in its place.
 
+**History.** Of one audio file's analyses in one library the store keeps
+the first ever backed up, always, and the newest record of each of the
+last two other analyses (`DifferentAnalysesKeptBesideTheFirst`). An older
+one that returns is the newest again and not stored twice. What makes two
+records the same analysis is `analysis_sha`: the .DAT without its cue
+lists and its PPTH, or Engine's beat data, track data and overview column
+(unpacked), bpmAnalyzed and the timeline its beats are on (#50). So a cue
+edit, or a bpm or key set by hand, replaces the record of its analysis and
+pushes no other out; nor does a poorer copy (the detailed waveforms off,
+an .EXT that cannot be read, Engine's overview file gone): where the
+newest record of an analysis lacks a part an older one has (`parts_held`),
+the fullest older one is kept beside it. When a place is needed, Seabass's
+own grids go before any other (`DropSeabassGridsFirst`, a working
+assumption), so that Analyse again run twice cannot push out a grid the DJ
+made; the first record and the newest stay whoever made them. A history
+is three records, and at most seven: the first, and two of each of three
+analyses. The same analysis for another audio size counts
+as different, since a restore takes only the size on the stick. The
+history is cut in the commit's transaction, only for files that commit
+touches; the sweep takes the parts.
+
+**Each stick has a history of its own** (decided 7 December 2026: a lost
+stick is what a backup is for), by `MetadataStore::stickKeyOf()`: the
+stick's `libraryId()`, as the edit lock and the store's rows use it.
+
+- Renamed: the same stick where the filesystem has a UUID; where it goes by
+  label and capacity, a new one.
+- Reformatted: a new stick. The old one's history stays and can be picked.
+- Cloned byte for byte: the same UUID, so it shares its original's history;
+  nothing tells the two apart.
+- Restored from a Seabass stick backup: what counts is the filesystem it is
+  restored onto. The same stick, not reformatted, goes on with its history;
+  another has its own.
+- No UUID: by label and capacity, so two sticks of the same name and the
+  same size share one history; nothing tells them apart.
+- Nothing to tell it by (no UUID, no label): by the name of the folder it
+  is mounted at, on Windows by its drive.
+
+Equal parts are one file however many sticks have them. Records of before
+(tables of version 1, stick "") are a history no run adds to or cuts. The
+first Metadata Backup of each stick after that keeps its analyses anew, as
+records only.
+
+A restore takes the stick's own record for the audio's size; where it has
+none, the newest of any stick (a default, `AnalysisFrom`, easy to change).
+The page can also pick one stick's, a lost one's or the earlier backups'
+too, which a replacement needs once it has been backed up itself.
+
+**What a record lacks** comes from the newest record that has it of the
+same analysis (`analysis_sha`), audio size, file and stick: the .EXT and
+.2EX, and Engine's overview file. So a .DAT changed by a cue edit and kept
+with the detailed waveforms off is put back with the waveforms of the
+fuller record kept beside it. Where no record has the .EXT:
+
+- files gone: the .DAT goes back alone, and the row says that the detailed
+  waveforms are not in the backup;
+- the stick has an .EXT of another grid than the one put back (its PQT2
+  against the kept PQTZ, `leavesTwoGrids()`): refused, with the reason. A
+  working default, not a decision of Sebastian's
+  (`RefuseTwoGridsInOneSet`).
+
+**Cues and lost analysis files.** rekordbox's cues live in the .EXT. A
+track's cues are offered to DeviceLibrary and OneLibrary only where the
+.EXT is on the stick or the same save brings it back
+(`MetadataRestoreProposal::cuesGoTo()`); the row says why not, and one with
+nothing else to write has no tick. Engine's half goes all the same. One
+that turns up during the save (a file gone since, an analysis refused)
+leaves that track's rekordbox half alone: a summary note counts them, the
+rest is saved, and the row stays on the list. Ticking such cues ticks the
+beat grid too where it fills a gap. Where it would replace another, they
+wait until the DJ ticks it.
+
+The files put back may hold older cue lists than the cues written into them
+(a fuller record's .EXT). Those places were never the stick's, so the cue
+origins record (#192) goes by what the stick had before the files went back
+(`noteCuesBeforePutBack()`).
+
+A library that lost its files lost its cues with them, also where Engine
+still has the same ones. Those are offered to the library that lost them
+(`offerCuesWhereLost()`), unticked as Q6 asks. Where Engine's differ from
+the backup's, none are: Engine's are the ones the merge rule keeps, the row
+says so, and Sync Cue Points copies them (a working default too).
+
+A library that cannot be given its analysis does not keep the others from
+theirs, except rekordbox's two where they share one set of files: both or
+neither, and refused where their backups differ. A copy whose record cannot
+be told from another's counts as refused only where it has lost its own.
+
+**Seabass's own grids** are kept like any other, marked
+(`BackedUpAnalysis::seabassGrid`, `analyses.seabass_grid`): the stick's
+analysis ledger has the fingerprint of this grid for this file and
+library. Unknown (NULL) where the stick has no ledger, it cannot be read,
+or it lists only part and has no line for the file. Not part of a record's
+identity. A grid marked once stays marked, as it is the same grid, on
+every later record of the same analysis too; an unknown one the ledger
+names later is marked on the next run. A ledger lost pends no Save.
+
+**Engine 1.x** (m.db at the library folder's top, no Database2): nothing
+of it is backed up; the run's summary says so in one line.
+
 **Schema.** Two tables, `analyses` and `analysis_parts`, with a version
-of their own (`beat_grid_tables_version`, at 1): the store stays at 4,
+of their own (`beat_grid_tables_version`, at 2): the store stays at 4,
 so every shipped Seabass opens a store this one wrote, and this one gives
 a 1.0.x store the tables with its rows intact
 (`metadata_analysis_backup_test`'s store cases). `CREATE TABLE IF NOT
-EXISTS` leaves a table of an older shape as it is, so tables of an
-older version (or of none: a development build before the version) are
-dropped and made anew, their records gone and their parts left to the
-sweep; no released Seabass wrote them. Tables of a newer version are a
+EXISTS` leaves a table of an older shape as it is, so tables without a
+version (a development build before it; no released Seabass wrote them)
+are dropped and made anew, their records gone and their parts left to
+the sweep. Tables of version 1 are made anew as version 2, their
+records kept. Tables of a newer version are a
 newer Seabass's and are left exactly as they are: this build neither
 backs up nor gives back beat grids and waveforms with them, sweeps
 nothing, and the run says why ("made by a newer Seabass"); the scan
@@ -346,7 +447,9 @@ inside a write transaction that checks again that no record names it and
 that it is still that old; a run's commit, in its own write transaction,
 checks every part its records name is still there and leaves out (and
 names) a record whose part a sweep took. A run that fails takes away the
-parts it wrote by the same rule, never one another run has touched since.
+parts it wrote by the same rule, never one another run has touched since
+(or written at the same moment): each is given the clock's time, to
+compare later, before it is renamed into place.
 
 **A run.** After the rows are stored, in the same Save, one tick a track
 (`runStoreTask`), over every stored track on the stick
@@ -414,8 +517,27 @@ to keep") and, after a Save, what was kept, the problems counted with the
 first twenty named, and a failure after the rows.
 Nothing is held in memory but the records' names.
 
+**The detailed waveforms' tick box** on the page, with a stick read:
+"Back up detailed waveforms", the setting below, and under it the size of
+the stick's .EXT and .2EX files (every set once, tracks not stored yet
+too; an upper bound, since parts are deflated and shared) and what all
+kept beat grids and waveforms take on disk. Toggling it counts again what
+there is to keep and leaves the page's ticks alone. Off, a record that
+has the detailed waveforms is good as it is where the .DAT, the tempo and
+the audio size are the same, so nothing is kept again; on, the tracks
+kept without them are there to keep.
+
+**Cue origins (#192), not built yet.** A technical choice, not one of the
+answers on the ticket: each track's #192 block goes into the store
+unchanged, as a content-addressed part like the others, named by a small
+table of its own, the newest only, and goes back only where the stick has
+no record for that track. It waits for #239, which may change the cue
+origins code.
+
 **Choices, each a constant in `analysis_backup.hpp` so it can turn**
-(the open questions of the design note; Sebastian's answers pending):
+(the design answers are on the ticket, 6 and 7 December 2026; that times
+are compared exactly, and that "first" is the first ever backed up, are
+working assumptions, still open):
 
 | Constant | Default | What it decides |
 |---|---|---|
@@ -424,6 +546,8 @@ Nothing is held in memory but the records' names.
 | `RestoreKeptCueListsWithoutCues` | off | a set whose files are gone goes back without the kept cue lists unless the cues go back in the same restore |
 | `RestoreOntoAnotherAudioSize` | off | an analysis of another encoding (another size, an ID3 edit too), or of an unknown size, is not put back |
 | `RestoreRowTempoOnlyWhereItFollowsTheGrid` | on | rekordbox and OneLibrary: a row's tempo goes back only where it is its current grid's tempo; one set by hand since stays (their key is not kept). Engine keeps its key with the columns: its bpm goes back only where it equals its bpmAnalyzed, its key only where it equals its analysis record's; the grid lock is never changed |
+| `DifferentAnalysesKeptBesideTheFirst` | 2 | the history above |
+| `DropSeabassGridsFirst` | on | which analysis leaves the history first (a working assumption) |
 | `SkipAnalysisFilesUnchangedSinceLastRun` | on | the skip above |
 | `KeepTheDatWhereASiblingIsDamaged` | on | a damaged .EXT or .2EX (or one over the part limit) is left out and named, the .DAT kept; a restore leaves the stick's as it is |
 
@@ -461,8 +585,35 @@ and both ledgers first, so Undo Last Save puts back every byte
 (`restore_backed_up_analysis_change_test`). After the commit the
 analysis ledger keeps a library's grid as Seabass's only where the grid
 put back is the one it records, and the beat grid ledger lets go of the
-track where Engine's grid is not its own any more. The Restore Metadata
-page does not offer it yet.
+track where Engine's grid is not its own any more.
+
+**On the Restore Metadata page** it is a choice of its own, "Beat grids and
+waveforms", off each time the page is read. Turned on, every track of the
+stick that matches a stored one is compared with the newest backed-up
+analysis (`AnalysisRestorePlanner`; the one for the audio file's size
+first), one library at a time: the .DAT without its cue lists, the .EXT and
+.2EX only by whether they are there (from the same analysis as the .DAT,
+and the better part of 2 GB to read), Engine's rows by their columns and
+whether the overview file is there. A track gets one offer for all its
+libraries:
+
+- a gap (no library has another analysis, something is gone): ticked;
+- a conflict (a library has another grid or overview): listed, unticked,
+  and never ticked by Select All;
+- refused, with its reason in a count above the list: audio gone or
+  another size, more than one copy, a damaged backup, a part on the stick
+  the backup lacks, a row that names no analysis file. A refusal alone
+  lists no row.
+
+A row with cues, a rating or a comment to restore has a second tick for its
+beat grid; on a row without, the row's tick is the beat grid's. The
+analysis is staged ahead of the track's cues and in one unit with them, so
+files that are gone are there when the cues are written; the kept cue
+lists go back only where the cues are ticked. The change holds the
+record's id, not its bytes, and reads it in the save. Turned off, the
+beat grids leave the save and the list. A half that a save landed leaves
+the row, the other stays on offer. Only the newest is offered: there is no
+way yet to pick an older one from the history.
 
 **What it costs.** `metadata_analysis_backup_benchmark` (built with the
 tests, run by hand) on miro, 7 December 2026, a Release build, the

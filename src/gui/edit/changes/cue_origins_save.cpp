@@ -489,11 +489,29 @@ std::vector<domain::CuePoint> cuesForRecord(SaveContext &ctx, const std::string 
     throw std::runtime_error("unknown library format " + row.format);
 }
 
+namespace
+{
+
+// By the set's normalizedPathKey.
+struct CuesBeforePutBack
+{
+    std::map<std::string, std::vector<domain::CuePoint>> sets;
+};
+constexpr const char *CuesBeforePutBackKey = "cue-origins:before-put-back";
+
+}  // namespace
+
+void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues)
+{
+    ctx.sharedForWholeSave<CuesBeforePutBack>(CuesBeforePutBackKey, [] { return std::make_unique<CuesBeforePutBack>(); })
+        .sets[application::normalizedPathKey(analyzePath)] = std::move(cues);
+}
+
 void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     std::vector<domain::CuePoint> after, const std::string &movedBy,
                     infrastructure::engine::LibdjinteropEngineCueWriter *engine, CueListTimeline timeline)
 {
-    const std::vector<domain::CuePoint> before = cuesForRecord(ctx, catalogPath, row, engine);
+    std::vector<domain::CuePoint> before = cuesForRecord(ctx, catalogPath, row, engine);
     // A row handed over without its analysis file (another catalog's row
     // stood for it) is named by the one its catalog gives it: the lines
     // are that cue list's.
@@ -504,6 +522,14 @@ void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const doma
     } else if (named.analysisFile.empty() && named.format == "onelibrary") {
         named.analysisFile =
             sharedOneLibraryWriter(ctx, catalogPath).analysisPathOf(std::stoll(row.sourceId)).value_or(std::string());
+    }
+    if (row.format != "engine") {
+        // Once: after this write the files hold what was written.
+        if (auto *putBack = ctx.sharedForWholeSaveIfPresent<CuesBeforePutBack>(CuesBeforePutBackKey)) {
+            if (auto was = putBack->sets.extract(application::normalizedPathKey(named.analysisFile))) {
+                before = std::move(was.mapped());
+            }
+        }
     }
     if (row.format == "engine" && timeline == CueListTimeline::Rekordbox) {
         if (!engine) {

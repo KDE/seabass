@@ -467,6 +467,42 @@ int main(int argc, char **argv)
         check(same(before, snapshot(s, rbPath, olPath), "1 undone"), "1: Undo puts back every byte");
     }
 
+    // 1b. The analyses read from the backup when the save comes to them:
+    //     applied the same; one that cannot be read refuses the track and
+    //     leaves every byte.
+    {
+        const Snapshot before = snapshot(s, rbPath, olPath);
+        int loads = 0;
+        const auto lazy = [&](bool readable) {
+            local::BackedUpAnalysis named;
+            named.library = rb->library;
+            RestoreBackedUpAnalysisChange::Analysis analysis{named, rbPath, {}};
+            analysis.load = [&loads, readable, &rb](std::string *why) -> std::optional<local::BackedUpAnalysis> {
+                ++loads;
+                if (!readable) {
+                    *why = "gone";
+                    return std::nullopt;
+                }
+                return *rb;
+            };
+            return std::make_shared<RestoreBackedUpAnalysisChange>(
+                s.audio, Audio, stickRoot, s.pioneerPath(), QString(),
+                std::vector<RestoreBackedUpAnalysisChange::Analysis>{analysis}, std::vector<std::int64_t>{},
+                QStringLiteral("Click"));
+        };
+        const auto unreadable = lazy(false);
+        const auto refused = testing::saveChanges({unreadable}, s.pioneerPath(), s.enginePath());
+        check(loads == 1 && !applied(refused, unreadable->id()), "1b: one that cannot be read is refused");
+        check(same(before, snapshot(s, rbPath, olPath), "1b refused"), "1b: and every byte is as it was");
+        const auto change = lazy(true);
+        check(loads == 1, "1b: nothing is read before the save");
+        const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(loads == 2 && applied(saved, change->id()) && gridOfSet(s, rbPath) == rbGrid,
+              "1b: read in the save and put back: " + saved.error.toStdString());
+        testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        check(same(before, snapshot(s, rbPath, olPath), "1b undone"), "1b: Undo puts back every byte");
+    }
+
     // 2. A tempo the DJ set by hand since stays.
     {
         setPdbTempo(s, rbRow, 12345);

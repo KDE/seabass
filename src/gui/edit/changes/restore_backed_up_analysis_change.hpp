@@ -8,6 +8,8 @@
 #include <QStringList>
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,8 +23,9 @@ namespace seabass::gui
 // analysis of each library a Metadata Backup kept (MetadataStore::
 // analysisFor()), put back on the stick in a save, so the save backs up
 // every file it writes first and Undo Last Save takes it all back.
-// Staged by the Restore Metadata page (not yet: the choice waits for
-// Sebastian's answers); a test stages it directly.
+// Staged by the Restore Metadata page once beat grids and waveforms are
+// chosen there, ahead of the track's cues: analysis files that are gone
+// are there again when the cues are written into them.
 //
 // - rekordbox and OneLibrary: the analysis files the row of that library
 //   names now (`analyzePath`), planned and written by
@@ -63,6 +66,11 @@ public:
         // rekordbox and onelibrary: the .DAT the track's row of that
         // library names now, "/PIONEER/USBANLZ/.../ANLZ0000.DAT".
         std::string analyzePath;
+        // Reads `analysis` (whose `library` is set already) when the save
+        // comes to it, so a staged stick does not hold every track's
+        // waveforms in memory; nullopt with *error refuses the track. Empty:
+        // `analysis` is whole.
+        std::function<std::optional<infrastructure::local::BackedUpAnalysis>(std::string *error)> load;
     };
 
     // `audioFile`: the file on the stick, absolute (UTF-8); `stickPath`:
@@ -78,6 +86,9 @@ public:
     static QString idFor(const std::string &stickPath);
 
     QString id() const override;
+    // The track, as RestoreMetadataChange says it: a cancel lets its cues
+    // and its analysis both land, or neither.
+    QStringList unitKeys() const override;
     QString description() const override;
     QString subject() const override;
     QString unit() const override;
