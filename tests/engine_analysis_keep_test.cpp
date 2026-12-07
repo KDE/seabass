@@ -1195,17 +1195,37 @@ int main(int argc, char **argv)
         std::string sql;
         bool playersOwn;
         std::string name;
+        std::string original;  // the row before Seabass wrote it
+        bool withTempo = true;
+        bool completes = false;
     };
-    for (const Since &since : {Since{"", true, "the player's tempo alone"}, Since{", bpm = 90", false, "and a bpm set by hand"},
-                               Since{", isBeatGridLocked = 1", false, "and a lock"},
-                               Since{", bpmAnalyzed = 99.5", false, "another bpmAnalyzed"}}) {
+    for (const Since &since :
+         {Since{"", true, "the player's tempo alone", ""}, Since{", bpm = 90", false, "and a bpm set by hand", ""},
+          Since{", isBeatGridLocked = 1", false, "and a lock", ""},
+          Since{", bpmAnalyzed = 99.5", false, "another bpmAnalyzed", ""},
+          Since{", key = 7", false, "and a key set by hand where there was none", "key = NULL"},
+          Since{", key = 7", false, "and another key set by hand", "key = 5"},
+          Since{", key = NULL", false, "and the key cleared", "key = 5"},
+          Since{"", true, "a completed row with the completion's key", "isAnalyzed = 0, key = 6", true, true},
+          Since{", key = 7", false, "a completed row and a key set by hand", "isAnalyzed = 0, key = 6", true, true},
+          Since{", key = NULL", false, "a completed row and the key cleared", "isAnalyzed = 0, key = 6", true, true},
+          Since{"", true, "a grid copied without its tempo", "bpm = 51, bpmAnalyzed = 51.0", false}}) {
         const Stick stick = freshStick("players-tempo");
         StickKeptEngineAnalysisStore store(stick.root);
         auto writer = writerFor(stick, store);
+        if (!since.original.empty()) {
+            exec(stick.mdb, "UPDATE Track SET " + since.original + " WHERE id = 13");
+        }
         const EngineAnalysisColumns before = snapshot(stick, 13);
         AnalysisImportOptions options = keyed("k13");
-        options.tempoWithGrid = true;
+        options.tempoWithGrid = since.withTempo;
+        if (since.completes) {
+            options.fileSampleRateHz = 48000.0;
+            options.fileSampleCount = 11520000;
+        }
         const auto written = writer.importAnalysis("13", looseAnalysis(585.0), options);
+        check(written.completedRow == since.completes && written.keptEngineAnalysis, "14. completed and kept, " + since.name);
+        check(!since.completes || snapshot(stick, 13).key.integer == 5, "14. the completion's key, " + since.name);
         check(written.grid.outcome == Outcome::Written && written.grid.markers > 3, "14. a followed grid written");
         const auto blob = beatDataOf(stick);
         const auto &grid = blob.adjusted_beat_grid;

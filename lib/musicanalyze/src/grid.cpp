@@ -2928,9 +2928,12 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
         sure = windowsRead > 0 ? static_cast<double>(windowsKept) / static_cast<double>(windowsRead) : 0.0;
     }
     if (moves) {
-        for (const double time : calmed(followed)) {
-            if (time - FollowedGridEarlierMs >= 0.0) {
-                analysis.beats.push_back({time - FollowedGridEarlierMs, 0});
+        const std::vector<double> calm = calmed(followed);
+        for (std::size_t i = 0; i < calm.size(); ++i) {
+            // A beat on its hit or calmed into the track is in it: the
+            // calmed one can be a few ms before the start.
+            if (std::max(followed[i], calm[i]) - FollowedGridEarlierMs >= 0.0) {
+                analysis.beats.push_back({std::max(calm[i] - FollowedGridEarlierMs, 0.0), 0});
             }
         }
     } else {

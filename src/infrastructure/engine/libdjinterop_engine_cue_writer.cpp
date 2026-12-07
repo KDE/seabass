@@ -2075,16 +2075,21 @@ bool playerTookTempoFromGrid(const EngineAnalysisColumns &c, const BeatDataBlob 
 }
 
 // The columns as Seabass left them but for that: its grid and analysis,
-// the bpm still the grid's, the lock the original's and the key too, or
-// one where the original had none.
+// the bpm still the grid's or the original's, the lock the original's, and
+// the key the original's or the one in the row's analysis record (which a
+// completion writes with it). A key the DJ set or cleared is neither.
 bool seabassColumnsButForThePlayersTempo(const application::KeptEngineAnalysis &kept, const EngineAnalysisColumns &now)
 {
     const std::optional<BeatDataBlob> blob = decoded<BeatDataBlob>(now.beatData);
-    const EngineSqlValue &key = kept.original.key;
-    const bool hadNoKey = key.isNull() || (key.type == EngineSqlValue::Type::Integer && key.integer == 0);
+    const std::optional<TrackDataBlob> record = decoded<TrackDataBlob>(now.trackData);
+    const auto keyOf = [](const EngineSqlValue &v) -> std::int64_t {
+        return v.type == EngineSqlValue::Type::Integer ? v.integer : 0;
+    };
+    const bool keyIsKnown = keyOf(now.key) == keyOf(kept.original.key)
+        || (record && record->key != 0 && keyOf(now.key) == record->key);
     return blob && contains(kept.seabassGrids, gridFingerprint(*blob)) && playerTookTempoFromGrid(now, *blob)
-        && bpmIsTheGrids(now.bpm, *blob) && analysisIsKnown(kept, now)
-        && flagOf(now.isBeatGridLocked) == flagOf(kept.original.isBeatGridLocked) && (hadNoKey || now.key == key);
+        && (bpmIsTheGrids(now.bpm, *blob) || now.bpm == kept.original.bpm) && analysisIsKnown(kept, now)
+        && flagOf(now.isBeatGridLocked) == flagOf(kept.original.isBeatGridLocked) && keyIsKnown;
 }
 
 // The row is as Seabass left it, its last write finished or cut short, or

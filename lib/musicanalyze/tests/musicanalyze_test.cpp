@@ -1394,6 +1394,26 @@ void aFollowedGridHoldsATempoForAStretch()
           "and changes by under 12 BPM at 95 of 100: " + (changes.empty() ? std::string("none") : number(changes[changes.size() * 95 / 100], 2)));
 }
 
+// The first beat of a track that starts on it stays, though the calmed
+// grid would have it before the start.
+void aBeatAtTheStartIsKept()
+{
+    for (const std::uint32_t seed : {1U, 2U, 3U}) {
+        Audio audio = silence(44100, 90.0);
+        Noise early(seed);
+        double at = -0.020;
+        for (int i = 0; at < 89.0; ++i) {
+            addKick(audio, i == 0 ? 0.020 : at + 0.010 * early.next(), 0.6);
+            at += 60.0 / (104.0 * (1.0 + 0.02 * std::sin(2.0 * std::numbers::pi * at / 23.0)));
+        }
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
+        check(grid.followsTempo && !grid.beats.empty() && grid.beats.front().timeMs >= 0.0 && grid.beats.front().timeMs < 100.0,
+              "a kick 20 ms into the track, 40 ms late, has a beat (noise " + std::to_string(seed) + "): the first at "
+                  + (grid.beats.empty() ? std::string("none") : number(grid.beats.front().timeMs, 1)) + " ms, follows "
+                  + (grid.followsTempo ? "1" : "0"));
+    }
+}
+
 // And a tempo that does change changes at once: four beats past the step
 // on either side the grid is at the tempo played, and it is on the kicks.
 void aCalmGridStillStepsWithTheTempo()
@@ -1559,6 +1579,7 @@ int main(int argc, char **argv)
     aTempoThatHoldsIsNotFollowedOffItsBeats();
     aJumpAcrossAPauseIsFollowedThoughTheTempoHolds();
     aFollowedGridHoldsATempoForAStretch();
+    aBeatAtTheStartIsKept();
     aCalmGridStillStepsWithTheTempo();
     aWholeBpmIsKeptThroughNudgedStretches();
     aWholeBpmDoesNotHoldATrackThatJumps();
