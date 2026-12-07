@@ -18,6 +18,7 @@
 #include "application/ports/cue_writer.hpp"
 #include "application/ports/library_cleanup_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
@@ -31,6 +32,7 @@
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 
 namespace seabass::gui
 {
@@ -514,6 +516,64 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         return {};
     };
 
+    // Each other catalog's writers, made once a save for the survivor
+    // (the record below reads Engine's cues through its writer, the loop
+    // at the end writes through them).
+    const auto secondaryContext = [&](const std::string &secondaryFormat, const QString &secondaryPath,
+                                      const domain::CatalogWriteTargets &targets) -> CleanupWriterContext & {
+        const QString qFormat = QString::fromStdString(secondaryFormat);
+        std::unordered_map<std::string, std::string> secondaryIdToPath;
+        std::string secondaryKey = "cleanup:" + secondaryFormat;
+        if (secondaryFormat == "onelibrary") {
+            secondaryIdToPath[targets.survivorSourceId] = plan.survivor.filePath;
+            for (const auto &doomed : plan.toRemove) {
+                // The same id the removal below is issued with; keyed by
+                // the base sourceId this map never matched on a
+                // collapsed file.
+                secondaryIdToPath[domain::rowIdIn(doomed, "onelibrary")] = doomed.filePath;
+            }
+            secondaryKey += ":" + targets.survivorSourceId;
+        }
+        return ctx.shared<CleanupWriterContext>(secondaryKey, [&]() {
+            return std::make_unique<CleanupWriterContext>(qFormat, secondaryPath, m_itemCountHint, ctx,
+                                                          secondaryIdToPath);
+        });
+    };
+
+    // Where the survivor's cues were first (#192), in every catalog whose
+    // row gets the merged cues, recorded before anything of the group is
+    // written: all of its lines or none. A record that cannot be written
+    // leaves the whole group alone.
+    for (const auto &[catalogFormat, catalogPath] : catalogsToWrite) {
+        if (!domain::catalogNeedsMergedCues(plan, catalogFormat)) {
+            continue;
+        }
+        const bool primary = catalogFormat == primaryFormat;
+        const std::string rowId = primary ? survivorId : domain::writeTargetsFor(plan, catalogFormat).survivorSourceId;
+        domain::Track row = plan.survivor;
+        if (row.format != catalogFormat) {
+            // The plan's row is another catalog's (a collapsed file): this
+            // catalog's row of the same file, whose analysis file the
+            // record reads from the catalog (recordCueWrite()).
+            row.format = catalogFormat;
+            row.analysisFile.clear();
+        }
+        row.sourceId = rowId;
+        application::CueWriter *writer = nullptr;
+        try {
+            writer = primary ? fc.cueWriter.get()
+                             : secondaryContext(catalogFormat, catalogPath, domain::writeTargetsFor(plan, catalogFormat))
+                                   .context.cueWriter.get();
+            recordCueWrite(ctx, catalogPath.toStdString(), row, domain::mergedCuesFor(plan, catalogFormat), "cleanup",
+                           dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(writer));
+        } catch (const infrastructure::engine::DamagedEngineRowError &) {
+            throw;  // the save's own answer for a damaged row (save_loop.cpp)
+        } catch (const std::exception &e) {
+            sayOriginsNotRecorded(ctx, "cleanup", row, e);
+            return ChangeOutcome::skip();
+        }
+    }
+
     // This catalog's own answer: the page's format. The save declared
     // its backups on the any-catalog one, so skipping here writes less
     // than was declared, never more.
@@ -891,24 +951,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             continue;
         }
         const auto targets = domain::writeTargetsFor(plan, secondaryFormat);
-        const QString qFormat = QString::fromStdString(secondaryFormat);
-
-        std::unordered_map<std::string, std::string> secondaryIdToPath;
-        std::string secondaryKey = "cleanup:" + secondaryFormat;
-        if (secondaryFormat == "onelibrary") {
-            secondaryIdToPath[targets.survivorSourceId] = plan.survivor.filePath;
-            for (const auto &doomed : plan.toRemove) {
-                // The same id the removal below is issued with; keyed by
-                // the base sourceId this map never matched on a
-                // collapsed file.
-                secondaryIdToPath[domain::rowIdIn(doomed, "onelibrary")] = doomed.filePath;
-            }
-            secondaryKey += ":" + targets.survivorSourceId;
-        }
-        CleanupWriterContext &sw = ctx.shared<CleanupWriterContext>(secondaryKey, [&]() {
-            return std::make_unique<CleanupWriterContext>(qFormat, secondaryPath, m_itemCountHint, ctx,
-                                                          secondaryIdToPath);
-        });
+        CleanupWriterContext &sw = secondaryContext(secondaryFormat, secondaryPath, targets);
 
         // Same fallback the primary path uses, and for the same reason:
         // whatever filesToBackup() already declared is deduplicated by

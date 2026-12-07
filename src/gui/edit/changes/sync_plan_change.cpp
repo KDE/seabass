@@ -24,6 +24,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 
 namespace seabass::gui
 {
@@ -123,9 +124,10 @@ struct RowsAsNow
 // timeline, through the save's Engine writer when this save has one (its
 // scratch copy included), else read from the library; rekordbox's and
 // OneLibrary's from the analysis files. Nothing when the row cannot be
-// found or read.
+// found or read; with `damagedThrows`, an Engine row with a damaged cue
+// blob throws DamagedEngineRowError instead (the save's own answer for it).
 std::optional<std::vector<domain::CuePoint>> cuesNow(SaveContext &ctx, const domain::Track &track,
-                                                     const std::string &catalogPath)
+                                                     const std::string &catalogPath, bool damagedThrows = false)
 {
     try {
         if (track.format == "engine") {
@@ -148,6 +150,11 @@ std::optional<std::vector<domain::CuePoint>> cuesNow(SaveContext &ctx, const dom
         using Rows = RowsAsNow<infrastructure::onelibrary::OneLibraryReader>;
         return ctx.shared<Rows>("sync:as-now:onelibrary", [&]() { return std::make_unique<Rows>(catalogPath); })
             .cuesOf(target.sourceId);
+    } catch (const infrastructure::engine::DamagedEngineRowError &) {
+        if (damagedThrows) {
+            throw;
+        }
+        return std::nullopt;
     } catch (const std::exception &) {
         return std::nullopt;  // unreadable is not "as read": nothing is written
     }
@@ -403,7 +410,7 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             return std::nullopt;
         }
         try {
-            const auto before = cuesNow(ctx, tgt, catalogPath);
+            const auto before = cuesNow(ctx, tgt, catalogPath, true);
             if (!before) {
                 throw std::runtime_error("the cues on " + targetFormat + " could not be read");
             }
@@ -413,6 +420,8 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             }
             recordCueMoves(ctx, catalogPath, tgt, cueOriginsLibraryOf(targetFormat, tgt.analysisFile), *before, after,
                            movedBy);
+        } catch (const infrastructure::engine::DamagedEngineRowError &) {
+            throw;  // the save's own answer for a damaged row (save_loop.cpp)
         } catch (const std::exception &e) {
             const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
             ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "

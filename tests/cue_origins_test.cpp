@@ -70,8 +70,19 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/cue_origins.hpp"
+#include "domain/duplicate_cleanup.hpp"
+#include "domain/library_consistency.hpp"
+#include "domain/local_restore.hpp"
+#include "domain/metadata_restore.hpp"
+#include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/changes/merge_cues_change.hpp"
+#include "gui/edit/changes/repair_issue_change.hpp"
+#include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/put_back_cues_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
@@ -84,6 +95,7 @@
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
@@ -474,6 +486,7 @@ void shard()
 struct Stick
 {
     fs::path root;
+    std::string str() const { return pathToUtf8(root); }
     std::string pioneer() const { return pathToUtf8(root / "PIONEER"); }
     std::string engine() const { return pathToUtf8(root / "Engine Library"); }
     QString pioneerQ() const { return pathToQString(root / "PIONEER"); }
@@ -1094,6 +1107,326 @@ void putBackMovedSince()
     }
 }
 
+// ---- every path that writes cues records ----------------------------------
+
+// On rekordbox's timeline, as Sync, Merge Cues and the rest hand a writer
+// an Engine row's cues.
+std::optional<Track> engineRowAsRead(const Stick &stick)
+{
+    infrastructure::engine::LibdjinteropEngineReader reader(stick.engine());
+    reader.setCorrectMp3CueTiming(true);
+    return rowOf(reader.readAll(), File);
+}
+
+// The fixture's row of File in `format` as stored (what a record holds) and
+// as read (what a change is handed), the catalog's paths.
+struct PathRow
+{
+    QString catalog;
+    std::string catalogPath;
+    std::optional<Track> stored;
+    std::optional<Track> asRead;
+};
+
+// The OneLibrary row of File given analysis files of its own, by stick.
+std::map<std::string, std::string> &oneLibraryRows()
+{
+    static std::map<std::string, std::string> rows;
+    return rows;
+}
+
+std::optional<Track> oneLibraryRow(const Stick &stick)
+{
+    const auto it = oneLibraryRows().find(stick.str());
+    if (it == oneLibraryRows().end()) {
+        return std::nullopt;
+    }
+    auto row = testing::oneLibraryRowWithCues(stick.str(), it->second);
+    if (row) {
+        row->format = "onelibrary";
+    }
+    return row;
+}
+
+std::optional<Track> storedRow(const Stick &stick, const std::string &format)
+{
+    if (format == "onelibrary") {
+        return oneLibraryRow(stick);
+    }
+    return format == "engine" ? engineRow(stick) : rekordboxRow(stick);
+}
+
+PathRow pathRow(const Stick &stick, const std::string &format)
+{
+    if (format == "engine") {
+        return {stick.engineQ(), stick.engine(), engineRow(stick), engineRowAsRead(stick)};
+    }
+    if (format == "onelibrary") {
+        if (const std::optional<Track> device = rekordboxRow(stick)) {
+            const auto rows = testing::giveOneLibraryItsOwnAnalysis(stick.str(), device->sourceId, false);
+            if (rows && !rows->own.empty()) {
+                oneLibraryRows()[stick.str()] = rows->own;
+            }
+        }
+        return {stick.pioneerQ(), stick.pioneer(), oneLibraryRow(stick), oneLibraryRow(stick)};
+    }
+    return {stick.pioneerQ(), stick.pioneer(), rekordboxRow(stick), rekordboxRow(stick)};
+}
+
+// What a path's change is made of: the stick, the row as read, the cues to
+// write onto it (its first cue 3 ms later).
+using MakeChange =
+    std::function<std::shared_ptr<PendingChange>(const Stick &, const PathRow &, const std::vector<CuePoint> &)>;
+
+// The path writes the row's cues: its first cue moves 3 ms, and the record
+// holds where it was, first moved by `movedBy`. Then, on a fresh stick, a
+// folder where the record goes: the track is left alone, its cues where
+// they were, and the summary says why.
+void recordsAndRefuses(const std::string &name, const std::string &format, const std::string &movedBy,
+                       const MakeChange &make)
+{
+    {
+        const Stick stick = freshStick(name);
+        const PathRow row = pathRow(stick, format);
+        if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+            return check(false, name + ": the fixture's row with cues");
+        }
+        const std::string library = cueOriginsLibraryOf(format, row.stored->analysisFile);
+        const SaveLoopResult result = save(stick, {make(stick, row, firstMoved(row.asRead->cues, 3.0))});
+        check(result.error.isEmpty() && result.skippedIds.isEmpty(), name + ": the change saves");
+        const std::optional<Track> after = storedRow(stick, format);
+        check(after && !after->cues.empty()
+                  && near(after->cues.front().positionMs, row.stored->cues.front().positionMs + 3.0),
+              name + ": the first cue moved: " + (after ? describe(after->cues) : std::string("unread")));
+        const std::optional<CueOrigins> record = recordOf(row.catalogPath, *row.stored);
+        bool held = false;
+        if (record) {
+            for (const CueOrigin &line : record->cues) {
+                held = held
+                    || (line.library == library && line.movedBy == movedBy && line.lastBy == movedBy
+                        && near(line.origin.positionMs, row.stored->cues.front().positionMs));
+            }
+        }
+        check(held, name + ": the record holds where the cue was, first moved by " + movedBy + ": "
+                        + (record ? describe(*record) : std::string("no record")));
+    }
+    {
+        const Stick stick = freshStick(name + "_refused");
+        const PathRow row = pathRow(stick, format);
+        if (!row.stored || !row.asRead) {
+            return check(false, name + ": the fixture's row");
+        }
+        const fs::path recordFile = pathFromUtf8(cueOriginsFileOf(row.catalogPath, *row.stored));
+        fs::create_directories(recordFile);
+        const SaveLoopResult result = save(stick, {make(stick, row, firstMoved(row.asRead->cues, 3.0))});
+        check(result.error.isEmpty(), name + " refused: the save itself goes through");
+        check(result.skippedIds.size() == 1, name + " refused: the track is left alone: "
+                                                 + std::to_string(result.skippedIds.size()));
+        const std::optional<Track> after = storedRow(stick, format);
+        check(after && exactly(after->cues, row.stored->cues), name + " refused: its cues are untouched: "
+                                                                   + (after ? describe(after->cues) : std::string("unread")));
+        check(notesSay(result, QStringLiteral("could not be recorded")),
+              name + " refused: the summary says so: " + result.notes.join(QLatin1Char('|')).toStdString());
+        check(fs::is_directory(recordFile), name + " refused: the folder is left as it was");
+    }
+}
+
+// A path's own skip: nothing written, no record.
+void skippedWritesNothing(const std::string &name, const Stick &stick, const PathRow &row,
+                          const std::optional<Track> &expected, const SaveLoopResult &result)
+{
+    check(result.error.isEmpty(), name + ": the save itself goes through");
+    const std::optional<Track> after = storedRow(stick, row.stored->format);
+    check(after && expected && exactly(after->cues, expected->cues),
+          name + ": the cues are as they were: " + (after ? describe(after->cues) : std::string("unread")));
+    const fs::path recordFile = pathFromUtf8(cueOriginsFileOf(row.catalogPath, *row.stored));
+    check(!fs::exists(recordFile), name + ": and nothing is recorded");
+}
+
+domain::SyncPlan syncPlanOnto(const Stick &stick, const PathRow &engine, const std::vector<CuePoint> &cues)
+{
+    domain::SyncPlan plan;
+    plan.kind = domain::SyncPlan::Kind::Conflict;
+    plan.match.trackA = *rekordboxRow(stick);
+    plan.match.trackB = *engine.asRead;
+    plan.direction = domain::SyncPlan::Direction::ToB;
+    plan.cuesToApply = cues;
+    return plan;
+}
+
+void syncRecords()
+{
+    recordsAndRefuses("sync", "engine", "sync", [](const Stick &stick, const PathRow &row, const auto &cues) {
+        return std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), syncPlanOnto(stick, row, cues), 1);
+    });
+}
+
+// The DJ moved Engine's cue on a player after the page read it: Sync's
+// check leaves the track alone, and records nothing.
+void syncSkip()
+{
+    const Stick stick = freshStick("sync_skip");
+    const PathRow row = pathRow(stick, "engine");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "the fixture's Engine row with cues");
+    }
+    auto change = std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(),
+                                                   syncPlanOnto(stick, row, firstMoved(row.asRead->cues, 3.0)), 1);
+    change->setCheckTargetAsRead(true);
+    infrastructure::engine::LibdjinteropEngineCueWriter(stick.engine())
+        .writeEngineStoredCues(row.stored->sourceId, firstMoved(row.stored->cues, 500.0));
+    const std::optional<Track> played = engineRow(stick);
+    const SaveLoopResult result = save(stick, {change});
+    check(result.skippedIds.size() == 1, "sync skip: the track is left alone");
+    skippedWritesNothing("sync skip", stick, row, played, result);
+}
+
+DuplicatesCopyOp copyOnto(const PathRow &row, const std::vector<CuePoint> &cues, double shiftMs)
+{
+    DuplicatesCopyOp op;
+    op.source = *row.asRead;
+    op.source.sourceId = "999999";
+    op.source.cues = cues;
+    op.targets = {*row.asRead};
+    op.targetShiftMs = {shiftMs};
+    return op;
+}
+
+void copyCuesRecords()
+{
+    recordsAndRefuses("copy_cues", "rekordbox", "copy-cues", [](const Stick &, const PathRow &row, const auto &cues) {
+        return std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), row.catalog, QStringLiteral("group"),
+                                                copyOnto(row, cues, 0.0));
+    });
+}
+
+// Every cue would land off the copy's end: the copy is not written, and
+// nothing is recorded for it.
+void copyCuesSkip()
+{
+    const Stick stick = freshStick("copy_cues_skip");
+    const PathRow row = pathRow(stick, "rekordbox");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "the fixture's row with cues");
+    }
+    const SaveLoopResult result = save(
+        stick, {std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), row.catalog, QStringLiteral("group"),
+                                                 copyOnto(row, firstMoved(row.asRead->cues, 3.0), 1.0e9))});
+    skippedWritesNothing("copy cues skip", stick, row, row.stored, result);
+}
+
+void mergeCuesRecords()
+{
+    recordsAndRefuses("merge_cues", "engine", "merge-cues", [](const Stick &, const PathRow &row, const auto &cues) {
+        domain::RestoreCandidate candidate;
+        candidate.stickTrack = *row.asRead;
+        candidate.localTrack = candidate.stickTrack;
+        candidate.mergedCues = cues;
+        return std::make_shared<MergeCuesChange>(QStringLiteral("engine"), row.catalog, candidate);
+    });
+}
+
+void repairRecords()
+{
+    recordsAndRefuses("repair", "rekordbox", "duplicate-repair", [](const Stick &, const PathRow &row, const auto &cues) {
+        domain::LibraryConsistencyIssue issue;
+        issue.survivor = *row.asRead;
+        issue.survivorCues = cues;
+        return std::make_shared<RepairIssueChange>(row.catalog, issue, 1);
+    });
+}
+
+domain::MetadataRestoreProposal restoreOf(const PathRow &row, const std::vector<CuePoint> &cues)
+{
+    domain::MetadataRestoreProposal proposal;
+    proposal.stickTrack = *row.asRead;
+    proposal.cues = cues;
+    proposal.cuesOffered = true;
+    return proposal;
+}
+
+void restoreMetadataRecords()
+{
+    recordsAndRefuses("restore_metadata", "rekordbox", "restore-metadata",
+                      [](const Stick &, const PathRow &row, const auto &cues) {
+                          return std::make_shared<RestoreMetadataChange>(
+                              QStringLiteral("rekordbox"), row.catalog, QString::fromStdString(row.asRead->sourceId),
+                              restoreOf(row, cues), 1);
+                      });
+}
+
+void restoreMetadataOneLibraryRecords()
+{
+    recordsAndRefuses("restore_metadata_onelibrary", "onelibrary", "restore-metadata",
+                      [](const Stick &, const PathRow &row, const auto &cues) {
+                          return std::make_shared<RestoreMetadataChange>(
+                              QStringLiteral("onelibrary"), row.catalog, QString::fromStdString(row.asRead->sourceId),
+                              restoreOf(row, cues), 1);
+                      });
+}
+
+// Cues not offered: none written, none recorded.
+void restoreMetadataSkip()
+{
+    const Stick stick = freshStick("restore_metadata_skip");
+    const PathRow row = pathRow(stick, "rekordbox");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "the fixture's row with cues");
+    }
+    domain::MetadataRestoreProposal proposal = restoreOf(row, firstMoved(row.asRead->cues, 3.0));
+    proposal.cuesOffered = false;
+    const SaveLoopResult result = save(
+        stick, {std::make_shared<RestoreMetadataChange>(QStringLiteral("rekordbox"), row.catalog,
+                                                        QString::fromStdString(row.asRead->sourceId), proposal, 1)});
+    skippedWritesNothing("restore metadata skip", stick, row, row.stored, result);
+}
+
+// A byte for byte copy of File's audio in a folder of its own as a second
+// DeviceLibrary row with no cues: the copy Clean Up removes.
+std::optional<Track> deviceLibraryCopyOf(const Stick &stick, const Track &device)
+{
+    namespace rb = infrastructure::rekordbox;
+    const fs::path audio = pathFromUtf8(device.filePath);
+    const fs::path copy = audio.parent_path() / "removed copy" / audio.filename();
+    fs::create_directories(copy.parent_path());
+    fs::copy_file(audio, copy, fs::copy_options::overwrite_existing);
+    std::uint32_t id = 0;
+    {
+        rb::PdbRowWriter rows(pathToUtf8(stick.root / "PIONEER" / "rekordbox" / "export.pdb"));
+        rb::PdbRowWriter::NewTrack row;
+        row.pathOnStick = "/" + pathToGenericUtf8(fs::relative(copy, stick.root));
+        row.title = device.title.empty() ? pathToUtf8(audio.stem()) : device.title;
+        row.durationSeconds = static_cast<int>(std::lround(device.durationSeconds));
+        row.sampleRateHz = 44100;
+        row.date = "2026-11-28";
+        id = rows.addTrack(row);
+        if (!rows.commit()) {
+            return std::nullopt;
+        }
+    }
+    return testing::deviceLibraryRowWithCues(stick.str(), std::to_string(id));
+}
+
+void cleanupRecords()
+{
+    recordsAndRefuses("cleanup", "rekordbox", "cleanup", [](const Stick &stick, const PathRow &row, const auto &cues) {
+        const std::optional<Track> doomed = deviceLibraryCopyOf(stick, *row.asRead);
+        if (!doomed) {
+            check(false, "the copy to remove");
+        }
+        domain::DuplicateCleanupPlan plan;
+        plan.survivor = *row.asRead;
+        plan.toRemove = {doomed.value_or(Track{})};
+        plan.group.tracks = {plan.survivor, plan.toRemove.front()};
+        plan.removedShiftMs = {0.0};
+        // Clean Up writes the survivor's cues only when the copies add
+        // one: a memory cue of the copy's, and the survivor's first moved.
+        plan.mergedCuesForSurvivor = cues;
+        plan.mergedCuesForSurvivor.push_back(memory(7000.0));
+        return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), row.catalog, plan, 1);
+    });
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1135,6 +1468,26 @@ int main(int argc, char **argv)
         putBackEngine();
     } else if (which == "put-back-moved-since") {
         putBackMovedSince();
+    } else if (which == "sync-records") {
+        syncRecords();
+    } else if (which == "sync-skip") {
+        syncSkip();
+    } else if (which == "copy-cues-records") {
+        copyCuesRecords();
+    } else if (which == "copy-cues-skip") {
+        copyCuesSkip();
+    } else if (which == "merge-cues-records") {
+        mergeCuesRecords();
+    } else if (which == "repair-records") {
+        repairRecords();
+    } else if (which == "restore-metadata-records") {
+        restoreMetadataRecords();
+    } else if (which == "restore-metadata-onelibrary-records") {
+        restoreMetadataOneLibraryRecords();
+    } else if (which == "restore-metadata-skip") {
+        restoreMetadataSkip();
+    } else if (which == "cleanup-records") {
+        cleanupRecords();
     } else if (which == "time-align" && argc > 2) {
         timeAlign(pathFromUtf8(argv[2]));
     } else {

@@ -80,9 +80,9 @@ protected:
     virtual std::optional<std::vector<domain::CuePoint>> sourceCuesCopied() const { return std::nullopt; }
     // The path a cue move of this change is recorded under in the track's
     // cue origins (#192, gui/edit/changes/cue_origins_save.hpp), before
-    // the write; empty, the default, records nothing (a sync copies the
-    // DJ's cues from one side to the other).
-    virtual std::string cueOriginsMovedBy() const { return {}; }
+    // the write: a sync writes the source's cues over the target's, and a
+    // target cue it moves was where the DJ put it. Empty records nothing.
+    virtual std::string cueOriginsMovedBy() const { return "sync"; }
 
 private:
     std::unique_ptr<PendingChange> m_rider;

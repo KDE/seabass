@@ -626,6 +626,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
     src/infrastructure/local/cue_origins_file.cpp
+    src/infrastructure/local/cue_origins_record.cpp
     src/infrastructure/paths/seabass_paths.cpp
     src/infrastructure/work_counters.cpp
     src/infrastructure/sqlite_settle_copy.cpp
@@ -831,6 +832,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
     src/infrastructure/local/cue_origins_file.cpp
+    src/infrastructure/local/cue_origins_record.cpp
     src/infrastructure/long_paths.cpp
     src/infrastructure/paths/file_times.cpp
     src/infrastructure/paths/absence_check.cpp
@@ -5165,7 +5167,9 @@ if(TARGET seabass_edit)
     endif()
     foreach(_case first-wins player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary
         read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
-        put-back-moved-since)
+        put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
+        repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip
+        cleanup-records)
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 

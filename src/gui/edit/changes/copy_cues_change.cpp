@@ -14,6 +14,7 @@
 #include "application/ports/cue_writer.hpp"
 #include "domain/duplicate_cue_shift.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
@@ -21,6 +22,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 
 namespace seabass::gui
 {
@@ -161,6 +163,12 @@ std::vector<BackupTarget> CopyCuesChange::filesToBackup(SaveContext &ctx) const
              filesWrittenFor(WriteScope{.oneLibraryMirror = true}, {m_format.toStdString(), target.sourceId}, m_path, ctx)) {
             targets.push_back({file, "duplicate-cue-consolidation"});
         }
+        // Where its cues were first (#192), written before they move.
+        domain::Track row = target;
+        row.format = m_format.toStdString();
+        if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), row, "duplicate-cue-consolidation")) {
+            targets.push_back(*origins);
+        }
     }
     return targets;
 }
@@ -178,6 +186,27 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     }
     DuplicatesFormatContext &format = ctx.shared<DuplicatesFormatContext>(
         key, [&]() { return makeContext(ctx, m_format, m_path, oneLibrarySourceIdToPath); });
+
+    // Where each copy's cues were first (#192), recorded for every copy
+    // before the first is written: all of the group's lines or none. A
+    // copy that gets no cue (below) is not written, and not recorded. A
+    // record that cannot be written leaves the whole group alone.
+    auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(format.writer.get());
+    for (size_t i = 0; i < m_op.targets.size(); ++i) {
+        if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
+            continue;
+        }
+        domain::Track row = m_op.targets[i];
+        row.format = m_format.toStdString();
+        try {
+            recordCueWrite(ctx, m_path.toStdString(), row, m_targetCues[i], "copy-cues", engine);
+        } catch (const infrastructure::engine::DamagedEngineRowError &) {
+            throw;  // the save's own answer for a damaged row (save_loop.cpp)
+        } catch (const std::exception &e) {
+            sayOriginsNotRecorded(ctx, "duplicate-cue-consolidation", row, e);
+            return ChangeOutcome::skip();
+        }
+    }
 
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
         const auto &target = m_op.targets[i];

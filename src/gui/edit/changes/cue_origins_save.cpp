@@ -11,16 +11,20 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <optional>
 #include <stdexcept>
 
 #include "application/path_key.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "domain/cue_origins.hpp"
-#include "gui/edit/changes/analysis_ledger_record.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -143,31 +147,6 @@ void protectFile(SaveContext &ctx, const std::string &file)
 
 }  // namespace
 
-std::string cueOriginsKeyOf(const std::string &catalogPath, const domain::Track &row)
-{
-    if (catalogPath.empty()) {
-        return {};
-    }
-    const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(catalogPath);
-    if (!row.filePath.empty()) {
-        if (std::string key = analysisLedgerKeyOf(row.filePath, stickRoot); !key.empty()) {
-            return key;
-        }
-    }
-    // The analysis file as the catalog names it, from the stick's root.
-    const std::string anlz = withoutLeadingSlashes(row.analysisFile);
-    return anlz.empty() ? std::string() : "anlz:" + application::normalizedPathKey(anlz);
-}
-
-std::string cueOriginsLibraryOf(const std::string &format, const std::string &analysisFile)
-{
-    if (format == "engine") {
-        return format;
-    }
-    const std::string anlz = withoutLeadingSlashes(analysisFile);
-    return anlz.empty() ? format : format + ":" + application::normalizedPathKey(anlz);
-}
-
 std::string stickRelativeAnalysisFile(const std::string &stickRoot, const std::string &file)
 {
     const std::string relative = application::stickRelativePathOf(file, stickRoot);
@@ -198,16 +177,6 @@ std::vector<std::string> oneLibraryFilesMovedAlong(const std::vector<std::string
         }
     }
     return out;
-}
-
-std::string cueOriginsFileOf(const std::string &catalogPath, const domain::Track &row)
-{
-    const std::string key = cueOriginsKeyOf(catalogPath, row);
-    if (key.empty()) {
-        return {};
-    }
-    const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(catalogPath);
-    return pathToUtf8(infrastructure::local::cueOriginsFile(pathFromUtf8(stickRoot), key));
 }
 
 std::optional<BackupTarget> cueOriginsBackupTarget(const std::string &catalogPath, const domain::Track &row,
@@ -337,15 +306,113 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
     }
 }
 
-std::vector<domain::CuePoint> onEngineTimeline(std::vector<domain::CuePoint> cues, double shiftMs)
+namespace
 {
-    for (domain::CuePoint &cue : cues) {
-        cue.positionMs -= shiftMs;
-        if (cue.isLoop) {
-            cue.loopEndMs -= shiftMs;
+
+// A catalog's rows, read once a save, whose cues are read again from the
+// analysis files when asked, so a record sees what earlier changes of the
+// save wrote (as Sync's check reads them).
+template <class Reader>
+struct RowsForRecord
+{
+    explicit RowsForRecord(const std::string &catalogPath) : reader(catalogPath), rows(reader.readTracks()) {}
+    const domain::Track &rowOf(const std::string &sourceId) const
+    {
+        for (const domain::Track &row : rows) {
+            if (row.sourceId == sourceId) {
+                return row;
+            }
         }
+        throw std::runtime_error("no row id=" + sourceId + " in the catalog");
     }
-    return cues;
+    std::vector<domain::CuePoint> cuesOf(const std::string &sourceId)
+    {
+        std::vector<domain::Track> one{rowOf(sourceId)};
+        reader.fillCues(one);
+        return one.front().cues;
+    }
+    Reader reader;
+    std::vector<domain::Track> rows;
+};
+
+}  // namespace
+
+namespace
+{
+
+template <class Reader>
+RowsForRecord<Reader> &rowsForRecord(SaveContext &ctx, const std::string &format, const std::string &catalogPath)
+{
+    using Rows = RowsForRecord<Reader>;
+    return ctx.shared<Rows>("cue-origins:rows:" + format + ":" + catalogPath,
+                            [&]() { return std::make_unique<Rows>(catalogPath); });
+}
+
+}  // namespace
+
+std::vector<domain::CuePoint> cuesForRecord(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
+                                            infrastructure::engine::LibdjinteropEngineCueWriter *engine)
+{
+    if (row.format == "engine") {
+        std::optional<std::vector<domain::CuePoint>> stored;
+        if (engine) {
+            stored = engine->storedCues(row.sourceId);
+        } else {
+            // Opened for this one read and closed again, as Sync's check
+            // does: a connection held across the save would keep m.db open.
+            infrastructure::engine::LibdjinteropEngineCueWriter reader(catalogPath);
+            stored = reader.storedCues(row.sourceId);
+        }
+        if (!stored) {
+            throw std::runtime_error("no Engine row id=" + row.sourceId);
+        }
+        return *stored;
+    }
+    if (row.format == "rekordbox") {
+        return rowsForRecord<infrastructure::rekordbox::KaitaiRekordboxReader>(ctx, row.format, catalogPath)
+            .cuesOf(row.sourceId);
+    }
+    if (row.format == "onelibrary") {
+        // The analysis file the row names, read as OneLibraryReader reads
+        // it, through the save's writer; none: no cues.
+        return sharedOneLibraryWriter(ctx, catalogPath).analysisFileCuesOf(std::stoll(row.sourceId)).value_or(
+            std::vector<domain::CuePoint>{});
+    }
+    throw std::runtime_error("unknown library format " + row.format);
+}
+
+void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
+                    std::vector<domain::CuePoint> after, const std::string &movedBy,
+                    infrastructure::engine::LibdjinteropEngineCueWriter *engine, CueListTimeline timeline)
+{
+    const std::vector<domain::CuePoint> before = cuesForRecord(ctx, catalogPath, row, engine);
+    // A row handed over without its analysis file (another catalog's row
+    // stood for it) is named by the one its catalog gives it: the lines
+    // are that cue list's.
+    domain::Track named = row;
+    if (named.analysisFile.empty() && named.format == "rekordbox") {
+        named.analysisFile = rowsForRecord<infrastructure::rekordbox::KaitaiRekordboxReader>(ctx, row.format, catalogPath)
+                                 .rowOf(row.sourceId).analysisFile;
+    } else if (named.analysisFile.empty() && named.format == "onelibrary") {
+        named.analysisFile =
+            sharedOneLibraryWriter(ctx, catalogPath).analysisPathOf(std::stoll(row.sourceId)).value_or(std::string());
+    }
+    if (row.format == "engine" && timeline == CueListTimeline::Rekordbox) {
+        if (!engine) {
+            throw std::runtime_error("no Engine writer to say the file's shift");
+        }
+        after = onEngineTimeline(std::move(after), engine->cueTimelineShiftMs(row.sourceId));
+    }
+    recordCueMoves(ctx, catalogPath, named, cueOriginsLibraryOf(named.format, named.analysisFile), before, after, movedBy);
+}
+
+void sayOriginsNotRecorded(SaveContext &ctx, const std::string &label, const domain::Track &row, const std::exception &e)
+{
+    const QString title = QString::fromStdString(row.title.empty() ? row.filename : row.title);
+    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: where its cue points were first could not be "
+                                      "recorded.").arg(title));
+    ctx.log().record(label + ": left \"" + row.title + "\" (" + row.format + ", id=" + row.sourceId
+                     + ") alone: its cue origins could not be recorded: " + e.what());
 }
 
 }  // namespace seabass::gui

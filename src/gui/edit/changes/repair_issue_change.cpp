@@ -9,6 +9,7 @@
 #include <string>
 
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
@@ -18,6 +19,7 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 
 namespace seabass::gui
 {
@@ -135,6 +137,13 @@ std::vector<BackupTarget> RepairIssueChange::filesToBackup(SaveContext &ctx) con
          filesWrittenFor(scope, {format.toStdString(), m_issue.survivor->sourceId}, m_path, ctx)) {
         targets.push_back({file, "consistency-repair"});
     }
+    if (!m_issue.survivorCues.empty()) {
+        domain::Track row = *m_issue.survivor;
+        row.format = format.toStdString();
+        if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), row, "consistency-repair")) {
+            targets.push_back(*origins);
+        }
+    }
     return targets;
 }
 
@@ -149,6 +158,22 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     RepairWriterContext &w = ctx.shared<RepairWriterContext>(
         "repair:" + format.toStdString(),
         [&]() { return std::make_unique<RepairWriterContext>(format, m_path, m_itemCountHint, ctx); });
+
+    // Where the survivor's cues were first (#192), recorded before anything
+    // of the repair is written. A record that cannot be written leaves the
+    // whole repair alone, the broken rows with it.
+    if (!m_issue.survivorCues.empty()) {
+        domain::Track row = survivor;
+        row.format = format.toStdString();
+        try {
+            recordCueWrite(ctx, root, row, m_issue.survivorCues, "duplicate-repair", w.engineCues.get());
+        } catch (const infrastructure::engine::DamagedEngineRowError &) {
+            throw;  // the save's own answer for a damaged row (save_loop.cpp)
+        } catch (const std::exception &e) {
+            sayOriginsNotRecorded(ctx, "consistency", row, e);
+            return ChangeOutcome::skip();
+        }
+    }
 
     if (format == "rekordbox") {
         if (!m_issue.survivorCues.empty()) {

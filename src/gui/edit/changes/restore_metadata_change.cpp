@@ -12,6 +12,7 @@
 #include "application/path_key.hpp"
 #include "application/ports/cue_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
@@ -22,6 +23,7 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 
 namespace seabass::gui
 {
@@ -441,6 +443,14 @@ std::vector<BackupTarget> RestoreMetadataChange::filesToBackup(SaveContext &ctx)
     for (const auto &file : filesWrittenFor(scope, track, m_path, ctx)) {
         targets.push_back({file, LogTag});
     }
+    if (m_proposal.cuesOffered) {
+        domain::Track row = m_proposal.stickTrack;
+        row.format = m_format.toStdString();
+        row.sourceId = m_sourceId.toStdString();
+        if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), row, LogTag)) {
+            targets.push_back(*origins);
+        }
+    }
     return targets;
 }
 
@@ -512,20 +522,35 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     bool wroteIntoWriteRoot = false;
     if (m_proposal.cuesOffered) {
         auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(writer.writer.get());
-        std::vector<domain::CuePoint> cues;
-        if (engine && m_proposal.cuesEngineShiftMs) {
-            // A stored copy taken from Engine goes back where Engine had
-            // it: the shift it was read with taken off, the positions
-            // written as Engine's own. Whose timeline those were on is not
-            // known (a copy an earlier build took from a row Engine's
-            // rekordbox import left unplayed holds rekordbox's), so the
-            // row's mark is left as it is.
-            cues = cuesOnTargetTimeline(m_proposal, 0.0);
+        // A stored copy taken from Engine goes back where Engine had it:
+        // the shift it was read with taken off, the positions written as
+        // Engine's own. Whose timeline those were on is not known (a copy
+        // an earlier build took from a row Engine's rekordbox import left
+        // unplayed holds rekordbox's), so the row's mark is left as it is.
+        // Otherwise on rekordbox's timeline: an Engine writer takes the
+        // file's shift off (and the mark with it, when that is known).
+        const bool asStored = engine && m_proposal.cuesEngineShiftMs;
+        const std::vector<domain::CuePoint> cues = asStored ? cuesOnTargetTimeline(m_proposal, 0.0)
+                                                   : engine ? m_proposal.cues
+                                                            : cuesForPioneer(m_proposal);
+        // Where the track's cues were first (#192), just before they are
+        // written. A record that cannot be written leaves the track alone,
+        // its rating with it.
+        domain::Track row = track;
+        row.format = m_format.toStdString();
+        row.sourceId = sourceId;
+        try {
+            recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
+                           asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox);
+        } catch (const infrastructure::engine::DamagedEngineRowError &) {
+            throw;  // the save's own answer for a damaged row (save_loop.cpp)
+        } catch (const std::exception &e) {
+            sayOriginsNotRecorded(ctx, LogTag, row, e);
+            return ChangeOutcome::skip();
+        }
+        if (asStored) {
             engine->writeEngineStoredCues(sourceId, cues);
         } else {
-            // On rekordbox's timeline: an Engine writer takes the file's
-            // shift off (and the mark with it, when that is known).
-            cues = engine ? m_proposal.cues : cuesForPioneer(m_proposal);
             writer.writer->writeHotCues(sourceId, cues);
         }
         // Counted, because FormatWriteSession throws a scratch copy away

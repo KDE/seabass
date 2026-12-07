@@ -1,0 +1,115 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "infrastructure/local/cue_origins_record.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <stdexcept>
+
+#include "application/path_key.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
+#include "domain/cue_origins.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+
+namespace seabass::infrastructure::local
+{
+
+namespace
+{
+
+std::string withoutLeadingSlashes(std::string path)
+{
+    while (!path.empty() && (path.front() == '/' || path.front() == '\\')) {
+        path.erase(path.begin());
+    }
+    return path;
+}
+
+}  // namespace
+
+std::string cueOriginsKeyOf(const std::string &catalogPath, const domain::Track &row)
+{
+    if (catalogPath.empty()) {
+        return {};
+    }
+    const std::string stickRoot = paths::normalStickRootForCatalogPath(catalogPath);
+    if (!row.filePath.empty()) {
+        if (const std::string relative = application::stickRelativePathOf(row.filePath, stickRoot); !relative.empty()) {
+            return application::normalizedPathKey(relative);
+        }
+    }
+    // The analysis file as the catalog names it, from the stick's root.
+    const std::string anlz = withoutLeadingSlashes(row.analysisFile);
+    return anlz.empty() ? std::string() : "anlz:" + application::normalizedPathKey(anlz);
+}
+
+std::string cueOriginsLibraryOf(const std::string &format, const std::string &analysisFile)
+{
+    if (format == "engine") {
+        return format;
+    }
+    const std::string anlz = withoutLeadingSlashes(analysisFile);
+    return anlz.empty() ? format : format + ":" + application::normalizedPathKey(anlz);
+}
+
+std::string cueOriginsFileOf(const std::string &catalogPath, const domain::Track &row)
+{
+    const std::string key = cueOriginsKeyOf(catalogPath, row);
+    if (key.empty()) {
+        return {};
+    }
+    const std::string stickRoot = paths::normalStickRootForCatalogPath(catalogPath);
+    return pathToUtf8(cueOriginsFile(pathFromUtf8(stickRoot), key));
+}
+
+std::vector<domain::CuePoint> onEngineTimeline(std::vector<domain::CuePoint> cues, double shiftMs)
+{
+    for (domain::CuePoint &cue : cues) {
+        cue.positionMs -= shiftMs;
+        if (cue.isLoop) {
+            cue.loopEndMs -= shiftMs;
+        }
+    }
+    return cues;
+}
+
+void recordCueMovesNow(const std::string &catalogPath, const domain::Track &row, const std::vector<domain::CuePoint> &before,
+                       const std::vector<domain::CuePoint> &after, const std::string &movedBy)
+{
+    using Status = CueOriginsLookup::Status;
+    const std::string key = cueOriginsKeyOf(catalogPath, row);
+    if (key.empty()) {
+        throw std::runtime_error("the track names neither an audio file nor an analysis file on the stick");
+    }
+    const std::string stickRoot = paths::normalStickRootForCatalogPath(catalogPath);
+    StickCueOriginsStore store(pathFromUtf8(stickRoot));
+    const std::filesystem::path file = cueOriginsFile(pathFromUtf8(stickRoot), key);
+    const StickCueOriginsStore::File found = store.load(file);
+    if (found.status == Status::Blocked || found.status == Status::Unreadable) {
+        throw std::runtime_error(found.error);
+    }
+    const std::string relative = application::stickRelativePathOf(row.filePath, stickRoot);
+    domain::CueOrigins record{key, relative.empty() ? row.analysisFile : "/" + relative, {}};
+    if (found.status == Status::Found) {
+        const CueOriginsLookup lookup = lookupCueOrigins(found.content, key);
+        if (lookup.status == Status::Found) {
+            record = lookup.record;
+        } else if (lookup.status == Status::Damaged) {
+            throw std::runtime_error(pathToUtf8(file) + " cannot be read: " + lookup.error);
+        }
+    }
+    const std::int64_t now =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const domain::CueOrigins updated =
+        domain::withCueMoves(record, cueOriginsLibraryOf(row.format, row.analysisFile), before, after, movedBy, now);
+    if (updated == record) {
+        return;
+    }
+    store.write(file, StickCueOriginsStore::Update{{updated}, {}, {}});
+}
+
+}  // namespace seabass::infrastructure::local

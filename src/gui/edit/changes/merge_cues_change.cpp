@@ -12,12 +12,14 @@
 
 #include "application/ports/cue_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 
 namespace seabass::gui
 {
@@ -140,6 +142,11 @@ std::vector<BackupTarget> MergeCuesChange::filesToBackup(SaveContext &ctx) const
     for (const auto &file : filesWrittenFor(WriteScope{.catalogRows = false, .oneLibraryMirror = true}, track, m_path, ctx)) {
         targets.push_back({file, "local-restore"});
     }
+    domain::Track row = m_candidate.stickTrack;
+    row.format = m_format.toStdString();
+    if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), row, "local-restore")) {
+        targets.push_back(*origins);
+    }
     return targets;
 }
 
@@ -168,6 +175,20 @@ ChangeOutcome MergeCuesChange::apply(SaveContext &ctx)
                 ctx.backupOnce(file, "local-restore");
             }
         }
+    }
+
+    // Where the track's cues were first (#192), just before they are
+    // written. A record that cannot be written leaves the track alone.
+    domain::Track row = track;
+    row.format = m_format.toStdString();
+    try {
+        recordCueWrite(ctx, m_path.toStdString(), row, m_candidate.mergedCues, "merge-cues",
+                       dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(writer.writer.get()));
+    } catch (const infrastructure::engine::DamagedEngineRowError &) {
+        throw;  // the save's own answer for a damaged row (save_loop.cpp)
+    } catch (const std::exception &e) {
+        sayOriginsNotRecorded(ctx, "local-restore", row, e);
+        return ChangeOutcome::skip();
     }
 
     // mergedCues is the *complete* cue list to end up with -- the
