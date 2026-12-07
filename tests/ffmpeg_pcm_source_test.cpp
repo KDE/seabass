@@ -5,7 +5,9 @@
 // The FFmpeg decoder of our own against the one the app uses: the same
 // file must give the same samples through both, to the last one, or an
 // analysis made through the one is not the analysis made through the
-// other. Every audio file of the two fixture folders is compared.
+// other. Every audio file of the two fixture folders is compared. Where
+// the two are two versions of FFmpeg, decoder_comparison.hpp says what
+// may differ (the last bit of a lossy sample, an AAC file's tail).
 //
 // usage: ffmpeg_pcm_source_test DIR...
 //        ffmpeg_pcm_source_test --files FILE...   (any files, with the time each decoder took)
@@ -39,8 +41,10 @@ extern "C" {
 #include <libavutil/log.h>
 }
 
+#include "infrastructure/audio/ffmpeg_audio_reader.hpp"
 #include "infrastructure/audio/ffmpeg_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
+#include "decoder_comparison.hpp"
 
 using namespace seabass::infrastructure::audio;
 
@@ -160,9 +164,11 @@ std::vector<float> all(seabass::domain::PcmSource &source)
 }
 
 // One file through both decoders: no error, the same rate, the same
-// number of samples and every sample the same.
+// number of samples and every sample the same, within what
+// decoder_comparison.hpp allows two FFmpeg versions.
 void compare(const std::string &path, const std::string &label, double &qtMs, double &oursMs)
 {
+    using namespace seabass::tests;
     QElapsedTimer timer;
     timer.start();
     QtMultimediaPcmSource qt(path);
@@ -176,17 +182,18 @@ void compare(const std::string &path, const std::string &label, double &qtMs, do
     check(ours.error().empty(), label + ": ours reads it: " + ours.error());
     check(ours.sampleRate() == qt.sampleRate(),
           label + ": sample rate " + std::to_string(ours.sampleRate()) + " against " + std::to_string(qt.sampleRate()));
-    check(got.size() == expected.size(),
-          label + ": " + std::to_string(got.size()) + " samples against " + std::to_string(expected.size()));
-    double worst = 0.0;
-    std::size_t differing = 0;
-    for (std::size_t s = 0; s < std::min(got.size(), expected.size()); ++s) {
-        const double difference = std::abs(static_cast<double>(got[s]) - expected[s]);
-        worst = std::max(worst, difference);
-        differing += got[s] != expected[s];
-    }
+    const int major = ffmpegMajor(FfmpegAudioReader::libraryVersion());
+    const std::size_t tail = allowedShorterTail(path, major);
+    check(lengthAccepted(got.size(), expected.size(), tail),
+          label + ": " + std::to_string(got.size()) + " samples against " + std::to_string(expected.size())
+              + (tail > 0 ? " (up to " + std::to_string(tail) + " fewer allowed: an AAC tail, libavcodec major "
+                                + std::to_string(major) + ")"
+                          : ""));
+    const double tolerance = sampleTolerance(path);
+    const auto [differing, worst] = compareSamples(got, expected, tolerance);
     check(differing == 0,
-          label + ": " + std::to_string(differing) + " samples differ, the worst by " + std::to_string(worst));
+          label + ": " + std::to_string(differing) + " samples differ by more than " + shortNumber(tolerance)
+              + ", the worst by " + shortNumber(worst));
     // No fixture is damaged audio: a packet left out would be a decoder
     // that reads a sound file wrongly.
     check(ours.damagedPackets() == 0, label + ": " + std::to_string(ours.damagedPackets()) + " packets refused as damaged");
@@ -251,6 +258,33 @@ int main(int argc, char **argv)
     if (!QtMultimediaPcmSource::decodingAvailable()) {
         std::cerr << "FAILED: no audio decoding backend to compare with\n";
         return 1;
+    }
+    // The rules themselves, on numbers: a start shifted by one sample is
+    // refused whatever the tolerance; the last bit is not; a tail of up to
+    // an AAC frame is accepted only where allowed, and a longer decode
+    // never.
+    {
+        using namespace seabass::tests;
+        std::vector<float> ramp(2000);
+        for (std::size_t s = 0; s < ramp.size(); ++s) {
+            ramp[s] = std::sin(static_cast<double>(s) * 0.01);
+        }
+        std::vector<float> noisy = ramp;
+        for (float &sample : noisy) {
+            sample += 2e-8f;
+        }
+        const std::vector<float> shifted(ramp.begin() + 1, ramp.end());
+        check(compareSamples(noisy, ramp, 1e-6).differing == 0, "the last bit is within the tolerance");
+        check(compareSamples(noisy, ramp, 0.0).differing > 0, "and not within none");
+        check(compareSamples(shifted, ramp, 1e-6).differing > 1900, "a start shifted by one sample is refused");
+        check(compareSamples(shifted, ramp, 1e-6).worst > 1e-3, "by far more than the tolerance");
+        check(lengthAccepted(66150, 66560, AacFrameSamples) && !lengthAccepted(66150, 66560, 0)
+                  && !lengthAccepted(66560, 66150, AacFrameSamples) && !lengthAccepted(60000, 66560, AacFrameSamples),
+              "a tail of up to one AAC frame is accepted where allowed, never a longer decode");
+        check(allowedShorterTail("a.m4a", 63) == AacFrameSamples && allowedShorterTail("a.m4a", 61) == 0
+                  && allowedShorterTail("a.mp3", 63) == 0 && sampleTolerance("a.flac") == 0.0
+                  && sampleTolerance("a.ogg") == 1e-6 && ffmpegMajor("lavc 63.24.100") == 63 && ffmpegMajor("") == 0,
+              "the tail only for .m4a on a libavformat newer than 7.1's; lossy formats alone get a tolerance");
     }
     int compared = 0;
     if (std::string(argv[1]) == "--files") {

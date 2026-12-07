@@ -6688,7 +6688,7 @@ if(TARGET seabass_audio_qt)
     # Qt Multimedia's (ticket 154).
     if(TARGET seabass_audio_ffmpeg)
         add_executable(ffmpeg_pcm_source_test tests/ffmpeg_pcm_source_test.cpp)
-        target_include_directories(ffmpeg_pcm_source_test PRIVATE src)
+        target_include_directories(ffmpeg_pcm_source_test PRIVATE src tests)
         target_link_libraries(ffmpeg_pcm_source_test PRIVATE seabass_audio_ffmpeg seabass_audio_qt Qt6::Core)
         add_test(NAME ffmpeg_pcm_source_test COMMAND ffmpeg_pcm_source_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-click
@@ -6697,7 +6697,7 @@ if(TARGET seabass_audio_qt)
         # And the three classes that decode for something other than
         # analysis, each through both decoders.
         add_executable(ffmpeg_decoders_test tests/ffmpeg_decoders_test.cpp)
-        target_include_directories(ffmpeg_decoders_test PRIVATE src)
+        target_include_directories(ffmpeg_decoders_test PRIVATE src tests)
         target_link_libraries(ffmpeg_decoders_test PRIVATE seabass_audio_qt seabass_core Qt6::Core)
         add_test(NAME ffmpeg_decoders_test COMMAND ffmpeg_decoders_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-click

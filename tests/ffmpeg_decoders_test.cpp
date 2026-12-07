@@ -7,13 +7,18 @@
 // Multimedia: the same file must give the same answer through both, to
 // the last digit and the last sample, or a duplicate lines up one way
 // and not the other. Every audio file of the fixture folders is put
-// through each, once with each decoder.
+// through each, once with each decoder. Where the two are two versions
+// of FFmpeg, decoder_comparison.hpp says what may differ (the last bit
+// of a lossy sample, an AAC file's tail), and the three answers are held
+// to that.
 //
 // usage: ffmpeg_decoders_test DIR...
 
 #include <QCoreApplication>
 #include <QDir>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -21,6 +26,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -28,6 +34,7 @@
 #include "infrastructure/audio/ffmpeg_audio_reader.hpp"
 #include "infrastructure/audio/ffmpeg_pcm_source.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "decoder_comparison.hpp"
 #include "infrastructure/audio/qt_multimedia_alignment_probe.hpp"
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
@@ -67,21 +74,70 @@ Mono detail(const std::string &path)
     return mono;
 }
 
-bool sameKept(const std::shared_ptr<const seabass::domain::alignment::KeptSamples> &a,
-              const std::shared_ptr<const seabass::domain::alignment::KeptSamples> &b)
+// What the alignment probe kept of `ours` against `qt`: the same total
+// (or shorter by the tail allowed), and the same sample at every index
+// both hold, within `tolerance`. The pieces need not be cut alike: the
+// middle one sits at half the file, and a file shorter by a tail has its
+// middle a little earlier, so the pieces are compared where they overlap
+// and may miss each other by a tail per piece, no more. With no tail
+// allowed that is the old rule: the same pieces, the same samples.
+bool sameKept(const std::shared_ptr<const seabass::domain::alignment::KeptSamples> &ours,
+              const std::shared_ptr<const seabass::domain::alignment::KeptSamples> &qt, double tolerance,
+              std::size_t allowedTail)
 {
-    if (!a || !b) {
-        return !a && !b;
+    using namespace seabass::tests;
+    if (!ours || !qt) {
+        return !ours && !qt;
     }
-    if (a->total != b->total || a->pieces.size() != b->pieces.size()) {
+    if (!lengthAccepted(ours->total, qt->total, allowedTail) || ours->pieces.size() != qt->pieces.size()) {
         return false;
     }
-    for (std::size_t i = 0; i < a->pieces.size(); ++i) {
-        if (a->pieces[i].start != b->pieces[i].start || a->pieces[i].samples != b->pieces[i].samples) {
-            return false;
+    // The probe's own samples: decimated from the file's, so the last
+    // ones of a shorter decode are made from a tail the longer one has
+    // more of, and differ. Where a tail is allowed, that many of ours at
+    // the very end are not compared; everything before them is.
+    const std::size_t compared = ours->total > allowedTail ? ours->total - allowedTail : 0;
+    std::size_t held = 0;
+    std::size_t overlapped = 0;
+    for (const auto &piece : ours->pieces) {
+        held += piece.samples.size();
+        for (const auto &other : qt->pieces) {
+            const std::size_t from = std::max(piece.start, other.start);
+            const std::size_t to = std::min(piece.start + piece.samples.size(), other.start + other.samples.size());
+            if (from >= to) {
+                continue;
+            }
+            const std::size_t until = std::min(to, std::max(from, compared));
+            const std::span<const float> mine(piece.samples.data() + (from - piece.start), until - from);
+            const std::span<const float> theirs(other.samples.data() + (from - other.start), until - from);
+            if (compareSamples(mine, theirs, tolerance).differing > 0) {
+                return false;
+            }
+            overlapped += to - from;
         }
     }
-    return true;
+    std::size_t theirHeld = 0;
+    for (const auto &other : qt->pieces) {
+        theirHeld += other.samples.size();
+    }
+    const std::size_t slack = allowedTail * ours->pieces.size();
+    return held - overlapped <= slack && theirHeld - overlapped <= slack;
+}
+
+// The same measurement of the silences: exactly, or with the file's end
+// up to the tail allowed earlier (the total and the trailing silence,
+// never the leading one).
+bool sameSpan(const std::optional<seabass::domain::AudioContentSpan> &ours,
+              const std::optional<seabass::domain::AudioContentSpan> &qt, double allowedTailSeconds)
+{
+    if (!ours || !qt) {
+        return !ours && !qt;
+    }
+    if (ours->leadingSilenceSeconds != qt->leadingSilenceSeconds) {
+        return false;
+    }
+    const auto shorterBy = [&](double mine, double theirs) { return mine == theirs || (mine < theirs && theirs - mine <= allowedTailSeconds); };
+    return shorterBy(ours->totalSeconds, qt->totalSeconds) && shorterBy(ours->trailingSilenceSeconds, qt->trailingSilenceSeconds);
 }
 
 void compare(const std::string &path, const std::string &label)
@@ -100,14 +156,35 @@ void compare(const std::string &path, const std::string &label)
     const Mono mono = detail(path);
 
     check(qtSpan.has_value() && qtKept && qtMono.decoded, label + ": Qt's decoder reads it for all three");
-    check(span.has_value() == qtSpan.has_value()
-              && (!span
-                  || (span->totalSeconds == qtSpan->totalSeconds && span->leadingSilenceSeconds == qtSpan->leadingSilenceSeconds
-                      && span->trailingSilenceSeconds == qtSpan->trailingSilenceSeconds)),
-          label + ": the silence probe measures the same");
-    check(sameKept(kept, qtKept), label + ": the alignment probe keeps the same samples");
-    check(mono == qtMono, label + ": the detail waveform is fed the same samples (" + std::to_string(mono.samples.size())
-                              + " against " + std::to_string(qtMono.samples.size()) + ")");
+    using namespace seabass::tests;
+    const double tolerance = sampleTolerance(path);
+    const std::size_t tail = allowedShorterTail(path, ffmpegMajor(ownDecoderVersion()));
+    const double tailSeconds = qtMono.sampleRate > 0 ? static_cast<double>(tail) / qtMono.sampleRate : 0.0;
+    check(sameSpan(span, qtSpan, tailSeconds), label + ": the silence probe measures the same");
+    const auto keptText = [](const std::shared_ptr<const seabass::domain::alignment::KeptSamples> &k) {
+        if (!k) {
+            return std::string("none");
+        }
+        std::string text = "total " + std::to_string(k->total) + ", pieces";
+        for (const auto &piece : k->pieces) {
+            text += " [" + std::to_string(piece.start) + " +" + std::to_string(piece.samples.size()) + "]";
+        }
+        return text;
+    };
+    // The probe keeps samples at its own rate (AnalysisRate), so a tail of
+    // the file's frames is that many of its samples: twice as many for an
+    // 11025 Hz file, half for 44100.
+    const std::size_t keptTail = qtMono.sampleRate > 0
+        ? static_cast<std::size_t>(std::ceil(static_cast<double>(tail) * seabass::domain::alignment::AnalysisRate / qtMono.sampleRate))
+        : tail;
+    check(sameKept(kept, qtKept, tolerance, keptTail),
+          label + ": the alignment probe keeps the same samples (ours " + keptText(kept) + "; Qt " + keptText(qtKept) + ")");
+    const auto [differing, worst] = compareSamples(mono.samples, qtMono.samples, tolerance);
+    check(mono.decoded == qtMono.decoded && mono.sampleRate == qtMono.sampleRate
+              && lengthAccepted(mono.samples.size(), qtMono.samples.size(), tail) && differing == 0,
+          label + ": the detail waveform is fed the same samples (" + std::to_string(mono.samples.size()) + " against "
+              + std::to_string(qtMono.samples.size()) + ", " + std::to_string(differing) + " differ by more than "
+              + shortNumber(tolerance) + ", the worst by " + shortNumber(worst) + ")");
     std::cout << label << ": " << (span ? std::to_string(span->totalSeconds) : std::string("no span")) << " s, kept "
               << (kept ? kept->total : 0) << ", detail " << mono.samples.size() << " samples\n";
 }
@@ -171,6 +248,34 @@ ReadOutcome readInterrupted(const std::string &path, int interruptAfter)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    // The kept-samples rule on numbers: the last bit passes under a
+    // tolerance, a start shifted by one sample never does, and a tail of
+    // one AAC frame passes only where allowed.
+    {
+        using seabass::domain::alignment::KeptSamples;
+        const auto make = [](std::size_t total, std::size_t middleStart, float offset, std::size_t shift) {
+            auto kept = std::make_shared<KeptSamples>();
+            kept->total = total;
+            for (const std::size_t start : {std::size_t(0), middleStart}) {
+                KeptSamples::Piece piece;
+                piece.start = start;
+                for (std::size_t s = 0; s < 3000; ++s) {
+                    piece.samples.push_back(
+                        static_cast<float>(std::sin(static_cast<double>(start + s + shift) * 0.01)) + offset);
+                }
+                kept->pieces.push_back(std::move(piece));
+            }
+            return std::shared_ptr<const KeptSamples>(kept);
+        };
+        const auto reference = make(66560, 33280, 0.0f, 0);
+        check(sameKept(make(66560, 33280, 0.0f, 0), reference, 0.0, 0), "the same kept samples are the same");
+        check(sameKept(make(66560, 33280, 2e-8f, 0), reference, 1e-6, 0), "the last bit is within the tolerance");
+        check(!sameKept(make(66560, 33280, 2e-8f, 0), reference, 0.0, 0), "and not within none");
+        check(!sameKept(make(66560, 33280, 0.0f, 1), reference, 1e-6, 1024), "a start shifted by one sample is refused");
+        check(sameKept(make(66150, 33075, 0.0f, 0), reference, 1e-6, 1024),
+              "a tail of one AAC frame, the middle a little earlier, is accepted where allowed");
+        check(!sameKept(make(66150, 33075, 0.0f, 0), reference, 1e-6, 0), "and refused where not");
+    }
     if (argc < 2) {
         std::cerr << "usage: ffmpeg_decoders_test DIR...\n";
         return 2;
