@@ -7,7 +7,10 @@
 #include <filesystem>
 #include <string>
 
+#include "application/use_cases/archive_refusal.hpp"
+#include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
 
 namespace seabass::application
 {
@@ -77,6 +80,37 @@ inline std::filesystem::path findStickArchive(const std::filesystem::path &direc
         *possible = byLegacy.empty() ? byLabel : byLegacy;
     }
     return {};
+}
+
+// Points a run at this stick's certain backup when `options.archivePath` is
+// not that: missing, another stick's, or one that only may be this stick's.
+// Updating the last would drop the other stick's files from it (#243). True
+// when it did; the run then updates no other.
+//
+// Without a certain one the path stays. So it does when it is refused, such
+// as a write-protected one, and when it is still free and the certain one is
+// refused: a new backup harms neither.
+inline bool takeCertainArchive(BackupStickOptions &options)
+{
+    if (!refusalFor(options.archivePath, ArchiveAction::Update).empty()) {
+        return false;
+    }
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(options.archivePath, ec);
+    if (exists) {
+        const StickBackupDescription there = RestoreStickBackup::describe(options.archivePath);
+        if (!there.error.empty() || there.stickIdentifier == options.stickIdentifier) {
+            return false;
+        }
+    }
+    const std::filesystem::path found =
+        findStickArchive(options.archivePath.parent_path(), options.stickIdentifier, options.stickLabel);
+    if (found.empty() || (!exists && !refusalFor(found, ArchiveAction::Update).empty())) {
+        return false;
+    }
+    options.archivePath = found;
+    options.currentIdentifierOnly = true;
+    return true;
 }
 
 }  // namespace seabass::application

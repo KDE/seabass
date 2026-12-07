@@ -774,6 +774,34 @@ int main(int argc, char **argv)
         protect(named, false);
         fs::remove_all(dir, ec);
 
+        // Back Up Now looks for it as well: the page may not have finished
+        // looking, or that may have failed, or the backup came since.
+        for (const bool looked : {false, true}) {
+            for (const Beside &beside : {Beside{"no identifier", true, ""}, Beside{"the old identifier", true, legacy},
+                                         Beside{"another stick's", true, "uuid-SPARE"}, Beside{"missing", false, ""}}) {
+                if (beside.exists) {
+                    make(other, usual, beside.identifier, "MYSTICK");
+                }
+                const QByteArray usualSha = beside.exists ? sha(usual) : QByteArray();
+                const auto early = looked ? visit() : nullptr;
+                make(stick, named, mine, "GIG");
+                const QByteArray namedSha = sha(named);
+                writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
+                const auto late = looked ? nullptr : visit(false);
+                Visit &v = looked ? *early : *late;
+                const std::string what = std::string(looked ? "a certain one since the page looked" : "started at once")
+                    + ", MYSTICK.zip " + beside.what + ": ";
+                backUp(v);
+                expect(beside.exists ? sha(usual) == usualSha : !fs::exists(usual), what + "that file is not touched");
+                expect(sha(named) != namedSha && RestoreStickBackup::describe(named).userName == "GIG",
+                       what + "the certain one is updated, and keeps its name");
+                expect(endsWith(v.page.archivePath(), "GIG.zip") && archives() == (beside.exists ? 2 : 1),
+                       what + "the certain one is on the page, and no other is made");
+                fs::remove(stick / "Contents" / "new.mp3");
+                fs::remove_all(dir, ec);
+            }
+        }
+
         // Another stick with this name, and this stick's own beside it.
         make(other, dir / "another.zip", "uuid-SPARE", "another");
         make(other, dir / "before.zip", "", "before");

@@ -14,7 +14,6 @@
 #include <filesystem>
 
 #include "application/find_stick_archive.hpp"
-#include "application/use_cases/archive_refusal.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -114,35 +113,6 @@ infrastructure::system::StickHardwareInfo readSourceStick(const QString &root, c
         return reader(root);
     }
     return infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
-}
-
-// Points the clone at this stick's certain backup when <label>.zip is not
-// that: missing, another stick's, or one that only may be this stick's.
-// Updating the last would drop the other stick's files from it (#243).
-// Without a certain one <label>.zip stays the choice. So it does when it is
-// refused, as on the Full Stick Backup page, and when it is still free and
-// the certain one is refused: a new backup harms neither.
-void takeCertainArchive(application::BackupStickOptions &backup, const infrastructure::system::StickHardwareInfo &stick)
-{
-    using application::ArchiveAction;
-    if (!application::refusalFor(backup.archivePath, ArchiveAction::CloneUpdate).empty()) {
-        return;
-    }
-    std::error_code ec;
-    const bool exists = fs::exists(backup.archivePath, ec);
-    if (exists) {
-        const auto there = application::RestoreStickBackup::describe(backup.archivePath);
-        if (!there.error.empty() || there.stickIdentifier == stick.stickIdentifier) {
-            return;
-        }
-    }
-    const fs::path found =
-        application::findStickArchive(backup.archivePath.parent_path(), stick.stickIdentifier, backup.stickLabel);
-    if (found.empty() || (!exists && !application::refusalFor(found, ArchiveAction::CloneUpdate).empty())) {
-        return;
-    }
-    backup.archivePath = found;
-    backup.currentIdentifierOnly = true;
 }
 }  // namespace
 
@@ -247,7 +217,12 @@ void CloneStickController::refreshPreview(bool restart)
         auto result = std::make_shared<PreviewResult>();
         result->blockedBy = QString::fromStdString(infrastructure::system::conflictingDjSoftwareName());
         cancel.throwIfCancelled();
-        takeCertainArchive(options.backup, readSourceStick(root, label));
+        // Only to find the archive: the preview itself goes without.
+        application::BackupStickOptions identified = options.backup;
+        identified.stickIdentifier = readSourceStick(root, label).stickIdentifier;
+        if (application::takeCertainArchive(identified)) {
+            options.backup.archivePath = identified.archivePath;
+        }
         result->archivePath = pathToQString(options.backup.archivePath);
         cancel.throwIfCancelled();
         result->preview = CloneStick::preview(options);
@@ -449,7 +424,7 @@ void CloneStickController::start(bool exact)
         const auto sourceHardware = readSourceStick(sourceRoot, sourceLabel);
         options.backup.stickIdentifier = sourceHardware.stickIdentifier;
         options.backup.legacyStickIdentifier = sourceHardware.legacyStickIdentifier;
-        takeCertainArchive(options.backup, sourceHardware);
+        application::takeCertainArchive(options.backup);
         options.backup.stickStillThere = [sourceRoot, sourceLabel, identifier = sourceHardware.stickIdentifier] {
             return readSourceStick(sourceRoot, sourceLabel).stickIdentifier == identifier;
         };

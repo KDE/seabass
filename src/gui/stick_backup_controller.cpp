@@ -630,7 +630,8 @@ void StickBackupController::backUp()
     const QString stickRoot = m_stickRoot;
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up a USB stick"));
-    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, stickRoot, rekordboxPath, enginePath]() mutable {
+    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, stickRoot, rekordboxPath, enginePath,
+                                               chosenByName = m_archiveChosenByName]() mutable {
         auto result = std::make_shared<RunResult>();
         result->activity = QStringLiteral("backup");
         result->refusal = refuseIfDjSoftwareRunning();
@@ -644,6 +645,13 @@ void StickBackupController::backUp()
         const auto info = readStick(stickRoot, options.stickLabel);
         options.stickIdentifier = info.stickIdentifier;
         options.legacyStickIdentifier = info.legacyStickIdentifier;
+        // For the same reasons the backup itself is looked for again. A
+        // typed name is a choice, and stays.
+        if (!chosenByName && application::takeCertainArchive(options)) {
+            // The page's default name is for a backup without one. The
+            // preview after the run brings this backup to the page.
+            options.userName.reset();
+        }
         options.stickStillThere = [stickRoot, label = options.stickLabel, identifier = info.stickIdentifier] {
             return readStick(stickRoot, label).stickIdentifier == identifier;
         };
