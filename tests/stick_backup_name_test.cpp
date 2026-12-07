@@ -216,6 +216,43 @@ int main(int argc, char **argv)
     assert(sha(third) == thirdSha && sha(a) == aSha && sha(b) == bSha);
     std::cout << "ok: another stick's name collides, every archive untouched\n";
 
+    // ---- two other sticks under the name: "Replace it" deletes the one it names (#240) ----
+    {
+        const fs::path secondOther = backups / "THIRD (2).zip";
+        BackupStickOptions options;
+        options.stickRoot = other;
+        options.archivePath = secondOther;
+        options.stickIdentifier = "uuid-SECONDOTHER";
+        options.stickLabel = "SECONDOTHER";
+        assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+        const QByteArray secondSha = sha(secondOther);
+        const fs::path kept = scratch / "THIRD kept.zip";
+        fs::copy_file(third, kept);
+
+        controller.setBackupName(QStringLiteral("MYSTICK"));
+        settle(controller, previews);
+        controller.setBackupName(QStringLiteral("THIRD"));
+        settle(controller, previews);
+        assert(endsWith(controller.archivePath(), "THIRD (3).zip"));
+        assert(controller.nameCollidedWith() == QStringLiteral("OTHER") && "THIRD.zip's stick, not THIRD (2).zip's");
+
+        // Another stick's backup has the file by now: not the one named.
+        fs::copy_file(secondOther, third, fs::copy_options::overwrite_existing);
+        controller.replaceCollidingBackup();
+        assert(sha(third) == secondSha && "a backup the dialog did not name stays");
+        assert(controller.errorMessage()
+               == QStringLiteral("THIRD.zip is no longer the backup of OTHER, so it was not replaced."));
+
+        fs::copy_file(kept, third, fs::copy_options::overwrite_existing);
+        controller.replaceCollidingBackup();
+        assert(!fs::exists(third) && sha(secondOther) == secondSha);
+        settle(controller, previews);
+        assert(endsWith(controller.archivePath(), "THIRD.zip"));
+        fs::remove(secondOther);
+        fs::rename(kept, third);
+        std::cout << "ok: Replace it deletes the backup it names, and no other\n";
+    }
+
     fs::remove_all(scratch, ec);
     std::cout << "stick_backup_name_test passed\n";
     return 0;

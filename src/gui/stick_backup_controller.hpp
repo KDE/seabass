@@ -206,7 +206,11 @@ private:
     // backup already carries. Until it has, the default in the field is
     // not something to write down: see baseOptions().
     bool m_previewSettled = false;
+    // The first backup the name collided with, the one "Replace it" names
+    // and deletes: its stick's label, its file and its stick's identifier.
     QString m_nameCollidedWith;
+    QString m_collidedArchivePath;
+    std::string m_collidedStickIdentifier;
     // True once a name was typed: the archive is then the one that name
     // points at, and nothing else. Until then the page targets the
     // stick's label and adopts this stick's backup wherever the folder
