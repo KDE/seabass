@@ -1000,7 +1000,7 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
     }
 
     // 2. A damaged .EXT, and one over the part limit: left out and named
-    //    once, and no Save pending after (three rounds).
+    //    on every run, and no Save pending after (three rounds).
     for (const bool overLimit : {false, true}) {
         const std::string what = overLimit ? "an .EXT over the limit" : "a damaged .EXT";
         const fs::path ext = anlzFile(s, path, "EXT");
@@ -1027,6 +1027,14 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
             summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
             check(summary.analysesRead == 0 && summary.analysesUnchanged == 1,
                   "left out: " + what + ", round " + std::to_string(round) + ": skipped");
+            // Not read again while the set is unchanged, so named on every
+            // run until it is (fourth review, item 5).
+            bool named = false;
+            for (const std::string &line : summary.problems) {
+                named = named || line.find("EXT still left out") != std::string::npos;
+            }
+            check(summary.partsLeftOut == 1 && named,
+                  "left out: " + what + ", round " + std::to_string(round) + ": named again as still left out");
         }
         replaceFile(ext, extBytes);
     }
@@ -1093,6 +1101,168 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         replaceFile(ext, extBytes);
         summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
         check(summary.changedWhileRead == 0 && summary.analysesAdded == 1, "changed while read: kept on the next run");
+    }
+
+    // N6c (fourth review). Only the .DAT rewritten while the set is read:
+    //    the stamp does not cover the .DAT, so its sha is checked again
+    //    too, and the set is not kept as read.
+    {
+        domain::Track track = pick.track;
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        const StoredRow row = storeTrack(s, track, "dat-changed-while-read");
+        local::MetadataStore store(row.databasePath);
+        const fs::path dat = anlzFile(s, path, "DAT");
+        const std::string datBytes = readFile(dat);
+        const std::string otherDat = readFile(anlzFile(s, pick.other.analysisFile, "DAT"));
+        if (require(otherDat != datBytes, "changed while read: the two .DAT files differ")) {
+            local::AnalysisBackupOptions racing = options;
+            racing.afterSetRead = [&](const std::string &) { replaceFile(dat, otherDat); };
+            auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, racing, progress, cancel);
+            check(summary.changedWhileRead == 1 && summary.analysesAdded == 0,
+                  "changed while read: a .DAT rewritten alone is not kept (" + std::to_string(summary.changedWhileRead)
+                      + " changed, " + std::to_string(summary.analysesAdded) + " added)");
+            replaceFile(dat, datBytes);
+            summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            check(summary.changedWhileRead == 0 && summary.analysesAdded == 1,
+                  "changed while read: the .DAT case kept on the next run");
+        }
+    }
+
+    using Status = local::MetadataStore::AnalysisLookup::Status;
+    // Fourth review, item 2. A copy that moved, where the row has records
+    // of another copy too: its own record by its audio size, else refused
+    // as ambiguous; never the other copy's.
+    {
+        fs::create_directories(s.root / "Contents" / "size-a");
+        fs::create_directories(s.root / "Contents" / "size-b");
+        domain::Track a = pick.track;
+        a.filePath = pathToUtf8(s.root / "Contents" / "size-a" / "song.mp3");
+        a.catalogRows = {{local::AnalysisLibraryRekordbox, a.sourceId, {}, pick.track.analysisFile, 120.0}};
+        domain::Track b = a;
+        b.filePath = pathToUtf8(s.root / "Contents" / "size-b" / "song.mp3");
+        b.catalogRows = {{local::AnalysisLibraryRekordbox, pick.other.sourceId, {}, pick.other.analysisFile, 120.0}};
+        const StoredRow row = storeTrack(s, a, "moved-copies");
+        local::MetadataStore store(row.databasePath);
+        const std::vector<std::int64_t> ids{row.id, row.id};
+        const auto ofSet = [&](const local::MetadataStore::AnalysisLookup &lookup, const std::string &analyzePath) {
+            return lookup.status == found() && setOf(lookup.analysis) == setOnStick(s, analyzePath);
+        };
+
+        // Identical copies (no audio on the stick: both sizes unknown).
+        auto summary = local::backUpAnalyses(store, {a, b}, ids, s.root, options, progress, cancel);
+        check(summary.analysesAdded == 2, "moved: both copies kept");
+        const auto identical = store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3");
+        check(identical.status == Status::Ambiguous || ofSet(identical, pick.track.analysisFile),
+              "moved: a moved copy beside an identical one is refused or gets its own, never the other's");
+        check(identical.status == Status::Ambiguous && identical.error == "more than one copy; cannot tell which",
+              "moved: refused as ambiguous (" + identical.error + ")");
+
+        // Copies of different sizes.
+        std::ofstream(pathFromUtf8(a.filePath), std::ios::binary | std::ios::trunc) << std::string(1000, 'a');
+        std::ofstream(pathFromUtf8(b.filePath), std::ios::binary | std::ios::trunc) << std::string(2000, 'b');
+        summary = local::backUpAnalyses(store, {a, b}, ids, s.root, options, progress, cancel);
+        check(summary.analysesRead == 2, "moved: both copies read again, and take their sizes");
+        check(ofSet(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3", 1000),
+                    pick.track.analysisFile),
+              "moved: a moved copy gets its own record by its audio size");
+        check(ofSet(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3", 2000),
+                    pick.other.analysisFile),
+              "moved: and the other copy its own");
+        check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3", 3000).status
+                  == Status::Ambiguous,
+              "moved: a size neither copy has is refused");
+        check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3").status
+                  == Status::Ambiguous,
+              "moved: no size given, two copies: not guessed");
+
+        // A row whose records are all of one stick file: a move finds them.
+        domain::Track only = a;
+        only.filePath = pathToUtf8(s.root / "Contents" / "only" / "song.mp3");
+        const StoredRow onlyRow = storeTrack(s, only, "moved-one-copy");
+        local::MetadataStore onlyStore(onlyRow.databasePath);
+        local::backUpAnalyses(onlyStore, {only}, {onlyRow.id}, s.root, options, progress, cancel);
+        check(ofSet(onlyStore.analysisFor(onlyRow.id, local::AnalysisLibraryRekordbox, "Contents/Moved/song.mp3"),
+                    pick.track.analysisFile),
+              "moved: one copy only, moved: its record");
+    }
+
+    // Fourth review, item 4. Another spelling of one file (its case) keeps
+    // one history: skipped, nothing pending, no second stick file.
+    {
+        domain::Track track = pick.track;
+        track.filePath = pathToUtf8(s.root / "Contents" / "Spelled" / "Song.mp3");
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        const StoredRow row = storeTrack(s, track, "spelling");
+        local::MetadataStore store(row.databasePath);
+        auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        check(summary.analysesAdded == 1, "spelling: kept");
+        domain::Track other = track;
+        other.filePath = pathToUtf8(s.root / "contents" / "SPELLED" / "song.MP3");
+        summary = local::backUpAnalyses(store, {other}, {row.id}, s.root, counting, progress, cancel);
+        check(summary.tracksToKeep == 0, "spelling: another case of the same file: nothing pending");
+        summary = local::backUpAnalyses(store, {other}, {row.id}, s.root, options, progress, cancel);
+        check(summary.analysesRead == 0 && summary.analysesUnchanged == 1,
+              "spelling: and skipped (" + std::to_string(summary.analysesRead) + " read)");
+        check(sqlText(row.databasePath, "SELECT COUNT(DISTINCT stick_file) FROM analyses") == "1",
+              "spelling: one stick file in the store");
+    }
+
+    // Fourth review, item 3. A store with the analyses tables an earlier
+    // build of this branch made (no stick_file, no version of their own)
+    // opens, has them rebuilt, and a backup runs.
+    {
+        domain::Track track = pick.track;
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        const StoredRow row = storeTrack(s, track, "old-analysis-tables");
+        const std::string earlier = R"sql(
+            DROP TABLE IF EXISTS analysis_parts;
+            DROP TABLE IF EXISTS analyses;
+            DROP TABLE IF EXISTS beat_grid_tables_version;
+            CREATE TABLE analyses (
+                id INTEGER PRIMARY KEY,
+                track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+                library TEXT NOT NULL,
+                content_sha TEXT NOT NULL,
+                audio_bytes INTEGER NOT NULL DEFAULT 0,
+                row_tempo INTEGER,
+                engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
+                source_stamp TEXT NOT NULL DEFAULT '',
+                parts_not_kept TEXT NOT NULL DEFAULT '',
+                first_seen TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                seen_order INTEGER NOT NULL,
+                UNIQUE (track_id, library, content_sha, audio_bytes)
+            );
+            CREATE TABLE analysis_parts (
+                analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                sha TEXT NOT NULL,
+                file_bytes INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (analysis_id, name)
+            );
+            CREATE INDEX analyses_by_track ON analyses(track_id, library, seen_order);
+            CREATE INDEX analysis_parts_by_sha ON analysis_parts(sha);
+        )sql";
+        check(sqlExec(row.databasePath, earlier + "INSERT INTO analyses (track_id, library, content_sha, first_seen, "
+                                                  "last_seen, seen_order) VALUES (" + std::to_string(row.id)
+                                            + ", 'rekordbox', 'old', 'x', 'x', 1);"),
+              "old tables: the store has the tables of 4ff906556");
+        try {
+            local::MetadataStore store(row.databasePath);
+            auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            check(summary.analysesAdded == 1, "old tables: a backup runs and keeps the analysis");
+            summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            check(summary.analysesUnchanged == 1, "old tables: and the next run skips it");
+            check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox).status == found(),
+                  "old tables: it comes back");
+        } catch (const std::exception &e) {
+            check(false, std::string("old tables: the store does not open or run: ") + e.what());
+        }
+        check(sqlText(row.databasePath, "SELECT COUNT(*) FROM analyses WHERE content_sha = 'old'") == "0",
+              "old tables: the earlier build's records went with them");
+        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "1",
+              "old tables: the tables are at their version");
+        check(sqlText(row.databasePath, "SELECT version FROM schema_version") == "4", "old tables: the store at 4");
     }
 }
 
@@ -1614,6 +1784,24 @@ void engineCases(const fs::path &fixture)
         summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
         check(summary.analysesRead == 1 && summary.analysesAdded == 0,
               "engine run: an overview file touched is read again, and is no new record");
+
+        // N6b (fourth review). A row a save rewrites while the run reads
+        // it: checked again after the read, not kept as read, named, and
+        // kept on the next run.
+        local::AnalysisBackupOptions racing = options;
+        racing.afterSetRead = [&](const std::string &) {
+            sqlExec(engineDatabase(s), "UPDATE Track SET bpm = 134 WHERE id = " + std::to_string(id));
+        };
+        check(sqlExec(engineDatabase(s), "UPDATE Track SET bpm = 135 WHERE id = " + std::to_string(id)),
+              "engine run: a column changed again");
+        summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, racing, progress, cancel);
+        check(summary.changedWhileRead == 1 && summary.analysesAdded == 0 && !summary.problems.empty()
+                  && summary.problems.back().find("while it was read") != std::string::npos,
+              "engine run: a row changed while it was read is not kept (" + std::to_string(summary.changedWhileRead)
+                  + " changed, " + std::to_string(summary.analysesAdded) + " added)");
+        summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
+        check(summary.changedWhileRead == 0 && summary.analysesAdded == 1,
+              "engine run: and is kept on the next run");
     }
 }
 

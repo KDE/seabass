@@ -294,16 +294,22 @@ public:
     // its place.
     struct AnalysisLookup
     {
-        enum class Status { None, Found, Damaged };
+        enum class Status { None, Found, Damaged, Ambiguous };
         Status status = Status::None;
         BackedUpAnalysis analysis;
         std::string error;
     };
     // The newest record of `library` for the row: of the stick file
-    // `stickFile` (stickFileOf()) where the row has one of it, else the
-    // newest of any (the file moved, or `stickFile` is empty). Two files of
-    // one song are one row, and each gets its own back.
-    AnalysisLookup analysisFor(std::int64_t trackId, const std::string &library, const std::string &stickFile = {});
+    // `stickFile` (stickFileOf(); compared by normalizedPathKey) where the
+    // row has one of it. Otherwise (the file moved, or `stickFile` is
+    // empty): the newest record where all of the row's records are of one
+    // stick file; else, of the newest record of each stick file, the one
+    // whose audio size is `audioBytes` where exactly one is; else
+    // Ambiguous ("more than one copy; cannot tell which"), never another
+    // copy's analysis. Two files of one song are one row, and each gets
+    // its own back.
+    AnalysisLookup analysisFor(std::int64_t trackId, const std::string &library, const std::string &stickFile = {},
+                               std::uint64_t audioBytes = 0);
     // Every record of `library` for the row, the newest first, each Found
     // or Damaged.
     std::vector<AnalysisLookup> analysisHistory(std::int64_t trackId, const std::string &library);
@@ -324,6 +330,8 @@ public:
             std::uint64_t fileBytes = 0;
         };
         std::vector<Part> parts;
+        // The parts it left out (BackedUpAnalysis::partsNotKept).
+        std::vector<std::string> partsNotKept;
     };
     // By row, library and stick file (BackedUpAnalysis::stickFile): two
     // files of one song share a row and each is compared with its own.

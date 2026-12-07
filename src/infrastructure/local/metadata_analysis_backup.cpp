@@ -179,6 +179,21 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                     if (keptDat && keptDat->sha == shaOfFile(dat)) {
                         done.insert(row.format);
                         summary.analysesUnchanged++;
+                        // A part that could not be read when the set was
+                        // kept is not read again until the set's files
+                        // change (so a damaged .EXT does not keep a Save
+                        // pending), and named on every run until then. With
+                        // detailed waveforms on, every part the record left
+                        // out is one that could not be read; with them off,
+                        // the .EXT and .2EX are left out on purpose.
+                        if (options.detailedWaveforms) {
+                            for (const std::string &part : kept->partsNotKept) {
+                                summary.partsLeftOut++;
+                                note(who + ": " + part
+                                     + " still left out: it could not be read when the set was kept, and is read "
+                                       "again once the set's files change");
+                            }
+                        }
                         continue;
                     }
                 }
@@ -216,10 +231,11 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                         readHere.emplace(setKey, *analysis);
                     }
                 }
-                // A file left out is named on the run that reads it. Its
-                // stamp is kept all the same: the next run compares the same
-                // files and skips them, so a damaged .EXT does not keep a
-                // Save pending; one rewritten since is read again.
+                // A file left out is named on the run that reads it, and on
+                // every skipped run after (above). Its stamp is kept all the
+                // same: the next run compares the same files and skips them,
+                // so a damaged .EXT does not keep a Save pending; one
+                // rewritten since is read again.
                 for (const std::string &part : leftOut) {
                     summary.partsLeftOut++;
                     note(who + ": left out " + part);
@@ -249,6 +265,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 }
                 damagedRecord();
                 analysis = readEngineAnalysisForBackup(*engineRows, engineDir, id, audioBytes, &error);
+                if (options.afterSetRead) {
+                    options.afterSetRead(row.sourceId);
+                }
                 if (analysis) {
                     // Checked again, as a rekordbox set is: a row a save
                     // rewrote while it was read is kept next run.

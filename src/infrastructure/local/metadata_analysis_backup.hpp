@@ -33,10 +33,11 @@ struct AnalysisBackupOptions
     // store, writes nothing. What a scan asks, so a Save is there to press
     // when only analyses changed.
     bool countOnly = false;
-    // Called with a rekordbox or OneLibrary set's analysis path after the
-    // set is read and before it is checked again: a test changes the set
-    // there, as a save running at that moment would.
-    std::function<void(const std::string &analyzePath)> afterSetRead;
+    // Called after a rekordbox or OneLibrary set (with its analysis path)
+    // or an Engine row (with its id) is read and before it is checked
+    // again: a test changes it there, as a save running at that moment
+    // would.
+    std::function<void(const std::string &analyzePathOrEngineId)> afterSetRead;
 };
 
 struct AnalysisBackupSummary
