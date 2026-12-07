@@ -310,7 +310,12 @@ file's newest, exactly one has the file's audio size and its file is
 gone. Anything else (an identical copy of the same size, a copy still
 on the stick, a caller that does not say what the stick has) is refused
 as ambiguous ("more than one copy; cannot tell which"), never another
-copy's analysis. The same
+copy's analysis, with one exception the store cannot see: where the
+backed-up copy is gone and a byte-identical copy that was never backed
+up is still on the stick, that copy is taken for the moved one and gets
+the gone file's analysis (the same audio, so the same grid). The Restore
+page, when it stages these, must pass `present` built from the
+`stickFileOf()` keys of the stick's files. The same
 analysis seen again only becomes the newest again. A record kept while
 the audio's size was not known takes it on the first run that knows it.
 Parts are files named by the SHA-256 of their bytes (deflated, the

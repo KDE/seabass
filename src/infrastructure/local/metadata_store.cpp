@@ -1814,6 +1814,11 @@ void MetadataStore::AnalysisRun::dropUnnamedParts()
 void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysis &analysis,
                                      const std::string &sourceStamp)
 {
+    // Before any part is written: a newer Seabass's store gets none (its
+    // tables may not even be where this build would clear them up).
+    if (m_store.analysisTablesFromNewerBuild()) {
+        throw std::runtime_error(MetadataStore::NewerAnalysisTables);
+    }
     if (analysis.library.empty()) {
         throw std::runtime_error(std::string(Context) + ": an analysis of no library");
     }

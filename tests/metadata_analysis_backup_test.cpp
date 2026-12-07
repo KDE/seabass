@@ -1389,6 +1389,81 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox).status == found(),
               "newer tables: the record is still Found");
     }
+
+    // Sixth review, items 1 and 2. A newer Seabass's tables of another
+    // shape than this build's (version 3: the parts table renamed, an
+    // index dropped, a column dropped): opened without a table or index
+    // made on them, nothing swept, and no part written by add() either.
+    {
+        domain::Track track = pick.track;
+        track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, path, 120.0}};
+        const StoredRow row = storeTrack(s, track, "newer-analysis-shape");
+        fs::path analysisDir;
+        {
+            local::MetadataStore store(row.databasePath);
+            analysisDir = store.analysisDir();
+            check(local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel).analysesAdded == 1,
+                  "newer shape: kept by this build first");
+        }
+        const auto partFiles = [&]() {
+            std::vector<std::string> files;
+            std::error_code ec;
+            for (auto it = fs::recursive_directory_iterator(analysisDir, ec);
+                 !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (it->is_regular_file()) {
+                    files.push_back(pathToUtf8(it->path()));
+                }
+            }
+            std::sort(files.begin(), files.end());
+            return files;
+        };
+        check(sqlExec(row.databasePath, "ALTER TABLE analysis_parts RENAME TO analysis_parts_v3; "
+                                        "DROP INDEX analyses_by_track; "
+                                        "ALTER TABLE analyses DROP COLUMN parts_not_kept; "
+                                        "UPDATE beat_grid_tables_version SET version = 3;"),
+              "newer shape: the tables as a newer Seabass might have them");
+        const std::string schema = "SELECT type || ' ' || name FROM sqlite_master ORDER BY type, name";
+        const std::string schemaBefore = sqlText(row.databasePath, schema);
+        const std::string partsRows = "SELECT analysis_id, name, sha FROM analysis_parts_v3 ORDER BY analysis_id, name";
+        const std::string partRowsBefore = sqlText(row.databasePath, partsRows);
+        const std::vector<std::string> partsBefore = partFiles();
+        // Another set than the one kept: its parts would be new files.
+        std::string error;
+        const auto other = local::readAnlzAnalysisForBackup(s.pioneer, local::AnalysisLibraryRekordbox,
+                                                            pick.other.analysisFile, 0, &error, true, nullptr);
+        require(other.has_value(), "newer shape: another set read: " + error);
+        try {
+            local::MetadataStore store(row.databasePath);
+            check(store.analysisTablesFromNewerBuild(), "newer shape: seen as a newer Seabass's");
+            if (other) {
+                std::string said;
+                try {
+                    store.storeAnalysis(row.id, *other);
+                } catch (const std::exception &e) {
+                    said = e.what();
+                }
+                check(said.find("made by a newer Seabass") != std::string::npos,
+                      "newer shape: keeping an analysis is refused (" + said + ")");
+            }
+            check(partFiles() == partsBefore, "newer shape: and no part file is written for it");
+            int swept = -1;
+            try {
+                swept = store.sweepAnalysisParts(std::chrono::seconds(0));
+            } catch (const std::exception &e) {
+                check(false, std::string("newer shape: the sweep ran on the tables: ") + e.what());
+            }
+            check(swept == 0, "newer shape: the sweep takes nothing");
+        } catch (const std::exception &e) {
+            check(false, std::string("newer shape: the store does not open: ") + e.what());
+        }
+        check(sqlText(row.databasePath, schema) == schemaBefore,
+              "newer shape: no table or index made on them (" + sqlText(row.databasePath, schema) + ")");
+        check(sqlText(row.databasePath, partsRows) == partRowsBefore && !partRowsBefore.empty(),
+              "newer shape: the parts' rows untouched");
+        check(partFiles() == partsBefore, "newer shape: every part file still there, none added");
+        check(sqlText(row.databasePath, "SELECT version FROM beat_grid_tables_version") == "3",
+              "newer shape: still at 3");
+    }
 }
 
 // backUpAnalyses(): a track whose OneLibrary row names other analysis

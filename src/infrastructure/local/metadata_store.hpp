@@ -315,7 +315,13 @@ public:
     // - else, of the newest record of each stick file, exactly one has
     //   `audioBytes` as its audio size, and its file is gone from the stick.
     // Otherwise (no `present` given included) Ambiguous: "more than one
-    // copy; cannot tell which", never another copy's analysis.
+    // copy; cannot tell which", never another copy's analysis, with one
+    // exception it cannot see: where the backed-up copy is gone and a
+    // byte-identical copy that was never backed up is still on the stick,
+    // that copy is taken for the moved one and gets the gone file's
+    // analysis (the same audio, so the same grid). A caller (the Restore
+    // page, when it stages these) builds `present` from the stickFileOf()
+    // keys of the stick's files.
     // With `stickFile` empty (no file in mind): the newest record where
     // they are all of one stick file, else the one copy of `audioBytes`,
     // else Ambiguous. Two files of one song are one row, and each gets its
