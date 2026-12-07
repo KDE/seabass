@@ -78,6 +78,23 @@ bool waitFor(const std::function<bool()> &done, int ms = 20000)
     return true;
 }
 
+// A scratch stick removed once nothing holds it. A controller that goes
+// away does not wait for the read it started (aControllerGoingAwayDoesNot-
+// Wait), and Windows removes no file that read still has open: under load
+// the uncaught "being used by another process" ended the whole test
+// (mix_fit_controller_test in the Windows full runs). Asked again until
+// the read is done, and a stick still held after that is a failure.
+void removeStick(const fs::path &root)
+{
+    std::error_code ec;
+    const bool removed = waitFor([&] {
+        ec.clear();
+        fs::remove_all(root, ec);
+        return !ec;
+    });
+    check(removed, "the scratch stick is let go: " + ec.message());
+}
+
 std::string writeFile(const fs::path &p, const std::string &data)
 {
     fs::create_directories(p.parent_path());
@@ -122,7 +139,7 @@ Stick makeStick(const std::string &name, int count = 5)
 {
     Stick stick;
     stick.root = seabass::testing::scratchRoot() / name;
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
     for (int i = 0; i < count; ++i) {
         const std::string file =
             writeFile(stick.root / "Contents" / ("track" + std::to_string(i) + ".mp3"), "audio " + std::to_string(i));
@@ -222,7 +239,7 @@ void nothingIsReadBeforeThePanelAsks(Fixture &f)
     controller.activate();
     check(waitFor([&] { return controller.ready(); }), "read once it is");
     check(controller.measuredCount() == 1, "and what it holds counted");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 void thePassMeasuresAndKeeps(Fixture &f)
@@ -264,7 +281,7 @@ void thePassMeasuresAndKeeps(Fixture &f)
     } catch (const std::exception &) {
         check(false, "the stick write lock is free when the pass has ended");
     }
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 void listeningWaitsForTheCacheAndTheStick(Fixture &f)
@@ -317,7 +334,7 @@ void listeningWaitsForTheCacheAndTheStick(Fixture &f)
         unavailable.listen();
         check(!unavailable.busy(), "and no pass");
     }
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 void aSecondPassIsRefused(Fixture &f)
@@ -336,8 +353,8 @@ void aSecondPassIsRefused(Fixture &f)
     second->listen();
     check(second->busy(), "the second may run now");
     check(waitFor([&] { return !second->busy(); }), "and ends");
-    fs::remove_all(one.root);
-    fs::remove_all(two.root);
+    removeStick(one.root);
+    removeStick(two.root);
 }
 
 // A cancel leaves the pass busy, stopping, until its workers have
@@ -369,7 +386,7 @@ void aCancelKeepsWhatWasDone(Fixture &f)
     waitFor([&] { return quiet.elapsed() > 500; }, 1000);
     check(readFile(stick.cacheFile()) == written && fs::last_write_time(stick.cacheFile()) == writtenAt,
           "nothing written after busy went false");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // Tracks fail to read first, then the stick is heard to go: none of them
@@ -404,7 +421,7 @@ void aPulledStickEndsThePass(Fixture &f)
     check(controller->problem().contains(QStringLiteral("removed")), "and says why: " + controller->problem().toStdString());
     check(controller->unreadableCount() == 0, "what failed as the stick went is not counted unreadable");
     check(!fs::exists(stick.cacheFile()), "no save after the stick went");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 void aFailedSaveEndsThePass(Fixture &f)
@@ -422,7 +439,7 @@ void aFailedSaveEndsThePass(Fixture &f)
     check(controller->problem().contains(QStringLiteral("could not be written")),
           "and says the stick was not written: " + controller->problem().toStdString());
     check(listened == 1, "no track decoded after the first save failed: " + std::to_string(listened));
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 void savesAreSpaced(Fixture &f)
@@ -442,7 +459,7 @@ void savesAreSpaced(Fixture &f)
         // Four measured (one has no grid): with no interval a save after
         // each and one at the end; with an hour's, the end's alone.
         check(saves == expected, "saves: " + std::to_string(saves) + ", expected " + std::to_string(expected));
-        fs::remove_all(stick.root);
+        removeStick(stick.root);
     }
 }
 
@@ -458,7 +475,7 @@ void gridsThatCannotBeReadEndThePass(Fixture &f)
     check(controller->problem().contains(QStringLiteral("beat grids could not be read")),
           "and says why: " + controller->problem().toStdString());
     check(controller->noGridCount() == 0, "no track is taken to have no grid");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // A controller going away does not wait for its pass: it ends on its own,
@@ -496,7 +513,7 @@ void aControllerGoingAwayDoesNotWait(Fixture &f)
     check(!fs::exists(stick.cacheFile()), "with no final save");
     check(writesWhenEnded == 0,
           "the window told it ended after its hold was given back (writes then: " + std::to_string(writesWhenEnded) + ")");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // Another stick at the same mount: nothing of the first is kept, and its
@@ -515,7 +532,7 @@ void anotherStickAtTheSameMount(Fixture &f)
     check(controller->progressDone() == 0 && controller->progressTotal() == 0, "and no progress of the old pass");
     check(waitFor([&] { return !controller->busy(); }), "the old pass ends");
     check(controller->problem().isEmpty(), "with nothing said of it here");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // A file changed while it was decoded is not stored as measured: what was
@@ -534,7 +551,7 @@ void aFileChangedDuringItsDecodeIsNotKept(Fixture &f)
     const seabass::infrastructure::local::MixCache cache(seabass::pathToUtf8(stick.root));
     check(!cache.lookup(stick.candidates[0].filePath).has_value(), "the changed file is not kept");
     check(cache.lookup(stick.candidates[1].filePath).has_value(), "the other is");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // The pass books a track's memory, its peak included, before the decoder
@@ -584,7 +601,7 @@ void noLibraryIdIsRefused(Fixture &f)
     check(!controller->busy() && controller->problem().contains(QStringLiteral("cannot be held")),
           "refused without a library id: " + controller->problem().toStdString());
     check(!f.registry->anyWriting(), "nothing held");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // Another stick mounted where the scanned one was, before a rescan: the
@@ -614,7 +631,7 @@ void anotherStickThanTheScannedOneIsRefused(Fixture &f)
     check(controller->busy(), "the scanned stick: listened to");
     check(waitFor([&] { return !controller->busy(); }), "and it ends");
     EditSessionRegistry::setStickIdentityProbeForTesting({});
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // Another stick operation taking the library's hold after listen()'s
@@ -637,7 +654,7 @@ void aHeldInProcessRefusalStaysSilentHere(Fixture &f)
     check(!controller->busy(), "no pass");
     check(controller->problem().isEmpty(), "nothing said here: " + controller->problem().toStdString());
     check(!f.registry->anyWriting(), "nothing held");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // A pulled stick whose mount folder stays behind, empty, with no event
@@ -657,7 +674,7 @@ void aMountFolderLeftBehindIsNoStick(Fixture &f)
     check(!fs::exists(stick.root / "Seabass"), "nothing written where the stick was");
     check(controller->problem().contains(QStringLiteral("removed")), "said as a pulled stick: "
                                                                           + controller->problem().toStdString());
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // A track whose grid the library has but could not give (its data
@@ -681,7 +698,7 @@ void aGridThatCannotBeReadIsUnreadable(Fixture &f)
     check(controller->unreadableCount() == 1 && controller->noGridCount() == 0,
           "one could not be read (" + std::to_string(controller->unreadableCount()) + "), none without a grid ("
               + std::to_string(controller->noGridCount()) + ")");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 // An Engine library without its database is a library that cannot be
@@ -689,7 +706,7 @@ void aGridThatCannotBeReadIsUnreadable(Fixture &f)
 void anEngineLibraryWithoutItsDatabaseIsUnreadable()
 {
     const fs::path root = seabass::testing::scratchRoot() / "seabass_mix_fit_controller_no_database";
-    fs::remove_all(root);
+    removeStick(root);
     fs::create_directories(root / "Engine Library" / "Database2");
     MixFitController::Library library;
     library.format = "engine";
@@ -707,7 +724,7 @@ void anEngineLibraryWithoutItsDatabaseIsUnreadable()
     std::vector<std::string> unreadable;
     const auto read = seabass::infrastructure::engine::readBeatGrids(library.libraryPath, {"1"}, {}, &error, &unreadable);
     check(read.empty() && !error.empty() && unreadable.empty(), "the reader: no database is an error (" + error + ")");
-    fs::remove_all(root);
+    removeStick(root);
 }
 
 // The window learns a pass runs, to ask before it closes; and the time is
@@ -738,7 +755,7 @@ void theWindowKnowsAPassRuns(Fixture &f)
     check(controller->stopping(), "cancelled from the window");
     check(waitFor([&] { return !controller->busy(); }), "and it ends");
     check(!passes->running(), "none runs after");
-    fs::remove_all(stick.root);
+    removeStick(stick.root);
 }
 
 int main(int argc, char **argv)
