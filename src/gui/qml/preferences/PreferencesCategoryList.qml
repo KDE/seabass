@@ -7,8 +7,9 @@ import QtQuick.Controls
 import SeabassGui
 
 // The categories of Preferences: a column down the left, or in a narrow
-// window (compact) a row of chips on top that wraps where it must. A row
-// looks like a playlist in Browse Library (PlaylistRowDelegate).
+// window (compact) a row of chips on top that wraps where it must. The
+// entries are the home screen's (HomeRail), so a chosen category looks like
+// a chosen tool there, and the accent frame says the keyboard is here.
 //
 // The current row is the list's one tab stop, and Up and Down move to the
 // next and show it. The rows take the focus themselves, so a screen reader
@@ -30,14 +31,33 @@ Item {
     Accessible.role: Accessible.List
     Accessible.name: "Categories"
 
-    function pickRow(index, reason) {
+    function pickRow(index, clicked) {
         if (index < 0 || index >= root.categories.length) {
             return;
         }
+        const row = rows.itemAt(index);
+        row.clicked = clicked;
         // Before the switch: a number still being typed in a spin box is
         // taken when the box loses the focus.
-        rows.itemAt(index).forceActiveFocus(reason);
+        row.forceActiveFocus(clicked ? Qt.MouseFocusReason : Qt.TabFocusReason);
         root.picked(root.categories[index]);
+    }
+    // The same without a switch: the focus to the current row and back.
+    function takeTypedNumber() {
+        const item = root.Window.window ? root.Window.window.activeFocusItem : null;
+        const row = rows.itemAt(root.categories.indexOf(root.current));
+        if (item !== null && row !== null && item !== row) {
+            row.forceActiveFocus();
+            item.forceActiveFocus(item.focusReason ?? Qt.OtherFocusReason);
+        }
+    }
+
+    // A chip is as wide as its name in the chosen one's weight, so choosing
+    // one moves none of the others.
+    FontMetrics {
+        id: chosenMetrics
+        font.pointSize: Theme.fontNormal
+        font.weight: Font.DemiBold
     }
 
     Flow {
@@ -49,61 +69,54 @@ Item {
             id: rows
             model: root.categories
 
-            delegate: Rectangle {
+            delegate: HomeRail.RailEntry {
                 id: row
                 required property int index
                 required property var modelData
-                readonly property bool isCurrent: modelData === root.current
                 readonly property bool changed: root.isChanged(modelData)
+                // Has the focus from a click, which gets no frame. Until the
+                // row loses `focus`, not activeFocus: that one also goes
+                // while another window is in front.
+                property bool clicked: false
+                onFocusChanged: if (!focus) row.clicked = false
 
                 objectName: "preferencesCategory:" + modelData.key
-                width: root.compact ? Math.min(implicitWidth, flow.width) : flow.width
-                height: Math.max(Theme.compactControlHeight, name.implicitHeight + Theme.tightSpacing)
-                // The mark's room on both sides, so the name stands in the
-                // middle of a chip and does not move when the mark comes.
-                implicitWidth: Math.ceil(name.implicitWidth) + 2 * (Theme.crumbTextInset + mark.width)
-                radius: Theme.cornerRadius
-                color: pointer.pressed || row.activeFocus ? Theme.rowPressed
-                    : hover.hovered ? Theme.rowHover
-                    : index % 2 === 0 || root.compact ? Theme.rowEven : Theme.rowOdd
-                border.color: row.isCurrent ? Theme.accent : root.compact ? Theme.border : "transparent"
-                border.width: row.isCurrent ? 2 : root.compact ? 1 : 0
+                text: modelData.title
+                fontSize: Theme.fontNormal
+                verticalPadding: Theme.crumbTextInset
+                compact: root.compact
+                columnWidth: root.compact
+                    ? Math.min(flow.width, Math.ceil(chosenMetrics.advanceWidth(modelData.title)) + 2
+                                           + 2 * Theme.crumbTextInset + mark.width)
+                    : flow.width
+                selected: modelData === root.current
+                hasCursor: row.activeFocus && !row.clicked
+                onActivated: root.pickRow(row.index, true)
 
                 // Qt refuses to take this from the row that has the focus.
-                activeFocusOnTab: row.isCurrent || row.activeFocus
+                activeFocusOnTab: row.selected || row.activeFocus
                 Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.title
-                Accessible.description: row.changed ? "Has changed settings" : ""
+                Accessible.description: row.changed ? mark.meaning : ""
                 Accessible.focusable: true
                 Accessible.selectable: true
-                Accessible.selected: row.isCurrent
-                Accessible.onPressAction: root.pickRow(row.index, Qt.OtherFocusReason)
+                Accessible.selected: row.selected
 
                 Keys.onPressed: event => {
                     const back = event.key === Qt.Key_Up || (root.compact && event.key === Qt.Key_Left);
                     const on = event.key === Qt.Key_Down || (root.compact && event.key === Qt.Key_Right);
                     if (back || on) {
-                        root.pickRow(row.index + (on ? 1 : -1), Qt.TabFocusReason);
+                        row.clicked = false;
+                        root.pickRow(row.index + (on ? 1 : -1), false);
                         event.accepted = true;
                     }
                 }
 
-                Label {
-                    id: name
-                    objectName: "preferencesCategoryName"
-                    anchors.left: parent.left
-                    anchors.leftMargin: Theme.crumbTextInset + (root.compact ? mark.width : 0)
-                    anchors.right: mark.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: row.modelData.title
-                    color: Theme.text
-                    elide: Text.ElideRight
-                }
                 Rectangle {
                     id: mark
                     objectName: "preferencesCategoryChanged"
+                    readonly property string meaning: "Changed since you opened Preferences"
                     anchors.right: parent.right
-                    anchors.rightMargin: Theme.crumbTextInset
+                    anchors.rightMargin: Theme.crumbTextInset / 2
                     anchors.verticalCenter: parent.verticalCenter
                     width: Theme.scaled(6)
                     height: width
@@ -113,13 +126,8 @@ Item {
                 }
 
                 HoverHandler { id: hover }
-                MouseArea {
-                    id: pointer
-                    anchors.fill: parent
-                    onClicked: root.pickRow(row.index, Qt.MouseFocusReason)
-                }
                 ToolTip.visible: hover.hovered && row.changed
-                ToolTip.text: "Has changed settings"
+                ToolTip.text: mark.meaning
             }
         }
     }

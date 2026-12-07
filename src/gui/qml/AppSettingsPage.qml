@@ -104,6 +104,8 @@ Page {
         root.leaveTo(() => root.StackView.view.pop());
     }
     function leaveTo(leave) {
+        // A number still being typed is a change too.
+        categoryList.takeTypedNumber();
         const count = changedSettings().length;
         if (count === 0) {
             leave();

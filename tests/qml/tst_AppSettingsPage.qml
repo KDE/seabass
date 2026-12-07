@@ -65,11 +65,27 @@ TestCase {
         verify(waitForPolish(testCase.Window.window), "laid out");
     }
 
+    // Experimental features on, where the build has them: without them
+    // (SEABASS_EXPERIMENTAL off) Analysis and the sync switches are not there.
+    function experimentalOn() {
+        if (settings.experimentalBuildSupported) {
+            settings.experimentalFeaturesEnabled = true;
+        }
+        return settings.experimentalBuildSupported;
+    }
+    function needExperimental() {
+        if (!experimentalOn()) {
+            skip("a build without experimental features");
+        }
+    }
+
     function init() {
         // The "Full stick backups" group is not gated any more (the feature
         // graduated on 2026-09-17); the long path must elide with the flag
         // off, the state most users are in.
-        settings.experimentalFeaturesEnabled = false;
+        if (settings.experimentalBuildSupported) {
+            settings.experimentalFeaturesEnabled = false;
+        }
         settings.stickBackupDirectory = longPath;
         // Kept between pages while the app runs, so between tests too.
         PreferencesCategories.last = "";
@@ -163,7 +179,7 @@ TestCase {
     // words with no dash, with the line that says what they do.
     function test_the_sync_analysis_boxes_toggle_the_settings() {
         // Experimental: the boxes are there only with the setting on.
-        settings.experimentalFeaturesEnabled = true;
+        needExperimental();
         settings.copyBeatGridsOnSync = false;
         settings.copyWaveformsOnSync = false;
         const page = make(900, 700, "cuesAndGrids");
@@ -208,7 +224,7 @@ TestCase {
     // policy every workflow reads is off whatever is stored; the stored
     // choice stays, and comes back with Experimental on.
     function test_the_sync_analysis_switches_are_experimental() {
-        settings.experimentalFeaturesEnabled = true;
+        needExperimental();
         settings.copyBeatGridsOnSync = true;
         settings.copyWaveformsOnSync = true;
         compare(JSON.stringify(controllerFixture.syncAnalysisInForce()), JSON.stringify([true, true]));
@@ -266,7 +282,7 @@ TestCase {
     // and the buttons follow the setting. Experimental: hidden with it
     // off, the choice kept.
     function test_the_analysis_tempo_range_buttons_choose_the_range() {
-        settings.experimentalFeaturesEnabled = true;
+        needExperimental();
         settings.analysisTempoRange = "70-180";
         const page = make(900, 700, "analysis");
         const setting = findChild(page, "analysisTempoRangeSetting");
@@ -320,7 +336,7 @@ TestCase {
         compare(cleared[data.key], false, "stored as music/" + data.key);
         controllerFixture.storeRawSetting("music/" + data.key, before);
 
-        settings.experimentalFeaturesEnabled = true;
+        needExperimental();
         settings[data.key] = false;
         const page = make(900, 700, "analysis");
         const setting = findChild(page, "analysisGridSetting");
@@ -459,12 +475,12 @@ TestCase {
         // Every category at the app's own size and in narrow windows. In a
         // window of their own: the test's is smaller, and an item wider
         // than its window is clipped by it.
-        settings.experimentalFeaturesEnabled = true;
+        experimentalOn();
         for (const size of [{w: 1100, h: 720}, {w: 700, h: 520}, {w: 500, h: 600}, {w: 400, h: 600}]) {
             const window = createTemporaryObject(windowComponent, testCase, {width: size.w, height: size.h});
             tryVerify(() => window.visible && window.contentItem.width === size.w, 5000);
             const page = window.page;
-            for (const category of ["display", "cuesAndGrids", "analysis", "system"]) {
+            for (const category of page.categories.map(c => c.key)) {
                 PreferencesCategories.last = category;
                 verify(waitForPolish(window), "laid out");
                 wait(100);
@@ -811,15 +827,15 @@ TestCase {
         {key: "compareAudioSeconds", category: "cuesAndGrids", control: "compareAudioSpin"},
         {key: "ignoreCuesAtStart", category: "cuesAndGrids", control: "ignoreCuesAtStartCheck", box: true},
         {key: "correctMp3CueTiming", category: "cuesAndGrids", control: "correctMp3CueTimingCheck", box: true},
-        {key: "copyBeatGridsOnSync", category: "cuesAndGrids", control: "copyBeatGridsOnSyncCheck", box: true},
-        {key: "copyWaveformsOnSync", category: "cuesAndGrids", control: "copyWaveformsOnSyncCheck", box: true},
+        {key: "copyBeatGridsOnSync", category: "cuesAndGrids", control: "copyBeatGridsOnSyncCheck", box: true, experimental: true},
+        {key: "copyWaveformsOnSync", category: "cuesAndGrids", control: "copyWaveformsOnSyncCheck", box: true, experimental: true},
         {key: "analysisTempoRange", category: "analysis", control: "analysisTempoRange_70-180"},
         {key: "analysisPreferWholeBpm", category: "analysis", control: "analysisPreferWholeBpmCheck", box: true},
         {key: "analysisStaticGridsOnly", category: "analysis", control: "analysisStaticGridsOnlyCheck", box: true},
         {key: "seabassHomeDirectory", category: "system", control: "seabassHomeValue"},
         {key: "stickBackupDirectory", category: "system", control: "backupPathLabel"},
         // Not clicked: its click takes Analysis away (see below for that).
-        {key: "experimentalFeaturesEnabled", category: "system", control: "experimentalFeaturesCheck"},
+        {key: "experimentalFeaturesEnabled", category: "system", control: "experimentalFeaturesCheck", experimental: true},
         {key: "automatic", category: "system", control: "automaticUpdateCheck", update: true},
         {key: "includeTesting", category: "system", control: "includeTestingUpdates", update: true},
         {key: "", category: "system", control: "checkForUpdatesNow"},
@@ -833,7 +849,7 @@ TestCase {
         "homeGroupKeys", "experimentalBuildSupported"]
 
     function test_every_setting_is_in_its_category() {
-        settings.experimentalFeaturesEnabled = true;
+        experimentalOn();
         const checker = createTemporaryObject(stableCheckerComponent, testCase, {testingOptionRevealed: true});
         const page = make(900, 700, "", checker);
         for (const category of page.categories) {
@@ -851,10 +867,13 @@ TestCase {
             }
         }
         for (const setting of everySetting) {
+            if (!settings.experimentalBuildSupported && setting.category === "analysis") {
+                continue;
+            }
             show(page, setting.category);
             const control = findChild(page, setting.control);
             verify(control !== null, setting.control + " exists");
-            if (setting.hidden) {
+            if (setting.hidden || (setting.experimental && !settings.experimentalBuildSupported)) {
                 compare(control.visible, false);
                 continue;
             }
@@ -877,21 +896,31 @@ TestCase {
 
     // Four names, and the one place they come from.
     function test_the_categories_and_the_selected_one() {
-        settings.experimentalFeaturesEnabled = true;
+        experimentalOn();
         const page = make(900, 700);
-        compare(page.categories.map(c => c.title).join(", "), "Display, Cues & Grids, Analysis, System");
+        compare(page.categories.map(c => c.title).join(", "),
+                settings.experimentalBuildSupported ? "Display, Cues & Grids, Analysis, System" : "Display, Cues & Grids, System");
         for (const picked of page.categories) {
             show(page, picked.key);
+            // Off the list: the row under the pointer is shaded. Over the
+            // row first: a click that no move came before leaves a MouseArea
+            // hovered.
+            mouseMove(row(page, picked.key));
+            mouseMove(page, page.width - 5, page.height - 5);
             for (const category of page.categories) {
                 const item = row(page, category.key);
                 const isPicked = category === picked;
-                compare(findChild(item, "preferencesCategoryName").text, category.title);
+                compare(findChild(item, "railText").text, category.title);
                 compare(item.Accessible.role, Accessible.ListItem);
                 compare(item.Accessible.name, category.title);
                 compare(item.Accessible.selected, isPicked);
-                // As the selected playlist in Browse Library.
-                compare(item.border.width, isPicked ? 2 : 0);
-                verify(!isPicked || Qt.colorEqual(item.border.color, Theme.accent));
+                // As the chosen tool in the home screen's rail.
+                const pill = findChild(item, "railPill");
+                tryVerify(() => isPicked ? Qt.colorEqual(pill.color, Theme.groupBackground) : pill.color.a === 0, 2000,
+                          "the pill of " + category.key);
+                compare(findChild(item, "railAccentBar").visible, isPicked);
+                compare(findChild(item, "railText").font.weight, isPicked ? Font.DemiBold : Font.Normal);
+                compare(findChild(item, "railCursor").visible, false, "a click gives no frame");
                 compare(category.visible, isPicked, "only the picked one's settings are shown");
             }
         }
@@ -908,6 +937,7 @@ TestCase {
         verify(!mark("display") && !mark("cuesAndGrids") && !mark("system"), "nothing changed yet");
         mouseClick(findChild(s.page, "showPlayCountCheckBox"));
         verify(mark("display") && !mark("cuesAndGrids"), "marked where the change is");
+        compare(row(s.page, "display").Accessible.description, "Changed since you opened Preferences");
         show(s.page, "cuesAndGrids");
         compare(dialog.visible, false, "a switch asks nothing");
         compare(settings.showPlayCount, true, "and loses nothing");
@@ -943,10 +973,43 @@ TestCase {
         settings.exactMatchSeconds = 2;
     }
 
-    function test_analysis_comes_and_goes_with_experimental_features() {
-        if (!settings.experimentalBuildSupported) {
-            skip("a build without experimental features");
+    // And it is asked about: on Escape, and for the header's buttons.
+    function test_leaving_asks_about_a_number_being_typed_data() {
+        return [{tag: "Escape"}, {tag: "header button"}];
+    }
+    function test_leaving_asks_about_a_number_being_typed(data) {
+        settings.compareAudioSeconds = 10;
+        settings.exactMatchSeconds = 2;
+        const s = pushed();
+        show(s.page, "cuesAndGrids");
+        const field = findChild(s.page, "exactMatchSpin").contentItem;
+        field.forceActiveFocus();
+        field.selectAll();
+        keyClick(Qt.Key_4);
+        const typingIn = testCase.Window.window.activeFocusItem;
+        let left = 0;
+        if (data.tag === "Escape") {
+            keyClick(Qt.Key_Escape);
+        } else {
+            s.page.leaveTo(() => { left += 1; });
         }
+        const dialog = findChild(s.page, "changedOnLeaveDialog");
+        tryCompare(dialog, "opened", true);
+        compare(s.stack.depth, 2);
+        compare(left, 0, "not left before the answer");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(testCase.Window.window.activeFocusItem, typingIn, "staying, the field has the focus again");
+        s.page.leaveTo(() => { left += 1; });
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "discardButton").clicked();
+        tryVerify(() => left === 1);
+        compare(settings.exactMatchSeconds, 2, "Reset undoes the typed number");
+    }
+
+    function test_analysis_comes_and_goes_with_experimental_features() {
+        needExperimental();
+        settings.experimentalFeaturesEnabled = false;
         const page = make(900, 700, "system");
         const keys = () => page.categories.map(c => c.key).join();
         compare(keys(), "display,cuesAndGrids,system");
@@ -966,6 +1029,7 @@ TestCase {
     // At the app's own size, without scrolling, the box about test versions
     // above it too.
     function test_the_experimental_toggle_is_in_view() {
+        needExperimental();
         const checker = createTemporaryObject(stableCheckerComponent, testCase, {testingOptionRevealed: true});
         const page = make(1100, 720, "system", checker);
         const scroll = findChild(page, "settingsScroll");
@@ -976,45 +1040,58 @@ TestCase {
     }
 
     function test_the_last_category_is_remembered() {
-        settings.experimentalFeaturesEnabled = true;
         const first = make(900, 700);
         compare(first.currentCategory.key, "display", "the first one to begin with");
-        show(first, "analysis");
+        show(first, "cuesAndGrids");
         first.destroy();
-        const second = make(900, 700);
-        compare(second.currentCategory.key, "analysis", "a new page opens where the last one was");
+        compare(make(900, 700).currentCategory.key, "cuesAndGrids", "a new page opens where the last one was");
+    }
+
+    function test_a_remembered_analysis_that_is_gone_leaves_no_empty_page() {
+        needExperimental();
+        const open = make(900, 700, "analysis");
         // Gone under an open page, and before the next one opens.
         settings.experimentalFeaturesEnabled = false;
-        for (const page of [second, make(900, 700)]) {
-            compare(page.currentCategory.key, "display", "Analysis is gone: the first one, not an empty page");
+        for (const page of [open, make(900, 700)]) {
+            compare(page.currentCategory.key, "display", "the first one, not an empty page");
             compare(findChild(page, "showPlayCountCheckBox").visible, true);
-            verify(row(page, "display").isCurrent);
+            verify(row(page, "display").selected);
         }
     }
 
     function test_the_keyboard_changes_the_category() {
-        settings.experimentalFeaturesEnabled = true;
+        experimentalOn();
         const page = make(900, 700);
         const window = testCase.Window.window;
         const inList = () => window.activeFocusItem === row(page, page.currentCategory.key);
+        const framed = () => page.categories.filter(c => findChild(row(page, c.key), "railCursor").visible)
+            .map(c => c.key).join();
         // From the page's own start, Tab until the list has the focus.
         page.forceActiveFocus();
         for (let i = 0; i < 10 && !inList(); ++i) {
             keyClick(Qt.Key_Tab);
         }
         verify(inList(), "Tab reaches the list");
-        for (const key of ["cuesAndGrids", "analysis", "system", "system"]) {
+        compare(framed(), "display", "the frame says the keyboard is here");
+        const keys = page.categories.map(c => c.key);
+        for (const key of keys.slice(1).concat("system")) {
             keyClick(Qt.Key_Down);
             compare(page.currentCategory.key, key, "Down, and it stops at the last");
             verify(inList(), "the focus goes along");
+            compare(framed(), key, "and the frame");
         }
-        for (const key of ["analysis", "cuesAndGrids", "display", "display"]) {
+        for (const key of keys.slice(0, -1).reverse().concat("display")) {
             keyClick(Qt.Key_Up);
             compare(page.currentCategory.key, key, "Up, and it stops at the first");
             verify(inList());
         }
+        show(page, "display");
+        verify(inList());
+        compare(framed(), "", "a click has the focus too, without the frame");
         keyClick(Qt.Key_Down);
+        compare(framed(), "cuesAndGrids", "the next key shows it again");
         keyClick(Qt.Key_Tab);
+        compare(framed(), "");
         let item = window.activeFocusItem;
         while (item !== null && item !== page.currentCategory) {
             item = item.parent;
@@ -1042,7 +1119,7 @@ TestCase {
         return [1100, 750, 700, 620, 500, 400].map(w => ({tag: "" + w, w: w}));
     }
     function test_nothing_is_cut_off_or_overlaps(data) {
-        settings.experimentalFeaturesEnabled = true;
+        experimentalOn();
         const checker = createTemporaryObject(stableCheckerComponent, testCase, {testingOptionRevealed: true,
             updateAvailable: true, message: "Seabass 0.8.1 (stable) is available. You have 0.8.0."});
         const page = make(data.w, 600, "", checker);
@@ -1056,7 +1133,7 @@ TestCase {
         const rows = page.categories.map(c => row(page, c.key));
         for (const item of rows) {
             verify(box(item).left >= 0 && box(item).right <= page.width, "a whole row");
-            compare(findChild(item, "preferencesCategoryName").truncated, false, "a whole name");
+            compare(findChild(item, "railText").truncated, false, "a whole name");
             for (const other of rows) {
                 verify(item === other || apart(box(item), box(other)), "rows apart");
             }

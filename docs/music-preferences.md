@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# The Music preferences, and what they reach
+# The Cues & Grids preferences, and what they reach
 
 Three settings under *Preferences -> Cues & Grids* decide what Seabass treats as
 the same recording, and what it treats as a cue. They are the first

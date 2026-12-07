@@ -442,7 +442,8 @@ FocusScope {
     // DemiBold text, the accent bar at its left edge and an accent icon,
     // stick and tool alike (the stick used to get only the pill, and read
     // as less selected than the tool beside it; Sebastian, 2026-09-28).
-    // The rest are muted and shade on hover.
+    // The rest are muted and shade on hover. Preferences' categories are
+    // entries too (PreferencesCategoryList), without an icon.
     component RailEntry: Item {
         id: entry
         property string text
@@ -517,7 +518,7 @@ FocusScope {
             }
             SeabassIcon {
                 objectName: "railIcon"
-                visible: !entry.isStick
+                visible: !entry.isStick && entry.iconName.length > 0
                 iconName: entry.iconName
                 size: Math.round(name.fontInfo.pixelSize * 1.4)
                 color: entry.selected ? Theme.accent : Theme.textMuted

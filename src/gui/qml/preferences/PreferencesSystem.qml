@@ -247,7 +247,7 @@ PreferencesCategory {
     // The things most people never need.
     ColumnLayout {
         spacing: Theme.scaled(6)
-        Subtitle { text: "More settings" }
+        Subtitle { text: "Experimental and testing" }
         // Absent in a build with SEABASS_EXPERIMENTAL off
         // (AppSettingsController::experimentalBuildSupported()).
         SeabassCheckBox {
