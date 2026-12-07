@@ -177,9 +177,8 @@ std::string settleCueOriginsAfterFailedWrite(
         putBackCueOrigins(written);
         return {};
     }
-    if (!writeFileDurablyAtomic(written.file, cueOriginsFileWith(written.existed ? written.bytes : std::string(), settled))) {
-        throw std::runtime_error("could not write " + written.file);
-    }
+    StickCueOriginsStore(pathFromUtf8(stickRoot))
+        .writeWhole(pathFromUtf8(written.file), cueOriginsFileWith(written.existed ? written.bytes : std::string(), settled));
     return {};
 }
 

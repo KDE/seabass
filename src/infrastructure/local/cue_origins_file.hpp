@@ -149,10 +149,21 @@ public:
         std::string asideName;
     };
     void write(const std::filesystem::path &file, const Update &update);
+    // One write of a file's whole text (`bytes`), the way write() writes
+    // what it builds: the before-change hook, durably, counted, the
+    // after-write hook, read back and compared, put back as it was (or
+    // taken away when new) when it does not read back. Throws when the
+    // file is Blocked or Unreadable, writing nothing.
+    void writeWhole(const std::filesystem::path &file, const std::string &bytes);
     // write() of one record to its file.
     void keep(const domain::CueOrigins &record);
 
 private:
+    // write() and writeWhole() from the text on: hooks, the aside file
+    // (when `asideBytes` is not empty), the file, the read-back.
+    void commit(const std::filesystem::path &file, const File &was, const std::string &text,
+                const std::string &asideName, const std::string &asideBytes);
+
     std::filesystem::path m_stickRoot;
     std::function<void(const std::string &)> m_beforeChange;
 };

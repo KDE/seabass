@@ -422,6 +422,44 @@ std::string StickCueOriginsStore::asideNameFor(const fs::path &file, std::int64_
                              + " taken");
 }
 
+namespace
+{
+
+// `records` put in place of their blocks, or added after them; every other
+// block (a damaged one too) stays byte for byte, in its place. The file's
+// text. `name` says which file in an error.
+std::string withRecordsPlaced(std::vector<CueOriginsBlock> blocks, const std::vector<CueOrigins> &records,
+                              const std::string &name)
+{
+    for (const CueOrigins &record : records) {
+        if (record.pathKey.empty()) {
+            throw std::invalid_argument("a record of cue origins needs the track's key");
+        }
+        bool placed = false;
+        for (CueOriginsBlock &block : blocks) {
+            if (block.key != record.pathKey) {
+                continue;
+            }
+            if (!block.record || placed) {
+                throw std::runtime_error(name + ": the record of " + record.pathKey + " is damaged; not written over");
+            }
+            block.raw = serializeCueOrigins(record);
+            block.record = record;
+            placed = true;
+        }
+        if (!placed) {
+            blocks.push_back({record.pathKey, serializeCueOrigins(record), record, {}});
+        }
+    }
+    std::string text = header();
+    for (const CueOriginsBlock &block : blocks) {
+        text += block.raw;
+    }
+    return text;
+}
+
+}  // namespace
+
 std::string cueOriginsFileWith(const std::string &fileBytes, const CueOrigins &record)
 {
     std::vector<CueOriginsBlock> blocks;
@@ -432,26 +470,7 @@ std::string cueOriginsFileWith(const std::string &fileBytes, const CueOrigins &r
         }
         blocks = content.blocks;
     }
-    bool placed = false;
-    for (CueOriginsBlock &block : blocks) {
-        if (block.key != record.pathKey) {
-            continue;
-        }
-        if (!block.record || placed) {
-            throw std::runtime_error("the record of " + record.pathKey + " is damaged; not written over");
-        }
-        block.raw = serializeCueOrigins(record);
-        block.record = record;
-        placed = true;
-    }
-    if (!placed) {
-        blocks.push_back({record.pathKey, serializeCueOrigins(record), record, {}});
-    }
-    std::string text = header();
-    for (const CueOriginsBlock &block : blocks) {
-        text += block.raw;
-    }
-    return text;
+    return withRecordsPlaced(std::move(blocks), {record}, "the cue origins file");
 }
 
 void StickCueOriginsStore::write(const fs::path &file, const Update &update)
@@ -485,40 +504,35 @@ void StickCueOriginsStore::write(const fs::path &file, const Update &update)
     if (was.status == Status::Found && was.content.damagedWhole && asideBytes.empty()) {
         throw std::runtime_error(name + " is damaged (" + was.content.error + "); it is not written over");
     }
-    for (const CueOrigins &record : update.records) {
-        if (record.pathKey.empty()) {
-            throw std::invalid_argument("a record of cue origins needs the track's key");
-        }
-        bool placed = false;
-        for (CueOriginsBlock &block : blocks) {
-            if (block.key != record.pathKey) {
-                continue;
-            }
-            if (!block.record || placed) {
-                throw std::runtime_error(name + ": the record of " + record.pathKey + " is damaged; not written over");
-            }
-            block.raw = serializeCueOrigins(record);
-            block.record = record;
-            placed = true;
-        }
-        if (!placed) {
-            blocks.push_back({record.pathKey, serializeCueOrigins(record), record, {}});
-        }
-    }
-    std::string text = header();
-    for (const CueOriginsBlock &block : blocks) {
-        text += block.raw;
-    }
+    const std::string text = withRecordsPlaced(std::move(blocks), update.records, name);
     if (!asideBytes.empty() && update.asideName.empty()) {
         throw std::invalid_argument("a record set aside needs a name to go to");
     }
+    commit(file, was, text, update.asideName, asideBytes);
+}
+
+void StickCueOriginsStore::writeWhole(const fs::path &file, const std::string &bytes)
+{
+    using Status = CueOriginsLookup::Status;
+    const File was = load(file);
+    if (was.status == Status::Blocked || was.status == Status::Unreadable) {
+        throw std::runtime_error(was.error);
+    }
+    commit(file, was, bytes, {}, {});
+}
+
+void StickCueOriginsStore::commit(const fs::path &file, const File &was, const std::string &text,
+                                  const std::string &asideName, const std::string &asideBytes)
+{
+    using Status = CueOriginsLookup::Status;
+    const std::string name = pathToUtf8(file);
     std::error_code ec;
     if (!fs::is_directory(m_stickRoot, ec)) {
         throw std::runtime_error(pathToUtf8(m_stickRoot) + " is not a directory");
     }
     if (m_beforeChange) {
         if (!asideBytes.empty()) {
-            m_beforeChange(update.asideName);
+            m_beforeChange(asideName);
         }
         m_beforeChange(name);
     }
@@ -529,17 +543,17 @@ void StickCueOriginsStore::write(const fs::path &file, const Update &update)
     const auto removeAside = [&]() {
         if (!asideBytes.empty()) {
             std::error_code removeEc;
-            fs::remove(pathFromUtf8(update.asideName), removeEc);
-            fsyncDirectoryContaining(update.asideName);
+            fs::remove(pathFromUtf8(asideName), removeEc);
+            fsyncDirectoryContaining(asideName);
         }
     };
     if (!asideBytes.empty()) {
-        const fs::file_type there = fs::symlink_status(pathFromUtf8(update.asideName), ec).type();
+        const fs::file_type there = fs::symlink_status(pathFromUtf8(asideName), ec).type();
         if (there != fs::file_type::not_found) {
-            throw std::runtime_error(update.asideName + " is taken; nothing was set aside");
+            throw std::runtime_error(asideName + " is taken; nothing was set aside");
         }
-        if (!writeFileDurablyAtomic(update.asideName, asideBytes)) {
-            throw std::runtime_error("cannot write " + update.asideName);
+        if (!writeFileDurablyAtomic(asideName, asideBytes)) {
+            throw std::runtime_error("cannot write " + asideName);
         }
         ++writeCounts().asides;
     }
