@@ -230,30 +230,33 @@ public:
     // nothing written, where the row has an overview file and the backup
     // none: one is never taken away to make them match.
     //
-    // `onRekordboxTimeline`: the backup was read off a row that carried the
-    // mark of Engine's rekordbox import (EngineCueBlobs::rekordboxImportMark),
-    // so its grid is on rekordbox's timeline (#50). The two marks decide:
-    // - a grid on Engine's timeline is written as any grid this writer
-    //   writes (writeColumns()): a marked row loses its mark and its cues
-    //   move onto Engine's timeline in the same transaction;
-    // - a grid on rekordbox's timeline onto a row that still carries the
-    //   mark is written as it is, the mark left on: the player then moves
-    //   grid and cues together on the first load, as it would have;
-    // - a grid on rekordbox's timeline onto a row without the mark (the
-    //   player has loaded it since) is moved onto Engine's timeline first,
-    //   by the shift the row's cues are moved by (knownShiftMsOf()); where
-    //   that shift is not known it is Refused.
+    // The grid goes on as kept, never moved: a row's beatData is on
+    // Engine's timeline whether or not the row carried the mark of Engine's
+    // rekordbox import when it was kept (the player moves a marked row's
+    // cues on the first load and only draws its grid early for that load;
+    // it never rewrites the beatData: Prime 4 and Go+, 2026-11-22). On the
+    // row it goes to, the grid write follows the rule every grid write of
+    // this writer follows (writeColumns()): a row without cues loses the
+    // mark; a marked row with cues has them moved onto Engine's timeline
+    // and loses the mark where the shift is known, else keeps both.
+    //
+    // The row's bpm and key are the DJ's where they were set since (C):
+    // the kept ones go on only where the row's own still follow its
+    // analysis (bpm equal to its bpmAnalyzed, key equal to the key of its
+    // analysis record); else they stay. The grid lock is the DJ's and
+    // stays.
     struct BackedUpAnalysisPutBack
     {
         enum class Outcome { Written, AlreadyThere, Refused, UnsupportedSchema };
         Outcome outcome = Outcome::Refused;
         std::string reason;
-        // The grid was moved onto Engine's timeline by this many ms.
-        double shiftedMs = 0.0;
+        // The row's bpm, and its key, kept as they are: set since.
+        bool bpmLeft = false;
+        bool keyLeft = false;
     };
     BackedUpAnalysisPutBack putBackAnalysis(const std::string &trackSourceId,
                                             const application::EngineAnalysisColumns &columns,
-                                            bool onRekordboxTimeline, bool previewOnly = false);
+                                            bool previewOnly = false);
     EngineAnalysisFacts engineAnalysisFacts(const std::string &trackSourceId, const std::string &keepKey) override;
 
     // The fingerprint of the row's grid as it stands, the one

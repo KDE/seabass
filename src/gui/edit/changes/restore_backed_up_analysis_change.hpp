@@ -28,12 +28,16 @@ namespace seabass::gui
 //   names now (`analyzePath`), planned and written by
 //   local::planAnlzPutBack() and writeAnlzFilesAllOrNothing(): the kept
 //   sections with the stick's cue lists and its PPTH, every file of the
-//   set or none. Then the rows' tempo, as kept, where the row's tempo now
-//   is its grid's (RestoreRowTempoOnlyWhereItFollowsTheGrid); the key is
-//   left as it is.
+//   set or none; a file the record left out on purpose (partsNotKept:
+//   detailed waveforms turned off, or one that could not be read) stays as
+//   the stick has it, and the log says so. Then the rows' tempo, as kept,
+//   where the row's tempo now is its grid's
+//   (RestoreRowTempoOnlyWhereItFollowsTheGrid); the key is left as it is.
 // - Engine: each row of `engineRows` through LibdjinteropEngineCueWriter::
-//   putBackAnalysis(), which handles the mark of Engine's rekordbox import
-//   (#50) and writes the overview file before the columns.
+//   putBackAnalysis(): the grid as kept (never moved), the mark of Engine's
+//   rekordbox import (#50) and the row's cues as every grid write leaves
+//   them, the row's bpm and key only where they still follow its analysis,
+//   the overview file before the columns.
 // - After the commit, the analysis ledger keeps a library's grid only
 //   where the grid put back is the one it records as Seabass's, and the
 //   beat grid ledger (Copy Beat Grids) loses its line for the track where
@@ -42,14 +46,14 @@ namespace seabass::gui
 // Refused whole, nothing written, a plain reason in the log, where:
 // - the audio file's size is not the one the analysis was kept for, or
 //   that size is not known (RestoreOntoAnotherAudioSize);
-// - the stick has a file of a set the backup has not
-//   (RefuseWhereBackupLacksAPart), Engine's overview file included;
+// - the stick has a file of a set the backup has not and did not leave
+//   out on purpose (RefuseWhereBackupLacksAPart), Engine's overview file
+//   included;
 // - the analysis path given is not one a row of its library names for
 //   the file now, or two libraries' rows name one set and their backups
 //   differ;
 // - Engine's rows for the file are not the ones staged, or the writer
-//   refuses one (a grid kept on rekordbox's timeline whose shift onto
-//   Engine's is not known).
+//   refuses one.
 class RestoreBackedUpAnalysisChange : public PendingChange
 {
 public:

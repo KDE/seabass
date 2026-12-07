@@ -5,8 +5,12 @@
 // Metadata Backup keeps a track's beat grid and waveforms, per library,
 // and puts them back (#149), on copies of a fixture stick:
 //
-//   metadata_analysis_backup_test <tests/fixtures/anonymized_library>
-//   metadata_analysis_backup_test <tests/fixtures/cue-offsets/stick> --detailed
+//   metadata_analysis_backup_test <tests/fixtures/anonymized_library> [--scratch <dir>]
+//   metadata_analysis_backup_test <tests/fixtures/cue-offsets/stick> --detailed [--scratch <dir>]
+//
+// The fixture is copied under <dir> (ctest passes one in the build
+// folder), else under the test's scratch root; taken away after a run
+// that passes.
 //
 // The first is the anonymised library (rekordbox/ and engine/, no audio);
 // the second a whole small stick with rekordbox's own detailed and colour
@@ -44,6 +48,16 @@
 //    than export.pdb's gets its own record (backUpAnalyses()), the
 //    detailed waveforms left out when switched off, and a second run skips
 //    what did not change.
+// 6. The second review's cases: a run skips a set only where its .DAT
+//    reads as kept (the .DAT is read every run, its time not trusted) and
+//    the record's parts are all on disk; an Engine row only where its
+//    columns, mark and overview file are as kept; a damaged .EXT, or one
+//    over the part limit, left out on purpose and kept as the stick has it
+//    at a restore; a record whose row left the store is left out, the rest
+//    kept; two store handles: a sweep never takes a part a run has found
+//    and will name, and a run whose part a sweep took leaves its record
+//    out; a restore's leftovers beside a set taken away, and one cut short
+//    refused.
 
 #include <sqlite3.h>
 
@@ -56,8 +70,10 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "application/ports/progress_reporter.hpp"
@@ -94,6 +110,7 @@ namespace
 
 int failures = 0;
 bool detailedRequired = false;
+fs::path scratchDir;
 
 void check(bool ok, const std::string &what)
 {
@@ -163,7 +180,7 @@ struct Stick
 Stick makeStick(const fs::path &fixture, const std::string &name)
 {
     Stick s;
-    s.root = seabass::testing::scratchRoot() / name;
+    s.root = (scratchDir.empty() ? seabass::testing::scratchRoot() : scratchDir) / name;
     fs::remove_all(s.root);
     s.pioneer = s.root / "PIONEER";
     s.engine = s.root / "Engine Library";
@@ -603,6 +620,53 @@ void reviewAnlzCases(const Stick &s, const std::string &library, const TwoRows &
         writeSet(s, path, originalSet);
     }
 
+    // 9 (second review). A record that left the .EXT out on purpose (it
+    // could not be read): put back, the stick's .EXT stays as it is.
+    {
+        local::BackedUpAnalysis withoutExt = kept;
+        withoutExt.anlzFiles.erase("EXT");
+        withoutExt.partsNotKept = {"EXT"};
+        replaceAnlzAnalysis(s, path, otherPath);
+        const auto before = setOnStick(s, path);
+        const auto plan = local::planAnlzPutBack(s.pioneer, path, withoutExt, true);
+        check(plan.refusal.empty() && plan.keptAsTheyAre == std::vector<std::string>{"EXT"},
+              library + ": an .EXT the record left out on purpose is planned to stay (" + plan.refusal + ")");
+        const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, withoutExt, &error);
+        const auto after = setOnStick(s, path);
+        check(back && after.at("EXT") == before.at("EXT"), library + ": and stays as the stick has it " + error);
+        check(sameBeats(anlzStateOnStick(s, path).beats, keptState.beats), library + ": the kept grid under it");
+        writeSet(s, path, originalSet);
+    }
+
+    // 7 (second review). Leftovers of an earlier restore beside the set are
+    // taken away first; a set an earlier restore left cut short (a file
+    // moved aside and its place empty) is refused, nothing written.
+    {
+        replaceAnlzAnalysis(s, path, otherPath);
+        fs::path strayNew = anlzFile(s, path, "DAT");
+        strayNew += ".seabass-new";
+        fs::path strayOld = anlzFile(s, path, "EXT");
+        strayOld += ".seabass-old";
+        replaceFile(strayNew, "half a file");
+        replaceFile(strayOld, "an old file");
+        const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error);
+        check(back && !fs::exists(strayNew) && !fs::exists(strayOld)
+                  && sameBeats(anlzStateOnStick(s, path).beats, keptState.beats),
+              library + ": leftovers of an earlier restore are taken away, and the set put back " + error);
+        replaceAnlzAnalysis(s, path, otherPath);
+        const fs::path dat = anlzFile(s, path, "DAT");
+        fs::path aside = dat;
+        aside += ".seabass-old";
+        fs::rename(dat, aside);
+        const auto before = setOnStick(s, path);
+        const bool cutShort = local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error);
+        check(!cutShort && error.find("Undo Last Save") != std::string::npos && setOnStick(s, path) == before
+                  && fs::exists(aside),
+              library + ": a set an earlier restore left cut short is refused, nothing written (" + error + ")");
+        fs::rename(aside, dat);
+        writeSet(s, path, originalSet);
+    }
+
     // 11. A path that is not a .DAT names no set.
     {
         bool threw = false;
@@ -688,12 +752,83 @@ void storeCases(const Stick &s, const domain::Track &track, const local::BackedU
         local::BackedUpAnalysis fresh = kept;
         fresh.anlzFiles["DAT"] += "a part no store has";
         bool threw = false;
+        local::MetadataStore::AnalysisIntake intake;
         try {
-            store.storeAnalysis(row.id + 1000, fresh);
+            // 8 (second review): a row taken out since the run read it.
+            local::MetadataStore::AnalysisRun run(store);
+            run.add(row.id + 1000, fresh);
+            run.add(row.id, kept);
+            intake = run.commit();
         } catch (const std::exception &) {
             threw = true;
         }
-        check(threw && filesUnder(dir) == named, "store: a record for no row fails, and leaves no part behind");
+        check(!threw && intake.recordsLeftOut == 1 && intake.leftOut.size() == 1
+                  && intake.leftOut[0].find(std::to_string(row.id + 1000)) != std::string::npos,
+              "store: a record whose row is gone is left out and named, the run is not thrown away");
+        check(filesUnder(dir) == named, "store: and leaves no part behind");
+    }
+    // 6 (second review). Two store handles: a sweep never takes a part a
+    // run has found and will name; a run whose part a sweep took leaves its
+    // record out; a run that fails leaves a part another run has found.
+    {
+        const StoredRow row = storeTrack(s, track, "two-handles");
+        local::MetadataStore first(row.databasePath);
+        local::MetadataStore second(row.databasePath);
+        // A part on disk that no record names, old.
+        local::BackedUpAnalysis orphan = kept;
+        orphan.anlzFiles = {{"DAT", kept.anlzFiles.at("DAT") + "an orphan"}};
+        {
+            local::MetadataStore::AnalysisRun run(first);
+            run.add(row.id, orphan);
+            run.commit();
+        }
+        check(sqlExec(row.databasePath, "DELETE FROM analysis_parts; DELETE FROM analyses"),
+              "store: the record taken away, its part left");
+        const std::string sha =
+            infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(orphan.anlzFiles.at("DAT")));
+        const fs::path part = first.analysisDir() / sha.substr(0, 2) / (sha + ".z");
+        const auto makeOld = [&]() { fs::last_write_time(part, fs::file_time_type::clock::now() - std::chrono::hours(2)); };
+        if (require(fs::exists(part), "store: the orphan part is on disk")) {
+            makeOld();
+            {
+                local::MetadataStore::AnalysisRun run(first);
+                run.add(row.id, orphan);  // finds it there, and touches it
+                check(second.sweepAnalysisParts() == 0 && fs::exists(part),
+                      "store: a sweep in another handle leaves a part a run found and will name");
+                const auto intake = run.commit();
+                check(intake.recordsAdded == 1 && first.analysisFor(row.id, kept.library).status == found(),
+                      "store: and the run's record reads whole");
+            }
+            check(sqlExec(row.databasePath, "DELETE FROM analysis_parts; DELETE FROM analyses"),
+                  "store: the record taken away again");
+            makeOld();
+            {
+                local::MetadataStore::AnalysisRun run(first);
+                run.add(row.id, orphan);
+                check(second.sweepAnalysisParts(std::chrono::seconds(0)) == 1 && !fs::exists(part),
+                      "store: a sweep with no age to wait for takes it");
+                const auto intake = run.commit();
+                check(intake.recordsAdded == 0 && intake.recordsLeftOut == 1
+                          && first.analysisFor(row.id, kept.library).status
+                                 == local::MetadataStore::AnalysisLookup::Status::None,
+                      "store: the run whose part a sweep took leaves its record out, never a damaged one");
+            }
+            // A run that wrote a part and fails leaves it where another run
+            // has found it since.
+            {
+                auto writer = std::make_unique<local::MetadataStore::AnalysisRun>(first);
+                writer->add(row.id, orphan);  // writes it
+                check(fs::exists(part), "store: the part written again");
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                local::MetadataStore::AnalysisRun reader(second);
+                reader.add(row.id, orphan);  // finds it, touches it
+                writer.reset();              // never committed
+                check(fs::exists(part), "store: a run that never commits leaves a part another run found");
+                const auto intake = reader.commit();
+                check(intake.recordsAdded == 1 && second.analysisFor(row.id, kept.library).status == found(),
+                      "store: and that run's record reads whole");
+            }
+        }
     }
     // 1. A store as an older Seabass writes it (schema 4, no analyses
     // tables) gains the tables, its rows intact, its version kept.
@@ -749,27 +884,85 @@ void runCases(const Stick &s, const TwoRows &pick)
     check(rekordbox.analysis.audioBytes == audioBytesOf(track), "run: the audio's size on disk");
 
     summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
-    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0 && summary.analysesAdded == 0,
+    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0 && summary.analysesAdded == 0
+              && summary.tracksToKeep == 0,
           "run: a second run reads nothing that did not change");
-    const fs::path dat = anlzFile(s, pick.track.analysisFile, "DAT");
-    ownCopy(dat);
-    fs::last_write_time(dat, fs::last_write_time(dat) + std::chrono::seconds(10));
+    local::AnalysisBackupOptions counting = options;
+    counting.countOnly = true;
+    summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, counting, progress, cancel);
+    check(summary.tracksToKeep == 0, "run: and a count finds nothing to keep");
+    // The .EXT touched since: read again, no new record.
+    const fs::path ext0 = anlzFile(s, pick.track.analysisFile, "EXT");
+    ownCopy(ext0);
+    fs::last_write_time(ext0, fs::last_write_time(ext0) + std::chrono::seconds(10));
     summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
     check(summary.analysesRead == 1 && summary.analysesUnchanged == 1 && summary.analysesAdded == 0,
-          "run: a file touched since is read again, and is no new record");
-    fs::last_write_time(dat, fs::last_write_time(dat) + std::chrono::seconds(1));
+          "run: an .EXT touched since is read again, and is no new record");
+    fs::last_write_time(ext0, fs::last_write_time(ext0) + std::chrono::seconds(1));
     summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
     check(summary.analysesUnchanged == 2 && summary.analysesRead == 0,
           "run: a time within FAT's 2 s of the last run's is the same time (" + std::to_string(summary.analysesUnchanged)
               + " unchanged, " + std::to_string(summary.analysesRead) + " read)");
+    // 5b. The .DAT is read every run: one touched but the same is not read
+    // again; one changed at the same size and time (a player without a
+    // clock) is.
+    const fs::path dat = anlzFile(s, pick.track.analysisFile, "DAT");
+    ownCopy(dat);
+    fs::last_write_time(dat, fs::last_write_time(dat) + std::chrono::seconds(10));
+    summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0,
+          "run: a .DAT touched but the same is not read again");
+    {
+        const std::string datBefore = readFile(dat);
+        const auto time = fs::last_write_time(dat);
+        std::string changed = datBefore;
+        changed[changed.size() - 1] = static_cast<char>(changed[changed.size() - 1] ^ 0x01);
+        replaceFile(dat, changed);
+        fs::last_write_time(dat, time);
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, counting, progress, cancel);
+        check(summary.tracksToKeep == 1, "run: a .DAT changed at the same size and time is counted to keep");
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        check(summary.analysesRead == 1 && summary.analysesAdded == 1,
+              "run: and read again, a record of its own (" + std::to_string(summary.analysesRead) + " read, "
+                  + std::to_string(summary.analysesAdded) + " added)");
+        replaceFile(dat, datBefore);
+        fs::last_write_time(dat, time);
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    }
+    // 5a. A part of the newest record gone from disk: read again and kept
+    // anew, and said.
+    {
+        const std::string sha =
+            infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(readFile(anlzFile(s, pick.track.analysisFile, "EXT"))));
+        const fs::path part = store.analysisDir() / sha.substr(0, 2) / (sha + ".z");
+        if (require(fs::exists(part), "run: the .EXT's part is on disk")) {
+            fs::remove(part);
+            summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            check(summary.recordsDamaged == 1 && summary.analysesRead == 1 && fs::exists(part)
+                      && !summary.problems.empty(),
+                  "run: a record with a part gone is read again, the part written again, and named ("
+                      + std::to_string(summary.recordsDamaged) + " damaged)");
+            check(store.analysisFor(row.id, local::AnalysisLibraryRekordbox).status == found(),
+                  "run: and reads whole again");
+            // Cut short: the part's file another size than written.
+            const std::string whole = readFile(part);
+            replaceFile(part, whole.substr(0, whole.size() / 2));
+            summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            check(summary.recordsDamaged == 1 && readFile(part) == whole, "run: a part cut short is written again");
+        }
+    }
 
     const StoredRow off = storeTrack(s, track, "run-off");
     local::MetadataStore offStore(off.databasePath);
     options.detailedWaveforms = false;
     summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, options, progress, cancel);
     const auto datOnly = offStore.analysisFor(off.id, local::AnalysisLibraryRekordbox);
-    check(datOnly.status == found() && datOnly.analysis.anlzFiles.size() == 1 && datOnly.analysis.anlzFiles.count("DAT"),
-          "run: the detailed waveforms switched off keep the .DAT alone");
+    check(datOnly.status == found() && datOnly.analysis.anlzFiles.size() == 1 && datOnly.analysis.anlzFiles.count("DAT")
+              && datOnly.analysis.partsNotKept == std::vector<std::string>{"EXT", "2EX"},
+          "run: the detailed waveforms switched off keep the .DAT alone, and the record says so");
+    summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, options, progress, cancel);
+    check(summary.analysesUnchanged == 2 && summary.analysesRead == 0,
+          "run: and a second run with them off skips what did not change");
     options.analyses = false;
     summary = local::backUpAnalyses(offStore, {track}, {off.id}, s.root, options, progress, cancel);
     check(summary.analysesRead == 0 && summary.tracks == 0, "run: the analyses switched off read nothing");
@@ -782,8 +975,22 @@ void runCases(const Stick &s, const TwoRows &pick)
     std::string error;
     const auto read = local::readAnlzAnalysisForBackup(s.pioneer, "rekordbox", pick.track.analysisFile, 0, &error, true,
                                                        &leftOut);
-    check(read && read->anlzFiles.count("DAT") && !read->anlzFiles.count("EXT") && leftOut.size() == 1,
-          "run: a damaged .EXT is left out and named, the .DAT kept");
+    check(read && read->anlzFiles.count("DAT") && !read->anlzFiles.count("EXT") && leftOut.size() == 1
+              && read->partsNotKept == std::vector<std::string>{"EXT"},
+          "run: a damaged .EXT is left out and named, the .DAT kept, the record saying so");
+    // 11. An .EXT over the part limit: refused at the backup, named.
+    {
+        std::error_code ec;
+        fs::remove(ext, ec);
+        { std::ofstream(ext, std::ios::binary); }
+        fs::resize_file(ext, local::AnalysisPartLimit + 1, ec);
+        leftOut.clear();
+        const auto big = local::readAnlzAnalysisForBackup(s.pioneer, "rekordbox", pick.track.analysisFile, 0, &error,
+                                                          true, &leftOut);
+        check(!ec && big && !big->anlzFiles.count("EXT") && leftOut.size() == 1
+                  && leftOut[0].find("more than") != std::string::npos,
+              "run: an .EXT over the part limit is not kept, and named (" + (leftOut.empty() ? error : leftOut[0]) + ")");
+    }
     replaceFile(ext, extBytes);
 }
 
@@ -1007,25 +1214,16 @@ void reviewEngineCases(const Stick &s, std::int64_t id, std::int64_t otherId, co
             const auto lookup = store.analysisFor(row.id, local::AnalysisLibraryEngine);
             check(lookup.status == found() && lookup.analysis.engineOnRekordboxTimeline,
                   "engine: and comes back marked");
-            // The player has loaded the row since (the mark gone): the
-            // grid would have to move by the file's lead-in, which this
-            // fixture, without its audio, cannot say.
+            // The player has loaded the row since (the mark gone): the grid
+            // goes on as kept (a marked row's beatData is on Engine's
+            // timeline already), the shift not asked for.
             const EngineState other = engineStateOnStick(s, otherId);
             check(sqlExec(db, "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = " + std::to_string(id)),
                   "engine: the mark taken off");
             check(infrastructure::engine::writeEngineAnalysisColumns(db, id, other.columns, &error), "engine: replaced");
-            const EngineState before = engineStateOnStick(s, id);
             const bool back = local::writeBackEngineAnalysis(s.engine, id, lookup.analysis, &error);
-            check(!back && engineStateOnStick(s, id).columns == before.columns,
-                  "engine: a grid on rekordbox's timeline onto an unmarked row, the shift unknown, is refused ("
-                      + error + ")");
-            check(sqlExec(db, "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = " + std::to_string(id)),
-                  "engine: marked again");
-            const bool onMarked = local::writeBackEngineAnalysis(s.engine, id, lookup.analysis, &error);
-            check(onMarked && engineStateOnStick(s, id).columns.beatData == kept.engineColumns->beatData
-                      && sqlText(db, "SELECT thirdPartySourceId FROM PerformanceData WHERE trackId = " + std::to_string(id))
-                             == "1",
-                  "engine: onto a row still marked it goes as it is, the mark left on " + error);
+            check(back && engineStateOnStick(s, id).columns.beatData == kept.engineColumns->beatData,
+                  "engine: a grid kept from a marked row goes onto an unmarked one as kept, not moved " + error);
         }
     }
 }
@@ -1143,18 +1341,63 @@ void engineCases(const fs::path &fixture)
     check(restored.columns == original.columns, "engine: the columns and the overview file byte for byte");
 
     reviewEngineCases(s, id, otherId, *kept, original, row);
+
+    // 10 (second review). A run skips an Engine row whose columns, mark and
+    // overview file are as kept; one changed is read again.
+    {
+        check(local::writeBackEngineAnalysis(s.engine, id, *kept, &error), "engine run: the row as kept " + error);
+        check(sqlExec(engineDatabase(s), "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = "
+                                             + std::to_string(id)),
+              "engine run: unmarked");
+        domain::Track engineTrack = *track;
+        engineTrack.catalogRows = {{local::AnalysisLibraryEngine, std::to_string(id), {}, {}, 0.0}};
+        const StoredRow runRow = storeTrack(s, engineTrack, "engine-run");
+        local::MetadataStore store(runRow.databasePath);
+        application::NullProgressReporter progress;
+        application::CancellationToken cancel;
+        local::AnalysisBackupOptions options;
+        auto summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
+        check(summary.analysesRead == 1 && summary.analysesAdded == 1, "engine run: read and kept");
+        summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
+        check(summary.analysesUnchanged == 1 && summary.analysesRead == 0, "engine run: a second run skips the row");
+        check(sqlExec(engineDatabase(s), "UPDATE Track SET bpm = 133 WHERE id = " + std::to_string(id)),
+              "engine run: a column changed");
+        summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
+        check(summary.analysesRead == 1 && summary.analysesAdded == 1, "engine run: a changed row is read again");
+        const fs::path overview = s.engine / pathFromUtf8(original.columns.overviewFileRelativePath);
+        ownCopy(overview);
+        fs::last_write_time(overview, fs::last_write_time(overview) + std::chrono::seconds(10));
+        summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
+        check(summary.analysesRead == 1 && summary.analysesAdded == 0,
+              "engine run: an overview file touched is read again, and is no new record");
+    }
 }
 
 }  // namespace
 
 int main(int argc, char **argv)
 {
-    if (argc < 2 || argc > 3 || (argc == 3 && std::string(argv[2]) != "--detailed")) {
-        std::cerr << "usage: metadata_analysis_backup_test <fixture stick> [--detailed]\n";
+    std::vector<std::string> args(argv + 1, argv + argc);
+    bool usage = args.empty();
+    for (std::size_t i = 1; i < args.size() && !usage; ++i) {
+        if (args[i] == "--detailed") {
+            detailedRequired = true;
+        } else if (args[i] == "--scratch" && i + 1 < args.size()) {
+            scratchDir = pathFromUtf8(args[++i]);
+        } else {
+            usage = true;
+        }
+    }
+    if (usage) {
+        std::cerr << "usage: metadata_analysis_backup_test <fixture stick> [--detailed] [--scratch <dir>]\n";
         return 2;
     }
-    detailedRequired = argc == 3;
-    const fs::path fixture = pathFromUtf8(argv[1]);
+    if (!scratchDir.empty()) {
+        scratchDir /= detailedRequired ? "detailed" : "plain";
+        fs::remove_all(scratchDir);
+        fs::create_directories(scratchDir);
+    }
+    const fs::path fixture = pathFromUtf8(args[0]);
     try {
         anlzLibraryCases(fixture, local::AnalysisLibraryRekordbox);
         anlzLibraryCases(fixture, local::AnalysisLibraryOneLibrary);
@@ -1171,6 +1414,10 @@ int main(int argc, char **argv)
     if (failures) {
         std::cerr << failures << " check(s) failed" << std::endl;
         return 1;
+    }
+    if (!scratchDir.empty()) {
+        std::error_code ec;
+        fs::remove_all(scratchDir, ec);
     }
     std::cout << "metadata_analysis_backup_test: all cases passed" << std::endl;
     return 0;

@@ -2265,8 +2265,11 @@ target_link_libraries(metadata_analysis_backup_test PRIVATE seabass_core SQLite:
 if(NOT WIN32)
     target_link_libraries(metadata_analysis_backup_test PRIVATE ${CMAKE_DL_LIBS})
 endif()
+# The fixture copies (some 50 MB each) go under the build folder's test
+# scratch, not the system temporary folder.
 add_test(NAME metadata_analysis_backup_test COMMAND metadata_analysis_backup_test
-    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library
+    --scratch ${CMAKE_BINARY_DIR}/test-scratch/metadata_analysis_backup_test)
 # Metadata Restore's beat grids and waveforms as a staged change, through
 # the save and Undo (#149), on the cue-offsets stick.
 if(TARGET seabass_edit)
@@ -2292,7 +2295,8 @@ endif()
 # The same on a whole small stick with rekordbox's real detailed and colour
 # waveforms and the audio files: every waveform check compares columns.
 add_test(NAME metadata_analysis_backup_detailed_test COMMAND metadata_analysis_backup_test
-    ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick --detailed)
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets/stick --detailed
+    --scratch ${CMAKE_BINARY_DIR}/test-scratch/metadata_analysis_backup_test)
 
 add_executable(engine_import_probe_compare_test tests/engine_import_probe_compare_test.cpp)
 target_include_directories(engine_import_probe_compare_test PRIVATE tools)

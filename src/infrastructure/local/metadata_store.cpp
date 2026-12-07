@@ -11,6 +11,7 @@
 #if defined(_WIN32)
 #include <fcntl.h>
 #include <io.h>
+#include <process.h>
 #else
 #include <fcntl.h>
 #include <unistd.h>
@@ -645,6 +646,7 @@ void MetadataStore::openAndMigrate()
             row_tempo INTEGER,
             engine_rekordbox_timeline INTEGER NOT NULL DEFAULT 0,
             source_stamp TEXT NOT NULL DEFAULT '',
+            parts_not_kept TEXT NOT NULL DEFAULT '',
             first_seen TEXT NOT NULL,
             last_seen TEXT NOT NULL,
             seen_order INTEGER NOT NULL,
@@ -656,6 +658,7 @@ void MetadataStore::openAndMigrate()
             analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
             sha TEXT NOT NULL,
+            file_bytes INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (analysis_id, name)
         );
     )sql");
@@ -759,6 +762,153 @@ std::uint64_t MetadataStore::artworkBytesOnDisk() const
 
 // ---- writing --------------------------------------------------------
 
+std::optional<MetadataStore::StoredRow> MetadataStore::findStoredRow(const Track &track, const std::string &relativePath,
+                                                                    const std::map<std::string, int> &countByMatchKey,
+                                                                    const std::map<std::string, int> &countByFallbackKey)
+{
+    // Two keys, so a row first stored under a filename is found
+    // again once the DJ fixes the tags -- and a row stored with
+    // full tags is still found by a catalog that has since lost
+    // them. Both spellings of one track reach one row.
+    //
+    // The strong key is asked first, and the filename is only
+    // consulted when artist and title recognised NOTHING -- not
+    // merely when they failed to produce a length-compatible
+    // row. The distinction is the whole safety of the fallback.
+    //
+    // Say the store holds a radio edit of "One Track" and some
+    // unrelated recording that happens to share the basename
+    // mix.mp3, and the extended mix of "One Track" arrives. The
+    // strong key finds the radio edit and rejects it on length,
+    // correctly: this is a different mix and wants a row of its
+    // own. If that counted as "found nothing", the filename pass
+    // would then run, land on the unrelated recording whose
+    // length happens to agree, and the UPDATE below would stamp
+    // that row with this track's title and artist -- another
+    // track's cues, silently relabelled. A strong-key hit is
+    // therefore decisive even when it ends in no match.
+    static constexpr const char *ByMatchKey =
+        "SELECT id, rating, comment, play_count, artwork_sha, duration_seconds, authored_at, updated_at, "
+        "relative_path, bpm FROM tracks WHERE match_key = ? ORDER BY id";
+    static constexpr const char *ByFallbackKey =
+        "SELECT id, rating, comment, play_count, artwork_sha, duration_seconds, authored_at, updated_at, "
+        "relative_path, bpm FROM tracks WHERE fallback_key = ? ORDER BY id";
+
+    struct Row
+    {
+        StoredRow stored;
+        double durationSeconds = 0.0;
+        std::string relativePath;
+    };
+    std::optional<StoredRow> found;
+
+    // Returns whether the key named any row at all, and sets the
+    // stored-row variables above when one of them is this track.
+    //
+    // A row is this track when both lengths are real and agree.
+    // When either length cannot be read, the row is this track only
+    // if nothing else could be: the key names that one row and no
+    // other track in this batch carries the key. The same rule
+    // domain::matchTracks applies; see its comment for why it is
+    // not stricter.
+    const auto lookUp = [&](const char *sql, const std::string &key, const std::map<std::string, int> &counts) {
+        if (key.empty()) {
+            return false;
+        }
+        const auto counted = counts.find(key);
+        const int batchCount = counted == counts.end() ? 0 : counted->second;
+        std::vector<Row> rows;
+        Stmt find(m_db, sql);
+        find.bind(1, key);
+        while (find.step()) {
+            Row row;
+            row.stored.id = find.columnInt64(0);
+            row.stored.rating = find.columnOptionalInt(1);
+            row.stored.comment = find.columnText(2);
+            row.stored.playCount = find.columnOptionalInt(3);
+            row.stored.artworkSha = find.columnText(4);
+            row.durationSeconds = find.columnDouble(5);
+            // authored_at, falling back to updated_at for a row
+            // migrated from version 1, which did not tell the
+            // two apart.
+            const std::string authored = find.columnText(6);
+            row.stored.modifiedAt = epochFromIsoTimestamp(authored.empty() ? find.columnText(7) : authored);
+            row.relativePath = find.columnText(8);
+            row.stored.bpm = find.columnDouble(9);
+            rows.push_back(std::move(row));
+        }
+        const Row *chosen = nullptr;
+        for (const Row &row : rows) {
+            if (durationsAgree(row.durationSeconds, track.durationSeconds)) {
+                chosen = &row;
+                break;
+            }
+        }
+        // Lengths could not decide. The same file on the same
+        // stick is still this track: a re-backup of a radio edit
+        // and an extended mix that both lack a length would
+        // otherwise match neither row and insert both again on
+        // every run, piling up rows that never merge.
+        //
+        // Only a tie-breaker between rows the key already named.
+        // A path is never how a track is found -- a backup from a
+        // rebuilt or different stick still matches on artist and
+        // title -- so this cannot pair a row with some other
+        // track; it only says which of the named rows is this one.
+        if (!chosen && !relativePath.empty()) {
+            for (const Row &row : rows) {
+                if ((row.durationSeconds <= 0.0 || track.durationSeconds <= 0.0)
+                    && row.relativePath == relativePath) {
+                    chosen = &row;
+                    break;
+                }
+            }
+        }
+        if (!chosen && rows.size() == 1 && batchCount == 1
+            && (rows.front().durationSeconds <= 0.0 || track.durationSeconds <= 0.0)) {
+            chosen = &rows.front();
+        }
+        if (chosen) {
+            found = chosen->stored;
+        }
+        return !rows.empty();
+    };
+
+    const bool strongKeyNamedARow = lookUp(ByMatchKey, titleArtistMatchKey(track), countByMatchKey);
+    if (!found && !strongKeyNamedARow) {
+        lookUp(ByFallbackKey, filenameMatchKey(track), countByFallbackKey);
+    }
+    return found;
+}
+
+std::vector<std::int64_t> MetadataStore::rowIdsFor(const std::vector<Track> &tracks, const MetadataSource &source)
+{
+    std::map<std::string, int> countByMatchKey;
+    std::map<std::string, int> countByFallbackKey;
+    for (const Track &incoming : source.wholeStick.empty() ? tracks : source.wholeStick) {
+        if (const std::string key = titleArtistMatchKey(incoming); !key.empty()) {
+            countByMatchKey[key]++;
+        }
+        if (const std::string key = filenameMatchKey(incoming); !key.empty()) {
+            countByFallbackKey[key]++;
+        }
+    }
+    std::vector<std::int64_t> ids(tracks.size(), 0);
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const Track &track = tracks[i];
+        if (!track.streamingSource.empty()
+            || (titleArtistMatchKey(track).empty() && filenameMatchKey(track).empty())) {
+            continue;
+        }
+        if (const auto row = findStoredRow(track, stickRelativePath(track.filePath, source.stickRoot), countByMatchKey,
+                                           countByFallbackKey)) {
+            ids[i] = row->id;
+        }
+    }
+    return ids;
+}
+
+
 MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, const MetadataSource &source,
                                             application::ProgressReporter &progress,
                                             const application::CancellationToken &cancel)
@@ -861,129 +1011,15 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         std::string storedArtworkSha;
         std::int64_t storedModifiedAt = 0;
         double storedBpm = 0.0;
-        {
-            // Two keys, so a row first stored under a filename is found
-            // again once the DJ fixes the tags -- and a row stored with
-            // full tags is still found by a catalog that has since lost
-            // them. Both spellings of one track reach one row.
-            //
-            // The strong key is asked first, and the filename is only
-            // consulted when artist and title recognised NOTHING -- not
-            // merely when they failed to produce a length-compatible
-            // row. The distinction is the whole safety of the fallback.
-            //
-            // Say the store holds a radio edit of "One Track" and some
-            // unrelated recording that happens to share the basename
-            // mix.mp3, and the extended mix of "One Track" arrives. The
-            // strong key finds the radio edit and rejects it on length,
-            // correctly: this is a different mix and wants a row of its
-            // own. If that counted as "found nothing", the filename pass
-            // would then run, land on the unrelated recording whose
-            // length happens to agree, and the UPDATE below would stamp
-            // that row with this track's title and artist -- another
-            // track's cues, silently relabelled. A strong-key hit is
-            // therefore decisive even when it ends in no match.
-            static constexpr const char *ByMatchKey =
-                "SELECT id, rating, comment, play_count, artwork_sha, duration_seconds, authored_at, updated_at, "
-                "relative_path, bpm FROM tracks WHERE match_key = ? ORDER BY id";
-            static constexpr const char *ByFallbackKey =
-                "SELECT id, rating, comment, play_count, artwork_sha, duration_seconds, authored_at, updated_at, "
-                "relative_path, bpm FROM tracks WHERE fallback_key = ? ORDER BY id";
-
-            struct Row
-            {
-                std::int64_t id = 0;
-                std::optional<int> rating;
-                std::string comment;
-                std::optional<int> playCount;
-                std::string artworkSha;
-                double durationSeconds = 0.0;
-                std::int64_t modifiedAt = 0;
-                std::string relativePath;
-                double bpm = 0.0;
-            };
-
-            // Returns whether the key named any row at all, and sets the
-            // stored-row variables above when one of them is this track.
-            //
-            // A row is this track when both lengths are real and agree.
-            // When either length cannot be read, the row is this track only
-            // if nothing else could be: the key names that one row and no
-            // other track in this batch carries the key. The same rule
-            // domain::matchTracks applies; see its comment for why it is
-            // not stricter.
-            const auto lookUp = [&](const char *sql, const std::string &key, int batchCount) {
-                if (key.empty()) {
-                    return false;
-                }
-                std::vector<Row> rows;
-                Stmt find(m_db, sql);
-                find.bind(1, key);
-                while (find.step()) {
-                    Row row;
-                    row.id = find.columnInt64(0);
-                    row.rating = find.columnOptionalInt(1);
-                    row.comment = find.columnText(2);
-                    row.playCount = find.columnOptionalInt(3);
-                    row.artworkSha = find.columnText(4);
-                    row.durationSeconds = find.columnDouble(5);
-                    // authored_at, falling back to updated_at for a row
-                    // migrated from version 1, which did not tell the
-                    // two apart.
-                    const std::string authored = find.columnText(6);
-                    row.modifiedAt = epochFromIsoTimestamp(authored.empty() ? find.columnText(7) : authored);
-                    row.relativePath = find.columnText(8);
-                    row.bpm = find.columnDouble(9);
-                    rows.push_back(std::move(row));
-                }
-                const Row *chosen = nullptr;
-                for (const Row &row : rows) {
-                    if (durationsAgree(row.durationSeconds, track.durationSeconds)) {
-                        chosen = &row;
-                        break;
-                    }
-                }
-                // Lengths could not decide. The same file on the same
-                // stick is still this track: a re-backup of a radio edit
-                // and an extended mix that both lack a length would
-                // otherwise match neither row and insert both again on
-                // every run, piling up rows that never merge.
-                //
-                // Only a tie-breaker between rows the key already named.
-                // A path is never how a track is found -- a backup from a
-                // rebuilt or different stick still matches on artist and
-                // title -- so this cannot pair a row with some other
-                // track; it only says which of the named rows is this one.
-                if (!chosen && !relativePath.empty()) {
-                    for (const Row &row : rows) {
-                        if ((row.durationSeconds <= 0.0 || track.durationSeconds <= 0.0)
-                            && row.relativePath == relativePath) {
-                            chosen = &row;
-                            break;
-                        }
-                    }
-                }
-                if (!chosen && rows.size() == 1 && batchCount == 1
-                    && (rows.front().durationSeconds <= 0.0 || track.durationSeconds <= 0.0)) {
-                    chosen = &rows.front();
-                }
-                if (chosen) {
-                    exists = true;
-                    id = chosen->id;
-                    storedRating = chosen->rating;
-                    storedComment = chosen->comment;
-                    storedPlayCount = chosen->playCount;
-                    storedArtworkSha = chosen->artworkSha;
-                    storedModifiedAt = chosen->modifiedAt;
-                    storedBpm = chosen->bpm;
-                }
-                return !rows.empty();
-            };
-
-            const bool strongKeyNamedARow = lookUp(ByMatchKey, matchKey, batchCountByMatchKey[matchKey]);
-            if (!exists && !strongKeyNamedARow) {
-                lookUp(ByFallbackKey, fallbackKey, batchCountByFallbackKey[fallbackKey]);
-            }
+        if (const auto row = findStoredRow(track, relativePath, batchCountByMatchKey, batchCountByFallbackKey)) {
+            exists = true;
+            id = row->id;
+            storedRating = row->rating;
+            storedComment = row->comment;
+            storedPlayCount = row->playCount;
+            storedArtworkSha = row->artworkSha;
+            storedModifiedAt = row->modifiedAt;
+            storedBpm = row->bpm;
         }
 
         std::vector<CuePoint> storedCues;
@@ -1427,7 +1463,7 @@ namespace
 
 // A part bigger than this is not one: an .EXT of an hour-long track is a
 // few MB. Checked before a damaged header asks for gigabytes.
-constexpr std::size_t MaxPartBytes = std::size_t(64) << 20;
+constexpr std::size_t MaxPartBytes = AnalysisPartLimit;
 
 bool isSha(const std::string &sha)
 {
@@ -1543,6 +1579,32 @@ std::vector<std::pair<std::string, std::string>> partsOf(const BackedUpAnalysis 
     return parts;
 }
 
+// The parts left out of a record on purpose, as the table keeps them:
+// "EXT,2EX".
+std::string partsNotKeptText(const BackedUpAnalysis &analysis)
+{
+    std::string text;
+    for (const std::string &part : analysis.partsNotKept) {
+        text += (text.empty() ? "" : ",") + part;
+    }
+    return text;
+}
+
+std::vector<std::string> partsNotKeptOf(const std::string &text)
+{
+    std::vector<std::string> parts;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t comma = text.find(',', at);
+        const std::size_t end = comma == std::string::npos ? text.size() : comma;
+        if (end > at) {
+            parts.push_back(text.substr(at, end - at));
+        }
+        at = end + 1;
+    }
+    return parts;
+}
+
 std::string contentShaOf(const std::vector<std::pair<std::string, std::string>> &named,
                          const BackedUpAnalysis &analysis)
 {
@@ -1552,6 +1614,9 @@ std::string contentShaOf(const std::vector<std::pair<std::string, std::string>> 
     }
     identity += "tempo=" + (analysis.rowTempo ? std::to_string(*analysis.rowTempo) : std::string("-")) + "\n";
     identity += std::string("rekordboxTimeline=") + (analysis.engineOnRekordboxTimeline ? "1" : "0");
+    if (!analysis.partsNotKept.empty()) {
+        identity += "\nnotKept=" + partsNotKeptText(analysis);
+    }
     return hashing::toHex(hashing::Sha256::of(identity));
 }
 
@@ -1567,6 +1632,7 @@ MetadataStore::AnalysisLookup lookupRecord(sqlite3 *db, const fs::path &dir, std
         lookup.analysis.rowTempo = row.columnInt64(2);
     }
     lookup.analysis.engineOnRekordboxTimeline = row.columnInt(3) != 0;
+    lookup.analysis.partsNotKept = partsNotKeptOf(row.columnText(4));
     const auto damaged = [&](const std::string &why) {
         lookup.status = Status::Damaged;
         lookup.error = why;
@@ -1607,12 +1673,56 @@ struct MetadataStore::AnalysisRun::Pending
     std::int64_t trackId = 0;
     std::string library;
     std::vector<std::pair<std::string, std::string>> parts;  // name, sha
+    std::vector<std::uint64_t> partFileBytes;                // each part file's size
     std::string contentSha;
     std::uint64_t audioBytes = 0;
     std::optional<std::int64_t> rowTempo;
     bool rekordboxTimeline = false;
+    std::string partsNotKept;
     std::string sourceStamp;
 };
+
+namespace
+{
+
+int currentProcessId()
+{
+#if defined(_WIN32)
+    return ::_getpid();
+#else
+    return static_cast<int>(::getpid());
+#endif
+}
+
+// A write transaction that rolls back unless committed.
+struct WriteTransaction
+{
+    sqlite3 *db;
+    bool committed = false;
+    explicit WriteTransaction(sqlite3 *database) : db(database) { exec(db, "BEGIN IMMEDIATE"); }
+    void commit()
+    {
+        exec(db, "COMMIT");
+        committed = true;
+    }
+    ~WriteTransaction()
+    {
+        if (!committed) {
+            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+        }
+    }
+    WriteTransaction(const WriteTransaction &) = delete;
+    WriteTransaction &operator=(const WriteTransaction &) = delete;
+};
+
+bool partNamed(sqlite3 *db, const std::string &sha)
+{
+    Stmt named(db, "SELECT 1 FROM analysis_parts WHERE sha = ? LIMIT 1");
+    named.bind(1, sha);
+    return named.step();
+}
+
+}  // namespace
 
 MetadataStore::AnalysisRun::AnalysisRun(MetadataStore &store) : m_store(store) {}
 
@@ -1634,16 +1744,28 @@ MetadataStore::AnalysisRun::~AnalysisRun()
 
 void MetadataStore::AnalysisRun::dropUnnamedParts()
 {
-    for (std::size_t i = 0; i < m_written.size(); ++i) {
-        Stmt named(m_store.m_db, "SELECT 1 FROM analysis_parts WHERE sha = ? LIMIT 1");
-        named.bind(1, m_writtenShas[i]);
-        if (!named.step()) {
-            std::error_code ec;
-            fs::remove(m_written[i], ec);
-        }
+    if (m_written.empty()) {
+        return;
     }
+    // The sweep's rule: inside a write transaction, only a part no record
+    // names, and only one no other run has touched since this one wrote it
+    // (another run that found it there and will name it touched it).
+    WriteTransaction transaction(m_store.m_db);
+    for (std::size_t i = 0; i < m_written.size(); ++i) {
+        if (partNamed(m_store.m_db, m_writtenShas[i])) {
+            continue;
+        }
+        std::error_code ec;
+        const auto time = fs::last_write_time(m_written[i], ec);
+        if (ec || time != m_writtenTimes[i]) {
+            continue;
+        }
+        fs::remove(m_written[i], ec);
+    }
+    transaction.commit();
     m_written.clear();
     m_writtenShas.clear();
+    m_writtenTimes.clear();
 }
 
 void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysis &analysis,
@@ -1659,12 +1781,23 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
     pending.audioBytes = analysis.audioBytes;
     pending.rowTempo = analysis.rowTempo;
     pending.rekordboxTimeline = analysis.engineOnRekordboxTimeline;
+    pending.partsNotKept = partsNotKeptText(analysis);
     pending.sourceStamp = sourceStamp;
     static std::atomic<std::uint64_t> serial{0};
-    for (const auto &[name, bytes] : partsOf(analysis)) {
+    const auto parts = partsOf(analysis);
+    for (const auto &[name, bytes] : parts) {
+        // Refused by the readers already (AnalysisPartLimit): one kept
+        // would always read back Damaged.
+        if (bytes.size() > MaxPartBytes) {
+            throw std::runtime_error(std::string(Context) + ": the " + analysis.library + " analysis's " + name
+                                     + " is " + std::to_string(bytes.size()) + " bytes, more than a part may be");
+        }
+    }
+    for (const auto &[name, bytes] : parts) {
         const std::string sha = hashing::toHex(hashing::Sha256::of(bytes));
         pending.parts.emplace_back(name, sha);
-        if (m_checked.count(sha)) {
+        if (const auto checked = m_checked.find(sha); checked != m_checked.end()) {
+            pending.partFileBytes.push_back(checked->second);
             continue;
         }
         const fs::path path = analysisPartPath(dir, sha);
@@ -1673,16 +1806,22 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
         std::string why;
         // A part already there is trusted only once it reads back as its
         // name says: a record naming a damaged one would be damaged too.
+        // Touched, so that a sweep running now (here or in another
+        // process) takes it for one in use.
         if (there && readAnalysisPart(dir, sha, &why)) {
-            m_checked[sha] = true;
+            fs::last_write_time(path, fs::file_time_type::clock::now(), ec);
+            const auto size = fs::file_size(path, ec);
+            m_checked[sha] = ec ? 0 : static_cast<std::uint64_t>(size);
+            pending.partFileBytes.push_back(m_checked[sha]);
             continue;
         }
         fs::create_directories(path.parent_path(), ec);
         const std::string file = std::to_string(bytes.size()) + "\n" + compression::compress(bytes);
-        // Written under a name of its own, then renamed: two runs writing
-        // the same part never write one file.
+        // Written under a name of its own (this process, this run), then
+        // renamed: two runs writing the same part never write one file.
         fs::path temporary = path;
-        temporary += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-"
+        temporary += ".tmp-" + std::to_string(currentProcessId()) + "-"
+                     + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-"
                      + std::to_string(serial++);
         {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -1693,22 +1832,21 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
                 throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(temporary));
             }
         }
+        // Replaces a damaged part there: std::filesystem::rename() does on
+        // every system (MoveFileExW with MOVEFILE_REPLACE_EXISTING on
+        // Windows).
         fs::rename(temporary, path, ec);
         if (ec) {
-            // Windows will not rename onto a file that is there.
             std::error_code removeEc;
-            fs::remove(path, removeEc);
-            ec.clear();
-            fs::rename(temporary, path, ec);
-            if (ec) {
-                fs::remove(temporary, removeEc);
-                throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path) + ": "
-                                         + ec.message());
-            }
+            fs::remove(temporary, removeEc);
+            throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path) + ": "
+                                     + ec.message());
         }
         m_written.push_back(path);
         m_writtenShas.push_back(sha);
-        m_checked[sha] = true;
+        m_writtenTimes.push_back(fs::last_write_time(path, ec));
+        m_checked[sha] = file.size();
+        pending.partFileBytes.push_back(file.size());
         m_intake.filesAdded++;
         m_intake.bytesAdded += file.size();
         m_intake.filesRepaired += there ? 1 : 0;
@@ -1723,10 +1861,11 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
 MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
 {
     sqlite3 *db = m_store.m_db;
+    const fs::path dir = m_store.analysisDir();
     try {
         // Every part durable before a record names it: one flush of the
         // filesystem, or one per file where there is no such call.
-        if (!m_written.empty() && !flushFilesystemOf(pathToUtf8(m_store.analysisDir()))) {
+        if (!m_written.empty() && !flushFilesystemOf(pathToUtf8(dir))) {
             std::set<fs::path> dirs;
             for (const fs::path &path : m_written) {
                 if (!syncFile(path)) {
@@ -1734,22 +1873,11 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
                 }
                 dirs.insert(path.parent_path());
             }
-            for (const fs::path &dir : dirs) {
-                fsyncDirectoryContaining(pathToUtf8(dir / "x"));
+            for (const fs::path &d : dirs) {
+                fsyncDirectoryContaining(pathToUtf8(d / "x"));
             }
         }
-        exec(db, "BEGIN IMMEDIATE");
-        struct RollbackGuard
-        {
-            sqlite3 *db;
-            bool committed = false;
-            ~RollbackGuard()
-            {
-                if (!committed) {
-                    sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
-                }
-            }
-        } guard{db};
+        WriteTransaction transaction(db);
         const std::string now = isoTimestampUtc();
         std::int64_t order = 1;
         {
@@ -1758,14 +1886,37 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
                 order = next.columnInt64(0);
             }
         }
+        const auto leaveOut = [&](const Pending &p, const std::string &why) {
+            m_intake.recordsLeftOut++;
+            m_intake.leftOut.push_back(p.library + " analysis of stored track " + std::to_string(p.trackId) + ": "
+                                       + why);
+        };
         for (const Pending &p : m_pending) {
             {
                 Stmt row(db, "SELECT 1 FROM tracks WHERE id = ?");
                 row.bindInt64(1, p.trackId);
                 if (!row.step()) {
-                    throw std::runtime_error(std::string(Context) + ": no stored track " + std::to_string(p.trackId)
-                                             + " to keep an analysis for");
+                    // Taken out of the store since the run read it: the rest
+                    // of the run is still worth keeping.
+                    leaveOut(p, "the track is not in the backup any more");
+                    continue;
                 }
+            }
+            // Inside the transaction a sweep takes its parts in: a part it
+            // took between the read and here is gone now, and a record
+            // naming it would be damaged from the start. Left out; the next
+            // run reads the track again.
+            std::string missing;
+            for (const auto &[name, sha] : p.parts) {
+                std::error_code ec;
+                if (!fs::exists(analysisPartPath(dir, sha), ec)) {
+                    missing = name;
+                    break;
+                }
+            }
+            if (!missing.empty()) {
+                leaveOut(p, "its " + missing + " was taken away by another run's sweep");
+                continue;
             }
             std::int64_t newestId = 0;
             {
@@ -1810,11 +1961,20 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
                 seen.bindInt64(5, order++);
                 seen.bindInt64(6, sameId);
                 seen.run();
+                // A part rewritten since (it read back damaged) has the size
+                // it has now.
+                for (std::size_t i = 0; i < p.parts.size(); ++i) {
+                    Stmt size(db, "UPDATE analysis_parts SET file_bytes = ? WHERE analysis_id = ? AND name = ?");
+                    size.bindInt64(1, static_cast<sqlite3_int64>(p.partFileBytes[i]));
+                    size.bindInt64(2, sameId);
+                    size.bind(3, p.parts[i].first);
+                    size.run();
+                }
                 continue;
             }
             Stmt insert(db, "INSERT INTO analyses (track_id, library, content_sha, audio_bytes, row_tempo, "
-                            "engine_rekordbox_timeline, source_stamp, first_seen, last_seen, seen_order) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                            "engine_rekordbox_timeline, source_stamp, parts_not_kept, first_seen, last_seen, "
+                            "seen_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             insert.bindInt64(1, p.trackId);
             insert.bind(2, p.library);
             insert.bind(3, p.contentSha);
@@ -1826,33 +1986,42 @@ MetadataStore::AnalysisIntake MetadataStore::AnalysisRun::commit()
             }
             insert.bind(6, p.rekordboxTimeline ? 1 : 0);
             insert.bind(7, p.sourceStamp);
-            insert.bind(8, now);
+            insert.bind(8, p.partsNotKept);
             insert.bind(9, now);
-            insert.bindInt64(10, order++);
+            insert.bind(10, now);
+            insert.bindInt64(11, order++);
             insert.run();
             const std::int64_t id = sqlite3_last_insert_rowid(db);
-            for (const auto &[name, sha] : p.parts) {
-                Stmt part(db, "INSERT INTO analysis_parts (analysis_id, name, sha) VALUES (?, ?, ?)");
+            for (std::size_t i = 0; i < p.parts.size(); ++i) {
+                Stmt part(db, "INSERT INTO analysis_parts (analysis_id, name, sha, file_bytes) VALUES (?, ?, ?, ?)");
                 part.bindInt64(1, id);
-                part.bind(2, name);
-                part.bind(3, sha);
+                part.bind(2, p.parts[i].first);
+                part.bind(3, p.parts[i].second);
+                part.bindInt64(4, static_cast<sqlite3_int64>(p.partFileBytes[i]));
                 part.run();
             }
             m_intake.added = true;
             m_intake.recordsAdded++;
         }
-        exec(db, "COMMIT");
-        guard.committed = true;
+        transaction.commit();
     } catch (...) {
-        dropUnnamedParts();
+        try {
+            dropUnnamedParts();
+        } catch (...) {
+            // The sweep takes them later.
+        }
         m_pending.clear();
         m_committed = true;
         throw;
     }
     m_committed = true;
     m_pending.clear();
-    m_written.clear();
-    m_writtenShas.clear();
+    // Parts written for a record left out are named by none: dropped now
+    // by the same rule, or by a later sweep.
+    try {
+        dropUnnamedParts();
+    } catch (...) {
+    }
     return m_intake;
 }
 
@@ -1880,7 +2049,7 @@ std::uint64_t MetadataStore::analysisBytesOnDisk() const
 
 MetadataStore::AnalysisLookup MetadataStore::analysisFor(std::int64_t trackId, const std::string &library)
 {
-    Stmt newest(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline FROM analyses "
+    Stmt newest(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept FROM analyses "
                       "WHERE track_id = ? AND library = ? ORDER BY seen_order DESC LIMIT 1");
     newest.bindInt64(1, trackId);
     newest.bind(2, library);
@@ -1896,7 +2065,7 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
                                                                           const std::string &library)
 {
     std::vector<AnalysisLookup> history;
-    Stmt all(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline FROM analyses "
+    Stmt all(m_db, "SELECT id, audio_bytes, row_tempo, engine_rekordbox_timeline, parts_not_kept FROM analyses "
                    "WHERE track_id = ? AND library = ? ORDER BY seen_order DESC");
     all.bindInt64(1, trackId);
     all.bind(2, library);
@@ -1909,23 +2078,48 @@ std::vector<MetadataStore::AnalysisLookup> MetadataStore::analysisHistory(std::i
 std::map<std::pair<std::int64_t, std::string>, MetadataStore::NewestAnalysis> MetadataStore::newestAnalyses()
 {
     std::map<std::pair<std::int64_t, std::string>, NewestAnalysis> newest;
-    Stmt all(m_db, "SELECT a.track_id, a.library, a.source_stamp, a.row_tempo, a.audio_bytes FROM analyses a "
+    Stmt all(m_db, "SELECT a.track_id, a.library, a.source_stamp, a.row_tempo, a.audio_bytes, p.name, p.sha, "
+                   "p.file_bytes FROM analyses a LEFT JOIN analysis_parts p ON p.analysis_id = a.id "
                    "WHERE a.seen_order = (SELECT MAX(b.seen_order) FROM analyses b WHERE b.track_id = a.track_id "
-                   "AND b.library = a.library)");
+                   "AND b.library = a.library) ORDER BY a.id, p.name");
     while (all.step()) {
-        NewestAnalysis one;
+        NewestAnalysis &one = newest[{all.columnInt64(0), all.columnText(1)}];
         one.sourceStamp = all.columnText(2);
+        one.rowTempo.reset();
         if (!all.columnIsNull(3)) {
             one.rowTempo = all.columnInt64(3);
         }
         one.audioBytes = static_cast<std::uint64_t>(all.columnInt64(4));
-        newest[{all.columnInt64(0), all.columnText(1)}] = std::move(one);
+        if (!all.columnIsNull(5)) {
+            one.parts.push_back({all.columnText(5), all.columnText(6), static_cast<std::uint64_t>(all.columnInt64(7))});
+        }
     }
     return newest;
 }
 
+bool MetadataStore::partsOnDisk(const NewestAnalysis &newest) const
+{
+    if (newest.parts.empty()) {
+        return false;
+    }
+    const fs::path dir = analysisDir();
+    for (const NewestAnalysis::Part &part : newest.parts) {
+        if (!isSha(part.sha) || part.fileBytes == 0) {
+            return false;
+        }
+        std::error_code ec;
+        const auto size = fs::file_size(analysisPartPath(dir, part.sha), ec);
+        if (ec || static_cast<std::uint64_t>(size) != part.fileBytes) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
 {
+    // The candidates, listed without a lock: old enough, and named by no
+    // record as the table stands now.
     std::set<std::string> named;
     {
         Stmt all(m_db, "SELECT DISTINCT sha FROM analysis_parts");
@@ -1933,8 +2127,12 @@ int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
             named.insert(all.columnText(0));
         }
     }
-    const auto cutoff = fs::file_time_type::clock::now() - minimumAge;
-    int removed = 0;
+    const auto oldEnough = [&](const fs::path &path) {
+        std::error_code ec;
+        const auto time = fs::last_write_time(path, ec);
+        return !ec && time <= fs::file_time_type::clock::now() - minimumAge;
+    };
+    std::vector<std::pair<fs::path, std::string>> candidates;  // path, sha ("" for a leftover)
     std::error_code ec;
     for (auto it = fs::recursive_directory_iterator(analysisDir(), ec); !ec && it != fs::recursive_directory_iterator();
          it.increment(ec)) {
@@ -1945,17 +2143,31 @@ int MetadataStore::sweepAnalysisParts(std::chrono::seconds minimumAge)
         const std::string name = pathToUtf8(it->path().filename());
         const bool part = name.size() == 66 && name.compare(64, 2, ".z") == 0 && isSha(name.substr(0, 64));
         const bool leftover = name.find(".z.tmp-") != std::string::npos;
-        if (!(part && !named.count(name.substr(0, 64))) && !leftover) {
+        if (part && !named.count(name.substr(0, 64)) && oldEnough(it->path())) {
+            candidates.emplace_back(it->path(), name.substr(0, 64));
+        } else if (leftover && oldEnough(it->path())) {
+            candidates.emplace_back(it->path(), std::string());
+        }
+    }
+    if (candidates.empty()) {
+        return 0;
+    }
+    // Taken under the write lock, each checked again: a run that commits
+    // in another process either named it before (kept) or commits after
+    // and finds it gone (AnalysisRun::commit() leaves its record out); a
+    // run that found it there since touched it (kept).
+    int removed = 0;
+    WriteTransaction transaction(m_db);
+    for (const auto &[path, sha] : candidates) {
+        if ((!sha.empty() && partNamed(m_db, sha)) || !oldEnough(path)) {
             continue;
         }
-        const auto time = it->last_write_time(entryEc);
-        if (entryEc || time > cutoff) {
-            continue;
-        }
-        if (fs::remove(it->path(), entryEc)) {
+        std::error_code removeEc;
+        if (fs::remove(path, removeEc)) {
             removed++;
         }
     }
+    transaction.commit();
     return removed;
 }
 

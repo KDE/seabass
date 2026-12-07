@@ -155,6 +155,12 @@ public:
                                  application::ProgressReporter &progress,
                                  const application::CancellationToken &cancel);
 
+    // The stored row of each of `tracks`, by its place in the list, as
+    // store() would find it (0: none yet, or nothing to find it by).
+    // Reads only. A Metadata Backup run keeps the analyses of every
+    // stored track on the stick (#149), not only of the tracks it stored.
+    std::vector<std::int64_t> rowIdsFor(const std::vector<domain::Track> &tracks, const MetadataSource &source);
+
     // Removes stored tracks, and the cues, playlist rows and artwork
     // references that hang off them, by row id. Returns how many rows
     // actually went.
@@ -226,6 +232,11 @@ public:
         int filesAdded = 0;
         std::uint64_t bytesAdded = 0;
         int filesRepaired = 0;
+        // Analyses not kept at the commit, each named: a row taken out of
+        // the store since the run read it, or a part another run's sweep
+        // took away between the read and the commit. The rest are kept.
+        int recordsLeftOut = 0;
+        std::vector<std::string> leftOut;
     };
 
     // One run's analyses, kept together: each part is written as it comes
@@ -246,8 +257,10 @@ public:
         // `sourceStamp`: what the run compares next time to tell the files
         // unchanged (anlzSetStamp()), kept with the record.
         void add(std::int64_t trackId, const BackedUpAnalysis &analysis, const std::string &sourceStamp = {});
-        // Throws where the row is not stored or a part cannot be made
-        // durable; nothing of the run is then kept.
+        // A record whose row is not stored any more, or one of whose parts
+        // is gone, is left out and named (AnalysisIntake::leftOut). Throws
+        // where a part cannot be made durable or the database cannot be
+        // written; nothing of the run is then kept.
         AnalysisIntake commit();
         std::size_t pending() const;
 
@@ -258,7 +271,11 @@ public:
         std::vector<Pending> m_pending;
         std::vector<std::filesystem::path> m_written;
         std::vector<std::string> m_writtenShas;
-        std::map<std::string, bool> m_checked;
+        // Each written part's modification time as this run left it: one
+        // another run has touched since (it names it too) is not taken.
+        std::vector<std::filesystem::file_time_type> m_writtenTimes;
+        // Each part this run has written or found whole: its file's size.
+        std::map<std::string, std::uint64_t> m_checked;
         AnalysisIntake m_intake;
         bool m_committed = false;
     };
@@ -294,13 +311,32 @@ public:
         std::string sourceStamp;
         std::optional<std::int64_t> rowTempo;
         std::uint64_t audioBytes = 0;
+        // The parts it names: name ("DAT", "EXT", "2EX", "engine"), sha,
+        // and the part file's size on disk.
+        struct Part
+        {
+            std::string name;
+            std::string sha;
+            std::uint64_t fileBytes = 0;
+        };
+        std::vector<Part> parts;
     };
     std::map<std::pair<std::int64_t, std::string>, NewestAnalysis> newestAnalyses();
+    // Whether every part `newest` names is on disk at the size it was
+    // written: a record with one missing or cut short is not one to skip
+    // a run over (it is read off the stick again and kept anew). Does not
+    // inflate the parts: that is analysisFor()'s check.
+    bool partsOnDisk(const NewestAnalysis &newest) const;
 
     // Takes away the part files no record names (records go with their
     // row, ON DELETE CASCADE) and leftovers of writes that never finished,
     // each only once older than `minimumAge`, so a run still writing in
-    // another process keeps its own. Returns how many it took away.
+    // another process keeps its own: a run touches a part it finds there
+    // and will name. Each part is taken inside a write transaction that
+    // checks again that no record names it and that it is still that old,
+    // so a run committing in another process either names it first or
+    // finds it gone at its own commit (and leaves its record out). Returns
+    // how many it took away.
     int sweepAnalysisParts(std::chrono::seconds minimumAge = std::chrono::hours(1));
 
     // Bytes of the analyses' parts on disk, for the page that says what the
@@ -326,6 +362,23 @@ public:
     std::filesystem::path artworkDir() const;
 
 private:
+    // A stored row as store() finds a track's (rowIdsFor() too): what the
+    // merge rule compares.
+    struct StoredRow
+    {
+        std::int64_t id = 0;
+        std::optional<int> rating;
+        std::string comment;
+        std::optional<int> playCount;
+        std::string artworkSha;
+        std::int64_t modifiedAt = 0;
+        double bpm = 0.0;
+    };
+    // The row `track` is, found by its keys; nullopt where none is. The
+    // counts say how many tracks on the stick carry each key.
+    std::optional<StoredRow> findStoredRow(const domain::Track &track, const std::string &relativePath,
+                                           const std::map<std::string, int> &countByMatchKey,
+                                           const std::map<std::string, int> &countByFallbackKey);
     // The row's whole cue list replaced by `cues`.
     void replaceCues(std::int64_t trackId, const std::vector<domain::CuePoint> &cues);
     void openAndMigrate();

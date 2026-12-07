@@ -42,13 +42,16 @@ namespace seabass::infrastructure::local
 //
 // - Q1: the detailed and colour waveforms (a rekordbox track's .EXT and
 //   .2EX, most of the size) are kept unless the person turns them off.
-//   The .DAT (grid, overview) always is. Turned off, a restore onto a
-//   track whose .EXT is on the stick is refused (see Q5).
+//   The .DAT (grid, overview) always is. Turned off, the record says so
+//   (BackedUpAnalysis::partsNotKept), and a restore puts back the .DAT and
+//   leaves the stick's .EXT and .2EX as they are, saying so.
 inline constexpr bool BackUpDetailedWaveformsByDefault = true;
 // - Q5 (review 5, D): a restore never leaves a track with two analyses
-//   mixed: where the stick has a file of the set (.EXT, .2EX, Engine's
-//   overview file) the backup has not, it is refused, nothing written.
-//   Never deleted to make the set match.
+//   mixed unsaid: where the stick has a file of the set (.EXT, .2EX,
+//   Engine's overview file) the backup has not, it is refused, nothing
+//   written, never deleted to make the set match. Except a file the
+//   record left out on purpose (Q1, F: partsNotKept): that one stays as
+//   the stick has it, and the restore says so.
 inline constexpr bool RefuseWhereBackupLacksAPart = true;
 // - Q6: a restore onto a track whose analysis files are gone writes the
 //   kept files without their cue lists, unless the cues go back in the
@@ -58,17 +61,35 @@ inline constexpr bool RestoreKeptCueListsWithoutCues = false;
 //   file size: an ID3 edit counts) is not put back, nor one whose size
 //   was not known when it was kept.
 inline constexpr bool RestoreOntoAnotherAudioSize = false;
-// - C: a row's tempo goes back with the grid only where the row's tempo
-//   now is the tempo of the grid it has now (it moved with the analysis);
-//   one the DJ set by hand since is left. The key is not kept at all.
+// - C: a row's tempo and key go back with the grid only where the row's
+//   own now still follow its analysis; one the DJ set by hand since is
+//   left.
+//   - rekordbox and OneLibrary: the row's tempo goes back where it is the
+//     tempo of the grid the row has now. Their key is not kept at all
+//     (the analysis files hold none).
+//   - Engine: the row's bpm goes back where it equals its bpmAnalyzed, and
+//     its key where it equals the key of its analysis record (trackData);
+//     the grid lock is the DJ's and is never changed. Engine's key is kept
+//     (in the columns), and goes back by this rule.
 inline constexpr bool RestoreRowTempoOnlyWhereItFollowsTheGrid = true;
-// - E (review 10): a backup run reads a rekordbox track's analysis files
-//   again only where one changed since the newest record (its path, size
-//   or modification time, the time within FAT's 2 s).
+// - E (review 10): a backup run keeps an analysis again only where it
+//   changed since the newest record, and only where that record's parts
+//   are all still on disk at their size.
+//   - rekordbox and OneLibrary: the .DAT (small) is read every run and
+//     compared with the record's; the .EXT and .2EX are read again only
+//     where one's path, size or modification time changed (the time
+//     within FAT's 2 s; a player without a clock writes a fixed time, but
+//     it rewrites the .DAT with any change it makes).
+//   - Engine: the row's analysis columns, its mark and its overview
+//     file's size and time, as one fingerprint (engineAnalysisStamp()).
 inline constexpr bool SkipAnalysisFilesUnchangedSinceLastRun = true;
 // - F (review 12): an .EXT or .2EX that cannot be read is left out of the
 //   record and named; the .DAT is still kept.
 inline constexpr bool KeepTheDatWhereASiblingIsDamaged = true;
+
+// The biggest part a record may hold (a whole .EXT of an hour-long track is
+// a few MB). A file over it on the stick is not kept, and named.
+inline constexpr std::size_t AnalysisPartLimit = std::size_t(64) << 20;
 
 // The libraries, named as the cue-origins record (#192) names them.
 inline constexpr const char *AnalysisLibraryRekordbox = "rekordbox";
@@ -91,9 +112,18 @@ struct BackedUpAnalysis
     // rekordbox and onelibrary: the row's tempo, in hundredths of a BPM, as
     // its catalog held it (nullopt: not known). Put back with the grid.
     std::optional<std::int64_t> rowTempo;
-    // engine: the row carried the mark of Engine's rekordbox import, so its
-    // grid is on rekordbox's timeline (#50, EngineCueBlobs::rekordboxImportMark).
+    // engine: the row carried the mark of Engine's rekordbox import (#50,
+    // EngineCueBlobs::rekordboxImportMark): its cues were on rekordbox's
+    // timeline. Its grid was not: the player never rewrites a marked row's
+    // beatData, it only draws it early for the first load (Prime 4 and
+    // Go+, 2026-11-22), so a grid kept is on Engine's timeline either way
+    // and goes back as kept. Kept for the record.
     bool engineOnRekordboxTimeline = false;
+    // rekordbox and onelibrary: files of the set the stick had and the
+    // record left out on purpose, by extension: "EXT" and "2EX" with the
+    // detailed waveforms turned off (Q1), or one that could not be read
+    // (F). A restore leaves those as the stick has them.
+    std::vector<std::string> partsNotKept;
 
     friend bool operator==(const BackedUpAnalysis &, const BackedUpAnalysis &) = default;
 };
@@ -106,8 +136,10 @@ struct BackedUpAnalysis
 std::filesystem::path anlzSetFile(const std::filesystem::path &pioneerRoot, const std::string &analyzePath,
                                   const std::string &extension);
 
-// What a backup run compares to tell a set unchanged since it was read
-// (E): each file's place, size and modification time, one line a file.
+// What a backup run compares to tell a set's .EXT and .2EX unchanged since
+// they were read (E): each file's place, size and modification time, one
+// line a file; a line saying they are not kept where `detailedWaveforms`
+// is false. Not the .DAT: that one is read every run.
 std::string anlzSetStamp(const std::filesystem::path &pioneerRoot, const std::string &analyzePath,
                          bool detailedWaveforms);
 // Whether two stamps name the same files, of the same sizes, modified
@@ -116,19 +148,29 @@ bool anlzSetStampsMatch(const std::string &a, const std::string &b);
 
 // The analysis files `analyzePath` names under `pioneerRoot`. nullopt
 // where there is no .DAT (nothing analysed the track), or with *error
-// where the .DAT is there and cannot be read; an .EXT or .2EX that is not
-// there is left out, and so are both when `detailedWaveforms` is false.
-// One that is there and cannot be read is left out too (F), and named in
-// *leftOut, when given.
+// where the .DAT is there and cannot be read or is over AnalysisPartLimit;
+// an .EXT or .2EX that is not there is left out, and so are both when
+// `detailedWaveforms` is false (in partsNotKept where the stick has them).
+// One that is there and cannot be read, or is over the limit, is left out
+// too (F), in partsNotKept, and named in *leftOut, when given.
 std::optional<BackedUpAnalysis> readAnlzAnalysisForBackup(const std::filesystem::path &pioneerRoot,
                                                           const std::string &library, const std::string &analyzePath,
                                                           std::uint64_t audioBytes, std::string *error,
                                                           bool detailedWaveforms = true,
                                                           std::vector<std::string> *leftOut = nullptr);
 
+// The read a backup run compares to tell an Engine row's analysis unchanged
+// since its newest record (E): a fingerprint of the row's analysis columns,
+// its mark, and its overview file's size and modification time. Empty with
+// *error where the row cannot be read; empty without one where it holds no
+// grid. Reads no overview file.
+std::string engineAnalysisStamp(engine::EngineAnalysisRowAccess &rows, const std::filesystem::path &engineLibraryDir,
+                                std::int64_t trackId, std::string *error);
+
 // An Engine row's analysis, from the Engine Library folder
-// `engineLibraryDir`. nullopt with *error where the row cannot be read;
-// nullopt without one where it holds no grid (not analysed).
+// `engineLibraryDir`. nullopt with *error where the row cannot be read or
+// a part is over AnalysisPartLimit; nullopt without one where it holds no
+// grid (not analysed).
 std::optional<BackedUpAnalysis> readEngineAnalysisForBackup(const std::filesystem::path &engineLibraryDir,
                                                             std::int64_t trackId, std::uint64_t audioBytes,
                                                             std::string *error);
@@ -151,6 +193,9 @@ struct AnlzFileToWrite
 struct AnlzPutBackPlan
 {
     std::vector<AnlzFileToWrite> files;
+    // Files of the set the record left out on purpose (partsNotKept) and
+    // the stick has: left as they are, by extension.
+    std::vector<std::string> keptAsTheyAre;
     std::string refusal;
 };
 // Plans putting `analysis` back on the set `analyzePath` names, reading
@@ -162,15 +207,24 @@ struct AnlzPutBackPlan
 // - where it has not: the backup's file, its PPTH that of a file of the
 //   set the stick has, and its cue lists left out unless
 //   `withKeptCueLists` (Q6).
-// Refused, nothing planned, where the stick has a file of the set the
-// backup has not (Q5), or the backup has no .DAT.
+// - where the stick has a file the record left out on purpose
+//   (partsNotKept): not written, in keptAsTheyAre.
+// Refused, nothing planned, where the stick has another file of the set
+// the backup has not (Q5), or the backup has no .DAT.
 AnlzPutBackPlan planAnlzPutBack(const std::filesystem::path &pioneerRoot, const std::string &analyzePath,
                                 const BackedUpAnalysis &analysis, bool withKeptCueLists);
-// Writes every file of `files` or none: each is written beside its place
-// first, then all are moved into place, and a failure part way puts back
-// the ones already moved. A file that changed since it was read (not its
-// AnlzFileToWrite::current) is refused before the first move. False with
-// *error, the stick as it was, where one cannot be written.
+// Writes every file of `files` or none, except on a crash part way, where
+// Undo Last Save puts the set back from the save's backup. Each is written
+// beside its place first (".seabass-new"), then all are moved into place,
+// the file there moved aside first (".seabass-old"), and each read back;
+// a failure part way puts back the ones already moved. Refused before the
+// first move: a file that changed since it was read (not its
+// AnlzFileToWrite::current), and a set an earlier write left cut short (a
+// ".seabass-old" where its file is gone: Undo Last Save puts that one
+// back). Other leftovers of an earlier write are taken away first. False
+// with *error where one cannot be written: the stick as it was, or, where
+// putting a file back failed too, *error says which, and that the save's
+// rollback from its backup puts it back.
 bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::string *error);
 
 // The first beat's tempo, in hundredths of a BPM, of the grid in a .DAT's

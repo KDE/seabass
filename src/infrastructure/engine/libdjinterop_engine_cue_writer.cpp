@@ -2329,7 +2329,7 @@ EngineAnalysisRestoreResult LibdjinteropEngineCueWriter::restoreEngineAnalysis(c
 
 LibdjinteropEngineCueWriter::BackedUpAnalysisPutBack
 LibdjinteropEngineCueWriter::putBackAnalysis(const std::string &trackSourceId, const EngineAnalysisColumns &kept,
-                                             bool onRekordboxTimeline, bool previewOnly)
+                                             bool previewOnly)
 {
     using Outcome = BackedUpAnalysisPutBack::Outcome;
     BackedUpAnalysisPutBack result;
@@ -2343,45 +2343,46 @@ LibdjinteropEngineCueWriter::putBackAnalysis(const std::string &trackSourceId, c
     }
     const std::int64_t id = track->id();
     const RowNow now = readRowNow(id, true);
-    std::string error;
-    const auto blobs = rowAccess().readCueBlobs(id, &error);
-    if (!blobs) {
-        result.reason = "the row's cues cannot be read, so whether it carries the mark of Engine's rekordbox import "
-                        "is not known: "
-                        + error;
-        return result;
-    }
-    const bool marked = blobs->rekordboxImportMark;
     if (now.columns.overviewFile && !kept.overviewFile) {
         result.reason = "the row has an overview file and the backup none: putting back the rest would leave two "
                         "analyses mixed";
         return result;
     }
-    EngineAnalysisColumns columns = kept;
-    const std::optional<double> shift = knownShiftMsOf(*track);
-    if (onRekordboxTimeline && !marked) {
-        // The player has loaded the row since and moved what it had onto
-        // Engine's timeline: the grid kept goes the same way.
-        if (!shift || !std::isfinite(*shift)) {
-            result.reason = "the grid kept is on rekordbox's timeline (Engine's rekordbox import), the row is not "
-                            "any more, and the shift between them for this file is not known";
-            return result;
-        }
-        auto beatData = decoded<BeatDataBlob>(columns.beatData);
-        if (!beatData || !(beatData->sample_rate > 0.0) || !std::isfinite(beatData->sample_rate)) {
-            result.reason = "the grid kept cannot be read to move it onto Engine's timeline";
-            return result;
-        }
-        const double samples = *shift / 1000.0 * beatData->sample_rate;
-        for (auto *grid : {&beatData->default_beat_grid, &beatData->adjusted_beat_grid}) {
-            for (GridMarkerBlob &marker : *grid) {
-                marker.sample_offset -= samples;
-            }
-        }
-        columns.beatData = EngineSqlValue::ofBlob(textOf(beatData->to_blob()));
-        result.shiftedMs = *shift;
-    }
     const EngineAnalysisColumns &before = now.columns;
+    EngineAnalysisColumns columns = kept;
+    columns.overviewFileRelativePath = before.overviewFileRelativePath;
+    // C: the DJ's bpm and key, where set since, and the lock, stay.
+    columns.isBeatGridLocked = before.isBeatGridLocked;
+    const auto sameNumber = [](const EngineSqlValue &a, const EngineSqlValue &b) {
+        if (a.isNull() || b.isNull()) {
+            return a.isNull() && b.isNull();
+        }
+        const auto number = [](const EngineSqlValue &v) {
+            return v.type == EngineSqlValue::Type::Integer ? static_cast<double>(v.integer) : v.real;
+        };
+        if ((a.type != EngineSqlValue::Type::Integer && a.type != EngineSqlValue::Type::Real)
+            || (b.type != EngineSqlValue::Type::Integer && b.type != EngineSqlValue::Type::Real)) {
+            return a == b;
+        }
+        return std::abs(number(a) - number(b)) < 1e-9;
+    };
+    if (!sameNumber(before.bpm, before.bpmAnalyzed)) {
+        columns.bpm = before.bpm;
+        result.bpmLeft = !sameNumber(before.bpm, kept.bpm);
+    }
+    {
+        // The key of the row's analysis record; a record that names none
+        // (0, as libdjinterop writes no key) or cannot be read: the row's
+        // key follows nothing, so it is the DJ's.
+        const auto record = decoded<TrackDataBlob>(before.trackData);
+        const bool follows = record && record->key != 0 && before.key.type == EngineSqlValue::Type::Integer
+                             && before.key.integer == record->key;
+        const bool noneEither = before.key.isNull() && (!record || record->key == 0);
+        if (!follows && !noneEither) {
+            columns.key = before.key;
+            result.keyLeft = !(before.key == kept.key);
+        }
+    }
     const bool columnsSame = before.isAnalyzed == columns.isAnalyzed && before.isBeatGridLocked == columns.isBeatGridLocked
                              && before.bpm == columns.bpm && before.bpmAnalyzed == columns.bpmAnalyzed
                              && before.key == columns.key && before.trackData == columns.trackData
@@ -2402,18 +2403,9 @@ LibdjinteropEngineCueWriter::putBackAnalysis(const std::string &trackSourceId, c
         putOverviewFile(relative, columns.overviewFile);
     }
     try {
-        if (!columnsSame) {
-            if (onRekordboxTimeline && marked) {
-                // On rekordbox's timeline, as the row's cues and its mark
-                // are: the mark stays, and the player moves them all on its
-                // first load.
-                if (!rowAccess().write(id, columns, &error)) {
-                    throw std::runtime_error("could not put the backed-up analysis on the row: " + error);
-                }
-            } else {
-                writeColumns(id, before, columns, shift);
-            }
-        }
+        // As any grid this writer writes: the mark and the cues of the row
+        // follow the landed rule (planMarkWithGrid()).
+        writeColumns(id, before, columns, knownShiftMsOf(*track));
     } catch (...) {
         if (!fileSame) {
             putOverviewFile(relative, before.overviewFile);

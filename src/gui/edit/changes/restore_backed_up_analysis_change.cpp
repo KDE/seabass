@@ -249,6 +249,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             }
         }
         std::vector<local::AnlzFileToWrite> files;
+        std::vector<std::string> keptAsTheyAre;
         std::map<std::string, std::optional<std::string>> datNow;   // set key -> the .DAT as it is
         std::map<std::string, std::string> datPutBack;              // set key -> the .DAT put back
         for (const auto &[setKey, a] : bySet) {
@@ -257,6 +258,9 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                 m_cuesAlsoRestored || local::RestoreKeptCueListsWithoutCues);
             if (!plan.refusal.empty()) {
                 return refuse(plan.refusal);
+            }
+            for (const std::string &extension : plan.keptAsTheyAre) {
+                keptAsTheyAre.push_back(a->analyzePath.substr(0, a->analyzePath.size() - 3) + extension);
             }
             for (const auto &file : plan.files) {
                 if (file.path.extension() == ".DAT") {
@@ -389,8 +393,8 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             auto &writer = engineAnalysisWriterFor(ctx, *engineSession, stickRoot);
             using Outcome = engine::LibdjinteropEngineCueWriter::BackedUpAnalysisPutBack::Outcome;
             for (const std::int64_t row : staged) {
-                const auto preview = writer.putBackAnalysis(std::to_string(row), *engineAnalysis->analysis.engineColumns,
-                                                            engineAnalysis->analysis.engineOnRekordboxTimeline, true);
+                const auto preview =
+                    writer.putBackAnalysis(std::to_string(row), *engineAnalysis->analysis.engineColumns, true);
                 if (preview.outcome == Outcome::Refused || preview.outcome == Outcome::UnsupportedSchema) {
                     return refuse("Engine's row " + std::to_string(row) + ": "
                                   + (preview.reason.empty() ? std::string("an Engine library this writer does not know")
@@ -408,6 +412,9 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             }
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
             done.push_back(std::to_string(files.size()) + " analysis file(s) put back");
+        }
+        for (const std::string &path : keptAsTheyAre) {
+            done.push_back(path + " left as the stick has it: the backup did not keep it");
         }
         if (!pdbTempoRows.empty()) {
             if (!pdbRows->commit()) {
@@ -431,8 +438,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         if (engineAnalysis) {
             auto &writer = engineAnalysisWriterFor(ctx, *engineSession, stickRoot);
             for (const std::int64_t row : m_engineRows) {
-                const auto result = writer.putBackAnalysis(std::to_string(row), *engineAnalysis->analysis.engineColumns,
-                                                           engineAnalysis->analysis.engineOnRekordboxTimeline);
+                const auto result = writer.putBackAnalysis(std::to_string(row), *engineAnalysis->analysis.engineColumns);
                 using Outcome = engine::LibdjinteropEngineCueWriter::BackedUpAnalysisPutBack::Outcome;
                 if (result.outcome != Outcome::Written && result.outcome != Outcome::AlreadyThere) {
                     return ChangeOutcome::failure(QStringLiteral("Engine's row %1 for %2 could not be given its "
@@ -441,10 +447,15 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                                                       .arg(subject(), QString::fromStdString(result.reason)));
                 }
                 engineGrids[row] = writer.gridFingerprintOf(std::to_string(row));
+                std::string kept;
+                if (result.bpmLeft) {
+                    kept = "its bpm";
+                }
+                if (result.keyLeft) {
+                    kept += std::string(kept.empty() ? "its " : " and ") + "key";
+                }
                 done.push_back("Engine id " + std::to_string(row) + ": the analysis put back"
-                               + (result.shiftedMs != 0.0
-                                      ? " (moved onto Engine's timeline by " + std::to_string(result.shiftedMs) + " ms)"
-                                      : std::string()));
+                               + (kept.empty() ? std::string() : " (" + kept + " kept as they are: set since)"));
             }
             engineSession->noteItemApplied();
             catalogs.invalidate("engine", m_enginePath.toStdString());

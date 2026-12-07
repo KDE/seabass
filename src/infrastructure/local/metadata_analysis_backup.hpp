@@ -27,6 +27,11 @@ struct AnalysisBackupOptions
     // The .EXT and .2EX of a rekordbox track (see
     // BackUpDetailedWaveformsByDefault).
     bool detailedWaveforms = BackUpDetailedWaveformsByDefault;
+    // Only count the tracks whose analysis a run would keep
+    // (AnalysisBackupSummary::tracksToKeep): reads the stick and the
+    // store, writes nothing. What a scan asks, so a Save is there to press
+    // when only analyses changed.
+    bool countOnly = false;
 };
 
 struct AnalysisBackupSummary
@@ -34,11 +39,20 @@ struct AnalysisBackupSummary
     // Tracks looked at (stored rows), and analyses read off the stick.
     int tracks = 0;
     int analysesRead = 0;
+    // Tracks with at least one analysis the store does not hold as it is
+    // on the stick: what a run keeps (counted in a countOnly run too).
+    int tracksToKeep = 0;
     // Records the store did not hold yet; the rest it held already.
     int analysesAdded = 0;
-    // rekordbox and OneLibrary sets not read again: unchanged since the
-    // newest record (SkipAnalysisFilesUnchangedSinceLastRun).
+    // Analyses not read again: unchanged since the newest record
+    // (SkipAnalysisFilesUnchangedSinceLastRun).
     int analysesUnchanged = 0;
+    // Newest records with a part missing or cut short on disk: read off
+    // the stick again and kept anew, and named.
+    int recordsDamaged = 0;
+    // Records the commit left out, and named: a row taken out of the
+    // store since, or a part another run's sweep took (AnalysisIntake).
+    int recordsLeftOut = 0;
     // An .EXT or .2EX left out of its record as it cannot be read (F).
     int partsLeftOut = 0;
     // Part files no record named any more, taken away after the run.
@@ -46,9 +60,11 @@ struct AnalysisBackupSummary
     // Parts written under the store's analysis folder, and their bytes.
     int filesAdded = 0;
     std::uint64_t bytesAdded = 0;
-    // A library's analysis that could not be read: it is left out, and
-    // the first few are named here (the whole count in `unreadable`).
+    // A library's analysis that could not be read: it is left out.
     int unreadable = 0;
+    // Every problem above, one line each naming the track and the library
+    // (unreadable, parts left out, damaged records, records left out),
+    // for the log and the page's summary.
     std::vector<std::string> problems;
     bool cancelled = false;
 };
@@ -56,7 +72,7 @@ struct AnalysisBackupSummary
 // Reads the analysis of every library each of `tracks` has on the stick
 // (its catalog rows, Track::catalogRows, or the track itself where it was
 // never folded) and keeps it in `store` beside the track's row
-// (`rowIds[i]`, from MetadataBackupSummary::rowIds; 0 skips the track).
+// (`rowIds[i]`, from MetadataStore::rowIdsFor(); 0 skips the track).
 // - rekordbox and onelibrary rows: the analysis files the row names
 //   (CatalogRowRef::analysisFile), and the row's tempo;
 // - engine rows: the row's analysis columns and overview file, and
@@ -67,7 +83,8 @@ struct AnalysisBackupSummary
 // AnalysisRun (parts as they come, one flush, one transaction), and
 // sweeps the parts no record names after it. Each track's audio size is
 // read off the stick (the file's size on disk). A cancelled run keeps
-// what it read. `progress` ticks once a track.
+// what it read. `progress` ticks once a track. Throws where the store
+// cannot be written: the rows stored before it are kept all the same.
 AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<domain::Track> &tracks,
                                      const std::vector<std::int64_t> &rowIds, const std::filesystem::path &stickRoot,
                                      const AnalysisBackupOptions &options, application::ProgressReporter &progress,

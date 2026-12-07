@@ -6,14 +6,18 @@
 
 #include <cmath>
 #include <exception>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <map>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <utility>
 
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -24,9 +28,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-
-// Problems named in the summary; the count says the rest.
-constexpr std::size_t ProblemsNamed = 5;
 
 std::optional<std::int64_t> tempoOf(double bpm)
 {
@@ -46,6 +47,36 @@ std::uint64_t audioBytesOf(const domain::Track &track)
     std::error_code ec;
     const auto size = fs::file_size(pathFromUtf8(track.filePath), ec);
     return ec ? 0 : static_cast<std::uint64_t>(size);
+}
+
+// The SHA-256 of the file's bytes; empty where it is not there or cannot
+// be read whole.
+std::string shaOfFile(const fs::path &path)
+{
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) {
+        return {};
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) {
+        return {};
+    }
+    return hashing::toHex(hashing::Sha256::of(bytes));
+}
+
+const MetadataStore::NewestAnalysis::Part *partNamed(const MetadataStore::NewestAnalysis &newest,
+                                                     const std::string &name)
+{
+    for (const auto &part : newest.parts) {
+        if (part.name == name) {
+            return &part;
+        }
+    }
+    return nullptr;
 }
 
 }  // namespace
@@ -70,13 +101,11 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                                                                : std::map<std::pair<std::int64_t, std::string>,
                                                                           MetadataStore::NewestAnalysis>{};
 
-    const auto note = [&](const std::string &what) {
-        summary.unreadable++;
-        if (summary.problems.size() < ProblemsNamed) {
-            summary.problems.push_back(what);
-        }
-    };
-    MetadataStore::AnalysisRun run(store);
+    const auto note = [&](const std::string &what) { summary.problems.push_back(what); };
+    std::optional<MetadataStore::AnalysisRun> run;
+    if (!options.countOnly) {
+        run.emplace(store);
+    }
 
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         if (cancel.cancelled()) {
@@ -98,6 +127,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
         // One record per library: the first row of a library that has an
         // analysis is the track's in that library.
         std::set<std::string> done;
+        bool toKeep = false;
         // export.pdb's and OneLibrary's rows mostly name the same files:
         // read once, kept for each.
         std::map<std::string, BackedUpAnalysis> readHere;
@@ -105,6 +135,23 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
             if (done.count(row.format)) {
                 continue;
             }
+            const std::string who = row.format + " " + row.sourceId + " (" + track.filename + ")";
+            const auto last = newest.find({rowId, row.format});
+            // The newest record, where its parts are all on disk; one with a
+            // part gone or cut short is no reason to skip, and is named.
+            const MetadataStore::NewestAnalysis *kept = nullptr;
+            if (last != newest.end()) {
+                if (store.partsOnDisk(last->second)) {
+                    kept = &last->second;
+                }
+            }
+            const auto damagedRecord = [&]() {
+                if (last != newest.end() && !kept) {
+                    summary.recordsDamaged++;
+                    note(who + ": the analysis kept last has a part missing or cut short: kept again");
+                }
+            };
+            const bool sameAudio = kept && (kept->audioBytes == audioBytes || audioBytes == 0);
             std::string error;
             std::string stamp;
             std::optional<BackedUpAnalysis> analysis;
@@ -112,20 +159,27 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 if (row.analysisFile.empty()) {
                     continue;
                 }
+                fs::path dat;
                 try {
                     stamp = anlzSetStamp(pioneer, row.analysisFile, options.detailedWaveforms);
+                    dat = anlzSetFile(pioneer, row.analysisFile, "DAT");
                 } catch (const std::exception &e) {
-                    note(row.format + " " + row.sourceId + " (" + track.filename + "): " + e.what());
+                    summary.unreadable++;
+                    note(who + ": " + e.what());
                     continue;
                 }
-                const auto last = newest.find({rowId, row.format});
-                if (last != newest.end() && anlzSetStampsMatch(last->second.sourceStamp, stamp)
-                    && last->second.rowTempo == tempoOf(row.bpm)
-                    && (last->second.audioBytes == audioBytes || audioBytes == 0)) {
-                    done.insert(row.format);
-                    summary.analysesUnchanged++;
-                    continue;
+                // The .DAT is read every run (a player without a clock may
+                // write it at a fixed time); the .EXT and .2EX only where
+                // their stamp changed.
+                if (sameAudio && anlzSetStampsMatch(kept->sourceStamp, stamp) && kept->rowTempo == tempoOf(row.bpm)) {
+                    const auto *keptDat = partNamed(*kept, "DAT");
+                    if (keptDat && keptDat->sha == shaOfFile(dat)) {
+                        done.insert(row.format);
+                        summary.analysesUnchanged++;
+                        continue;
+                    }
                 }
+                damagedRecord();
                 std::vector<std::string> leftOut;
                 const std::string setKey = row.analysisFile + "\n" + stamp;
                 if (const auto same = readHere.find(setKey); same != readHere.end()) {
@@ -140,7 +194,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 }
                 for (const std::string &part : leftOut) {
                     summary.partsLeftOut++;
-                    note(row.format + " " + row.sourceId + " (" + track.filename + "): left out " + part);
+                    note(who + ": left out " + part);
                 }
                 if (!leftOut.empty()) {
                     // Read again next time: what was left out may read then.
@@ -156,26 +210,52 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 } catch (const std::exception &) {
                     continue;
                 }
+                stamp = engineAnalysisStamp(*engineRows, engineDir, id, &error);
+                if (stamp.empty()) {
+                    if (!error.empty()) {
+                        summary.unreadable++;
+                        note(who + ": " + error);
+                    }
+                    continue;
+                }
+                if (sameAudio && kept->sourceStamp == stamp) {
+                    done.insert(row.format);
+                    summary.analysesUnchanged++;
+                    continue;
+                }
+                damagedRecord();
                 analysis = readEngineAnalysisForBackup(*engineRows, engineDir, id, audioBytes, &error);
             } else {
                 continue;
             }
             if (!analysis) {
                 if (!error.empty()) {
-                    note(row.format + " " + row.sourceId + " (" + track.filename + "): " + error);
+                    summary.unreadable++;
+                    note(who + ": " + error);
                 }
                 continue;
             }
             done.insert(row.format);
             summary.analysesRead++;
-            run.add(rowId, *analysis, stamp);
+            toKeep = true;
+            if (run) {
+                run->add(rowId, *analysis, stamp);
+            }
         }
+        summary.tracksToKeep += toKeep ? 1 : 0;
+    }
+    if (!run) {
+        return summary;
     }
     // A cancelled run keeps what it read: it is as good as it was.
-    const auto intake = run.commit();
+    const auto intake = run->commit();
     summary.analysesAdded = intake.recordsAdded;
     summary.filesAdded = intake.filesAdded;
     summary.bytesAdded = intake.bytesAdded;
+    summary.recordsLeftOut = intake.recordsLeftOut;
+    for (const std::string &line : intake.leftOut) {
+        note(line + ": not kept this run");
+    }
     summary.partsSwept = store.sweepAnalysisParts();
     return summary;
 }

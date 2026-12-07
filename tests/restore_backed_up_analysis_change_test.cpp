@@ -22,18 +22,41 @@
 //    exportLibrary.db, m.db and the ledgers.
 // 2. A row whose tempo was set by hand since (not its grid's) keeps it.
 // 3. The backup taken while Engine's row carried the mark of Engine's
-//    rekordbox import (#50), the mark gone since: the grid goes back
-//    moved onto Engine's timeline by the file's 51.179 ms. With the mark
-//    still on, it goes as it is and the mark stays.
+//    rekordbox import (#50), the mark gone since: the grid goes back as
+//    kept, not moved (a marked row's beatData is on Engine's timeline
+//    already: the player never rewrites it, 2026-11-22), the row unmarked.
+//    And a grid kept from an unmarked row onto a row that carries the mark
+//    and a hot cue: the grid as kept, the hot cue moved onto Engine's
+//    timeline by the file's 51.179 ms and the mark taken off, as every
+//    grid write does.
 // 4. The audio file another size than when the backup was taken: refused,
 //    nothing written.
+// 5. Engine's bpm and key: set by hand since (bpm not its bpmAnalyzed, key
+//    not its analysis record's), they stay; following the analysis, the
+//    kept ones go on.
+// 6. Engine's overview file (Database2/OverviewData/<uuid>/91.rgb): put
+//    back with the columns, and Undo Last Save puts back its bytes.
+// 7. The analysis ledger keeps a library's line where the grid put back
+//    is the one it records as Seabass's (recordAnalysisAfterCommit), and
+//    lets go of the other's; Undo puts the ledger back.
+// 8. A backup taken with the detailed waveforms turned off, onto a stick
+//    with its .EXT and .2EX: the .DAT goes back, the .EXT and .2EX stay as
+//    the stick has them.
 
 #include <QString>
+
+#include <djinterop/djinterop.hpp>
+#include <djinterop/engine/engine.hpp>
+#include <djinterop/engine/v3/track_data_blob.hpp>
+
+#include <cstring>
 
 #include <cassert>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -219,6 +242,15 @@ application::EngineAnalysisColumns engineColumns(const Stick &s, std::int64_t id
     return row->columns;
 }
 
+// The key of the row's analysis record (trackData), as the player wrote it.
+std::int32_t recordKeyOf(const Stick &s)
+{
+    const std::string &bytes = engineColumns(s, EngineRow).trackData.bytes;
+    std::vector<std::byte> blob(bytes.size());
+    std::memcpy(blob.data(), bytes.data(), bytes.size());
+    return djinterop::engine::v3::track_data_blob::from_blob(blob).key;
+}
+
 std::string markOf(const Stick &s)
 {
     const auto rows = testing::sqlRows(pathToUtf8(s.db), "SELECT thirdPartySourceId FROM PerformanceData WHERE trackId = "
@@ -231,12 +263,47 @@ struct Snapshot
     std::map<std::string, std::optional<std::string>> rekordboxSet, oneLibrarySet;
     std::string pdb, oneLibrary;
     testing::DatabaseDump engine;
-    std::optional<std::string> analysisLedger, gridLedger;
+    std::optional<std::string> analysisLedger, gridLedger, overviewFile;
 };
 
 std::optional<std::string> bytesIfThere(const fs::path &path)
 {
     return fs::exists(path) ? std::optional<std::string>(fileBytes(path)) : std::nullopt;
+}
+
+// Row 91's overview file, where Engine 3.x keeps it.
+fs::path overviewFileOf(const Stick &s)
+{
+    const auto uuid = testing::sqlRows(pathToUtf8(s.db), "SELECT uuid FROM Information");
+    assert(!uuid.empty());
+    return s.engine / pathFromUtf8(infrastructure::engine::engineOverviewFileRelativePath(uuid[0][0], EngineRow));
+}
+
+void writeFile(const fs::path &path, const std::string &bytes)
+{
+    // Removed first: the copy may share it with the fixture (a hard link).
+    std::error_code ec;
+    fs::remove(path, ec);
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
+}
+
+// Row 91's first hot cue, in samples; -1 for none.
+double hotCueOf(const Stick &s)
+{
+    auto db = djinterop::engine::load_database(pathToUtf8(s.engine));
+    auto track = db.track_by_id(EngineRow);
+    assert(track);
+    const auto hot = track->hot_cues();
+    return !hot.empty() && hot[0] ? hot[0]->sample_offset : -1.0;
+}
+
+void setHotCue(const Stick &s, double sampleOffset)
+{
+    auto db = djinterop::engine::load_database(pathToUtf8(s.engine));
+    auto track = db.track_by_id(EngineRow);
+    assert(track);
+    track->set_hot_cue_at(0, djinterop::hot_cue{"drop", sampleOffset, djinterop::pad_color{0xEA, 0xC5, 0x32, 0xFF}});
 }
 
 Snapshot snapshot(const Stick &s, const std::string &rbPath, const std::string &olPath)
@@ -249,6 +316,7 @@ Snapshot snapshot(const Stick &s, const std::string &rbPath, const std::string &
     snap.engine = testing::dumpDatabase(pathToUtf8(s.db));
     snap.analysisLedger = bytesIfThere(pathFromUtf8(gui::analysisLedgerBackupTarget(pathToUtf8(s.root), "t")->file));
     snap.gridLedger = bytesIfThere(pathFromUtf8(gui::beatGridLedgerFileOf(pathToUtf8(s.root))));
+    snap.overviewFile = bytesIfThere(overviewFileOf(s));
     return snap;
 }
 
@@ -274,6 +342,7 @@ bool same(const Snapshot &a, const Snapshot &b, const std::string &what)
     one(diffs.empty(), "m.db");
     one(a.analysisLedger == b.analysisLedger, "the analysis ledger");
     one(a.gridLedger == b.gridLedger, "the beat grid ledger");
+    one(a.overviewFile == b.overviewFile, "Engine's overview file");
     return ok;
 }
 
@@ -405,16 +474,14 @@ int main(int argc, char **argv)
 
     // 3. The rekordbox-import mark (#50).
     {
-        // The backup taken from the row as Engine's import left it.
-        check(testing::sqlExec(pathToUtf8(s.db), "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = 91; "
-                                                 "UPDATE PerformanceData SET beatData = (SELECT beatData FROM PerformanceData "
-                                                 "WHERE trackId = 92) WHERE trackId = 91;"),
+        // The backup taken from the row as Engine's import left it: marked,
+        // its grid (as every marked row's) on Engine's timeline.
+        check(testing::sqlExec(pathToUtf8(s.db), "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = 91;"),
               "3: Engine's row marked");
-        // The grid it had, on rekordbox's timeline: the original's columns.
         check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, engineOriginal, &error),
               "3: the row's analysis as the import left it");
         const auto marked = local::readEngineAnalysisForBackup(s.engine, EngineRow, audioBytes, &error);
-        check(marked && marked->engineOnRekordboxTimeline, "3: the backup says the grid is on rekordbox's timeline");
+        check(marked && marked->engineOnRekordboxTimeline, "3: the backup says the row carried the mark");
         // The player loaded it since: the mark gone. Then Analyse again.
         check(testing::sqlExec(pathToUtf8(s.db), "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = 91;"),
               "3: the mark gone");
@@ -424,35 +491,32 @@ int main(int argc, char **argv)
         const auto change = makeChange(*marked);
         auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
         check(applied(saved, change->id()), "3: the restore onto the unmarked row is applied: " + saved.error.toStdString());
-        const auto kept = infrastructure::engine::beatGridOfColumns(engineOriginal).beats;
-        const auto now = infrastructure::engine::beatGridOfColumns(engineColumns(s, EngineRow)).beats;
-        // A beat the move takes before the file's start is not read back:
-        // the kept beats from the first one past the shift are compared.
-        std::size_t dropped = 0;
-        while (dropped < kept.size() && kept[dropped].timeMs < LeadInMs) {
-            ++dropped;
-        }
-        bool moved = now.size() >= 8 && kept.size() >= dropped + 8;
-        for (std::size_t i = 0; moved && i < now.size() && i + dropped < kept.size(); ++i) {
-            moved = std::abs((kept[i + dropped].timeMs - now[i].timeMs) - LeadInMs) < 0.05;
-        }
-        check(moved, "3: the grid goes back moved onto Engine's timeline by the file's 51.179 ms (first beat "
-                         + (kept.empty() || now.empty() ? std::string("none")
-                                                        : std::to_string(kept[0].timeMs) + " kept, "
-                                                              + std::to_string(now[0].timeMs) + " now")
-                         + ")");
+        check(engineColumns(s, EngineRow).beatData == engineOriginal.beatData,
+              "3: the grid goes back as kept, its bytes not moved");
         check(markOf(s) == "<null>", "3: the row stays unmarked");
         testing::undoSave(saved, s.pioneerPath(), s.enginePath());
 
-        // The mark still on: as it is, the mark kept.
+        // A grid kept from an unmarked row, onto a row that carries the mark
+        // and a hot cue: the grid as kept, the cue moved onto Engine's
+        // timeline, the mark off.
+        constexpr double Rate = 44100.0;
+        const double cueAt = 5.0 * Rate;
+        setHotCue(s, cueAt);
         check(testing::sqlExec(pathToUtf8(s.db), "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = 91;"),
-              "3: marked again");
-        const auto change2 = makeChange(*marked);
+              "3: marked, with a hot cue");
+        const Snapshot before = snapshot(s, rbPath, olPath);
+        const auto change2 = makeChange(*eng);
         saved = testing::saveChanges({change2}, s.pioneerPath(), s.enginePath());
-        check(applied(saved, change2->id()), "3: the restore onto the marked row is applied");
-        check(engineColumns(s, EngineRow).beatData == engineOriginal.beatData && markOf(s) == "1",
-              "3: onto a marked row the grid goes as it is, the mark left on");
-        testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change2->id()), "3: the restore onto the marked row with a cue is applied: "
+                                                 + saved.error.toStdString());
+        check(engineColumns(s, EngineRow).beatData == engineOriginal.beatData, "3: the grid goes on as kept");
+        check(std::abs(hotCueOf(s) - (cueAt - LeadInMs / 1000.0 * Rate)) < 1.0,
+              "3: the hot cue moved onto Engine's timeline by the file's 51.179 ms (at "
+                  + std::to_string(hotCueOf(s)) + ", was " + std::to_string(cueAt) + ")");
+        check(markOf(s) == "<null>", "3: and the mark taken off");
+        const auto undone = testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        check(undone.error.isEmpty() && same(before, snapshot(s, rbPath, olPath), "3 undone"),
+              "3: Undo puts the cue, the mark and the grid back");
         check(testing::sqlExec(pathToUtf8(s.db), "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = 91;"),
               "3: unmarked");
     }
@@ -467,6 +531,132 @@ int main(int argc, char **argv)
         check(saved.skippedIds.contains(change->id()), "4: an audio file of another size is refused");
         check(same(before, snapshot(s, rbPath, olPath), "4"), "4: and nothing is written");
         std::ofstream(pathFromUtf8(s.audio), std::ios::binary | std::ios::trunc) << audio;
+    }
+
+    // 5. Engine's bpm and key (C).
+    {
+        local::BackedUpAnalysis other = *eng;
+        other.engineColumns->bpm = application::EngineSqlValue::ofInteger(119);
+        other.engineColumns->bpmAnalyzed = application::EngineSqlValue::ofReal(119.0);
+        other.engineColumns->key = application::EngineSqlValue::ofInteger(21);
+        const auto rowValues = [&]() {
+            const auto columns = engineColumns(s, EngineRow);
+            return std::to_string(columns.bpm.integer) + "/" + std::to_string(columns.key.integer);
+        };
+        // Set by hand since: the row's bpm is not its bpmAnalyzed, its key
+        // not its analysis record's.
+        check(testing::sqlExec(pathToUtf8(s.db), "UPDATE Track SET bpm = 128, key = 5 WHERE id = 91;"),
+              "5: bpm and key set by hand");
+        auto change = makeChange(other);
+        auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change->id()), "5: the restore is applied: " + saved.error.toStdString());
+        check(rowValues() == "128/5", "5: bpm and key set by hand stay (" + rowValues() + ")");
+        check(engineColumns(s, EngineRow).bpmAnalyzed == other.engineColumns->bpmAnalyzed,
+              "5: the analysed bpm, the analysis's, goes back");
+        testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        check(rowValues() == "128/5", "5: undone");
+        // Following the analysis: the kept ones go on.
+        const std::int32_t recordKey = recordKeyOf(s);
+        std::cout << "5: the row's analysis record names key " << recordKey << std::endl;
+        check(testing::sqlExec(pathToUtf8(s.db), "UPDATE Track SET bpm = 120, key = "
+                                                     + (recordKey == 0 ? std::string("NULL") : std::to_string(recordKey))
+                                                     + " WHERE id = 91;"),
+              "5: bpm and key as the analysis says");
+        change = makeChange(other);
+        saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change->id()), "5: the restore is applied");
+        check(rowValues() == "119/21", "5: bpm and key that follow the analysis take the kept ones (" + rowValues() + ")");
+        testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+    }
+
+    // 6. Engine's overview file, and its Undo.
+    {
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, engineOriginal, &error),
+              "6: the row's own analysis, to back up");
+        const fs::path overview = overviewFileOf(s);
+        const std::string keptBytes(4096, '\x11');
+        writeFile(overview, keptBytes);
+        const auto withFile = local::readEngineAnalysisForBackup(s.engine, EngineRow, audioBytes, &error);
+        check(withFile && withFile->engineColumns && withFile->engineColumns->overviewFile == keptBytes,
+              "6: the backup holds the overview file " + error);
+        // Analyse again, the overview file replaced too.
+        writeFile(overview, std::string(4096, '\x22'));
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow,
+                                                                 engineColumns(s, OtherEngineRow), &error),
+              "6: replaced");
+        const Snapshot before = snapshot(s, rbPath, olPath);
+        const auto change = makeChange(*withFile);
+        const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change->id()), "6: the restore is applied: " + saved.error.toStdString());
+        check(bytesIfThere(overview) == keptBytes, "6: the overview file is the backup's");
+        check(engineColumns(s, EngineRow).beatData == engineOriginal.beatData, "6: and the grid");
+        const auto undone = testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        check(undone.error.isEmpty(), "6: Undo Last Save runs: " + undone.error.toStdString());
+        check(same(before, snapshot(s, rbPath, olPath), "6 undone"), "6: Undo puts back the overview file's bytes");
+        std::error_code ec;
+        fs::remove(overview, ec);
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, engineOriginal, &error),
+              "6: the row as it was");
+    }
+
+    // 7. The analysis ledger keeps the library whose grid goes back as its
+    //    own: rekordbox's line names the grid the backup holds.
+    {
+        analyseAgain();
+        local::AnalysisLedgerEntry entry;
+        entry.pathKey = key;
+        entry.fileSize = audioBytes;
+        entry.fileMtimeUnix = 1764160000;
+        entry.inputRevision = 1;
+        entry.gridRevision = 1;
+        entry.keyRevision = 1;
+        entry.waveformRevision = 1;
+        entry.libraryVersion = "1.1.0";
+        entry.tempoMin = "70.00";
+        entry.tempoMax = "180.00";
+        entry.rekordboxGrid = rbGrid;
+        entry.engineGrid = engineReplaced;
+        entry.analysedAtUnix = 1764163600;
+        check(local::writeAnalysisLedger(s.root, {{key, entry}}, [](const std::string &) {}, &error),
+              "7: the analysis ledger written " + error);
+        const Snapshot before = snapshot(s, rbPath, olPath);
+        const auto change = makeChange(*eng);
+        const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change->id()), "7: the restore is applied: " + saved.error.toStdString());
+        const auto ledger = local::readAnalysisLedger(s.root, &error);
+        const auto line = ledger.find(key);
+        check(line != ledger.end() && line->second.rekordboxGrid == rbGrid && line->second.engineGrid.empty(),
+              "7: the ledger keeps rekordbox's grid as Seabass's and lets go of Engine's");
+        const auto undone = testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+        check(undone.error.isEmpty() && same(before, snapshot(s, rbPath, olPath), "7 undone"),
+              "7: Undo puts the ledger back");
+    }
+
+    // 8. Detailed waveforms not kept: the .DAT goes back, the stick's .EXT
+    //    and .2EX stay as they are.
+    {
+        // The backup as a run with them off takes it: the .DAT, the others
+        // named as left out (readAnlzAnalysisForBackup(), the analysis
+        // test checks that).
+        auto datOnly = *rb;
+        auto olDatOnly = *ol;
+        for (auto *one : {&datOnly, &olDatOnly}) {
+            one->anlzFiles.erase("EXT");
+            one->anlzFiles.erase("2EX");
+            one->partsNotKept = {"EXT", "2EX"};
+        }
+        const auto stickBefore = setOnStick(s, rbPath);
+        const auto change = std::make_shared<RestoreBackedUpAnalysisChange>(
+            s.audio, Audio, stickRoot, s.pioneerPath(), s.enginePath(),
+            std::vector<RestoreBackedUpAnalysisChange::Analysis>{{datOnly, rbPath}, {olDatOnly, olPath}},
+            std::vector<std::int64_t>{EngineRow}, QStringLiteral("Click"));
+        const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+        check(applied(saved, change->id()), "8: the restore is applied: " + saved.error.toStdString());
+        const auto after = setOnStick(s, rbPath);
+        check(gridOfSet(s, rbPath) == rbGrid, "8: the .DAT's grid is the backup's");
+        check(after.at("EXT") == stickBefore.at("EXT") && after.at("2EX") == stickBefore.at("2EX"),
+              "8: the .EXT and .2EX are as the stick had them");
+        testing::undoSave(saved, s.pioneerPath(), s.enginePath());
     }
 
     if (failures) {
