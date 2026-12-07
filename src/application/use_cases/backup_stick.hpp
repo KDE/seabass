@@ -49,6 +49,7 @@ struct BackupStickOptions
 {
     std::filesystem::path stickRoot;
     std::filesystem::path archivePath;  // the journal lives at archivePath + ".journal"
+    bool archiveHeldByCaller = false;   // preview(): by a PendingBackup of its own, so not "in use"
     std::string stickIdentifier;
     // StickHardwareInfo::legacyStickIdentifier: an archive recorded under
     // it is this stick's, and an update records stickIdentifier instead.

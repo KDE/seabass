@@ -243,16 +243,14 @@ void heldByAnotherTask()
     const std::unique_ptr<PendingBackup> other = f.interrupt();
     const std::string before = readFile(f.archive);
     f.open();
-    expect(f.pageError().empty() && f.page->sinceLastBackup().value("added").toInt() == 3,
-           "held by another task: the page compares with the backup as it was before", f.pageError());
-    f.page->backUp();
-    f.settle();
-    expect(f.page->errorMessage().startsWith(QStringLiteral("Another Seabass operation is already writing")),
-           "held by another task: Back Up Now says that", f.page->errorMessage().toStdString());
-    expect(readFile(f.archive) == before, "held by another task: nothing is changed");
+    const std::string inUse = "Something is writing to this backup right now (a backup, a restore or a compaction). "
+                              "Open this page again once that has finished.";
+    expect(f.pageError() == inUse && f.page->errorMessage().toStdString() == inUse, "held by another task: the page says that", f.pageError());
+    expect(f.clonePreviewError() == inUse, "held by another task: a clone says that", f.clonePreviewError());
+    expect(readFile(f.archive) == before, "held by another task: looking changes nothing");
     assert(other->keep().status == BackupOutcomeStatus::KeptPartial);
     f.open();
-    expect(f.pageError().empty(), "held by another task: no error once that has finished", f.pageError());
+    expect(f.pageError().empty(), "held by another task: gone once that has finished", f.pageError());
 }
 
 void reallyDamaged()

@@ -149,6 +149,21 @@ std::string salvageLogText(const BackupManifest &manifest, const std::vector<std
     return out;
 }
 
+// Only by a lock file that is there: looking makes none.
+bool isLocked(const fs::path &lockPath)
+{
+    std::error_code ec;
+    try {
+        if (fs::exists(lockPath, ec)) {
+            infrastructure::backup::StickWriteLock probe(lockPath);
+        }
+    } catch (const infrastructure::backup::StickBusyError &) {
+        return true;
+    } catch (const std::exception &) {  // a folder nobody can write to: nor does anyone
+    }
+    return false;
+}
+
 // The archive and its journal, opened and recovered, plus what the
 // previous generation says. Owns the files: Zip64Reader keeps a pointer
 // into `archive`.
@@ -210,6 +225,11 @@ struct OpenedArchive
                 if (fs::exists(journalPath, ec) && !Zip64Reader::tryOpen(*archive)) {
                     const JournalState state = journal::read(PosixArchiveFile(journalPath, PosixArchiveFile::OpenMode::ReadOnly));
                     unfinished = state.kind == JournalState::Kind::Valid;
+                    if (unfinished && !options.archiveHeldByCaller && isLocked(journal::lockPathFor(options.archivePath))) {
+                        error = "Something is writing to this backup right now (a backup, a restore or a compaction). "
+                                "Open this page again once that has finished.";
+                        return false;
+                    }
                     if (unfinished && state.record.preLength <= archive->size()) {
                         settled = std::make_unique<SettledArchiveView>(*archive, state.record.preLength);
                     }

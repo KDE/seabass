@@ -193,6 +193,7 @@ BackupStickOptions StickBackupController::baseOptions() const
     options.currentIdentifierOnly =
         m_archiveAttempt > 1 || (!m_adoptedArchivePath.isEmpty() && m_archivePath == m_adoptedArchivePath);
     options.stickLabel = m_stickLabel.toStdString();
+    options.archiveHeldByCaller = m_pending != nullptr;
     options.sourceReadOnly = m_stickReadOnly;
     // Only when it actually changed. Leaving it unset is what tells
     // BackupStick to keep the name the previous generation had, and an
