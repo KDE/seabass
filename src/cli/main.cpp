@@ -2167,17 +2167,44 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             }
         };
         // A track's cue write that failed after its record was written:
-        // the record as it was before, so a continued line does not say
-        // the cue is where it never got.
-        const auto putRecordBack = [&](const origins::CueOriginsWritten &written, const seabass::domain::Track &target,
-                                       seabass::infrastructure::logging::FileOperationLog &log) {
+        // the row read again (`readAgain`), and the record put back as it
+        // was when the row still holds `before`, so a continued line does
+        // not say the cue is where it never got. A write that landed in
+        // part (Engine's cue columns have no transaction over them) is
+        // recorded as it landed instead; a row that cannot be read again
+        // keeps the record as written.
+        using CueList = std::vector<seabass::domain::CuePoint>;
+        const auto settleRecord = [&](const origins::CueOriginsWritten &written, const std::string &catalogPath,
+                                      const seabass::domain::Track &target, const CueList &before,
+                                      const std::function<std::optional<CueList>()> &readAgain,
+                                      seabass::infrastructure::logging::FileOperationLog &log) {
+            std::optional<CueList> landed;
             try {
-                origins::putBackCueOrigins(written);
+                landed = readAgain();
+            } catch (const std::exception &e) {
+                log.record("sync: track id=" + target.sourceId + " could not be read again: " + e.what());
+            }
+            if (!landed) {
+                log.record("sync: kept the cue origins of track id=" + target.sourceId
+                           + " as written: what its failed write left could not be read");
+            }
+            try {
+                origins::settleCueOriginsAfterFailedWrite(written, catalogPath, target, before, landed, "sync");
             } catch (const std::exception &e) {
                 Console::warn("could not put back where the cue points of \"" + target.filename
                               + "\" were first: " + e.what());
                 log.record("sync: could not put back the cue origins of track id=" + target.sourceId + ": " + e.what());
             }
+        };
+        // A row's cues as its library holds them now, read afresh.
+        const auto cuesNowOf = [](std::unique_ptr<seabass::application::LibraryReader> reader,
+                                  const std::string &sourceId) -> std::optional<CueList> {
+            for (const auto &row : reader->readAll()) {
+                if (row.sourceId == sourceId) {
+                    return row.cues;
+                }
+            }
+            return std::nullopt;
         };
 
         // Everything this sync will overwrite, resolved before a single
@@ -2267,7 +2294,8 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 try {
                     writer.writeHotCues(target->sourceId, plan->cuesToApply);
                 } catch (...) {
-                    putRecordBack(*recorded, *target, *engineLogOpt);
+                    settleRecord(*recorded, *resolved.enginePath, *target, *stored,
+                                 [&] { return writer.storedCues(target->sourceId); }, *engineLogOpt);
                     throw;
                 }
                 ++engineSynced;
@@ -2335,7 +2363,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 try {
                     writer.writeHotCues(target->sourceId, plan->cuesToApply);
                 } catch (...) {
-                    putRecordBack(*recorded, *target, *rekordboxLogOpt);
+                    settleRecord(*recorded, *resolved.rekordboxPath, *target, target->cues, [&] {
+                        return cuesNowOf(std::make_unique<seabass::infrastructure::rekordbox::KaitaiRekordboxReader>(
+                                             *resolved.rekordboxPath),
+                                         target->sourceId);
+                    }, *rekordboxLogOpt);
                     throw;
                 }
                 rekordboxCuesCopied += plan->cuesToApply.size();
@@ -2404,7 +2436,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 try {
                     writer.writeCuesForContents(rows, plan->cuesToApply);
                 } catch (const std::exception &e) {
-                    putRecordBack(*recorded, *target, *rekordboxLogOpt);
+                    settleRecord(*recorded, *resolved.rekordboxPath, *target, target->cues, [&] {
+                        return cuesNowOf(std::make_unique<seabass::infrastructure::onelibrary::OneLibraryReader>(
+                                             *resolved.rekordboxPath),
+                                         target->sourceId);
+                    }, *rekordboxLogOpt);
                     // One track's write failed: that track is left alone with
                     // the reason and the loop goes on, as the two cases above
                     // do, so the summary below says what was written and what

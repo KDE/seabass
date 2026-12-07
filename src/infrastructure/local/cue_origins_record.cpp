@@ -138,4 +138,17 @@ void putBackCueOrigins(const CueOriginsWritten &written)
     }
 }
 
+void settleCueOriginsAfterFailedWrite(const CueOriginsWritten &written, const std::string &catalogPath,
+                                      const domain::Track &row, const std::vector<domain::CuePoint> &before,
+                                      const std::optional<std::vector<domain::CuePoint>> &landed,
+                                      const std::string &movedBy)
+{
+    if (!landed) {
+        return;
+    }
+    putBackCueOrigins(written);
+    // Nothing moved, nothing written: `before` again is the common case.
+    (void)recordCueMovesNow(catalogPath, row, before, *landed, movedBy);
+}
+
 }  // namespace seabass::infrastructure::local

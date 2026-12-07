@@ -1814,6 +1814,69 @@ void cliSyncWriteFails()
           "and the record continues the line then: " + (continued ? describe(*continued) : std::string("none")));
 }
 
+bool execOn(const fs::path &dbFile, const std::string &sql)
+{
+    sqlite3 *db = nullptr;
+    const std::string path = pathToUtf8(dbFile);
+    const bool ok = sqlite3_open(path.c_str(), &db) == SQLITE_OK
+        && sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+    sqlite3_close(db);
+    return ok;
+}
+
+// Whether `record` says, for every cue of `row` away from `before`, where
+// it is now, and nothing else: the record matches the cues on the row.
+bool recordMatchesRow(const std::optional<CueOrigins> &record, const std::string &library,
+                      const std::vector<CuePoint> &before, const std::vector<CuePoint> &row)
+{
+    const CueOrigins expected = domain::withCueMoves(CueOrigins{"k", "/f", {}}, library, before, row, "sync", 1);
+    const std::size_t lines = record ? record->cues.size() : 0;
+    if (lines != expected.cues.size()) {
+        return false;
+    }
+    for (const domain::CueOrigin &want : expected.cues) {
+        bool found = false;
+        for (const domain::CueOrigin &line : record->cues) {
+            found = found
+                || (line.library == want.library && line.origin.kind == want.origin.kind
+                    && line.origin.hotCueNumber == want.origin.hotCueNumber
+                    && near(line.origin.positionMs, want.origin.positionMs) && near(line.lastMs, want.lastMs));
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Engine's cue columns have no transaction over them: the sync's write
+// fails after the hot cues are in (a trigger in m.db refuses the loops).
+// The record then says where the cues landed, not where they were before
+// (put back) nor where they were meant to go.
+void cliSyncEngineHalfLanded()
+{
+    const Stick stick = freshStick("cli_sync_engine_half");
+    const std::optional<Track> before = onlyCliFileOnEngine(stick);
+    if (!before || before->cues.empty()) {
+        return check(false, "the fixture's Engine row of " + std::string(CliFile) + " with cues");
+    }
+    const fs::path mdb = stick.root / "Engine Library" / "Database2" / "m.db";
+    if (!execOn(mdb, "CREATE TRIGGER seabass_test_no_loops BEFORE UPDATE OF loops ON PerformanceData "
+                     "BEGIN SELECT RAISE(ABORT, 'loops refused by the test'); END;")) {
+        return check(false, "the trigger in m.db");
+    }
+    const std::string out = runCli(stick, "cli_sync_engine_half");
+    check(lastExit != 0, "the sync fails at the loops");
+    const std::optional<Track> after = engineRowOf(stick, CliFile);
+    if (!after) {
+        return check(false, "the row after the sync");
+    }
+    check(!exactly(after->cues, before->cues), "the hot cues landed");
+    const std::optional<CueOrigins> record = recordOf(stick.engine(), *before);
+    check(recordMatchesRow(record, "engine", before->cues, after->cues),
+          "the record matches the cues on the row: " + (record ? describe(*record) : std::string("none")));
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1875,6 +1938,9 @@ int main(int argc, char **argv)
         restoreMetadataSkip();
     } else if (which == "cleanup-records") {
         cleanupRecords();
+    } else if (which == "cli-sync-engine-half") {
+        cliSyncEngineHalfLanded();
+
     } else if (which == "memory-inserted") {
         memoryInserted();
     } else if (which == "keyless-refused") {

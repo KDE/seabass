@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,8 @@ struct CueOriginsWritten
 // of the track. A caller whose cue write then fails puts the record back
 // (putBackCueOrigins()): a continued line would otherwise say the cue is
 // where it never got, and the DJ's first place would stand "moved since".
+// Use settleCueOriginsAfterFailedWrite() for that: a write can fail with
+// part of it in.
 CueOriginsWritten recordCueMovesNow(const std::string &catalogPath, const domain::Track &row,
                                     const std::vector<domain::CuePoint> &before,
                                     const std::vector<domain::CuePoint> &after, const std::string &movedBy);
@@ -67,5 +70,19 @@ CueOriginsWritten recordCueMovesNow(const std::string &catalogPath, const domain
 // (durably), or the file taken away when it was new. Nothing when nothing
 // was written. Throws when it cannot.
 void putBackCueOrigins(const CueOriginsWritten &written);
+
+// A row's cue write failed after recordCueMovesNow(catalogPath, row,
+// before, ...) wrote `written`. `landed` is the row's cues read again
+// after the failure (std::nullopt when it could not be read). The record
+// is put back as it was, and when the row holds anything but `before`
+// (the write landed in part: Engine's cue columns have no transaction
+// over them), the moves to what it does hold are recorded instead. With
+// the row unread, the record stays as written: a line that may say a cue
+// moved where it did not costs less than a first place lost with a cue
+// that did move. Throws when the record cannot be put back or written.
+void settleCueOriginsAfterFailedWrite(const CueOriginsWritten &written, const std::string &catalogPath,
+                                      const domain::Track &row, const std::vector<domain::CuePoint> &before,
+                                      const std::optional<std::vector<domain::CuePoint>> &landed,
+                                      const std::string &movedBy);
 
 }  // namespace seabass::infrastructure::local
