@@ -298,6 +298,9 @@ std::optional<std::vector<domain::CuePoint>> LibdjinteropEngineCueWriter::stored
     if (!track) {
         return std::nullopt;
     }
+    // Through the guard a write goes through: libdjinterop's inflate does
+    // not come back from every damaged blob (a truncated quickCues spins).
+    (void)refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not read");
     // The rule writeCues() takes a rate by when it is given none.
     double sampleRate = 44100.0;
     try {

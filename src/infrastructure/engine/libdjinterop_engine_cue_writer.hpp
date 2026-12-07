@@ -110,7 +110,8 @@ public:
     // The row's cues as they are now, on Engine's own timeline (nothing
     // added), at the rate a write would use: the row's, else 44.1 kHz.
     // What a write checks the cues it read against before it writes over
-    // them. Nothing when the row is not there.
+    // them. Nothing when the row is not there; throws DamagedEngineRowError
+    // when its cue blobs are damaged, as a write does.
     std::optional<std::vector<domain::CuePoint>> storedCues(const std::string &trackSourceId);
 
     // The complete set of the row's cues as Engine's own stored positions:
