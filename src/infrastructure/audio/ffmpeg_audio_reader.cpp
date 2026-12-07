@@ -29,7 +29,7 @@ extern "C" {
 namespace seabass::infrastructure::audio
 {
 
-Q_STATIC_LOGGING_CATEGORY(lcFfmpeg, "seabass.ffmpeg", QtWarningMsg)
+Q_LOGGING_CATEGORY(lcFfmpeg, "seabass.ffmpeg", QtWarningMsg)
 
 namespace
 {
