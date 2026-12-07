@@ -38,6 +38,7 @@
 
 #include "infrastructure/cleanup/pending_deletion_applier.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -146,7 +147,10 @@ int main()
     lockOut(stick);
     {
         std::error_code probe;
-        const bool seen = fs::exists(stick.hidden, probe);
+        // As the applier asks it: under libstdc++ on Windows (MinGW)
+        // fs::exists() reads an access-denied file as absent, with no
+        // error, and this skipped there (#217).
+        const bool seen = seabass::infrastructure::existsAsWindowsSaysIt(stick.hidden, probe);
         if (!probe) {
             // Running as root, or a filesystem that ignores the mode.
             // Say so and stop rather than "pass" having tested nothing.
@@ -194,6 +198,47 @@ int main()
     assert(fs::exists(stick.hidden) && "and it is still on the stick, which is why it must stay listed");
 
     fs::remove_all(stick.root, ec);
+
+    // Only the file denied, in a folder that can be listed. What a run
+    // reports has to be what happened, on every platform: a file reported
+    // deleted (or gone already) is gone, and one still there is Failed
+    // and stays listed. MinGW's libstdc++ (GCC 16.2) sees such a file,
+    // since its folder can be listed, and deletes it (#217).
+    {
+        const fs::path root = seabass::testing::scratchRoot() / "seabass_pending_file_denied";
+        fs::remove_all(root, ec);
+        fs::create_directories(root / "Contents");
+        const fs::path denied = root / "Contents" / "denied.mp3";
+        std::ofstream(denied) << "audio";
+        PendingDeletionManifest deniedManifest(seabass::pathToUtf8(root / "pending.jsonl"));
+        deniedManifest.append(entryFor(denied));
+#ifdef _WIN32
+        icacls(quoted(denied) + L" /deny *S-1-1-0:(R)");
+#else
+        fs::permissions(denied, fs::perms::none, fs::perm_options::replace, ec);
+#endif
+        const auto deniedOutcomes =
+            applyPendingDeletions({entryFor(denied)}, seabass::pathToUtf8(root), deniedManifest);
+#ifdef _WIN32
+        icacls(quoted(denied) + L" /remove:d *S-1-1-0");
+#else
+        fs::permissions(denied, fs::perms::owner_all, fs::perm_options::replace, ec);
+#endif
+        assert(deniedOutcomes.size() == 1);
+        const auto status = deniedOutcomes[0].status;
+        const bool stillThere = fs::exists(denied);
+        const bool listed = deniedManifest.list().size() == 1;
+        std::cout << "  a file denied on its own: status " << static_cast<int>(status) << ", still there "
+                  << stillThere << ", still listed " << listed << " (" << deniedOutcomes[0].failureReason << ")\n";
+        if (stillThere) {
+            assert(status == PendingDeletionOutcome::Status::Failed && "still on the stick: not reported as dealt with");
+            assert(listed && "and still listed, for a later pass");
+        } else {
+            assert(status != PendingDeletionOutcome::Status::Failed && "gone: not reported as failed");
+        }
+        fs::remove_all(root, ec);
+    }
+
     std::cout << "pending_deletion_unreadable_test passed\n";
     return 0;
 }

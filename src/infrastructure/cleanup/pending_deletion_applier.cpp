@@ -7,6 +7,7 @@
 #include "infrastructure/cleanup/stick_containment.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <filesystem>
@@ -67,8 +68,12 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
         // manifest so no later pass would ever retry it. The same
         // distinction removeEntry() exists to make one line below, and
         // the same one audio_file_walk.cpp already makes with "|| ec".
+        //
+        // Asked of Windows itself under libstdc++ (the MinGW build), whose
+        // exists() reads an access-denied file as absent, with no error:
+        // there the same unexaminable file was cleared as gone (#217).
         std::error_code existsEc;
-        const bool present = fs::exists(path, existsEc);
+        const bool present = existsAsWindowsSaysIt(path, existsEc);
         if (existsEc) {
             outcome.status = PendingDeletionOutcome::Status::Failed;
             outcome.failureReason = "could not tell whether the file is still there: " + existsEc.message();
