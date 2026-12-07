@@ -18,6 +18,8 @@
 # move one (Seabass/cue-origins). In this set their cues move, so the
 # rise is the record files written durably (one per file a moved track's
 # record lands in).
+# Changed 2026-12-07 again for #192: Clean Up declares the survivor's cue
+# origins file in its backups as the others do: its +1 is that entry.
 engine.cues 123
 engine.opensPerBatch 1
 engine.tracks 103
@@ -26,7 +28,7 @@ engine.tracksWithCues 99
 engine.writeRefusals 0
 matrix.addCue.durableWritesPerSave 5
 matrix.addCue.pdbParses 1
-matrix.cleanup.durableWritesPerSave 7
+matrix.cleanup.durableWritesPerSave 8
 matrix.cleanup.pdbParses 2
 matrix.copyCues.durableWritesPerSave 6
 matrix.deleteOrphan.durableWritesPerSave 3

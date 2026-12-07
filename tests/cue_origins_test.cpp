@@ -1601,6 +1601,32 @@ std::optional<Track> deviceLibraryCopyOf(const Stick &stick, const Track &device
 
 void cleanupRecords()
 {
+    // The record is declared with the save's backups, as every other
+    // writer declares it.
+    {
+        const Stick stick = freshStick("cleanup_declares");
+        const PathRow row = pathRow(stick, "rekordbox");
+        const std::optional<Track> doomed = row.asRead ? deviceLibraryCopyOf(stick, *row.asRead) : std::nullopt;
+        if (!row.asRead || !doomed) {
+            return check(false, "the fixture's row and a copy to remove");
+        }
+        domain::DuplicateCleanupPlan plan;
+        plan.survivor = *row.asRead;
+        plan.toRemove = {*doomed};
+        plan.group.tracks = {plan.survivor, *doomed};
+        plan.removedShiftMs = {0.0};
+        plan.mergedCuesForSurvivor = firstMoved(row.asRead->cues, 3.0);
+        plan.mergedCuesForSurvivor.push_back(memory(7000.0));
+        CleanupGroupChange change(QStringLiteral("rekordbox"), row.catalog, plan, 1);
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerQ(), stick.engineQ());
+        const std::string file = cueOriginsFileOf(stick.pioneer(), *row.asRead);
+        bool declared = false;
+        for (const BackupTarget &target : change.filesToBackup(ctx)) {
+            declared = declared || (target.file == file && target.removeOnRestoreIfAbsent);
+        }
+        check(declared, "Clean Up declares the survivor's record in its backups");
+    }
     recordsAndRefuses("cleanup", "rekordbox", "cleanup", [](const Stick &stick, const PathRow &row, const auto &cues) {
         const std::optional<Track> doomed = deviceLibraryCopyOf(stick, *row.asRead);
         if (!doomed) {

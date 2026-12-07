@@ -371,6 +371,25 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
         }
         declare(format, targets_.survivorSourceId, QString::fromStdString(path));
     }
+    // Where the survivor's cues were first (#192), when a catalog's row of
+    // it gets the merged cues: one record for the file, whichever catalog.
+    for (const auto &format : domain::catalogsWrittenBy(m_plan)) {
+        if (!domain::catalogNeedsMergedCues(m_plan, format)) {
+            continue;
+        }
+        const std::string path = format == m_format.toStdString()
+            ? m_path.toStdString()
+            : infrastructure::catalogPathFor(format, m_path.toStdString());
+        domain::Track row = m_plan.survivor;
+        row.format = format;
+        if (auto origins = path.empty() ? std::nullopt : cueOriginsBackupTarget(path, row, "duplicate-file-cleanup")) {
+            const bool declared = std::any_of(targets.begin(), targets.end(),
+                                              [&](const BackupTarget &t) { return t.file == origins->file; });
+            if (!declared) {
+                targets.push_back(*origins);
+            }
+        }
+    }
     return targets;
 }
 

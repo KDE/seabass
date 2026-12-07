@@ -33,6 +33,8 @@
 # away. In this set no cue of theirs moves and no record is written: the
 # +1 each is the backup's entry for the declared file, noted absent,
 # which every such save pays whether a cue moves or not.
+# Changed 2026-12-07 again for #192: Clean Up declares the survivor's cue
+# origins file in its backups as the others do: its +1 is that entry.
 engine.cues 219
 engine.opensPerBatch 1
 engine.tracks 1564
@@ -41,7 +43,7 @@ engine.tracksWithCues 125
 engine.writeRefusals 0
 matrix.addCue.durableWritesPerSave 5
 matrix.addCue.pdbParses 1
-matrix.cleanup.durableWritesPerSave 7
+matrix.cleanup.durableWritesPerSave 8
 matrix.cleanup.pdbParses 2
 matrix.copyCues.durableWritesPerSave 6
 matrix.deleteOrphan.durableWritesPerSave 3
