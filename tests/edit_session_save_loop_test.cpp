@@ -37,6 +37,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "engine_information_fixture.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::gui;
@@ -249,6 +250,7 @@ private:
 
 int main()
 {
+    seabass::tests::assumeNothingElseRunning();
     fs::path root = seabass::testing::scratchRoot() / "seabass_edit_session_save_loop_test";
     fs::path pioneer = makeStick(root);
     auto &noProgress = seabass::application::NullProgressReporter::instance();

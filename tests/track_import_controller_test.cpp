@@ -101,6 +101,7 @@
 #include <djinterop/engine/v3/track_data_blob.hpp>
 
 #include "engine_change_fixture.hpp"
+#include "nothing_else_running.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 
 using namespace seabass;
@@ -378,6 +379,7 @@ bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: track_import_controller_test <tests/fixtures/anonymized_library> [part]\n";
         return 2;

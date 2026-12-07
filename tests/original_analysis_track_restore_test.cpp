@@ -192,6 +192,7 @@
 #include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
 
 #include "engine_change_fixture.hpp"
+#include "nothing_else_running.hpp"
 #include "onelibrary_rows_fixture.hpp"
 
 // After sqlcipher_dyn.hpp, whose names its macros would shadow.
@@ -505,6 +506,7 @@ bool sameColumns(const domain::DetailWaveform &a, const domain::DetailWaveform &
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: original_analysis_track_restore_test <tests/fixtures/anonymized_library>\n";
         return 2;

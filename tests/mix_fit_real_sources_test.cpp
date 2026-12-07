@@ -36,6 +36,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using seabass::gui::MixFitController;
@@ -162,6 +163,7 @@ MixFitController::Library libraryOf(const std::string &format, const std::string
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     // Never the user's own lock directory, run outside ctest as well.
     if (qEnvironmentVariableIsEmpty("SEABASS_HOME")) {
         qputenv("SEABASS_HOME", seabass::pathToUtf8(seabass::testing::scratchRoot() / "seabass_mix_fit_home").c_str());

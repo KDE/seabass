@@ -126,6 +126,7 @@
 #include "dressed_cues.hpp"
 #include "engine_change_fixture.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
+#include "nothing_else_running.hpp"
 #include "onelibrary_rows_apart.hpp"
 
 using namespace seabass;
@@ -339,6 +340,7 @@ private:
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: original_analysis_restore_test <tests/fixtures/anonymized_library>\n";
         return 2;

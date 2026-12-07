@@ -2411,6 +2411,12 @@ add_executable(no_manual_file_urls_test tests/no_manual_file_urls_test.cpp)
 target_compile_definitions(no_manual_file_urls_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_manual_file_urls_test COMMAND no_manual_file_urls_test)
 
+# Every test program that can reach the DJ-software guard installs the
+# "nothing running" scan first (tests/nothing_else_running.hpp).
+add_executable(nothing_else_running_test tests/nothing_else_running_test.cpp)
+target_compile_definitions(nothing_else_running_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME nothing_else_running_test COMMAND nothing_else_running_test)
+
 # Source guard, same shape as the one above: no QFutureWatcher result
 # read raw in the GUI, because the exception it rethrows lands on the
 # GUI thread and terminates the process.

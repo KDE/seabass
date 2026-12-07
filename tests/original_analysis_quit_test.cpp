@@ -44,6 +44,7 @@
 #include "gui/original_analysis_controller.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass;
@@ -161,6 +162,7 @@ double secondsSince(Clock::time_point start)
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     QCoreApplication app(argc, argv);
     QTemporaryDir dir;
     require(dir.isValid(), "a temporary folder");

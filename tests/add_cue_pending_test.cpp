@@ -29,6 +29,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -37,6 +38,7 @@ namespace fs = std::filesystem;
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path scratch = testing::scratchRoot() / "add_cue_pending_test";
     fs::remove_all(scratch);

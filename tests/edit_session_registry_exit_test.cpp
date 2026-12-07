@@ -29,6 +29,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using seabass::gui::EditSessionRegistry;
@@ -59,6 +60,7 @@ private:
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     // The registry's lock cookies go under SEABASS_HOME: this process's
     // own scratch, set before the registry is made.
     const fs::path home = seabass::testing::scratchRoot() / "edit_session_registry_exit";

@@ -149,6 +149,7 @@
 #include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
 
 #include "engine_change_fixture.hpp"
+#include "nothing_else_running.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -372,6 +373,7 @@ private:
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: kept_analysis_rules_test <tests/fixtures/anonymized_library>\n";
         return 2;

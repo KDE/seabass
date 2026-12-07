@@ -43,6 +43,7 @@
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::gui;
@@ -307,6 +308,7 @@ void runReleaseCase()
 
 int main()
 {
+    seabass::tests::assumeNothingElseRunning();
     runCase("seabass_discard_unlocked", false);
     runCase("seabass_discard_locked", true);
     runReleaseCase();

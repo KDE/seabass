@@ -43,6 +43,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 #include "fixture_copy.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -97,6 +98,7 @@ std::set<std::string> ownReadCopies()
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: track_edit_controller_test <tests/fixtures/one_stick_two_catalogs>\n";
         return 2;
