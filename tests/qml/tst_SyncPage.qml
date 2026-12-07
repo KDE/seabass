@@ -50,6 +50,11 @@ TestCase {
         signalName: "junkCueCleanupRequested"
     }
 
+    SignalSpy {
+        id: cuesAtZeroSpy
+        signalName: "cuesAtZeroRequested"
+    }
+
     function init() {
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
@@ -781,6 +786,270 @@ TestCase {
         notes[0].linkActivated("clean-up-stray-cues");
         tryCompare(junkSpy, "count", 1, 2000);
         compare(junkSpy.signalArguments[0][0], "TESTSTICK");
+    }
+
+    // #234: the inline note above the list when the plan holds tracks whose
+    // Engine cue goes over a 0:00 cue on rekordbox: shown with the count,
+    // hidden at 0, and its link asks for the Cues at 0:00 page (Main.qml
+    // pushes it).
+    function test_theCuesAtZeroNoteCountsAndLinks() {
+        var page = openPage(1100, 720);
+        var controller = findChild(page, "syncController");
+        var note = findChild(page, "cuesAtZeroNote");
+        verify(note !== null, "the note is on the page");
+        // The plain fixture holds no StartCueOverEngine plan: hidden at 0.
+        compare(controller.startCueOverEngineCount, 0);
+        tryCompare(note, "visible", false, 2000);
+
+        verify(syncPageFixture.fillWithStartCuesOverEngine(controller, 3), "the fixture did not take");
+        waitForRendering(page);
+        compare(controller.startCueOverEngineCount, 3, "the count comes from the plan");
+        tryCompare(note, "visible", true, 2000);
+        compare(note.text,
+                "3 tracks have a cue at 0:00 on rekordbox, most likely left by the export. Engine's cue goes over it.");
+
+        // One of them reads as one.
+        verify(syncPageFixture.fillWithStartCuesOverEngine(controller, 1), "the fixture did not take");
+        waitForRendering(page);
+        compare(controller.startCueOverEngineCount, 1);
+        tryCompare(note, "visible", true, 2000);
+        compare(note.text,
+                "1 track has a cue at 0:00 on rekordbox, most likely left by the export. Engine's cue goes over it.");
+
+        // Back to none: hidden again, and the count stays 0 over time.
+        verify(syncPageFixture.fill(controller), "the fixture did not take");
+        waitForRendering(page);
+        compare(controller.startCueOverEngineCount, 0);
+        tryCompare(note, "visible", false, 2000);
+        wait(200);
+        compare(note.visible, false, "still hidden");
+
+        // The link opens the Cues at 0:00 page: this page asks, through the
+        // leave guard, and Main.qml pushes the page on the signal.
+        verify(syncPageFixture.fillWithStartCuesOverEngine(controller, 2), "the fixture did not take");
+        waitForRendering(page);
+        tryCompare(note, "visible", true, 2000);
+        var button = findChild(page, "cleanUpCuesAtZeroButton");
+        verify(button !== null, "the note's button is on the page");
+        compare(button.text, "Clean Up Cues at 0:00");
+        cuesAtZeroSpy.target = page;
+        cuesAtZeroSpy.clear();
+        mouseClick(button);
+        tryCompare(cuesAtZeroSpy, "count", 1, 2000);
+        compare(cuesAtZeroSpy.signalArguments[0][0], "TESTSTICK");
+        compare(cuesAtZeroSpy.signalArguments[0][1], "");
+        compare(cuesAtZeroSpy.signalArguments[0][2], "");
+    }
+
+    // #234 round 2: the save toast is only for this page's own save. The
+    // edit session is one per library and every page open on it hears
+    // saveFinished, so a clean save made on the page this page's note
+    // opens (Cues at 0:00, owner "library-health") used to be said here as
+    // "Marked as already imported" when this page had synced no cues. The
+    // summary names the page that staged the save (owner); a save this
+    // page made itself is still said, and every save still reads the list
+    // again.
+    function test_theCuesAtZeroPagesSaveIsNotSaidHere() {
+        const page = openPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        verify(syncPageFixture.fill(controller), "the fixture did not take");
+        waitForRendering(page);
+        compare(controller.syncedCueCount, 0, "precondition: nothing synced on this page");
+        const toast = findChild(page, "savedToast");
+        verify(toast !== null, "the toast is on the page");
+        compare(toast.showing, false);
+
+        let analyses = 0;
+        const count = () => { ++analyses; };
+        controller.analysisChanged.connect(count);
+        // A clean save of one change staged by the Cues at 0:00 page this
+        // page's note links to (Main.qml pushes it on cuesAtZeroRequested):
+        // nothing was marked as imported here.
+        page.afterSave({written: 1, skipped: 0, total: 1, unit: "cues", verb: "removed",
+                        error: "", warning: "", notes: "", cancelled: false, owner: "library-health"});
+        compare(toast.showing, false, "another page's clean save is not said on this page");
+        tryVerify(() => analyses > 0, 5000, "the list is still read again after any save");
+        controller.analysisChanged.disconnect(count);
+
+        // This page's own save that synced no cue is the import mark, and
+        // is said: the gate is whose save it was, not whether to speak.
+        page.afterSave({written: 1, skipped: 0, total: 1, unit: "tracks", verb: "marked",
+                        error: "", warning: "", notes: "", cancelled: false, owner: "sync"});
+        tryCompare(toast, "showing", true, 2000);
+        compare(findChild(toast, "confirmationToastLabel").text, "Marked as already imported");
+    }
+
+    // The stray-cue link (junkCueCleanupRequested, Clean Up Stray Cues) has
+    // the same flaw and the same fix: a clean save made on the page that
+    // link opens is not said here.
+    function test_theStrayCueLinksPageSaveIsNotSaidHere() {
+        const page = openPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        verify(syncPageFixture.fill(controller), "the fixture did not take");
+        waitForRendering(page);
+        compare(controller.syncedCueCount, 0, "precondition: nothing synced on this page");
+        // Down the stray-cue link this path goes.
+        const row = listOf(page).itemAtIndex(0);
+        row.expanded = true;
+        waitForRendering(page);
+        const notes = collect(collect(row, "sideCard")[1], "junkCueLink");
+        compare(notes.length, 1, "the side with a 0:00 memory cue has the link");
+        junkSpy.target = page;
+        junkSpy.clear();
+        notes[0].linkActivated("clean-up-stray-cues");
+        tryCompare(junkSpy, "count", 1, 2000, "the link asks for Clean Up Stray Cues");
+
+        const toast = findChild(page, "savedToast");
+        verify(toast !== null, "the toast is on the page");
+        compare(toast.showing, false);
+        let analyses = 0;
+        const count = () => { ++analyses; };
+        controller.analysisChanged.connect(count);
+        // A clean save of one change staged by Clean Up Stray Cues (also
+        // owner "library-health"), back on this page within the toast's
+        // six seconds.
+        page.afterSave({written: 1, skipped: 0, total: 1, unit: "cues", verb: "removed",
+                        error: "", warning: "", notes: "", cancelled: false, owner: "library-health"});
+        compare(toast.showing, false, "the stray-cue page's save is not said on this page either");
+        tryVerify(() => analyses > 0, 5000, "the list is still read again after any save");
+        controller.analysisChanged.disconnect(count);
+    }
+
+    // #234 round 2: the wiring in Main.qml, driven through Main.qml itself:
+    // the note's link pushes the Cues at 0:00 page for this stick from both
+    // Sync pages, and while changes are staged the unsaved-changes dialog
+    // opens first and no page is pushed until it is answered. Deleting an
+    // onCuesAtZeroRequested handler in Main.qml fails these.
+    function openMain() {
+        const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
+        compare(comp.status, Component.Ready, "Main.qml compiles: " + comp.errorString());
+        const win = createTemporaryObject(comp, null, {});
+        verify(win !== null, "Main.qml instantiates");
+        const stack = findChild(win, "stackView");
+        verify(stack !== null, "the app's stack is found");
+        return {win: win, stack: stack};
+    }
+
+    function test_mainPushesCuesAtZeroFromSyncCuePoints() {
+        const main = openMain();
+        const comp = main.win.syncPageComp;
+        verify(comp !== null, "Main.qml's SyncPage component is reachable");
+        const page = createTemporaryObject(comp, testCase, {
+            stickLabel: "TESTSTICK",
+            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page builds from Main.qml's component");
+        const depthBefore = main.stack.depth;
+        page.cuesAtZeroRequested("TESTSTICK", "/nonexistent/TESTSTICK/PIONEER",
+                                 "/nonexistent/TESTSTICK/Engine Library");
+        tryCompare(main.stack, "depth", depthBefore + 1, 2000, "the link pushes a page");
+        const top = main.stack.currentItem;
+        verify(top !== null && String(top).indexOf("CuesAtZeroPage") >= 0,
+               "the pushed page is Cues at 0:00, found: " + top);
+        compare(top.stickLabel, "TESTSTICK", "for this stick");
+        compare(top.rekordboxPath, "/nonexistent/TESTSTICK/PIONEER");
+        compare(top.enginePath, "/nonexistent/TESTSTICK/Engine Library");
+        compare(top.hubLabel, "Sync Cue Points", "the breadcrumb's way back is this page");
+    }
+
+    // The stray-cue link names this page as its way back too.
+    function test_mainPushesStrayCuesFromSyncCuePoints() {
+        const main = openMain();
+        const comp = main.win.syncPageComp;
+        verify(comp !== null, "Main.qml's SyncPage component is reachable");
+        const page = createTemporaryObject(comp, testCase, {
+            stickLabel: "TESTSTICK",
+            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page builds from Main.qml's component");
+        const depthBefore = main.stack.depth;
+        page.junkCueCleanupRequested("TESTSTICK", "/nonexistent/TESTSTICK/PIONEER",
+                                     "/nonexistent/TESTSTICK/Engine Library");
+        tryCompare(main.stack, "depth", depthBefore + 1, 2000, "the link pushes a page");
+        const top = main.stack.currentItem;
+        verify(top !== null && String(top).indexOf("JunkCuePage") >= 0,
+               "the pushed page is Clean Up Stray Cues, found: " + top);
+        compare(top.hubLabel, "Sync Cue Points", "the breadcrumb's way back is this page");
+    }
+
+    function test_mainPushesCuesAtZeroFromRekordboxExportSync() {
+        const main = openMain();
+        const comp = main.win.rekordboxExportSyncPageComp;
+        verify(comp !== null, "Main.qml's RekordboxExportSyncPage component is reachable");
+        const page = createTemporaryObject(comp, testCase, {
+            stickLabel: "TESTSTICK",
+            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page builds from Main.qml's component");
+        const depthBefore = main.stack.depth;
+        page.cuesAtZeroRequested("TESTSTICK", "/nonexistent/TESTSTICK/PIONEER",
+                                 "/nonexistent/TESTSTICK/Engine Library");
+        tryCompare(main.stack, "depth", depthBefore + 1, 2000, "the link pushes a page");
+        const top = main.stack.currentItem;
+        verify(top !== null && String(top).indexOf("CuesAtZeroPage") >= 0,
+               "the pushed page is Cues at 0:00, found: " + top);
+        compare(top.stickLabel, "TESTSTICK", "for this stick");
+        compare(top.hubLabel, "Sync after Rekordbox Export", "the breadcrumb's way back is this page");
+    }
+
+    // With staged changes the leave guard asks first: the unsaved-changes
+    // dialog opens, no page is pushed while it is open, and answering it
+    // lets the leave -- and the push -- through.
+    function test_mainHoldsThePushWhileStagedChangesAreUnanswered() {
+        const main = openMain();
+        const comp = main.win.syncPageComp;
+        verify(comp !== null, "Main.qml's SyncPage component is reachable");
+        const stick = syncPageFixture.scratchStick();
+        verify(stick.length > 0, "no scratch stick");
+        const page = createTemporaryObject(comp, testCase, {
+            width: 1100, height: 720,
+            stickLabel: "TESTSTICK",
+            rekordboxPath: stick + "/PIONEER",
+            enginePath: stick + "/Engine Library"});
+        verify(page !== null, "the page builds from Main.qml's component");
+        const controller = findChild(page, "syncController");
+        tryCompare(controller, "busy", false, 5000);
+        verify(syncPageFixture.fill(controller), "the fixture did not take");
+        verify(syncPageFixture.fillWithStartCuesOverEngine(controller, 1), "the fixture did not take");
+        waitForRendering(page);
+        const note = findChild(page, "cuesAtZeroNote");
+        tryCompare(note, "visible", true, 2000, "the note is up");
+
+        // Stage one ready row, so leaving asks first.
+        const list = listOf(page);
+        let ready = null;
+        for (let r = 0; r < list.count && ready === null; ++r) {
+            const candidate = list.itemAtIndex(r);
+            if (candidate !== null && !candidate.needsDecision) {
+                ready = candidate;
+            }
+        }
+        verify(ready !== null, "precondition: a track ready to sync");
+        controller.setAllIncluded(false);
+        controller.setIncluded(ready.planIndex, true);
+        controller.stageSelected(false);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+        tryCompare(session, "pendingCount", 1, 5000, "the change is staged");
+
+        const depthBefore = main.stack.depth;
+        const button = findChild(page, "cleanUpCuesAtZeroButton");
+        verify(button !== null, "the note's button is on the page");
+        mouseClick(button);
+        const dialog = findChild(page, "unsavedDialog");
+        verify(dialog !== null, "the unsaved-changes dialog exists");
+        tryCompare(dialog, "visible", true, 2000, "staged changes: the question opens first");
+        compare(main.stack.depth, depthBefore, "no page is pushed while the question is open");
+
+        // Answered with Discard, the leave runs and the link's page is pushed.
+        const discard = findChild(dialog, "discardButton");
+        verify(discard !== null, "the dialog's Discard button");
+        mouseClick(discard);
+        tryCompare(main.stack, "depth", depthBefore + 1, 2000, "after the answer the page is pushed");
+        const top = main.stack.currentItem;
+        verify(top !== null && String(top).indexOf("CuesAtZeroPage") >= 0,
+               "the pushed page is Cues at 0:00, found: " + top);
+        compare(top.stickLabel, "TESTSTICK");
+        compare(top.hubLabel, "Sync Cue Points");
     }
 
     function test_theListScrollsClearOfSave() {

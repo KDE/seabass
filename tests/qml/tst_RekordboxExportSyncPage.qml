@@ -36,6 +36,11 @@ TestCase {
     AppSettingsController { id: realAppSettings }
     PlaybackController { id: realPlayback }
 
+    SignalSpy {
+        id: cuesAtZeroSpy
+        signalName: "cuesAtZeroRequested"
+    }
+
     // tests/qml/ -> tests/fixtures/anonymized_library (see tst_JunkCuePage).
     readonly property string fixtureRoot: {
         const url = Qt.resolvedUrl("../fixtures/anonymized_library").toString();
@@ -655,6 +660,7 @@ TestCase {
             property bool scanCancellable: false
             property int checkedCount: 0
             property int conflictCount: 0
+            property int startCueOverEngineCount: 0
             property int stagedCount: 0
             property int scanCurrent: 0
             property int scanTotal: 0
@@ -736,6 +742,75 @@ TestCase {
         verify(findChild(page, "summaryDialog").visible, "a dialog that is up is found up");
         dialog.close();
         tryCompare(dialog, "visible", false, 2000);
+    }
+
+    // #234: the inline note above the list when the proposal holds tracks
+    // whose Engine cue goes back over a 0:00 cue on rekordbox: shown with
+    // the count, hidden at 0, and its link asks for the Cues at 0:00 page
+    // (Main.qml pushes it).
+    function test_theCuesAtZeroNoteCountsAndLinks() {
+        const fake = createTemporaryObject(matchingControllerComponent, testCase,
+                                           {rows: stickFixture.emptyExportSyncRows()});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
+        verify(page !== null);
+        waitForRendering(page);
+        const note = findChild(page, "cuesAtZeroNote");
+        verify(note !== null, "the note is on the page");
+        compare(fake.startCueOverEngineCount, 0);
+        tryCompare(note, "visible", false, 2000, "hidden at 0");
+
+        fake.startCueOverEngineCount = 2;
+        tryCompare(note, "visible", true, 2000);
+        compare(note.text,
+                "2 tracks have a cue at 0:00 on rekordbox, most likely left by the export. Engine's cue goes over it.");
+
+        // Back to none: hidden again, and stays hidden.
+        fake.startCueOverEngineCount = 0;
+        tryCompare(note, "visible", false, 2000);
+        wait(200);
+        compare(note.visible, false, "still hidden");
+
+        // One of them reads as one.
+        fake.startCueOverEngineCount = 1;
+        tryCompare(note, "visible", true, 2000);
+        compare(note.text,
+                "1 track has a cue at 0:00 on rekordbox, most likely left by the export. Engine's cue goes over it.");
+
+        // The link opens the Cues at 0:00 page: this page asks, through the
+        // leave guard, and Main.qml pushes the page on the signal.
+        const button = findChild(page, "cleanUpCuesAtZeroButton");
+        verify(button !== null, "the note's button is on the page");
+        compare(button.text, "Clean Up Cues at 0:00");
+        cuesAtZeroSpy.target = page;
+        cuesAtZeroSpy.clear();
+        mouseClick(button);
+        tryCompare(cuesAtZeroSpy, "count", 1, 2000);
+        compare(cuesAtZeroSpy.signalArguments[0][0], "TESTSTICK");
+        compare(cuesAtZeroSpy.signalArguments[0][1], "");
+        compare(cuesAtZeroSpy.signalArguments[0][2], "");
+    }
+
+    // #234 round 2: the note is hidden while a scan is running, as Sync
+    // Cue Points' note is: a count from a half-read proposal is not shown.
+    function test_theCuesAtZeroNoteHidesWhileBusy() {
+        const fake = createTemporaryObject(matchingControllerComponent, testCase,
+                                           {rows: stickFixture.emptyExportSyncRows()});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
+        verify(page !== null);
+        waitForRendering(page);
+        const note = findChild(page, "cuesAtZeroNote");
+        verify(note !== null, "the note is on the page");
+        compare(fake.startCueOverEngineCount, 0);
+        tryCompare(note, "visible", false, 2000, "hidden at 0");
+
+        fake.startCueOverEngineCount = 2;
+        tryCompare(note, "visible", true, 2000);
+        fake.busy = true;
+        tryCompare(note, "visible", false, 2000, "hidden while the scan runs");
+        fake.busy = false;
+        tryCompare(note, "visible", true, 2000, "back when the scan ends");
+        fake.startCueOverEngineCount = 0;
+        tryCompare(note, "visible", false, 2000, "hidden again at 0");
     }
 
     // One left line: the breadcrumb, the intro, a section header's box

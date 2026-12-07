@@ -86,6 +86,14 @@ class RekordboxExportSyncController : public StagedCueEditController
     Q_PROPERTY(int checkedCount READ checkedCount NOTIFY listChanged)
     // Conflicts not answered yet.
     Q_PROPERTY(int conflictCount READ conflictCount NOTIFY listChanged)
+    // Tracks whose row puts Engine's cue back over a 0:00 cue on rekordbox
+    // (CueEdit::startCueOverEngine, "Ignore cues at 0:00" on): the page's
+    // inline note above the list counts them and links to Cues at 0:00.
+    // Straight from the rows, so it moves with them (a rescan, a save).
+    // 0 with the preference off. The count is what the plan does, not what
+    // will be saved: an unticked row still counts, and a track that needs
+    // a decision is left out.
+    Q_PROPERTY(int startCueOverEngineCount READ startCueOverEngineCount NOTIFY listChanged)
     // Whether stageSelected() would stage anything: a ticked row, the
     // record of rows left unticked, or a first record. False with a
     // record on the stick and nothing ticked or left to decline, where
@@ -122,6 +130,7 @@ public:
     bool proposalEmpty() const;
     int checkedCount() const { return m_model.checkedCount(); }
     int conflictCount() const { return m_model.unresolvedConflictCount(); }
+    int startCueOverEngineCount() const { return m_model.startCueOverEngineCount(); }
     bool canStage() const;
     QString analysisOffNote() const;
 

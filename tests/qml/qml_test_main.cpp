@@ -3680,6 +3680,59 @@ public:
         sync->plansModel()->setAnalysis(std::move(plans), std::move(conflicts));
         return true;
     }
+
+    // #234: fill() plus `count` ready plans whose reason is
+    // StartCueOverEngine, the way SyncPlanner gives them for a 0:00 hot cue
+    // on a pad where Engine holds a real one: the page's inline note above
+    // the list counts them through the controller.
+    Q_INVOKABLE bool fillWithStartCuesOverEngine(QObject *controller, int count)
+    {
+        auto *sync = qobject_cast<seabass::gui::SyncController *>(controller);
+        if (sync == nullptr || count < 0) {
+            return false;
+        }
+        if (!fill(controller)) {
+            return false;
+        }
+        using namespace seabass::domain;
+        for (int i = 0; i < count; ++i) {
+            const std::string id = std::to_string(900 + i);
+            const auto hot = [](int pad, double seconds) {
+                CuePoint cue;
+                cue.kind = CuePoint::Kind::Hot;
+                cue.hotCueNumber = pad;
+                cue.positionMs = seconds * 1000.0;
+                return cue;
+            };
+            const auto track = [](const char *format, const std::string &id, const char *title,
+                                  std::vector<CuePoint> cues) {
+                Track t;
+                t.format = format;
+                t.sourceId = id;
+                t.title = title;
+                t.artist = "Seabass Test";
+                t.filename = std::string(title) + ".mp3";
+                t.filePath = std::string("/nonexistent/TESTSTICK/Contents/") + title + ".mp3";
+                t.durationSeconds = 300.0;
+                t.bpm = 124.0;
+                t.cues = std::move(cues);
+                return t;
+            };
+            SyncPlan plan;
+            plan.kind = SyncPlan::Kind::Conflict;
+            plan.direction = SyncPlan::Direction::ToB;
+            plan.reason = SyncPlan::Reason::StartCueOverEngine;
+            plan.reasonText =
+                "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine has at 1:07.751; Engine's goes "
+                "back";
+            const std::string title = "Start Cue " + id;
+            plan.match.trackA = track("engine", "e" + id, title.c_str(), {hot(1, 10.0), hot(3, 67.751)});
+            plan.match.trackB = track("rekordbox", "r" + id, title.c_str(), {hot(1, 10.0), hot(3, 0.0)});
+            plan.cuesToApply = plan.match.trackA.cues;
+            sync->plansModel()->addPlan(std::move(plan));
+        }
+        return true;
+    }
 };
 
 // Fills Restore Metadata's own controller without a stick or a store,

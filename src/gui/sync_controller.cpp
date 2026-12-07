@@ -1126,6 +1126,20 @@ QString SyncController::analysisUncheckedText() const
     return {};
 }
 
+// The count the page's inline note above the list shows: the ready
+// tracks whose plan used startCuesOverEngine, read off the list itself so
+// it cannot drift from what the rows say.
+int SyncController::startCueOverEngineCount() const
+{
+    int count = 0;
+    for (const auto &plan : m_model.plans()) {
+        if (plan.reason == SyncPlan::Reason::StartCueOverEngine) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 void SyncController::setAnalysisUncheckedForTesting(int tracks, bool wholeCheckFailed)
 {
     m_analysisUnchecked = tracks;
@@ -1257,7 +1271,11 @@ void SyncController::markRekordboxImported()
         setErrorMessage("This stick's library could not be identified; nothing was changed.");
         return;
     }
-    if (!session()->stage(std::make_unique<MarkRekordboxImportedChange>(m_enginePath, m_importState.librarySequence))) {
+    // Staged as this page's own ("sync"), so a save of it is said on this
+    // page as the import mark it is; Library Health stages the same change
+    // as "library-health".
+    if (!session()->stage(std::make_unique<MarkRekordboxImportedChange>(m_enginePath, m_importState.librarySequence,
+                                                                        QStringLiteral("sync")))) {
         return;  // the session reported the refusal; the page shows it
     }
     m_importMarkStaged = true;

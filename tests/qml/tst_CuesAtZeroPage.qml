@@ -224,6 +224,24 @@ TestCase {
         }
     }
 
+    // The page opened from a Sync page's link says so in the
+    // breadcrumb: hubLabel names the page one level up, "Library Health" by
+    // default as the hub's own pages have it.
+    function test_theHubLabelNamesThePageOneLevelUp() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        waitForRendering(page);
+        compare(page.hubLabel, "Library Health", "the default is the hub");
+        const crumb = findCrumb(page.header);
+        verify(crumb !== null, "the header has a breadcrumb");
+        compare(crumb.middleLabel, "Library Health", "one level up is the hub by default");
+        page.hubLabel = "Sync Cue Points";
+        compare(crumb.middleLabel, "Sync Cue Points", "the breadcrumb follows hubLabel");
+        page.destroy();
+        wait(0);
+    }
+
     // What is staged is said beside the buttons that staged it: the note
     // counts stray cues, and missing-file repairs staged on their own page
     // are not counted here.

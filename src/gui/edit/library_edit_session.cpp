@@ -572,6 +572,7 @@ void LibraryEditSession::save()
                          {"total", pendingUnits()},
                          {"unit", m_changes.front()->unit()},
                          {"verb", m_changes.front()->verb()},
+                         {"owner", m_changes.front()->owner()},
                          {"undo", m_changes.front()->id() == QLatin1String("undo:last-save")},
                          {"cancelled", false},
                          {"error", QStringLiteral("no library path is known for this session")}};
@@ -608,6 +609,7 @@ void LibraryEditSession::save()
                          {"total", pendingUnits()},
                          {"unit", m_changes.front()->unit()},
                          {"verb", m_changes.front()->verb()},
+                         {"owner", m_changes.front()->owner()},
                          {"undo", m_changes.front()->id() == QLatin1String("undo:last-save")},
                          {"cancelled", false},
                          {"error", refusal}};
@@ -617,6 +619,7 @@ void LibraryEditSession::save()
 
     m_savingUnit = m_changes.front()->unit();
     m_savingVerb = m_changes.front()->verb();
+    m_savingOwner = m_changes.front()->owner();
     // Undo Last Save is staged alone (undoLastSave() refuses while
     // anything else is pending), so the first change says what the save is.
     m_savingUndo = m_changes.front()->id() == QLatin1String("undo:last-save");
@@ -891,6 +894,9 @@ void LibraryEditSession::onSaveFinished()
         {"damagedRow", damagedRowUnits},
         {"unit", m_savingUnit},
         {"verb", m_savingVerb},
+        // Which page staged the changes this save wrote, so a page open
+        // underneath another can tell whose save landed (#234).
+        {"owner", m_savingOwner},
         // The save was Undo Last Save, whether or not it landed: pages say
         // one that landed whole in the same words (SaveSummary.js), not
         // from the unit (#98).

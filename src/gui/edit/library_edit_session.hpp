@@ -312,6 +312,11 @@ private:
     QString m_editorOwner;
     QString m_savingUnit;
     QString m_savingVerb;
+    // Which editing page staged the changes this save writes (the first
+    // change's owner; one save only ever holds one page's changes). In the
+    // saveFinished summary as "owner", so a page open underneath another
+    // can tell whose save landed and not say it as its own.
+    QString m_savingOwner;
     bool m_savingUndo = false;
     int m_refs = 0;
     // The save running now waited for its stick to come back (#229): set

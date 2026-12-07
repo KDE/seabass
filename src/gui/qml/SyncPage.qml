@@ -47,6 +47,12 @@ Page {
     // staged here hold the library's edit session.
     signal junkCueCleanupRequested(string stickLabel, string rekordboxPath, string enginePath)
 
+    // From the inline note over the list: tracks whose plan writes Engine's
+    // cue over a 0:00 cue on rekordbox are export noise that Cues at 0:00
+    // (Library Health) can clean off. Main.qml pushes that page; this one
+    // only asks, through the same leave guard.
+    signal cuesAtZeroRequested(string stickLabel, string rekordboxPath, string enginePath)
+
     // Wide enough for the row's catalog and cue columns beside the title,
     // and for a decision's two waveforms beside each other. Below it both
     // fold: the columns move into the artist line and the waveforms stack.
@@ -105,6 +111,16 @@ Page {
         id: syncLog
         name: "seabass.gui.sync"
     }
+    // Whose save this summary is: this page's own, when it staged the
+    // changes the save wrote (the summary's owner is the staged changes'
+    // page, and this page's is "sync"), or an undo, which says what every
+    // page says. The session is one per library and every page open on it
+    // hears saveFinished, so a clean save made on the page a link here
+    // opened (Cues at 0:00, Clean Up Stray Cues) must not be said on this
+    // page -- it marked nothing imported here.
+    function ownSave(summary) {
+        return SaveSummary.isUndo(summary) || summary.owner === editHost.feature;
+    }
     function afterSave(summary) {
         // A save that wrote or skipped anything is read again: a skipped
         // row left the list with its change, and only the stick can say
@@ -119,8 +135,10 @@ Page {
             console.info(syncLog, "Sync Cue Points: no toast, the save was not whole: " + JSON.stringify(summary));
         }
         // A save with notes (what copying rekordbox's analysis did) opens the
-        // summary dialog instead, which says them (EditSessionHost).
-        if (whole && summary.written > 0 && editHost.landsQuietly(summary)) {
+        // summary dialog instead, which says them (EditSessionHost). The toast
+        // (and its screen-reader announcement) is only for a save this page
+        // made itself; another page's save still reads the list again below.
+        if (whole && summary.written > 0 && editHost.landsQuietly(summary) && ownSave(summary)) {
             // An Undo Last Save comes through here too, and it synced no
             // cues: in this page's words it read "Marked as already
             // imported". It says what every page says after an undo.
@@ -874,6 +892,30 @@ Page {
             objectName: "analysisUncheckedBanner"
             visible: syncController.analysisUncheckedText.length > 0 && !syncController.busy
             text: syncController.analysisUncheckedText
+        }
+
+        // Tracks whose plan writes Engine's cue over a 0:00 cue on
+        // rekordbox (startCuesOverEngine, "Ignore cues at 0:00" on): each
+        // row's reason says it of that track; this says how many, and that
+        // they can simply be cleaned off. Hidden at 0, and with the
+        // preference off no plan carries the reason, so it stays hidden.
+        WarningBanner {
+            objectName: "cuesAtZeroNote"
+            visible: syncController.startCueOverEngineCount > 0 && !syncController.busy
+            text: {
+                const count = syncController.startCueOverEngineCount;
+                return count + (count === 1 ? " track has" : " tracks have")
+                    + " a cue at 0:00 on rekordbox, most likely left by the export. Engine's cue goes over it.";
+            }
+            Button {
+                objectName: "cleanUpCuesAtZeroButton"
+                text: "Clean Up Cues at 0:00"
+                enabled: !syncController.busy && !syncController.writing
+                ToolTip.visible: hovered
+                ToolTip.text: "Open Library Health's Cues at 0:00 page, where those cues can be removed"
+                onClicked: editHost.requestLeave(() => root.cuesAtZeroRequested(
+                    root.stickLabel, root.rekordboxPath, root.enginePath))
+            }
         }
 
         // Cues a few milliseconds off (#121): pairs this list calls the

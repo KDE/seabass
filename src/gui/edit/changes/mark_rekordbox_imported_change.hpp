@@ -20,10 +20,15 @@ namespace seabass::gui
 // One change, because it is one fact about the library rather than a
 // per-track edit: a single number in Information, and a save summary
 // reading "1 library marked" is exactly what happened.
+//
+// `owner` names the page that staged it: Library Health's import prompt
+// stages it as "library-health", Sync Cue Points' own prompt stages it as
+// "sync", so a save summary's "owner" says whose save it was.
 class MarkRekordboxImportedChange : public PendingChange
 {
 public:
-    MarkRekordboxImportedChange(QString enginePath, std::uint64_t librarySequence);
+    MarkRekordboxImportedChange(QString enginePath, std::uint64_t librarySequence,
+                                QString owner = QStringLiteral("library-health"));
 
     static QString idFor();
 
@@ -40,6 +45,7 @@ public:
 private:
     QString m_enginePath;
     std::uint64_t m_librarySequence = 0;
+    QString m_owner;
 };
 
 }  // namespace seabass::gui

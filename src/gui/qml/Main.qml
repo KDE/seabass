@@ -144,6 +144,12 @@ ApplicationWindow {
         window.close();
     }
 
+    // The page components the Sync pages' signals push, reachable from
+    // outside the window (ids are not): a test drives the same pushes the
+    // pages' links make.
+    readonly property Component syncPageComp: syncPageComponent
+    readonly property Component rekordboxExportSyncPageComp: rekordboxExportSyncPageComponent
+
     UnsavedChangesDialog {
         id: quitDialog
         objectName: "quitDialog"
@@ -366,6 +372,9 @@ ApplicationWindow {
         // Pages cross-fade as one tool gives way to the next.
         FadeStackView {
             id: stackView
+            // Named so a test can find the stack and the page components
+            // below and drive the same pushes the pages' signals make.
+            objectName: "stackView"
             Layout.fillWidth: true
             Layout.fillHeight: true
             initialItem: stickListPageComponent
@@ -954,6 +963,12 @@ ApplicationWindow {
                 enginePath: enginePath,
                 hubLabel: "Sync Cue Points",
             })
+            onCuesAtZeroRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(cuesAtZeroPageComponent, {
+                stickLabel: stickLabel,
+                rekordboxPath: rekordboxPath,
+                enginePath: enginePath,
+                hubLabel: "Sync Cue Points",
+            })
         }
     }
 
@@ -963,6 +978,12 @@ ApplicationWindow {
             appSettingsController: appSettingsCtrl
             playbackController: playbackCtrl
             onSyncCuePointsRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(syncPageComponent, {
+                stickLabel: stickLabel,
+                rekordboxPath: rekordboxPath,
+                enginePath: enginePath,
+                hubLabel: "Sync after Rekordbox Export",
+            })
+            onCuesAtZeroRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(cuesAtZeroPageComponent, {
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
                 enginePath: enginePath,

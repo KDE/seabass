@@ -4910,6 +4910,36 @@ if(TARGET seabass_edit)
     target_link_libraries(sync_plan_list_model_test PRIVATE seabass_core Qt6::Core Qt6::Qml)
     add_test(NAME sync_plan_list_model_test COMMAND sync_plan_list_model_test)
 
+    # #234: the inline note's count on the two sync pages: the tracks whose
+    # plan used startCuesOverEngine, as each controller exposes it, with
+    # "Ignore cues at 0:00" on (N) and off (0).
+    add_executable(start_cue_over_engine_count_test
+        src/gui/rekordbox_export_sync_controller.hpp
+        src/gui/rekordbox_export_sync_controller.cpp
+        src/gui/rekordbox_export_sync_list_model.hpp
+        src/gui/rekordbox_export_sync_list_model.cpp
+        src/gui/staged_cue_edit_controller.hpp
+        src/gui/staged_cue_edit_controller.cpp
+        src/gui/sync_plan_list_model.hpp
+        src/gui/sync_plan_list_model.cpp
+        src/gui/cue_offset_list_model.hpp
+        src/gui/cue_offset_list_model.cpp
+        src/gui/sync_controller.hpp
+        src/gui/sync_controller.cpp
+        src/gui/engine_library_creation_task.hpp
+        src/gui/engine_library_creation_task.cpp
+        tests/start_cue_over_engine_count_test.cpp
+    )
+    target_include_directories(start_cue_over_engine_count_test PRIVATE src tests)
+    target_link_libraries(start_cue_over_engine_count_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    if(TARGET seabass_taglib)
+        target_link_libraries(start_cue_over_engine_count_test PRIVATE seabass_taglib)
+    endif()
+    add_test(NAME start_cue_over_engine_count_test COMMAND start_cue_over_engine_count_test)
+    set_tests_properties(start_cue_over_engine_count_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     add_executable(format_write_session_test tests/format_write_session_test.cpp)
     target_include_directories(format_write_session_test PRIVATE src)
     target_link_libraries(format_write_session_test PRIVATE seabass_edit Qt6::Core)

@@ -54,6 +54,12 @@ Page {
     // pushes it; this page only asks, through the leave guard.
     signal syncCuePointsRequested(string stickLabel, string rekordboxPath, string enginePath)
 
+    // From the inline note over the list: tracks whose row puts Engine's
+    // cue back over a 0:00 cue on rekordbox are export noise that Cues at
+    // 0:00 (Library Health) can clean off. Main.qml pushes that page; this
+    // one only asks, through the same leave guard.
+    signal cuesAtZeroRequested(string stickLabel, string rekordboxPath, string enginePath)
+
     RekordboxExportSyncController {
         id: realController
         objectName: "rekordboxExportSyncController"
@@ -808,6 +814,33 @@ Page {
             color: Theme.textMuted
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
+        }
+
+        // Tracks whose row puts Engine's cue back over a 0:00 cue on
+        // rekordbox (startCuesOverEngine, "Ignore cues at 0:00" on): this
+        // says how many, and that they can simply be cleaned off, counted
+        // by what the rows' writes do (a row that also restores a dropped
+        // cue carries ExportDropped, not the start-cue reason). Hidden at
+        // 0, while busy, and with the preference off no row writes over a
+        // 0:00 cue, so it stays hidden. A hand-built controller (the QML
+        // tests') may not have the count.
+        WarningBanner {
+            objectName: "cuesAtZeroNote"
+            visible: (root.controller.startCueOverEngineCount ?? 0) > 0 && !root.controller.busy
+            text: {
+                const count = root.controller.startCueOverEngineCount ?? 0;
+                return count + (count === 1 ? " track has" : " tracks have")
+                    + " a cue at 0:00 on rekordbox, most likely left by the export. Engine's cue goes over it.";
+            }
+            Button {
+                objectName: "cleanUpCuesAtZeroButton"
+                text: "Clean Up Cues at 0:00"
+                enabled: !root.controller.busy && !root.controller.writing
+                ToolTip.visible: hovered
+                ToolTip.text: "Open Library Health's Cues at 0:00 page, where those cues can be removed"
+                onClicked: editHost.requestLeave(() => root.cuesAtZeroRequested(
+                    root.stickLabel, root.rekordboxPath, root.enginePath))
+            }
         }
 
         ListView {

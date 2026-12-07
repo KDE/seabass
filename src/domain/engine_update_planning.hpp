@@ -312,6 +312,11 @@ struct CueEdit
     EngineUpdateItemHeader header;
     SyncPlan plan;
     std::string pathKey;
+    // This write puts Engine's cue over a 0:00 cue on rekordbox (one of
+    // startCuesOverEngine, "Ignore cues at 0:00" on), whatever the header's
+    // reason says: a restore riding with it carries ExportDropped. The
+    // export page's note counts the rows with this set, one per track.
+    bool startCueOverEngine = false;
 };
 
 // rekordbox's beat grid or waveform of a track onto Engine's row, over

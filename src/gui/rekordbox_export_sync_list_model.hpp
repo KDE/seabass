@@ -257,6 +257,14 @@ public:
     int checkedCount() const;
     // Conflicts not answered yet.
     int unresolvedConflictCount() const;
+    // Rows whose write puts Engine's cue over a 0:00 cue on rekordbox
+    // (CueEdit::startCueOverEngine, "Ignore cues at 0:00" on): one per
+    // track, all in the cues-back-onto-rekordbox section. The page's
+    // inline note counts them; 0 with the preference off. The count is
+    // what the plan does, not what will be saved: an unticked row still
+    // counts, and a track that needs a decision is left out (its row
+    // carries neither the flag nor such a reason).
+    int startCueOverEngineCount() const;
     int rowIndexOfUid(int uid) const;
 
     int planCount() const override { return static_cast<int>(m_rows.size()); }

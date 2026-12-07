@@ -25,8 +25,9 @@ std::string databaseOf(const QString &enginePath)
 }
 }  // namespace
 
-MarkRekordboxImportedChange::MarkRekordboxImportedChange(QString enginePath, std::uint64_t librarySequence)
-    : m_enginePath(std::move(enginePath)), m_librarySequence(librarySequence)
+MarkRekordboxImportedChange::MarkRekordboxImportedChange(QString enginePath, std::uint64_t librarySequence,
+                                                         QString owner)
+    : m_enginePath(std::move(enginePath)), m_librarySequence(librarySequence), m_owner(std::move(owner))
 {
 }
 
@@ -42,7 +43,7 @@ QString MarkRekordboxImportedChange::id() const
 
 QString MarkRekordboxImportedChange::owner() const
 {
-    return QStringLiteral("library-health");
+    return m_owner;
 }
 
 QString MarkRekordboxImportedChange::description() const

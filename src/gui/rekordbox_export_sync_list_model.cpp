@@ -1884,6 +1884,17 @@ int RekordboxExportSyncListModel::unresolvedConflictCount() const
     }));
 }
 
+int RekordboxExportSyncListModel::startCueOverEngineCount() const
+{
+    // What the row's write does, not the reason it carries: a restore riding
+    // with a 0:00 pad carries ExportDropped while the same write puts
+    // Engine's cue over the 0:00 one (CueEdit::startCueOverEngine).
+    return static_cast<int>(std::count_if(m_rows.begin(), m_rows.end(), [](const Row &r) {
+        return r.edit && std::holds_alternative<domain::CueEdit>(*r.edit)
+            && std::get<domain::CueEdit>(*r.edit).startCueOverEngine;
+    }));
+}
+
 QString RekordboxExportSyncListModel::planKeyAt(int index) const
 {
     if (index < 0 || index >= static_cast<int>(m_rows.size())) {

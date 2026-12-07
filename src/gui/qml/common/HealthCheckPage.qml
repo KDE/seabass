@@ -36,6 +36,10 @@ Page {
 
     // What the breadcrumb calls this page: the check's own name.
     property string checkTitle: ""
+    // What the breadcrumb's middle segment names, the page one level up:
+    // the hub when opened from Library Health, the Sync page when opened
+    // from one of the Sync pages' links.
+    property string hubLabel: "Library Health"
     // What the floating save button says; see EditSessionHost.
     property alias saveLabel: editHost.saveLabel
     // How much room the floating Save button takes out of the bottom of
@@ -174,12 +178,13 @@ Page {
             anchors.fill: parent
             anchors.margins: Theme.pageMargin
             spacing: Theme.rowSpacing
-            // One level up is the hub, so the middle segment names it:
-            // a click on it lands on Library Health, not on the stick.
+            // One level up is named by hubLabel: the hub when opened from
+            // Library Health, the Sync page when opened from a Sync page's
+            // link, so a click on it lands there, not on the stick.
             BackBreadcrumb {
                 stack: root.StackView.view
                 stickLabel: root.stickLabel
-                middleLabel: "Library Health"
+                middleLabel: root.hubLabel
                 title: root.checkTitle
                 backEnabled: !consistencyController?.writing
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))

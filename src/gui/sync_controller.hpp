@@ -148,6 +148,16 @@ class SyncController : public StagedCueEditController
     // selected counts, ticked and staged like them. 0 with both switches
     // off.
     Q_PROPERTY(int analysisOnlyCount READ analysisOnlyCount NOTIFY listChanged)
+    // The ready tracks whose plan writes Engine's cue over a 0:00 cue on
+    // rekordbox (SyncPlan::Reason::StartCueOverEngine, "Ignore cues at
+    // 0:00" on): the page's inline note above the list counts them and
+    // links to Cues at 0:00. Straight from the list, so it moves with it
+    // (a rescan, a row whose change landed). 0 with the preference off:
+    // then a 0:00 cue is a cue like any other and no plan carries the
+    // reason. The count is what the plan does, not what will be saved: an
+    // unticked row still counts, and a track that needs a decision is
+    // left out (its plan carries no such reason).
+    Q_PROPERTY(int startCueOverEngineCount READ startCueOverEngineCount NOTIFY listChanged)
     // With an analysis switch on: "Beat grids and waveforms could not be
     // checked for N tracks." when the preview failed for some tracks, or
     // "... could not be checked." when it failed as a whole; empty when
@@ -185,6 +195,7 @@ public:
     bool playerWillOfferImport() const { return m_importState.playerWillOfferImport(); }
     bool importMarkStaged() const { return m_importMarkStaged; }
     int analysisOnlyCount() const { return m_model.analysisOnlyCount(); }
+    int startCueOverEngineCount() const;
     QString analysisUncheckedText() const;
     CueOffsetListModel *cueOffsetsModel() { return &m_cueOffsets; }
     int cueOffsetKnownCount() const { return m_cueOffsets.knownUnstagedCount(); }

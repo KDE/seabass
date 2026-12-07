@@ -2711,12 +2711,14 @@ private:
         // as the baseline's rule says it, the record or its absence changes
         // nothing.
         if (plan.reason == SyncPlan::Reason::StartCueOverEngine || plan.reason == SyncPlan::Reason::EngineOverEmptyPad) {
-            out.cuesToRekordbox.push_back(CueEdit{
+            CueEdit edit{
                 cueHeader(items, true, false,
                           plan.reason == SyncPlan::Reason::StartCueOverEngine ? EngineUpdateReason::StartCueOverEngine
                                                                               : EngineUpdateReason::EngineOverEmptyPad,
                           plan.reasonText),
-                plan, key});
+                plan, key};
+            edit.startCueOverEngine = plan.reason == SyncPlan::Reason::StartCueOverEngine;
+            out.cuesToRekordbox.push_back(std::move(edit));
             return;
         }
         CueEdit edit{cueHeader(items, true, false, EngineUpdateReason::NoBaselineCues,
@@ -3193,6 +3195,9 @@ private:
                                                                 : EngineUpdateReason::EngineOverEmptyPad;
             CueEdit edit{cueHeader(itemsOf(items), true, false, reason, std::move(text)), ontoRekordbox(restoreCues),
                          key};
+            // Whatever the reason says (a restore carries ExportDropped),
+            // this write puts Engine's cue over the 0:00 one when there is one.
+            edit.startCueOverEngine = !overStart.empty();
             if (restored.empty()) {
                 // The plan says it as SyncPlanner's would.
                 edit.plan.reason = overStart.empty() ? SyncPlan::Reason::EngineOverEmptyPad
