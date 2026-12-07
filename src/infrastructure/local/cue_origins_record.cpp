@@ -138,17 +138,49 @@ void putBackCueOrigins(const CueOriginsWritten &written)
     }
 }
 
-void settleCueOriginsAfterFailedWrite(const CueOriginsWritten &written, const std::string &catalogPath,
-                                      const domain::Track &row, const std::vector<domain::CuePoint> &before,
-                                      const std::optional<std::vector<domain::CuePoint>> &landed,
-                                      const std::string &movedBy)
+std::string settleCueOriginsAfterFailedWrite(
+    const CueOriginsWritten &written, const std::string &catalogPath, const domain::Track &row,
+    const std::vector<domain::CuePoint> &before,
+    const std::function<std::optional<std::vector<domain::CuePoint>>()> &readAgain, const std::string &movedBy)
 {
-    if (!landed) {
-        return;
+    if (written.file.empty()) {
+        return {};
     }
-    putBackCueOrigins(written);
-    // Nothing moved, nothing written: `before` again is the common case.
-    (void)recordCueMovesNow(catalogPath, row, before, *landed, movedBy);
+    std::optional<std::vector<domain::CuePoint>> landed;
+    try {
+        landed = readAgain();
+    } catch (const std::exception &e) {
+        return std::string("the row could not be read again: ") + e.what();
+    }
+    if (!landed) {
+        return "the row could not be read again";
+    }
+    using Status = CueOriginsLookup::Status;
+    const std::string key = cueOriginsKeyOf(catalogPath, row);
+    const std::string stickRoot = paths::normalStickRootForCatalogPath(catalogPath);
+    const std::string relative = application::stickRelativePathOf(row.filePath, stickRoot);
+    domain::CueOrigins record{key, relative.empty() ? row.analysisFile : "/" + relative, {}};
+    if (written.existed) {
+        const CueOriginsLookup lookup = lookupCueOrigins(parseCueOriginsFile(written.bytes), key);
+        if (lookup.status == Status::Found) {
+            record = lookup.record;
+        } else if (lookup.status == Status::Damaged) {
+            throw std::runtime_error(written.file + " cannot be read: " + lookup.error);
+        }
+    }
+    const std::int64_t now =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const domain::CueOrigins settled =
+        domain::withCueMoves(record, cueOriginsLibraryOf(row.format, row.analysisFile), before, *landed, movedBy, now);
+    if (settled == record) {
+        // The row as it was: the file as it was (or none, when it was new).
+        putBackCueOrigins(written);
+        return {};
+    }
+    if (!writeFileDurablyAtomic(written.file, cueOriginsFileWith(written.existed ? written.bytes : std::string(), settled))) {
+        throw std::runtime_error("could not write " + written.file);
+    }
+    return {};
 }
 
 }  // namespace seabass::infrastructure::local

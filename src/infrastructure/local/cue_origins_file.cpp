@@ -422,6 +422,38 @@ std::string StickCueOriginsStore::asideNameFor(const fs::path &file, std::int64_
                              + " taken");
 }
 
+std::string cueOriginsFileWith(const std::string &fileBytes, const CueOrigins &record)
+{
+    std::vector<CueOriginsBlock> blocks;
+    if (!fileBytes.empty()) {
+        const CueOriginsFileContent content = parseCueOriginsFile(fileBytes);
+        if (content.damagedWhole) {
+            throw std::runtime_error("the cue origins file is damaged (" + content.error + ")");
+        }
+        blocks = content.blocks;
+    }
+    bool placed = false;
+    for (CueOriginsBlock &block : blocks) {
+        if (block.key != record.pathKey) {
+            continue;
+        }
+        if (!block.record || placed) {
+            throw std::runtime_error("the record of " + record.pathKey + " is damaged; not written over");
+        }
+        block.raw = serializeCueOrigins(record);
+        block.record = record;
+        placed = true;
+    }
+    if (!placed) {
+        blocks.push_back({record.pathKey, serializeCueOrigins(record), record, {}});
+    }
+    std::string text = header();
+    for (const CueOriginsBlock &block : blocks) {
+        text += block.raw;
+    }
+    return text;
+}
+
 void StickCueOriginsStore::write(const fs::path &file, const Update &update)
 {
     using Status = CueOriginsLookup::Status;

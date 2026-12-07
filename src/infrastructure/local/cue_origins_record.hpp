@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -72,17 +73,19 @@ CueOriginsWritten recordCueMovesNow(const std::string &catalogPath, const domain
 void putBackCueOrigins(const CueOriginsWritten &written);
 
 // A row's cue write failed after recordCueMovesNow(catalogPath, row,
-// before, ...) wrote `written`. `landed` is the row's cues read again
-// after the failure (std::nullopt when it could not be read). The record
-// is put back as it was, and when the row holds anything but `before`
-// (the write landed in part: Engine's cue columns have no transaction
-// over them), the moves to what it does hold are recorded instead. With
-// the row unread, the record stays as written: a line that may say a cue
-// moved where it did not costs less than a first place lost with a cue
-// that did move. Throws when the record cannot be put back or written.
-void settleCueOriginsAfterFailedWrite(const CueOriginsWritten &written, const std::string &catalogPath,
-                                      const domain::Track &row, const std::vector<domain::CuePoint> &before,
-                                      const std::optional<std::vector<domain::CuePoint>> &landed,
-                                      const std::string &movedBy);
+// before, ...) wrote `written`. `readAgain` reads the row's cues as they
+// are after the failure. The record is written once more, as it was
+// before plus the moves to what the row holds: byte for byte as it was
+// when the row still holds `before`; with the moves of what landed when
+// the write landed in part (Engine's cue columns have no transaction over
+// them). When the row cannot be read again (`readAgain` throws or has no
+// row), the record stays as written: a line that may say a cue moved where
+// it did not costs less than a first place lost with a cue that did move.
+// Returns why it was kept, empty when settled. Throws when the record
+// cannot be written.
+std::string settleCueOriginsAfterFailedWrite(
+    const CueOriginsWritten &written, const std::string &catalogPath, const domain::Track &row,
+    const std::vector<domain::CuePoint> &before,
+    const std::function<std::optional<std::vector<domain::CuePoint>>()> &readAgain, const std::string &movedBy);
 
 }  // namespace seabass::infrastructure::local

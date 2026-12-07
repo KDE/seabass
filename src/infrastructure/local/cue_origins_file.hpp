@@ -161,6 +161,12 @@ private:
 // before it is read back; a hook that changes the file stands for a write
 // that did not land as meant. Read: called before a file is read; an error
 // it returns stands for an I/O error reading it. Empty, nothing is called.
+// The bytes of a cue origins file (`fileBytes`, empty for a new one) with
+// `record` put in place of its own block, or added: every other block
+// stays byte for byte. Throws when the file is damaged whole, or the
+// record's own block is.
+std::string cueOriginsFileWith(const std::string &fileBytes, const domain::CueOrigins &record);
+
 void setCueOriginsAfterWriteHookForTesting(std::function<void(const std::string &file)> hook);
 void setCueOriginsReadHookForTesting(std::function<std::optional<std::string>(const std::string &file)> hook);
 // Counts of what the stores wrote since the last reset (for timing).

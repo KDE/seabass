@@ -2178,25 +2178,25 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                                       const seabass::domain::Track &target, const CueList &before,
                                       const std::function<std::optional<CueList>()> &readAgain,
                                       seabass::infrastructure::logging::FileOperationLog &log) {
-            std::optional<CueList> landed;
             try {
-                landed = readAgain();
-            } catch (const std::exception &e) {
-                log.record("sync: track id=" + target.sourceId + " could not be read again: " + e.what());
-            }
-            if (!landed) {
-                log.record("sync: kept the cue origins of track id=" + target.sourceId
-                           + " as written: what its failed write left could not be read");
-            }
-            try {
-                origins::settleCueOriginsAfterFailedWrite(written, catalogPath, target, before, landed, "sync");
+                if (const std::string kept =
+                        origins::settleCueOriginsAfterFailedWrite(written, catalogPath, target, before, readAgain, "sync");
+                    !kept.empty()) {
+                    log.record("sync: kept the cue origins of track id=" + target.sourceId
+                               + " as written after its failed write: " + kept);
+                }
             } catch (const std::exception &e) {
                 Console::warn("could not put back where the cue points of \"" + target.filename
                               + "\" were first: " + e.what());
                 log.record("sync: could not put back the cue origins of track id=" + target.sourceId + ": " + e.what());
             }
         };
-        // A row's cues as its library holds them now, read afresh.
+        // A row's cues as its library holds them now, read afresh. The
+        // rekordbox and OneLibrary readers give a row whose analysis file
+        // cannot be read no cues rather than an error, so the settle above
+        // cannot tell that from a row with none. Harmless: the moves
+        // recorded against "no cues" are none (a cue that is not there has
+        // not moved), so the record goes back as it was.
         const auto cuesNowOf = [](std::unique_ptr<seabass::application::LibraryReader> reader,
                                   const std::string &sourceId) -> std::optional<CueList> {
             for (const auto &row : reader->readAll()) {

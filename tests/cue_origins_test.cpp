@@ -1938,9 +1938,42 @@ void settledAfterFailedWrite(const std::string &format)
     check(failed, format + ": the write fails");
     const std::optional<Track> landed = storedRow(stick, format);
     check(landed && exactly(landed->cues, dj.cues), format + ": the row holds its cues as they were");
-    local::settleCueOriginsAfterFailedWrite(written, row.catalogPath, dj, dj.cues,
-                                            landed ? std::optional(landed->cues) : std::nullopt, "sync");
+    const std::string kept = local::settleCueOriginsAfterFailedWrite(
+        written, row.catalogPath, dj, dj.cues,
+        [&]() -> std::optional<std::vector<CuePoint>> {
+            return landed ? std::optional(landed->cues) : std::nullopt;
+        },
+        "sync");
+    check(kept.empty(), format + ": settled, not kept: " + kept);
     check(readAll(recordFile) == recordBytes, format + ": the record is put back byte for byte");
+}
+
+// A row that cannot be read again after its failed write: the record
+// stays as written (the move it says may have landed).
+void settleUnreadable()
+{
+    const Stick stick = freshStick("settle_unreadable");
+    const PathRow row = pathRow(stick, "rekordbox");
+    if (!row.stored || row.stored->cues.empty()) {
+        return check(false, "the fixture's row with cues");
+    }
+    const Track &dj = *row.stored;
+    const local::CueOriginsWritten written =
+        local::recordCueMovesNow(row.catalogPath, dj, dj.cues, firstMoved(dj.cues, 3.0), "sync");
+    const fs::path recordFile = pathFromUtf8(cueOriginsFileOf(row.catalogPath, dj));
+    if (written.file.empty() || !fs::exists(recordFile)) {
+        return check(false, "the move is recorded");
+    }
+    const std::string asWritten = readAll(recordFile);
+    const std::string kept = local::settleCueOriginsAfterFailedWrite(
+        written, row.catalogPath, dj, dj.cues,
+        []() -> std::optional<std::vector<CuePoint>> { throw std::runtime_error("the test's read fails"); }, "sync");
+    check(kept.find("the test's read fails") != std::string::npos, "it says why it kept the record: " + kept);
+    check(fs::exists(recordFile) && readAll(recordFile) == asWritten, "the record stays as written");
+    const std::string none = local::settleCueOriginsAfterFailedWrite(
+        written, row.catalogPath, dj, dj.cues, []() -> std::optional<std::vector<CuePoint>> { return std::nullopt; },
+        "sync");
+    check(!none.empty() && readAll(recordFile) == asWritten, "no row read: the record stays as written too");
 }
 
 }  // namespace
@@ -2006,6 +2039,8 @@ int main(int argc, char **argv)
         cleanupRecords();
     } else if (which == "cli-sync-engine-half") {
         cliSyncEngineHalfLanded();
+    } else if (which == "settle-unreadable") {
+        settleUnreadable();
     } else if (which == "settle-rekordbox") {
         settledAfterFailedWrite("rekordbox");
     } else if (which == "settle-onelibrary") {
