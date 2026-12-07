@@ -9,6 +9,7 @@
 #include "gui/main_thread_shared.hpp"
 #include "gui/sleep_inhibitor.hpp"
 
+#include <QLoggingCategory>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
@@ -40,6 +41,8 @@ using infrastructure::local::StoredTrack;
 namespace
 {
 
+Q_LOGGING_CATEGORY(lcMetadataBackup, "seabass.metadatabackup", QtInfoMsg)
+
 // One page of the browse list. Big enough that a normal library needs
 // one or two, small enough that the first page paints immediately.
 constexpr int PageSize = 200;
@@ -66,6 +69,18 @@ infrastructure::local::AnalysisBackupOptions analysisBackupOptions()
     return options;
 }
 
+// The problems of a run's analysis phase, as the page's summary lists them:
+// the first few, the count beside them says the rest.
+QStringList analysisProblemsForPage(const std::vector<std::string> &problems)
+{
+    constexpr std::size_t Listed = 20;
+    QStringList lines;
+    for (std::size_t i = 0; i < problems.size() && i < Listed; ++i) {
+        lines << QString::fromStdString(problems[i]);
+    }
+    return lines;
+}
+
 // Reads every catalog on the stick, folds them into files, and works out
 // what storing them would change. Runs entirely on a background thread --
 // no access to the controller.
@@ -76,7 +91,8 @@ infrastructure::local::AnalysisBackupOptions analysisBackupOptions()
 // from "Storing" to the refreshed list.
 MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProgressReporter> reporter,
                                       application::CancellationToken cancel,
-                                      std::optional<ContinuedBar> continuing)
+                                      std::optional<ContinuedBar> continuing,
+                                      infrastructure::local::AnalysisBackupOptions analysisOptions)
 {
     MetadataBackupScanResult result;
     try {
@@ -163,6 +179,29 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
         // share a key, which is not something the ticked ones can answer.
         result.stickTracks = stickTracks;
 
+        // The stored tracks whose beat grids and waveforms the store does
+        // not hold as the stick has them (#149): a grid replaced by Analyse
+        // again, Copy Beat Grids or a player, with nothing else changed,
+        // is still something a Save keeps. Reads the stick's analysis
+        // files and Engine's rows; writes nothing.
+        if (analysisOptions.analyses) {
+            progress.start("Comparing beat grids and waveforms", 0);
+            MetadataSource source;
+            source.stickRoot = pathFromQString(libraryPath).parent_path();
+            source.wholeStick = stickTracks;
+            analysisOptions.countOnly = true;
+            application::NullProgressReporter quiet;
+            const auto count = infrastructure::local::backUpAnalyses(
+                store, stickTracks, store.rowIdsFor(stickTracks, source), source.stickRoot, analysisOptions, quiet,
+                cancel);
+            result.analysesToKeep = count.tracksToKeep;
+            progress.finish();
+            if (count.cancelled) {
+                result.cancelled = true;
+                return result;
+            }
+        }
+
         for (auto &proposal : result.plan.proposals) {
             if (proposal.storedId.empty()) {
                 continue;
@@ -203,15 +242,20 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
 MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::Track> wholeStick,
                                        QString libraryPath, QString libraryId, QString stickLabel,
                                        infrastructure::local::AnalysisBackupOptions analysisOptions,
-                                       std::shared_ptr<QtProgressReporter> reporter,
+                                       bool analysesOfWholeStick, std::shared_ptr<QtProgressReporter> reporter,
                                        application::CancellationToken cancel)
 {
     MetadataBackupTaskResult result;
     const auto refreshUnits = plannedUnitsForAllStickCatalogs(libraryPath.toStdString());
-    // The store, then each track's beat grids and waveforms (#149), then
-    // the re-read.
-    const size_t analysisUnits = analysisOptions.analyses ? tracks.size() : 0;
-    const size_t total = refreshUnits ? tracks.size() + analysisUnits + *refreshUnits + 1 : 0;
+    // The tracks whose beat grids and waveforms are kept (#149): every
+    // stored track on the stick, so a grid that changed with nothing else
+    // is kept too, and a store an older Seabass filled gains them all;
+    // only those stored now where the person unstaged the analyses.
+    const bool wholeStickAnalyses = analysesOfWholeStick && !wholeStick.empty();
+    const size_t analysisTracks = !analysisOptions.analyses ? 0 : wholeStickAnalyses ? wholeStick.size() : tracks.size();
+    // The store, then each track's beat grids and waveforms, then the
+    // re-read.
+    const size_t total = refreshUnits ? tracks.size() + analysisTracks + *refreshUnits + 1 : 0;
     application::PhasedProgress progress(*reporter, "Storing", total, 0, true, /*endsOperation=*/false);
     try {
         MetadataSource source;
@@ -226,16 +270,28 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
         source.wholeStick = std::move(wholeStick);
 
         MetadataStore store;
-        result.summary = store.store(tracks, source, progress, cancel);
+        if (!tracks.empty()) {
+            result.summary = store.store(tracks, source, progress, cancel);
+        }
         // Beside the rows just stored: each library's beat grid and
-        // waveforms of every track (#149). After the rows, since they are
-        // keyed on them; a cancel between the two keeps the rows.
+        // waveforms (#149). After the rows, since they are keyed on them;
+        // a cancel between the two keeps the rows, and so does a failure:
+        // they are committed, and the result says what failed after them.
         if (analysisOptions.analyses && !result.summary.cancelled) {
-            progress.start("Storing beat grids and waveforms", tracks.size());
-            result.analyses = infrastructure::local::backUpAnalyses(store, tracks, result.summary.rowIds,
-                                                                    source.stickRoot, analysisOptions, progress, cancel);
-            progress.finish();
-            result.summary.cancelled = result.analyses.cancelled;
+            try {
+                const std::vector<domain::Track> &analysed = wholeStickAnalyses ? source.wholeStick : tracks;
+                const std::vector<std::int64_t> rowIds =
+                    wholeStickAnalyses ? store.rowIdsFor(analysed, source) : result.summary.rowIds;
+                progress.start("Storing beat grids and waveforms", analysed.size());
+                result.analyses = infrastructure::local::backUpAnalyses(store, analysed, rowIds, source.stickRoot,
+                                                                        analysisOptions, progress, cancel);
+                progress.finish();
+                result.summary.cancelled = result.analyses.cancelled;
+            } catch (const application::OperationCancelled &) {
+                throw;
+            } catch (const std::exception &e) {
+                result.analysisError = QString::fromUtf8(e.what());
+            }
         }
         result.succeeded = true;
     } catch (const application::OperationCancelled &) {
@@ -502,6 +558,9 @@ QString MetadataBackupController::state() const
 QStringList MetadataBackupController::pendingDescriptions() const
 {
     QStringList lines = m_proposalModel.stagedDescriptions();
+    if (analysesToKeep() > 0) {
+        lines << QStringLiteral("Keep the beat grids and waveforms of %1 stored track(s)").arg(analysesToKeep());
+    }
     lines << m_browseModel.stagedDescriptions();
     return lines;
 }
@@ -557,7 +616,9 @@ bool MetadataBackupController::selectStick(const QString &libraryPath, const QSt
     if (!m_browsingStore && m_sourceLibraryPath == libraryPath && m_hasScanned) {
         return true;
     }
-    if (dirty()) {
+    // Staged by the person: the analyses a scan stages are counted again
+    // by the next one, so they are no reason to ask.
+    if (stagedAddCount() + stagedForDeletionCount() > 0) {
         // The page puts the question; this only refuses. Staging was
         // decided against numbers a new scan replaces, so carrying it
         // over would stage a choice made about a different stick.
@@ -613,6 +674,8 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_playlistNames.clear();
     m_playlistTrackCounts.clear();
     m_proposalModel.clear();
+    m_analysesToKeep = 0;
+    m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
     emit analysisChanged();
@@ -629,8 +692,8 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     const QString stickRoot = stickRootOf(libraryPath);
     m_scan.start(
         libraryPath, stickRoot,
-        [libraryPath, reporter, continuing](application::CancellationToken cancel) {
-            return runScanTask(libraryPath, reporter, cancel, continuing);
+        [libraryPath, reporter, continuing, analysisOptions = analysisBackupOptions()](application::CancellationToken cancel) {
+            return runScanTask(libraryPath, reporter, cancel, continuing, analysisOptions);
         },
         {
             [this](MetadataBackupScanResult &&result) { onScanFinished(std::move(result)); },
@@ -644,7 +707,7 @@ bool MetadataBackupController::browseStore()
     if (m_browsingStore) {
         return true;
     }
-    if (dirty()) {
+    if (stagedAddCount() + stagedForDeletionCount() > 0) {
         return false;
     }
     discardStagingAndBrowseStore();
@@ -671,6 +734,8 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_playlistNames.clear();
     m_playlistTrackCounts.clear();
     m_proposalModel.clear();
+    m_analysesToKeep = 0;
+    m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
     emit analysisChanged();
@@ -727,6 +792,8 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_playlistTrackCounts = result.playlistTrackCounts;
     m_proposalModel.setProposals(result.plan.proposals);
     m_proposalModel.setFilter(m_search, m_playlist);
+    m_analysesToKeep = result.analysesToKeep;
+    m_analysesStaged = m_analysesToKeep > 0;
     m_hasScanned = true;
     emit analysisChanged();
     emit selectionChanged();
@@ -752,12 +819,14 @@ void MetadataBackupController::toggleStagedForAdd(int row)
 void MetadataBackupController::stageAllForAdd()
 {
     m_proposalModel.stageAll();
+    m_analysesStaged = m_analysesToKeep > 0;
     emit selectionChanged();
 }
 
 void MetadataBackupController::unstageAllForAdd()
 {
     m_proposalModel.unstageAll();
+    m_analysesStaged = false;
     emit selectionChanged();
 }
 
@@ -787,6 +856,7 @@ void MetadataBackupController::clearAllStaging()
 {
     m_browseModel.clearDeletionStaging();
     m_proposalModel.unstageAll();
+    m_analysesStaged = false;
     emit selectionChanged();
 }
 
@@ -823,7 +893,7 @@ void MetadataBackupController::beginSave()
     emit resultChanged();
 
     const std::vector<domain::Track> tracks = m_proposalModel.stagedTracks();
-    if (tracks.empty()) {
+    if (tracks.empty() && analysesToKeep() == 0) {
         // Deletions only. No stick to read and nothing to write, so this
         // is a database delete and does not need a thread or a bar.
         if (applyStagedDeletions()) {
@@ -843,12 +913,13 @@ void MetadataBackupController::beginSave()
     m_saveWatcher.setFuture(QtConcurrent::run(
         [keepAwake, tracks, wholeStick = m_stickTracks, libraryPath = m_sourceLibraryPath,
          libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = analysisBackupOptions(),
-         reporter = makeReporter(), cancel = m_cancel, gate = storeGate()]() {
+         wholeStickAnalyses = analysesToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
+         gate = storeGate()]() {
             if (gate) {
                 gate();
             }
-            return runStoreTask(tracks, wholeStick, libraryPath, libraryId, stickLabel, analysisOptions, reporter,
-                                cancel);
+            return runStoreTask(tracks, wholeStick, libraryPath, libraryId, stickLabel, analysisOptions,
+                                wholeStickAnalyses, reporter, cancel);
         }));
 }
 
@@ -893,12 +964,30 @@ void MetadataBackupController::onSaveFinished()
         {"analysisFilesAdded", result.analyses.filesAdded},
         {"analysisBytesAdded", static_cast<qint64>(result.analyses.bytesAdded)},
         {"analysesUnreadable", result.analyses.unreadable},
+        {"analysisPartsLeftOut", result.analyses.partsLeftOut},
+        {"analysesDamaged", result.analyses.recordsDamaged},
+        {"analysesLeftOut", result.analyses.recordsLeftOut},
+        {"analysisProblemCount", static_cast<int>(result.analyses.problems.size())},
+        {"analysisProblems", analysisProblemsForPage(result.analyses.problems)},
+        {"analysisError", result.analysisError},
         // No catalog lists here. A save reads no catalogs -- the scan
         // did that, and the tracks came with it -- so reporting the
         // empty ones would be answering a question this run never
         // asked. The scan's own lists live on catalogsUnreadable.
     };
     m_hasResult = true;
+    // Every problem named in the log; the page's summary gets the count and
+    // the first few.
+    for (const std::string &line : result.analyses.problems) {
+        qCWarning(lcMetadataBackup).noquote() << "beat grids and waveforms:" << QString::fromStdString(line);
+    }
+    if (!result.analysisError.isEmpty()) {
+        qCWarning(lcMetadataBackup).noquote() << "beat grids and waveforms not kept:" << result.analysisError;
+        // The rows are committed: said, so the person does not take the
+        // run for a failure, nor for a whole one.
+        setErrorMessage(QStringLiteral("The tracks were backed up, their beat grids and waveforms were not: %1")
+                            .arg(result.analysisError));
+    }
 
     if (summary.cancelled) {
         // Stopped part way. What is still staged is the best description
@@ -915,6 +1004,7 @@ void MetadataBackupController::onSaveFinished()
 
     // Staged additions have landed, so they are no longer staged.
     m_proposalModel.unstageAll();
+    m_analysesStaged = false;
     // Deletions ride along in the same Save, after the write, so a run
     // that fails to store does not also forget things.
     const bool deletionsDone = applyStagedDeletions();

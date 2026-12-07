@@ -4350,6 +4350,25 @@ if(TARGET seabass_edit)
         set_tests_properties(rekordbox_export_sync_controller_test PROPERTIES TIMEOUT 2400)
     endif()
 
+    # Metadata Backup's beat grids and waveforms through its controller
+    # (#149): every stored track on the stick, not only the ones stored, a
+    # Save offered when only analyses changed, and how long the GUI path
+    # takes to look again.
+    add_executable(metadata_backup_controller_test
+        src/gui/metadata_backup_controller.hpp
+        src/gui/metadata_backup_controller.cpp
+        src/gui/metadata_backup_proposal_model.hpp
+        src/gui/metadata_backup_proposal_model.cpp
+        src/gui/stick_catalogs.cpp
+        tests/metadata_backup_controller_test.cpp
+    )
+    target_include_directories(metadata_backup_controller_test PRIVATE src tests)
+    target_link_libraries(metadata_backup_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
+    add_test(NAME metadata_backup_controller_test COMMAND metadata_backup_controller_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library
+        ${CMAKE_BINARY_DIR}/test-scratch/metadata_backup_controller_test)
+
     # #105: the track details' edit controller with the real session.
     add_executable(track_edit_controller_test
         src/gui/track_edit_controller.hpp

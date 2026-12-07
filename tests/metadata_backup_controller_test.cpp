@@ -1,0 +1,336 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Metadata Backup's beat grids and waveforms through its controller (#149,
+// second review), on a stick made of a copy of the anonymised library:
+//
+//   metadata_backup_controller_test <tests/fixtures/anonymized_library> <scratch dir>
+//
+// 1. A store an older Seabass filled (every row stored, no analysis kept:
+//    the analyses switched off for the first Save) is read against the
+//    stick: nothing is staged to add, and the scan still offers the
+//    analyses of every stored track to keep (analysesToKeep, dirty). A
+//    Save with nothing else staged keeps them, for every stored track on
+//    the stick, not only staged ones.
+// 2. Read again: nothing left to keep, nothing dirty.
+// 3. One track's grid changed on the stick and nothing else (as Analyse
+//    again, Copy Beat Grids or a player leaves it): the scan offers that
+//    one track, and a Save keeps its new grid beside the old one.
+// 4. A problem reaches the run's result: a .DAT that cannot be read is
+//    counted and named in lastRun (analysisProblems), while another
+//    track's changed grid is kept in the same Save.
+//
+// Prints how long the GUI path takes: the scan (catalogs, plan, and the
+// count of analyses to keep) and the Save (rows, analyses, read again).
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QSettings>
+#include <QVariantMap>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
+#include "fixture_copy.hpp"
+#include "gui/metadata_backup_controller.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/seabass_settings.hpp"
+#include "gui/stick_catalogs.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+namespace fs = std::filesystem;
+namespace local = infrastructure::local;
+using gui::MetadataBackupController;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << std::endl;
+        ++failures;
+    }
+}
+
+// Runs the event loop until `done`, or fails after `seconds`.
+bool waitFor(const std::function<bool()> &done, int seconds, const std::string &what)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!done()) {
+        if (timer.elapsed() > seconds * 1000LL) {
+            check(false, "timed out waiting for " + what);
+            return false;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
+std::string readFile(const fs::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void replaceFile(const fs::path &path, const std::string &bytes)
+{
+    // The fixture copy's analysis files are hard links: replaced, not
+    // written in place.
+    std::error_code ec;
+    fs::remove(path, ec);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
+}
+
+int records(const std::string &library = {})
+{
+    local::MetadataStore store;
+    int n = 0;
+    for (const auto &[key, newest] : store.newestAnalyses()) {
+        n += library.empty() || key.second == library ? 1 : 0;
+    }
+    return n;
+}
+
+// The .DAT of each rekordbox row the store holds, as the controller finds
+// the stored tracks (#149): the stick's catalogs folded into files, and
+// the stored row of each.
+std::vector<fs::path> storedDats(const fs::path &root)
+{
+    application::CancellationToken cancel;
+    const auto read = gui::readAllStickCatalogTracks(pathToUtf8(root / "PIONEER"), cancel);
+    std::vector<domain::Track> rows;
+    for (const auto *catalog : {&read.catalogs.rekordbox, &read.catalogs.oneLibrary, &read.catalogs.engine}) {
+        if (*catalog) {
+            rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
+        }
+    }
+    const auto tracks = application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+    local::MetadataSource source;
+    source.stickRoot = root;
+    source.wholeStick = tracks;
+    local::MetadataStore store;
+    const auto rowIds = store.rowIdsFor(tracks, source);
+    std::vector<fs::path> dats;
+    std::set<fs::path> seen;
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        if (rowIds[i] == 0) {
+            continue;
+        }
+        for (const auto &row : tracks[i].catalogRows) {
+            if (row.format == local::AnalysisLibraryRekordbox && !row.analysisFile.empty()) {
+                const fs::path dat = local::anlzSetFile(root / "PIONEER", row.analysisFile, "DAT");
+                std::error_code ec;
+                if (fs::is_regular_file(dat, ec) && seen.insert(dat).second) {
+                    dats.push_back(dat);
+                }
+            }
+        }
+    }
+    return dats;
+}
+
+// Moves one beat of the .DAT's grid 1 ms later; false if it has no grid.
+bool shiftOneBeat(const fs::path &dat)
+{
+    auto file = infrastructure::rekordbox::AnlzFile::fromBytes(readFile(dat), "the .DAT");
+    bool shifted = false;
+    for (auto &section : file.sections) {
+        if (section.fourcc == 0x5051545a && section.rawBytes.size() > 40) {  // PQTZ
+            auto &raw = section.rawBytes;
+            const std::size_t at = static_cast<std::size_t>(static_cast<unsigned char>(raw[4])) << 24
+                                   | static_cast<std::size_t>(static_cast<unsigned char>(raw[5])) << 16
+                                   | static_cast<std::size_t>(static_cast<unsigned char>(raw[6])) << 8
+                                   | static_cast<std::size_t>(static_cast<unsigned char>(raw[7]));
+            if (at + 8 <= raw.size()) {
+                raw[at + 7] = static_cast<char>(raw[at + 7] + 1);
+                shifted = true;
+            }
+        }
+    }
+    if (shifted) {
+        replaceFile(dat, file.toBytes());
+    }
+    return shifted;
+}
+
+struct Run
+{
+    MetadataBackupController &controller;
+    QString libraryPath;
+
+    // Reads the stick (again), and says how long it took.
+    qint64 scan()
+    {
+        QElapsedTimer timer;
+        timer.start();
+        controller.discardStagingAndSelectStick(libraryPath, QStringLiteral("library-149"), QStringLiteral("FIX149"));
+        waitFor([&] { return controller.hasScanned() || controller.scanCancelled(); }, 900, "the scan");
+        check(controller.hasScanned(), "the stick is read: " + controller.errorMessage().toStdString());
+        return timer.elapsed();
+    }
+
+    // Saves, and waits for the read that follows it.
+    qint64 save()
+    {
+        QElapsedTimer timer;
+        timer.start();
+        // save() does nothing on a controller with nothing to save, and
+        // saveCompleted would never come.
+        if (!controller.dirty()) {
+            check(false, "a Save asked of a controller with nothing to save");
+            return 0;
+        }
+        bool completed = false;
+        const auto connection =
+            QObject::connect(&controller, &MetadataBackupController::saveCompleted, [&] { completed = true; });
+        controller.save();
+        waitFor([&] { return completed && !controller.busy(); }, 900, "the save and the read after it");
+        QObject::disconnect(connection);
+        return timer.elapsed();
+    }
+};
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    if (argc != 3) {
+        std::cerr << "usage: metadata_backup_controller_test <tests/fixtures/anonymized_library> <scratch dir>\n";
+        return 2;
+    }
+    const fs::path fixture = pathFromUtf8(argv[1]);
+    const fs::path scratch = pathFromUtf8(argv[2]);
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    testing::sandboxSeabassHome(scratch / "home");
+    testing::sandboxSettings(scratch / "config");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+
+    // The stick: the anonymised library's rekordbox and Engine folders.
+    const fs::path root = scratch / "stick";
+    std::error_code ec;
+    testing::copyPioneerFixture(fixture / "rekordbox", root / "PIONEER", ec);
+    check(!ec, "the rekordbox fixture copied");
+    fs::copy(fixture / "engine", root / "Engine Library", fs::copy_options::recursive, ec);
+    check(!ec, "the Engine fixture copied");
+    const QString libraryPath = gui::pathToQString(root / "PIONEER");
+
+    const auto setAnalyses = [](bool on) {
+        QSettings settings = gui::openSeabassSettings();
+        settings.setValue(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), on);
+        settings.sync();
+    };
+    MetadataBackupController controller;
+    Run run{controller, libraryPath};
+
+    // 1. A store as an older Seabass fills it: the rows, no analysis.
+    setAnalyses(false);
+    run.scan();
+    check(controller.analysesToKeep() == 0, "1: with the analyses switched off, none is offered");
+    controller.stageAllForAdd();
+    const int stored = controller.stagedAddCount();
+    run.save();
+    check(stored > 1000 && records() == 0, "1: " + std::to_string(stored) + " rows stored, no analysis kept");
+
+    setAnalyses(true);
+    const qint64 firstScan = run.scan();
+    const int toKeep = controller.analysesToKeep();
+    check(controller.stagedAddCount() == 0 && controller.proposalCount() == 0,
+          "1: every row is current, nothing to add (" + std::to_string(controller.proposalCount()) + " proposed)");
+    check(toKeep > 100 && controller.dirty() && controller.pendingCount() == toKeep,
+          "1: the analyses of the stored tracks are offered to keep (" + std::to_string(toKeep) + ")");
+    check(controller.pendingDescriptions().join(QStringLiteral("\n")).contains(QStringLiteral("beat grids")),
+          "1: and described for the Save button");
+    const qint64 firstSave = run.save();
+    const QVariantMap first = controller.lastRun();
+    check(first.value(QStringLiteral("analysesAdded")).toInt() >= toKeep && records() >= toKeep,
+          "1: the Save keeps them, for every stored track on the stick ("
+              + std::to_string(first.value(QStringLiteral("analysesAdded")).toInt()) + " added, "
+              + std::to_string(records()) + " records)");
+    check(records(local::AnalysisLibraryRekordbox) > 0 && records(local::AnalysisLibraryOneLibrary) > 0
+              && records(local::AnalysisLibraryEngine) > 0,
+          "1: of all three libraries (" + std::to_string(records(local::AnalysisLibraryRekordbox)) + " rekordbox, "
+              + std::to_string(records(local::AnalysisLibraryOneLibrary)) + " OneLibrary, "
+              + std::to_string(records(local::AnalysisLibraryEngine)) + " Engine)");
+
+    // 2. Nothing left.
+    const qint64 rescan = run.scan();
+    check(controller.analysesToKeep() == 0 && !controller.dirty(),
+          "2: read again, nothing is left to keep (" + std::to_string(controller.analysesToKeep()) + ")");
+
+    // 3. One grid changed on the stick, nothing else: a .DAT a stored
+    //    rekordbox row names (one no stored row names is not the store's).
+    std::vector<fs::path> dats = storedDats(root);
+    check(dats.size() >= 2, "3: stored rows name analysis files (" + std::to_string(dats.size()) + ")");
+    if (dats.size() >= 2) {
+        const fs::path &dat = dats[0];
+        check(shiftOneBeat(dat), "3: the grid shifted");
+        run.scan();
+        check(controller.stagedAddCount() == 0 && controller.analysesToKeep() == 1 && controller.dirty(),
+              "3: a grid changed alone is offered to keep (" + std::to_string(controller.analysesToKeep()) + ")");
+        const int before = records();
+        run.save();
+        const QVariantMap after = controller.lastRun();
+        check(after.value(QStringLiteral("analysesAdded")).toInt() >= 1 && records() == before,
+              "3: and kept, a record beside the old one ("
+                  + std::to_string(after.value(QStringLiteral("analysesAdded")).toInt()) + " added)");
+        run.scan();
+        check(controller.analysesToKeep() == 0 && !controller.dirty(),
+              "3: read again, nothing left (" + std::to_string(controller.analysesToKeep()) + ")");
+
+        // 4. A .DAT that cannot be read, and another grid changed: the
+        //    Save keeps the grid and names the .DAT it could not read.
+        const fs::path &unreadable = dats[0];
+        const std::string unreadableBefore = readFile(unreadable);
+        replaceFile(unreadable, "not an analysis file at all");
+        check(shiftOneBeat(dats[1]), "4: the other grid shifted");
+        run.scan();
+        check(controller.analysesToKeep() == 1, "4: the changed grid is offered to keep ("
+                                                    + std::to_string(controller.analysesToKeep()) + ")");
+        run.save();
+        const QVariantMap result = controller.lastRun();
+        const QStringList problems = result.value(QStringLiteral("analysisProblems")).toStringList();
+        check(result.value(QStringLiteral("analysesAdded")).toInt() >= 1,
+              "4: the changed grid is kept beside the problem");
+        check(result.value(QStringLiteral("analysesUnreadable")).toInt() >= 1
+                  && result.value(QStringLiteral("analysisProblemCount")).toInt() >= 1 && !problems.isEmpty()
+                  && problems.join(QStringLiteral("\n")).contains(gui::pathToQString(unreadable.filename())),
+              "4: the unreadable .DAT reaches the run's result, named ("
+                  + problems.join(QStringLiteral("; ")).toStdString() + ")");
+        replaceFile(unreadable, unreadableBefore);
+    }
+
+    std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep
+              << " analyses to keep " << firstScan << " ms, Save keeping them " << firstSave
+              << " ms (with the read after it), scan with nothing to keep " << rescan << " ms" << std::endl;
+
+    if (failures) {
+        std::cerr << failures << " check(s) failed" << std::endl;
+        return 1;
+    }
+    fs::remove_all(scratch, ec);
+    std::cout << "metadata_backup_controller_test: all cases passed" << std::endl;
+    return 0;
+}

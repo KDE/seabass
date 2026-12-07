@@ -126,8 +126,12 @@ struct MetadataBackupTaskResult
     bool succeeded = false;
     QString errorMessage;
     infrastructure::local::MetadataBackupSummary summary;
-    // The beat grids and waveforms kept beside the rows (#149).
+    // The beat grids and waveforms kept beside the rows (#149), of every
+    // stored track on the stick. Their phase runs after the rows are
+    // committed: where it fails, the rows are kept all the same and
+    // `analysisError` says what failed.
     infrastructure::local::AnalysisBackupSummary analyses;
+    QString analysisError;
     // The store's bar, for the re-read that follows to continue.
     std::optional<ContinuedBar> bar;
     // Catalogs that were read, and catalogs present but unreadable. A
@@ -149,6 +153,10 @@ struct MetadataBackupScanResult
     QStringList playlistNames;
     QVariantMap playlistTrackCounts;
     int storedTrackCount = 0;
+    // Stored tracks on the stick whose beat grids and waveforms the store
+    // does not hold as the stick has them (#149): a Save keeps them, even
+    // with nothing else staged.
+    int analysesToKeep = 0;
     QStringList catalogsRead;
     QStringList catalogsUnreadable;
     QString errorMessage;
@@ -249,6 +257,9 @@ class MetadataBackupController : public QObject
     // ---- what SaveOverlayButton reads ---------------------------------
     // Named for the edit-session interface it is standing in for, not
     // for what this class calls things internally. See the class comment.
+    // Stored tracks whose beat grids and waveforms a Save would keep (#149),
+    // staged by every scan; part of pendingCount while staged.
+    Q_PROPERTY(int analysesToKeep READ analysesToKeep NOTIFY selectionChanged)
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY selectionChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY selectionChanged)
     Q_PROPERTY(QString state READ state NOTIFY busyChanged)
@@ -308,7 +319,8 @@ public:
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     QString selectedPlaylist() const { return m_playlist; }
 
-    int pendingCount() const { return stagedAddCount() + stagedForDeletionCount(); }
+    int analysesToKeep() const { return m_analysesStaged ? m_analysesToKeep : 0; }
+    int pendingCount() const { return stagedAddCount() + stagedForDeletionCount() + analysesToKeep(); }
     bool dirty() const { return pendingCount() > 0; }
     QString state() const;
     QStringList pendingDescriptions() const;
@@ -473,6 +485,12 @@ private:
     int m_alreadyCurrent = 0;
     int m_withoutIdentity = 0;
     int m_otherCopies = 0;
+    // From the last scan (MetadataBackupScanResult::analysesToKeep), and
+    // whether a Save keeps them: staged by the scan, unstaged with the
+    // rest of the staging. Unstaged, a Save keeps the analyses of the
+    // tracks it stores only.
+    int m_analysesToKeep = 0;
+    bool m_analysesStaged = false;
     qint64 m_artworkBytes = 0;
     QString m_search;
     QString m_playlist;
