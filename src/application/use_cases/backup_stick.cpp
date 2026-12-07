@@ -221,13 +221,13 @@ struct OpenedArchive
         // broken" on its own reads as "you can never back this stick up
         // again". Deleting the archive from Manage Backups is the answer
         // to each, and that page handles unreadable ones specifically.
-        // Manage Backups does not delete a write-protected one, so that is
-        // said along with it.
-        const std::string deleteRefusal = refusalFor(options.archivePath, ArchiveAction::Delete);
-        const std::string wayOut =
-            ". Delete it from Manage Backups and back up again to start a fresh archive; "
-            "this backup's contents cannot be recovered."
-            + (deleteRefusal.empty() ? std::string() : " " + deleteRefusal);
+        // A write-protected one or a link is not deleted there, so that
+        // advice gives way to what does help.
+        const std::string deleteRefusal = refusalFor(options.archivePath, ArchiveAction::DeleteDamaged);
+        const std::string wayOut = deleteRefusal.empty()
+            ? ". Delete it from Manage Backups and back up again to start a fresh archive; "
+              "this backup's contents cannot be recovered."
+            : ". This backup's contents cannot be recovered. " + deleteRefusal;
 
         std::string openError;
         reader = Zip64Reader::tryOpen(*archive, &openError);

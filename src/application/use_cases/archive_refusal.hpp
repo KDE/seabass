@@ -20,6 +20,8 @@ enum class ArchiveAction
     Update,
     CloneUpdate,  // the update a clone starts with, which takes no other name
     Delete,
+    DeleteDamaged,    // Delete, with how to start again after a damaged one
+    VacuumOrDelete,   // both in one sentence, for a row that offers both
     Recover,  // roll an unfinished update back; a restore then only reads
     Rename,   // to the name stored in it; skipped without a word
 };
@@ -36,6 +38,8 @@ enum class ArchiveAction
 // - A write-protected file: the release rig keeps its reference backups
 //   read-only, and a rename or a delete only needs a writable folder, so
 //   the protection would not hold on its own.
+//   Another user's file says that instead: its protection is not this
+//   user's to remove.
 // - One where the system could not say: not touched either, and the
 //   sentence says that it could not be checked.
 //

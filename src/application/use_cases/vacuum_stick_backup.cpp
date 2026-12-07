@@ -201,6 +201,15 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
     opened.reader.reset();
     opened.archive.reset();
     opened.journal.reset();
+    // Asked again: protected, or made a link, while the copy was written.
+    outcome.message = refusalFor(options.archivePath, ArchiveAction::Vacuum);
+    if (!outcome.message.empty()) {
+        fs::remove(tempPath, ec);
+        fs::remove_all(workDir, ec);
+        outcome.status = VacuumOutcome::Status::Refused;
+        outcome.bytesAfter = report.archiveBytes;
+        return outcome;
+    }
     std::string replaceError;
     if (!replaceArchive(tempPath, options.archivePath, replaceError)) {
         fs::remove(tempPath, ec);

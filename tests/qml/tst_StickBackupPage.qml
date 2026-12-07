@@ -310,6 +310,32 @@ TestCase {
         compare(calls(again).indexOf("deleteBackup"), -1, "keeping the backup must not delete it");
     }
 
+    // A backup that is not deleted: Delete is off, the reason takes the
+    // place of the advice, and Return keeps.
+    function test_verifyFailedDialogKeepsABackupThatIsNotDeleted() {
+        const refusal = "This backup is write-protected, so it is not deleted.";
+        const page = makePage({lastBackup: {exists: true, status: "complete", createdAt: "2026-09-03T21:14:00",
+                                            archiveBytes: 1024, entries: 3, deleteRefusal: refusal}});
+        const dialog = findChild(page, "verifyFailedDialog");
+        dialog.detail = "x";
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        compare(findChild(page, "deleteFailedBackupButton").enabled, false);
+        compare(dialog.detailText, refusal);
+        tryCompare(findChild(page, "keepFailedBackupButton"), "highlighted", true);
+        pressReturnOn(dialog);
+        tryVerify(function() { return !dialog.visible; });
+        verify(!called(page, "deleteBackup"), "Return deletes nothing");
+    }
+
+    // Refused since the page looked: no dialog full of zeros.
+    function test_compactRefusedMeanwhileOpensNoDialog() {
+        const page = makePage({preflight: {refused: "This backup is write-protected, so it is not compacted."}});
+        findChild(page, "compactButton").clicked();
+        compare(findChild(page, "compactDialog").visible, false);
+        verify(called(page, "refresh"));
+    }
+
     function test_compactDialogShowsPreflightAndOnlyProceedsWithSpace() {
         var page = makePage({});
         findChild(page, "compactButton").clicked();

@@ -307,6 +307,11 @@ TestCase {
         verify(Qt.colorEqual(reason.color, Theme.warnIcon), "in the warning colour");
         compare(findChild(row(page, 1), "vacuumButton").visible, true, "a writable backup still offers it");
         compare(findChild(row(page, 1), "backupVacuumRefusal").visible, false);
+        // Delete's sentence names both, so there is one.
+        list[0].deleteRefusal = "This backup is write-protected, so it is not vacuumed or deleted.";
+        const both = row(makePage(makeController({backups: list})), 0);
+        compare(findChild(both, "backupVacuumRefusal").visible, false);
+        compare(findChild(both, "backupDeleteRefusal").visible, true);
     }
 
     // The real controller lists a linked backup under the file it points

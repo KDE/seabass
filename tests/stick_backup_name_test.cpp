@@ -290,6 +290,9 @@ int main(int argc, char **argv)
             QStringLiteral("This backup is write-protected, so it is not updated.")));
         assert(last.value("compactRefusal").toString()
                == QStringLiteral("This backup is write-protected, so it is not compacted."));
+        assert(last.value("deleteRefusal").toString().startsWith(
+            QStringLiteral("This backup is write-protected, so it is not deleted.")));
+        assert(controller.compactionPreflight().value("refused") == last.value("compactRefusal"));
     }
     controller.backUp();
     settle(controller, previews);
@@ -558,7 +561,6 @@ int main(int argc, char **argv)
                && "an ordinary one is called after its name, as before");
         std::cout << "ok: opening the page renames no write-protected or linked backup\n";
     }
-
 
     fs::remove_all(scratch, ec);
     std::cout << "stick_backup_name_test passed\n";

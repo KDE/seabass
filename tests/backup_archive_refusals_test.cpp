@@ -25,6 +25,7 @@
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "application/use_cases/vacuum_stick_backup.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -313,7 +314,9 @@ void deletion()
             writeFile(leftover, "half a copy", 1'700'000'400);
             const auto before = stateOf(f.root);
             for (const ManagedStickBackup &row : ManageStickBackups::list(f.archive.parent_path(), {})) {
-                checkRefusal(row.deleteRefusal, f, "deleted", what + ", listed");
+                // One sentence for both where vacuum is refused too.
+                checkRefusal(row.deleteRefusal, f, row.description.vacuumRefusal.empty() ? "deleted" : "vacuumed or deleted",
+                             what + ", listed");
             }
             const DeleteStickBackupResult result = ManageStickBackups::remove(f.archive);
             check(result.status == DeleteStickBackupResult::Status::Refused, what + ": the status is Refused");
@@ -322,7 +325,7 @@ void deletion()
         }
     }
     // A damaged backup is named as one to delete; when Manage Backups will
-    // not, that is said with it.
+    // not, that and what helps instead.
     Fixture f(Kind::WriteProtected, false);
     fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::add);
     check(ManageStickBackups::list(f.archive.parent_path(), {}).at(0).deleteRefusal.empty(), "a writable one is deletable");
@@ -331,7 +334,8 @@ void deletion()
     check(plain.ends_with("cannot be recovered."), "damaged and writable: \"" + plain + "\"");
     fs::permissions(f.real, fs::perms::owner_read);
     const std::string refused = BackupStick::preview(f.options).error;
-    check(refused.ends_with("Remove the write protection first if you want to delete it."),
+    check(refused.ends_with("cannot be recovered. This backup is write-protected, so it is not deleted. "
+                            "Remove the write protection, delete it from Manage Backups, then back up again."),
           "damaged and write-protected: \"" + refused + "\"");
 
     // The archive already gone, its journal not: the journal goes, under
@@ -353,6 +357,17 @@ void deletion()
     check(!fs::exists(journal::journalPathFor(f.archive)), "the orphan journal is removed");
     const BackupStickOutcome again = BackupStick::execute(f.options);
     check(again.status == BackupOutcomeStatus::Complete, "a new backup under the name: \"" + again.message + "\"");
+    // Last: every fixture uses the one folder.
+    {
+        Fixture linked(Kind::FileLink, false);
+        if (fs::is_regular_file(linked.archive)) {  // not the Windows fallback junction
+            writeFile(linked.real, "not a zip", 1'700'000'500);
+            const std::string said = BackupStick::preview(linked.options).error;
+            check(said.ends_with("so it is not deleted. Remove the link yourself in the backup folder, then back up again.")
+                      && said.find("Delete it from Manage Backups") == std::string::npos,
+                  "damaged and a link: \"" + said + "\"");
+        }
+    }
     std::cout << "deletion checked\n";
 }
 
@@ -416,6 +431,47 @@ void restoreAfterAnUnfinishedUpdate()
     std::cout << "restore after an unfinished update checked\n";
 }
 
+// Protected (or no longer checkable) while the new copy was written: the
+// archive is not replaced, and the copy goes.
+void refusedJustBeforeTheReplace()
+{
+    for (const bool vacuum : {false, true}) {
+        const std::string what = vacuum ? "vacuum, late" : "compact, late";
+        Fixture f(Kind::ProtectionUnchecked, false);
+        const fs::path temp = vacuum ? VacuumStickBackup::temporaryPathFor(f.archive) : CompactStickBackup::temporaryPathFor(f.archive);
+        archiveCheckErrorForTesting = [temp](const fs::path &, ArchiveCheck) {
+            return fs::exists(temp) ? std::make_error_code(std::errc::io_error) : std::error_code();
+        };
+        const std::string before = readFile(f.real);
+        bool refused = false;
+        if (vacuum) {
+            VacuumStickBackupOptions options;
+            options.archivePath = f.archive;
+            options.freeSpaceMarginBytes = 0;
+            refused = VacuumStickBackup::execute(options).status == VacuumOutcome::Status::Refused;
+        } else {
+            CompactStickBackupOptions options;
+            options.archivePath = f.archive;
+            options.freeSpaceMarginBytes = 0;
+            refused = CompactStickBackup::execute(options).status == CompactionOutcome::Status::Refused;
+        }
+        check(refused, what + ": the status is Refused");
+        check(readFile(f.real) == before, what + ": the archive is as it was");
+        check(!fs::exists(temp), what + ": the copy is removed");
+    }
+    std::cout << "refusal just before the replace checked\n";
+}
+
+#if !defined(_WIN32)
+// A file of root's: only looked at, by the rule alone.
+void anotherUsersFile()
+{
+    const std::string said = refusalFor("/etc/passwd", ArchiveAction::Update);
+    check(said == "This backup belongs to another user, so it is not updated. Give this backup another name to start a new one.",
+          "another user's file: \"" + said + "\"");
+}
+#endif
+
 // What must go on working: a first backup, an update of an ordinary
 // archive, and both, with compaction, inside a linked backup folder.
 void stillDone()
@@ -445,6 +501,10 @@ int main()
     clone();
     deletion();
     restoreAfterAnUnfinishedUpdate();
+    refusedJustBeforeTheReplace();
+#if !defined(_WIN32)
+    anotherUsersFile();
+#endif
     stillDone();
     if (failures > 0) {
         std::cout << failures << " checks failed\n";

@@ -149,6 +149,14 @@ CompactionOutcome CompactStickBackup::execute(const CompactStickBackupOptions &o
     opened.reader.reset();
     opened.archive.reset();
     opened.journal.reset();
+    // Asked again: protected, or made a link, while the copy was written.
+    outcome.message = refusalFor(options.archivePath, ArchiveAction::Compact);
+    if (!outcome.message.empty()) {
+        fs::remove(tempPath, ec);
+        outcome.status = CompactionOutcome::Status::Refused;
+        outcome.bytesAfter = report.fileSize;
+        return outcome;
+    }
     std::string replaceError;
     if (!replaceArchive(tempPath, options.archivePath, replaceError)) {
         fs::remove(tempPath, ec);

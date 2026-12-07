@@ -403,13 +403,15 @@ Page {
                         Label {
                             objectName: "backupVacuumRefusal"
                             visible: backupRow.readable && (backupRow.modelData.vacuumRefusal || "").length > 0
+                                     && (backupRow.modelData.deleteRefusal || "").length === 0
                             text: backupRow.modelData.vacuumRefusal || ""
                             color: Theme.warnIcon
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }
                         // Readable or not: a write-protected backup, or a
-                        // link, is not deleted from here.
+                        // link, is not deleted from here. Names vacuuming
+                        // as well when that is refused too.
                         Label {
                             objectName: "backupDeleteRefusal"
                             visible: text.length > 0

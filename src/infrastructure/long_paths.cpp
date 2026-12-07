@@ -13,6 +13,7 @@
 #endif
 #include <windows.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -273,6 +274,16 @@ bool isWriteProtectedFile(const fs::path &path, std::error_code &ec) noexcept
         ec = std::make_error_code(std::errc::not_enough_memory);
         return false;
     }
+}
+
+bool belongsToAnotherUser([[maybe_unused]] const fs::path &path) noexcept
+{
+#if defined(_WIN32)
+    return false;
+#else
+    struct stat st {};
+    return ::stat(path.c_str(), &st) == 0 && st.st_uid != ::geteuid();
+#endif
 }
 
 std::uintmax_t removeTreeDeepestFirst(const fs::path &path)

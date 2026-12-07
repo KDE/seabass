@@ -20,6 +20,7 @@ struct Wording
     const char *notDone;
     const char *linkHint = "";
     const char *writeProtectedHint = "";
+    const char *otherUserHint = "";
 };
 
 Wording wordingFor(ArchiveAction action)
@@ -30,12 +31,19 @@ Wording wordingFor(ArchiveAction action)
     case ArchiveAction::Update:
         return {"updated",
                 " Give this backup another name to start a new one, or put the real file in the backup folder.",
-                " Remove the write protection, or give this backup another name to start a new one."};
+                " Remove the write protection, or give this backup another name to start a new one.",
+                " Give this backup another name to start a new one."};
     case ArchiveAction::CloneUpdate:
         return {"updated", " Put the real file in the backup folder and try again.",
                 " Remove the write protection and try again."};
     case ArchiveAction::Delete:
         return {"deleted", "", " Remove the write protection first if you want to delete it."};
+    case ArchiveAction::DeleteDamaged:
+        return {"deleted", " Remove the link yourself in the backup folder, then back up again.",
+                " Remove the write protection, delete it from Manage Backups, then back up again.",
+                " Once that user has removed it, back up again."};
+    case ArchiveAction::VacuumOrDelete:
+        return {"vacuumed or deleted", "", " Remove the write protection first if you want to delete it."};
     case ArchiveAction::Recover: return {"rolled back"};
     case ArchiveAction::Rename: return {"renamed"};
     }
@@ -67,6 +75,9 @@ std::string refusalFor(const std::filesystem::path &archivePath, ArchiveAction a
     }
     if (ec) {
         return "Seabass could not check whether this backup is write-protected (" + ec.message() + ")" + notDone;
+    }
+    if (writeProtected && infrastructure::belongsToAnotherUser(archivePath)) {
+        return "This backup belongs to another user" + notDone + wording.otherUserHint;
     }
     if (writeProtected) {
         return "This backup is write-protected" + notDone + wording.writeProtectedHint;

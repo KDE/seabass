@@ -131,6 +131,11 @@ std::filesystem::path linkResolved(const std::filesystem::path &path, std::error
 // not one, without an error).
 bool isWriteProtectedFile(const std::filesystem::path &path, std::error_code &ec) noexcept;
 
+// Whether the file is known to be owned by another user than this one.
+// False on Windows, which isWriteProtectedFile() asks for the read-only
+// attribute only.
+bool belongsToAnotherUser(const std::filesystem::path &path) noexcept;
+
 // Deletes `path` and everything under it, deepest first, reaching every
 // entry through longPathSafe() and listing through DirectoryReader.
 // Returns how many entries were removed.

@@ -56,7 +56,10 @@ std::vector<ManagedStickBackup> ManageStickBackups::list(const fs::path &directo
             backup.vacuumReclaimableBytes = description.vacuumReclaimableBytes;
             backup.vacuumSuggested = description.vacuumSuggested;
         }
-        backup.deleteRefusal = refusalFor(description.archivePath, ArchiveAction::Delete);
+        // One sentence for both where vacuuming is refused too.
+        backup.deleteRefusal = refusalFor(description.archivePath, description.vacuumRefusal.empty()
+                                                                       ? ArchiveAction::Delete
+                                                                       : ArchiveAction::VacuumOrDelete);
         backup.description = std::move(description);
         backups.push_back(std::move(backup));
     }

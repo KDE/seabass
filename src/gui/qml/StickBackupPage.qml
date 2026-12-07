@@ -285,15 +285,22 @@ Page {
         closePolicy: Popup.NoAutoClose
         title: "This backup is likely corrupt"
         headline: verifyFailedDialog.detail + " Restoring from this backup could put damaged files back onto a stick."
-        detailText: "Delete Backup removes it; the next backup copies the whole stick again. Keep Failed Backup "
-            + "saves copying everything again, but the next backup only copies files that changed on the "
-            + "stick, so damaged files in it may stay damaged. Run Verify again before relying on it."
+        // Not deleted (write-protected, or a link): the reason instead of
+        // the advice to delete it, and Keep is the default.
+        readonly property string refusal: root.lastBackup.deleteRefusal || ""
+        onRefusalChanged: verifyFailedDialog.applyDefaultButton()
+        detailText: verifyFailedDialog.refusal.length > 0
+            ? verifyFailedDialog.refusal
+            : "Delete Backup removes it; the next backup copies the whole stick again. Keep Failed Backup "
+              + "saves copying everything again, but the next backup only copies files that changed on the "
+              + "stick, so damaged files in it may stay damaged. Run Verify again before relying on it."
         // Assigned rather than declared: selectFooterButton() writes
         // `highlighted` on every footer button as focus moves, so a
         // declared `highlighted: true` is discarded the first time anyone
         // tabs or arrows. Reapplied on every open for the same reason.
         function applyDefaultButton() {
-            verifyFailedDialog.markFooterDefault(deleteFailedBackupButton);
+            verifyFailedDialog.markFooterDefault(verifyFailedDialog.refusal.length > 0 ? keepFailedBackupButton
+                                                                                       : deleteFailedBackupButton);
         }
         Component.onCompleted: verifyFailedDialog.applyDefaultButton()
         // Both this and SeabassDialog's own onOpened run -- a derived
@@ -310,6 +317,7 @@ Page {
                 objectName: "deleteFailedBackupButton"
                 text: "Delete Backup"
                 focus: true
+                enabled: verifyFailedDialog.refusal.length === 0
                 onActiveFocusChanged: if (activeFocus) verifyFailedDialog.selectFooterButton(deleteFailedBackupButton)
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
@@ -833,7 +841,13 @@ Page {
                         enabled: root.controller.busy !== true && root.controller.pendingCancelDecision !== true
                                  && root.compactRefusal.length === 0
                         onClicked: {
-                            compactDialog.preflight = root.controller.compactionPreflight();
+                            const preflight = root.controller.compactionPreflight();
+                            if ((preflight.refused || "").length > 0) {
+                                // Since the page looked; the error says why.
+                                root.controller.refresh();
+                                return;
+                            }
+                            compactDialog.preflight = preflight;
                             compactDialog.open();
                         }
                     }

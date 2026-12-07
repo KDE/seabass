@@ -87,6 +87,7 @@ struct StickBackupController::PreviewResult
     // other than the one the page assumed. See findStickArchive().
     QString adoptedArchivePath;
     QString compactRefusal;
+    QString deleteRefusal;
     // Set when a typed name points at no archive yet while this stick has
     // one under another name: the backup that stays as it is, for the
     // page to name. Never adopted, see m_archiveChosenByName.
@@ -249,6 +250,8 @@ void StickBackupController::refreshPreview(bool restart)
         result->preview = BackupStick::preview(options);
         result->compactRefusal =
             QString::fromStdString(application::refusalFor(options.archivePath, application::ArchiveAction::Compact));
+        result->deleteRefusal =
+            QString::fromStdString(application::refusalFor(options.archivePath, application::ArchiveAction::Delete));
         cancel.throwIfCancelled();
         // The newest streaming rate USB Stick Performance recorded for
         // this stick on this computer, if it ever measured it; otherwise
@@ -303,6 +306,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         last["error"] = QString::fromStdString(p.error);
         last["updateRefusal"] = QString::fromStdString(p.updateRefused);
         last["compactRefusal"] = result->compactRefusal;
+        last["deleteRefusal"] = result->deleteRefusal;
         last["keptArchiveName"] = p.archiveExists || result->keptArchivePath.isEmpty()
                                       ? QString()
                                       : QFileInfo(result->keptArchivePath).fileName();
@@ -679,6 +683,10 @@ QVariantMap StickBackupController::compactionPreflight()
     application::CompactionPreflight pre = CompactStickBackup::preflight(pathFromQString(m_archivePath));
     QVariantMap map;
     map["error"] = QString::fromStdString(pre.error);
+    map["refused"] = QString::fromStdString(pre.refused);
+    if (!pre.refused.empty()) {
+        setErrorMessage(QString::fromStdString(pre.refused));
+    }
     map["archiveBytes"] = static_cast<qlonglong>(pre.archiveBytes);
     map["liveBytes"] = static_cast<qlonglong>(pre.liveBytes);
     map["deadBytes"] = static_cast<qlonglong>(pre.deadBytes);

@@ -2659,6 +2659,8 @@ int main()
             if (probe.fileLink) {
                 assert(description.vacuumRefusal == probe.message);
                 assert(listed.size() == 1 && listed[0].description.vacuumRefusal == probe.message);
+                assert(listed[0].deleteRefusal.find("so it is not vacuumed or deleted.") != std::string::npos
+                       && "one sentence on the row for both");
             }
             assert(!fs::exists(VacuumStickBackup::temporaryPathFor(probe.path))
                    && !fs::exists(VacuumStickBackup::workingPathFor(probe.path)));
