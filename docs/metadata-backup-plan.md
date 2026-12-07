@@ -295,7 +295,12 @@ record, never overwritten: a backup after Analyse again replaced the
 DJ's grid keeps the grid an earlier one took. A record's identity is its
 parts, the row tempo, the mark, the parts it left out on purpose
 (`partsNotKept`: the .EXT and .2EX with the detailed waveforms off, or one
-that could not be read) and the audio file's size; the same
+that could not be read), the audio file's size, and the audio file's
+place on the stick (`stickFile`): two files of one song (the same file in
+two folders, an MP3 and a WAV) are one stored row, so each keeps records
+of its own, is compared with its own newest, and gets its own back
+(`analysisFor(row, library, stickFile)`; the newest of any where the file
+has none, as after a move). The same
 analysis seen again only becomes the newest again. A record kept while
 the audio's size was not known takes it on the first run that knows it.
 Parts are files named by the SHA-256 of their bytes (deflated, the
@@ -345,16 +350,38 @@ the newest record's parts are all on disk at the size they were written
 - rekordbox and OneLibrary: the .DAT is read every run and compared with
   the record's (it is small, and a player without a clock writes fixed
   times); the .EXT and .2EX only where their place, size or modification
-  time (within FAT's 2 s) changed; and the row tempo and audio size must
-  be the same.
+  time changed, the time compared to the second, exactly (a tolerance
+  would let an .EXT rewritten at the same size pass); and the row tempo
+  and audio size must be the same. A file left out of the record (damaged,
+  or over the limit) is in the stamp all the same: named on the run that
+  reads it, it pends no Save after, and one rewritten since is read again.
 - Engine: a fingerprint of the row's analysis columns, its mark and its
   overview file's size and time (`engineAnalysisStamp()`).
+
+A run reads without the stick's lock (a save holds it for writers only),
+so a set a save rewrites while it is read could be kept half before and
+half after. Chosen: no read lock; after reading, the set's stamp and its
+.DAT (an Engine row's stamp) are checked again, and one that moved is
+not kept this run, named, and read again on the next.
+
+A part damaged on disk at the same size is not caught by the skip, which
+checks each newest record's parts by size only (hashing every part of
+every record on every run costs a read of the whole store): known, and
+caught where it matters, at a restore, which reads the part back against
+its name and reports the record Damaged; the next run that reads the
+track off the stick writes the part again.
+
+Parts of tracks forgotten on the Metadata Backup page (their records go
+with the row) stay on disk until the next backup run's sweep takes them.
 
 A file over the part limit (64 MiB) on the stick is not kept, and named.
 Every problem (a library's analysis that cannot be read, a part left out,
 a record damaged on disk, a record left out at the commit) goes to the
 log with the track's name, and the page's summary gets the count and the
 first twenty (`lastRun`: `analysisProblemCount`, `analysisProblems`).
+The page says what is staged ("the beat grids and waveforms of 3 tracks
+to keep") and, after a Save, what was kept, the problems counted with the
+first twenty named, and a failure after the rows.
 Nothing is held in memory but the records' names.
 
 **Choices, each a constant in `analysis_backup.hpp` so it can turn**
@@ -383,7 +410,10 @@ Last Save puts the set back from the save's backup. Leftovers of an
 earlier write beside the set are taken away first; a set an earlier
 write left cut short (a file moved aside, its place empty) is refused.
 Where putting a file back fails too, the error says which, and the
-save's rollback puts it back from its backup. Engine: through
+save's rollback puts it back from its backup. A `.seabass-old` left by a
+crash part way can outlive Undo Last Save (Undo puts the set's own files
+back, not the leftover beside them); the next restore of the set takes it
+away first. Engine: through
 `LibdjinteropEngineCueWriter::putBackAnalysis()`, the overview file
 first and then the columns in one transaction (a failure puts the file
 back). The grid goes on as kept, never moved: a marked row's beatData is
