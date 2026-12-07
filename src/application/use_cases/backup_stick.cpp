@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -37,6 +38,8 @@ namespace seabass::application
 namespace fs = std::filesystem;
 using namespace infrastructure::stick_backup;
 namespace engine = infrastructure::engine;
+
+std::function<void()> stickWaitForTesting;
 
 namespace
 {
@@ -470,6 +473,30 @@ ManifestRow rowForEntry(const TreeEntry &entry, const ArchiveUpdater::AppendedEn
     return row;
 }
 
+// One failed read of the identifier is not a stick that went: with the root
+// still readable it is asked again, three times, two seconds apart. Another
+// stick never matches. False as well when cancelled meanwhile.
+bool stickStillThere(const BackupStickOptions &options)
+{
+    std::error_code ec;
+    for (int retriesLeft = 3; stickRootReadable(options.stickRoot, ec); --retriesLeft) {
+        if (!options.stickStillThere || options.stickStillThere()) {
+            return true;
+        }
+        for (int slept = 0; slept < 20; ++slept) {
+            if (retriesLeft == 0 || options.cancel.cancelled()) {
+                return false;
+            }
+            if (stickWaitForTesting) {
+                stickWaitForTesting();
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+    }
+    return false;
+}
+
 constexpr const char *StickNotRead = "The stick could not be read, so the backup was not changed.";
 
 // Both sides name a stick and they differ. The legacy identifier is this
@@ -785,8 +812,12 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "cancelled while scanning the stick; nothing was written";
         return outcome;
     }
-    if (plan.stickNotRead || (options.stickStillThere && !options.stickStillThere())) {
+    if (plan.stickNotRead || !stickStillThere(options)) {
         outcome.message = StickNotRead;
+        if (options.cancel.cancelled()) {
+            outcome.status = BackupOutcomeStatus::Cancelled;
+            outcome.message = "Cancelled. The backup was not changed.";
+        }
         if (impl->firstBackup) {
             impl->removeFirstBackup();
         }
@@ -1132,7 +1163,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // missing from this run, their old copies with them. A backup that was
     // there stays as it was. A first one keeps what was copied, as a
     // cancelled one does, and is never complete.
-    if (!stickRootReadable(options.stickRoot, rootEc) || (options.stickStillThere && !options.stickStillThere())) {
+    if (!stickStillThere(options)) {
         if (!impl->firstBackup) {
             try {
                 updater.abort();
@@ -1141,6 +1172,10 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             }
             BackupStickOutcome gone;
             gone.message = StickNotRead;
+            if (options.cancel.cancelled()) {
+                gone.status = BackupOutcomeStatus::Cancelled;
+                gone.message = "Cancelled. The backup was not changed.";
+            }
             return gone;
         }
         status = BackupStatus::PartialSkipped;

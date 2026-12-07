@@ -41,6 +41,10 @@ struct BackupProgress
     std::string currentFile;
 };
 
+// Tests: stands in for each short sleep while a run waits to ask again
+// which stick is there. Unset in the app.
+extern std::function<void()> stickWaitForTesting;
+
 struct BackupStickOptions
 {
     std::filesystem::path stickRoot;

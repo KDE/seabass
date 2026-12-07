@@ -334,6 +334,49 @@ void theStickGoesDuringTheReading()
     }
 }
 
+// The identifier cannot be read for a moment, on a stick that is there.
+void theIdentifierIsAskedAgain()
+{
+    // Asked 1 + 3 times after the walk, and as often after the reading.
+    for (const bool afterReading : {false, true}) {
+        const std::string what = std::string("the identifier fails after the ") + (afterReading ? "reading" : "walk");
+        for (const int failures : {1, 3, 4}) {
+            Fixture f;
+            f.backUp();
+            writeFile(f.stick / "Contents" / "new.mp3", "new");
+            const std::string before = readFile(f.archive);
+            int asked = 0;
+            int waits = 0;
+            stickWaitForTesting = [&waits] { ++waits; };
+            f.options.stickStillThere = [&] {
+                ++asked;
+                const int since = afterReading ? asked - 1 : asked;
+                return since < 1 || since > failures;
+            };
+            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+            const bool enough = failures <= 3;
+            expect(enough ? outcome.status == BackupOutcomeStatus::Complete && waits == failures * 20
+                          : outcome.message == NotRead && readFile(f.archive) == before && waits == 60,
+                   what + ", " + std::to_string(failures) + " times: " + (enough ? "complete" : "refused"));
+        }
+        Fixture f;
+        f.backUp();
+        writeFile(f.stick / "Contents" / "new.mp3", "new");
+        const std::string before = readFile(f.archive);
+        int asked = 0;
+        int waits = 0;
+        stickWaitForTesting = [&] {
+            ++waits;
+            f.options.cancel.cancel();
+        };
+        f.options.stickStillThere = [&] { return afterReading && ++asked == 1; };
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        expect(outcome.status == BackupOutcomeStatus::Cancelled && !outcome.pending && waits == 1 && readFile(f.archive) == before,
+               what + ", cancelled meanwhile: stops at once, the backup is as it was");
+    }
+    stickWaitForTesting = [] {};
+}
+
 void aFolderCannotBeRead()
 {
     struct Case
@@ -427,11 +470,13 @@ void aCloneSaysSo()
 
 int main()
 {
+    stickWaitForTesting = [] {};
     theStickIsGone();
     theStickGoesDuringTheWalk();
     theRootMayNotBeRead();
     aHealthyStick();
     theStickGoesDuringTheReading();
+    theIdentifierIsAskedAgain();
     aFolderCannotBeRead();
     oneFileOfADatabaseCannotBeRead();
     aCloneSaysSo();

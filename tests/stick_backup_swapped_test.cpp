@@ -367,6 +367,7 @@ int main(int argc, char **argv)
     seabass::testing::sandboxSeabassHome(sandbox / "home");
     seabass::testing::sandboxSettings(sandbox / "config");
     QCoreApplication app(argc, argv);
+    stickWaitForTesting = [] {};
 
     exchangedForOneWithTheSameName();
     pulledWhileThePageLooks();
