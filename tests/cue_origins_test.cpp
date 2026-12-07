@@ -1877,6 +1877,72 @@ void cliSyncEngineHalfLanded()
           "the record matches the cues on the row: " + (record ? describe(*record) : std::string("none")));
 }
 
+// A failed write after its record, as seen through the writer that
+// failed: an earlier line, the move recorded, the write failing with the
+// row as it was, and the record settled with what the row holds. The
+// command line settles each track's record this way
+// (settleCueOriginsAfterFailedWrite()); a sync onto rekordbox or
+// OneLibrary only adds cues there (merged, nothing overwritten), so no
+// command line run moves one of theirs and these cases drive the writers
+// themselves.
+void settledAfterFailedWrite(const std::string &format)
+{
+    const Stick stick = freshStick("settle_" + format);
+    const PathRow row = pathRow(stick, format);
+    if (!row.stored || row.stored->cues.empty()) {
+        return check(false, format + ": the fixture's row with cues");
+    }
+    const Track &dj = *row.stored;
+    const std::string key = cueOriginsKeyOf(row.catalogPath, dj);
+    local::StickCueOriginsStore(stick.root)
+        .keep(domain::withCueMoves(CueOrigins{key, dj.filePath, {}}, format, firstMoved(dj.cues, -12.0), dj.cues,
+                                   "align-cues", 1));
+    const fs::path recordFile = pathFromUtf8(cueOriginsFileOf(row.catalogPath, dj));
+    if (!fs::exists(recordFile)) {
+        return check(false, format + ": the earlier record on the stick");
+    }
+    const std::string recordBytes = readAll(recordFile);
+    const std::vector<CuePoint> after = firstMoved(dj.cues, 3.0);
+    const local::CueOriginsWritten written = local::recordCueMovesNow(row.catalogPath, dj, dj.cues, after, "sync");
+    check(readAll(recordFile) != recordBytes, format + ": the move is recorded before the write");
+
+    bool failed = false;
+    if (format == "rekordbox") {
+        // The .EXT reads back wrong: the writer puts its files back and fails.
+        rb::RekordboxCueWriter::setAfterWriteForTesting([](const std::string &path) {
+            if (path.size() > 4 && path.substr(path.size() - 4) == ".EXT") {
+                std::ofstream(pathFromUtf8(path), std::ios::binary | std::ios::trunc) << "not an analysis file";
+            }
+        });
+        try {
+            rb::RekordboxCueWriter(row.catalogPath).writeHotCues(dj.sourceId, after);
+        } catch (const std::exception &) {
+            failed = true;
+        }
+        rb::RekordboxCueWriter::setAfterWriteForTesting(nullptr);
+    } else {
+        // Another connection holds exportLibrary.db's write lock.
+        namespace ol = infrastructure::onelibrary;
+        const std::string db = ol::OneLibraryCueWriter::dbPathFor(row.catalogPath);
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb holder(lib, db, /*readOnly=*/false);
+        holder.exec(ol::oneLibraryKeyPragma(db));
+        holder.exec("BEGIN IMMEDIATE;");
+        try {
+            ol::OneLibraryCueWriter(row.catalogPath).writeCuesForContents({std::stoll(dj.sourceId)}, after);
+        } catch (const std::exception &) {
+            failed = true;
+        }
+        holder.exec("ROLLBACK;");
+    }
+    check(failed, format + ": the write fails");
+    const std::optional<Track> landed = storedRow(stick, format);
+    check(landed && exactly(landed->cues, dj.cues), format + ": the row holds its cues as they were");
+    local::settleCueOriginsAfterFailedWrite(written, row.catalogPath, dj, dj.cues,
+                                            landed ? std::optional(landed->cues) : std::nullopt, "sync");
+    check(readAll(recordFile) == recordBytes, format + ": the record is put back byte for byte");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1940,7 +2006,10 @@ int main(int argc, char **argv)
         cleanupRecords();
     } else if (which == "cli-sync-engine-half") {
         cliSyncEngineHalfLanded();
-
+    } else if (which == "settle-rekordbox") {
+        settledAfterFailedWrite("rekordbox");
+    } else if (which == "settle-onelibrary") {
+        settledAfterFailedWrite("onelibrary");
     } else if (which == "memory-inserted") {
         memoryInserted();
     } else if (which == "keyless-refused") {
