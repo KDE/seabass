@@ -29,6 +29,8 @@
 #include <QSignalSpy>
 #include <QString>
 
+#include <sqlite3.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -753,6 +755,75 @@ int main(int argc, char **argv)
         assert(hot.size() == 1 && hot.front().find("m.db-journal") != std::string::npos);
         fs::remove(journal);
         std::cout << "case 14 (only a hot journal counts as an unfinished write) OK\n";
+    }
+
+    // Cases 18 and 19 (Sebastian, after the review): the same stick back,
+    // but written elsewhere while it was away: nothing is written. Case 5
+    // is the other half: unchanged, it carries on.
+    const fs::path engineDb = stick / "Engine Library" / "Database2" / "m.db";
+    const auto changedElsewhere = [&](const char *which, const std::function<void()> &whileAway) {
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulledWhileWaiting(finished);
+        whileAway();
+        plugBack(QStringLiteral("hardware"));
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        const QString error = summary.value("error").toString();
+        if (!error.contains(QStringLiteral("was changed elsewhere while Seabass waited"))) {
+            std::cerr << "case " << which << ": the save said \"" << error.toStdString() << "\", wrote "
+                      << summary.value("written").toInt() << "\n";
+        }
+        assert(error.contains(QStringLiteral("USB Stick E was changed elsewhere while Seabass waited")));
+        assert(error.contains(QStringLiteral("m.db")) && error.contains(QStringLiteral("Nothing was changed.")));
+        assert(summary.value("written").toInt() == 0 && stand.events.count("replace") == 0);
+        assert(session->pendingCount() == 1);
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        session->discard();
+    };
+    const auto exec = [](sqlite3 *db, const char *sql) {
+        char *message = nullptr;
+        const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &message);
+        if (rc != SQLITE_OK) {
+            std::cerr << sql << ": " << (message ? message : "") << "\n";
+        }
+        sqlite3_free(message);
+        assert(rc == SQLITE_OK);
+    };
+    if (wanted("18")) {
+        changedElsewhere("18", [&] {
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(seabass::pathToUtf8(engineDb).c_str(), &db) == SQLITE_OK);
+            exec(db, "INSERT INTO sqlite_sequence(name, seq) VALUES ('elsewhere', 1)");
+            sqlite3_close(db);
+        });
+        std::cout << "case 18 (the same stick back with a row added to m.db elsewhere: nothing written) OK\n";
+    }
+    // The database in WAL mode, a writer elsewhere holding it open: its
+    // commit only grows the -wal, the database file as it was.
+    if (wanted("19")) {
+        const fs::path kept = scratch / "m.db.before-wal";
+        fs::copy_file(engineDb, kept, fs::copy_options::overwrite_existing);
+        sqlite3 *writer = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(engineDb).c_str(), &writer) == SQLITE_OK);
+        exec(writer, "PRAGMA journal_mode=WAL");
+        exec(writer, "PRAGMA wal_autocheckpoint=0");
+        exec(writer, "INSERT INTO sqlite_sequence(name, seq) VALUES ('before', 1)");
+        const fs::path wal = seabass::pathFromUtf8(seabass::pathToUtf8(engineDb) + "-wal");
+        const auto walBefore = fs::file_size(wal);
+        const auto dbBefore = fs::file_size(engineDb);
+        changedElsewhere("19", [&] {
+            exec(writer, "INSERT INTO sqlite_sequence(name, seq) VALUES ('elsewhere', 2)");
+            assert(fs::file_size(wal) > walBefore && fs::file_size(engineDb) == dbBefore && "only the -wal grew");
+        });
+        sqlite3_close(writer);
+        fs::remove(wal);
+        fs::remove(seabass::pathFromUtf8(seabass::pathToUtf8(engineDb) + "-shm"));
+        fs::copy_file(kept, engineDb, fs::copy_options::overwrite_existing);
+        std::cout << "case 19 (the same stick back with its -wal grown elsewhere: nothing written) OK\n";
     }
 
     // Cases 15 and 16 read through the catalog cache the app reads

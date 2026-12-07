@@ -31,6 +31,7 @@
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -793,6 +794,13 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     wait.cancel = options.cancel;
     wait.stickIdentity = options.targetIdentity;
     const std::string targetRoot = infrastructure::paths::normalStickRoot(seabass::pathToUtf8(options.targetRoot));
+    // The target's catalogs before the wait: the restore was asked for
+    // the stick as it was, not as something else left it while it was
+    // away.
+    const std::string targetPioneer = seabass::pathToUtf8(options.targetRoot / "PIONEER");
+    const std::string targetEngine = seabass::pathToUtf8(options.targetRoot / "Engine Library");
+    const infrastructure::StickCatalogStamps catalogsBefore =
+        infrastructure::stampStickCatalogs(targetPioneer, targetEngine);
     const PrefetchRegistry::WriteScope reads = PrefetchRegistry::instance().beginWrite(targetRoot, wait);
     switch (reads.entered()) {
     case PrefetchRegistry::Entered::Cancelled:
@@ -810,6 +818,11 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         return summary;
     case PrefetchRegistry::Entered::Clear:
         break;
+    }
+    if (reads.stickCameBack()
+        && !infrastructure::stickCatalogsChangedSince(catalogsBefore, targetPioneer, targetEngine).empty()) {
+        summary.message = "the stick was changed elsewhere while Seabass waited for it to come back; nothing was changed";
+        return summary;
     }
     // A backup kept on the target itself was open on the filesystem that
     // went away: nothing more can be read from it.

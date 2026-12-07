@@ -34,6 +34,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/stick_layout.hpp"
 
 namespace seabass::gui
@@ -644,6 +645,11 @@ void LibraryEditSession::save()
             // takes; the page says so after a moment, and Cancel, the
             // stick going and not coming back, or the end of the process
             // end the wait with nothing written.
+            // The catalogs as they are before the wait, and so as the
+            // changes saw them: if the stick goes, nothing may have
+            // written them by the time it is back.
+            const infrastructure::StickCatalogStamps catalogsBefore =
+                infrastructure::stampStickCatalogs(rekordboxPath.toStdString(), enginePath.toStdString());
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
@@ -706,6 +712,22 @@ void LibraryEditSession::save()
                     result.error = StickName + " was removed and is back, but " + found.join(QStringLiteral("; "))
                                    + ". Nothing was changed. Run Check and Repair on the stick, or restore it from a "
                                      "backup.";
+                    return result;
+                }
+                // Sound, but written elsewhere while it was away (another
+                // computer, a player): what was staged was made on what
+                // it was. After the check above, so damage is named as
+                // damage.
+                const std::vector<std::string> changed = infrastructure::stickCatalogsChangedSince(
+                    catalogsBefore, rekordboxPath.toStdString(), enginePath.toStdString());
+                if (!changed.empty()) {
+                    QStringList names;
+                    for (const std::string &name : changed) {
+                        names << QString::fromStdString(name);
+                    }
+                    result.error = StickName + " was changed elsewhere while Seabass waited for it to come back ("
+                                   + names.join(QStringLiteral(", "))
+                                   + "). Nothing was changed. Open the stick again to see what is on it now.";
                     return result;
                 }
             }
