@@ -1507,7 +1507,7 @@ void cliSyncRecords()
         const std::string recordFile = cueOriginsFileOf(stick.engine(), *before);
         for (const auto &entry : fs::directory_iterator(stick.root / "Seabass" / "backups")) {
             if (fs::exists(entry.path() / ".manifest")) {
-                noted = noted || readAll(entry.path() / ".manifest").find(fs::relative(pathFromUtf8(recordFile), stick.root).generic_string())
+                noted = noted || readAll(entry.path() / ".manifest").find(pathToGenericUtf8(fs::relative(pathFromUtf8(recordFile), stick.root)))
                                      != std::string::npos;
             }
         }

@@ -82,7 +82,14 @@ void recordCueMovesNow(const std::string &catalogPath, const domain::Track &row,
 {
     using Status = CueOriginsLookup::Status;
     const std::string key = cueOriginsKeyOf(catalogPath, row);
+    const std::string library = cueOriginsLibraryOf(row.format, row.analysisFile);
+    const std::int64_t now =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if (key.empty()) {
+        // No key, so no record can be there: refused only when a cue moves.
+        if (domain::withCueMoves(domain::CueOrigins{}, library, before, after, movedBy, now).cues.empty()) {
+            return;
+        }
         throw std::runtime_error("the track names neither an audio file nor an analysis file on the stick");
     }
     const std::string stickRoot = paths::normalStickRootForCatalogPath(catalogPath);
@@ -102,10 +109,7 @@ void recordCueMovesNow(const std::string &catalogPath, const domain::Track &row,
             throw std::runtime_error(pathToUtf8(file) + " cannot be read: " + lookup.error);
         }
     }
-    const std::int64_t now =
-        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    const domain::CueOrigins updated =
-        domain::withCueMoves(record, cueOriginsLibraryOf(row.format, row.analysisFile), before, after, movedBy, now);
+    const domain::CueOrigins updated = domain::withCueMoves(record, library, before, after, movedBy, now);
     if (updated == record) {
         return;
     }

@@ -208,13 +208,18 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
     const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(catalogPath);
     const std::string key = cueOriginsKeyOf(catalogPath, row);
     try {
-        if (key.empty()) {
-            throw std::runtime_error("the track names neither an audio file nor an analysis file on the stick, so "
-                                     "where its cue points were first cannot be recorded");
-        }
         const std::int64_t now =
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
                 .count();
+        if (key.empty()) {
+            // No key, so no record can be there: refused only when a cue
+            // moves (nothing to record otherwise).
+            if (domain::withCueMoves(domain::CueOrigins{}, library, before, after, movedBy, now, lines).cues.empty()) {
+                return;
+            }
+            throw std::runtime_error("the track names neither an audio file nor an analysis file on the stick, so "
+                                     "where its cue points were first cannot be recorded");
+        }
         auto &save = ctx.sharedForWholeSave<SaveCueOrigins>(
             std::string(Label) + ":" + application::normalizedPathKey(stickRoot),
             [&]() { return std::make_unique<SaveCueOrigins>(stickRoot); });

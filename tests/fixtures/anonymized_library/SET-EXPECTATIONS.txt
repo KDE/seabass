@@ -27,6 +27,12 @@
 # from the copy and checks the copy's OneLibrary cue tables hold the
 # files' cues. The save writes them and reads the write back, one
 # SQLCipher open more, still flat in the batch size: 1 -> 2.
+# Changed 2026-12-07 for #192, deliberately: Sync, Copy Cues, Merge Cues
+# and the duplicate repair now record where the DJ had each cue before
+# they move one (Seabass/cue-origins), written durably with the save and
+# its new files noted absent in the save's backup. More durable writes
+# per save where a cue moves: one or more per cue origins file written,
+# still flat in the batch size.
 engine.cues 219
 engine.opensPerBatch 1
 engine.tracks 1564
@@ -37,11 +43,11 @@ matrix.addCue.durableWritesPerSave 5
 matrix.addCue.pdbParses 1
 matrix.cleanup.durableWritesPerSave 7
 matrix.cleanup.pdbParses 2
-matrix.copyCues.durableWritesPerSave 5
+matrix.copyCues.durableWritesPerSave 6
 matrix.deleteOrphan.durableWritesPerSave 3
 matrix.deviceSetting.durableWritesPerSave 4
-matrix.mergeCues.durableWritesPerSave 5
-matrix.repair.durableWritesPerSave 6
+matrix.mergeCues.durableWritesPerSave 6
+matrix.repair.durableWritesPerSave 7
 matrix.repair.pdbParses 1
 matrix.strayCue.durableWritesPerSave 8
 matrix.strayCue.encryptedOpensPerSave 2
@@ -52,7 +58,7 @@ matrix.strayCue.pdbParsesPerSave 1
 # -- which takes the first five plans carrying a hot cue -- now takes a
 # different five: one of them writes onto Engine (engineOpens 0 -> 1) and
 # the set needs two fewer whole-file writes (14 -> 12).
-matrix.sync.durableWritesPerSave 13
+matrix.sync.durableWritesPerSave 14
 matrix.sync.engineOpens 1
 onelibrary.tracks 1644
 rekordbox.cues 317
