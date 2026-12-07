@@ -153,6 +153,10 @@ public:
         // when it is back and the task carries on.
         std::function<void()> onStickGone;
         std::function<void()> onStickBack;
+        // Called on the waiting thread, under the registry's lock, at the
+        // moment the wait ends Clear: the task is no longer waiting from
+        // here on. Must be quick and take no lock (an atomic store).
+        std::function<void()> onClear;
     };
 
     // Called on the task's own (worker) thread, never the GUI's: it may

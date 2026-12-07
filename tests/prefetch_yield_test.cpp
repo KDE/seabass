@@ -696,6 +696,13 @@ int main(int argc, char **argv)
         assert(stand.events.waitFor("writing"));
         pull();
         session->discard();
+        // Back while the save still writes: this return is not one the
+        // save waited for, so the notice stays for the user to close.
+        plugBack(QStringLiteral("hardware"));
+        if (registry.stickRemovedSession() != session) {
+            std::cerr << "case 13: the notice of the second pull closed by itself\n";
+        }
+        assert(registry.stickRemovedSession() == session);
         {
             std::lock_guard<std::mutex> lock(gate);
             open = true;

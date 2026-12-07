@@ -614,6 +614,7 @@ void LibraryEditSession::save()
     m_waitedForStick = waitedForStick;
     auto waitOver = std::make_shared<std::atomic<bool>>(false);
     m_waitOver = waitOver;
+    m_pulledWhileWriting = false;
     m_discardAfterWrite = false;
     // The stick this save writes, as it was when the session first knew
     // it: a stick that goes during the wait is written only if this very
@@ -652,6 +653,9 @@ void LibraryEditSession::save()
                 status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");
             };
             wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
+            // Set as the wait ends Clear, before the save may write: a
+            // Discard from then on leaves it alone.
+            wait.onClear = [waitOver] { waitOver->store(true); };
             // normal: the root of ".../PIONEER/" is the stick, not PIONEER.
             const application::PrefetchRegistry::WriteScope reads = application::PrefetchRegistry::instance().beginWrite(
                 infrastructure::paths::normalStickRootForCatalogPath(any.toStdString()), wait);
@@ -936,6 +940,9 @@ void LibraryEditSession::setStickPresent(bool present, const QString &identitySt
     if (m_stickPresent == present && m_stickIdentityStrength == identityStrength && m_stickBackElsewhere == elsewhere) {
         return;
     }
+    if (!present && m_writing && m_waitOver && m_waitOver->load()) {
+        m_pulledWhileWriting = true;
+    }
     m_stickPresent = present;
     m_stickIdentityStrength = identityStrength;
     m_stickBackElsewhere = elsewhere;
@@ -948,7 +955,12 @@ void LibraryEditSession::setStickPresent(bool present, const QString &identitySt
 
 bool LibraryEditSession::carriesOnAfterReturn() const
 {
-    return m_writing && m_waitedForStick && m_waitedForStick->load() && m_stickPresent && !m_stickBackElsewhere
+    // Not after a second pull, once the save carried on and is writing:
+    // that return is not one it waited for, and the notice stays. (Not
+    // keyed on the wait being over: the save leaves its wait as soon as
+    // the stick is announced back, before the session hears of it.)
+    return m_writing && m_waitedForStick && m_waitedForStick->load() && !m_pulledWhileWriting && m_stickPresent
+           && !m_stickBackElsewhere
            && (m_stickIdentityStrength == QLatin1String("hardware")
                || m_stickIdentityStrength == QLatin1String("filesystem")
                || m_stickIdentityStrength == QLatin1String("folder"));

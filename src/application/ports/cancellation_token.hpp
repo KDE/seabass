@@ -66,7 +66,11 @@ public:
                 hooks.push_back(hook);
             }
         }
-        // Outside the token's own lock: a hook may take its own.
+        // Outside the token's own lock: a hook may take its own. A hook
+        // copied out here can still run once after its Subscription was
+        // dropped on another thread, so a hook must not capture anything
+        // that can be gone by then (PrefetchRegistry's captures the
+        // registry, which is never destroyed).
         for (const auto &hook : hooks) {
             hook();
         }
@@ -98,9 +102,10 @@ public:
 
     // `hook` is called once, on the cancelling thread, when this token is
     // cancelled (or any token it was made either() of), for as long as
-    // the subscription lives: something waiting on a condition rather
-    // than polling cancelled() is woken by it. Not called when the token
-    // is already set when subscribing: check cancelled() after.
+    // the subscription lives, give or take one call racing its end (see
+    // cancel()): something waiting on a condition rather than polling
+    // cancelled() is woken by it. Not called when the token is already
+    // set when subscribing: check cancelled() after.
     class Subscription
     {
     public:

@@ -321,6 +321,9 @@ private:
     // from then on the save may be writing, and Discard Changes no longer
     // stops it.
     std::shared_ptr<std::atomic<bool>> m_waitOver;
+    // The stick went while that save was past its wait (writing, or about
+    // to): its return is not one the save waited for.
+    bool m_pulledWhileWriting = false;
     // Discard Changes came while that save waited: the changes go once it
     // has stopped.
     bool m_discardAfterWrite = false;

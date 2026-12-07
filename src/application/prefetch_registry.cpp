@@ -209,6 +209,11 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
             continue;
         }
         if (!writer.gone && !ticketOnLocked(stickRoot)) {
+            // Under the lock, before the task goes on: anyone asking the
+            // task whether it still waits sees the answer flip with it.
+            if (options.onClear) {
+                options.onClear();
+            }
             return WriteScope(this, id, Entered::Clear, writer.cameBack);
         }
         const auto changed = [&] {
@@ -318,7 +323,9 @@ void PrefetchRegistry::stickGone(const std::string &mountPoint)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto &[id, writer] : m_writers) {
-            if (sameStick(writer.root, mountPoint)) {
+            // The writer's stick is at or under the place that went: a
+            // folder library inside the stick it writes is not its stick.
+            if (pathIsAtOrUnder(writer.root, mountPoint)) {
                 writer.gone = true;
             }
         }
@@ -339,7 +346,9 @@ void PrefetchRegistry::libraryClosed(const std::string &mountPoint)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto &[id, writer] : m_writers) {
-            if (sameStick(writer.root, mountPoint)) {
+            // The writer's stick is at or under the place that went: a
+            // folder library inside the stick it writes is not its stick.
+            if (pathIsAtOrUnder(writer.root, mountPoint)) {
                 writer.closed = true;
             }
         }

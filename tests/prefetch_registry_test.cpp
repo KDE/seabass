@@ -296,6 +296,31 @@ int main()
         std::cout << "case 10 (either() nests and keeps every token) OK\n";
     }
 
+    // Case 11: a folder library inside a stick, closed or gone, is not the
+    // stick: a writer of the stick waiting on its prefetch is unaffected.
+    {
+        PrefetchRegistry registry;
+        int owner = 0;
+        auto stuck = registry.begin("/media/x/PIONEER", CancellationToken(), &owner, "k", [] {});
+        PrefetchRegistry::WaitOptions options;
+        options.stickIdentity = "uuid-x";
+        std::atomic<int> gone{0};
+        std::atomic<int> clear{0};
+        options.onStickGone = [&] { ++gone; };
+        options.onClear = [&] { ++clear; };
+        auto writer = writeAsync(registry, "/media/x", options);
+        assert(stillWaiting(writer));
+        registry.libraryClosed("/media/x/Backups/lib");
+        registry.stickGone("/media/x/Backups/lib");
+        const bool unaffected = stillWaiting(writer) && gone == 0;
+        stuck.release();
+        assert(writer.wait_for(5s) == std::future_status::ready);
+        const auto scope = writer.get();
+        assert(unaffected && "still waiting on its prefetch, its stick not gone");
+        assert(scope.clear() && !scope.stickCameBack() && clear == 1);
+        std::cout << "case 11 (a folder library inside the stick closed or gone: the writer is unaffected) OK\n";
+    }
+
     std::cout << "prefetch_registry_test OK\n";
     return 0;
 }
