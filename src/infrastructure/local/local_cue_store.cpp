@@ -32,7 +32,7 @@ using domain::Track;
 namespace
 {
 
-// Preferences -> Music sets this, but never upwards: see
+// Preferences sets this, but never upwards: see
 // MatchingPolicy::backupIdentitySeconds() for why a wider window here
 // would let one track's backed-up cues be overwritten by another's.
 // Read per call rather than captured once, so a store built early in

@@ -21,7 +21,7 @@ namespace
 
 // Matches sync_planning's/track_matching's own duration-tolerance
 // convention: two lengths this close are "the same track", not a
-// meaningfully different edit. Preferences -> Music sets the number;
+// meaningfully different edit. Preferences sets the number;
 // 2 s is the default it starts at.
 bool durationsAgree(double a, double b)
 {

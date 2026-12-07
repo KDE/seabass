@@ -250,7 +250,7 @@ Page {
                                 // The crumb row placed it; back in its slot
                                 // nothing does, so it goes to the corner.
                                 onParentChanged: if (parent === infoSlot) { x = 0; y = 0; }
-                                // The window is a setting now (Preferences, Music),
+                                // The window is a setting now (Preferences),
                                 // so the text asks for it rather than repeating the
                                 // old hardcoded "two seconds" -- which would have
                                 // gone on saying two the moment anybody changed it.
@@ -290,12 +290,12 @@ Page {
                                           + "compared instead of the stored numbers. Decoding costs real time, so "
                                           + "it only runs for a pair that is genuinely in doubt, and the answers "
                                           + "are cached on the stick. Both windows are yours to set, under "
-                                          + "Preferences, Music.\n\n"
+                                          + "Preferences, " + PreferencesCategories.cuesAndGrids + ".\n\n"
                                         : "## When the lengths nearly agree\n"
                                           + "Seabass can decode two files whose lengths are close but not close "
                                           + "enough, measure the silence at each end, and compare the length of "
                                           + "the music itself. That is off right now. Turn it on under "
-                                          + "Preferences, Music.\n\n")
+                                          + "Preferences, " + PreferencesCategories.cuesAndGrids + ".\n\n")
                                     + "## Nothing here is the only way\n"
                                     + "Whatever this page finds or misses, two tracks can always be merged by "
                                     + "hand: open Browse Library, use the **Merge** button on a track, and pick "

@@ -524,7 +524,7 @@ TestCase {
         compare(page.controller.errorMessage, "");
         // The fixture's cue rows onto Engine are 17 tracks rekordbox analysed.
         compare(note.text, "17 tracks this sync writes to Engine get no beat grid or waveform from rekordbox, "
-                + "because copying beat grids and waveforms is off in Preferences, under Music.");
+                + "because copying beat grids and waveforms is off in Preferences, under Cues & Grids.");
         compare(note.visible, true);
         compare(note.textFormat, Text.PlainText, "no link");
         verify(note.text.indexOf("-") < 0 && note.text.indexOf("\u2013") < 0 && note.text.indexOf("\u2014") < 0,
@@ -533,9 +533,9 @@ TestCase {
         compare(note.text, "Copying beat grids was switched on after this was staged: stage again for the 17 "
                 + "tracks this sync writes to Engine to get rekordbox's beat grids. 17 tracks this sync writes to "
                 + "Engine get no waveform from rekordbox, because copying waveforms is off in Preferences, under "
-                + "Music.");
+                + "Cues & Grids.");
         realAppSettings.copyBeatGridsOnSync = false;
-        compare(note.text.indexOf("is off in Preferences, under Music.") > 0, true, "off again, said off again");
+        compare(note.text.indexOf("is off in Preferences, under Cues & Grids.") > 0, true, "off again, said off again");
         mouseClick(findChild(page.header, "unstageAllButton"));
         compare(page.controller.stagedCount, 0);
         compare(page.controller.analysisOffNote, "");

@@ -17,7 +17,7 @@ namespace seabass::domain
 namespace
 {
 
-// Preferences -> Music -> "Same duration within N sec is considered
+// Preferences -> "Same duration within N sec is considered
 // an exact match". 2 s unless the user says otherwise.
 double durationToleranceSeconds()
 {

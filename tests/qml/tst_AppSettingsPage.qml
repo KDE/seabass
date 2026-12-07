@@ -44,8 +44,25 @@ TestCase {
     readonly property string longPath:
         "/home/somebody/Music/DJ/Backups/Seabass/full-stick-archives/2026/september/rehearsal-sets/RV2"
 
-    function make(w, h) {
-        return createTemporaryObject(pageComponent, testCase, {width: w, height: h});
+    // A page with this category in view, the first one when none is named.
+    function make(w, h, category, updateChecker) {
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {width: w, height: h, updateChecker: updateChecker || null});
+        if (category) {
+            show(page, category);
+        }
+        verify(waitForPolish(testCase.Window.window), "laid out");
+        return page;
+    }
+    function row(page, category) {
+        return findChild(page, "preferencesCategory:" + category);
+    }
+    // As a person does it: a click in the list.
+    function show(page, category) {
+        verify(waitForPolish(testCase.Window.window), "laid out");
+        mouseClick(row(page, category));
+        compare(page.currentCategory.key, category);
+        verify(waitForPolish(testCase.Window.window), "laid out");
     }
 
     function init() {
@@ -54,6 +71,8 @@ TestCase {
         // off, the state most users are in.
         settings.experimentalFeaturesEnabled = false;
         settings.stickBackupDirectory = longPath;
+        // Kept between pages while the app runs, so between tests too.
+        PreferencesCategories.last = "";
     }
 
     // The page must never be wider than the window it is in. Before the
@@ -113,7 +132,7 @@ TestCase {
         settings.showPlayCount = false;
     }
 
-    // Music: "Copy beat grids/waveforms from rekordbox to Engine when
+    // "Copy beat grids/waveforms from rekordbox to Engine when
     // syncing", both on by default (Sebastian, 2026-11-30, #178), also on
     // an install that never stored them; one stored off stays off. Kept
     // across starts under their own keys, and read back from the policy a
@@ -140,14 +159,14 @@ TestCase {
         controllerFixture.storeRawSetting("music/copyWaveformsToEngine", waveforms);
     }
 
-    // The two boxes under Music show the settings and change them, in
+    // The two boxes under Cues & Grids show the settings and change them, in
     // words with no dash, with the line that says what they do.
     function test_the_sync_analysis_boxes_toggle_the_settings() {
         // Experimental: the boxes are there only with the setting on.
         settings.experimentalFeaturesEnabled = true;
         settings.copyBeatGridsOnSync = false;
         settings.copyWaveformsOnSync = false;
-        const page = make(900, 700);
+        const page = make(900, 700, "cuesAndGrids");
         const grids = findChild(page, "copyBeatGridsOnSyncCheck");
         const waveforms = findChild(page, "copyWaveformsOnSyncCheck");
         const line = findChild(page, "syncAnalysisExplanation");
@@ -165,7 +184,7 @@ TestCase {
         }
         compare(grids.checked, false);
         compare(waveforms.checked, false);
-        // Scrolled into view first: the Music section is below the fold.
+        // Scrolled into view first: it may be below the fold.
         const scroll = findChild(page, "settingsScroll");
         scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height,
                                                grids.mapToItem(scroll.contentItem, 0, 0).y - 100));
@@ -193,7 +212,7 @@ TestCase {
         settings.copyBeatGridsOnSync = true;
         settings.copyWaveformsOnSync = true;
         compare(JSON.stringify(controllerFixture.syncAnalysisInForce()), JSON.stringify([true, true]));
-        const page = make(900, 700);
+        const page = make(900, 700, "cuesAndGrids");
         const setting = findChild(page, "syncAnalysisSetting");
         verify(setting !== null);
         compare(setting.visible, true);
@@ -249,7 +268,7 @@ TestCase {
     function test_the_analysis_tempo_range_buttons_choose_the_range() {
         settings.experimentalFeaturesEnabled = true;
         settings.analysisTempoRange = "70-180";
-        const page = make(900, 700);
+        const page = make(900, 700, "analysis");
         const setting = findChild(page, "analysisTempoRangeSetting");
         const usual = findChild(page, "analysisTempoRange_70-180");
         const octave = findChild(page, "analysisTempoRange_88-175");
@@ -303,7 +322,7 @@ TestCase {
 
         settings.experimentalFeaturesEnabled = true;
         settings[data.key] = false;
-        const page = make(900, 700);
+        const page = make(900, 700, "analysis");
         const setting = findChild(page, "analysisGridSetting");
         const box = findChild(page, data.key + "Check");
         const info = findChild(page, data.key + "Info");
@@ -331,7 +350,7 @@ TestCase {
     // Experimental off (init() turns it off), and asks for the page.
     function test_anonymize_library_needs_no_experimental_setting() {
         compare(settings.experimentalFeaturesEnabled, false);
-        const page = make(900, 700);
+        const page = make(900, 700, "system");
         const button = findChild(page, "anonymizeLibraryButton");
         verify(button !== null);
         compare(button.visible, true, "shown with Experimental off");
@@ -348,7 +367,7 @@ TestCase {
     }
 
     function test_content_never_exceeds_the_window_width() {
-        var page = make(700, 700);
+        var page = make(700, 700, "system");
         var scroll = findChild(page, "settingsScroll");
         var column = findChild(page, "settingsColumn");
         wait(50);
@@ -358,27 +377,21 @@ TestCase {
     }
 
     // Wide enough for the cap to bite, which 700 is not: at 1600 the
-    // column must stop at its maximum and sit in the middle, with the
-    // scroll bar still on the window's edge rather than floating in
-    // beside the text. A page that simply filled the window was where
-    // the long lines came from.
-    function test_a_wide_window_caps_the_column_and_centres_it() {
+    // column must stop at its maximum, beside the list it belongs to and
+    // not in the middle of what is left, with the scroll bar still on the
+    // window's edge rather than floating in beside the text.
+    function test_a_wide_window_caps_the_column_beside_the_list() {
         const page = make(1600, 700);
         const scroll = findChild(page, "settingsScroll");
         const column = findChild(page, "settingsColumn");
-        wait(50);
+        const list = findChild(page, "preferencesCategoryList");
         compare(column.width, column.maxWidth, "the column stops at its maximum");
-        // Measured against the column's own parent, not the scroll view:
-        // PageScrollView insets its content by its padding and leaves a
-        // gutter for the scroll bar, so the space the column is centred
-        // in is narrower than the view by both.
-        const holder = column.parent;
-        const leftGap = column.x;
-        const rightGap = holder.width - (column.x + column.width);
-        verify(leftGap > 0, "and does not sit against the left edge");
-        fuzzyCompare(leftGap, rightGap, 1, "with equal space either side");
-        compare(scroll.contentWidth, scroll.width,
-                "while the scroll view still spans the window, so its bar stays on the edge");
+        compare(column.x, 0, "at the left of the scroll view");
+        const gap = scroll.mapToItem(page, 0, 0).x - list.mapToItem(page, list.width, 0).x;
+        verify(gap > 0 && gap <= Theme.scaled(24), "which starts beside the list, " + gap + " px on");
+        compare(scroll.contentWidth, scroll.width);
+        compare(scroll.mapToItem(page, scroll.width, 0).x, page.width - Theme.pageMargin,
+                "while the scroll view still runs to the window's edge, and its bar with it");
     }
 
     // The cap must not become a floor: in a window narrower than the
@@ -396,7 +409,7 @@ TestCase {
     // rather than the Label: a long path must actually be shortened to
     // fit instead of pushing the page open.
     function test_long_backup_path_elides_instead_of_widening_the_page() {
-        var page = make(700, 700);
+        var page = make(700, 700, "system");
         var label = findChild(page, "backupPathLabel");
         wait(50);
         verify(label.visible);
@@ -408,7 +421,7 @@ TestCase {
     // itself as such -- PageScrollView is deliberately only interactive
     // when its content actually overflows.
     function test_short_window_can_reach_the_bottom() {
-        var page = make(900, 260);
+        var page = make(900, 260, "system");
         var scroll = findChild(page, "settingsScroll");
         wait(50);
         verify(scroll.contentHeight > scroll.height);
@@ -424,12 +437,12 @@ TestCase {
     // nowhere to go.
     function test_tall_window_is_not_flickable() {
         // Tall enough to hold the whole page with room to spare. The
-        // number was 1400 while the page had four groups; the Music
+        // number was 1400 while the page had four groups; a later
         // section pushed it past that, and a height picked to be "surely
         // enough" quietly turns this test into a second copy of the one
         // above. So the window is sized from the content instead, and
         // the test asserts the rule rather than a number.
-        var page = make(900, 1400);
+        var page = make(900, 1400, "system");
         var scroll = findChild(page, "settingsScroll");
         wait(50);
         page.height = scroll.contentHeight + 200;
@@ -443,61 +456,74 @@ TestCase {
         if (!screenshotDir) {
             skip("SEABASS_SCREENSHOT_DIR not set");
         }
-        var page = make(700, 520);
+        // Every category at the app's own size and in narrow windows. In a
+        // window of their own: the test's is smaller, and an item wider
+        // than its window is clipped by it.
+        settings.experimentalFeaturesEnabled = true;
+        for (const size of [{w: 1100, h: 720}, {w: 700, h: 520}, {w: 500, h: 600}, {w: 400, h: 600}]) {
+            const window = createTemporaryObject(windowComponent, testCase, {width: size.w, height: size.h});
+            tryVerify(() => window.visible && window.contentItem.width === size.w, 5000);
+            const page = window.page;
+            for (const category of ["display", "cuesAndGrids", "analysis", "system"]) {
+                PreferencesCategories.last = category;
+                verify(waitForPolish(window), "laid out");
+                wait(100);
+                grabImage(window.contentItem).save(screenshotDir + "/AppSettingsPage-" + size.w + "-" + category + ".png");
+                const scroll = findChild(page, "settingsScroll");
+                if (scroll.interactive) {
+                    scroll.contentY = scroll.contentHeight - scroll.height;
+                    wait(100);
+                    grabImage(window.contentItem).save(screenshotDir + "/AppSettingsPage-" + size.w + "-" + category
+                                                       + "-bottom.png");
+                }
+            }
+        }
+        // The list with the focus and a changed category marked.
+        const marked = make(900, 700, "display");
+        settings.showPlayCount = !settings.showPlayCount;
         wait(100);
-        grabImage(page).save(screenshotDir + "/AppSettingsPage.png");
-        // And once wide enough for the cap to show. 900 rather than
-        // something larger: this TestCase's own window is 900 across,
-        // and an item wider than the window is clipped by it, so a
-        // 1600-wide grab would show the left two thirds of a centred
-        // column and look like a column pushed right.
-        const wide = make(900, 700);
-        wait(100);
-        grabImage(wide).save(screenshotDir + "/AppSettingsPage-wide.png");
-        // The Music section, which is the one with controls rather than
-        // radio buttons: two spin boxes in a sentence and a checkbox,
-        // each with a "?" beside it. Whether that row still reads as a
-        // sentence at this width is not something an assertion can say.
-        var scroll = findChild(page, "settingsScroll");
-        var music = findChild(page, "exactMatchSpin");
-        scroll.contentY = Math.min(scroll.contentHeight - scroll.height,
-                                    Math.max(0, music.mapToItem(scroll.contentItem, 0, 0).y - 80));
-        wait(100);
-        grabImage(page).save(screenshotDir + "/AppSettingsPage-music.png");
-        // And the two help popups open, since their whole job is to be
-        // read and a wall of Markdown that does not wrap, or that is
-        // clipped by the window, looks fine in the source either way.
-        var helpButtons = [];
+        grabImage(marked).save(screenshotDir + "/AppSettingsPage-changed.png");
+        settings.showPlayCount = !settings.showPlayCount;
+        // And the help popups open, since their whole job is to be read and
+        // a wall of Markdown that does not wrap, or that is clipped by the
+        // window, looks fine in the source either way.
+        show(marked, "cuesAndGrids");
+        const helpButtons = [];
         function collectHelp(item) {
-            for (var i = 0; i < item.children.length; ++i) {
-                var child = item.children[i];
-                if (child.explanationTitle !== undefined) {
+            for (const child of item.children) {
+                if (child.explanationTitle !== undefined && child.visible) {
                     helpButtons.push(child);
                 }
                 collectHelp(child);
             }
         }
-        collectHelp(page);
-        for (var h = 0; h < helpButtons.length; ++h) {
+        collectHelp(marked);
+        verify(helpButtons.length > 0);
+        for (let h = 0; h < helpButtons.length; ++h) {
             // clicked() rather than mouseClick(): the buttons sit inside
-            // a Flickable, which takes the press for a drag, and a
-            // synthetic click on one of them opened nothing at all.
+            // a Flickable, which takes the press for a drag.
             helpButtons[h].clicked();
             wait(200);
-            // The whole window, not the page: a Popup is parented to
-            // the window's overlay, so grabbing the page returns the
-            // page with the popup neatly absent -- a screenshot that
-            // proves nothing while looking like it did.
+            // The whole window, not the page: a Popup is parented to the
+            // window's overlay, so grabbing the page leaves it out.
             grabImage(testCase).save(screenshotDir + "/AppSettingsPage-help-" + h + ".png");
             keyClick(Qt.Key_Escape);
             wait(100);
         }
-        // The bottom too: the groups that used to be unreachable, and the
-        // long backup path that used to run off the right edge, are both
-        // down there and neither shows in a top-of-page shot.
-        scroll.contentY = scroll.contentHeight - scroll.height;
-        wait(100);
-        grabImage(page).save(screenshotDir + "/AppSettingsPage-bottom.png");
+    }
+    Component {
+        id: windowComponent
+        Window {
+            readonly property alias page: windowPage
+            visible: true
+            color: Theme.background
+            AppSettingsPage {
+                id: windowPage
+                anchors.fill: parent
+                appSettingsController: settings
+                updateChecker: UpdateChecker {}
+            }
+        }
     }
 
     // What the Updates section reads and writes on the real UpdateChecker.
@@ -521,7 +547,7 @@ TestCase {
     // answer is instant, and then what came back.
     function test_check_now_shows_it_is_checking_and_then_the_answer() {
         const checker = fakeUpdateChecker({state: "upToDate", message: "Seabass 0.8.8 is the newest release on any channel."});
-        const page = createTemporaryObject(pageComponent, testCase, {width: 900, height: 700, updateChecker: checker});
+        const page = make(900, 700, "system", checker);
         const button = findChild(page, "checkForUpdatesNow");
         const spinner = findChild(page, "checkForUpdatesSpinner");
         const result = findChild(page, "updateCheckResult");
@@ -553,7 +579,7 @@ TestCase {
         const checker = fakeUpdateChecker({updateAvailable: true, state: "updateAvailable", latestVersion: "0.8.1",
                                            latestChannel: "stable",
                                            message: "Seabass 0.8.1 (stable) is available. You have 0.8.0."});
-        const page = createTemporaryObject(pageComponent, testCase, {width: 900, height: 700, updateChecker: checker});
+        const page = make(900, 700, "system", checker);
         const result = findChild(page, "updateCheckResult");
         verify(result.visible);
         compare(result.text, "Seabass 0.8.1 (stable) is available. You have 0.8.0.");
@@ -564,8 +590,8 @@ TestCase {
         const resultPos = result.mapToItem(page, 0, 0);
         verify(resultPos.y > boxPos.y, "the result follows the checkbox");
         findChild(page, "checkForUpdatesNow").clicked();
-        // Through the page: it holds its own reference to the object.
-        compare(page.updateChecker.calls.indexOf("checkNow") >= 0, true);
+        // Through the category: it holds its own copy of the plain object.
+        compare(page.currentCategory.updateChecker.calls.indexOf("checkNow") >= 0, true);
     }
 
 
@@ -610,8 +636,8 @@ TestCase {
     }
 
     function scrollIntoView(page, item) {
-        // The Updates section is below the fold at this height; bring the
-        // item into view, or the taps land outside the window.
+        // The item may be below the fold at this height; bring it
+        // into view, or the taps land outside the window.
         const scroll = findChild(page, "settingsScroll");
         scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height,
                                                item.mapToItem(scroll.contentItem, 0, 0).y - 100));
@@ -621,8 +647,7 @@ TestCase {
     }
 
     function test_ten_quick_taps_on_the_version_line_reveal_the_testing_checkbox() {
-        const page = createTemporaryObject(pageComponent, testCase,
-            {width: 900, height: 700, updateChecker: createTemporaryObject(stableCheckerComponent, testCase)});
+        const page = make(900, 700, "system", createTemporaryObject(stableCheckerComponent, testCase));
         const checker = page.updateChecker;
         const box = findChild(page, "includeTestingUpdates");
         const dialog = findChild(page, "testingRevealedDialog");
@@ -669,7 +694,7 @@ TestCase {
         // there is no popup either.
         const checker = createTemporaryObject(checkerComponent, testCase);
         checker.forgetTestingChoice();
-        const page = createTemporaryObject(pageComponent, testCase, {width: 900, height: 700, updateChecker: checker});
+        const page = make(900, 700, "system", checker);
         const version = findChild(page, "currentVersionLabel");
         scrollIntoView(page, version);
         for (let i = 0; i < 12; ++i) {
@@ -692,7 +717,7 @@ TestCase {
     function test_the_version_line_is_not_advertised_as_a_switch() {
         const checker = createTemporaryObject(checkerComponent, testCase);
         checker.forgetTestingChoice();
-        const page = createTemporaryObject(pageComponent, testCase, {width: 900, height: 700, updateChecker: checker});
+        const page = make(900, 700, "system", checker);
         const version = findChild(page, "currentVersionLabel");
         // A plain label: no link, no button, nothing that invites a click.
         compare(version.textFormat, Text.AutoText);
@@ -770,5 +795,293 @@ TestCase {
         tryCompare(s.stack, "depth", 1);
         compare(settings.keyNotation, now, "Keep leaves the change in place");
         settings.keyNotation = was;
+    }
+
+    // ---- categories ---------------------------------------------------
+
+    // Every setting Preferences has, the category it is in and the control
+    // that shows it. A control that is left out of its category, or a key
+    // the page forgets to ask about on Escape, fails here.
+    readonly property var everySetting: [
+        {key: "useSystemTheme", category: "display", control: "themeSetting", hidden: true},
+        {key: "keyNotation", category: "display", control: "keyNotationCamelot"},
+        {key: "hideStreamingTracks", category: "display", control: "hideStreamingTracksCheck", box: true},
+        {key: "showPlayCount", category: "display", control: "showPlayCountCheckBox", box: true},
+        {key: "exactMatchSeconds", category: "cuesAndGrids", control: "exactMatchSpin"},
+        {key: "compareAudioSeconds", category: "cuesAndGrids", control: "compareAudioSpin"},
+        {key: "ignoreCuesAtStart", category: "cuesAndGrids", control: "ignoreCuesAtStartCheck", box: true},
+        {key: "correctMp3CueTiming", category: "cuesAndGrids", control: "correctMp3CueTimingCheck", box: true},
+        {key: "copyBeatGridsOnSync", category: "cuesAndGrids", control: "copyBeatGridsOnSyncCheck", box: true},
+        {key: "copyWaveformsOnSync", category: "cuesAndGrids", control: "copyWaveformsOnSyncCheck", box: true},
+        {key: "analysisTempoRange", category: "analysis", control: "analysisTempoRange_70-180"},
+        {key: "analysisPreferWholeBpm", category: "analysis", control: "analysisPreferWholeBpmCheck", box: true},
+        {key: "analysisStaticGridsOnly", category: "analysis", control: "analysisStaticGridsOnlyCheck", box: true},
+        {key: "seabassHomeDirectory", category: "system", control: "seabassHomeValue"},
+        {key: "stickBackupDirectory", category: "system", control: "backupPathLabel"},
+        // Not clicked: its click takes Analysis away (see below for that).
+        {key: "experimentalFeaturesEnabled", category: "system", control: "experimentalFeaturesCheck"},
+        {key: "automatic", category: "system", control: "automaticUpdateCheck", update: true},
+        {key: "includeTesting", category: "system", control: "includeTestingUpdates", update: true},
+        {key: "", category: "system", control: "checkForUpdatesNow"},
+        {key: "", category: "system", control: "anonymizeLibraryButton"},
+    ]
+    // What AppSettingsController keeps that is no business of Preferences.
+    readonly property var keptElsewhere: ["preferredFormat", "waveformZoomBars", "showRemainingTime",
+        "lastPlaylistName", "homeGroup"]
+    readonly property var readOnlyFacts: ["objectName", "analysisTempoRanges", "analysisTempoLowBpm",
+        "analysisTempoHighBpm", "audioComparisonSupported", "exactMatchMaxSeconds", "compareAudioMaxSeconds",
+        "homeGroupKeys", "experimentalBuildSupported"]
+
+    function test_every_setting_is_in_its_category() {
+        settings.experimentalFeaturesEnabled = true;
+        const checker = createTemporaryObject(stableCheckerComponent, testCase, {testingOptionRevealed: true});
+        const page = make(900, 700, "", checker);
+        for (const category of page.categories) {
+            const expected = update => everySetting.filter(
+                s => s.key !== "" && s.category === category.key && (s.update === true) === update).map(s => s.key);
+            compare(Array.from(category.settings).sort().join(), expected(false).sort().join(), category.key);
+            compare(Array.from(category.updateSettings).sort().join(), expected(true).sort().join(), category.key);
+        }
+        // And against the controller itself: a new property is a setting
+        // here, or named above as something else.
+        const known = everySetting.map(s => s.key).concat(keptElsewhere, readOnlyFacts);
+        for (const name in settings) {
+            if (typeof settings[name] !== "function") {
+                verify(known.indexOf(name) >= 0, name + " is in no category of Preferences");
+            }
+        }
+        for (const setting of everySetting) {
+            show(page, setting.category);
+            const control = findChild(page, setting.control);
+            verify(control !== null, setting.control + " exists");
+            if (setting.hidden) {
+                compare(control.visible, false);
+                continue;
+            }
+            compare(control.visible, true, setting.control + " is shown in " + setting.category);
+            verify(control.width > 0 && control.height > 0, setting.control);
+            scrollIntoView(page, control);
+            if (setting.box) {
+                const was = settings[setting.key];
+                mouseClick(control);
+                compare(settings[setting.key], !was, setting.control + " changes " + setting.key);
+                mouseClick(control);
+                compare(settings[setting.key], was);
+            }
+            for (const other of page.categories.filter(c => c.key !== setting.category)) {
+                PreferencesCategories.last = other.key;
+                compare(control.visible, false, setting.control + " is not shown in " + other.key);
+            }
+        }
+    }
+
+    // Four names, and the one place they come from.
+    function test_the_categories_and_the_selected_one() {
+        settings.experimentalFeaturesEnabled = true;
+        const page = make(900, 700);
+        compare(page.categories.map(c => c.title).join(", "), "Display, Cues & Grids, Analysis, System");
+        for (const picked of page.categories) {
+            show(page, picked.key);
+            for (const category of page.categories) {
+                const item = row(page, category.key);
+                const isPicked = category === picked;
+                compare(findChild(item, "preferencesCategoryName").text, category.title);
+                compare(item.Accessible.role, Accessible.ListItem);
+                compare(item.Accessible.name, category.title);
+                compare(item.Accessible.selected, isPicked);
+                // As the selected playlist in Browse Library.
+                compare(item.border.width, isPicked ? 2 : 0);
+                verify(!isPicked || Qt.colorEqual(item.border.color, Theme.accent));
+                compare(category.visible, isPicked, "only the picked one's settings are shown");
+            }
+        }
+    }
+
+    // The question is about all of Preferences: nothing is asked on a
+    // switch, and Reset undoes what was changed in either category.
+    function test_changes_in_two_categories_survive_a_switch_and_reset_together() {
+        settings.showPlayCount = false;
+        settings.ignoreCuesAtStart = true;
+        const s = pushed();
+        const dialog = findChild(s.page, "changedOnLeaveDialog");
+        const mark = category => findChild(row(s.page, category), "preferencesCategoryChanged").visible;
+        verify(!mark("display") && !mark("cuesAndGrids") && !mark("system"), "nothing changed yet");
+        mouseClick(findChild(s.page, "showPlayCountCheckBox"));
+        verify(mark("display") && !mark("cuesAndGrids"), "marked where the change is");
+        show(s.page, "cuesAndGrids");
+        compare(dialog.visible, false, "a switch asks nothing");
+        compare(settings.showPlayCount, true, "and loses nothing");
+        mouseClick(findChild(s.page, "ignoreCuesAtStartCheck"));
+        compare(settings.ignoreCuesAtStart, false);
+        verify(mark("display") && mark("cuesAndGrids") && !mark("system"));
+        show(s.page, "system");
+        compare(dialog.visible, false);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "opened", true);
+        verify(dialog.message.indexOf("2 settings") >= 0, dialog.message);
+        findChild(dialog, "discardButton").clicked();
+        tryCompare(s.stack, "depth", 1);
+        compare(settings.showPlayCount, false, "Reset undoes the one");
+        compare(settings.ignoreCuesAtStart, true, "and the other");
+    }
+
+    // A number still being typed counts as a change too.
+    function test_a_number_being_typed_survives_a_switch() {
+        settings.compareAudioSeconds = 10;
+        settings.exactMatchSeconds = 2;
+        const page = make(900, 700, "cuesAndGrids");
+        const spin = findChild(page, "exactMatchSpin");
+        spin.contentItem.forceActiveFocus();
+        spin.contentItem.selectAll();
+        keyClick(Qt.Key_4);
+        show(page, "display");
+        // Some styles take it as it is typed, the others when the box loses
+        // the focus.
+        compare(settings.exactMatchSeconds, 4, "taken by the switch at the latest");
+        show(page, "cuesAndGrids");
+        compare(spin.value, 4);
+        settings.exactMatchSeconds = 2;
+    }
+
+    function test_analysis_comes_and_goes_with_experimental_features() {
+        if (!settings.experimentalBuildSupported) {
+            skip("a build without experimental features");
+        }
+        const page = make(900, 700, "system");
+        const keys = () => page.categories.map(c => c.key).join();
+        compare(keys(), "display,cuesAndGrids,system");
+        compare(row(page, "analysis"), null);
+        const toggle = findChild(page, "experimentalFeaturesCheck");
+        mouseClick(toggle);
+        compare(keys(), "display,cuesAndGrids,analysis,system");
+        compare(page.currentCategory.key, "system", "the page stays where it was");
+        show(page, "analysis");
+        compare(findChild(page, "analysisTempoRangeSetting").visible, true);
+        show(page, "system");
+        mouseClick(toggle);
+        compare(keys(), "display,cuesAndGrids,system");
+        compare(page.currentCategory.key, "system");
+    }
+
+    // At the app's own size, without scrolling, the box about test versions
+    // above it too.
+    function test_the_experimental_toggle_is_in_view() {
+        const checker = createTemporaryObject(stableCheckerComponent, testCase, {testingOptionRevealed: true});
+        const page = make(1100, 720, "system", checker);
+        const scroll = findChild(page, "settingsScroll");
+        const toggle = findChild(page, "experimentalFeaturesCheck");
+        compare(scroll.contentY, 0);
+        const bottom = toggle.mapToItem(scroll, 0, toggle.height).y;
+        verify(bottom <= scroll.height, "ends at " + bottom + " of " + scroll.height);
+    }
+
+    function test_the_last_category_is_remembered() {
+        settings.experimentalFeaturesEnabled = true;
+        const first = make(900, 700);
+        compare(first.currentCategory.key, "display", "the first one to begin with");
+        show(first, "analysis");
+        first.destroy();
+        const second = make(900, 700);
+        compare(second.currentCategory.key, "analysis", "a new page opens where the last one was");
+        // Gone under an open page, and before the next one opens.
+        settings.experimentalFeaturesEnabled = false;
+        for (const page of [second, make(900, 700)]) {
+            compare(page.currentCategory.key, "display", "Analysis is gone: the first one, not an empty page");
+            compare(findChild(page, "showPlayCountCheckBox").visible, true);
+            verify(row(page, "display").isCurrent);
+        }
+    }
+
+    function test_the_keyboard_changes_the_category() {
+        settings.experimentalFeaturesEnabled = true;
+        const page = make(900, 700);
+        const window = testCase.Window.window;
+        const inList = () => window.activeFocusItem === row(page, page.currentCategory.key);
+        // From the page's own start, Tab until the list has the focus.
+        page.forceActiveFocus();
+        for (let i = 0; i < 10 && !inList(); ++i) {
+            keyClick(Qt.Key_Tab);
+        }
+        verify(inList(), "Tab reaches the list");
+        for (const key of ["cuesAndGrids", "analysis", "system", "system"]) {
+            keyClick(Qt.Key_Down);
+            compare(page.currentCategory.key, key, "Down, and it stops at the last");
+            verify(inList(), "the focus goes along");
+        }
+        for (const key of ["analysis", "cuesAndGrids", "display", "display"]) {
+            keyClick(Qt.Key_Up);
+            compare(page.currentCategory.key, key, "Up, and it stops at the first");
+            verify(inList());
+        }
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Tab);
+        let item = window.activeFocusItem;
+        while (item !== null && item !== page.currentCategory) {
+            item = item.parent;
+        }
+        verify(item !== null, "Tab goes on into the settings of " + page.currentCategory.key);
+        keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+        verify(inList(), "and Shift+Tab back to the category in view");
+    }
+
+    function test_only_the_settings_scroll_and_a_switch_starts_at_the_top() {
+        const page = make(900, 260, "system");
+        const scroll = findChild(page, "settingsScroll");
+        const listY = row(page, "display").mapToItem(page, 0, 0).y;
+        scroll.contentY = scroll.contentHeight - scroll.height;
+        verify(scroll.contentY > 0);
+        compare(row(page, "display").mapToItem(page, 0, 0).y, listY, "the categories stay put");
+        show(page, "cuesAndGrids");
+        verify(scroll.interactive, "also taller than this window");
+        compare(scroll.contentY, 0);
+    }
+
+    // The app sets no minimum size, so down to a window narrower than
+    // anyone works in: nothing past the edge, nothing over anything else.
+    function test_nothing_is_cut_off_or_overlaps_data() {
+        return [1100, 750, 700, 620, 500, 400].map(w => ({tag: "" + w, w: w}));
+    }
+    function test_nothing_is_cut_off_or_overlaps(data) {
+        settings.experimentalFeaturesEnabled = true;
+        const checker = createTemporaryObject(stableCheckerComponent, testCase, {testingOptionRevealed: true,
+            updateAvailable: true, message: "Seabass 0.8.1 (stable) is available. You have 0.8.0."});
+        const page = make(data.w, 600, "", checker);
+        const list = findChild(page, "preferencesCategoryList");
+        const scroll = findChild(page, "settingsScroll");
+        const column = findChild(page, "settingsColumn");
+        const box = item => item.mapToItem(page, 0, 0, item.width, item.height);
+        const apart = (a, b) => a.right <= b.left + 0.5 || b.right <= a.left + 0.5
+            || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+        verify(apart(box(list), box(scroll)), "the list and the settings are apart");
+        const rows = page.categories.map(c => row(page, c.key));
+        for (const item of rows) {
+            verify(box(item).left >= 0 && box(item).right <= page.width, "a whole row");
+            compare(findChild(item, "preferencesCategoryName").truncated, false, "a whole name");
+            for (const other of rows) {
+                verify(item === other || apart(box(item), box(other)), "rows apart");
+            }
+        }
+        // Down to the controls and the texts, not into them.
+        function check(item) {
+            const shown = Array.from(item.children).filter(c => c.visible && c.width > 0 && c.height > 0);
+            for (const child of shown) {
+                const what = (child.objectName || child.text || "" + child) + " in " + page.currentCategory.key;
+                verify(box(child).right <= box(column).right + 0.5,
+                       what + " ends at " + box(child).right + ", the column at " + box(column).right);
+                // A text too long for its width is drawn past it.
+                verify(child.contentWidth === undefined || child.contentWidth <= child.width + 1,
+                       what + " is drawn " + child.contentWidth + " wide in " + child.width);
+                for (const other of shown) {
+                    verify(child === other || apart(box(child), box(other)), what + " overlaps " + (other.text || other));
+                }
+                if (child.text === undefined && child.value === undefined && child.keyName === undefined) {
+                    check(child);
+                }
+            }
+        }
+        for (const category of page.categories) {
+            show(page, category.key);
+            check(category);
+        }
     }
 }

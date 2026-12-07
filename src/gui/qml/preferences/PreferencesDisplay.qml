@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import SeabassGui
+
+// Preferences: what Seabass shows, and how.
+PreferencesCategory {
+    id: root
+    key: "display"
+    title: PreferencesCategories.display
+    settings: ["useSystemTheme", "keyNotation", "hideStreamingTracks", "showPlayCount"]
+
+    // Not offered for now: "Match System Theme" is broken (the
+    // Material palette it switches to does not carry the app's own
+    // colours through), so the choice is hidden rather than handed
+    // to someone who cannot make it work. The code stays for when
+    // it does; AppSettingsController stops applying the stored
+    // value meanwhile.
+    ColumnLayout {
+        objectName: "themeSetting"
+        visible: false
+        spacing: Theme.scaled(6)
+        Subtitle { text: "Theme" }
+        ButtonGroup { id: themeGroup }
+        RadioButton {
+            Layout.leftMargin: root.settingIndent
+            text: "Dark"
+            ButtonGroup.group: themeGroup
+            checked: !root.appSettingsController.useSystemTheme
+            onCheckedChanged: if (checked) root.appSettingsController.useSystemTheme = false
+        }
+        RadioButton {
+            Layout.leftMargin: root.settingIndent
+            text: "Match System Theme"
+            ButtonGroup.group: themeGroup
+            checked: root.appSettingsController.useSystemTheme
+            onCheckedChanged: if (checked) root.appSettingsController.useSystemTheme = true
+        }
+    }
+
+    ColumnLayout {
+        spacing: Theme.scaled(6)
+        // Explanation lives in a tooltip (hover either radio button)
+        // rather than as a permanent line of text below -- it's
+        // background detail worth having on hand, not something that
+        // needs to compete for space with the setting itself.
+        readonly property string keyNotationExplanation:
+            "Applies to every key badge in Browse Library and Library Statistics. Either way, the "
+            + "badge's color always comes from the same underlying Camelot wheel position; only the "
+            + "printed label changes."
+        Subtitle { text: "Musical key notation" }
+        ButtonGroup { id: keyNotationGroup }
+        RadioButton {
+            Layout.leftMargin: root.settingIndent
+            objectName: "keyNotationCamelot"
+            text: "Camelot (e.g. 6A)"
+            ButtonGroup.group: keyNotationGroup
+            checked: root.appSettingsController.keyNotation !== "traditional"
+            onCheckedChanged: if (checked) root.appSettingsController.keyNotation = "camelot"
+            ToolTip.visible: hovered
+            ToolTip.text: parent.keyNotationExplanation
+        }
+        RadioButton {
+            Layout.leftMargin: root.settingIndent
+            text: "Traditional (e.g. F♯m)"
+            ButtonGroup.group: keyNotationGroup
+            checked: root.appSettingsController.keyNotation === "traditional"
+            onCheckedChanged: if (checked) root.appSettingsController.keyNotation = "traditional"
+            ToolTip.visible: hovered
+            ToolTip.text: parent.keyNotationExplanation
+        }
+        // Live preview, not just a description -- the two notations
+        // read differently enough (a color-coded wheel position vs.
+        // an actual note name) that seeing one example update as you
+        // switch is clearer than describing the difference in text.
+        RowLayout {
+            Layout.leftMargin: root.settingIndent
+            spacing: Theme.scaled(8)
+            Label { text: "Preview:"; color: Theme.textMuted }
+            KeyBadge {
+                keyName: "F#m"
+                notation: root.appSettingsController.keyNotation
+            }
+        }
+    }
+
+    ColumnLayout {
+        spacing: Theme.scaled(6)
+        Subtitle { text: "Streaming tracks" }
+        SeabassCheckBox {
+            Layout.leftMargin: root.settingIndent
+            objectName: "hideStreamingTracksCheck"
+            text: "Hide tracks from streaming services"
+            checked: root.appSettingsController.hideStreamingTracks
+            onToggled: root.appSettingsController.hideStreamingTracks = checked
+            ToolTip.visible: hovered
+            // What the setting does, first. That Seabass never
+            // touches these tracks either way is reassurance, not
+            // instruction, so it is one clause at the end.
+            ToolTip.text: "Whether streaming tracks (TIDAL and similar) appear in Browse Library. "
+                + "They have no file on the stick, so nothing else is affected."
+        }
+    }
+
+    // Off by default (Sebastian, 2026-10-16): the column was
+    // seldom what anyone looked for, and its numbers seldom right.
+    ColumnLayout {
+        spacing: Theme.scaled(6)
+        Subtitle { text: "Play count" }
+        SeabassCheckBox {
+            objectName: "showPlayCountCheckBox"
+            Layout.leftMargin: root.settingIndent
+            text: "Show play count (may be inaccurate)"
+            checked: root.appSettingsController.showPlayCount
+            onToggled: root.appSettingsController.showPlayCount = checked
+        }
+        Label {
+            Layout.leftMargin: root.settingIndent
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+            text: "A Plays column in Browse Library. Each player counts plays its own way, and the "
+                + "counters on a stick are not kept in step, so the number is a rough guide at best."
+        }
+    }
+}

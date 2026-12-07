@@ -998,7 +998,7 @@ and gives the grid, its tempo as one number, the key and the waveform.
   away, 57 the parallel key, 7 the relative, 110 something else.
 - **The tempo range** is a setting (`music/analysisTempoRange`, four
   ranges, 70 to 180 when nothing is set), in Preferences under
-  Experimental. So are the preference for a whole BPM and
+  Analysis (with experimental features on). So are the preference for a whole BPM and
   only static grids (below), both off.
 
 **Nothing is lost on the way to the stick.** The 751 tracks of the
@@ -1931,7 +1931,7 @@ looked at again here.
 
 By ear the rule is no clear gain, so it is a setting
 (`music/analysisPreferWholeBpm`, `TempoRange::preferWholeBpm`), in
-Preferences under Experimental, and off unless someone turns it on. With
+Preferences under Analysis, and off unless someone turns it on. With
 it off every grid is what it was: GridRevision stays 6. Blind, with and
 without the rule, on 21 of the tracks it changes: the rule's grid 5, the
 grid without it 4, both 1, neither 2 (7 could not be told, 2 not

@@ -1579,7 +1579,7 @@ void testAnalysisGridsOnly()
            == QStringLiteral("Analysis left alone: 3 tracks left for the player to analyse, one track whose beat "
                              "grid or waveform on Engine differs from rekordbox's, a conflict for you to answer. "
                              "4 tracks were written to Engine without rekordbox's waveform, because copying "
-                             "waveforms is off in Preferences, under Music."));
+                             "waveforms is off in Preferences, under Cues & Grids."));
     std::cout << "analysis grids only: B01 asked and left, the 3 new rows left for the player OK\n";
 }
 
@@ -1690,10 +1690,10 @@ void testAnalysisOff()
         std::cout << "  page: \"" << run.offNote.toStdString() << "\"\n";
         assert(run.offNote
                == QStringLiteral("4 tracks this sync writes to Engine get no beat grid or waveform from rekordbox, "
-                                 "because copying beat grids and waveforms is off in Preferences, under Music."));
+                                 "because copying beat grids and waveforms is off in Preferences, under Cues & Grids."));
         assert(run.summary.value("notes").toString()
                == QStringLiteral("4 tracks were written to Engine without rekordbox's beat grid and waveform, "
-                                 "because copying beat grids and waveforms is off in Preferences, under Music."));
+                                 "because copying beat grids and waveforms is off in Preferences, under Cues & Grids."));
         off = stateOf(run.stick);
     }
     // Staged with both off, then switched on before the save: the staged
@@ -1724,10 +1724,10 @@ void testAnalysisOff()
         std::cout << "  page: \"" << run.offNote.toStdString() << "\"\n";
         assert(run.offNote
                == QStringLiteral("4 tracks this sync writes to Engine get no waveform from rekordbox, because "
-                                 "copying waveforms is off in Preferences, under Music."));
+                                 "copying waveforms is off in Preferences, under Cues & Grids."));
         assert(run.summary.value("notes").toString().endsWith(
             QStringLiteral("4 tracks were written to Engine without rekordbox's waveform, because copying "
-                           "waveforms is off in Preferences, under Music.")));
+                           "waveforms is off in Preferences, under Cues & Grids.")));
     }
     // Both switches stored on, Experimental off: the switches have no
     // effect (SyncAnalysisPolicy reads both off), the same save again.

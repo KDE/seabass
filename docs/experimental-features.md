@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # Experimental features
 
 Features gated behind `AppSettingsController::experimentalFeaturesEnabled`
-(Preferences → More settings → "Enable experimental features"). On by
+(Preferences → System → "Enable experimental features"). On by
 default on master and on the release train (`Seabass/X.Y`) alike: the test
 releases of a train ship with it on, so testers see what is being built
 (Sebastian, 2026-11-23), and 1.0 shipped with it on as well. Nothing turns
@@ -642,7 +642,7 @@ from day one.
   bug report (`AnonymizeLibraryPage.qml`, the same code as
   `seabass-cli anonymize`, which never had a gate). A maintainer tool,
   not a per-stick card: "Export Anonymized Library for Testing…" at the
-  end of Preferences → More settings, under the experimental toggle, in
+  end of Preferences → System, under the experimental toggle, in
   every build (the section used to be compiled out with the toggle).
   Still owed: nothing records the page itself run against a real stick;
   the committed fixture (`tests/fixtures/anonymized_library/`) was made

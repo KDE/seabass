@@ -959,7 +959,7 @@ std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut)
 SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
                             std::chrono::system_clock::time_point /*mtimeB*/)
 {
-    // Preferences -> Music -> "Ignore cues at 0:00": a cue the preference
+    // Preferences -> "Ignore cues at 0:00": a cue the preference
     // ignores is not part of a sync. It is not compared, so a track whose
     // only difference is such a cue is consistent; it is not copied; and
     // because every write replaces a track's whole cue set, it is not kept

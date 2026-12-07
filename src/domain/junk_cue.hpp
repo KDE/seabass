@@ -63,7 +63,7 @@ struct JunkCueIssue
 // stray press never does. Shared by the finder and the remover so the
 // two cannot disagree.
 //
-// Preferences -> Music -> "Ignore cues at 0:00" turns the first-second
+// Preferences -> "Ignore cues at 0:00" turns the first-second
 // rule off for a DJ who does keep a "track start" pad, in which case
 // nothing here is junk except a cue at a negative position -- that one
 // is a "no cue set" sentinel read as a position and points nowhere at

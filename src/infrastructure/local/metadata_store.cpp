@@ -152,7 +152,7 @@ std::string stickRelativePath(const std::string &filePath, const fs::path &stick
 // real" rule matchTracks uses. A zero duration means unreadable, not a
 // zero-length track, and gating on it would split one track into two
 // rows the moment one catalog failed to report a length.
-// Preferences -> Music sets this, but never upwards -- see
+// Preferences sets this, but never upwards -- see
 // MatchingPolicy::backupIdentitySeconds().
 
 // "2026-09-11T21:55:00Z" as seconds since the epoch, 0 for anything

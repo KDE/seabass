@@ -208,6 +208,12 @@ set(SEABASS_GUI_QML_FILES
     qml/TrackTimeLabel.qml
     qml/SettingsPage.qml
     qml/AppSettingsPage.qml
+    qml/preferences/PreferencesCategory.qml
+    qml/preferences/PreferencesCategoryList.qml
+    qml/preferences/PreferencesDisplay.qml
+    qml/preferences/PreferencesCuesAndGrids.qml
+    qml/preferences/PreferencesAnalysis.qml
+    qml/preferences/PreferencesSystem.qml
     qml/AnonymizeLibraryPage.qml
     qml/UsbStickIcon.qml
     qml/StickWriteWarning.qml
@@ -401,6 +407,8 @@ set(SEABASS_GUI_SOURCES
     edit/edit_session_registry.cpp
     edit/direct_write_hold.hpp
     edit/direct_write_hold.cpp
+    preferences_categories.hpp
+    preferences_category_names.hpp
     system_font_metrics.hpp
     system_font_metrics.cpp
     library_access.hpp

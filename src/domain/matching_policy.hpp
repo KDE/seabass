@@ -9,7 +9,7 @@ namespace seabass::domain
 
 // The three numbers that decide whether two rows describe the same
 // recording, and whether a cue at the very start of a track counts as
-// one a DJ placed. Preferences, under "Music", writes them.
+// one a DJ placed. Preferences writes them.
 //
 // A process-wide value rather than a parameter, for the same reason
 // paths::setLocalRootOverride() is one: the settings that reach the

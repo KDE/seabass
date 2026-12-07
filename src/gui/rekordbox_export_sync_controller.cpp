@@ -41,6 +41,7 @@
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/preferences_category_names.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_path.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -847,8 +848,9 @@ QString tracksThisSyncWrites(int tracks)
 QString analysisOffPageNote(int tracks, bool grids, bool waveforms)
 {
     return tracksThisSyncWrites(tracks)
-        + QStringLiteral(" no %1 from rekordbox, because %2 is off in Preferences, under Music.")
-              .arg(partsInWords(grids, waveforms, QStringLiteral("or")), copyingInWords(grids, waveforms));
+        + QStringLiteral(" no %1 from rekordbox, because %2 is off in Preferences, under %3.")
+              .arg(partsInWords(grids, waveforms, QStringLiteral("or")), copyingInWords(grids, waveforms),
+                   QLatin1String(PreferencesCuesAndGridsName));
 }
 
 // On the page, once a part left out when staged has been switched on: the
@@ -876,8 +878,9 @@ QString tracksWereWritten(int tracks)
 QString analysisOffSummaryNote(int tracks, bool grids, bool waveforms)
 {
     return tracksWereWritten(tracks)
-        + QStringLiteral(" written to Engine without rekordbox's %1, because %2 is off in Preferences, under Music.")
-              .arg(partsInWords(grids, waveforms, QStringLiteral("and")), copyingInWords(grids, waveforms));
+        + QStringLiteral(" written to Engine without rekordbox's %1, because %2 is off in Preferences, under %3.")
+              .arg(partsInWords(grids, waveforms, QStringLiteral("and")), copyingInWords(grids, waveforms),
+                   QLatin1String(PreferencesCuesAndGridsName));
 }
 
 QString analysisSwitchedOnSummaryNote(int tracks, bool grids, bool waveforms)

@@ -146,14 +146,12 @@ TestCase {
         }
     }
 
-    // Centred the way Preferences is: the settings column stops at a
-    // maximum width and sits in the middle of a wide window, with the
-    // scroll view still spanning the window so its bar stays on the
-    // edge. It used to fill the window, so on a wide one every control
-    // sat far left under the breadcrumb with the rest of the page empty,
-    // while Preferences, one click away, stood in the middle. Same
-    // measurement as tst_AppSettingsPage's, against the same idiom.
-    function test_aWideWindowCapsTheColumnAndCentresItLikePreferences() {
+    // The settings column stops at a maximum width and sits in the middle
+    // of a wide window, with the scroll view still spanning the window so
+    // its bar stays on the edge. It used to fill the window, so on a wide
+    // one every control sat far left under the breadcrumb with the rest of
+    // the page empty.
+    function test_aWideWindowCapsTheColumnAndCentresIt() {
         const page = makeLoaded({width: 1600, height: 780});
         const scroll = findChild(page, "settingsScroll");
         const column = findChild(page, "settingsColumn");

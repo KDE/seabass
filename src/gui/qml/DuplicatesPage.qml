@@ -312,12 +312,12 @@ Page {
                                       + "than " + audioWindow + " seconds, both files are decoded, the silence "
                                       + "at each end is measured, and the length of the music between them is "
                                       + "compared instead of the stored numbers. Both windows are yours to "
-                                      + "set, under Preferences, Music.\n\n"
+                                      + "set, under Preferences, " + PreferencesCategories.cuesAndGrids + ".\n\n"
                                     : "## When the lengths nearly agree\n"
                                       + "Seabass can decode two files whose lengths are close but not close "
                                       + "enough, measure the silence at each end, and compare the length of "
                                       + "the music itself. That is off right now. Turn it on under "
-                                      + "Preferences, Music.\n\n")
+                                      + "Preferences, " + PreferencesCategories.cuesAndGrids + ".\n\n")
                                 + "## Nothing here is the only way\n"
                                 + "Whatever this page finds or misses, two tracks can always be merged by "
                                 + "hand: open Browse Library, use the **Merge** button on a track, and pick "

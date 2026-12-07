@@ -33,7 +33,7 @@ class AppSettingsController : public QObject
     Q_PROPERTY(bool showRemainingTime READ showRemainingTime WRITE setShowRemainingTime NOTIFY
                    showRemainingTimeChanged)
     Q_PROPERTY(QString keyNotation READ keyNotation WRITE setKeyNotation NOTIFY keyNotationChanged)
-    // The three "Music" preferences. They are not read from here by the
+    // The matching and cue preferences. They are not read from here by the
     // code that acts on them: each setter pushes the trio into
     // domain::MatchingPolicy, which is what the Qt-free layers read --
     // same shape as seabassHomeDirectory pushing into
@@ -47,7 +47,7 @@ class AppSettingsController : public QObject
                    ignoreCuesAtStartChanged)
     Q_PROPERTY(bool correctMp3CueTiming READ correctMp3CueTiming WRITE setCorrectMp3CueTiming NOTIFY
                    correctMp3CueTimingChanged)
-    // The two "Beat grids and waveforms" preferences, under "Music": the
+    // The two "Beat grids and waveforms" preferences: the
     // same shape, pushed into application::SyncAnalysisPolicy with the
     // experimental gate, which Sync after Rekordbox Export and Sync Cue
     // Points read when they stage a save and Create Engine Library when it

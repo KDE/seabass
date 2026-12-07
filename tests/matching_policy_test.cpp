@@ -72,7 +72,7 @@ public:
 
 int main()
 {
-    // The other two settings under "Music": whether a sync copies
+    // The other two settings beside these: whether a sync copies
     // rekordbox's beat grids and waveforms to Engine. On unless set
     // (Sebastian, 2026-11-30, #178), each its own, and reset() puts both
     // back on, with the experimental gate closed.

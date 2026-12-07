@@ -10,7 +10,7 @@ namespace seabass::application
 // Whether a sync that writes rekordbox's tracks into the Engine library
 // also copies rekordbox's beat grid and waveform onto the tracks it
 // writes (the Beat Grids & Waveforms page's copy, run inside the sync's
-// own save). Preferences, under "Music", writes them; Sync after
+// own save). Preferences writes them; Sync after
 // Rekordbox Export and Sync Cue Points read them when they stage a save,
 // Create Engine Library when it starts. Both on by default (Sebastian,
 // 2026-11-30, #178; off from 2026-11-19 until then).

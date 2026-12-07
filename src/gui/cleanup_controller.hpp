@@ -250,7 +250,7 @@ struct CleanupTaskResult
     application::MeasuredFileSizes sizes;
 
     // How many audio files this scan decoded in order to compare where
-    // their music starts and stops (Preferences -> Music, "Same
+    // their music starts and stops (Preferences, "Same
     // duration within N sec will compare audio"). Zero when no pair was
     // in doubt, when the setting leaves no window to be in doubt in, or
     // when the answers were all already cached on the stick.

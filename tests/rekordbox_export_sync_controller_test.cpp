@@ -2940,7 +2940,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
     };
     const QString stagedThree = QStringLiteral("3 tracks this sync writes to Engine get no beat grid or waveform "
                                                "from rekordbox, because copying beat grids and waveforms is off in "
-                                               "Preferences, under Music.");
+                                               "Preferences, under Cues & Grids.");
 
     // A skip is not counted.
     {
@@ -2964,7 +2964,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
             assert(controller.analysisOffNote()
                    == QStringLiteral("2 tracks this sync writes to Engine get no beat grid or waveform from "
                                      "rekordbox, because copying beat grids and waveforms is off in Preferences, "
-                                     "under Music."));
+                                     "under Cues & Grids."));
             controller.stageSelected();
             assert(controller.errorMessage().isEmpty());
             assert(controller.analysisOffNote() == stagedThree && "staged again, three");
@@ -2976,7 +2976,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
                == QStringLiteral("Copying beat grids was switched on after this was staged: stage again for the 3 "
                                  "tracks this sync writes to Engine to get rekordbox's beat grids. 3 tracks this "
                                  "sync writes to Engine get no waveform from rekordbox, because copying waveforms is "
-                                 "off in Preferences, under Music."));
+                                 "off in Preferences, under Cues & Grids."));
         SyncAnalysisPolicy::set(false, false);
         assert(testing::sqlExec(stick.db, "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 14) WHERE "
                                           "trackId = " + engineIds[0] + ";"));
@@ -2987,7 +2987,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
         assert(summary.value("error").toString().isEmpty() && summary.value("skipped").toInt() == 1);
         assert(notes.contains(QStringLiteral("2 tracks were written to Engine without rekordbox's beat grid and "
                                              "waveform, because copying beat grids and waveforms is off in "
-                                             "Preferences, under Music.")));
+                                             "Preferences, under Cues & Grids.")));
         assert(!notes.contains(QStringLiteral("3 tracks were written")));
         assert(controller.analysisOffNote().isEmpty() && "nothing of the save left staged");
     }
@@ -3022,10 +3022,10 @@ void testAnalysisOffSaid(const fs::path &fixture)
         assert(summary.value("written").toInt() == 1);
         assert(notes.contains(QStringLiteral("One track was written to Engine without rekordbox's beat grid and "
                                              "waveform, because copying beat grids and waveforms is off in "
-                                             "Preferences, under Music.")));
+                                             "Preferences, under Cues & Grids.")));
         assert(controller.analysisOffNote()
                == QStringLiteral("2 tracks this sync writes to Engine get no beat grid or waveform from rekordbox, "
-                                 "because copying beat grids and waveforms is off in Preferences, under Music."));
+                                 "because copying beat grids and waveforms is off in Preferences, under Cues & Grids."));
         // Taken back, nothing said; and nothing left staged for the cases
         // after this one.
         controller.unstageAll();

@@ -99,7 +99,7 @@ struct DuplicatesTaskResult
 
     // What the scan did about pairs whose stored lengths nearly agreed
     // -- see CleanupTaskResult's own copies of these three, and
-    // Preferences -> Music. Reported here too because this page groups
+    // Preferences. Reported here too because this page groups
     // by the same rule and decodes the same files; a scan that took a
     // minute longer with nothing said about it is the shape of quiet
     // behaviour this project keeps finding.

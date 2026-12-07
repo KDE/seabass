@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # The Music preferences, and what they reach
 
-Three settings under *Preferences -> Music* decide what Seabass treats as
+Three settings under *Preferences -> Cues & Grids* decide what Seabass treats as
 the same recording, and what it treats as a cue. They are the first
 preferences in this app that reach past the GUI into the layers that read
 and write libraries, so this is a note on how they get there and what
