@@ -158,6 +158,13 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     case RestoreSummary::Status::Cancelled: outcome.status = CloneStickOutcome::Status::Cancelled; break;
     case RestoreSummary::Status::Failed: outcome.status = CloneStickOutcome::Status::RestoreFailed; break;
     }
+    if (backup.keptUnseen > 0) {
+        outcome.restore.warnings.push_back(
+            "Part of the source stick could not be read, so what is there was copied from its last backup.");
+        if (outcome.status == CloneStickOutcome::Status::Cloned) {
+            outcome.status = CloneStickOutcome::Status::ClonedWithProblems;
+        }
+    }
     return outcome;
 }
 

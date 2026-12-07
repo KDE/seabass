@@ -1,0 +1,286 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// A stick, or a folder on it, that cannot be read is not a stick whose
+// files were deleted: the backup keeps them (#249).
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <set>
+#include <string>
+
+#include <sqlite3.h>
+
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/clone_stick.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::application;
+using namespace seabass::infrastructure::stick_backup;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failures = 0;
+
+// Every case runs, so a failure says which ones.
+void expect(bool ok, const std::string &what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+    failures += ok ? 0 : 1;
+}
+
+void writeFile(const fs::path &path, const std::string &content)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << content;
+}
+
+std::string readFile(const fs::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void runSql(const fs::path &path, const char *sql)
+{
+    fs::create_directories(path.parent_path());
+    sqlite3 *db = nullptr;
+    int rc = sqlite3_open(seabass::pathToUtf8(path).c_str(), &db);
+    assert(rc == SQLITE_OK);
+    rc = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+    assert(rc == SQLITE_OK);
+    sqlite3_close(db);
+}
+
+BackupManifest manifestOf(const fs::path &archivePath)
+{
+    PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+    const auto reader = Zip64Reader::tryOpen(file);
+    assert(reader);
+    const auto manifest = BackupManifest::parse(reader->readEntryToString(*reader->findEntry(ManifestEntryName)));
+    assert(manifest);
+    return *manifest;
+}
+
+struct Fixture
+{
+    fs::path root = seabass::testing::scratchRoot() / "backup-unreadable-stick";
+    fs::path stick = root / "stick";
+    fs::path archive = root / "backups" / "STICK.zip";
+    fs::path db = stick / "Engine Library" / "Database2" / "m.db";
+    BackupStickOptions options;
+
+    Fixture()
+    {
+        fs::remove_all(root);
+        writeFile(stick / "Contents" / "Album" / "a.mp3", std::string(9'000, 'a'));
+        writeFile(stick / "Contents" / "Album" / "b.mp3", std::string(8'000, 'b'));
+        writeFile(stick / "Contents" / "Albums.txt", "beside it");
+        writeFile(stick / "Contents" / "Other" / "c.mp3", std::string(7'000, 'c'));
+        runSql(db, "CREATE TABLE T(x); INSERT INTO T VALUES(1);");
+        options.stickRoot = stick;
+        options.archivePath = archive;
+        options.stickIdentifier = "uuid-STICK";
+        options.stickLabel = "STICK";
+    }
+    ~Fixture()
+    {
+        walkErrorForTesting = nullptr;
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    void backUp()
+    {
+        assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+    }
+    std::set<std::string> paths() const
+    {
+        std::set<std::string> result;
+        for (const ManifestRow &row : manifestOf(archive).rows) {
+            result.insert(row.path);
+        }
+        return result;
+    }
+    const std::string sha(const std::string &path) const
+    {
+        for (const ManifestRow &row : manifestOf(archive).rows) {
+            if (row.path == path) {
+                return std::string(reinterpret_cast<const char *>(row.sha256.data()), row.sha256.size());
+            }
+        }
+        return {};
+    }
+};
+
+void failAt(WalkStep step, const std::string &path)
+{
+    walkErrorForTesting = [step, path](WalkStep s, const std::string &p) {
+        return s == step && p == path ? std::make_error_code(std::errc::io_error) : std::error_code();
+    };
+}
+
+const std::string NotRead = "The stick could not be read, so the backup was not changed.";
+
+void theStickIsGone()
+{
+    Fixture f;
+    f.backUp();
+    const std::string before = readFile(f.archive);
+    fs::rename(f.stick, f.root / "pulled");
+    const BackupStickOutcome outcome = BackupStick::execute(f.options);
+    expect(outcome.status == BackupOutcomeStatus::Failed && outcome.message == NotRead, "the stick is gone: refused, and said");
+    expect(readFile(f.archive) == before, "the stick is gone: the backup is as it was");
+    expect(BackupStick::preview(f.options).error == "The stick could not be read.", "the stick is gone: the preview says so");
+
+    f.options.archivePath = f.root / "new" / "STICK.zip";
+    BackupStick::execute(f.options);
+    expect(!fs::exists(f.root / "new"), "the stick is gone: no new backup is started");
+}
+
+void theStickGoesDuringTheWalk()
+{
+    for (const bool first : {false, true}) {
+        Fixture f;
+        if (!first) {
+            f.backUp();
+        }
+        const std::string before = readFile(f.archive);
+        walkErrorForTesting = [&f](WalkStep step, const std::string &path) {
+            // Nothing reports an error: what is left is just not there.
+            if (step == WalkStep::Open && !path.empty() && fs::exists(f.stick)) {
+                fs::remove_all(f.stick);
+            }
+            return std::error_code();
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        const std::string what = first ? "pulled during the walk, first backup: " : "pulled during the walk: ";
+        expect(outcome.status == BackupOutcomeStatus::Failed && outcome.message == NotRead, what + "refused, and said");
+        expect(first ? fs::is_empty(f.archive.parent_path()) : readFile(f.archive) == before,
+               what + (first ? "nothing is left behind" : "the backup is as it was"));
+    }
+    Fixture f;
+    f.backUp();
+    const std::string before = readFile(f.archive);
+    int listed = 0;
+    walkErrorForTesting = [&listed](WalkStep step, const std::string &path) {
+        return step == WalkStep::List && path.empty() && ++listed == 2 ? std::make_error_code(std::errc::io_error)
+                                                                     : std::error_code();
+    };
+    const BackupStickOutcome outcome = BackupStick::execute(f.options);
+    expect(outcome.message == NotRead && readFile(f.archive) == before, "the root lists only in part: refused");
+}
+
+void aFolderCannotBeRead()
+{
+    struct Case
+    {
+        const char *what;
+        WalkStep step;
+        const char *path;
+    };
+    for (const Case &c : {Case{"a folder will not open", WalkStep::Open, "Contents/Album"},
+                          Case{"a folder will not list", WalkStep::List, "Contents/Album/"},
+                          Case{"a folder cannot be looked at", WalkStep::Look, "Contents/Album"}}) {
+        Fixture f;
+        f.backUp();
+        const std::set<std::string> before = f.paths();
+        fs::remove(f.stick / "Contents" / "Other" / "c.mp3");
+        fs::remove(f.stick / "Contents" / "Albums.txt");
+        writeFile(f.stick / "Contents" / "Other" / "new.mp3", "new");
+        failAt(c.step, c.path);
+        const BackupPreview preview = BackupStick::preview(f.options);
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        std::set<std::string> expected = before;
+        expected.erase("Contents/Other/c.mp3");
+        expected.erase("Contents/Albums.txt");
+        expected.insert("Contents/Other/new.mp3");
+        const std::string what = std::string(c.what) + ": ";
+        expect(f.paths() == expected, what + "its files stay, the rest is updated");
+        expect(preview.removed == 2 && outcome.removed == 2, what + "only what is gone counts as deleted");
+        expect(manifestOf(f.archive).status == BackupStatus::PartialSkipped, what + "not recorded as complete");
+        expect(BackupStick::verify(f.archive, CancellationToken::none()).ok, what + "the backup verifies");
+
+        // Readable again: complete, and what was deleted there goes.
+        walkErrorForTesting = nullptr;
+        fs::remove(f.stick / "Contents" / "Album" / "b.mp3");
+        BackupStick::execute(f.options);
+        expected.erase("Contents/Album/b.mp3");
+        expect(f.paths() == expected && manifestOf(f.archive).status == BackupStatus::Complete,
+               what + "complete once it can be read");
+    }
+}
+
+// A database and its log are one thing: never a new one beside an old one.
+void oneFileOfADatabaseCannotBeRead()
+{
+    const std::string mainDb = "Engine Library/Database2/m.db";
+    Fixture f;
+    // A journal SQLite will not act on, as a file in the backup.
+    writeFile(f.stick / "Engine Library" / "Database2" / "m.db-journal", std::string(512, '\0'));
+    f.backUp();
+    const std::string dbSha = f.sha(mainDb);
+    const std::string journalSha = f.sha(mainDb + "-journal");
+    assert(!dbSha.empty() && !journalSha.empty());
+    fs::remove(f.stick / "Engine Library" / "Database2" / "m.db-journal");
+    runSql(f.db, "INSERT INTO T VALUES(zeroblob(50000));");
+    writeFile(f.stick / "Engine Library" / "Database2" / "m.db-journal", std::string(1024, '\0'));
+    for (const std::string &unreadable : {mainDb, mainDb + "-journal"}) {
+        failAt(WalkStep::Look, unreadable);
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        expect(outcome.keptUnseen == 2 && f.sha(mainDb) == dbSha && f.sha(mainDb + "-journal") == journalSha,
+               unreadable + " cannot be read: the backup keeps the database it had, whole");
+    }
+    walkErrorForTesting = nullptr;
+    BackupStick::execute(f.options);
+    expect(f.sha(mainDb) != dbSha && manifestOf(f.archive).status == BackupStatus::Complete,
+           "both can be read again: the new database is in the backup");
+}
+
+void aCloneSaysSo()
+{
+    Fixture f;
+    f.backUp();
+    CloneStickOptions options;
+    options.backup = f.options;
+    options.targetRoot = f.root / "target";
+    fs::create_directories(options.targetRoot);
+    failAt(WalkStep::Open, "Contents/Album");
+    const CloneStickOutcome outcome = CloneStick::execute(options);
+    expect(fs::exists(options.targetRoot / "Contents" / "Album" / "a.mp3"), "a clone takes the folder from the backup");
+    expect(outcome.status == CloneStickOutcome::Status::ClonedWithProblems && !outcome.restore.warnings.empty(),
+           "a clone says so");
+
+    walkErrorForTesting = nullptr;
+    fs::remove_all(options.targetRoot);
+    fs::create_directories(options.targetRoot);
+    fs::rename(f.stick, f.root / "pulled");
+    const CloneStickOutcome refused = CloneStick::execute(options);
+    expect(!refused.restoreStarted && fs::is_empty(options.targetRoot) && refused.message.find(NotRead) != std::string::npos,
+           "a clone of a stick that is gone: refused, the target is not touched");
+}
+
+}  // namespace
+
+int main()
+{
+    theStickIsGone();
+    theStickGoesDuringTheWalk();
+    aFolderCannotBeRead();
+    oneFileOfADatabaseCannotBeRead();
+    aCloneSaysSo();
+    assert(failures == 0);
+    std::cout << "backup_unreadable_stick_test: ok\n";
+    return failures == 0 ? 0 : 1;
+}

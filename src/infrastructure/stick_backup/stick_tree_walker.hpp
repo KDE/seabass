@@ -6,8 +6,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -29,6 +31,16 @@ struct TreeWalk
     std::vector<std::string> skipped;  // "<path>: <reason>" -- symlinks, unreadable entries
     std::uint64_t totalFileBytes = 0;
     bool cancelled = false;
+    // Set when the stick itself could not be read: its root would not open
+    // or list to the end, or was gone once the walk was over. `entries`
+    // then says nothing about what is on the stick.
+    std::string rootError;
+    // Where the walk could not look, so a path missing from `entries` there
+    // is not known to be gone: "Contents/Album/" for what is below a folder,
+    // "Contents/a.mp3" for that entry and what is below it.
+    std::vector<std::string> unreadable;
+    // Whether `relativePath` is in one of those places.
+    bool couldNotLookAt(std::string_view relativePath) const;
 };
 
 // Names that are never part of a stick's library and are often not even
@@ -42,7 +54,16 @@ bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory);
 // reported and skipped rather than aborting the walk (a stick pulled
 // mid-walk or a permission-denied entry should not take the whole run
 // down). Checks `cancel` periodically.
+//
+// An entry that is gone by the time it is looked at is gone; one that
+// cannot be looked at for any other reason is in TreeWalk::unreadable.
 TreeWalk walkStickTree(const std::filesystem::path &root, application::CancellationToken cancel);
+
+// Test seam, unset in the app: an error to meet at this point of the walk,
+// where a real folder cannot be made to fail on every system. Called with
+// "" for the root.
+enum class WalkStep { Open, List, Look };
+extern std::function<std::error_code(WalkStep step, const std::string &relativePath)> walkErrorForTesting;
 
 // Unix seconds from a std::filesystem timestamp, truncated toward zero.
 std::int64_t toUnixSeconds(std::filesystem::file_time_type time);

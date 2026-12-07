@@ -4088,6 +4088,13 @@ target_include_directories(backup_stick_error_paths_test PRIVATE src)
 target_link_libraries(backup_stick_error_paths_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_stick_error_paths_test COMMAND backup_stick_error_paths_test)
 
+# A stick or a folder that cannot be read is not one whose files were
+# deleted (#249).
+add_executable(backup_unreadable_stick_test tests/backup_unreadable_stick_test.cpp)
+target_link_libraries(backup_unreadable_stick_test PRIVATE seabass_core SQLite::SQLite3)
+target_include_directories(backup_unreadable_stick_test PRIVATE src)
+add_test(NAME backup_unreadable_stick_test COMMAND backup_unreadable_stick_test)
+
 add_executable(backup_archive_concurrent_reader_test tests/backup_archive_concurrent_reader_test.cpp)
 target_link_libraries(backup_archive_concurrent_reader_test PRIVATE seabass_core_testing)
 target_include_directories(backup_archive_concurrent_reader_test PRIVATE src)
