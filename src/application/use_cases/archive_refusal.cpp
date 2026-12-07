@@ -31,6 +31,8 @@ Wording wordingFor(ArchiveAction action)
         return {"updated",
                 " Give this backup another name to start a new one, or put the real file in the backup folder.",
                 " Remove the write protection, or give this backup another name to start a new one."};
+    case ArchiveAction::Delete:
+        return {"deleted", "", " Remove the write protection first if you want to delete it."};
     }
     return {"changed"};
 }

@@ -10,6 +10,7 @@
 #include "application/find_stick_archive.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "application/use_cases/archive_refusal.hpp"
+#include "application/use_cases/manage_stick_backups.hpp"
 #include "gui/stick_backup_paths.hpp"
 #include "gui/future_result.hpp"
 
@@ -608,16 +609,13 @@ void StickBackupController::deleteBackup()
     if (!enterDirectWrite([this] { deleteBackup(); })) {
         return;
     }
-    const fs::path archive = pathFromQString(m_archivePath);
-    std::error_code archiveError;
-    fs::remove(archive, archiveError);
-    // The journal goes too: left behind, the next backup would try to
-    // recover an archive that is no longer there.
-    std::error_code journalError;
-    fs::remove(BackupStick::journalPathFor(archive), journalError);
+    // As Manage Backups deletes one: the archive's own lock, its journal
+    // too, and not a write-protected one or a link.
+    const application::DeleteStickBackupResult result =
+        application::ManageStickBackups::remove(pathFromQString(m_archivePath));
     m_writeHold.release();
-    if (archiveError) {
-        setErrorMessage(QStringLiteral("Could not delete the backup: ") + QString::fromStdString(archiveError.message()));
+    if (result.status != application::DeleteStickBackupResult::Status::Deleted) {
+        setErrorMessage(QString::fromStdString(result.message));
         emit actionFeedback(m_errorMessage, true);
     } else {
         setErrorMessage({});

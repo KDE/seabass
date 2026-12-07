@@ -21,6 +21,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
+#include "application/use_cases/manage_stick_backups.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -291,6 +292,42 @@ void clone()
     std::cout << "clone checked\n";
 }
 
+void deletion()
+{
+    for (const Kind kind : everyKind) {
+        for (const bool beside : {false, true}) {
+            Fixture f(kind, beside);
+            const std::string what = "delete, " + f.label;
+            // A stopped vacuum's leftovers go with a deleted backup, and
+            // stay with one that is not.
+            fs::path leftover = f.archive;
+            leftover += ".vacuuming";
+            writeFile(leftover, "half a copy", 1'700'000'400);
+            const auto before = stateOf(f.root);
+            for (const ManagedStickBackup &row : ManageStickBackups::list(f.archive.parent_path(), {})) {
+                checkRefusal(row.deleteRefusal, f, "deleted", what + ", listed");
+            }
+            const DeleteStickBackupResult result = ManageStickBackups::remove(f.archive);
+            check(result.status == DeleteStickBackupResult::Status::Refused, what + ": the status is Refused");
+            checkRefusal(result.message, f, "deleted", what);
+            checkUntouched(before, f.root, what);
+        }
+    }
+    // A damaged backup is named as one to delete; when Manage Backups will
+    // not, that is said with it.
+    Fixture f(Kind::WriteProtected, false);
+    fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::add);
+    check(ManageStickBackups::list(f.archive.parent_path(), {}).at(0).deleteRefusal.empty(), "a writable one is deletable");
+    writeFile(f.real, "not a zip", 1'700'000'500);
+    const std::string plain = BackupStick::preview(f.options).error;
+    check(plain.ends_with("cannot be recovered."), "damaged and writable: \"" + plain + "\"");
+    fs::permissions(f.real, fs::perms::owner_read);
+    const std::string refused = BackupStick::preview(f.options).error;
+    check(refused.ends_with("Remove the write protection first if you want to delete it."),
+          "damaged and write-protected: \"" + refused + "\"");
+    std::cout << "deletion checked\n";
+}
+
 // What must go on working: a first backup, an update of an ordinary
 // archive, and both, with compaction, inside a linked backup folder.
 void stillDone()
@@ -318,6 +355,7 @@ int main()
     compaction();
     update();
     clone();
+    deletion();
     stillDone();
     if (failures > 0) {
         std::cout << failures << " checks failed\n";

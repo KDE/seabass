@@ -28,6 +28,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -3155,6 +3156,48 @@ public:
         result["fileLinkRefused"] = QString::fromStdString(made.fileLinkRefused);
         result["error"] = QString::fromStdString(made.error);
         result["target"] = seabass::gui::pathToQString(made.kind == "file symlink" ? targetFile : targetFolder / "TARGET.zip");
+        return result;
+    }
+    // A folder holding REAL.zip, a real backup of a small stick with dead
+    // space to reclaim, and a link to it named so that it lists first or
+    // second as the folder happens to: a map of folder, real, link, kind, error.
+    Q_INVOKABLE QVariantMap backupBesideALinkToIt()
+    {
+        namespace fs = std::filesystem;
+        const fs::path root = seabass::testing::scratchRoot() / "seabass_backup_beside_link";
+        const fs::path folder = root / "Backups";
+        const fs::path link = folder / "LINK.zip";
+        QVariantMap result;
+        const QString leftOver = removeLink(seabass::gui::pathToQString(link));
+        if (!leftOver.isEmpty()) {
+            result["error"] = leftOver;
+            return result;
+        }
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        seabass::application::BackupStickOptions options;
+        options.stickRoot = root / "stick";
+        options.archivePath = folder / "REAL.zip";
+        options.stickIdentifier = "uuid-real";
+        options.stickLabel = "REAL";
+        fs::create_directories(options.stickRoot / "Contents");
+        for (const int size : {20'000, 30'000}) {
+            std::ofstream(options.stickRoot / "Contents" / "a.mp3", std::ios::binary) << std::string(size, 'a');
+            const auto outcome = seabass::application::BackupStick::execute(options);
+            if (outcome.status != seabass::application::BackupOutcomeStatus::Complete) {
+                result["error"] = QString::fromStdString("no backup: " + outcome.message);
+                return result;
+            }
+        }
+        result["folder"] = seabass::gui::pathToQString(folder);
+        result["real"] = seabass::gui::pathToQString(options.archivePath);
+        result["link"] = seabass::gui::pathToQString(link);
+        // Where Windows refuses a file link, the fallback is a junction,
+        // which is a folder and so no second row.
+        fs::create_directories(root / "junction target");
+        const auto made = seabass::testing::linkFileOrFolder(options.archivePath, root / "junction target", link);
+        result["kind"] = QString::fromStdString(made.kind);
+        result["error"] = QString::fromStdString(made.error);
         return result;
     }
     // Takes away the link at `path` itself, never what it points at: a

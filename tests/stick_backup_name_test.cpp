@@ -287,6 +287,13 @@ int main(int argc, char **argv)
     assert(sha(a) == aSha);
     std::cout << "ok: a write-protected backup is neither updated nor compacted, and the page says so\n";
 
+    // The damaged-backup dialog's Delete goes by the same rule.
+    controller.deleteBackup();
+    settle(controller, previews);
+    assert(controller.errorMessage().startsWith(QStringLiteral("This backup is write-protected, so it is not deleted.")));
+    assert(sha(a) == aSha);
+    std::cout << "ok: nor is it deleted from this page\n";
+
     // (more #233 cases go here)
     protect(a, false);
 

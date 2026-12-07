@@ -163,8 +163,9 @@ void FullBackupsController::refresh()
             const application::StickBackupDescription &d = backup.description;
             QVariantMap map;
             map["archivePath"] = canonical(pathToQString(d.archivePath));
-            // As listed, a link not resolved: what a vacuum is handed, so
-            // it sees the link and refuses (refusalFor in archive_refusal.hpp).
+            // As listed, a link not resolved: what names the row, and what
+            // a vacuum or a delete is handed, so it sees the link and
+            // refuses (refusalFor in archive_refusal.hpp).
             map["listedPath"] = pathToQString(d.archivePath);
             map["fileName"] = pathToQString(d.archivePath.filename());
             map["error"] = QString::fromStdString(d.error);
@@ -184,6 +185,7 @@ void FullBackupsController::refresh()
             map["vacuumReclaimableBytes"] = static_cast<qlonglong>(backup.vacuumReclaimableBytes);
             map["vacuumSuggested"] = backup.vacuumSuggested;
             map["vacuumRefusal"] = QString::fromStdString(d.vacuumRefusal);
+            map["deleteRefusal"] = QString::fromStdString(backup.deleteRefusal);
             if (!d.error.empty()) {
                 // describe() leaves the size unset for an unreadable file;
                 // it still takes up space, and that is worth saying.
@@ -233,28 +235,28 @@ void FullBackupsController::openChangelog(const QString &archivePath)
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
-void FullBackupsController::deleteBackup(const QString &archivePath)
+void FullBackupsController::deleteBackup(const QString &listedPath)
 {
-    if (archivePath.isEmpty()) {
+    // The path as listed, never resolved: a delete handed the file a link
+    // points to would delete that.
+    if (listedPath.isEmpty()) {
         return;
     }
     if (deleting()) {
-        const QString queued = canonical(archivePath);
-        if (queued != m_deletingPath && !m_deleteQueue.contains(queued)) {
-            m_deleteQueue << queued;
+        if (listedPath != m_deletingPath && !m_deleteQueue.contains(listedPath)) {
+            m_deleteQueue << listedPath;
         }
         return;
     }
-    const QString path = canonical(archivePath);
-    if (isOpen(path)) {
+    if (isOpen(listedPath)) {
         setMessages(QStringLiteral("%1 is open for browsing. Close it on the Home page first.")
-                        .arg(QFileInfo(path).fileName()),
+                        .arg(QFileInfo(listedPath).fileName()),
                     {});
         return;
     }
     setMessages({}, {});
-    m_deletingPath = path;
-    const fs::path archive = pathFromQString(path);
+    m_deletingPath = listedPath;
+    const fs::path archive = pathFromQString(listedPath);
     m_deleteWatcher.setFuture(QtConcurrent::run([archive]() { return application::ManageStickBackups::remove(archive); }));
     emit busyChanged();
 }
@@ -269,7 +271,7 @@ void FullBackupsController::onDeleteFinished()
         setMessages(QStringLiteral("Could not delete the backup: ") + thrown, {});
     } else if (result.status == application::DeleteStickBackupResult::Status::Deleted) {
         setMessages({}, QStringLiteral("Deleted %1.").arg(QFileInfo(path).fileName()));
-        emit backupDeleted(path);
+        emit backupDeleted(canonical(path));
     } else {
         setMessages(QString::fromStdString(result.message), {});
     }
@@ -281,35 +283,32 @@ void FullBackupsController::onDeleteFinished()
     }
 }
 
-void FullBackupsController::vacuumBackup(const QString &archivePath)
+void FullBackupsController::vacuumBackup(const QString &listedPath)
 {
-    if (archivePath.isEmpty() || vacuuming()) {
+    if (listedPath.isEmpty() || vacuuming()) {
         return;
     }
-    const QString path = canonical(archivePath);
-    if (isOpen(path)) {
+    if (isOpen(listedPath)) {
         setMessages(QStringLiteral("%1 is open for browsing. Close it on the Home page first.")
-                        .arg(QFileInfo(path).fileName()),
+                        .arg(QFileInfo(listedPath).fileName()),
                     {});
         return;
     }
-    // The row's own path, link and all: `path` above has every link
-    // resolved, and a vacuum handed that would never see one.
-    QString listedPath = archivePath;
-    for (const QVariant &row : m_backups) {
+    // Matched on the path as listed: a backup and a link to it are two
+    // rows with one resolved path.
+    for (const QVariant &row : std::as_const(m_backups)) {
         const QVariantMap backup = row.toMap();
-        if (backup.value(QStringLiteral("archivePath")).toString() == path) {
+        if (backup.value(QStringLiteral("listedPath")).toString() == listedPath) {
             const QString refusal = backup.value(QStringLiteral("vacuumRefusal")).toString();
             if (!refusal.isEmpty()) {
                 setMessages({}, refusal);
                 return;
             }
-            listedPath = backup.value(QStringLiteral("listedPath")).toString();
             break;
         }
     }
     setMessages({}, {});
-    m_vacuumingPath = path;
+    m_vacuumingPath = listedPath;
     const fs::path archive = pathFromQString(listedPath);
     m_vacuumCancel = application::CancellationToken();
     m_vacuumWatcher.setFuture(QtConcurrent::run([archive, cancel = m_vacuumCancel]() {
@@ -339,7 +338,7 @@ void FullBackupsController::onVacuumFinished()
                                    .arg(QFileInfo(path).fileName())
                                    .arg(humanBytes(result.reclaimedBytes)));
         }
-        emit backupVacuumed(path);
+        emit backupVacuumed(canonical(path));
     } else if (result.status == application::VacuumOutcome::Status::NothingToReclaim) {
         setMessages({}, QStringLiteral("Nothing to reclaim in %1.").arg(QFileInfo(path).fileName()));
     } else if (result.status == application::VacuumOutcome::Status::Refused) {

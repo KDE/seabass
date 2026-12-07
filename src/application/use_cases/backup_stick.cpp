@@ -221,19 +221,23 @@ struct OpenedArchive
         // broken" on its own reads as "you can never back this stick up
         // again". Deleting the archive from Manage Backups is the answer
         // to each, and that page handles unreadable ones specifically.
-        static constexpr const char *WayOut =
+        // Manage Backups does not delete a write-protected one, so that is
+        // said along with it.
+        const std::string deleteRefusal = refusalFor(options.archivePath, ArchiveAction::Delete);
+        const std::string wayOut =
             ". Delete it from Manage Backups and back up again to start a fresh archive; "
-            "this backup's contents cannot be recovered.";
+            "this backup's contents cannot be recovered."
+            + (deleteRefusal.empty() ? std::string() : " " + deleteRefusal);
 
         std::string openError;
         reader = Zip64Reader::tryOpen(*archive, &openError);
         if (!reader) {
-            error = "the existing backup archive is unreadable: " + openError + WayOut;
+            error = "the existing backup archive is unreadable: " + openError + wayOut;
             return false;
         }
         std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);
         if (!manifestIndex) {
-            error = std::string("the existing backup archive has no manifest") + WayOut;
+            error = std::string("the existing backup archive has no manifest") + wayOut;
             return false;
         }
         std::string manifestError;
@@ -243,7 +247,7 @@ struct OpenedArchive
             // the way out says, would throw a whole backup away.
             error = isUnsupportedManifestVersion(manifestError)
                 ? std::string(NewerSeabassBackupMessage)
-                : "the existing backup archive's manifest is damaged: " + manifestError + WayOut;
+                : "the existing backup archive's manifest is damaged: " + manifestError + wayOut;
             return false;
         }
         for (const ManifestRow &row : manifest->rows) {

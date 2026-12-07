@@ -18,6 +18,7 @@ enum class ArchiveAction
     Vacuum,
     Compact,
     Update,
+    Delete,
 };
 
 // Why `action` is not done to the backup at `archivePath`, as a sentence

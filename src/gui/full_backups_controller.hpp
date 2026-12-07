@@ -69,11 +69,12 @@ public:
     QString statusMessage() const { return m_statusMessage; }
 
     Q_INVOKABLE void refresh();
-    Q_INVOKABLE void deleteBackup(const QString &archivePath);
+    // A row is named by its listedPath, here and in vacuumBackup().
+    Q_INVOKABLE void deleteBackup(const QString &listedPath);
     // Compacts the SQLite databases inside the backup (and drops its dead
     // space): a new archive is written and verified before the old one is
     // replaced, so the backup stays valid throughout.
-    Q_INVOKABLE void vacuumBackup(const QString &archivePath);
+    Q_INVOKABLE void vacuumBackup(const QString &listedPath);
     // The same history file as the stick's own Backup page writes, from
     // the same renderer, so the two cannot disagree about one archive.
     Q_INVOKABLE void openChangelog(const QString &archivePath);

@@ -8,6 +8,7 @@
 #include <memory>
 #include <system_error>
 
+#include "application/use_cases/archive_refusal.hpp"
 #include "application/use_cases/vacuum_stick_backup.hpp"
 #include "domain/library_fingerprint.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -55,6 +56,7 @@ std::vector<ManagedStickBackup> ManageStickBackups::list(const fs::path &directo
             backup.vacuumReclaimableBytes = description.vacuumReclaimableBytes;
             backup.vacuumSuggested = description.vacuumSuggested;
         }
+        backup.deleteRefusal = refusalFor(description.archivePath, ArchiveAction::Delete);
         backup.description = std::move(description);
         backups.push_back(std::move(backup));
     }
@@ -68,6 +70,12 @@ std::vector<ManagedStickBackup> ManageStickBackups::list(const fs::path &directo
 DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
 {
     DeleteStickBackupResult result;
+    // Before the lock file is made or anything is removed.
+    result.message = refusalFor(archivePath, ArchiveAction::Delete);
+    if (!result.message.empty()) {
+        result.status = DeleteStickBackupResult::Status::Refused;
+        return result;
+    }
     std::error_code ec;
     if (!fs::is_regular_file(archivePath, ec)) {
         result.message = "The backup " + pathToUtf8(archivePath.filename()) + " is no longer there.";

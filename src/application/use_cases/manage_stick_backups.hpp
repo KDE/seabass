@@ -32,6 +32,9 @@ struct ManagedStickBackup
     // backup or one with nothing to gain.
     std::uint64_t vacuumReclaimableBytes = 0;
     bool vacuumSuggested = false;
+    // Non-empty: this backup is not deleted (see archive_refusal.hpp), and
+    // the sentence says why.
+    std::string deleteRefusal;
 };
 
 struct DeleteStickBackupResult
@@ -40,6 +43,7 @@ struct DeleteStickBackupResult
     {
         Deleted,
         Busy,    // a backup, restore, compaction or vacuum is writing this archive right now
+        Refused, // write-protected, a link, or could not be checked (message says which)
         Failed,  // not there any more, or the filesystem refused
     };
     Status status = Status::Failed;
@@ -63,7 +67,8 @@ public:
     // RestoreStickBackup, CompactStickBackup and VacuumStickBackup hold for
     // their whole run -- so an archive something is still writing is
     // refused, not pulled out from under it, whichever process or window
-    // that is.
+    // that is. A write-protected archive or a link is refused before any of
+    // that (archive_refusal.hpp): pass the path as listed, links and all.
     static DeleteStickBackupResult remove(const std::filesystem::path &archivePath);
 };
 

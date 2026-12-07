@@ -219,7 +219,7 @@ Page {
             + " and should reclaim about " + Theme.humanBytes(confirmVacuumDialog.backup.vacuumReclaimableBytes || 0) + "."
         detailText: "A new archive is written and verified first, and only then replaces the old one, so the backup stays valid throughout. The stick itself is not touched."
         acceptText: "Vacuum"
-        onAccepted: root.controller.vacuumBackup(confirmVacuumDialog.backup.archivePath)
+        onAccepted: root.controller.vacuumBackup(confirmVacuumDialog.backup.listedPath)
     }
 
     MessageDialog {
@@ -239,7 +239,7 @@ Page {
             + ", from this computer."
         detailText: "The stick itself is not touched. Once deleted, the next backup of that stick copies the whole stick again."
         acceptText: "Delete"
-        onAccepted: root.controller.deleteBackup(confirmDeleteDialog.backup.archivePath)
+        onAccepted: root.controller.deleteBackup(confirmDeleteDialog.backup.listedPath)
     }
 
     ColumnLayout {
@@ -408,6 +408,16 @@ Page {
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }
+                        // Readable or not: a write-protected backup, or a
+                        // link, is not deleted from here.
+                        Label {
+                            objectName: "backupDeleteRefusal"
+                            visible: text.length > 0
+                            text: backupRow.modelData.deleteRefusal || ""
+                            color: Theme.warnIcon
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
                         Label {
                             objectName: "backupError"
                             visible: !backupRow.readable
@@ -432,7 +442,7 @@ Page {
                                  && root.controller.vacuuming !== true
                         ToolTip.visible: hovered
                         ToolTip.text: "Open this backup in Browse Library, without unpacking it. Read-only; it also stays on the Home page like a stick."
-                        onClicked: root.browseRequested(backupRow.modelData.archivePath)
+                        onClicked: root.browseRequested(backupRow.modelData.listedPath)
                     }
                     Button {
                         objectName: "historyButton"
@@ -489,7 +499,7 @@ Page {
                         text: "Delete…"
                         icon.source: Theme.iconUrl("edit-delete")
                         enabled: root.controller.deleting !== true && root.controller.vacuuming !== true
-                                 && !backupRow.open
+                                 && !backupRow.open && (backupRow.modelData.deleteRefusal || "").length === 0
                         ToolTip.visible: hovered
                         ToolTip.text: backupRow.open ? "Open for browsing: close it on the Home page first"
                                                      : "Delete this backup from this computer"

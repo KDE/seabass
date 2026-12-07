@@ -41,13 +41,16 @@ TestCase {
 
     function backups() {
         return [
-            {archivePath: "/home/u/Backups/MAIN.zip", fileName: "MAIN.zip", error: "", label: "MAIN", identifier: "uuid-main",
+            {archivePath: "/home/u/Backups/MAIN.zip", listedPath: "/home/u/Backups/MAIN.zip",
+             fileName: "MAIN.zip", error: "", label: "MAIN", identifier: "uuid-main",
              status: "complete", createdAt: daysAgo(3), bytes: 25 * 1024 * 1024 * 1024, entries: 1500,
              trackCount: 1161, playlistCount: 24, isCurrentStick: true},
-            {archivePath: "/home/u/Backups/SPARE.zip", fileName: "SPARE.zip", error: "", label: "SPARE", identifier: "uuid-spare",
+            {archivePath: "/home/u/Backups/SPARE.zip", listedPath: "/home/u/Backups/SPARE.zip",
+             fileName: "SPARE.zip", error: "", label: "SPARE", identifier: "uuid-spare",
              status: "partial-cancelled", createdAt: daysAgo(40), bytes: 3 * 1024 * 1024 * 1024, entries: 200,
              trackCount: -1, playlistCount: -1, isCurrentStick: false},
-            {archivePath: "/home/u/Backups/BROKEN.zip", fileName: "BROKEN.zip", error: "no manifest", label: "", identifier: "",
+            {archivePath: "/home/u/Backups/BROKEN.zip", listedPath: "/home/u/Backups/BROKEN.zip",
+             fileName: "BROKEN.zip", error: "no manifest", label: "", identifier: "",
              status: "complete", createdAt: "", bytes: 1024, entries: 0, trackCount: -1, playlistCount: -1, isCurrentStick: false},
         ];
     }
@@ -156,7 +159,8 @@ TestCase {
     // "TESTRIG_2" twice, with the file name only in a tooltip.
     function test_theFileNameIsTheTitle() {
         var list = backups();
-        list.push({archivePath: "/home/u/Backups/SHAKEDOWN_8.zip", fileName: "SHAKEDOWN_8.zip", error: "",
+        list.push({archivePath: "/home/u/Backups/SHAKEDOWN_8.zip", listedPath: "/home/u/Backups/SHAKEDOWN_8.zip",
+             fileName: "SHAKEDOWN_8.zip", error: "",
                    label: "TESTRIG_2", identifier: "uuid-rig", status: "complete", createdAt: daysAgo(3),
                    bytes: 1300917097, entries: 1200, trackCount: 156, playlistCount: 4, isCurrentStick: false});
         var page = makePage(makeController({backups: list}), {});
@@ -327,14 +331,18 @@ TestCase {
         controller.busyChanged.connect(function() { announced += 1; });
         controller.backupDirectory = made.folder;
         tryVerify(function() { return announced >= 2 && !controller.listing; }, 10000, "the listing lands");
-        let path = link;
         if (made.kind === "file symlink") {
-            // The row's path, the file it points to: the case the
-            // controller must not hand on resolved.
             compare(controller.backups.length, 1);
-            path = controller.backups[0].archivePath;
+            compare(controller.backups[0].listedPath, link);
+            verify(controller.backups[0].archivePath !== link, "listed under the file it points to as well");
+            compare(controller.backups[0].deleteRefusal, "This backup is a link to another file, so it is not deleted.");
         }
-        controller.vacuumBackup(path);
+        controller.deleteBackup(link);
+        tryVerify(function() { return !controller.deleting && !controller.listing; }, 10000);
+        compare(controller.errorMessage, "This backup is a link to another file, so it is not deleted.");
+        verify(controllerFixture.isLink(link), "Delete leaves the link a link");
+        compare(controllerFixture.fileText(made.target), "x", "and what it points to as it was");
+        controller.vacuumBackup(link);
         tryVerify(function() { return !controller.vacuuming; }, 10000);
         compare(controller.statusMessage, "This backup is a link to another file, so it is not vacuumed.",
                 controller.errorMessage);
@@ -343,6 +351,78 @@ TestCase {
         compare(controllerFixture.removeLink(link), "", "the link is taken away");
         verify(!controllerFixture.isLink(link));
         compare(controllerFixture.fileText(made.target), "x", "and not what it points to");
+    }
+
+    // A backup and a link to it in one folder are two rows with one
+    // resolved path: what is asked of either is done to that row.
+    function test_realControllerTellsABackupFromALinkToIt() {
+        const made = controllerFixture.backupBesideALinkToIt();
+        compare(made.error, "");
+        const controller = createTemporaryObject(realControllerComponent, testCase);
+        let announced = 0;
+        controller.busyChanged.connect(function() { announced += 1; });
+        controller.backupDirectory = made.folder;
+        tryVerify(function() { return announced >= 2 && !controller.listing; }, 10000, "the listing lands");
+        console.log("link beside the backup: a " + made.kind);
+        if (made.kind === "file symlink") {
+            compare(controller.backups.length, 2);
+            compare(controller.backups[0].archivePath, controller.backups[1].archivePath, "one resolved path");
+        } else {
+            compare(controller.backups.length, 1, "a link to a folder is not listed");
+        }
+        const linkMessage = "This backup is a link to another file, so it is not vacuumed.";
+        for (const asked of [made.link, made.real]) {
+            controller.vacuumBackup(asked);
+            tryVerify(function() { return !controller.vacuuming && !controller.listing; }, 10000);
+            if (asked === made.link) {
+                compare(controller.statusMessage, linkMessage, controller.errorMessage);
+            } else {
+                verify(controller.statusMessage.indexOf("Vacuumed REAL.zip.") === 0,
+                       controller.statusMessage + controller.errorMessage);
+            }
+        }
+        verify(controllerFixture.isLink(made.link), "the link is still a link");
+        controller.deleteBackup(made.real);
+        tryVerify(function() { return !controller.deleting && !controller.listing; }, 10000);
+        compare(controller.statusMessage, "Deleted REAL.zip.", controller.errorMessage);
+        verify(controllerFixture.isLink(made.link), "only the row asked for goes");
+        compare(controllerFixture.removeLink(made.link), "");
+    }
+
+    // A backup that is not deleted says why on its row, unreadable or not.
+    function test_refusedBackupOffersNoDelete() {
+        const list = backups();
+        const refusal = "This backup is write-protected, so it is not deleted. Remove the write protection first if you want to delete it.";
+        list[0].deleteRefusal = refusal;
+        list[2].deleteRefusal = refusal;
+        const page = makePage(makeController({backups: list}));
+        for (const index of [0, 2]) {
+            const refused = row(page, index);
+            compare(findChild(refused, "deleteButton").enabled, false);
+            compare(findChild(refused, "backupDeleteRefusal").visible, true);
+            compare(findChild(refused, "backupDeleteRefusal").text, refusal);
+            verify(Qt.colorEqual(findChild(refused, "backupDeleteRefusal").color, Theme.warnIcon));
+        }
+        compare(findChild(row(page, 1), "deleteButton").enabled, true);
+        compare(findChild(row(page, 1), "backupDeleteRefusal").visible, false);
+    }
+
+    // Every action on a row names it by the path as listed.
+    function test_actionsHandOnTheListedPath() {
+        const list = backups();
+        list[0].listedPath = "/home/u/Backups/LINK.zip";
+        list[0].vacuumReclaimableBytes = 1024;
+        const page = makePage(makeController({backups: list}));
+        const spy = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "browseRequested"});
+        mouseClick(findChild(row(page, 0), "browseButton"));
+        compare(spy.signalArguments[0][0], "/home/u/Backups/LINK.zip");
+        for (const which of ["Vacuum", "Delete"]) {
+            const dialog = findChild(page, "confirm" + which + "Dialog");
+            dialog.backup = list[0];
+            dialog.accept();
+            verify(page.controller.calls.indexOf(which.toLowerCase() + ":/home/u/Backups/LINK.zip") >= 0,
+                   page.controller.calls.join(","));
+        }
     }
 
     function test_vacuumOfferedOnlyWhereItGains() {
