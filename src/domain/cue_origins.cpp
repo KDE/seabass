@@ -40,8 +40,9 @@ bool lastLeftAt(const CueOrigin &line, const std::string &library, const CuePoin
 
 // Each cue of `before` paired with its place in `after`: by index where
 // the two lists line up cue for cue (every writer here passes the list it
-// read with only positions changed), otherwise a hot cue by its pad and
-// loop flag and a memory cue by its order among the memory cues.
+// read with only positions changed). Otherwise a cue still where it was
+// first (a cue added before it is not a move of it), then each one left
+// with the nearest cue of its kind (a hot cue's pad, the loop flag).
 std::vector<std::optional<std::size_t>> pairing(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after)
 {
     std::vector<std::optional<std::size_t>> pairs(before.size());
@@ -58,11 +59,29 @@ std::vector<std::optional<std::size_t>> pairing(const std::vector<CuePoint> &bef
     std::vector<bool> taken(after.size(), false);
     for (std::size_t i = 0; i < before.size(); ++i) {
         for (std::size_t j = 0; j < after.size(); ++j) {
-            if (!taken[j] && sameCue(before[i], after[j])) {
+            if (!taken[j] && sameCue(before[i], after[j]) && !moved(before[i], after[j])) {
                 taken[j] = true;
                 pairs[i] = j;
                 break;
             }
+        }
+    }
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        if (pairs[i]) {
+            continue;
+        }
+        std::optional<std::size_t> nearest;
+        for (std::size_t j = 0; j < after.size(); ++j) {
+            if (!taken[j] && sameCue(before[i], after[j])
+                && (!nearest
+                    || std::abs(after[j].positionMs - before[i].positionMs)
+                        < std::abs(after[*nearest].positionMs - before[i].positionMs))) {
+                nearest = j;
+            }
+        }
+        if (nearest) {
+            taken[*nearest] = true;
+            pairs[i] = nearest;
         }
     }
     return pairs;

@@ -805,6 +805,22 @@ void alignRefused()
     check(fs::is_directory(a.record), "the folder is left as it was");
 }
 
+// A memory cue added before the one there is no move of it: the one there
+// stays where it was, nothing recorded. A memory cue that did move, with
+// one added, is paired with the nearest one left.
+void memoryInserted()
+{
+    const CueOrigins none{"key", "/a.mp3", {}};
+    const CueOrigins added = domain::withCueMoves(none, "rekordbox", {memory(10000.0)},
+                                                  {memory(5000.0), memory(10000.0)}, "sync", 1);
+    check(added.cues.empty(), "a memory cue added ahead records no move: " + describe(added));
+    const CueOrigins movedOne = domain::withCueMoves(none, "rekordbox", {memory(10000.0)},
+                                                     {memory(5000.0), memory(10012.0)}, "sync", 1);
+    check(movedOne.cues.size() == 1 && near(movedOne.cues.front().origin.positionMs, 10000.0)
+              && near(movedOne.cues.front().lastMs, 10012.0),
+          "a moved one pairs with the nearest: " + describe(movedOne));
+}
+
 // A row naming neither an audio file nor an analysis file has no record
 // key: a change that would move one of its cues leaves it alone and says
 // why, its cues where they were.
@@ -1859,6 +1875,8 @@ int main(int argc, char **argv)
         restoreMetadataSkip();
     } else if (which == "cleanup-records") {
         cleanupRecords();
+    } else if (which == "memory-inserted") {
+        memoryInserted();
     } else if (which == "keyless-refused") {
         keylessRefused();
     } else if (which == "codec-name") {
