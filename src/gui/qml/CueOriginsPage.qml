@@ -233,6 +233,18 @@ Page {
                 color: rowHover.hovered ? Theme.rowHover : Theme.surface
                 HoverHandler { id: rowHover }
 
+                // The track's line opens and closes it, not the arrow
+                // alone. Under the line's own controls, which keep their
+                // clicks, and right of the checkbox: off, that lets a
+                // click through. The cue lines below are left out.
+                MouseArea {
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    width: parent.width - trackColumn.x - trackTick.width
+                    height: trackColumn.y + trackLine.height + Theme.tightSpacing / 2
+                    onClicked: trackRow.expanded = !trackRow.expanded
+                }
+
                 ColumnLayout {
                     id: trackColumn
                     anchors.left: parent.left
@@ -243,10 +255,12 @@ Page {
                     spacing: Theme.tightSpacing
 
                     RowLayout {
+                        id: trackLine
                         Layout.fillWidth: true
                         spacing: Theme.rowSpacing
 
                         SeabassCheckBox {
+                            id: trackTick
                             objectName: "trackTick"
                             enabled: trackRow.awayCount > 0 && root.controller.stagedCount === 0 && !root.controller.busy
                                 && !root.controller.writing

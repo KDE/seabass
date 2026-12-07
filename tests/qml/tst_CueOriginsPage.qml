@@ -169,6 +169,55 @@ TestCase {
         compare(findChild(row, "rowCover").playFilePath, o.c.tracks.get(at).filePath, "the cover plays the track");
     }
 
+    // A click anywhere on the track's line opens it and a second closes
+    // it; the checkbox only ticks, the cover and the cue lines do not
+    // close it, and the arrow works as it did, by the keyboard too.
+    function test_aClickOnTheRowOpensIt() {
+        const o = openOn(alignedStick());
+        const row = findChild(o.page, "cueOriginsRow_0");
+        verify(row !== null);
+        waitForPolish(testCase.Window.window);
+        const title = findChild(row, "rowTitle");
+        const state = findChild(row, "rowState");
+        const button = findChild(row, "expandButton");
+        compare(row.expanded, false);
+        const spots = [
+            {what: "the title", click: () => mouseClick(title, 5, title.height / 2)},
+            {what: "the empty space after it", click: () => mouseClick(title, title.width - 5, title.height / 2)},
+            {what: "the padding above it", click: () => mouseClick(row, row.width / 2, 2)},
+            {what: "the badge", click: () => mouseClick(state)},
+            {what: "the arrow", click: () => mouseClick(button)},
+        ];
+        for (const spot of spots) {
+            spot.click();
+            compare(row.expanded, true, spot.what + " opens it");
+            waitForPolish(testCase.Window.window);
+            spot.click();
+            compare(row.expanded, false, spot.what + " closes it");
+            waitForPolish(testCase.Window.window);
+        }
+        button.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(row.expanded, true, "Space on the arrow");
+        waitForPolish(testCase.Window.window);
+        const line = findChild(row, "cueWhere");
+        mouseClick(line);
+        compare(row.expanded, true, "a click on a cue's line leaves it open");
+        mouseClick(findChild(row, "trackTick"));
+        tryVerify(() => o.c.selectedCount > 0, 2000, "the checkbox ticks");
+        compare(findChild(o.page, "cueOriginsRow_0").expanded, true, "and does nothing else");
+        // Off while something is staged: a click on it is still not one on
+        // the row.
+        o.c.stage();
+        const now = findChild(o.page, "cueOriginsRow_0");
+        const tick = findChild(now, "trackTick");
+        tryCompare(tick, "enabled", false);
+        const before = now.expanded;
+        mouseClick(tick);
+        compare(now.expanded, before);
+        o.c.unstage();
+    }
+
     // One cue chosen, staged and put back: on the stick at the DJ's place
     // with its colour and comment, no longer listed; Undo Last Save puts
     // Align's place back, and the page lists it again.
