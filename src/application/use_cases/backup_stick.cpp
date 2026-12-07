@@ -156,12 +156,17 @@ struct OpenedArchive
 {
     std::unique_ptr<PosixArchiveFile> archive;
     std::unique_ptr<PosixArchiveFile> journal;
+    // The backup as it was before an update that did not finish, which is
+    // what the next run rolls it back to. Before `reader`, which reads it.
+    std::unique_ptr<SettledArchiveView> settled;
     bool existedBefore = false;
     std::optional<Zip64Reader> reader;
     std::optional<BackupManifest> manifest;
     std::unordered_map<std::string, const ManifestRow *> rowsByPath;
     std::unordered_map<std::string, const CentralEntry *> entriesByName;
     std::string error;
+
+    const ArchiveFile &readable() const { return settled ? static_cast<const ArchiveFile &>(*settled) : *archive; }
 
     // `recover`: apply a leftover journal, truncating the archive back to
     // its pre-update length, before reading. Only execute() does that.
@@ -171,12 +176,12 @@ struct OpenedArchive
     // recovered would truncate an archive out from under the run that is
     // still appending to it. The same mistake on the restore side cost a
     // real 12 GB backup; see restore_stick_backup.cpp's Opened::open()
-    // and tests/backup_archive_concurrent_reader_test.cpp. A preview
-    // reading an unrecovered archive is at worst slightly stale, and the
-    // run that follows recovers properly anyway.
+    // and tests/backup_archive_concurrent_reader_test.cpp. They read the
+    // settled view instead, and the run that follows recovers properly.
     bool open(const BackupStickOptions &options, bool recover)
     {
         std::error_code ec;
+        bool unfinished = false;
         // A first guess only, and one that cannot be trusted: both calls
         // take an error_code and neither answer distinguishes "not there"
         // from "I could not look". It decides whether to open at all; the
@@ -201,6 +206,14 @@ struct OpenedArchive
                 // protected (a reference copy, a read-only share) can
                 // still be previewed against and verified.
                 archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+                const fs::path journalPath = BackupStick::journalPathFor(options.archivePath);
+                if (fs::exists(journalPath, ec) && !Zip64Reader::tryOpen(*archive)) {
+                    const JournalState state = journal::read(PosixArchiveFile(journalPath, PosixArchiveFile::OpenMode::ReadOnly));
+                    unfinished = state.kind == JournalState::Kind::Valid;
+                    if (unfinished && state.record.preLength <= archive->size()) {
+                        settled = std::make_unique<SettledArchiveView>(*archive, state.record.preLength);
+                    }
+                }
             }
         } catch (const std::exception &e) {
             error = std::string("could not open the backup archive: ") + e.what();
@@ -213,7 +226,7 @@ struct OpenedArchive
         // discard() on a first backup fs::remove()s the archive. That is
         // a pre-existing, possibly multi-gigabyte backup deleted by a
         // run that only meant to roll itself back.
-        existedBefore = archive->size() > 0;
+        existedBefore = readable().size() > 0;
         if (!existedBefore) {
             return true;
         }
@@ -233,9 +246,10 @@ struct OpenedArchive
             : ". This backup's contents cannot be recovered. " + deleteRefusal;
 
         std::string openError;
-        reader = Zip64Reader::tryOpen(*archive, &openError);
+        reader = Zip64Reader::tryOpen(readable(), &openError);
         if (!reader) {
-            error = "the existing backup archive is unreadable: " + openError + wayOut;
+            error = "the existing backup archive is unreadable: " + openError
+                + (unfinished ? ". Back this stick up under another name to start a new one." : wayOut);
             return false;
         }
         std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);
@@ -667,7 +681,7 @@ VerifyOutcome BackupStick::verify(const fs::path &archivePath, CancellationToken
         return outcome;
     }
     std::string structural;
-    if (!verifyArchiveTail(*opened.archive, 0, &structural)) {
+    if (!verifyArchiveTail(opened.readable(), 0, &structural)) {
         outcome.error = structural;
         return outcome;
     }
@@ -746,7 +760,7 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
         preview.previousLabel = opened.manifest->stickLabel;
         preview.previousUserName = opened.manifest->userName;
         preview.identifierMismatch = belongsToAnotherStick(options, *opened.manifest);
-        preview.archiveBytes = opened.archive->size();
+        preview.archiveBytes = opened.readable().size();
         preview.deadBytes = deadSpace(*opened.reader).deadBytes;
     }
 
