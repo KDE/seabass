@@ -47,6 +47,11 @@ Page {
     readonly property bool canBackUp: !controller.busy && !controller.previewing && !controller.pendingCancelDecision
         && root.blockedBy.length === 0
         && since.enoughFreeSpace !== false && !(lastBackup.error && lastBackup.error.length > 0)
+        && root.updateRefusal.length === 0
+    // Why this backup is not updated or not compacted (write-protected, or
+    // a link); empty for every other one. An error already says it.
+    readonly property string updateRefusal: (lastBackup.error || "").length === 0 ? (lastBackup.updateRefusal || "") : ""
+    readonly property string compactRefusal: lastBackup.compactRefusal || ""
 
     SeabassDialog {
         id: replaceCollidingDialog
@@ -678,6 +683,15 @@ Page {
                         }
                     }
 
+                    Label {
+                        objectName: "updateRefusalLabel"
+                        visible: root.controller.busy !== true && root.updateRefusal.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.warnIcon
+                        text: root.updateRefusal
+                    }
+
                     // Idle: what the next run would do.
                     Flow {
                         visible: root.controller.busy !== true && !root.controller.previewing && root.since.added !== undefined
@@ -798,6 +812,14 @@ Page {
                                   + (root.dead.suggested ? ", worth compacting." : ", not worth compacting yet.")
                                 : "No wasted space."
                         }
+                        Label {
+                            objectName: "compactRefusalLabel"
+                            visible: root.dead.deadBytes > 0 && root.compactRefusal.length > 0
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: Theme.warnIcon
+                            text: root.compactRefusal
+                        }
                     }
                     Button {
                         text: "Verify Backup"
@@ -809,6 +831,7 @@ Page {
                         text: "Compact…"
                         visible: root.dead.deadBytes > 0
                         enabled: root.controller.busy !== true && root.controller.pendingCancelDecision !== true
+                                 && root.compactRefusal.length === 0
                         onClicked: {
                             compactDialog.preflight = root.controller.compactionPreflight();
                             compactDialog.open();

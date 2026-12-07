@@ -7,6 +7,7 @@
 #include <memory>
 #include <system_error>
 
+#include "application/use_cases/archive_refusal.hpp"
 #include "application/use_cases/archive_rewrite.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -39,6 +40,10 @@ fs::path CompactStickBackup::temporaryPathFor(const fs::path &archivePath)
 CompactionPreflight CompactStickBackup::preflight(const fs::path &archivePath, std::uint64_t freeSpaceMarginBytes)
 {
     CompactionPreflight result;
+    result.refused = refusalFor(archivePath, ArchiveAction::Compact);
+    if (!result.refused.empty()) {
+        return result;
+    }
     OpenedForRewrite opened;
     if (!opened.open(archivePath, false, "compact")) {
         result.error = opened.error;
@@ -61,6 +66,12 @@ CompactionPreflight CompactStickBackup::preflight(const fs::path &archivePath, s
 CompactionOutcome CompactStickBackup::execute(const CompactStickBackupOptions &options)
 {
     CompactionOutcome outcome;
+    // Before anything touches the archive or the folder around it.
+    outcome.message = refusalFor(options.archivePath, ArchiveAction::Compact);
+    if (!outcome.message.empty()) {
+        outcome.status = CompactionOutcome::Status::Refused;
+        return outcome;
+    }
     // Held for the whole call, before the recovering open below: this
     // always recovers (unlike a restore's preview), so it must exclude a
     // concurrent BackupStick/RestoreStickBackup/another compaction on the

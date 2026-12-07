@@ -164,7 +164,7 @@ void FullBackupsController::refresh()
             QVariantMap map;
             map["archivePath"] = canonical(pathToQString(d.archivePath));
             // As listed, a link not resolved: what a vacuum is handed, so
-            // it sees the link and refuses (VacuumStickBackup::refusalFor).
+            // it sees the link and refuses (refusalFor in archive_refusal.hpp).
             map["listedPath"] = pathToQString(d.archivePath);
             map["fileName"] = pathToQString(d.archivePath.filename());
             map["error"] = QString::fromStdString(d.error);

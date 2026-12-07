@@ -27,6 +27,8 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h's macros.
+#include "folder_link.hpp"
 
 using namespace seabass::application;
 using seabass::gui::pathToQString;
@@ -66,6 +68,15 @@ void settle(StickBackupController &controller, int &previews)
         }
     }
     assert(false && "the controller never settled");
+}
+
+// Write-protected the way the release rig keeps its references, or not.
+void protect(const fs::path &path, bool on)
+{
+    fs::permissions(path, fs::perms::owner_write, on ? fs::perm_options::remove : fs::perm_options::add);
+    if (on) {
+        fs::permissions(path, fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+    }
 }
 
 bool endsWith(const QString &path, const char *fileName)
@@ -252,6 +263,32 @@ int main(int argc, char **argv)
         fs::rename(kept, third);
         std::cout << "ok: Replace it deletes the backup it names, and no other\n";
     }
+
+    // ---- a write-protected backup: said on the page, nothing written (#233) ----
+    controller.setBackupName(QStringLiteral("MYSTICK"));
+    settle(controller, previews);
+    protect(a, true);
+    controller.refresh();
+    settle(controller, previews);
+    {
+        const QVariantMap last = controller.lastBackup();
+        assert(last.value("exists").toBool() && last.value("error").toString().isEmpty());
+        assert(last.value("updateRefusal").toString().startsWith(
+            QStringLiteral("This backup is write-protected, so it is not updated.")));
+        assert(last.value("compactRefusal").toString()
+               == QStringLiteral("This backup is write-protected, so it is not compacted."));
+    }
+    controller.backUp();
+    settle(controller, previews);
+    assert(controller.errorMessage().startsWith(QStringLiteral("This backup is write-protected, so it is not updated.")));
+    controller.compact();
+    settle(controller, previews);
+    assert(controller.errorMessage() == QStringLiteral("This backup is write-protected, so it is not compacted."));
+    assert(sha(a) == aSha);
+    std::cout << "ok: a write-protected backup is neither updated nor compacted, and the page says so\n";
+
+    // (more #233 cases go here)
+    protect(a, false);
 
     fs::remove_all(scratch, ec);
     std::cout << "stick_backup_name_test passed\n";

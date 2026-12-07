@@ -122,7 +122,8 @@ bool isSymlinkOrJunction(const std::filesystem::path &path, std::error_code &ec)
 // read-only attribute, elsewhere access(W_OK) (its mode, or a read-only
 // mount). POSIX follows a link; Windows answers for the link itself. Ask
 // isSymlinkOrJunction() first where the link matters. Never throws; `ec` is set, and
-// the answer false, only when the system could not say.
+// the answer false, only when the system could not say (a missing path is
+// not one, without an error).
 bool isWriteProtectedFile(const std::filesystem::path &path, std::error_code &ec) noexcept;
 
 // Deletes `path` and everything under it, deepest first, reaching every

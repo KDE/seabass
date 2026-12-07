@@ -139,6 +139,9 @@ struct BackupPreview
     bool enoughFreeSpace = true;
 
     std::vector<std::string> skipped;
+    // Non-empty: this archive is not updated (see archive_refusal.hpp), and
+    // the sentence says why. Everything else is filled in all the same.
+    std::string updateRefused;
     std::string error;  // non-empty: could not preview (unreadable archive, stick gone, ...)
 };
 

@@ -17,7 +17,7 @@ namespace seabass::application
 struct VacuumPreflight
 {
     std::string error;  // non-empty: archive unreadable
-    // Non-empty: this backup is never vacuumed (see refusalFor), and the
+    // Non-empty: this backup is never vacuumed (see archive_refusal.hpp), and the
     // sentence says why. Nothing is counted as reclaimable then.
     std::string refused;
     std::uint64_t archiveBytes = 0;
@@ -72,14 +72,6 @@ class VacuumStickBackup
 public:
     static VacuumPreflight preflight(const std::filesystem::path &archivePath, std::uint64_t freeSpaceMarginBytes = 64u << 20);
     static VacuumOutcome execute(const VacuumStickBackupOptions &options);
-    // Why the backup at `archivePath` is never vacuumed, or empty. A
-    // write-protected one: the release rig keeps its reference backups
-    // read-only, and the rename that replaces an archive only needs a
-    // writable folder, so the protection would not hold on its own. One
-    // reached through a symlink or a junction: the rename would replace
-    // the link with a file and leave what it points to as it was. Other
-    // reparse points (OneDrive, deduplication) are files of their own.
-    static std::string refusalFor(const std::filesystem::path &archivePath);
     static std::filesystem::path temporaryPathFor(const std::filesystem::path &archivePath);
     // Where the database sets are unpacked while vacuuming: beside the
     // archive, never the system temp (RAM on most Linux desktops).

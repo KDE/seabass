@@ -107,6 +107,33 @@ TestCase {
         compare(findChild(done, "previewBanner").visible, false);
     }
 
+    // A backup that is not updated (write-protected, or a link) says so
+    // before the press; what changed, Restore and History stay.
+    function test_refusedBackupSaysSoAndOffersNoUpdateOrCompaction() {
+        const last = {exists: true, status: "complete", createdAt: "2026-09-03T21:14:00", archiveBytes: 1024, entries: 3,
+                      updateRefusal: "This backup is write-protected, so it is not updated.",
+                      compactRefusal: "This backup is write-protected, so it is not compacted."};
+        const page = makePage({lastBackup: last});
+        compare(findChild(page, "backUpButton").enabled, false);
+        compare(findChild(page, "compactButton").enabled, false);
+        const update = findChild(page, "updateRefusalLabel");
+        compare(update.visible, true);
+        compare(update.text, last.updateRefusal);
+        verify(Qt.colorEqual(update.color, Theme.warnIcon));
+        const compact = findChild(page, "compactRefusalLabel");
+        compare(compact.visible, true);
+        compare(compact.text, last.compactRefusal);
+        compare(findChild(page, "sinceLabel").visible, true);
+        compare(findChild(page, "restoreButton").enabled, true);
+        compare(findChild(page, "historyButton").enabled, true);
+
+        const plain = makePage({});
+        compare(findChild(plain, "backUpButton").enabled, true);
+        compare(findChild(plain, "compactButton").enabled, true);
+        compare(findChild(plain, "updateRefusalLabel").visible, false);
+        compare(findChild(plain, "compactRefusalLabel").visible, false);
+    }
+
     function test_backupAndRestoreAreOfferedWithoutTheExperimentalFlag() {
         var page = makePage({}, false);
         compare(findChild(page, "backUpFrame").visible, true);

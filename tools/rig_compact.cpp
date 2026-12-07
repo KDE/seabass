@@ -56,6 +56,7 @@ const char *statusName(application::CompactionOutcome::Status status)
     switch (status) {
     case Status::Compacted: return "Compacted";
     case Status::NothingToReclaim: return "NothingToReclaim";
+    case Status::Refused: return "Refused";
     case Status::NotEnoughSpace: return "NotEnoughSpace";
     case Status::Cancelled: return "Cancelled";
     case Status::Failed: return "Failed";

@@ -8,10 +8,10 @@
 #include <system_error>
 
 #include "application/human_bytes.hpp"
+#include "application/use_cases/archive_refusal.hpp"
 #include "application/use_cases/archive_rewrite.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
-#include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
@@ -71,22 +71,10 @@ fs::path VacuumStickBackup::workingPathFor(const fs::path &archivePath)
     return work;
 }
 
-std::string VacuumStickBackup::refusalFor(const fs::path &archivePath)
-{
-    std::error_code ec;
-    if (infrastructure::isSymlinkOrJunction(archivePath, ec)) {
-        return "This backup is a link to another file, so it is not vacuumed.";
-    }
-    if (infrastructure::isWriteProtectedFile(archivePath, ec)) {
-        return "This backup is write-protected, so it is not vacuumed.";
-    }
-    return {};
-}
-
 VacuumPreflight VacuumStickBackup::preflight(const fs::path &archivePath, std::uint64_t freeSpaceMarginBytes)
 {
     VacuumPreflight result;
-    result.refused = refusalFor(archivePath);
+    result.refused = refusalFor(archivePath, ArchiveAction::Vacuum);
     if (!result.refused.empty()) {
         // Nothing reclaimable: it is never vacuumed. Not opened either: a
         // junction named like a backup is a folder, which no read takes.
@@ -120,7 +108,7 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
 {
     VacuumOutcome outcome;
     // Before anything touches the archive or the folder around it.
-    outcome.message = refusalFor(options.archivePath);
+    outcome.message = refusalFor(options.archivePath, ArchiveAction::Vacuum);
     if (!outcome.message.empty()) {
         outcome.status = VacuumOutcome::Status::Refused;
         return outcome;

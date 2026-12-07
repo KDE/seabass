@@ -218,7 +218,10 @@ bool isWriteProtectedFile(const fs::path &path, std::error_code &ec) noexcept
         const fs::path full = longPathSafe(path);
         const DWORD attributes = ::GetFileAttributesW(full.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) {
-            ec = std::error_code(static_cast<int>(::GetLastError()), std::system_category());
+            const DWORD error = ::GetLastError();
+            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+                ec = std::error_code(static_cast<int>(error), std::system_category());
+            }
             return false;
         }
         return (attributes & FILE_ATTRIBUTE_READONLY) != 0;
@@ -230,7 +233,9 @@ bool isWriteProtectedFile(const fs::path &path, std::error_code &ec) noexcept
         if (error == EACCES || error == EPERM || error == EROFS) {
             return true;
         }
-        ec = std::error_code(error, std::generic_category());
+        if (error != ENOENT && error != ENOTDIR) {
+            ec = std::error_code(error, std::generic_category());
+        }
         return false;
 #endif
     } catch (...) {

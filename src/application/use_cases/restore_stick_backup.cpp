@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "application/use_cases/restore_stick_backup.hpp"
-#include "application/use_cases/vacuum_stick_backup.hpp"
+#include "application/use_cases/archive_refusal.hpp"
 
 #include "application/prefetch_registry.hpp"
 
@@ -975,7 +975,7 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath,
             description.vacuumReclaimableBytes = report.reclaimableBytes;
             description.vacuumSuggested = report.suggested;
             if (report.reclaimableBytes > 0) {
-                description.vacuumRefusal = VacuumStickBackup::refusalFor(archivePath);
+                description.vacuumRefusal = refusalFor(archivePath, ArchiveAction::Vacuum);
                 if (!description.vacuumRefusal.empty()) {
                     description.vacuumReclaimableBytes = 0;
                     description.vacuumSuggested = false;

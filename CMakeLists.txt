@@ -667,6 +667,7 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_backup/restore_path_sanitizer.cpp
     src/infrastructure/engine/engine_restore_check.cpp
     src/application/use_cases/backup_stick.cpp
+    src/application/use_cases/archive_refusal.cpp
     src/application/use_cases/archive_rewrite.cpp
     src/application/use_cases/compact_stick_backup.cpp
     src/application/use_cases/vacuum_stick_backup.cpp
@@ -753,6 +754,7 @@ add_library(seabass_core_testing STATIC
     src/application/use_cases/clean_up_recordings.cpp
     src/application/use_cases/keep_recording.cpp
     src/application/use_cases/fill_file_sizes.cpp
+    src/application/use_cases/archive_refusal.cpp
     src/application/use_cases/archive_rewrite.cpp
     src/application/use_cases/compact_stick_backup.cpp
     src/application/use_cases/vacuum_stick_backup.cpp
@@ -6218,6 +6220,16 @@ target_link_libraries(backup_archive_vacuum_test PRIVATE seabass_core_testing)
 target_include_directories(backup_archive_vacuum_test PRIVATE src)
 target_link_libraries(backup_archive_vacuum_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_archive_vacuum_test COMMAND backup_archive_vacuum_test)
+
+# What is refused on a write-protected or linked archive (#233).
+add_executable(backup_archive_refusals_test
+    src/application/use_cases/clone_stick.cpp
+    tests/backup_archive_refusals_test.cpp
+)
+target_link_libraries(backup_archive_refusals_test PRIVATE seabass_core_testing)
+target_include_directories(backup_archive_refusals_test PRIVATE src)
+target_link_libraries(backup_archive_refusals_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_archive_refusals_test COMMAND backup_archive_refusals_test)
 
 add_executable(backup_restore_test tests/backup_restore_test.cpp)
 target_link_libraries(backup_restore_test PRIVATE seabass_core_testing)

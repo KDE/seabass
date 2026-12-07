@@ -5,6 +5,7 @@
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "application/human_bytes.hpp"
 #include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/archive_refusal.hpp"
 
 #include <algorithm>
 #include <ctime>
@@ -613,6 +614,14 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
         preview.error = infrastructure::local::browsedBackupRefusal(options.stickLabel);
         return preview;
     }
+    preview.updateRefused = refusalFor(options.archivePath, ArchiveAction::Update);
+    std::error_code ec;
+    if (!preview.updateRefused.empty() && !fs::is_regular_file(options.archivePath, ec)) {
+        // A dead link, or one to a folder: no backup to compare with, and
+        // not a first backup either.
+        preview.error = preview.updateRefused;
+        return preview;
+    }
     OpenedArchive opened;
     if (!opened.open(options, false)) {
         preview.error = opened.error;
@@ -653,6 +662,11 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     BackupStickOutcome outcome;
     if (infrastructure::local::isBrowsedBackupRoot(options.stickRoot)) {
         outcome.message = infrastructure::local::browsedBackupRefusal(options.stickLabel);
+        return outcome;
+    }
+    // Before the lock file, the archive or its journal is touched.
+    outcome.message = refusalFor(options.archivePath, ArchiveAction::Update);
+    if (!outcome.message.empty()) {
         return outcome;
     }
     auto impl = std::make_unique<PendingBackup::Impl>();

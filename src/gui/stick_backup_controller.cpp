@@ -9,6 +9,7 @@
 #include "gui/library_fingerprint_reader.hpp"
 #include "application/find_stick_archive.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "application/use_cases/archive_refusal.hpp"
 #include "gui/stick_backup_paths.hpp"
 #include "gui/future_result.hpp"
 
@@ -83,6 +84,7 @@ struct StickBackupController::PreviewResult
     // Set when this stick's backup was found in the folder under a name
     // other than the one the page assumed. See findStickArchive().
     QString adoptedArchivePath;
+    QString compactRefusal;
     // Set when a typed name points at no archive yet while this stick has
     // one under another name: the backup that stays as it is, for the
     // page to name. Never adopted, see m_archiveChosenByName.
@@ -238,6 +240,8 @@ void StickBackupController::refreshPreview(bool restart)
         }
         cancel.throwIfCancelled();
         result->preview = BackupStick::preview(options);
+        result->compactRefusal =
+            QString::fromStdString(application::refusalFor(options.archivePath, application::ArchiveAction::Compact));
         cancel.throwIfCancelled();
         // The newest streaming rate USB Stick Performance recorded for
         // this stick on this computer, if it ever measured it; otherwise
@@ -290,6 +294,8 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
         QVariantMap last;
         last["exists"] = p.archiveExists;
         last["error"] = QString::fromStdString(p.error);
+        last["updateRefusal"] = QString::fromStdString(p.updateRefused);
+        last["compactRefusal"] = result->compactRefusal;
         last["keptArchiveName"] = p.archiveExists || result->keptArchivePath.isEmpty()
                                       ? QString()
                                       : QFileInfo(result->keptArchivePath).fileName();
@@ -927,6 +933,7 @@ void StickBackupController::onRunFinished()
         case CompactionOutcome::Status::Cancelled:
             setStatusMessage(QStringLiteral("Compaction cancelled; the backup is unchanged."));
             break;
+        case CompactionOutcome::Status::Refused:
         case CompactionOutcome::Status::NotEnoughSpace:
         case CompactionOutcome::Status::Failed:
             setErrorMessage(QString::fromStdString(c.message));

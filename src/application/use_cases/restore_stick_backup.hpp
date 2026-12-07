@@ -166,7 +166,7 @@ struct StickBackupDescription
     std::uint64_t vacuumReclaimableBytes = 0;
     bool vacuumSuggested = false;
     // Measured, there was something to reclaim, but this backup is never
-    // vacuumed (VacuumStickBackup::refusalFor): the sentence why. The two
+    // vacuumed (refusalFor in archive_refusal.hpp): the sentence why. The two
     // fields above are zero then.
     std::string vacuumRefusal;
 };

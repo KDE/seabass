@@ -17,6 +17,9 @@ namespace seabass::application
 struct CompactionPreflight
 {
     std::string error;  // non-empty: archive unreadable
+    // Non-empty: this backup is not compacted (see archive_refusal.hpp),
+    // and the sentence says why. Nothing else is filled in then.
+    std::string refused;
     std::uint64_t archiveBytes = 0;
     std::uint64_t liveBytes = 0;
     std::uint64_t deadBytes = 0;
@@ -46,6 +49,7 @@ struct CompactionOutcome
     {
         Compacted,
         NothingToReclaim,
+        Refused,  // write-protected, a link, or could not be checked (message says which)
         NotEnoughSpace,
         Cancelled,
         Failed,
