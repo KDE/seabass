@@ -49,6 +49,11 @@ struct BackupStickOptions
     // StickHardwareInfo::legacyStickIdentifier: an archive recorded under
     // it is this stick's, and an update records stickIdentifier instead.
     std::string legacyStickIdentifier;
+    // Whether the stick at stickRoot is still the one stickIdentifier was
+    // read from, asked after the walk and before anything is written. A
+    // pulled stick can go on listing folders for a moment, and FAT leaves
+    // out what it can no longer read without an error. Unset: not asked.
+    std::function<bool()> stickStillThere;
     std::string stickLabel;
     // How to read the library's content identity, as
     // domain::LibraryFingerprint::serialize(). Called by the backup ITSELF

@@ -54,6 +54,20 @@ using infrastructure::stick_backup::BackupStatus;
 namespace
 {
 
+StickBackupController::StickReader &stickReaderForTesting()
+{
+    static StickBackupController::StickReader reader;
+    return reader;
+}
+
+infrastructure::system::StickHardwareInfo readStick(const QString &root, const std::string &label)
+{
+    if (const auto &reader = stickReaderForTesting()) {
+        return reader(root);
+    }
+    return infrastructure::system::readStickHardwareInfo(root.toStdString(), label);
+}
+
 QString statusToString(BackupStatus status)
 {
     return QString::fromUtf8(std::string(infrastructure::stick_backup::toString(status)).c_str());
@@ -74,6 +88,11 @@ QString phaseName(BackupProgress::Phase phase)
 
 }  // namespace
 
+
+void StickBackupController::setStickReaderForTesting(StickReader reader)
+{
+    stickReaderForTesting() = std::move(reader);
+}
 
 struct StickBackupController::PreviewResult
 {
@@ -209,11 +228,10 @@ void StickBackupController::refreshPreview(bool restart)
         cancel.throwIfCancelled();
         options.cancel = cancel;
         auto result = std::make_shared<PreviewResult>();
-        if (options.stickIdentifier.empty()) {
-            auto info = infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
-            options.stickIdentifier = info.stickIdentifier;
-            options.legacyStickIdentifier = info.legacyStickIdentifier;
-        }
+        // Each time: another stick with this name may be there by now.
+        const auto info = readStick(root, label.toStdString());
+        options.stickIdentifier = info.stickIdentifier;
+        options.legacyStickIdentifier = info.legacyStickIdentifier;
         result->stickIdentifier = QString::fromStdString(options.stickIdentifier);
         result->legacyStickIdentifier = QString::fromStdString(options.legacyStickIdentifier);
         // Only when the page's guess is not there: an archive that exists
@@ -509,15 +527,26 @@ void StickBackupController::backUp()
     };
     const QString rekordboxPath = m_rekordboxPath;
     const QString enginePath = m_enginePath;
+    const QString stickRoot = m_stickRoot;
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up a USB stick"));
-    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, rekordboxPath, enginePath]() mutable {
+    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, stickRoot, rekordboxPath, enginePath]() mutable {
         auto result = std::make_shared<RunResult>();
         result->activity = QStringLiteral("backup");
         result->refusal = refuseIfDjSoftwareRunning();
         if (!result->refusal.isEmpty()) {
             return result;
         }
+        // Read here, not taken from the preview, which may not have come
+        // back yet, may have failed, or may have looked at another stick
+        // with this name: that one's backup would be updated with this
+        // one's files, and without an identifier any stick's would.
+        const auto info = readStick(stickRoot, options.stickLabel);
+        options.stickIdentifier = info.stickIdentifier;
+        options.legacyStickIdentifier = info.legacyStickIdentifier;
+        options.stickStillThere = [stickRoot, label = options.stickLabel, identifier = info.stickIdentifier] {
+            return readStick(stickRoot, label).stickIdentifier == identifier;
+        };
         // The library's content identity goes into the manifest header so
         // the stick list can later tell "this backup is of that library"
         // regardless of which stick (or format) it ends up on. Read-only,

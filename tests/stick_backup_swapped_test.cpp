@@ -1,0 +1,273 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Full Stick Backup when the stick the page looked at is not the one that
+// is there any more: exchanged for another one with the same name at the
+// same mount point, or pulled (#249). Every backup keeps holding the stick
+// its identifier names.
+
+#include <QCoreApplication>
+#include <QThread>
+
+#include <atomic>
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <string>
+
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/stick_backup_controller.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::application;
+using seabass::gui::pathToQString;
+using seabass::gui::StickBackupController;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failures = 0;
+
+// Every case runs, so a failure says which ones.
+void expect(bool ok, const std::string &what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+    failures += ok ? 0 : 1;
+}
+
+void writeFile(const fs::path &path, const std::string &content)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << content;
+}
+
+std::string readFile(const fs::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// Which stick a folder is: the test's stand-in for a filesystem's UUID.
+std::string stickAt(const fs::path &root)
+{
+    return fs::exists(root / "Contents" / "a.mp3") ? "uuid-A" : fs::exists(root / "Contents" / "b.mp3") ? "uuid-B" : "MYSTICK-0";
+}
+
+struct Fixture
+{
+    fs::path root = seabass::testing::scratchRoot() / "stick_backup_swapped_test";
+    fs::path mount = root / "MYSTICK";
+    fs::path backups = root / "Backups";
+    fs::path archive = backups / "MYSTICK.zip";
+    // Called after the controller has read which stick is there.
+    std::function<void()> afterRead;
+    std::unique_ptr<StickBackupController> page;
+    int previews = 0;
+
+    Fixture()
+    {
+        fs::remove_all(root);
+        writeFile(mount / "Contents" / "a.mp3", std::string(20'000, 'a'));
+        writeFile(mount / "PIONEER" / "rekordbox" / "export.pdb", std::string(4096, 'p'));
+        writeFile(root / "B" / "Contents" / "b.mp3", std::string(30'000, 'b'));
+        writeFile(root / "B" / "PIONEER" / "rekordbox" / "export.pdb", std::string(4096, 'q'));
+        StickBackupController::setStickReaderForTesting([this](const QString &stickRoot) {
+            seabass::infrastructure::system::StickHardwareInfo info;
+            info.stickIdentifier = stickAt(seabass::gui::pathFromQString(stickRoot));
+            if (afterRead) {
+                afterRead();
+            }
+            return info;
+        });
+    }
+    ~Fixture()
+    {
+        page.reset();
+        StickBackupController::setStickReaderForTesting({});
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    void backUpA(const fs::path &to)
+    {
+        BackupStickOptions options;
+        options.stickRoot = mount;
+        options.archivePath = to;
+        options.stickIdentifier = "uuid-A";
+        options.stickLabel = "MYSTICK";
+        options.userName = seabass::pathToUtf8(to.stem());
+        assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+    }
+    void open(bool wait = true)
+    {
+        page = std::make_unique<StickBackupController>();
+        QObject::connect(page.get(), &StickBackupController::previewChanged, [this] { ++previews; });
+        page->configure(QStringLiteral("MYSTICK"), pathToQString(mount / "PIONEER"), QString(), pathToQString(backups));
+        if (wait) {
+            settle();
+        }
+    }
+    void settle()
+    {
+        const int before = previews;
+        for (int i = 0; i < 3000; ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents);
+            QThread::msleep(10);
+            if (previews > before && !page->previewing() && !page->busy()) {
+                return;
+            }
+        }
+        assert(false && "the controller never settled");
+    }
+    void backUp()
+    {
+        page->backUp();
+        settle();
+    }
+    void pull() { fs::rename(mount, root / "A"); }
+    void plugInB() { fs::rename(root / "B", mount); }
+    // The archive is of the stick its identifier names.
+    bool honest(const fs::path &path) const
+    {
+        const auto d = RestoreStickBackup::describe(path);
+        if (!d.error.empty()) {
+            return false;
+        }
+        const fs::path target = root / "restored";
+        fs::remove_all(target);
+        fs::create_directories(target);
+        RestoreOptions options;
+        options.archivePath = path;
+        options.targetRoot = target;
+        RestoreStickBackup::execute(options);
+        return stickAt(target) == d.stickIdentifier;
+    }
+};
+
+void exchangedForOneWithTheSameName()
+{
+    for (const char *name : {"MYSTICK.zip", "GIG.zip"}) {
+        const std::string what = std::string("exchanged, A's backup is ") + name + ": ";
+        Fixture f;
+        const fs::path ofA = f.backups / name;
+        f.backUpA(ofA);
+        f.open();
+        assert(f.page->archivePath().endsWith(QString::fromUtf8(name)));
+        const std::string before = readFile(ofA);
+        f.pull();
+        f.plugInB();
+        f.backUp();
+        expect(readFile(ofA) == before, what + "not touched");
+        expect(!f.page->errorMessage().isEmpty(), what + "said on the page");
+        // The page has looked again: B gets a backup of its own.
+        f.backUp();
+        const fs::path ofB = seabass::gui::pathFromQString(f.page->archivePath());
+        expect(readFile(ofA) == before && ofB != ofA && fs::exists(ofB) && f.honest(ofB)
+                   && RestoreStickBackup::describe(ofB).stickIdentifier == "uuid-B",
+               what + "the next run makes one of B");
+    }
+    Fixture f;
+    f.open();
+    f.pull();
+    f.plugInB();
+    f.backUp();
+    f.backUp();
+    expect(f.honest(f.archive), "exchanged, no backup yet: the new one is of the stick it names");
+}
+
+void pulledWhileThePageLooks()
+{
+    Fixture f;
+    f.backUpA(f.archive);
+    const std::string before = readFile(f.archive);
+    std::atomic<bool> done = false;
+    f.afterRead = [&f, &done] {
+        if (!done.exchange(true)) {
+            f.pull();
+            f.plugInB();
+        }
+    };
+    f.open();
+    f.backUp();
+    expect(readFile(f.archive) == before, "exchanged while the page looks: A's backup is not touched");
+}
+
+void startedAtOnce()
+{
+    Fixture f;
+    f.backUpA(f.archive);
+    const std::string before = readFile(f.archive);
+    f.pull();
+    f.plugInB();
+    f.open(false);
+    f.backUp();
+    expect(readFile(f.archive) == before, "started before the page has looked: another stick's backup is not touched");
+    Fixture g;
+    g.open(false);
+    g.backUp();
+    expect(RestoreStickBackup::describe(g.archive).stickIdentifier == "uuid-A",
+           "started before the page has looked: the backup has the stick's identifier");
+}
+
+void goneAtThePress()
+{
+    Fixture f;
+    f.backUpA(f.archive);
+    f.open();
+    const std::string before = readFile(f.archive);
+    f.pull();
+    f.backUp();
+    expect(readFile(f.archive) == before, "gone at the press: the backup is as it was");
+    expect(f.page->statusMessage().isEmpty() && f.page->errorMessage().startsWith(QStringLiteral("The stick could not be read")),
+           "gone at the press: said on the page");
+}
+
+// The folder is still there, but no longer the stick: the moment between
+// pulling it and the system noticing, when FAT lists only what it has in
+// memory.
+void pulledDuringTheWalk()
+{
+    Fixture f;
+    f.backUpA(f.archive);
+    f.open();
+    const std::string before = readFile(f.archive);
+    std::atomic<bool> done = false;
+    f.afterRead = [&f, &done] {
+        if (!done.exchange(true)) {
+            fs::remove(f.mount / "Contents" / "a.mp3");
+        }
+    };
+    f.backUp();
+    expect(readFile(f.archive) == before, "pulled during the walk: the backup is as it was");
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path sandbox = seabass::testing::scratchRoot() / "stick_backup_swapped_test_home";
+    std::error_code ec;
+    fs::remove_all(sandbox, ec);
+    seabass::testing::sandboxSeabassHome(sandbox / "home");
+    seabass::testing::sandboxSettings(sandbox / "config");
+    QCoreApplication app(argc, argv);
+
+    exchangedForOneWithTheSameName();
+    pulledWhileThePageLooks();
+    startedAtOnce();
+    goneAtThePress();
+    pulledDuringTheWalk();
+
+    fs::remove_all(sandbox, ec);
+    assert(failures == 0);
+    std::cout << "stick_backup_swapped_test: ok\n";
+    return failures == 0 ? 0 : 1;
+}

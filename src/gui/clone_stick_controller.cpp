@@ -376,6 +376,11 @@ void CloneStickController::start(bool exact)
             infrastructure::system::readStickHardwareInfo(sourceRoot.toStdString(), sourceLabel.toStdString());
         options.backup.stickIdentifier = sourceHardware.stickIdentifier;
         options.backup.legacyStickIdentifier = sourceHardware.legacyStickIdentifier;
+        options.backup.stickStillThere = [sourceRoot, sourceLabel, identifier = sourceHardware.stickIdentifier] {
+            return infrastructure::system::readStickHardwareInfo(sourceRoot.toStdString(), sourceLabel.toStdString())
+                       .stickIdentifier
+                == identifier;
+        };
         // Handed over rather than read now, and read fresh when it is:
         // see BackupStickOptions::readLibraryFingerprint. A clone writes
         // the same manifest header a backup does and has the same way of

@@ -19,6 +19,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "infrastructure/system/stick_hardware_info.hpp"
 
 namespace seabass::gui
 {
@@ -83,6 +84,11 @@ class StickBackupController : public QObject
 
 public:
     explicit StickBackupController(QObject *parent = nullptr);
+    // Tests: stands in for reading the stick at a path, which in a test is
+    // a folder on the developer's disk. Called off the GUI thread. Empty
+    // restores the real one.
+    using StickReader = std::function<infrastructure::system::StickHardwareInfo(const QString &stickRoot)>;
+    static void setStickReaderForTesting(StickReader reader);
     ~StickBackupController() override;
 
     QString stickLabel() const { return m_stickLabel; }

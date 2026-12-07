@@ -781,7 +781,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "cancelled while scanning the stick; nothing was written";
         return outcome;
     }
-    if (!plan.walk.rootError.empty()) {
+    if (!plan.walk.rootError.empty() || (options.stickStillThere && !options.stickStillThere())) {
         outcome.message = StickNotRead;
         if (impl->firstBackup) {
             impl->removeFirstBackup();
