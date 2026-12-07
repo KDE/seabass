@@ -286,12 +286,14 @@ void clone()
         options.targetLabel = "STICK";
         options.exact = true;  // would remove keep.txt
         const auto before = stateOf(f.root);
+        const CloneStickPreview preview = CloneStick::preview(options);
+        checkRefusal(preview.error, f, "updated", what + ", preview");
         const CloneStickOutcome outcome = CloneStick::execute(options);
-        check(outcome.status == CloneStickOutcome::Status::BackupIncomplete, what + ": stopped at the backup step");
+        check(outcome.status == CloneStickOutcome::Status::Refused, what + ": the status is Refused");
         check(!outcome.restoreStarted, what + ": the restore never started");
-        check(outcome.message.find(f.opening) != std::string::npos
-                  && outcome.message.find("so it is not updated.") != std::string::npos
-                  && outcome.message.ends_with("The target was not touched."),
+        checkRefusal(outcome.message, f, "updated", what);
+        check(outcome.message.ends_with("The target was not touched.")
+                  && outcome.message.find("another name") == std::string::npos,
               what + ": the message is \"" + outcome.message + "\"");
         checkUntouched(before, f.root, what);
     });

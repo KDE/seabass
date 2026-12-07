@@ -4,6 +4,8 @@
 
 #include "application/use_cases/clone_stick.hpp"
 
+#include "application/use_cases/archive_refusal.hpp"
+
 #include <memory>
 #include <system_error>
 #include <utility>
@@ -87,6 +89,11 @@ CloneStickPreview CloneStick::preview(const CloneStickOptions &options)
         return preview;
     }
 
+    preview.error = refusalFor(options.backup.archivePath, ArchiveAction::CloneUpdate);
+    if (!preview.error.empty()) {
+        return preview;
+    }
+
     preview.backup = BackupStick::preview(backupOptionsFor(options));
     if (!preview.backup.error.empty()) {
         preview.error = preview.backup.error;
@@ -118,6 +125,13 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     if (sameLocation(options.backup.stickRoot, options.targetRoot)) {
         outcome.status = CloneStickOutcome::Status::Refused;
         outcome.message = "The source and the target are the same drive.";
+        return outcome;
+    }
+
+    const std::string refusal = refusalFor(options.backup.archivePath, ArchiveAction::CloneUpdate);
+    if (!refusal.empty()) {
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = refusal + " The target was not touched.";
         return outcome;
     }
 

@@ -18,6 +18,7 @@ enum class ArchiveAction
     Vacuum,
     Compact,
     Update,
+    CloneUpdate,  // the update a clone starts with, which takes no other name
     Delete,
     Recover,  // roll an unfinished update back; a restore then only reads
     Rename,   // to the name stored in it; skipped without a word

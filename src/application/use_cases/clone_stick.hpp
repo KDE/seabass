@@ -79,7 +79,7 @@ struct CloneStickOutcome
     {
         Cloned,
         ClonedWithProblems,  // rejected entries, missing tracks or write errors -- see `restore`
-        Refused,             // never started: target is the source
+        Refused,             // never started: target is the source, or the backup is not updated (archive_refusal.hpp)
         BackupIncomplete,    // the backup step did not capture the library (DJ software appeared, database too large or unstable, failure); the target was not touched
         RestoreFailed,       // the backup step succeeded, the restore step could not write the target
         Cancelled,           // during either step; a partial backup is kept so the next run resumes

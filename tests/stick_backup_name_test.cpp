@@ -23,12 +23,14 @@
 #include "application/use_cases/archive_refusal.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
+#include "gui/clone_stick_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
+#include "infrastructure/system/stick_hardware_info.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 // Last: on Windows it brings in windows.h's macros.
@@ -372,6 +374,116 @@ int main(int argc, char **argv)
         settle(controller, previews);
         assert(endsWith(controller.archivePath(), "THIRD.zip") && controller.nameCollidedWith().isEmpty());
         std::cout << "ok: Replace it leaves a write-protected, linked or busy backup alone\n";
+    }
+
+    // ---- the usual backup refused: no other one is taken instead, here or for a clone ----
+    {
+        const auto hardware = seabass::infrastructure::system::readStickHardwareInfo(seabass::pathToUtf8(stick), "MYSTICK");
+        struct Beside
+        {
+            const char *what;
+            std::string identifier;
+        };
+        // Not every system has a legacy identifier for a scratch folder;
+        // without one the third is only shaped like it.
+        const Beside others[] = {
+            {"this stick's", hardware.stickIdentifier},
+            {"the same label, no identifier", ""},
+            {"the legacy identifier",
+             hardware.legacyStickIdentifier.empty() ? "MYSTICK-1000" : hardware.legacyStickIdentifier},
+        };
+        const fs::path dir = scratch / "Refused";
+        const fs::path usual = dir / "MYSTICK.zip";
+        const fs::path beside = dir / "BEFORE TOUR.zip";
+        const fs::path real = scratch / "refused elsewhere" / "MYSTICK.zip";
+        const fs::path target = scratch / "TARGET";
+        const auto make = [&](const fs::path &archive, const std::string &identifier) {
+            BackupStickOptions options;
+            options.stickRoot = stick;
+            options.archivePath = archive;
+            options.stickIdentifier = identifier;
+            options.stickLabel = "MYSTICK";
+            assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+        };
+        const auto open = [&] {
+            controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
+            settle(controller, previews);
+        };
+        const auto cloned = [](seabass::gui::CloneStickController &clone) {
+            for (int i = 0; i < 3000 && clone.busy(); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!clone.busy());
+        };
+        enum class Usual { WriteProtected, Link, DeadLink };
+        for (const Usual kind : {Usual::WriteProtected, Usual::Link, Usual::DeadLink}) {
+            for (const Beside &other : others) {
+                fs::remove_all(target, ec);
+                fs::create_directories(target);
+                make(beside, other.identifier);
+                std::string linkKind;
+                if (kind == Usual::WriteProtected) {
+                    make(usual, hardware.stickIdentifier);
+                    protect(usual, true);
+                } else {
+                    make(real, hardware.stickIdentifier);
+                    const auto made = seabass::testing::linkFileOrFolder(real, real.parent_path(), usual);
+                    assert(made.error.empty());
+                    linkKind = made.kind;
+                    if (kind == Usual::DeadLink) {
+                        fs::rename(real.parent_path(), scratch / "moved away");
+                    }
+                }
+                const QByteArray usualSha = sha(usual);
+                const QByteArray besideSha = sha(beside);
+                const QString opening = kind == Usual::WriteProtected
+                    ? QStringLiteral("This backup is write-protected, so it is not updated.")
+                    : QStringLiteral("This backup is a link to another file, so it is not updated.");
+                const auto untouched = [&] { return sha(usual) == usualSha && sha(beside) == besideSha; };
+
+                open();
+                assert(endsWith(controller.archivePath(), "MYSTICK.zip") && "no other backup is chosen");
+                controller.backUp();
+                settle(controller, previews);
+                assert(controller.errorMessage().startsWith(opening));
+                assert(endsWith(controller.archivePath(), "MYSTICK.zip") && untouched());
+
+                seabass::gui::CloneStickController clone;
+                clone.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
+                                pathToQString(target), QStringLiteral("TARGET"), pathToQString(dir));
+                cloned(clone);
+                assert(endsWith(clone.archivePath(), "MYSTICK.zip") && !clone.preview().value("ready").toBool());
+                assert(clone.preview().value("error").toString().startsWith(opening));
+                assert(!clone.preview().value("error").toString().contains(QStringLiteral("another name")));
+                clone.start(false);
+                cloned(clone);
+                assert(clone.result().value("message").toString().startsWith(opening));
+                assert(endsWith(clone.archivePath(), "MYSTICK.zip") && untouched() && fs::is_empty(target));
+
+                // What the refusal offers: a name typed for this backup.
+                // The next visit starts with the refused one again.
+                controller.setBackupName(QStringLiteral("NEW"));
+                settle(controller, previews);
+                controller.backUp();
+                settle(controller, previews);
+                assert(fs::exists(dir / "NEW.zip") && untouched());
+                open();
+                assert(endsWith(controller.archivePath(), "MYSTICK.zip") && untouched());
+
+                if (kind == Usual::WriteProtected) {
+                    protect(usual, false);
+                } else if (linkKind == "file symlink") {
+                    fs::remove(usual);
+                } else {
+                    assert(seabass::testing::unlinkFolder(usual).empty());
+                }
+                fs::remove_all(dir, ec);
+                fs::remove_all(real.parent_path(), ec);
+                fs::remove_all(scratch / "moved away", ec);
+                std::cout << "ok: refused, and not exchanged for the one beside it (" << other.what << ")\n";
+            }
+        }
     }
 
     // ---- an archive not yet called after its stored name: moved, unless it is refused ----

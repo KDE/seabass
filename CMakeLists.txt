@@ -4268,6 +4268,7 @@ if(TARGET seabass_edit)
     # archives in scratch: a new name starts a new backup and moves none,
     # the old name goes back to the old one, another stick's is a collision.
     add_executable(stick_backup_name_test
+        src/gui/clone_stick_controller.cpp
         src/gui/stick_backup_controller.cpp
         src/gui/backup_changelog_text.cpp
         src/gui/library_fingerprint_reader.cpp

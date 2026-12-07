@@ -228,8 +228,13 @@ void StickBackupController::refreshPreview(bool restart)
         // After a typed name the path is not a guess but the choice, so
         // the backup found elsewhere is only named, never taken: the
         // next run is a new backup, and that one stays.
+        //
+        // And never instead of one that is there but refused, such as a
+        // dead link, which exists() calls missing: the other may be kept as
+        // it is on purpose, or be another stick's under the same label.
         std::error_code archiveEc;
-        if (!fs::exists(options.archivePath, archiveEc)) {
+        if (application::refusalFor(options.archivePath, application::ArchiveAction::Update).empty()
+            && !fs::exists(options.archivePath, archiveEc)) {
             const fs::path found = application::findStickArchive(
                 options.archivePath.parent_path(), options.stickIdentifier, label.toStdString(),
                 options.legacyStickIdentifier);
