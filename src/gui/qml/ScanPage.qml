@@ -3064,7 +3064,13 @@ Page {
                         y: sortCombo.height
                         width: sortCombo.width
                         implicitHeight: Math.min(contentItem.implicitHeight + 2, 320)
+                        // Every side named: FluentWinUI3, the Windows style, gives a Popup
+                        // 16 on each side itself, which `padding` alone does not reach (#230).
                         padding: 1
+                        topPadding: 1
+                        bottomPadding: 1
+                        leftPadding: 1
+                        rightPadding: 1
                         background: Rectangle {
                             radius: Theme.cornerRadius
                             color: Theme.surface

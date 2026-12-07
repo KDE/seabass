@@ -492,7 +492,13 @@ ColumnLayout {
                     // row's MouseArea. Same bug, same fix, as
                     // PlaylistPickerCombo.qml's own popup.
                     implicitHeight: Math.min(contentItem.implicitHeight, 320) + topPadding + bottomPadding
+                    // Every side named: FluentWinUI3, the Windows style, gives a Popup
+                    // 16 on each side itself, which `padding` alone does not reach (#230).
                     padding: 1
+                    topPadding: 1
+                    bottomPadding: 1
+                    leftPadding: 1
+                    rightPadding: 1
 
                     contentItem: ListView {
                         clip: true

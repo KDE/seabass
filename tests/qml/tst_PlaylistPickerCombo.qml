@@ -45,6 +45,20 @@ TestCase {
         compare(combo.model.length, 3);
     }
 
+    // The popup's own 1 px on every side, under any style: FluentWinUI3,
+    // the Windows style, gives a Popup 16 on each side itself, which
+    // `padding` alone does not reach (#230). The suite runs under the app's
+    // own style, so on Windows this is FluentWinUI3.
+    function test_thePopupKeepsItsOwnPadding() {
+        const combo = createTemporaryObject(comboComponent, testCase, { model: testModel });
+        verify(combo !== null);
+        const popup = combo.popup;
+        compare(popup.topPadding, 1, "top");
+        compare(popup.bottomPadding, 1, "bottom");
+        compare(popup.leftPadding, 1, "left");
+        compare(popup.rightPadding, 1, "right");
+    }
+
     function test_currentIndexReflectsExternalSelection() {
         var combo = createTemporaryObject(comboComponent, testCase, { model: testModel, currentIndex: 1 });
         verify(combo !== null);

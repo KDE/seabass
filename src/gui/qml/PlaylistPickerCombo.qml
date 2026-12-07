@@ -387,7 +387,13 @@ ComboBox {
         // clicking the last row of a 3-row list closed the popup
         // instead of picking it, every time, before this.
         implicitHeight: Math.min(contentItem.implicitHeight, 320) + topPadding + bottomPadding
+        // Every side named: FluentWinUI3, the Windows style, gives a Popup
+        // 16 on each side itself, which `padding` alone does not reach (#230).
         padding: 1
+        topPadding: 1
+        bottomPadding: 1
+        leftPadding: 1
+        rightPadding: 1
         // Each opening starts on the playlist picked, unfiltered: the
         // filter went when the popup last closed.
         onAboutToShow: typeAhead.current = root.shownRows.indexOf(root.currentIndex)
