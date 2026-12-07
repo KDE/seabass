@@ -2213,7 +2213,7 @@ Page {
                 : ""
             // That FLAC is in the import that waits for Save already.
             readonly property bool waits: flac.length > 0 && root.trackImportController.pendingRevision >= 0
-                && (root.stagedImport.rows ?? []).some(staged => staged.sourceFile === flac)
+                && (root.stagedImport.rows ?? []).some(staged => root.sameFile(staged.sourceFile, flac))
             readonly property bool changed: saveState === "kept" && flac.length === 0 && root.keepController !== null
                 && ("keptFlacChanged" in root.keepController)
                 && (root.keepController.revision,
@@ -2264,6 +2264,17 @@ Page {
         const state = (root.keepController.revision,
                        root.keepController.outcomeFor(scanController.recordingsRoot, path)).state ?? "";
         return state === "queued" || state === "running";
+    }
+    // Whether two paths name the same file as this system spells them. On
+    // Windows the kept FLAC's path comes in its own spelling (backslashes)
+    // and the staged import's with "/" (#214), and letter case is the
+    // disk's business: both are set aside there. Elsewhere the bytes decide.
+    function sameFile(a, b) {
+        if (Qt.platform.os !== "windows") {
+            return a === b;
+        }
+        const spelled = p => String(p).replace(/\\/g, "/").toLowerCase();
+        return spelled(a) === spelled(b);
     }
     // The FLAC the recording at `path` was saved as, while it is there; "".
     function keptFlacFor(path) {
