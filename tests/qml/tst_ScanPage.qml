@@ -1786,8 +1786,14 @@ TestCase {
         const pillAt = pill.mapToItem(scene, 0, 0);
         verify(buttonAt.y < pillAt.y + pill.height && pillAt.y < buttonAt.y + button.height,
                "in the sidebar button's row");
-        compare(Math.round(buttonAt.x), Math.round(pillAt.x + pill.width + button.parent.spacing),
-                "right after the sidebar button");
+        // Within a pixel: the sidebar button's width is fractional under
+        // the Mac's fonts (95.2 px), and the layout puts the next item
+        // after that width rounded up to whole pixels, where this sum
+        // rounds the fraction away (16 + 95.2 + 12 = 123.2, the button at
+        // 124). The same place with the other rounding, not another one.
+        const afterPill = pillAt.x + pill.width + button.parent.spacing;
+        verify(Math.abs(buttonAt.x - afterPill) <= 1,
+               "right after the sidebar button: " + buttonAt.x + " vs " + afterPill);
 
         // Open again, back at the list's x.
         t.page.playlistSidebarOpen = true;
@@ -1838,8 +1844,14 @@ TestCase {
         const pillAt = pill.mapToItem(scene, 0, 0);
         verify(buttonAt.y < pillAt.y + pill.height && pillAt.y < buttonAt.y + button.height,
                "in the sidebar button's row");
-        compare(Math.round(buttonAt.x), Math.round(pillAt.x + pill.width + button.parent.spacing),
-                "right after the sidebar button");
+        // Within a pixel: the sidebar button's width is fractional under
+        // the Mac's fonts (95.2 px), and the layout puts the next item
+        // after that width rounded up to whole pixels, where this sum
+        // rounds the fraction away (16 + 95.2 + 12 = 123.2, the button at
+        // 124). The same place with the other rounding, not another one.
+        const afterPill = pillAt.x + pill.width + button.parent.spacing;
+        verify(Math.abs(buttonAt.x - afterPill) <= 1,
+               "right after the sidebar button: " + buttonAt.x + " vs " + afterPill);
     }
 
     // Tab runs along the header's second row: from the sidebar button to
