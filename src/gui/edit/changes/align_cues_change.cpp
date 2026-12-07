@@ -284,6 +284,11 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
     // analysis files take the names for this change only (the writers are
     // the save's, shared with other changes). Align moves a cue and leaves
     // its name to the entry it carries.
+    //
+    // With names on, the writers write every cue's name of the track, not
+    // only those of the cues put back: a cue whose stored name differs
+    // from the one read (a malformed comment, say) is rewritten as read,
+    // chosen or not. Its place and colour stay as they were.
     const bool namesToo = label != AlignLabel;
     std::vector<std::function<void()>> namesOff;
     const auto withNames = [&](auto &writer) {
