@@ -35,6 +35,7 @@
 #include "domain/track.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -328,6 +329,67 @@ int main(int argc, char **argv)
             check(legacyList(readFile(datPath), c.listType).bytes == c.keptAs,
                   "the list was carried over byte for byte");
         }
+    }
+
+    // The newer list (PCO2, #259): an entry without its PCP2 magic is not
+    // written back, and the readable one beside it keeps its name.
+    for (const std::size_t broken : {std::size_t{0}, std::size_t{1}}) {
+        std::cout << "a PCO2 hot list whose entry " << broken + 1 << " is not PCP2:\n";
+        std::vector<domain::CuePoint> wanted;
+        std::vector<RawHotCueEntry> entries;
+        for (uint32_t pad : {1u, 2u}) {
+            RawHotCueEntry entry;
+            entry.hotCueNumber = pad;
+            entry.timeMs = pad * 10000;
+            entry.comment = "Name " + std::to_string(pad);
+            entries.push_back(entry);
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = int(pad);
+            cue.positionMs = entry.timeMs;
+            wanted.push_back(cue);
+        }
+        std::string list = AnlzCueCodec::encodeHotCues(entries);
+        std::size_t at = list.find("PCP2");
+        for (std::size_t i = 0; i < broken; ++i) {
+            at = list.find("PCP2", at + 4);
+        }
+        list.replace(at, 4, std::string("\x00\x00\xff\xff", 4));
+        AnlzFile ext = AnlzFile::fromBytes(extOriginal, "the .EXT");
+        std::erase_if(ext.sections, [](const AnlzRawSection &section) {
+            return section.rawBytes.compare(0, 4, "PCO2") == 0 && be32(section.rawBytes, 12) == CueListTypeHot;
+        });
+        ext.sections.push_back({0x50434f32, list});
+        writeFile(datPath, datOriginal);
+        writeFile(extPath, ext.toBytes());
+        bool refused = false;
+        try {
+            AnlzCueCodec::decodeHotCues(list);
+        } catch (const std::runtime_error &) {
+            refused = true;
+        }
+        check(refused, "the codec calls the list damaged");
+        try {
+            writer.writeHotCues(std::to_string(trackId), wanted);
+        } catch (const std::exception &e) {
+            check(false, std::string("the writer wrote the track (it threw: ") + e.what() + ")");
+            continue;
+        }
+        for (const fs::path &file : {datPath, extPath}) {
+            for (const auto &problem : strictProblems(file)) {
+                check(false, problem);
+            }
+        }
+        std::vector<RawHotCueEntry> now;
+        for (const auto &section : AnlzFile::fromBytes(readFile(extPath), "the .EXT").sections) {
+            if (section.rawBytes.compare(0, 4, "PCO2") == 0 && be32(section.rawBytes, 12) == CueListTypeHot) {
+                now = AnlzCueCodec::decodeHotCues(section.rawBytes);
+            }
+        }
+        check(now.size() == 2 && now[0].timeMs == 10000 && now[1].timeMs == 20000, "the list holds both cues");
+        check(now.size() == 2 && commentOf(now[1 - broken]) == entries[1 - broken].comment
+                  && now[broken].rawBytes.compare(0, 4, "PCP2") == 0,
+              "the readable cue keeps its name, the other is written new");
     }
 
     fs::remove_all(scratch);

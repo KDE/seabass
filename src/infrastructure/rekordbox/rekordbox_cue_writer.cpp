@@ -626,11 +626,11 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                 try {
                     entries = AnlzCueCodec::decodeHotCues(section.rawBytes, listType);
                 } catch (const std::exception &) {
-                    // A damaged list on the stick: nothing to carry over.
-                    // The rewrite below replaces the section wholesale,
-                    // which is what every write did before carry-over
-                    // existed and how such damage gets repaired.
-                    entries.clear();
+                    // A damaged list on the stick: the rewrite below
+                    // replaces the section, which is how such damage gets
+                    // repaired. The entries that can be read are carried
+                    // over, so their cues keep their names and colours.
+                    entries = AnlzCueCodec::readableHotCues(section.rawBytes, listType);
                 }
                 break;
             }

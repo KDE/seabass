@@ -21,14 +21,14 @@ constexpr unsigned char Pad3Template[3] = {0x00, 0x03, 0xE8};
 constexpr uint32_t NotALoopSentinel = 0xFFFFFFFFu;
 constexpr unsigned char Pad7FirstByte = 0x01;
 
+constexpr const char *EntryMagic = "PCP2";
 constexpr size_t FixedEntrySize = 40;  // magic..loop_denominator, before len_comment
 constexpr size_t ColourIdAt = 28;
 constexpr size_t NoCommentEntrySize = FixedEntrySize + 4;  // + len_comment(=0)
 constexpr size_t WithColorEntrySize = NoCommentEntrySize + 4;  // + color_code/r/g/b
 
-}  // namespace
-
-std::vector<RawHotCueEntry> AnlzCueCodec::decodeHotCues(const std::string &pco2SectionBytes, uint32_t listType)
+// decodeHotCues(), or with `readableOnly` readableHotCues().
+std::vector<RawHotCueEntry> entriesOf(const std::string &pco2SectionBytes, uint32_t listType, bool readableOnly)
 {
     std::vector<RawHotCueEntry> result;
     if (pco2SectionBytes.size() < 20) {
@@ -52,6 +52,9 @@ std::vector<RawHotCueEntry> AnlzCueCodec::decodeHotCues(const std::string &pco2S
         // they throw std::out_of_range from at(), not the runtime_error
         // this parser's callers are written around.
         if (offset > pco2SectionBytes.size() || pco2SectionBytes.size() - offset < NoCommentEntrySize) {
+            if (readableOnly) {
+                break;
+            }
             throw std::runtime_error("PCO2 section truncated while decoding hot cue entries");
         }
         uint32_t lenEntry = readU32BE(pco2SectionBytes, offset + 8);
@@ -60,7 +63,19 @@ std::vector<RawHotCueEntry> AnlzCueCodec::decodeHotCues(const std::string &pco2S
         // the same entry comes back num_cues times -- up to 65535 copies
         // of one hot cue -- instead of the file being called malformed.
         if (lenEntry < NoCommentEntrySize) {
+            if (readableOnly) {
+                break;
+            }
             throw std::runtime_error("PCO2 cue entry declares a length smaller than one entry");
+        }
+        // Checked, as the legacy codec checks PCPT: carried over by its
+        // slot and time, a damaged entry went back onto the stick (#259).
+        if (pco2SectionBytes.compare(offset, 4, EntryMagic) != 0) {
+            if (readableOnly) {
+                offset += std::min<std::size_t>(lenEntry, pco2SectionBytes.size() - offset);
+                continue;
+            }
+            throw std::runtime_error("PCO2 cue entry does not start with PCP2");
         }
         uint32_t hotCue = readU32BE(pco2SectionBytes, offset + 12);
         const unsigned char entryType = static_cast<unsigned char>(pco2SectionBytes[offset + 16]);
@@ -103,13 +118,25 @@ std::vector<RawHotCueEntry> AnlzCueCodec::decodeHotCues(const std::string &pco2S
         // marker (per the read-side kaitai classification) and excluded;
         // within a memory-cues list every entry legitimately has
         // hot_cue==0, so none are filtered out.
-        if (listType != CueListTypeHot || hotCue != 0) {
+        if ((listType != CueListTypeHot || hotCue != 0) && (!readableOnly || !entry.rawBytes.empty())) {
             result.push_back(entry);
         }
         offset += lenEntry;
     }
 
     return result;
+}
+
+}  // namespace
+
+std::vector<RawHotCueEntry> AnlzCueCodec::decodeHotCues(const std::string &pco2SectionBytes, uint32_t listType)
+{
+    return entriesOf(pco2SectionBytes, listType, false);
+}
+
+std::vector<RawHotCueEntry> AnlzCueCodec::readableHotCues(const std::string &pco2SectionBytes, uint32_t listType)
+{
+    return entriesOf(pco2SectionBytes, listType, true);
 }
 
 std::string anlzCommentBytes(const std::string &utf8)
@@ -390,8 +417,10 @@ std::string AnlzCueCodec::encodeHotCues(const std::vector<RawHotCueEntry> &cues,
         if (!cue.rawBytes.empty()) {
             // An entry read from the file and not changed: back as it
             // was, comment, colour id and loop included. The size field
-            // is checked so a torn raw entry cannot corrupt the section.
-            if (cue.rawBytes.size() < NoCommentEntrySize || readU32BE(cue.rawBytes, 8) != cue.rawBytes.size()) {
+            // and the magic are checked so a torn raw entry cannot corrupt
+            // the section.
+            if (cue.rawBytes.size() < NoCommentEntrySize || cue.rawBytes.compare(0, 4, EntryMagic) != 0
+                || readU32BE(cue.rawBytes, 8) != cue.rawBytes.size()) {
                 throw std::runtime_error("AnlzCueCodec: a carried-over cue entry is not self-consistent");
             }
             // Verbatim, the 2-byte field at 30..31 included: real entries
@@ -410,7 +439,7 @@ std::string AnlzCueCodec::encodeHotCues(const std::vector<RawHotCueEntry> &cues,
             static_cast<uint32_t>((hasColor ? WithColorEntrySize : NoCommentEntrySize) + comment.size());
 
         std::string entry;
-        entry += "PCP2";
+        entry += EntryMagic;
         appendU32BE(entry, 16);  // len_header, matches real data
         appendU32BE(entry, lenEntry);
         appendU32BE(entry, cue.hotCueNumber);

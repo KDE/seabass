@@ -138,8 +138,17 @@ constexpr uint32_t CueListTypeHot = 1;
 class AnlzCueCodec
 {
 public:
+    // Throws where an entry is cut short, says an impossible length or does
+    // not start with PCP2: a damaged list, of which no entry is carried
+    // over as it stands.
     static std::vector<RawHotCueEntry> decodeHotCues(const std::string &pco2SectionBytes,
                                                        uint32_t listType = CueListTypeHot);
+    // The whole entries of a list, a damaged one too: one that does not
+    // start with PCP2 is passed over, and the list ends at a length that
+    // cannot be. For a writer that rebuilds such a list and keeps the
+    // names and colours that can still be read.
+    static std::vector<RawHotCueEntry> readableHotCues(const std::string &pco2SectionBytes,
+                                                         uint32_t listType = CueListTypeHot);
     static std::string encodeHotCues(const std::vector<RawHotCueEntry> &cues, uint32_t listType = CueListTypeHot);
 };
 
