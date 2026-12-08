@@ -23,7 +23,8 @@
 #   A6-no-tempo-jumps
 #   A8-early-cues-stay
 #   FB10-two-backups-one-name
-#   FB11-stick-pulled-or-swapped
+#   FB11-stick-pulled-or-swapped   (not on Windows, which will not rename a folder
+#                                   with files open in it, as a pull needs here)
 #   FB12-update-killed
 #
 # The last line is "RIG RESULT: PASS" or "RIG RESULT: FAIL".
@@ -55,7 +56,7 @@ row_of() {
 }
 
 all="A1 A2 A3 A4 A5 A6 A8 FB10 FB11 FB12"
-rig_is_windows && all="${all/A5 /}"
+rig_is_windows && all="${all/A5 /}" && all="${all/FB11 /}"
 parts="${RIG_ANALYSIS_PARTS:-$all}"
 for part in $parts; do
     if [ -z "$(row_of "$part")" ]; then

@@ -1065,7 +1065,8 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   `rig_backups` has the full stick backups, judged by restoring them: FB10,
   two other sticks' backups under this stick's name, and a write-protected
   and a linked backup; FB11, the stick pulled or exchanged during an
-  update; FB12, an update that was killed. There a file on the virtual
+  update (not on Windows, which will not rename a folder with files open in
+  it); FB12, an update that was killed. There a file on the virtual
   stick stands in for its UUID, and a pull is its folder renamed away.
   `RIG_ANALYSIS_PARTS` picks the checks. The same ones are the ctest cases
   `rig_analysis_A1` to `_A6`, `_A8` and `rig_backups_FB10` to `_FB12`, labelled

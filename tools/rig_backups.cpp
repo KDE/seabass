@@ -26,7 +26,8 @@
 // A folder has no filesystem UUID: which stick is where is read from a
 // file on it, through the controllers' own hooks for tests. A pull is the
 // folder renamed away: what is open can still be read, as with a lazy
-// unmount, and nothing else can be opened.
+// unmount, and nothing else can be opened. Windows will not rename a
+// folder with files open in it, so FB11 is not run there.
 
 #include <QCoreApplication>
 #include <QProcess>

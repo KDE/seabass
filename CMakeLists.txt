@@ -7118,7 +7118,13 @@ if(TARGET seabass_gui_edit_session_testing)
     target_include_directories(rig_backups PRIVATE src tests tools)
     target_link_libraries(rig_backups PRIVATE seabass_gui_edit_session_testing seabass_edit
         Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
-    foreach(_rig_backups_check FB10 FB11 FB12)
+    set(_rig_backups_checks FB10 FB12)
+    # FB11 pulls the stick by renaming its folder while the update has files
+    # open in it; Windows refuses to rename a folder with open files.
+    if(NOT WIN32)
+        list(APPEND _rig_backups_checks FB11)
+    endif()
+    foreach(_rig_backups_check ${_rig_backups_checks})
         add_test(NAME rig_backups_${_rig_backups_check} COMMAND rig_backups
             ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_rig_backups_check})
         set_tests_properties(rig_backups_${_rig_backups_check} PROPERTIES LABELS "integration"
