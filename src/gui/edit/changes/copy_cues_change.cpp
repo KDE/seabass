@@ -13,6 +13,7 @@
 
 #include "application/ports/cue_writer.hpp"
 #include "domain/duplicate_cue_shift.hpp"
+#include "domain/junk_cue.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -110,6 +111,15 @@ CopyCuesChange::CopyCuesChange(QString format, QString path, QString groupKey, D
         domain::MovedCues moved = domain::movedCues(m_op.source.cues, shift, m_op.targets[i].durationSeconds);
         m_cuesLeftOut += moved.leftOut;
         m_anyMoved = m_anyMoved || std::abs(shift) >= domain::NegligibleCueShiftMs;
+        // The copy's own cues in the first second stay where they are. One
+        // that gets no cue is not written (apply()).
+        if (!moved.cues.empty() || m_op.source.cues.empty()) {
+            int replaced = 0;
+            moved.cues = domain::writtenOverStartCues(m_op.targets[i].cues, std::move(moved.cues), m_format == "engine",
+                                                      &replaced);
+            m_startCuesReplaced += replaced;
+        }
+        m_leftOutOf.push_back(moved.leftOut);
         m_targetCues.push_back(std::move(moved.cues));
     }
 }
@@ -133,6 +143,9 @@ QString CopyCuesChange::description() const
     }
     if (m_cuesLeftOut > 0) {
         text += QStringLiteral("; %1 cue(s) left out, as they would land outside a copy").arg(m_cuesLeftOut);
+    }
+    if (m_startCuesReplaced > 0) {
+        text += QStringLiteral("; %1 cue(s) in a copy's first second are replaced").arg(m_startCuesReplaced);
     }
     return text;
 }
@@ -212,7 +225,7 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
         const auto &target = m_op.targets[i];
         const std::vector<domain::CuePoint> &cues = m_targetCues[i];
         const double shift = i < m_op.targetShiftMs.size() ? m_op.targetShiftMs[i] : 0.0;
-        const size_t leftOut = m_op.source.cues.size() - cues.size();
+        const int leftOut = m_leftOutOf[i];
         if (cues.empty() && !m_op.source.cues.empty()) {
             // Every cue would land off this copy's ends. Writing the empty
             // set would only take away whatever the copy has.

@@ -169,6 +169,13 @@ set, which deleted the target's own. Now (`domain::withStartCuesOf`):
   it (`startCuesOverEngine`), and the row says so.
 - A negative position is still dropped.
 
+Sync after Rekordbox Export keeps Engine's the same way; for a pad rekordbox
+has a real cue on, the record of the last sync decides, or the DJ. Restore
+Metadata and Cues on Duplicate Copies put cues on a track because the DJ
+asked for them (`domain::writtenOverStartCues`): those go over an early cue
+on the same pad, and over Engine's early cue point, the row says how many,
+and the other early cues stay.
+
 One exception, deliberate: a cue at a *negative* position stays junk
 either way. That is a format's "no cue set" sentinel read back as a
 position, with nowhere in the track to point, so "keep my cues at 0:00"

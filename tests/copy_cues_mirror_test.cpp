@@ -330,6 +330,25 @@ int main()
         }
         assert(found && "the copied cues must survive a save that also scratches m.db");
         std::cout << "case 3 (an Engine copy survives a save that has m.db on a scratch copy) OK\n";
+
+        // ---- 3b. the target's cue in the first second stays -------------
+        {
+            op.source.cues = {CuePoint{CuePoint::Kind::Hot, 2, 30000.0, "", ""}};
+            const std::vector<CuePoint> early{CuePoint{CuePoint::Kind::Hot, 1, 400.0, "", "1.1Bars"}};
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter(seabass::pathToUtf8(engineRoot))
+                .writeHotCues(op.targets.front().sourceId, early);
+            op.targets.front().cues = early;
+            SaveContext ctx(token, noProgress, {}, {}, root);
+            assert(CopyCuesChange(QStringLiteral("engine"), root, QStringLiteral("group"), op).apply(ctx).ok);
+            assert(!ctx.runFinishHooks(true).error);
+            seabass::infrastructure::engine::LibdjinteropEngineReader reader(seabass::pathToUtf8(engineRoot));
+            const auto tracks = reader.readAll();
+            const auto target = std::find_if(tracks.begin(), tracks.end(), [&](const Track &track) {
+                return track.sourceId == op.targets.front().sourceId;
+            });
+            assert(target != tracks.end() && hotCues(target->cues).size() == 2 && "pad 1 at 0:00.400 stays, pad 2 is copied");
+            std::cout << "case 3b (a copy leaves the target's cue in the first second) OK\n";
+        }
         fs::remove_all(scratch, cleared);
     }
 

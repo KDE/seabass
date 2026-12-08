@@ -19,6 +19,7 @@
 #include "application/use_cases/consolidate_duplicate_cues.hpp"
 #include "application/use_cases/measure_duplicate_cue_shifts.hpp"
 #include "domain/duplicate_cue_shift.hpp"
+#include "domain/junk_cue.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/cancellable_audio_probe.hpp"
 #include "gui/cue_shift_text.hpp"
@@ -159,6 +160,21 @@ int cuesLeftOut(const ConsolidationPlan &plan)
     return leftOut;
 }
 
+// And cues in a target's first second that the copied ones go over.
+int startCuesReplaced(const ConsolidationPlan &plan)
+{
+    int sum = 0;
+    for (size_t i = 0; plan.source && i < plan.targets.size(); ++i) {
+        const double shift = i < plan.targetShiftMs.size() ? plan.targetShiftMs[i] : 0.0;
+        const domain::Track &target = plan.targets[i];
+        int replaced = 0;
+        domain::writtenOverStartCues(target.cues, domain::movedCues(plan.source->cues, shift, target.durationSeconds).cues,
+                                     target.format == "engine", &replaced);
+        sum += replaced;
+    }
+    return sum;
+}
+
 }  // namespace
 
 ConsolidationPlanListModel::ConsolidationPlanListModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -195,6 +211,9 @@ QVariant ConsolidationPlanListModel::data(const QModelIndex &index, int role) co
             if (const int leftOut = cuesLeftOut(plan); leftOut > 0) {
                 text += QStringLiteral(". %1 cue(s) would land outside a copy once moved, and are left out of it")
                             .arg(leftOut);
+            }
+            if (const int replaced = startCuesReplaced(plan); replaced > 0) {
+                text += QStringLiteral(". %1 cue(s) in a copy's first second are replaced").arg(replaced);
             }
             return text;
         }
@@ -628,7 +647,10 @@ void DuplicatesController::copyFromTrack(int index, const QString &sourceTrackId
         targets.push_back(group.tracks[i]);
         shifts.push_back(*shift);
     }
-    stageCopy(index, {group.tracks[*source], std::move(targets), std::move(shifts)});
+    // Cues in its first second stay its own, as when the plan picks it.
+    domain::Track from = group.tracks[*source];
+    from.cues = domain::withoutJunkCues(from.cues);
+    stageCopy(index, {std::move(from), std::move(targets), std::move(shifts)});
 }
 
 void DuplicatesController::applyAllUnambiguous()
