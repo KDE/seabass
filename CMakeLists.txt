@@ -5094,6 +5094,9 @@ if(TARGET seabass_edit)
     add_executable(sleep_inhibitor_test tests/sleep_inhibitor_test.cpp)
     target_include_directories(sleep_inhibitor_test PRIVATE src)
     target_link_libraries(sleep_inhibitor_test PRIVATE seabass_edit Qt6::Core)
+    if(TARGET Qt6::DBus)
+        target_link_libraries(sleep_inhibitor_test PRIVATE Qt6::DBus)
+    endif()
     add_test(NAME sleep_inhibitor_test COMMAND sleep_inhibitor_test)
 
     # Every task that writes a stick or makes a backup keeps the system

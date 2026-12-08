@@ -52,7 +52,8 @@ public:
         // logind must cost a moment, not the operation.
         QDBusReply<QDBusUnixFileDescriptor> reply = bus.call(call, QDBus::Block, 3000);
         if (!reply.isValid()) {
-            qWarning("seabass: cannot keep the system awake: %s", qPrintable(reply.error().message()));
+            qWarning("seabass: cannot keep the system awake: %s (%s)", qPrintable(reply.error().message()),
+                     qPrintable(reply.error().name()));
             return false;
         }
         m_descriptor = reply.value();

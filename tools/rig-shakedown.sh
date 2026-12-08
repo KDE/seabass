@@ -460,7 +460,8 @@ suite() {
     # ctest alone runs them on a copy of the fixture, which checks the
     # scan but shows no real stick: these two are the only pages whose
     # screenshots show real stick data.
-    SEABASS_LIVE_STICK="$B" ctest --test-dir "$build" -j6 --timeout 900 --output-on-failure -E '^corpus_test$'
+    # Strict: a round started over SSH must still get its real inhibitor.
+    SEABASS_SLEEP_INHIBITOR_STRICT=1 SEABASS_LIVE_STICK="$B" ctest --test-dir "$build" -j6 --timeout 900 --output-on-failure -E '^corpus_test$'
 }
 
 corpus() {
