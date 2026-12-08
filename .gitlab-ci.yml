@@ -1314,22 +1314,25 @@ linux:package:
       Seabass $SEABASS_VERSION ($SEABASS_CHANNEL), Linux x86_64.
 
       Run bin/seabass. This package carries Seabass only: it uses the Qt 6
-      your distribution ships (Qt 6.5 or newer, with QtQuick, QtMultimedia
-      and QtSvg), plus sqlite3, zlib and SQLCipher 4. TagLib 2 is in lib/
+      your distribution ships (with QtQuick, QtMultimedia and QtSvg), plus
+      sqlite3, zlib and SQLCipher 4. TagLib 2 is in lib/
       (its licence beside it), for distributions that have none. The
       decoder Seabass analyses tracks with is FFmpeg $ffmpeg_version_in_package, audio
       only, built into the programs (LGPL, its licence in lib/). It was
       built on Ubuntu 26.04, where this is everything it needs:
 
-        sudo apt install libqt6gui6 libqt6qml6 libqt6quick6 libqt6svg6 \\
+        sudo apt install libqt6gui6 libqt6widgets6 libqt6qml6 libqt6quick6 libqt6svg6 \\
              libqt6multimedia6 libqt6network6 libqt6concurrent6 \\
-             qt6-qpa-plugins qt6-svg-plugins qml6-module-qtquick \\
+             qt6-qpa-plugins qt6-wayland qt6-svg-plugins qml6-module-qtquick \\
              qml6-module-qtquick-controls qml6-module-qtquick-templates \\
              qml6-module-qtquick-layouts qml6-module-qtquick-effects \\
              qml6-module-qtquick-dialogs qml6-module-qtquick-window \\
              qml6-module-qtqml-workerscript qml6-module-qtmultimedia \\
              qml6-module-qtquick-shapes qml6-module-qtcore \\
              libsqlcipher2 libsqlite3-0 zlib1g
+
+      Another distribution's Qt can refuse to run it: openSUSE's says
+      "version \`Qt_6_PRIVATE_API' not found". The AppImage brings its own.
 
       Without SQLCipher it still starts and reads export.pdb and Engine
       libraries, but cannot open rekordbox's OneLibrary (exportLibrary.db).
