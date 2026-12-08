@@ -46,6 +46,9 @@ struct PlaylistFile
     std::string engineId;
     // Engine's rows of the file, each with the cues it holds now.
     std::vector<ReanalyseTrackChange::CueReview::EngineRowCues> engineRows;
+    // A library holds cues that could not be read: what only Engine has
+    // cannot be told.
+    bool cuesDamaged = false;
     // The cues the review shows, from the first library that lists the
     // file (rekordbox's, OneLibrary's, Engine's: all on rekordbox's
     // timeline as read), and its tempo.
@@ -177,9 +180,10 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             if (file == files.end()) {
                 continue;
             }
+            file->second.cuesDamaged = file->second.cuesDamaged || row.cuesDamaged;
             if (std::string(library) == "engine") {
                 file->second.inEngine = true;
-                file->second.engineRows.push_back({row.sourceId, row.cues});
+                file->second.engineRows.push_back({row.sourceId, row.cues, row.engineCueWriteShiftMs});
                 if (file->second.engineId.empty()) {
                     file->second.engineId = row.sourceId;
                 }
@@ -365,7 +369,9 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         review.plan = application::planCueGridMoves(review.cues, review.oldBeats, review.newBeats);
         review.waveformOffsetMs = *offset;
         review.oldBpm = file.bpm;
-        review.setEngineRows(file.engineRows);
+        if (!file.cuesDamaged) {
+            review.setEngineRows(file.engineRows);
+        }
         const bool onTheirOwn = application::cuesFollowOnTheirOwn(review.following(), request.cueFollowThresholdMs);
         change->setCueReview(std::move(review));
         change->setMoveCuesByThreshold(onTheirOwn, request.cueFollowThresholdMs);

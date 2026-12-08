@@ -714,10 +714,33 @@ std::optional<std::vector<domain::CuePoint>> ReanalyseTrackChange::engineCuesOnt
     return moved;
 }
 
+namespace
+{
+
+// `now`, a cue of an Engine row moved from `was`, as Engine can hold it:
+// never before its 0:00, which is at `writeShiftMs` on rekordbox's timeline
+// (Track::engineCueWriteShiftMs). A cue the writer would leave out there (the
+// main cue at 0:00, a loop with nothing left) stays as it was.
+domain::CuePoint asEngineHolds(const domain::CuePoint &was, domain::CuePoint now, double writeShiftMs)
+{
+    if (sameCueSet({was}, {now})) {
+        return now;
+    }
+    now.positionMs = std::max(writeShiftMs, now.positionMs);
+    if (now.isLoop) {
+        now.loopEndMs = std::max(writeShiftMs, now.loopEndMs);
+        return now.loopEndMs - now.positionMs < application::CueMoveMinimumMs ? was : now;
+    }
+    const bool mainCue = now.kind == domain::CuePoint::Kind::Memory;
+    return mainCue && now.positionMs < writeShiftMs + application::CueMoveMinimumMs ? was : now;
+}
+
+}  // namespace
+
 ReanalyseTrackChange::EngineRowPlan ReanalyseTrackChange::engineRowOntoNewGrid(
     const application::CueGridPlan &review, const std::vector<domain::CuePoint> &reviewCues,
     const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats, const std::vector<double> &newBeats,
-    double toleranceMs)
+    double toleranceMs, double writeShiftMs)
 {
     using Kind = domain::CuePoint::Kind;
     using Verdict = application::CueGridPlan::Verdict;
@@ -780,8 +803,8 @@ ReanalyseTrackChange::EngineRowPlan ReanalyseTrackChange::engineRowOntoNewGrid(
             }
             continue;
         }
-        // By what the grid moved at that beat, never before the track's
-        // start; a loop's end by its own beat, or by the start's amount
+        // By what the grid moved at that beat, as far as Engine can hold
+        // it; a loop's end by its own beat, or by the start's amount
         // (planCueGridMoves()).
         CueGridMove move = *follows;
         move.oldMs = cue.positionMs;
@@ -793,25 +816,32 @@ ReanalyseTrackChange::EngineRowPlan ReanalyseTrackChange::engineRowOntoNewGrid(
                                               ? cue.loopEndMs + newBeats[newEnd] - oldBeats.at(*move.endBeat)
                                               : cue.loopEndMs + move.newMs - move.oldMs);
         }
-        if (std::abs(move.newMs - move.oldMs) < application::CueMoveMinimumMs
-            && (!cue.isLoop || std::abs(move.newEndMs - move.oldEndMs) < application::CueMoveMinimumMs)) {
+        const auto moves = [&]() {
+            return std::abs(move.newMs - move.oldMs) >= application::CueMoveMinimumMs
+                   || (cue.isLoop && std::abs(move.newEndMs - move.oldEndMs) >= application::CueMoveMinimumMs);
+        };
+        if (!moves()) {
             continue;
         }
-        if (!is || mainCue) {
-            if (move.newMs < application::CueMoveMinimumMs) {
-                if (!mainCue) {
-                    out.ownStay.push_back(cue);
-                }
-                continue;
-            }
-            if (!is) {
-                out.own.push_back(move);
-            }
-        }
-        cue.positionMs = move.newMs;
+        domain::CuePoint to = cue;
+        to.positionMs = move.newMs;
         if (cue.isLoop) {
-            cue.loopEndMs = move.newEndMs;
+            to.loopEndMs = move.newEndMs;
         }
+        to = asEngineHolds(cue, to, writeShiftMs);
+        move.newMs = to.positionMs;
+        move.newEndMs = cue.isLoop ? to.loopEndMs : move.newEndMs;
+        // Engine's own does not go onto the very start.
+        if (!moves() || (!is && move.newMs < writeShiftMs + application::CueMoveMinimumMs)) {
+            if (!is && !mainCue) {
+                out.ownStay.push_back(cue);
+            }
+            continue;
+        }
+        if (!is) {
+            out.own.push_back(move);
+        }
+        cue = to;
     }
     return out;
 }
@@ -823,7 +853,8 @@ void ReanalyseTrackChange::CueReview::setEngineRows(std::vector<EngineRowCues> r
     engineOwnStay.clear();
     const double tolerance = domain::cueToleranceMsFor(oldBpm, oldBpm);
     for (const EngineRowCues &row : engineRows) {
-        const EngineRowPlan planned = engineRowOntoNewGrid(plan, cues, row.cues, oldBeats, newBeats, tolerance);
+        const EngineRowPlan planned = engineRowOntoNewGrid(plan, cues, row.cues, oldBeats, newBeats, tolerance,
+                                                           row.writeShiftMs);
         for (const CueGridMove &move : planned.own) {
             if (std::none_of(engineOwnMoves.begin(), engineOwnMoves.end(), [&](const CueGridMove &known) {
                     return sameCueMove(known, move, application::CueMoveMinimumMs, true);
@@ -838,6 +869,14 @@ void ReanalyseTrackChange::CueReview::setEngineRows(std::vector<EngineRowCues> r
             }
         }
     }
+}
+
+bool ReanalyseTrackChange::CueReview::gridTooDifferent() const
+{
+    constexpr auto TooMuch = application::CueGridPlan::Verdict::GridChangedTooMuch;
+    return plan.verdict == TooMuch
+           || (following().moves.empty()
+               && application::planCueGridMoves(engineOwnStay, oldBeats, newBeats).verdict == TooMuch);
 }
 
 application::CueGridPlan ReanalyseTrackChange::CueReview::following() const
@@ -1319,6 +1358,12 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 keepsOldGrid("OneLibrary", oneLibraryRows);
             }
             for (const EngineRow &row : engineRows) {
+                // Some of its cues may have been read: writing those would
+                // take the others away (#263).
+                if (row.track.cuesDamaged) {
+                    refuse("Engine's cue points could not be read");
+                    continue;
+                }
                 if (row.track.cues.empty()) {
                     continue;
                 }
@@ -1334,13 +1379,14 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 const auto then = std::find_if(m_cueReview.engineRows.begin(), m_cueReview.engineRows.end(),
                                                [&](const auto &r) { return r.id == std::to_string(row.id); });
                 std::optional<std::vector<domain::CuePoint>> moved;
-                const auto planned = [&](const std::vector<domain::CuePoint> &cues) {
+                const double writeShift = row.track.engineCueWriteShiftMs;
+                const auto planned = [&](const std::vector<domain::CuePoint> &cues, double shift) {
                     return engineRowOntoNewGrid(m_cueReview.plan, m_cueReview.cues, cues, m_cueReview.oldBeats,
-                                                m_cueReview.newBeats, tolerance);
+                                                m_cueReview.newBeats, tolerance, shift);
                 };
-                EngineRowPlan now = planned(row.track.cues);
+                EngineRowPlan now = planned(row.track.cues, writeShift);
                 if (then != m_cueReview.engineRows.end()
-                    && sameCueSet(cuesThatMove(then->cues, planned(then->cues).moved),
+                    && sameCueSet(cuesThatMove(then->cues, planned(then->cues, then->writeShiftMs).moved),
                                   cuesThatMove(row.track.cues, now.moved))) {
                     moved = std::move(now.moved);
                     for (const domain::CuePoint &cue : now.ownStay) {
@@ -1352,6 +1398,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 } else {
                     moved = engineCuesOntoNewGrid(m_cueReview.plan, row.track.cues, m_cueReview.oldBeats,
                                                   m_cueReview.newBeats, tolerance);
+                    for (std::size_t i = 0; moved && i < moved->size(); ++i) {
+                        moved->at(i) = asEngineHolds(row.track.cues[i], moved->at(i), writeShift);
+                    }
                 }
                 if (!moved) {
                     refuse("Engine holds other cue points than the review showed");

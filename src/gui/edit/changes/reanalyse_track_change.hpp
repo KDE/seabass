@@ -222,8 +222,9 @@ public:
     // CueOnBeatToleranceMs of it, or the same pad on the same beat. Any
     // other is Engine's own: on a beat of the old grid it follows that
     // beat, else it stays; and it stays where its beat cannot be told on
-    // the new grid, or is the track's very start, which Engine reads as no
-    // cue. The main cue follows a memory cue as in engineCuesOntoNewGrid(),
+    // the new grid, or is the track's very start as Engine has it
+    // (`writeShiftMs`, the row's Track::engineCueWriteShiftMs), where it
+    // reads a main cue as none. The main cue follows a memory cue as in engineCuesOntoNewGrid(),
     // else is Engine's own too. Nothing moves where the review's grids
     // differ too much.
     struct EngineRowPlan
@@ -239,7 +240,7 @@ public:
                                               const std::vector<domain::CuePoint> &reviewCues,
                                               const std::vector<domain::CuePoint> &cues,
                                               const std::vector<double> &oldBeats, const std::vector<double> &newBeats,
-                                              double toleranceMs);
+                                              double toleranceMs, double writeShiftMs);
 
     // Test seam: called at each step of apply() named here, with the step
     // ("engine-grid:<id>" before an Engine row's grid write,
@@ -270,6 +271,7 @@ public:
         {
             std::string id;
             std::vector<domain::CuePoint> cues;
+            double writeShiftMs = 0.0;
         };
         std::vector<EngineRowCues> engineRows;
         std::vector<application::CueGridMove> engineOwnMoves;
@@ -278,6 +280,9 @@ public:
         void setEngineRows(std::vector<EngineRowCues> rows);
         // Every move the track's switch makes: the plan's, then Engine's own.
         application::CueGridPlan following() const;
+        // No cue can follow, as the grids differ too much: the review's, or
+        // Engine's own where nothing else moves.
+        bool gridTooDifferent() const;
     };
     void setCueReview(CueReview review) { m_cueReview = std::move(review); }
     const CueReview &cueReview() const { return m_cueReview; }

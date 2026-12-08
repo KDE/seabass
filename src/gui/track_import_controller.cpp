@@ -1092,7 +1092,7 @@ void TrackImportController::onReanalysed()
             ++autoTracks;
             autoCues += moves;
         }
-        tooMuch += plan.verdict == application::CueGridPlan::Verdict::GridChangedTooMuch ? 1 : 0;
+        tooMuch += change->cueReview().gridTooDifferent() ? 1 : 0;
     }
     // The tracks analysed again from the readable part of damaged audio:
     // only those whose change was staged, each named, and their count.
@@ -1288,7 +1288,7 @@ QStringList TrackImportController::cueReviewTooDifferent() const
 {
     QStringList titles;
     for (const auto &change : m_reviewed) {
-        if (change->cueReview().plan.verdict == application::CueGridPlan::Verdict::GridChangedTooMuch) {
+        if (change->cueReview().gridTooDifferent()) {
             titles << change->subject();
         }
     }

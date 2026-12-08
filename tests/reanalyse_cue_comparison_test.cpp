@@ -22,6 +22,7 @@
 //    the move of the beat the review found, not by the beat of the same
 //    number in the new grid, which is a whole beat away.
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -229,7 +230,7 @@ int main()
         const Cues shown{hot(1, 1040.0), hotLoop(2, 2040.0, 4040.0), hot(3, 3180.0), memory(5040.0), memory(6040.0)};
         const CueGridPlan review = application::planCueGridMoves(shown, was, now);
         const auto in = [&](const Cues &cues) {
-            return ReanalyseTrackChange::engineRowOntoNewGrid(review, shown, cues, was, now, tolerance);
+            return ReanalyseTrackChange::engineRowOntoNewGrid(review, shown, cues, was, now, tolerance, 0.0);
         };
         const auto places = [&](const Cues &cues, const std::vector<double> &wanted, const std::string &what) {
             const auto row = in(cues);
@@ -262,14 +263,43 @@ int main()
         // Earlier by 40 ms: never onto the very start, which Engine reads as no cue.
         const auto start = ReanalyseTrackChange::engineRowOntoNewGrid(
             application::planCueGridMoves({hot(1, 40.0)}, was, grid(0.0, 500.0, 41)), {hot(1, 40.0)},
-            {memory(40.0), hot(5, 40.0)}, was, grid(0.0, 500.0, 41), tolerance);
+            {memory(40.0), hot(5, 40.0)}, was, grid(0.0, 500.0, 41), tolerance, 0.0);
         check(near(start.moved[0].positionMs, 40.0) && near(start.moved[1].positionMs, 40.0), "not onto the track's start");
         // Two grids too different: nothing moves, Engine's own is named.
         CueGridPlan tooMuch;
         tooMuch.verdict = CueGridPlan::Verdict::GridChangedTooMuch;
         const auto left = ReanalyseTrackChange::engineRowOntoNewGrid(tooMuch, shown, {hot(1, 1040.0), hot(6, 9040.0)}, was,
-                                                                     now, tolerance);
+                                                                     now, tolerance, 0.0);
         check(near(left.moved[1].positionMs, 9040.0) && left.own.empty() && left.ownStay.size() == 1, "too different: all stay");
+        // An MP3: Engine's 0:00 is at 51 ms here. The first beat goes from
+        // 90 to 51 (or 30, before it): the main cue stays, a memory cue's
+        // or Engine's own; a pad goes to 0:00 and no further; a loop that
+        // would have nothing left stays.
+        for (const double first : {51.0, 51.6, 30.0}) {
+            const std::vector<double> from = grid(90.0, 500.0, 40);
+            const std::vector<double> to = grid(first, 500.0, 40);
+            const Cues cues{memory(90.0), hot(1, 90.0), hotLoop(2, 90.0, 100.0), hot(5, 90.0), hot(6, 590.0)};
+            for (const Cues &rekordbox : {Cues{hot(1, 90.0), hotLoop(2, 90.0, 100.0), memory(90.0)},
+                                          Cues{hot(1, 90.0), hotLoop(2, 90.0, 100.0)}}) {
+                const auto mp3 = ReanalyseTrackChange::engineRowOntoNewGrid(
+                    application::planCueGridMoves(rekordbox, from, to), rekordbox, cues, from, to, tolerance, 51.0);
+                const std::string at = "MP3, first beat at " + std::to_string(first);
+                check(near(mp3.moved[0].positionMs, 90.0), at + ": the main cue stays");
+                check(near(mp3.moved[1].positionMs, std::max(51.0, first)), at + ": the pad is not before Engine's 0:00");
+                check(mp3.moved[2].loopEndMs - mp3.moved[2].positionMs >= 1.0, at + ": the loop is still one");
+                check(near(mp3.moved[4].positionMs, 500.0 + first), at + ": a later cue follows");
+            }
+        }
+        // Only Engine holds cues, and the grids differ too much: said so.
+        ReanalyseTrackChange::CueReview only;
+        only.oldBeats = was;
+        only.newBeats = grid(40.0, 430.0, 40);
+        only.oldBpm = 120.0;
+        only.setEngineRows({{"1", {hot(1, 9040.0)}}});
+        check(only.gridTooDifferent() && only.following().moves.empty(), "Engine's cue cannot follow: too different");
+        only.newBeats = now;
+        only.setEngineRows({{"1", {hot(1, 9200.0)}}});
+        check(!only.gridTooDifferent() && only.engineOwnStay.size() == 1, "one off the beat is not");
         std::cout << "case 6 (an Engine row on its own) done\n";
     }
 
