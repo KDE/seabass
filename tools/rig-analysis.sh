@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-# Release rig checks A1 to A6 and FB10 to FB12 (issue #245): what a DJ
+# Release rig checks A1 to A6, A8 and FB10 to FB12 (issue #245): what a DJ
 # typed, coloured and looped is still there after Seabass moved it, and
 # full stick backups stay whole when something is in the way.
 #
@@ -21,6 +21,7 @@
 #   A4-align-and-put-back
 #   A5-lost-analyses-two-sticks    (not on Windows, where two folders are one stick)
 #   A6-no-tempo-jumps
+#   A8-early-cues-stay
 #   FB10-two-backups-one-name
 #   FB11-stick-pulled-or-swapped
 #   FB12-update-killed
@@ -46,13 +47,14 @@ row_of() {
         A4) echo A4-align-and-put-back ;;
         A5) echo A5-lost-analyses-two-sticks ;;
         A6) echo A6-no-tempo-jumps ;;
+        A8) echo A8-early-cues-stay ;;
         FB10) echo FB10-two-backups-one-name ;;
         FB11) echo FB11-stick-pulled-or-swapped ;;
         FB12) echo FB12-update-killed ;;
     esac
 }
 
-all="A1 A2 A3 A4 A5 A6 FB10 FB11 FB12"
+all="A1 A2 A3 A4 A5 A6 A8 FB10 FB11 FB12"
 rig_is_windows && all="${all/A5 /}"
 parts="${RIG_ANALYSIS_PARTS:-$all}"
 for part in $parts; do

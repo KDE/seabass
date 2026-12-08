@@ -438,6 +438,31 @@ std::string describeTempoUnsure(const Track &a, const Track &b)
         + std::to_string(static_cast<long long>(CueFallbackToleranceMs)) + " ms was used";
 }
 
+// "Choosing Engine also replaces rekordbox's cue at 0:00.000 on pad 3":
+// hot cues in the first second that `written`, a choice of `winner`, takes
+// off `target`, but for one `said`, the question, names itself. Empty for
+// none.
+std::string describeStartCuesReplaced(const std::vector<CuePoint> &written, const Track &winner, const Track &target,
+                                      const std::string &said, double toleranceMs)
+{
+    std::string text;
+    for (const CuePoint &cue : startCuesOf(target.cues)) {
+        const bool stays = std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
+            return w.kind == cue.kind && w.hotCueNumber == cue.hotCueNumber && sameCuePlace(w, cue, toleranceMs);
+        });
+        const bool named = said.find("Pad " + std::to_string(cue.hotCueNumber)) != std::string::npos
+            && said.find(catalogDisplayName(target.format) + " " + formatCuePosition(cue.positionMs)) != std::string::npos;
+        if (cue.kind != CuePoint::Kind::Hot || stays || named) {
+            continue;
+        }
+        text += (text.empty() ? "Choosing " + catalogDisplayName(winner.format) + " also replaces "
+                         + catalogDisplayName(target.format) + "'s cue at "
+                              : ", and its cue at ")
+            + formatCuePosition(cue.positionMs) + " on pad " + std::to_string(cue.hotCueNumber);
+    }
+    return text;
+}
+
 // Turns a conflict into a choice: nothing is applied until the DJ picks.
 void makeChoice(SyncPlan &plan, SyncPlan::Reason reason, std::string text)
 {
@@ -470,6 +495,18 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
 {
     const Track &x = aIsEngine ? match.trackB : match.trackA;
     const Track &e = aIsEngine ? match.trackA : match.trackB;
+    // Engine's pads with a cue in the first second, which stays there: not
+    // where X has a cue for the pad.
+    std::vector<int> startPads;
+    const std::vector<CuePoint> startCuesE = startCuesOf((aIsEngine ? original.trackA : original.trackB).cues);
+    for (const CuePoint &cue : startCuesE) {
+        const bool written = std::any_of(x.cues.begin(), x.cues.end(), [&](const CuePoint &own) {
+            return own.kind == CuePoint::Kind::Hot && own.hotCueNumber == cue.hotCueNumber && !own.isLoop;
+        });
+        if (cue.kind == CuePoint::Kind::Hot && !written) {
+            startPads.push_back(cue.hotCueNumber);
+        }
+    }
     const SyncPlan::Direction toX = aIsEngine ? SyncPlan::Direction::ToB : SyncPlan::Direction::ToA;
     const SyncPlan::Direction toE = aIsEngine ? SyncPlan::Direction::ToA : SyncPlan::Direction::ToB;
 
@@ -478,8 +515,8 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
 
     const std::vector<CuePoint> hotX = cuesOfKind(x.cues, CuePoint::Kind::Hot);
     const std::vector<CuePoint> memoryX = cuesOfKind(x.cues, CuePoint::Kind::Memory);
-    const EngineCueTranslation translation = translateCuesForEngine(x.cues, e.cues, toleranceMs, e.engineCueWriteShiftMs);
-    const CuesFromEngine seen = cuesFromEngine(e.cues, x.cues, toleranceMs);
+    const EngineCueTranslation translation = translateCuesForEngine(x.cues, e.cues, toleranceMs, e.engineCueWriteShiftMs, startPads);
+    const CuesFromEngine seen = cuesFromEngine(e.cues, x.cues, toleranceMs, startPads);
     result.cuesLeftOut = translation.leftOut;
 
     if (x.cues.empty() && e.cues.empty()) {
@@ -520,7 +557,11 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
     const auto ontoE = [&]() { return keepExistingColours(translation.cues, e.cues, toleranceMs); };
 
     if (e.cues.empty()) {
-        if (translation.cues.empty()) {
+        // Engine keeps a cue point in the first second, so X's does not go
+        // there.
+        const bool keepsStartCuePoint = !cuesOfKind(startCuesE, CuePoint::Kind::Memory).empty();
+        if (translation.cues.empty()
+            || (keepsStartCuePoint && cuesOfKind(translation.cues, CuePoint::Kind::Hot).empty())) {
             // Only cues Engine cannot hold: nothing to write.
             result.kind = SyncPlan::Kind::AlreadyConsistent;
             return result;
@@ -557,8 +598,28 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
     // that cue at that place (seen.memoryCues has both). X lacking Engine's
     // cue point is no difference: it is not a memory cue (see above), so
     // with no memory cue on X's side only a pad of Engine's would be one.
+    // And a hot cue at the place is all Engine can hold of it where Engine
+    // keeps another cue point, or for a loop. (Only looked at with cues in the first
+    // second about: without, such a track is offered again after each save,
+    // as it always was.)
+    const bool keepsCuePoint = mainE || !cuesOfKind(startCuesE, CuePoint::Kind::Memory).empty();
+    const bool startCues = !startCuesE.empty() || !startCuesOf((aIsEngine ? original.trackB : original.trackA).cues).empty();
+    // One pad may hold several memory cues that are close together.
+    std::vector<CuePoint> memoryPads;
+    for (const CuePoint &cue : cuesOfKind(e.cues, CuePoint::Kind::Hot)) {
+        const bool hotCue = std::any_of(seen.hotCues.begin(), seen.hotCues.end(), [&](const CuePoint &hot) {
+            return hot.hotCueNumber == cue.hotCueNumber && hot.isLoop == cue.isLoop;
+        });
+        if (startCues && !hotCue) {
+            memoryPads.push_back(cue);
+        }
+    }
+    const auto heldByEngine = [&](const CuePoint &cue) {
+        return allWithin({cue}, seen.memoryCues, toleranceMs) || allWithin({cue}, memoryPads, toleranceMs)
+            || (startCues && (keepsCuePoint || cue.isLoop) && allWithin({cue}, seen.hotCues, std::min(toleranceMs, tolerance.ms)));
+    };
     const bool memoryAgrees = memoryXHeld.empty() ? withoutCuePoint(seen.memoryCues).empty()
-                                                  : positionsCoveredBy(memoryXHeld, seen.memoryCues, toleranceMs);
+                                                  : std::all_of(memoryXHeld.begin(), memoryXHeld.end(), heldByEngine);
     const HotDifference hotDifference = compareHotCues(hotX, seen.hotCues, toleranceMs);
 
     if (!hotDifference.any() && memoryAgrees && seen.uncertain.empty() && seen.loopEnds.empty()) {
@@ -617,14 +678,18 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
     if (!seen.uncertain.empty()) {
         // X's way: X's cues the way the import places them, so the pads in
         // question move to the translation's numbers (Engine's main cue is
-        // kept). Engine's way: those pads are hot cues, and X gets them.
-        std::vector<CuePoint> mainOnly;
+        // kept; beside cues in the first second, so are the pads not in
+        // question). Engine's way: those pads are hot cues, and X gets them.
+        std::vector<CuePoint> kept;
         for (const CuePoint &cue : e.cues) {
-            if (cue.kind != CuePoint::Kind::Hot) {
-                mainOnly.push_back(cue);
+            const bool inQuestion = std::any_of(seen.uncertain.begin(), seen.uncertain.end(), [&](const auto &pad) {
+                return pad.pad.hotCueNumber == cue.hotCueNumber && pad.pad.isLoop == cue.isLoop;
+            });
+            if (cue.kind != CuePoint::Kind::Hot || (!startPads.empty() && !inQuestion)) {
+                kept.push_back(cue);
             }
         }
-        ifXWins = keepExistingColours(translateCuesForEngine(x.cues, mainOnly, toleranceMs, e.engineCueWriteShiftMs).cues,
+        ifXWins = keepExistingColours(translateCuesForEngine(x.cues, kept, toleranceMs, e.engineCueWriteShiftMs, startPads).cues,
                                       e.cues, toleranceMs);
         std::vector<CuePoint> hotFromEngine = seen.hotCues;
         for (const auto &pad : seen.uncertain) {
@@ -950,14 +1015,30 @@ std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut)
         + " off Engine: its eight pads are full (" + places + ")";
 }
 
+std::vector<CuePoint> copiedCuesOf(const SyncPlan &plan)
+{
+    const Track &target = plan.direction == SyncPlan::Direction::ToA ? plan.match.trackA : plan.match.trackB;
+    const std::vector<CuePoint> own = startCuesOf(target.cues);
+    std::vector<CuePoint> copied = plan.cuesToApply;
+    std::erase_if(copied, [&](const CuePoint &cue) {
+        return !cue.isLoop && std::any_of(own.begin(), own.end(), [&](const CuePoint &had) {
+            // Engine's one cue point may have moved off 0 (withStartCuesOf).
+            const bool enginesCuePoint = target.format == "engine" && cue.kind == CuePoint::Kind::Memory && isJunkCue(cue);
+            return had.kind == cue.kind && had.hotCueNumber == cue.hotCueNumber
+                && (had.positionMs == cue.positionMs || enginesCuePoint);
+        });
+    });
+    return copied;
+}
+
 SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
                             std::chrono::system_clock::time_point /*mtimeB*/)
 {
     // Preferences -> "Ignore cues at 0:00": a cue the preference
     // ignores is not part of a sync. It is not compared, so a track whose
-    // only difference is such a cue is consistent; it is not copied; and
-    // because every write replaces a track's whole cue set, it is not kept
-    // when the other side's cues are written over the track that had it.
+    // only difference is such a cue is consistent; it is not copied; and it
+    // stays on the track that has it when the other side's cues are written
+    // there (withStartCuesOf, below). Up to 1.0.3 that write took it off.
     // Library Health's Stray Cues page is where those are cleaned off. With
     // the preference off this strips only a negative position, a format's
     // "no cue" sentinel (see domain::isJunkCue).
@@ -967,6 +1048,34 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
     SyncMatch match = original;
     match.trackA.cues = withoutJunkCues(original.trackA.cues);
     match.trackB.cues = withoutJunkCues(original.trackB.cues);
+    // One such cue counts after all: a hot cue on a pad where the other
+    // side holds a real one, and this side none. Writing that pad would
+    // take the cue off it, and nothing says it was not meant, so the pads
+    // are compared and the DJ asked. Engine keeps a pad's loop beside its
+    // cue, so there only a cue counts. Not on rekordbox's side against
+    // Engine: that is startCuesOverEngine's, below.
+    const auto compareStartPads = [](Track &side, const Track &scanned, const std::vector<CuePoint> &other) {
+        const bool engine = scanned.format == "engine";
+        const auto holds = [engine](const std::vector<CuePoint> &cues, int pad) {
+            return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+                return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad && !(engine && cue.isLoop);
+            });
+        };
+        const std::vector<CuePoint> real = side.cues;
+        for (const CuePoint &cue : startCuesOf(scanned.cues)) {
+            if (cue.kind == CuePoint::Kind::Hot && holds(other, cue.hotCueNumber) && !holds(real, cue.hotCueNumber)) {
+                side.cues.push_back(cue);
+            }
+        }
+    };
+    const std::vector<CuePoint> realA = match.trackA.cues;
+    const std::vector<CuePoint> realB = match.trackB.cues;
+    if (original.trackB.format != "engine" || original.trackA.format == "engine") {
+        compareStartPads(match.trackA, original.trackA, realB);
+    }
+    if (original.trackA.format != "engine" || original.trackB.format == "engine") {
+        compareStartPads(match.trackB, original.trackB, realA);
+    }
 
     // Half a beat of the tempo both sides agree on; else the fallback.
     const CueTolerance tolerance = cueToleranceFor(match.trackA.bpm, match.trackB.bpm);
@@ -992,11 +1101,14 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
     // a write of Engine's onto it.
     std::vector<StartCueOverEngine> startCues;
     std::vector<EngineCuesOverEmptyPad> emptyPads;
+    bool notOnImportsPads = false;
     if (aIsEngine != bIsEngine) {
         const Track &scannedX = aIsEngine ? original.trackB : original.trackA;
         const Track &x = aIsEngine ? match.trackB : match.trackA;
         const Track &e = aIsEngine ? match.trackA : match.trackB;
-        const std::vector<CuePoint> engineHot = cuesFromEngine(e.cues, x.cues, tolerance.ms).hotCues;
+        const CuesFromEngine asImported = cuesFromEngine(e.cues, x.cues, tolerance.ms);
+        const std::vector<CuePoint> &engineHot = asImported.hotCues;
+        notOnImportsPads = !asImported.uncertain.empty();
         startCues = startCuesOverEngine(scannedX.cues, engineHot);
         emptyPads = engineCuesOverEmptyPads(scannedX.cues, engineHot, tolerance.ms);
     }
@@ -1030,6 +1142,21 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
                 text = result.reasonText + (last == '?' || last == '.' ? " " : ". ") + text;
             }
             makeChoice(result, SyncPlan::Reason::TempoUnsure, std::move(text));
+            // Memory cues off the import's pads, beside cues in the first
+            // second: without those it is a choice from the start, whose two
+            // writes both keep Engine's cues on the other side's empty pads.
+            // So here.
+            if (!emptyPadsDecide && notOnImportsPads) {
+                std::vector<CuePoint> &ontoEngine = aIsEngine ? result.cuesIfBWins : result.cuesIfAWins;
+                for (const EngineCuesOverEmptyPad &over : emptyPads) {
+                    const bool padFree = std::none_of(ontoEngine.begin(), ontoEngine.end(), [&](const CuePoint &cue) {
+                        return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == over.pad;
+                    });
+                    if (padFree) {
+                        ontoEngine = withEngineCuesOverEmptyPads(ontoEngine, {over});
+                    }
+                }
+            }
         }
     }
 
@@ -1066,6 +1193,30 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
     if (result.direction != SyncPlan::Direction::None) {
         result.cuesToApply = keepExistingPlaces(std::move(result.cuesToApply),
                                                 result.direction == SyncPlan::Direction::ToA ? onA : onB, tolerance.ms);
+    }
+    // What a write leaves on the track it goes onto.
+    const auto onto = [&](bool a, std::vector<CuePoint> cues) {
+        const Track &scanned = a ? original.trackA : original.trackB;
+        return withStartCuesOf(scanned.cues, (a ? match.trackA : match.trackB).cues, std::move(cues),
+                               scanned.format == "engine", nullptr, scanned.engineCueWriteShiftMs);
+    };
+    if (result.direction != SyncPlan::Direction::None) {
+        result.cuesToApply = onto(result.direction == SyncPlan::Direction::ToA, std::move(result.cuesToApply));
+    }
+    if (result.kind == SyncPlan::Kind::Conflict) {
+        result.cuesIfAWins = onto(false, std::move(result.cuesIfAWins));
+        result.cuesIfBWins = onto(true, std::move(result.cuesIfBWins));
+        if (result.needsChoice) {
+            const std::string said = result.reasonText;
+            for (const std::string &text :
+                 {describeStartCuesReplaced(result.cuesIfAWins, original.trackA, original.trackB, said, tolerance.ms),
+                  describeStartCuesReplaced(result.cuesIfBWins, original.trackB, original.trackA, said, tolerance.ms)}) {
+                if (!text.empty()) {
+                    const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
+                    result.reasonText += (last == '?' || last == '.' ? " " : ". ") + text;
+                }
+            }
+        }
     }
     return result;
 }

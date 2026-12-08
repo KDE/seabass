@@ -9,6 +9,7 @@
 #include "domain/matching_policy.hpp"
 
 #include <algorithm>
+#include <iterator>
 
 namespace seabass::domain
 {
@@ -186,6 +187,53 @@ std::vector<JunkCueIssue> JunkCueFinder::find(const std::vector<Track> &tracks)
         }
     }
     return issues;
+}
+
+std::vector<CuePoint> startCuesOf(const std::vector<CuePoint> &cues)
+{
+    std::vector<CuePoint> start;
+    std::copy_if(cues.begin(), cues.end(), std::back_inserter(start),
+                 [](const CuePoint &cue) { return isJunkCue(cue) && cue.positionMs >= 0.0; });
+    return start;
+}
+
+std::vector<CuePoint> withStartCuesOf(const std::vector<CuePoint> &target, const std::vector<CuePoint> &compared,
+                                      std::vector<CuePoint> written, bool engine, std::vector<CuePoint> *replaced,
+                                      double engineShiftMs)
+{
+    const auto isHot = [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Hot; };
+    std::vector<CuePoint> kept;
+    for (const CuePoint &cue : startCuesOf(target)) {
+        const bool decided = std::any_of(compared.begin(), compared.end(), [&](const CuePoint &c) {
+            return c.kind == cue.kind && c.hotCueNumber == cue.hotCueNumber && !c.isLoop && c.positionMs == cue.positionMs;
+        });
+        if (decided) {
+            continue;
+        }
+        const auto onItsPad = [&](const CuePoint &c) { return isHot(c) && c.hotCueNumber == cue.hotCueNumber; };
+        // Engine keeps a pad's loop beside its cue, and a track that holds
+        // both already goes on doing so.
+        const bool besideALoop =
+            engine || std::any_of(target.begin(), target.end(), [&](const CuePoint &c) { return onItsPad(c) && c.isLoop; });
+        const bool padWritten = isHot(cue) && std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
+            return onItsPad(w) && !(w.isLoop && besideALoop);
+        });
+        if (!padWritten) {
+            kept.push_back(cue);
+        } else if (replaced != nullptr) {
+            replaced->push_back(cue);
+        }
+    }
+    if (engine && std::any_of(kept.begin(), kept.end(), [&](const CuePoint &cue) { return !isHot(cue); })) {
+        std::erase_if(written, [&](const CuePoint &cue) { return !isHot(cue); });
+    }
+    for (CuePoint &cue : kept) {
+        if (engine && !isHot(cue) && cue.positionMs > 0.0 && !engineCanHoldMemoryCue(cue, engineShiftMs)) {
+            cue.positionMs = engineShiftMs + 0.1;  // a few samples in
+        }
+    }
+    written.insert(written.end(), kept.begin(), kept.end());
+    return written;
 }
 
 std::vector<CuePoint> withoutJunkCues(const std::vector<CuePoint> &cues)

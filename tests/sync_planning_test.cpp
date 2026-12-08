@@ -7,7 +7,10 @@
 #include <cctype>
 #include <cmath>
 #include <iostream>
+#include <random>
+#include <string>
 
+#include "domain/junk_cue.hpp"
 #include "domain/matching_policy.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track_matching.hpp"
@@ -1267,7 +1270,10 @@ int main()
         const Track moved = side("rekordbox", 124.0, {hot(1, 20000.0), hot(3, 0.0)});
         const auto choice = SyncPlanner::plan(SyncMatch{moved, e}, now, now);
         assert(choice.needsChoice && choice.reason == SyncPlan::Reason::PadsDiffer);
-        assert(choice.reasonText == "Pad 1: rekordbox 0:20.000, Engine 0:10.000" && "pad 3 is not named");
+        assert(choice.reasonText
+                   == "Pad 1: rekordbox 0:20.000, Engine 0:10.000. Choosing Engine also replaces rekordbox's cue at "
+                      "0:00.000 on pad 3"
+               && "pad 3 is no choice, and what Engine's side does there is said");
         for (const auto *cues : {&choice.cuesIfAWins, &choice.cuesIfBWins}) {
             const bool keepsPad3 = std::any_of(cues->begin(), cues->end(), [](const CuePoint &cue) {
                 return cue.hotCueNumber == 3 && cue.positionMs == 67751.0;
@@ -1311,6 +1317,328 @@ int main()
         assert(startCuesOverEngine(r.cues, e.cues).empty());
         MatchingPolicy::reset();
         std::cout << "case (with the preference off a 0:00 pad is a cue, as before) OK\n";
+    }
+
+    // A cue in the first second is left out of the comparison, not off the
+    // track: the side a sync writes keeps its own (Reeves and No Limit on
+    // the 7 December test stick, which lost pad 1).
+    {
+        MatchingPolicy::reset();
+        const auto has = [](const std::vector<CuePoint> &cues, const CuePoint &cue) {
+            return std::count_if(cues.begin(), cues.end(), [&](const CuePoint &c) {
+                return c.kind == cue.kind && c.hotCueNumber == cue.hotCueNumber && c.positionMs == cue.positionMs
+                    && c.comment == cue.comment && c.color == cue.color && c.isLoop == cue.isLoop;
+            }) == 1;
+        };
+        const auto settled = [&](const Track &r, const Track &e) {
+            for (const auto &match : {SyncMatch{r, e}, SyncMatch{e, r}}) {
+                const auto again = SyncPlanner::plan(match, now, now);
+                assert(again.direction == SyncPlan::Direction::None && !again.needsChoice && "the next sync offers nothing");
+            }
+        };
+        const CuePoint bar{CuePoint::Kind::Hot, 1, 173.0, "#FF0017", "Intro"};
+
+        // Reeves: the memory cue takes pad 2, not pad 1.
+        {
+            const Track r = side("rekordbox", 122.0, {bar, hot(6, 100000.0), memory(45000.0)});
+            Track e = side("engine", 122.0, {bar, hot(6, 100000.0)});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToB);
+            assert(has(plan.cuesToApply, bar) && has(plan.cuesToApply, hot(6, 100000.0)));
+            assert(has(plan.cuesToApply, hot(2, 45000.0)) && plan.cuesToApply.size() == 4);
+            e.cues = plan.cuesToApply;
+            settled(r, e);
+            // Engine as the older rule left it, the memory cue on pad 1,
+            // and as Engine DJ's own import has it: in sync, not asked about.
+            settled(r, side("engine", 122.0, {hot(1, 45000.0), hot(6, 100000.0), memory(45000.0)}));
+            settled(r, side("engine", 122.0, {bar, hot(2, 45000.0), hot(6, 100000.0)}));
+        }
+        // No Limit: Engine's pad 5 goes onto rekordbox, pad 1 and the
+        // memory cue at 0:00 stay there.
+        {
+            Track r = side("rekordbox", 141.0, {bar, memory(0.0)});
+            const Track e = side("engine", 141.0, {bar, hot(5, 60000.0)});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToA);
+            assert(has(plan.cuesToApply, bar) && has(plan.cuesToApply, memory(0.0)) && has(plan.cuesToApply, hot(5, 60000.0)));
+            assert(plan.cuesToApply.size() == 3 && copiedCuesOf(plan).size() == 1 && "one cue is copied, two stay");
+            r.cues = plan.cuesToApply;
+            settled(r, e);
+        }
+        // Engine's cue point in the first second is not replaced by the
+        // earliest memory cue.
+        {
+            const Track r = side("rekordbox", 122.0, {hot(6, 100000.0), memory(45000.0)});
+            Track e = side("engine", 122.0, {hot(6, 100000.0), memory(286.0)});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.direction == SyncPlan::Direction::ToB && has(plan.cuesToApply, memory(286.0)));
+            assert(!has(plan.cuesToApply, memory(45000.0)) && has(plan.cuesToApply, hot(1, 45000.0)));
+            e.cues = plan.cuesToApply;
+            settled(r, e);
+        }
+        // A choice about another pad: both sides' writes keep the target's.
+        {
+            const CuePoint other{CuePoint::Kind::Hot, 1, 180.0, "#F4D338", "1.1Bars"};
+            const Track r = side("rekordbox", 122.0, {bar, hot(6, 100000.0)});
+            const Track e = side("engine", 122.0, {other, hot(6, 120000.0)});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.needsChoice && plan.reasonText == "Pad 6: rekordbox 1:40.000, Engine 2:00.000");
+            assert(has(plan.cuesIfAWins, other) && has(plan.cuesIfBWins, bar));
+            Track written = e;
+            written.cues = plan.cuesIfAWins;
+            settled(r, written);
+            written = r;
+            written.cues = plan.cuesIfBWins;
+            settled(written, e);
+        }
+        // Engine's early pad against a real rekordbox cue on that pad:
+        // nothing says which is meant, so the DJ is asked, and either
+        // answer puts that side's cue on both.
+        {
+            const Track r = side("rekordbox", 122.0, {hot(1, 30000.0)});
+            const Track e = side("engine", 122.0, {bar});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.needsChoice && plan.reasonText == "Pad 1: rekordbox 0:30.000, Engine 0:00.173");
+            assert(plan.cuesIfAWins.size() == 1 && plan.cuesIfAWins[0].positionMs == 30000.0);
+            assert(plan.cuesIfBWins.size() == 1 && plan.cuesIfBWins[0].positionMs == 173.0);
+            Track written = e;
+            written.cues = plan.cuesIfAWins;
+            settled(r, written);
+            written = r;
+            written.cues = plan.cuesIfBWins;
+            settled(written, e);
+            // The two sides of the first second are one cue.
+            settled(side("rekordbox", 122.0, {hot(1, 1010.0)}), side("engine", 122.0, {hot(1, 990.0)}));
+        }
+        // A rekordbox loop on that pad goes beside Engine's early cue.
+        {
+            CuePoint loop = hot(1, 30000.0);
+            loop.isLoop = true;
+            loop.loopEndMs = 34000.0;
+            const Track r = side("rekordbox", 122.0, {loop});
+            Track e = side("engine", 122.0, {bar});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToB);
+            assert(plan.cuesToApply.size() == 2 && has(plan.cuesToApply, bar));
+            e.cues = plan.cuesToApply;
+            settled(r, e);
+        }
+        // Two rekordbox libraries, an early cue against a real cue or loop
+        // on one pad: asked, whichever side has it.
+        for (const bool isLoop : {false, true}) {
+            CuePoint real = hot(1, 30000.0);
+            real.isLoop = isLoop;
+            real.loopEndMs = isLoop ? 34000.0 : 0.0;
+            const Track r = side("rekordbox", 122.0, {bar});
+            const Track o = side("onelibrary", 122.0, {real});
+            for (const auto &match : {SyncMatch{r, o}, SyncMatch{o, r}}) {
+                assert(SyncPlanner::plan(match, now, now).needsChoice);
+            }
+        }
+        // All eight pads taken, one of them by the early cue: the memory
+        // cue stays off Engine, and is not offered again.
+        {
+            std::vector<CuePoint> pads;
+            for (int pad = 2; pad <= 8; ++pad) {
+                pads.push_back(hot(pad, pad * 10000.0));
+            }
+            Track r = side("rekordbox", 122.0, pads);
+            r.cues.push_back(bar);
+            r.cues.push_back(memory(145000.0));
+            Track e = side("engine", 122.0, pads);
+            e.cues.push_back(bar);
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.cuesLeftOut.size() == 1 && plan.cuesLeftOut[0].positionMs == 145000.0);
+            settled(r, e);
+        }
+        const auto loopAt = [&](int pad, double ms) {
+            CuePoint loop = pad > 0 ? hot(pad, ms) : memory(ms);
+            loop.isLoop = true;
+            loop.loopEndMs = ms + 4000.0;
+            return loop;
+        };
+        // Engine's early cue point stays, and a hot cue already sits at the
+        // memory cue's place: nothing to write.
+        settled(side("rekordbox", 120.0, {hot(1, 10000.0), memory(10000.0)}),
+                side("engine", 120.0, {hot(1, 10000.0), memory(286.0)}));
+        // All pads and Engine's cue point early: the same.
+        {
+            std::vector<CuePoint> pads;
+            for (int pad = 1; pad <= 8; ++pad) {
+                pads.push_back(hot(pad, 100.0 * pad));
+            }
+            pads.push_back(memory(286.0));
+            settled(side("rekordbox", 120.0, {memory(60000.0)}), side("engine", 120.0, pads));
+        }
+        // One pad is left for two memory cues, and Engine has the later one
+        // on it: it stays, the earlier one does not push it off.
+        {
+            const std::vector<CuePoint> pads{hot(1, 1100.0), hot(2, 2000.0), hot(3, 3000.0),
+                                             hot(5, 5000.0), hot(6, 6000.0), hot(8, 8000.0)};
+            Track r = side("rekordbox", 120.0, pads);
+            r.cues.push_back(memory(20000.0));
+            r.cues.push_back(memory(90000.0));
+            Track e = side("engine", 120.0, pads);
+            e.cues.push_back(hot(4, 173.0));
+            e.cues.push_back(hot(7, 90000.0));
+            settled(r, e);
+        }
+        // Engine's loop 1 beside an early cue on pad 1.
+        {
+            std::vector<CuePoint> pads;
+            for (int pad = 2; pad <= 8; ++pad) {
+                pads.push_back(hot(pad, 1000.0 * pad));
+            }
+            Track r = side("rekordbox", 120.0, pads);
+            r.cues.push_back(loopAt(0, 30000.0));
+            Track e = side("engine", 120.0, pads);
+            e.cues.push_back(bar);
+            e.cues.push_back(loopAt(1, 30000.0));
+            settled(r, e);
+        }
+        // Two Engine pads at one memory cue: asked, as without the early cue.
+        {
+            const Track r = side("rekordbox", 120.0, {memory(10000.0), memory(45000.0)});
+            const Track e = side("engine", 120.0, {bar, hot(2, 45000.0), hot(3, 45000.0)});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.needsChoice && plan.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
+        }
+        // A new memory cue before one Engine has on pad 2: that one stays.
+        {
+            const Track r = side("rekordbox", 120.0, {memory(10000.0), memory(45000.0)});
+            Track e = side("engine", 120.0, {bar, hot(2, 45000.0)});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToB);
+            assert(has(plan.cuesToApply, bar) && has(plan.cuesToApply, hot(2, 45000.0)) && has(plan.cuesToApply, hot(3, 10000.0)));
+            e.cues = plan.cuesToApply;
+            settled(r, e);
+        }
+        // A question about pad 6 whose answer also replaces pad 3 says so.
+        {
+            const Track r = side("rekordbox", 120.0, {hot(3, 50000.0), memory(20000.0)});
+            const Track e = side("engine", 120.0, {hot(3, 173.0), hot(6, 20000.0)});
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.needsChoice && plan.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
+            assert(plan.reasonText.ends_with("? Choosing rekordbox also replaces Engine's cue at 0:00.173 on pad 3"));
+        }
+        // An Engine MP3 whose positions move on the write: a cue point
+        // nearer to 0 than that stays, as near to 0 as Engine holds one.
+        {
+            const Track r = side("rekordbox", 122.0, {hot(6, 100000.0), memory(45000.0)});
+            Track e = side("engine", 122.0, {hot(6, 100000.0), memory(10.0)});
+            e.engineCueWriteShiftMs = 26.0;
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.direction == SyncPlan::Direction::ToB);
+            const auto point = std::find_if(plan.cuesToApply.begin(), plan.cuesToApply.end(),
+                                            [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Memory; });
+            assert(point != plan.cuesToApply.end() && point->positionMs > 26.0 && point->positionMs < 27.0);
+            assert(copiedCuesOf(plan).size() == 2 && "the cue point is not a copied cue");
+            e.cues = plan.cuesToApply;
+            settled(r, e);
+        }
+        std::cout << "case (a cue in the first second stays on the side a sync writes) OK\n";
+    }
+
+    // Random tracks with cues in the first second. A write nobody was asked
+    // about takes no cue off the track and moves none to another pad, and
+    // every track is done after a few syncs, whichever way a choice goes.
+    {
+        MatchingPolicy::reset();
+        std::mt19937 random(262);
+        const auto below = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+        const auto settles = [&](const auto &self, const Track &r, const Track &e, int syncs) -> bool {
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            // With no early cue left it is another matter: a memory cue at a
+            // hot cue's place is then offered again after every sync where
+            // Engine's cue point is elsewhere.
+            const bool noneEarly = startCuesOf(r.cues).empty() && startCuesOf(e.cues).empty();
+            if (noneEarly || (!plan.needsChoice && plan.direction == SyncPlan::Direction::None)) {
+                return true;
+            }
+            if (syncs == 0) {
+                return false;
+            }
+            const auto after = [&](bool ontoEngine, const std::vector<CuePoint> &cues) {
+                Track written = ontoEngine ? e : r;
+                written.cues = cues;
+                return ontoEngine ? self(self, r, written, syncs - 1) : self(self, written, e, syncs - 1);
+            };
+            if (plan.needsChoice) {
+                return after(true, plan.cuesIfAWins) && after(false, plan.cuesIfBWins);
+            }
+            return after(plan.direction == SyncPlan::Direction::ToB, plan.cuesToApply);
+        };
+        int unasked = 0;
+        int asked = 0;
+        for (int round = 0; round < 20000; ++round) {
+            // Places far apart, so only the same one is the same cue; but
+            // for memory cues at 0:01.100, within half a beat of early ones at 0:00.900.
+            const auto cueAt = [&](int pad, bool early) {
+                const double ms = early ? 100.0 * (1 + below(9)) : pad == 0 && below(4) == 0 ? 1100.0 : 10000.0 * (1 + below(12));
+                CuePoint cue = pad > 0 ? hot(pad, ms) : memory(ms);
+                if (!early && below(6) == 0) {
+                    cue.isLoop = true;
+                    cue.loopEndMs = ms + 4000.0;
+                }
+                return cue;
+            };
+            const auto addHot = [&](Track &track, bool early) {
+                const CuePoint cue = cueAt(1 + below(8), early);
+                if (std::none_of(track.cues.begin(), track.cues.end(), [&](const CuePoint &c) {
+                        return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == cue.hotCueNumber;
+                    })) {
+                    track.cues.push_back(cue);
+                }
+            };
+            Track r = side("rekordbox", 120.0, {});
+            for (int i = below(8); i > 0; --i) {
+                addHot(r, below(5) == 0);
+            }
+            for (int i = below(4); i > 0; --i) {
+                r.cues.push_back(cueAt(0, below(5) == 0));
+            }
+            // Engine as a sync left it, with early cues of its own; then
+            // both sides change a little.
+            Track e = side("engine", 120.0, {});
+            for (int i = 1 + below(3); i > 0; --i) {
+                addHot(e, true);
+            }
+            if (below(2) == 0) {
+                e.cues.push_back(cueAt(0, true));
+            }
+            const auto first = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            if (first.direction == SyncPlan::Direction::ToB || first.needsChoice) {
+                e.cues = first.needsChoice ? first.cuesIfAWins : first.cuesToApply;
+            }
+            if (below(2) == 0) {
+                r.cues.push_back(cueAt(0, false));
+            }
+            if (below(3) == 0) {
+                addHot(e, false);
+            }
+            const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            (plan.needsChoice ? asked : unasked) += 1;
+            if (!plan.needsChoice && plan.direction != SyncPlan::Direction::None) {
+                const bool ontoEngine = plan.direction == SyncPlan::Direction::ToB;
+                for (const CuePoint &cue : (ontoEngine ? e : r).cues) {
+                    // Engine's one cue point follows the earliest memory
+                    // cue, and Engine's real cue goes over an early one on
+                    // rekordbox's pad, which the plan says.
+                    const bool early = cue.positionMs < 1000.0;
+                    if ((ontoEngine && cue.kind == CuePoint::Kind::Memory && !early)
+                        || (!ontoEngine && early && plan.reasonText.contains("on pad " + std::to_string(cue.hotCueNumber)))) {
+                        continue;
+                    }
+                    assert(std::any_of(plan.cuesToApply.begin(), plan.cuesToApply.end(), [&](const CuePoint &c) {
+                        return c.kind == cue.kind && c.hotCueNumber == cue.hotCueNumber && c.isLoop == cue.isLoop
+                            && c.positionMs == cue.positionMs;
+                    }) && "no cue is lost or moved unasked");
+                }
+            }
+            assert(settles(settles, r, e, 5) && "not offered again without end");
+        }
+        assert(unasked > 1000 && asked > 100);
+        std::cout << "case (random tracks with cues in the first second: " << unasked << " unasked, " << asked << " asked) OK\n";
     }
 
     // An empty rekordbox pad never beats an Engine cue (Sebastian,

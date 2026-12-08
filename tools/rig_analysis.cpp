@@ -2,15 +2,15 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Release rig checks A1 to A6 (#245): the analysis features and the DJ's
+// Release rig checks A1 to A6 and A8 (#245): the analysis features and the DJ's
 // cues, end to end, on a virtual stick (rig_virtual_stick.hpp). No stick,
 // no person.
 //
-//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6
+//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8
 //
 // The stick is made in a scratch folder under TMPDIR and goes with the
 // process. tools/rig-analysis.sh runs them for the rig; ctest runs
-// them as rig_analysis_A1 to A6, labelled "integration".
+// them as rig_analysis_A1 to A6 and A8, labelled "integration".
 //
 // A1  Analyse again on two playlists, saved; then Restore original
 //     analysis, saved, cue points moved back. After the first: every cue
@@ -49,6 +49,11 @@
 //     track has one tempo; one played by hand does not jump from beat to
 //     beat, and starts at its usual tempo in Engine; a real change of tempo
 //     is followed.
+// A8  Sync Cue Points with a hot cue in the first second of every track,
+//     in both libraries, on the pad a memory cue would get. One
+//     track is written onto rekordbox, for a pad only Engine has, and the
+//     others onto Engine. The early cue stays in both, as it was stored, and a
+//     sync after that offers nothing.
 //
 // What is expected comes from the stick before the operation, or from the
 // audio this tool wrote, never from what Seabass wrote.
@@ -1458,6 +1463,97 @@ void calmGrids(Check &check, const fs::path &fixture)
     check.none("beats-on-the-clicks", on);
 }
 
+// ---- A8 ----------------------------------------------------------------------------
+
+constexpr std::uint32_t EarlyPad = 4;  // the first one djCues() leaves free
+
+std::vector<rig::DjCue> cuesWithAnEarlyOne(const std::vector<std::uint32_t> &beats)
+{
+    auto cues = rig::djCues(beats);
+    cues.push_back({EarlyPad, 173.0, 0, 0, u"Los ü", "Los \xc3\xbc", 0, 42, 0x305AFF});
+    return cues;
+}
+
+void earlyCuesStay(Check &check, const fs::path &fixture)
+{
+    const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "stick", cuesWithAnEarlyOne);
+    constexpr std::uint32_t OnlyInEngine = 7;
+    const StickTrack extra = orderTracks().front();
+    auto cues = cuesWithAnEarlyOne(rig::beatsOf(rig::readFile(stick.anlz(extra, "DAT"))));
+    cues.push_back({OnlyInEngine, 20000.0, 0, 0, u"", "", 0, 42, 0x305AFF});
+    rig::setEnginePads(stick, extra, cues);
+    const StickState before = stateOf(stick);
+
+    App app(stick);
+    SyncController sync;
+    app.scan(sync);
+    check.is("offered-without-a-question", sync.conflictCount() == 0 && sync.planCount() > 0);
+    // One track has cues to give in both directions: rekordbox's memory
+    // loop goes to Engine first, Engine's pad to rekordbox with the next sync.
+    bool saved = true;
+    for (int syncs = 0; syncs < 2 && saved && sync.planCount() > 0; ++syncs) {
+        sync.stageSelected();
+        saved = app.session->pendingCount() > 0 && app.write(false).empty();
+        need(waitUntil([&] { return !sync.busy(); }), "the scan after the save ends");
+        app.scan(sync);
+    }
+    if (!check.is("saved", saved)) {
+        return;
+    }
+    check.is("nothing-left-to-sync", sync.planCount() == 0 && sync.conflictCount() == 0);
+
+    const StickState after = stateOf(stick);
+    const auto early = [](const StickState &state, const StickTrack &track) {
+        std::vector<std::string> out;
+        for (const char *extension : {"DAT", "EXT"}) {
+            for (const rig::CueEntry &cue : rig::cueEntries(anlzOf(state, track, extension))) {
+                if (cue.pad == EarlyPad) {
+                    out.push_back(cue.list + " " + placeOf(cue) + " " + hex(cue.dressed));
+                }
+            }
+        }
+        return out;
+    };
+    const auto tableRow = [](const StickState &state, const StickTrack &track) {
+        std::vector<std::vector<std::string>> out;
+        for (const auto &row : state.cueTable) {
+            if (row[0] == "/" + track.path && row[1] == std::to_string(EarlyPad)) {
+                out.push_back(row);
+            }
+        }
+        return out;
+    };
+    Problems rekordbox;
+    Problems table;
+    Problems engine;
+    Problems written;
+    for (const StickTrack &track : rig::stickTracks()) {
+        if (early(before, track).empty() || early(before, track) != early(after, track)) {
+            rekordbox.push_back(track.name + " pad 4 is not as it was in the analysis files");
+        }
+        if (track.twoEx && (tableRow(before, track).size() != 1 || tableRow(before, track) != tableRow(after, track))) {
+            table.push_back(track.name + " pad 4 is not as it was in the cue table");
+        }
+        const auto &was = before.pads.at(track.name);
+        const auto &is = after.pads.at(track.name);
+        const std::string pad = "pad " + std::to_string(EarlyPad);
+        if (!is.count(pad) || is.at(pad).said != was.at(pad).said || std::abs(is.at(pad).start - was.at(pad).start) > 0.001) {
+            engine.push_back(track.name + " pad 4 is not as it was in Engine");
+        }
+        if (track.name != extra.name && is.size() <= was.size()) {
+            written.push_back(track.name + " got no cue in Engine");
+        }
+    }
+    const auto onRekordbox = rig::cueEntries(anlzOf(after, extra, "EXT"));
+    if (std::none_of(onRekordbox.begin(), onRekordbox.end(), [](const rig::CueEntry &cue) { return cue.pad == OnlyInEngine; })) {
+        written.push_back(extra.name + " did not get Engine's pad 7 in rekordbox");
+    }
+    check.none("both-libraries-were-written", written);
+    check.none("early-cue-as-before-in-rekordbox", rekordbox);
+    check.none("early-cue-as-before-in-onelibrary", table);
+    check.none("early-cue-as-before-in-engine", engine);
+}
+
 int run(const std::string &id, const fs::path &fixture)
 {
     std::vector<std::string> names;
@@ -1500,6 +1596,10 @@ int run(const std::string &id, const fs::path &fixture)
         names = {"analysed-again", "saved", "steady-tracks-hold-one-tempo", "no-tempo-jumps-from-beat-to-beat",
                  "engine-starts-at-the-tracks-tempo", "a-real-tempo-change-is-followed", "beats-on-the-clicks"};
         body = [&](Check &check) { calmGrids(check, fixture); };
+    } else if (id == "A8") {
+        names = {"offered-without-a-question", "saved", "nothing-left-to-sync", "both-libraries-were-written",
+                 "early-cue-as-before-in-rekordbox", "early-cue-as-before-in-onelibrary", "early-cue-as-before-in-engine"};
+        body = [&](Check &check) { earlyCuesStay(check, fixture); };
     } else {
         std::cerr << "no check is called " << id << "\n";
         return 2;
@@ -1513,7 +1613,7 @@ int main(int argc, char **argv)
 {
     tests::assumeNothingElseRunning();
     if (argc != 3) {
-        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6\n";
+        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8\n";
         return 2;
     }
     const std::string first = argv[1];

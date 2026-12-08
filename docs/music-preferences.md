@@ -154,6 +154,21 @@ off, a cue inside the first second is an ordinary cue everywhere: Library
 Health stops offering it for cleanup, it is kept in backups, and it
 counts when two catalogs are compared.
 
+Left out of a comparison is not off the track. Up to 1.0.3 Sync Cue Points
+left these cues out of both sides and then wrote the target's whole cue
+set, which deleted the target's own. Now (`domain::withStartCuesOf`):
+
+- A cue in the first second stays on the track a sync writes: place, name
+  and colour, hot or memory, Engine's cue point included.
+- Its pad on Engine is taken when memory cues get pads. With all eight
+  taken, the memory cue is left out, as always.
+- The other side has a real cue for that pad, and this side only the early
+  one: the pads are compared and the DJ chooses. A rekordbox loop and an
+  Engine cue are no such case, as Engine keeps both on one pad.
+- rekordbox has the early cue and Engine the real one: Engine's goes over
+  it (`startCuesOverEngine`), and the row says so.
+- A negative position is still dropped.
+
 One exception, deliberate: a cue at a *negative* position stays junk
 either way. That is a format's "no cue set" sentinel read back as a
 position, with nowhere in the track to point, so "keep my cues at 0:00"

@@ -262,7 +262,7 @@ QString SyncPlanChange::id() const
 QString SyncPlanChange::description() const
 {
     return QStringLiteral("Copy %1 from %2 \"%3\" to %4")
-        .arg(describeCues(m_plan.cuesToApply), formatLabel(source().format), QString::fromStdString(source().title),
+        .arg(describeCues(domain::copiedCuesOf(m_plan)), formatLabel(source().format), QString::fromStdString(source().title),
              formatLabel(target().format));
 }
 
@@ -346,7 +346,7 @@ std::string SyncPlanChange::logLine() const
 {
     const domain::Track &tgt = target();
     const domain::Track &src = source();
-    return "sync: copied cues (" + describeCues(m_plan.cuesToApply).toStdString() + ") from " + src.format
+    return "sync: copied cues (" + describeCues(domain::copiedCuesOf(m_plan)).toStdString() + ") from " + src.format
         + " track \"" + src.title + "\" (id=" + src.sourceId + ") to " + tgt.format + " track id=" + tgt.sourceId;
 }
 
