@@ -123,6 +123,9 @@ const std::map<std::string, Entry> &knownWriters()
         {"infrastructure/local/analysis_backup.cpp",
          {Kind::NotesItself, "puts a kept analysis set back on a stick by rename, all or nothing (#149)"}},
         {"infrastructure/local/analysis_ledger_file.cpp", {Kind::NeverAnalysis, "sets a ledger that does not read aside"}},
+        {"infrastructure/local/browsed_backup_file.cpp",
+         {Kind::NeverAnalysis, "an extracted audio file from a browsed backup's archive, in the app's extracts folder; "
+                               "no analysis file"}},
         {"infrastructure/local/file_library_edit_lock_store.cpp", {Kind::NeverAnalysis, "an edit lock file"}},
         {"infrastructure/local/local_cue_store.cpp", {Kind::NeverAnalysis, "the cue store's database on the computer"}},
         {"infrastructure/local/metadata_store.cpp",

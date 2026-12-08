@@ -11,7 +11,7 @@
 
 #include "application/ports/track_metadata_probe.hpp"
 #include "domain/mp3_lead_in.hpp"
-#include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
 
 namespace seabass::infrastructure::local
@@ -80,7 +80,7 @@ public:
             m_cache->store(absoluteFilePath, *read);
             return read->mp3LeadIn;
         }
-        const auto direct = audio::readMp3LeadIn(absoluteFilePath);
+        const auto direct = audio::leadInOfTrack(absoluteFilePath);
         if (direct) {
             application::FileMetadata entry;
             if (read && read->durationSeconds > 0.0) {
@@ -105,7 +105,7 @@ public:
         if (const auto cached = m_cache->lookupLeadIn(absoluteFilePath, false); cached && cached->mp3LeadInRead) {
             return cached->mp3LeadIn;
         }
-        return audio::readMp3LeadIn(absoluteFilePath);
+        return audio::leadInOfTrack(absoluteFilePath);
     }
 
     // False when the cache could not be written (a read-only or full

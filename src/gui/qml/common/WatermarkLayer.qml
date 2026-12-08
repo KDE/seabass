@@ -4,6 +4,7 @@
 
 import QtQuick
 import QtQuick.Effects
+import "CoverUrl.js" as CoverUrl
 
 // One layer of the large background watermark in the bottom-right corner
 // of the main window: normally the "Sound Bass" app mark, swapped for the
@@ -95,9 +96,9 @@ Item {
     Image {
         id: img
         objectName: "watermarkImage"
-        source: !layer.isArtwork ? layer.source
+        source: !layer.isArtwork ? CoverUrl.cached(layer.source)
             : !layer.drawsArtwork ? layer.brandMark
-            : layer.artworkFailures === 0 ? layer.source : layer.fallbackSource
+            : layer.artworkFailures === 0 ? CoverUrl.cached(layer.source) : CoverUrl.cached(layer.fallbackSource)
         // After the assignment, not inside it: a local file fails
         // synchronously, and moving on right there is a binding loop.
         onStatusChanged: {
@@ -123,9 +124,10 @@ Item {
         // shorter side -- soft/blurry despite being vector source.
         // Binding sourceSize to the actual on-screen size makes Qt's
         // SVG renderer rasterize at target resolution instead.
-        // Harmless for the artwork-cover-art case too: that path
-        // already relies on MultiEffect's blur, not sharpness.
-        sourceSize: Qt.size(layer.width, layer.height)
+        // Cover art, which is blurred anyway, at one size instead, the
+        // ring's: following the window, every size while it is resized
+        // would be a load and an entry in the cover cache.
+        sourceSize: layer.drawsArtwork ? Qt.size(512, 512) : Qt.size(layer.width, layer.height)
     }
 
     // Cover art is a small source image (a rekordbox/Engine

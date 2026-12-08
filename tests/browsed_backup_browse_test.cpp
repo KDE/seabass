@@ -1,0 +1,1392 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Browsing a full stick backup end to end, the three things a DJ expects
+// of it that live outside the catalogs (#226): cover art (row and detail
+// size), audio playback, and the waveform popup's zoomed view. Opening a
+// backup extracts only its catalogs, so all three must be read out of the
+// archive: the cover through the archive-backed lookup, the audio as an
+// extract in the app's extracts folder (streamed out in chunks, off the
+// GUI thread) played from there, the popup's waveform decoded from that
+// extract (an Engine track's popup is made from its audio file; the
+// fixture's ANLZ files are anonymized down to the preview tag, so no
+// rekordbox track has a scrolling waveform to read).
+//
+// The archive here is built from the anonymized fixture library plus a
+// real audio file (at the paths the fixture's catalogs name) and a real
+// image (at the path the artwork row names), so every assertion runs on
+// data shaped like a real stick's.
+//
+//   browsed_backup_browse_test <anonymized_library dir> <alignment fixture dir>
+#include <cassert>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <QBuffer>
+#include <QColor>
+#include <QCoreApplication>
+#include <QEventLoop>
+#include <QImage>
+#include <QThread>
+#include <QTimer>
+#include <QVariantList>
+
+#include "scratch_path.hpp"
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/track_metadata_probe.hpp"
+#include "application/use_cases/open_stick_backup.hpp"
+#include "gui/async_request.hpp"
+#include "gui/cover_cache.hpp"
+#ifdef Q_OS_LINUX
+#include "gui/mpris_service.hpp"
+#endif
+#include "gui/playback_controller.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
+#include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/browsed_backup_file.hpp"
+#include "infrastructure/local/browsed_backup_root.hpp"
+#include "infrastructure/local/cached_sample_rates.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
+#include "infrastructure/stick_backup/zip64_writer.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
+#include "infrastructure/system/process_liveness.hpp"
+
+namespace fs = std::filesystem;
+using seabass::application::OpenStickBackup;
+using seabass::gui::PlaybackController;
+using seabass::gui::CoverCache;
+using seabass::infrastructure::engine::LibdjinteropEngineReader;
+using seabass::infrastructure::rekordbox::KaitaiRekordboxReader;
+using namespace seabass::infrastructure::stick_backup;
+
+namespace
+{
+
+std::string readWholeFile(const fs::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+// A full-stick backup of the fixture's two catalog folders (its rekordbox
+// folder as PIONEER/, its engine folder as Engine Library/), plus extra
+// entries -- the audio files and the artwork file the catalogs name --
+// stored uncompressed as a full backup stores a stick's files.
+void writeBackupOf(const fs::path &archivePath, const fs::path &fixtureRoot,
+                   const std::vector<std::pair<std::string, std::string>> &extraEntries)
+{
+    PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadWrite);
+    Zip64Writer writer(file, {});
+    for (const auto &[fixtureSub, archivePrefix] : std::vector<std::pair<std::string, std::string>>{
+             {"rekordbox", "PIONEER/"}, {"engine", "Engine Library/"}}) {
+        const fs::path root = fixtureRoot / fixtureSub;
+        for (const auto &entry : fs::recursive_directory_iterator(root)) {
+            const std::string name = archivePrefix + seabass::pathToGenericUtf8(fs::relative(entry.path(), root));
+            if (entry.is_directory()) {
+                writer.addDirectory(name + "/", 1);
+                continue;
+            }
+            const std::string content = readWholeFile(entry.path());
+            Zip64Writer::EntrySink sink = writer.beginFile(name, 1, Compression::Store);
+            sink.write(zip::bytesOf(std::string_view(content)));
+            sink.finish();
+        }
+    }
+    for (const auto &[entryName, bytes] : extraEntries) {
+        Zip64Writer::EntrySink sink = writer.beginFile(entryName, 1, Compression::Store);
+        sink.write(zip::bytesOf(std::string_view(bytes)));
+        sink.finish();
+    }
+
+    BackupManifest manifest;
+    manifest.stickIdentifier = "uuid-browse-test";
+    manifest.stickLabel = "TOURSTICK";
+    manifest.status = BackupStatus::Complete;
+    manifest.createdAtUnix = 1'757'000'000;
+    writer.finish(manifest.serialize(), std::string(ManifestEntryName), 1);
+}
+
+// A valid PCM WAV of several minutes, big enough that its extract from
+// the archive is still running when the test looks: a 44.1 kHz 16-bit
+// stereo file whose samples are a cheap non-zero pattern (the decoder
+// does not care what the samples say).
+std::string makeBigWavBytes(std::size_t targetBytes)
+{
+    constexpr std::uint32_t rate = 44100;
+    constexpr std::uint16_t channels = 2;
+    constexpr std::uint16_t bits = 16;
+    constexpr std::uint16_t blockAlign = channels * bits / 8;
+    const std::uint32_t dataBytes = static_cast<std::uint32_t>(targetBytes) - 44;
+    std::string out;
+    out.reserve(targetBytes);
+    const auto u32 = [&out](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+        }
+    };
+    const auto u16 = [&out](std::uint16_t v) {
+        for (int i = 0; i < 2; ++i) {
+            out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+        }
+    };
+    out += "RIFF";
+    u32(36 + dataBytes);
+    out += "WAVE";
+    out += "fmt ";
+    u32(16);
+    u16(1);  // PCM
+    u16(channels);
+    u32(rate);
+    u32(rate * blockAlign);
+    u16(blockAlign);
+    u16(bits);
+    out += "data";
+    u32(dataBytes);
+    for (std::uint32_t i = 0; i < dataBytes / 2; ++i) {
+        u16(static_cast<std::uint16_t>((i * 7) & 0x3fff));
+    }
+    return out;
+}
+
+// A small real image, encoded as PNG (the decoder sniffs the bytes, not
+// the name's extension).
+std::string makeImageBytes()
+{
+    QImage image(24, 24, QImage::Format_RGB32);
+    image.fill(QColor(0x30, 0x60, 0x90).rgb());
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return bytes.toStdString();
+}
+
+// An ID3v2.4 tag whose content is `contentBytes` of filler (a big "cover
+// art"): the header's size field is syncsafe, 7 bits a byte.
+std::string makeId3v2Tag(std::uint32_t contentBytes)
+{
+    std::string tag = "ID3";
+    tag.push_back(static_cast<char>(4));  // version 2.4
+    tag.push_back(static_cast<char>(0));
+    tag.push_back(static_cast<char>(0));  // no flags
+    for (const int shift : {21, 14, 7, 0}) {
+        tag.push_back(static_cast<char>((contentBytes >> shift) & 0x7f));
+    }
+    tag.append(contentBytes, 'x');
+    return tag;
+}
+
+// The extracts of this run, in the app's extracts folder
+// (paths::localExtractsDir()) -- the on-disk home of a browsed backup's
+// audio, not the system temp directory.
+std::size_t extractsInExtractsDir()
+{
+    std::error_code ec;
+    std::size_t count = 0;
+    const fs::path dir = seabass::infrastructure::paths::localExtractsDir();
+    for (const auto &entry : fs::directory_iterator(dir, ec)) {
+        if (seabass::pathToUtf8(entry.path().filename()).rfind(seabass::infrastructure::local::ExtractFilePrefix, 0) == 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Every extract file of this run in the app's extracts folder.
+std::vector<fs::path> extractFiles()
+{
+    std::vector<fs::path> out;
+    std::error_code ec;
+    const fs::path dir = seabass::infrastructure::paths::localExtractsDir();
+    for (const auto &entry : fs::directory_iterator(dir, ec)) {
+        if (seabass::pathToUtf8(entry.path().filename()).rfind(seabass::infrastructure::local::ExtractFilePrefix, 0) == 0) {
+            out.push_back(entry.path());
+        }
+    }
+    return out;
+}
+
+// Whether the system temp directory holds any of this run's extracts:
+// it must not -- /tmp is RAM on Linux, and an extract there costs its
+// size twice.
+std::size_t extractsInTempDir()
+{
+    std::error_code ec;
+    std::size_t count = 0;
+    const fs::path tmp = fs::temp_directory_path(ec);
+    if (ec) {
+        return 0;
+    }
+    for (const auto &entry : fs::directory_iterator(tmp, ec)) {
+        if (seabass::pathToUtf8(entry.path().filename()).rfind(seabass::infrastructure::local::ExtractFilePrefix, 0) == 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// The stick-root-relative entry name of a path the catalog gave out.
+std::string entryNameOf(const std::string &path, const fs::path &fixtureRoot)
+{
+    std::error_code ec;
+    const std::string name = seabass::pathToGenericUtf8(fs::relative(path, fixtureRoot, ec));
+    assert(!ec && !name.empty());
+    return name;
+}
+
+// Runs the event loop until `pred` holds or `timeoutMs` passes.
+template <typename Pred>
+bool waitUntil(Pred pred, int timeoutMs)
+{
+    QEventLoop loop;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+    deadline.start(timeoutMs);
+    QTimer poll;
+    poll.setInterval(10);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&]() {
+        if (pred()) {
+            loop.quit();
+        }
+    });
+    poll.start();
+    if (!pred()) {
+        loop.exec();
+    }
+    poll.stop();
+    return pred();
+}
+
+// Runs the event loop until no async worker is left running.
+bool waitForNoWorkers(int timeoutMs)
+{
+    return waitUntil([] { return seabass::gui::AsyncWorkers::instance().live() == 0; }, timeoutMs);
+}
+
+// Runs the event loop until some extract's partial file has grown past
+// `minBytes`: the worker is mid-stream, not merely started, so a cancel
+// now lands during the extract. With holdExtractsMidStreamForTesting(true)
+// the worker is parked mid-stream anyway, so any size above zero is seen.
+bool waitForPartialAbove(std::uintmax_t minBytes, int timeoutMs)
+{
+    namespace paths = seabass::infrastructure::paths;
+    return waitUntil([minBytes] {
+        std::error_code ec;
+        for (const auto &entry : fs::directory_iterator(paths::localExtractsDir(), ec)) {
+            if (entry.path().extension() == ".part" && fs::file_size(entry.path(), ec) > minBytes) {
+                return true;
+            }
+        }
+        return false;
+    }, timeoutMs);
+}
+
+template <typename Case>
+void runCase(const char *name, Case run)
+{
+    run();
+    std::cout << name << " OK" << std::endl;
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 3) {
+        std::cerr << "usage: browsed_backup_browse_test <anonymized_library dir> <alignment fixture dir>\n";
+        return 2;
+    }
+    QCoreApplication app(argc, argv);
+
+    const fs::path fixtureRoot = fs::path(argv[1]);
+    const fs::path fixturePioneer = fixtureRoot / "rekordbox";
+    assert(fs::exists(fixturePioneer / "rekordbox" / "export.pdb"));
+    const fs::path audioFixture = fs::path(argv[2]) / "a-lead46-A.mp3";
+    assert(fs::exists(audioFixture));
+    const std::string audioBytes = readWholeFile(audioFixture);
+    // A second fixture with a non-zero lead-in shift, as the base of the
+    // big-tag entry below.
+    const fs::path leadFixture = fs::path(argv[2]) / "a-lead21-D.mp3";
+    assert(fs::exists(leadFixture));
+    const std::string leadAudioBytes = readWholeFile(leadFixture);
+
+    const fs::path scratch = seabass::testing::scratchRoot() / "browse-backup-test";
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    seabass::testing::sandboxSeabassHome(scratch / "home");
+    const fs::path browseCache = seabass::infrastructure::paths::localBrowsedBackupsDir();
+    fs::create_directories(browseCache);
+    const fs::path archivePath = scratch / "TOURSTICK.zip";
+
+    // What the catalogs name, as entry names from the stick root: a
+    // rekordbox track's audio and artwork, an Engine track's audio.
+    std::string rbAudioEntry;
+    std::string rbArtworkEntry;
+    std::string rbSourceId;
+    std::string enAudioEntry;
+    std::string enSourceId;
+    {
+        KaitaiRekordboxReader rbReader(seabass::pathToUtf8(fixturePioneer));
+        const auto rbTracks = rbReader.readAll();
+        assert(!rbTracks.empty());
+        rbSourceId = rbTracks.front().sourceId;
+        rbAudioEntry = entryNameOf(rbTracks.front().filePath, fixtureRoot);
+        rbArtworkEntry = entryNameOf(rbTracks.front().artworkPath, fixtureRoot);
+
+        LibdjinteropEngineReader enReader(seabass::pathToUtf8(fixtureRoot / "engine"));
+        const auto enTracks = enReader.readAll();
+        assert(!enTracks.empty());
+        for (const auto &track : enTracks) {
+            if (!track.filePath.empty()) {
+                enSourceId = track.sourceId;
+                // The reader joins a row's path onto the Engine Library
+                // folder itself, so the entry name keeps that prefix.
+                enAudioEntry = "Engine Library/" + entryNameOf(track.filePath, fixtureRoot / "engine");
+                break;
+            }
+        }
+        assert(!enAudioEntry.empty());
+        std::cout << "rekordbox track " << rbSourceId << " at " << rbAudioEntry << ", artwork " << rbArtworkEntry
+                  << "; engine track " << enSourceId << " at " << enAudioEntry << "\n";
+    }
+
+    // A several-MB audio entry, to see the extract streamed out whole and
+    // land the right size: deterministic bytes, so a wrong one shows.
+    std::string bigBytes;
+    bigBytes.reserve(5u << 20);
+    for (std::size_t i = 0; i < (5u << 20); ++i) {
+        bigBytes.push_back(static_cast<char>((i * 31 + 7) & 0xff));
+    }
+    // A several-MB entry that is also real audio, so a track loaded from
+    // it plays once its extract has landed -- and big enough that the
+    // extract is still running while the test looks at the player.
+    const std::string bigPlayBytes = makeBigWavBytes(64u << 20);
+
+    // A 229-byte Japanese file name: 75 characters, 3 bytes each in
+    // UTF-8, plus ".wav". With the whole name in the extract's own file
+    // name, that passes the 255-byte limit and the extract cannot be
+    // created at all, so the track does not play.
+    std::string longEntryName = "Contents/";
+    for (int i = 0; i < 75; ++i) {
+        longEntryName += "\xE3\x81\x82";  // あ
+    }
+    longEntryName += ".wav";
+    assert(seabass::pathToUtf8(fs::path(seabass::pathFromUtf8(longEntryName)).filename()).size() == 229);
+
+    // An MP3 with 1.5 MB of ID3v2 tags at its start (two tags, 600 KB and
+    // 900 KB, as a big cover).
+    const std::string bigTagBytes = makeId3v2Tag(600'000) + makeId3v2Tag(900'000) + leadAudioBytes;
+
+    writeBackupOf(archivePath, fixtureRoot,
+                  {{rbAudioEntry, audioBytes},
+                   {rbArtworkEntry, makeImageBytes()},
+                   {enAudioEntry, audioBytes},
+                   {"Contents/big-mix.wav", bigBytes},
+                   {"Contents/big-play.wav", bigPlayBytes},
+                   {longEntryName, makeBigWavBytes(4u << 20)},
+                   {"Contents/big-tag.mp3", bigTagBytes}});
+
+    const fs::path cache = browseCache / "browse-backup-test";
+    const auto opened = OpenStickBackup::execute(archivePath, cache);
+    assert(opened.error.empty());
+    assert(opened.libraryRoot == cache);
+    assert(fs::exists(cache / "PIONEER" / "rekordbox" / "export.pdb"));
+    assert(fs::exists(cache / "Engine Library" / "Database2" / "m.db"));
+    // The audio and the artwork were deliberately not extracted: they are
+    // only in the archive, which is the state this test exists for.
+    assert(!fs::exists(cache / rbAudioEntry));
+    assert(!fs::exists(cache / rbArtworkEntry));
+    assert(!fs::exists(cache / enAudioEntry));
+    assert(seabass::infrastructure::local::isBrowsedBackupRoot(cache));
+    std::cout << "case 1 (backup opened, audio and artwork left in the archive) OK\n";
+
+    // Read the libraries back out of the cache, as Browse does.
+    const fs::path cachePioneer = cache / "PIONEER";
+    const fs::path cacheEngine = cache / "Engine Library";
+    std::string rbFilePath;
+    std::string rbArtworkPath;
+    std::string rbTitle;
+    std::string rbArtist;
+    {
+        KaitaiRekordboxReader reader(seabass::pathToUtf8(cachePioneer));
+        const auto tracks = reader.readAll();
+        assert(!tracks.empty());
+        const auto &track = tracks.front();
+        assert(track.sourceId == rbSourceId);
+        rbFilePath = track.filePath;
+        rbArtworkPath = track.artworkPath;
+        rbTitle = track.title;
+        rbArtist = track.artist;
+        assert(rbFilePath == seabass::pathToUtf8(cache / rbAudioEntry));
+        assert(rbArtworkPath == seabass::pathToUtf8(cache / rbArtworkEntry));
+        std::cout << "case 2 (libraries read from the cache, paths under it) OK\n";
+    }
+    std::string enFilePath;
+    {
+        LibdjinteropEngineReader reader(seabass::pathToUtf8(cacheEngine));
+        const auto tracks = reader.readAll();
+        assert(!tracks.empty());
+        for (const auto &track : tracks) {
+            if (track.sourceId == enSourceId) {
+                enFilePath = track.filePath;
+                break;
+            }
+        }
+        assert(enFilePath == seabass::pathToUtf8(cache / enAudioEntry));
+    }
+
+    // Cover art: the row's size and the detail pane's own size, both out of
+    // the archive.
+    {
+        CoverCache covers(QString::fromStdString(seabass::pathToUtf8(scratch / "covers.db")));
+        const QImage row = covers.cover(QString::fromStdString(rbArtworkPath), 40);
+        assert(!row.isNull());
+        assert(row.width() <= 40 && row.height() <= 40);
+        const QImage detail = covers.cover(QString::fromStdString(rbArtworkPath), 0);
+        assert(!detail.isNull());
+        assert(detail.width() == 24 && detail.height() == 24);
+        // A second ask is a cache hit, not a second archive read.
+        const QImage again = covers.cover(QString::fromStdString(rbArtworkPath), 40);
+        assert(!again.isNull());
+        assert(covers.counters().memoryHits >= 1);
+        std::cout << "case 3 (cover art from the archive, row and detail) OK\n";
+    }
+
+    // Playback of a rekordbox track: the audio is extracted off the GUI
+    // thread into the app's on-disk extracts folder and played from there,
+    // so the position advances. The artwork path the catalog named
+    // survives load()'s on-disk check because the archive holds it, and
+    // the track's preview waveform -- read through the archive's ANLZ --
+    // arrives with it.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        player.load(QStringLiteral("rekordbox"), QString::fromStdString(seabass::pathToUtf8(cachePioneer)),
+                    QString::fromStdString(rbSourceId), QString::fromStdString(rbFilePath),
+                    QString::fromStdString(rbTitle), QString::fromStdString(rbArtist),
+                    QString::fromStdString(rbArtworkPath), QVariantList{});
+        assert(player.hasTrack());
+        // The extract lands asynchronously: wait for it (or for the error).
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 30000));
+        assert(player.errorMessage().isEmpty());
+        assert(player.artworkPath() == QString::fromStdString(rbArtworkPath));
+        assert(!player.extractingAudio());
+        // It landed in the extracts folder under the app's data directory,
+        // not in the system temp directory.
+        assert(extractsInExtractsDir() == extractsBefore + 1);
+        assert(extractsInTempDir() == 0);
+        assert(seabass::infrastructure::paths::localExtractsDir().parent_path()
+               == seabass::infrastructure::paths::localMetadataDir());
+        assert(!player.waveform().isEmpty());
+
+        QEventLoop loop;
+        QTimer::singleShot(20000, &loop, &QEventLoop::quit);
+        QObject::connect(&player, &PlaybackController::positionChanged, &loop, [&]() {
+            if (player.position() > 0) {
+                loop.quit();
+            }
+        });
+        if (player.position() == 0) {
+            loop.exec();
+        }
+        assert(player.position() > 0);
+        assert(player.playing());
+        std::cout << "case 4 (rekordbox track plays from the archive extract in the extracts folder, position "
+                  << player.position() << " ms, waveform " << player.waveform().size() << " columns) OK\n";
+
+        // Stopping removes the extract: nothing is left in the extracts
+        // folder, and nothing was ever written into the archive.
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 5 (extract removed on stop) OK\n";
+    }
+
+    // The waveform popup's zoomed view on an Engine track: made from the
+    // track's audio file, which here is the archive extract, so the popup
+    // has data. Reopening it on the same track does not decode again: the
+    // detail cache is keyed on the track's own path, not the extract's.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        player.load(QStringLiteral("engine"), QString::fromStdString(seabass::pathToUtf8(cacheEngine)),
+                    QString::fromStdString(enSourceId), QString::fromStdString(enFilePath), QStringLiteral("engine track"),
+                    QString(), QString(), QVariantList{});
+        assert(player.hasTrack());
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 30000));
+        assert(player.errorMessage().isEmpty());
+
+        auto askPopup = [&]() {
+            QEventLoop loop;
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            QObject::connect(&player, &PlaybackController::detailWaveformChanged, &loop, [&]() {
+                const QByteArray columns = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
+                if (!columns.isEmpty()) {
+                    loop.quit();
+                }
+            });
+            player.requestDetailWaveform();
+            loop.exec();
+            return player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
+        };
+        const QByteArray columns = askPopup();
+        assert(!columns.isEmpty());
+        std::cout << "case 6 (waveform popup has data decoded from the archive's audio: " << columns.size() / 3
+                  << " columns) OK\n";
+        // Reloading the same track extracts to a NEW file (the old extract
+        // was removed on stop), but the popup on it does not decode again:
+        // the detail cache is keyed on the track's own path, not the
+        // extract's unique one.
+        const int decodes = player.audioDetailDecodes();
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        player.load(QStringLiteral("engine"), QString::fromStdString(seabass::pathToUtf8(cacheEngine)),
+                    QString::fromStdString(enSourceId), QString::fromStdString(enFilePath), QStringLiteral("engine track"),
+                    QString(), QString(), QVariantList{});
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 30000));
+        assert(player.errorMessage().isEmpty());
+        const QByteArray again = askPopup();
+        assert(!again.isEmpty());
+        assert(player.audioDetailDecodes() == decodes);
+        std::cout << "case 6b (the same track reloaded and reopened does not decode again) OK\n";
+        player.stop();
+    }
+
+    // A missing entry is the usual "not available" state: an
+    // audio path the archive does not hold loads as no track to play, not
+    // as a hang.
+    {
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString::fromStdString(seabass::pathToUtf8(cachePioneer)),
+                    QString::fromStdString(rbSourceId),
+                    QString::fromStdString(seabass::pathToUtf8(cache / "Contents/nope.mp3")),
+                    QStringLiteral("gone"), QStringLiteral("gone"), QString(), QVariantList{});
+        assert(player.hasTrack());
+        assert(!player.errorMessage().isEmpty());
+        std::cout << "case 7 (missing archive entry reports not available) OK\n";
+    }
+
+    // A several-MB audio entry extracts whole and lands the right size, in
+    // the extracts folder: streamed out of the archive in chunks, not read
+    // into memory first.
+    {
+        const auto entry = seabass::infrastructure::local::browsedBackupEntryFor(cache / "Contents/big-mix.wav");
+        assert(entry);
+        assert(entry->size == bigBytes.size());
+        const auto out = seabass::infrastructure::local::extractBrowsedBackupFile(*entry);
+        assert(out.parent_path() == seabass::infrastructure::paths::localExtractsDir());
+        assert(fs::file_size(out) == bigBytes.size());
+        assert(readWholeFile(out) == bigBytes);
+        fs::remove(out);
+        assert(extractsInTempDir() == 0);
+        std::cout << "case 8 (a " << (bigBytes.size() >> 20) << " MB audio entry extracts whole, to the extracts folder) OK\n";
+    }
+
+    // The startup sweep: an extract whose owning process is gone is
+    // removed, one whose owner is alive (this run's) is kept.
+    {
+        namespace sys = seabass::infrastructure::system;
+        const fs::path dir = seabass::infrastructure::paths::localExtractsDir();
+        fs::create_directories(dir);
+        std::int64_t deadPid = 4000000;
+        while (deadPid > 2 && sys::isProcessAlive(deadPid, 0)) {
+            --deadPid;
+        }
+        assert(!sys::isProcessAlive(deadPid, 0));
+        const std::string prefix = seabass::infrastructure::local::ExtractFilePrefix;
+        const fs::path stale =
+            dir / (prefix + std::to_string(deadPid) + "-1-0.mp3");
+        const fs::path live =
+            dir / (prefix + std::to_string(sys::currentPid()) + "-"
+                    + std::to_string(sys::currentProcessStartId()) + "-0.mp3");
+        { std::ofstream(stale, std::ios::binary) << "stale"; }
+        { std::ofstream(live, std::ios::binary) << "live"; }
+        seabass::infrastructure::local::removeStaleBrowsedBackupExtracts();
+        assert(!fs::exists(stale));
+        assert(fs::exists(live));
+        fs::remove(live);
+        std::cout << "case 9 (the startup sweep removes a dead run's extracts, keeps a live one's) OK\n";
+    }
+
+    // A cancelled extract leaves nothing behind (#226): stopping while a
+    // several-MB entry is still being pulled out of the archive removes
+    // the partial, and a completed extract does not outlive the cancel
+    // either -- not even one that finished in the window before its
+    // swallowed result. The extract is held mid-stream by a test hook, so
+    // the cancel lands inside the running extract deterministically, not
+    // whenever a 10 ms poll happens to catch the partial.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                    bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.hasTrack());
+        assert(player.extractingAudio());
+        // The worker parks mid-stream with the partial on disk.
+        assert(waitForPartialAbove(0, 10000));
+        player.stop();
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(waitForNoWorkers(30000));
+        QCoreApplication::processEvents();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 10 (stop during the extract leaves nothing in the extracts folder) OK\n";
+    }
+
+    // The same when another track is loaded instead of stop(): the first
+    // track's extract is dropped, only the new track's lands.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                    bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.extractingAudio());
+        assert(waitForPartialAbove(0, 10000));
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("rb-track"),
+                    QString::fromStdString(rbFilePath), QString::fromStdString(rbTitle),
+                    QString::fromStdString(rbArtist), QString(), QVariantList{}, QString(), false);
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(waitForNoWorkers(30000));
+        QCoreApplication::processEvents();
+        // Only the second track's extract may be there.
+        assert(extractsInExtractsDir() == extractsBefore + 1);
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 11 (loading another track during the extract drops the first one's) OK\n";
+    }
+
+    // The same when the controller goes away mid-extract.
+    {
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        {
+            PlaybackController player;
+            const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
+            seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+            player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                        bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
+            assert(player.extractingAudio());
+            assert(waitForPartialAbove(0, 10000));
+        }
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(waitForNoWorkers(30000));
+        QCoreApplication::processEvents();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 12 (destroying the controller during the extract leaves nothing) OK\n";
+    }
+
+    // The old track must not play during an extract (#226): loadFile() a
+    // file on disk and let it play, then load an archive-only track
+    // paused and press play before the extract lands. The old file is
+    // not playing then, and the extract is playing once it has landed.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        player.loadFile(QStringLiteral("rekordbox"), QString(), QString::fromStdString(seabass::pathToUtf8(audioFixture)),
+                        QStringLiteral("disk track"), QStringLiteral("dj"));
+        assert(waitUntil([&] { return player.playing() && player.position() > 0; }, 20000));
+        const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                    bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.extractingAudio());
+        player.play();
+        // No event loop has run since the play press, so the extract cannot
+        // have landed; the old file must not be playing under the new title.
+        assert(player.extractingAudio());
+        assert(!player.playing());
+        // And while the extract is still running, the old file never starts.
+        const bool oldFilePlayedDuringExtract =
+            waitUntil([&] { return player.playing() && player.extractingAudio(); }, 2000);
+        assert(!oldFilePlayedDuringExtract);
+        // The extract lands, and the remembered play press starts it.
+        assert(waitUntil([&] {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 60000));
+        assert(player.errorMessage().isEmpty());
+        assert(waitUntil([&] { return player.playing() && player.position() > 0; }, 20000));
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 13 (a play press during the extract starts the extract, not the old file) OK\n";
+    }
+
+    // A pause() during an auto-play extract is not lost (#226): load()
+    // with startPlaying=true and pause() before the extract lands -- the
+    // track must land paused, not start on its own.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                    bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), true);
+        assert(player.hasTrack());
+        assert(player.extractingAudio());
+        // No event loop has run since the pause, so the extract cannot
+        // have landed; the pause reaches the landing.
+        player.pause();
+        assert(waitUntil([&] {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 60000));
+        assert(player.errorMessage().isEmpty());
+        // A wrongly-kept auto-play would start within moments of landing.
+        const bool startedAnyway = waitUntil([&] { return player.playing(); }, 3000);
+        assert(!startedAnyway);
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 14 (a pause during an auto-play extract lands the track paused) OK\n";
+    }
+
+    // The same for togglePlay(): it flips the auto-play off while the
+    // extract runs, so the track lands paused.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                    bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), true);
+        assert(player.hasTrack());
+        assert(player.extractingAudio());
+        player.togglePlay();
+        assert(waitUntil([&] {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 60000));
+        assert(player.errorMessage().isEmpty());
+        const bool startedAnyway = waitUntil([&] { return player.playing(); }, 3000);
+        assert(!startedAnyway);
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 15 (a togglePlay during an auto-play extract lands the track paused) OK\n";
+    }
+
+    // extractBrowsedBackupFile(entry, token, flight) itself (#226): a
+    // flight whose cancelled flag is already set makes the completed
+    // extract throw OperationCancelled at its last check
+    // (browsed_backup_file.cpp), and nothing is left in the extracts
+    // folder -- the token itself was never cancelled.
+    {
+        const auto entry = seabass::infrastructure::local::browsedBackupEntryFor(cache / rbAudioEntry);
+        assert(entry);
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        auto flight = std::make_shared<seabass::infrastructure::local::BrowsedBackupExtractFlight>();
+        {
+            std::lock_guard<std::mutex> lock(flight->mutex);
+            flight->cancelled = true;
+        }
+        bool threw = false;
+        try {
+            seabass::infrastructure::local::extractBrowsedBackupFile(
+                *entry, seabass::application::CancellationToken::none(), flight);
+        } catch (const seabass::application::OperationCancelled &) {
+            threw = true;
+        }
+        assert(threw);
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 16 (a pre-cancelled flight throws OperationCancelled and leaves nothing) OK\n";
+    }
+
+    // An extract that is finished, its result not delivered yet, when the
+    // track is stopped: no event loop runs between load() and stop().
+    runCase("case 17 (an extract finished just before stop() is removed)", [&] {
+        PlaybackController player;
+        const std::size_t before = extractsInExtractsDir();
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("finished"), QString::fromStdString(rbFilePath),
+                    QStringLiteral("finished"), QString(), QString(), QVariantList{}, QString(), false);
+        for (int i = 0; i < 3000 && seabass::gui::AsyncWorkers::instance().live() > 0; ++i) {
+            QThread::msleep(10);
+        }
+        assert(player.extractingAudio());
+        assert(extractsInExtractsDir() == before + 1);
+        player.stop();
+        assert(extractsInExtractsDir() == before);
+    });
+
+    // A seek during an extract is not reported as done (#226): seeked()
+    // is forwarded as MPRIS's Seeked, and the seek has not happened, so
+    // seek() emits nothing and jumpToHotCue() answers no while the
+    // extract runs -- even for a hot cue the track carries.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
+        const QVariantList cues{QVariantMap{{QStringLiteral("kind"), QStringLiteral("hot")},
+                                            {QStringLiteral("hotCueNumber"), 1},
+                                            {QStringLiteral("positionMs"), 5000.0}}};
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                    bigPath, QStringLiteral("big play"), QString(), QString(), cues, QString(), false);
+        assert(player.hasTrack());
+        assert(player.extractingAudio());
+        // No event loop has run since the load, so the extract cannot
+        // have landed; the seek and the jump land during it.
+        int seekedCount = 0;
+        QObject::connect(&player, &PlaybackController::seeked, &player, [&] { ++seekedCount; });
+        player.seek(12345);
+        assert(seekedCount == 0);
+        assert(!player.jumpToHotCue(1));
+        assert(seekedCount == 0);
+        player.stop();
+        assert(waitForNoWorkers(30000));
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 18 (a seek during the extract is not reported as seeked; jumpToHotCue says no) OK\n";
+    }
+
+    // The popup opened during an extract gets the audio detail once the
+    // extract lands (#226). The extract is held mid-stream, so the first,
+    // audio-less answer is in before it can land.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        player.load(QStringLiteral("engine"), QString::fromStdString(seabass::pathToUtf8(cacheEngine)),
+                    QString::fromStdString(enSourceId), QString::fromStdString(enFilePath), QStringLiteral("engine track"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.hasTrack());
+        assert(player.extractingAudio());
+        assert(waitForPartialAbove(0, 10000));
+        // The popup opens while the extract is held mid-stream: no audio
+        // file yet, so the first answer has no columns and decoded nothing.
+        QEventLoop loop;
+        QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+        QObject::connect(&player, &PlaybackController::detailWaveformChanged, &loop, &QEventLoop::quit);
+        player.requestDetailWaveform();
+        loop.exec();
+        assert(player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty());
+        const int decodesBefore = player.audioDetailDecodes();
+        assert(decodesBefore == 0);
+        // The extract lands: the ask must go again, now with the audio file.
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 60000));
+        assert(player.errorMessage().isEmpty());
+        assert(waitUntil([&]() {
+            return !player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty();
+        }, 30000));
+        assert(player.audioDetailDecodes() == decodesBefore + 1);
+        const QByteArray landed = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 19 (the popup opened during the extract gets the audio detail when it lands: "
+                  << landed.size() / 3 << " columns) OK\n";
+    }
+
+    // A 229-byte non-ASCII name in the archive still plays (#226): the
+    // extract's file name keeps only the short ASCII extension, so the
+    // name on disk stays under the 255-byte file name limit -- with the
+    // whole original name it passed 255 bytes and the extract could not
+    // be created at all, so the track reported "audio file not found".
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        const QString longPath =
+            QString::fromStdString(seabass::pathToUtf8(cache / seabass::pathFromUtf8(longEntryName)));
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("long-name"),
+                    longPath, QStringLiteral("long name"), QString(), QString(), QVariantList{}, QString(), true);
+        assert(player.hasTrack());
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 30000));
+        assert(player.errorMessage().isEmpty());
+        // The extract landed under a name that fits: short, and still
+        // carrying the extension so the decoder recognises the file.
+        const auto files = extractFiles();
+        assert(files.size() == extractsBefore + 1);
+        const std::string outName = seabass::pathToUtf8(files.back().filename());
+        assert(outName.size() <= 255);
+        assert(outName.size() > std::string(seabass::infrastructure::local::ExtractFilePrefix).size());
+        assert(outName.size() >= 4 && outName.compare(outName.size() - 4, 4, ".wav") == 0);
+        // And the track plays from it.
+        assert(waitUntil([&]() { return player.playing() && player.position() > 0; }, 20000));
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 20 (a 229-byte Japanese name plays: the extract's name keeps only the extension, "
+                  << outName.size() << " bytes) OK\n";
+    }
+
+    // The normal way the popup opens, not held mid-extract: load, sleep
+    // on the GUI thread without running events (so the extract's result
+    // -- however finished its worker is -- has not been delivered), ask,
+    // then run the event loop. The first, audio-less detail request is
+    // still outstanding when the extract lands; both asks use the track
+    // serial as their key, so startOnSticks() would let the running one
+    // serve the new one, whose worker captured the empty audio path. The
+    // landing must cancel it and ask again with the audio file.
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        player.load(QStringLiteral("engine"), QString::fromStdString(seabass::pathToUtf8(cacheEngine)),
+                    QString::fromStdString(enSourceId), QString::fromStdString(enFilePath), QStringLiteral("engine track"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.hasTrack());
+        assert(player.extractingAudio());
+        // No events are processed during the sleep, so the extract's
+        // result cannot have been delivered however fast its worker was.
+        QThread::msleep(300);
+        assert(player.extractingAudio());
+        player.requestDetailWaveform();
+        // Now the event loop runs: the extract lands while the first,
+        // audio-less detail request is still outstanding.
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 60000));
+        assert(player.errorMessage().isEmpty());
+        assert(waitUntil([&]() {
+            return !player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty();
+        }, 15000));
+        assert(player.audioDetailDecodes() == 1);
+        const QByteArray columns = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 21 (the popup opened normally gets the audio detail when the extract lands: "
+                  << columns.size() / 3 << " columns, 1 decode) OK\n";
+    }
+
+    // The popup closed during the extract and opened again after it
+    // landed: the landing must forget the audio-less answer even when
+    // nothing is wanted at that moment, or the reopened popup is served
+    // the audio-less answer forever (the ask returns early because
+    // m_detailSerial is still this track's).
+    {
+        PlaybackController player;
+        const std::size_t extractsBefore = extractsInExtractsDir();
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        player.load(QStringLiteral("engine"), QString::fromStdString(seabass::pathToUtf8(cacheEngine)),
+                    QString::fromStdString(enSourceId), QString::fromStdString(enFilePath), QStringLiteral("engine track"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.hasTrack());
+        assert(player.extractingAudio());
+        assert(waitForPartialAbove(0, 10000));
+        // The popup opens while the extract is held: the first answer is
+        // audio-less.
+        QEventLoop loop;
+        QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+        QObject::connect(&player, &PlaybackController::detailWaveformChanged, &loop, &QEventLoop::quit);
+        player.requestDetailWaveform();
+        loop.exec();
+        assert(player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty());
+        assert(player.audioDetailDecodes() == 0);
+        // The popup closes during the extract, then the extract lands.
+        player.releaseDetailWaveform();
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
+                || !player.errorMessage().isEmpty();
+        }, 60000));
+        assert(player.errorMessage().isEmpty());
+        // The popup opens again, now that the audio file is there.
+        player.requestDetailWaveform();
+        assert(waitUntil([&]() {
+            return !player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty();
+        }, 15000));
+        assert(player.audioDetailDecodes() == 1);
+        const QByteArray columns = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
+        player.stop();
+        assert(extractsInExtractsDir() == extractsBefore);
+        std::cout << "case 22 (the popup reopened after the extract landed gets the audio detail: "
+                  << columns.size() / 3 << " columns, 1 decode) OK\n";
+    }
+
+    // An archive-only MP3 with 1.5 MB of ID3v2 tags at its start: the cue
+    // is where the sound is as soon as load() returns, the extract held.
+    runCase("case 23 (an archive MP3 with 1.5 MB of tags has its cue shifted at once)", [&] {
+        namespace audio = seabass::infrastructure::audio;
+        const double shift =
+            audio::playbackShiftFor(seabass::pathToUtf8(leadFixture), audio::GridTimeline::Engine).cuesMs;
+        assert(shift != 0.0);
+        PlaybackController player;
+        const QVariantList cues{QVariantMap{{QStringLiteral("positionMs"), 5000.0}}};
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        player.load(QStringLiteral("engine"), QString::fromStdString(seabass::pathToUtf8(cacheEngine)),
+                    QString::fromStdString(enSourceId),
+                    QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-tag.mp3")),
+                    QStringLiteral("big tag"), QString(), QString(), cues, QString(), false);
+        const double at = player.cues().first().toMap().value(QStringLiteral("positionMs")).toDouble();
+        const bool extracting = player.extractingAudio();
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(extracting);
+        assert(std::abs(at - (5000.0 + shift)) < 0.001);
+    });
+
+    // A removal that fails is retried, not left until the next start
+    // (#226): on Windows the popup's decoder may still hold the extract
+    // open when the track changes, so the remove fails. Forced here
+    // without chmod: a non-empty folder at the extract's path. The failed
+    // path is kept and tried again at the next track change.
+    {
+        PlaybackController player;
+        const auto before = extractFiles();
+        player.load(QStringLiteral("rekordbox"), QString::fromStdString(seabass::pathToUtf8(cachePioneer)),
+                    QString::fromStdString(rbSourceId), QString::fromStdString(rbFilePath),
+                    QString::fromStdString(rbTitle), QString::fromStdString(rbArtist),
+                    QString(), QVariantList{}, QString(), false);
+        assert(player.hasTrack());
+        assert(waitUntil([&]() {
+            return (!player.extractingAudio() && extractFiles().size() == before.size() + 1)
+                || !player.errorMessage().isEmpty();
+        }, 30000));
+        assert(player.errorMessage().isEmpty());
+        fs::path extract;
+        for (const auto &file : extractFiles()) {
+            bool known = false;
+            for (const auto &old : before) {
+                if (old == file) {
+                    known = true;
+                }
+            }
+            if (!known) {
+                extract = file;
+            }
+        }
+        assert(!extract.empty());
+        assert(fs::is_regular_file(extract));
+        // The test takes the extract file away and puts a non-empty folder
+        // at its path: a remove of it now fails.
+        fs::remove(extract);
+        fs::create_directories(extract / "occupied");
+        // A track change tries to remove it, fails, and keeps the path.
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
+                    QString::fromStdString(seabass::pathToUtf8(cache / seabass::pathFromUtf8("Contents/big-play.wav"))),
+                    QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.extractRemovalsPending() == 1);
+        assert(fs::is_directory(extract));
+        // The obstacle's content goes, the folder itself stays, so the
+        // retry can remove it now.
+        fs::remove(extract / "occupied");
+        // The next track change retries the removal and succeeds.
+        player.load(QStringLiteral("rekordbox"), QString::fromStdString(seabass::pathToUtf8(cachePioneer)),
+                    QString::fromStdString(rbSourceId), QString::fromStdString(rbFilePath),
+                    QString::fromStdString(rbTitle), QString::fromStdString(rbArtist),
+                    QString(), QVariantList{}, QString(), false);
+        assert(player.extractRemovalsPending() == 0);
+        assert(!fs::exists(extract));
+        assert(waitUntil([&]() {
+            return !player.extractingAudio() || !player.errorMessage().isEmpty();
+        }, 60000));
+        player.stop();
+        std::cout << "case 24 (a failed extract removal is retried at the next track change) OK\n";
+    }
+
+    // The same at quit: the destructor retries what is still pending.
+    {
+        fs::path extract;
+        {
+            PlaybackController player;
+            const auto before = extractFiles();
+            player.load(QStringLiteral("rekordbox"), QString::fromStdString(seabass::pathToUtf8(cachePioneer)),
+                        QString::fromStdString(rbSourceId), QString::fromStdString(rbFilePath),
+                        QString::fromStdString(rbTitle), QString::fromStdString(rbArtist),
+                        QString(), QVariantList{}, QString(), false);
+            assert(player.hasTrack());
+            assert(waitUntil([&]() {
+                return (!player.extractingAudio() && extractFiles().size() == before.size() + 1)
+                    || !player.errorMessage().isEmpty();
+            }, 30000));
+            assert(player.errorMessage().isEmpty());
+            for (const auto &file : extractFiles()) {
+                bool known = false;
+                for (const auto &old : before) {
+                    if (old == file) {
+                        known = true;
+                    }
+                }
+                if (!known) {
+                    extract = file;
+                }
+            }
+            assert(!extract.empty());
+            fs::remove(extract);
+            fs::create_directories(extract / "occupied");
+            player.stop();
+            assert(player.extractRemovalsPending() == 1);
+            assert(fs::is_directory(extract));
+            // The obstacle's content goes before the controller goes away.
+            fs::remove(extract / "occupied");
+        }
+        assert(!fs::exists(extract));
+        std::cout << "case 25 (a failed extract removal is retried at quit) OK\n";
+    }
+
+    // One library on a stick and in a backup of it: the same cue from the
+    // reader, in the player and in the detail pane, whichever lead-in
+    // source the read goes through (the reader's own, and the ones the
+    // catalog cache's Tracks and Cues stages use).
+    runCase("case 26 (an Engine MP3's cue is the same on a stick and in its backup)", [&] {
+        namespace local = seabass::infrastructure::local;
+        const fs::path stick = scratch / "cue-stick";
+        fs::create_directories(stick);
+        fs::copy(fixtureRoot / "engine", stick / "Engine Library", fs::copy_options::recursive);
+        std::string cuedId;
+        fs::path audio;
+        {
+            LibdjinteropEngineReader reader(seabass::pathToUtf8(stick / "Engine Library"));
+            for (const auto &track : reader.readAll()) {
+                if (track.filePath.ends_with(".mp3") && !track.cues.empty()) {
+                    cuedId = track.sourceId;
+                    audio = seabass::pathFromUtf8(track.filePath);
+                    break;
+                }
+            }
+        }
+        assert(!cuedId.empty());
+        fs::create_directories(audio.parent_path());
+        std::ofstream(audio, std::ios::binary) << leadAudioBytes;
+        const fs::path archive = scratch / "cue-stick.zip";
+        writeBackupOf(archive, fixtureRoot,
+                      {{seabass::pathToGenericUtf8(fs::relative(audio, stick)), leadAudioBytes}});
+        const fs::path opened = browseCache / "cue-stick";
+        assert(OpenStickBackup::execute(archive, opened).error.empty());
+
+        struct CueAt
+        {
+            double reader, player, detailPane;
+        };
+        const auto cueAt = [&](const fs::path &root, int source) {
+            seabass::application::NullTrackMetadataProbe noProbe;
+            local::CachedSampleRates rates(seabass::pathToUtf8(root), noProbe);
+            LibdjinteropEngineReader reader(seabass::pathToUtf8(root / "Engine Library"));
+            if (source == 1) {
+                reader.setLeadInSource([&](const std::string &file) { return rates.leadInByPathOf(file); });
+            } else if (source == 2) {
+                reader.setLeadInSource([&](const std::string &file) { return rates.leadInOf(file); });
+            }
+            for (const auto &track : reader.readAll()) {
+                if (track.sourceId != cuedId) {
+                    continue;
+                }
+                const auto positionOf = [](const QVariantList &cues) {
+                    return cues.first().toMap().value(QStringLiteral("positionMs")).toDouble();
+                };
+                CueAt at{track.cues.front().positionMs, 0, 0};
+                const QVariantList cues{QVariantMap{{QStringLiteral("positionMs"), at.reader}}};
+                const QString file = QString::fromStdString(track.filePath);
+                PlaybackController player;
+                at.detailPane = positionOf(player.cuesOnGridTimeline(QStringLiteral("engine"), file, cues));
+                player.load(QStringLiteral("engine"), QString(), QStringLiteral("cued"), file, QStringLiteral("cued"),
+                            QString(), QString(), cues, QString(), false);
+                at.player = positionOf(player.cues());
+                return at;
+            }
+            assert(false);
+            return CueAt{};
+        };
+        for (const int source : {0, 1, 2}) {
+            const CueAt onStick = cueAt(stick, source);
+            const CueAt inBackup = cueAt(opened, source);
+            std::cout << "  source " << source << ": stick " << onStick.reader << " / " << onStick.player << " / "
+                      << onStick.detailPane << ", backup " << inBackup.reader << " / " << inBackup.player << " / "
+                      << inBackup.detailPane << "\n";
+            assert(std::abs(onStick.reader - onStick.player) > 1.0);  // a file with a shift to get wrong
+            assert(std::abs(inBackup.reader - onStick.reader) < 0.001);
+            assert(std::abs(inBackup.player - onStick.player) < 0.001);
+            assert(std::abs(inBackup.detailPane - onStick.detailPane) < 0.001);
+        }
+    });
+
+    // Entries whose local header is overwritten, and one with a changed
+    // byte in its audio: "not available", nothing thrown at the caller.
+    const fs::path damagedArchive = scratch / "damaged.zip";
+    writeBackupOf(damagedArchive, fixtureRoot,
+                  {{"Contents/header.mp3", leadAudioBytes},
+                   {"Contents/cover.jpg", makeImageBytes()},
+                   {"Contents/bytes.mp3", leadAudioBytes}});
+    {
+        std::map<std::string, std::uint64_t> at;
+        {
+            const PosixArchiveFile file(damagedArchive, PosixArchiveFile::OpenMode::ReadOnly);
+            const Zip64Reader reader = Zip64Reader::open(file);
+            for (const char *name : {"Contents/header.mp3", "Contents/cover.jpg"}) {
+                at[name] = reader.entries()[*reader.findEntry(name)].localHeaderOffset;
+            }
+            at["bytes"] = reader.dataOffset(*reader.findEntry("Contents/bytes.mp3")) + leadAudioBytes.size() / 2;
+        }
+        std::fstream file(damagedArchive, std::ios::binary | std::ios::in | std::ios::out);
+        for (const auto &[name, offset] : at) {
+            file.seekg(static_cast<std::streamoff>(offset));
+            const char was = static_cast<char>(file.get());
+            file.seekp(static_cast<std::streamoff>(offset));
+            file.put(static_cast<char>(~was));
+        }
+    }
+    const fs::path damaged = browseCache / "damaged";
+    assert(OpenStickBackup::execute(damagedArchive, damaged).error.empty());
+    const auto damagedPath = [&](const char *name) {
+        return QString::fromStdString(seabass::pathToUtf8(damaged / name));
+    };
+    const QString notInBackup =
+        QStringLiteral("This track's audio is not in the backup, or the backup cannot be read.");
+    runCase("case 27 (a damaged header: audio and cover not available)", [&] {
+        const QString file = damagedPath("Contents/header.mp3");
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("damaged"), file, QStringLiteral("damaged"),
+                    QString(), damagedPath("Contents/cover.jpg"), QVariantList{}, QString(), false);
+        assert(player.errorMessage() == notInBackup);
+        assert(player.artworkPath().isEmpty());
+        player.loadFile(QStringLiteral("rekordbox"), QString(), file, QStringLiteral("damaged"), QString());
+        assert(player.errorMessage() == notInBackup);
+        assert(player.positionOnCueTimeline(QStringLiteral("engine"), file, 5000.0) == 5000.0);
+        CoverCache covers(QString::fromStdString(seabass::pathToUtf8(scratch / "damaged-covers.db")));
+        assert(covers.cover(damagedPath("Contents/cover.jpg"), 40).isNull());
+    });
+
+    // Loads an entry that cannot be extracted and gives the message shown.
+    const auto extractError = [&](const QString &file) {
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("failing"), file, QStringLiteral("failing"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        waitUntil([&] { return !player.extractingAudio(); }, 30000);
+        std::cout << "  \"" << player.errorMessage().toStdString() << "\"\n";
+        return player.errorMessage();
+    };
+    runCase("case 28 (damaged audio bytes are not played)", [&] {
+        const std::size_t before = extractsInExtractsDir();
+        assert(extractError(damagedPath("Contents/bytes.mp3")).contains(QStringLiteral("damaged")));
+        assert(extractsInExtractsDir() == before);
+    });
+    runCase("case 29 (no room for the extract, and no folder for it: the message says so)", [&] {
+        namespace backup = seabass::infrastructure::backup;
+        const QString file = QString::fromStdString(rbFilePath);
+        const std::size_t before = extractsInExtractsDir();
+        backup::spaceMeterForTesting() = [](const fs::path &, std::error_code &) {
+            backup::SpaceFigures figures;
+            figures.filesystemBytes = 1u << 20;
+            return std::optional<backup::SpaceFigures>(figures);
+        };
+        const QString full = extractError(file);
+        backup::spaceMeterForTesting() = nullptr;
+        assert(full.contains(QStringLiteral("not enough free space")) && full.contains(QStringLiteral("1 MB free")));
+        assert(extractsInExtractsDir() == before);
+
+        const fs::path folder = seabass::infrastructure::paths::localExtractsDir();
+        const fs::path aside = folder.parent_path() / "extracts-aside";  // a rename, so on one mount
+        fs::rename(folder, aside);
+        std::ofstream(folder) << "in the way";
+        const QString blocked = extractError(file);
+        fs::remove(folder);
+        fs::rename(aside, folder);
+        assert(blocked.contains(QStringLiteral("could not")) && !blocked.contains(QStringLiteral("not found")));
+    });
+
+    // A rekordbox track's popup, opened during the extract, of an MP3 with
+    // 1.5 MB of tags: its waveform starts where the grid does, and the
+    // landing extract does not have it read again.
+    runCase("case 30 (a rekordbox popup opened during the extract: on its grid, read once)", [&] {
+        namespace audio = seabass::infrastructure::audio;
+        const double shift =
+            audio::playbackShiftFor(seabass::pathToUtf8(leadFixture), audio::GridTimeline::Rekordbox).beatsMs;
+        assert(shift != 0.0);
+        PlaybackController player;
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        player.load(QStringLiteral("rekordbox"), QString::fromStdString(seabass::pathToUtf8(cachePioneer)),
+                    QString::fromStdString(rbSourceId),
+                    QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-tag.mp3")),
+                    QStringLiteral("big tag"), QString(), QString(), QVariantList{}, QString(), false);
+        assert(waitForPartialAbove(0, 10000));
+        int answers = 0;
+        QObject::connect(&player, &PlaybackController::detailWaveformChanged, &player, [&] { ++answers; });
+        player.requestDetailWaveform();
+        assert(waitUntil([&] { return answers == 1; }, 30000));
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(player.errorMessage().isEmpty());
+        assert(waitForNoWorkers(30000));
+        waitUntil([&] { return answers > 1; }, 500);
+        assert(answers == 1);
+        assert(std::abs(player.detailWaveform().value(QStringLiteral("startMs")).toDouble() - shift) < 0.001);
+    });
+
+    // The play key shows Pause from load() on, without a gap at the landing.
+    runCase("case 30b (the play key shows Pause from load() until the track plays)", [&] {
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("key"), QString::fromStdString(rbFilePath),
+                    QStringLiteral("key"), QString(), QString(), QVariantList{});
+        assert(player.playWhenExtracted() && !player.playing());
+        bool gap = false;
+        const auto look = [&] { gap = gap || (!player.playing() && !player.playWhenExtracted()); };
+        QObject::connect(&player, &PlaybackController::playingChanged, &player, look);
+        QObject::connect(&player, &PlaybackController::playWhenExtractedChanged, &player, look);
+        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(player.playing() && !player.playWhenExtracted());
+        assert(!gap);
+
+        // Pressed when the extract has landed and the file is still loading.
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("key"), QString::fromStdString(rbFilePath),
+                    QStringLiteral("key"), QString(), QString(), QVariantList{});
+        bool pressed = false;
+        QObject::connect(&player, &PlaybackController::durationSerialChanged, &player, [&] {
+            if (!pressed && !player.playing() && player.playWhenExtracted()) {
+                pressed = true;
+                player.togglePlay();
+            }
+        });
+        assert(waitUntil([&] { return pressed; }, 20000));
+        assert(!waitUntil([&] { return player.playing(); }, 1000));
+        assert(!player.playWhenExtracted());
+    });
+    runCase("case 31 (a backup whose archive is gone says so)", [&] {
+        const fs::path moved = scratch / "damaged-moved.zip";
+        fs::rename(damagedArchive, moved);
+        assert(extractError(damagedPath("Contents/bytes.mp3")) == notInBackup);
+        fs::rename(moved, damagedArchive);
+    });
+
+#ifdef Q_OS_LINUX
+    // What the desktop's media applet is told of a browsed backup's track:
+    // the extract's wish as its status, and no art URL that names no file.
+    runCase("case 32 (MPRIS: playing while the extract will play, no art URL from the archive)", [&] {
+        const auto loadWith = [&](PlaybackController &player, const QString &artwork) {
+            player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("mpris"),
+                        QString::fromStdString(rbFilePath), QStringLiteral("mpris"), QString(), artwork, QVariantList{});
+        };
+        const fs::path onDisk = scratch / "on-disk.png";
+        std::ofstream(onDisk, std::ios::binary) << makeImageBytes();
+        QObject host;
+        PlaybackController player;
+        const seabass::gui::MprisPlayerAdaptor mpris(&host, &player);
+        loadWith(player, QString::fromStdString(rbArtworkPath));
+        assert(!player.artworkPath().isEmpty());
+        assert(!mpris.metadata().contains(QStringLiteral("mpris:artUrl")));
+        assert(mpris.playbackStatus() == QStringLiteral("Playing"));
+        player.togglePlay();
+        assert(mpris.playbackStatus() == QStringLiteral("Paused"));
+        loadWith(player, QString::fromStdString(seabass::pathToUtf8(onDisk)));
+        assert(mpris.metadata().contains(QStringLiteral("mpris:artUrl")));
+    });
+#endif
+
+    fs::remove_all(scratch);
+    std::cout << "browsed_backup_browse_test: all cases passed\n";
+    return 0;
+}

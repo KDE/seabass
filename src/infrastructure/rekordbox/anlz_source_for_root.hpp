@@ -5,9 +5,16 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
+
+namespace seabass::infrastructure::stick_backup
+{
+class ArchiveFile;
+class Zip64Reader;
+}
 
 namespace seabass::infrastructure::rekordbox
 {
@@ -31,6 +38,20 @@ namespace seabass::infrastructure::rekordbox
 // archive will not open -- browsing then shows no cues rather than
 // failing the whole scan.
 std::shared_ptr<AnlzByteSource> anlzSourceForPioneerRoot(const std::string &pioneerRoot);
+
+// One open reader per archive, shared by everything that reads a browsed
+// backup's archive -- analysis files (anlzSourceForPioneerRoot), artwork,
+// audio extracts (local/browsed_backup_file.hpp) -- so the central
+// directory is read and validated once per backup, not once per kind of
+// reader. `readMutex` serializes access to the reader's lazily filled
+// data-offset table: every read of that archive goes through it.
+struct SharedArchiveReader
+{
+    std::shared_ptr<const stick_backup::ArchiveFile> file;
+    std::shared_ptr<const stick_backup::Zip64Reader> reader;
+    std::shared_ptr<std::mutex> readMutex;
+};
+std::shared_ptr<const SharedArchiveReader> sharedArchiveReaderFor(const std::string &archivePath);
 
 // Drops the shared open archive for `archivePath`, closing its file
 // handle once the last reader lets go. Called when a browsed backup is

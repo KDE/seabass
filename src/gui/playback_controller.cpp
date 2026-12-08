@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <mutex>
 #include <optional>
 
 #include <QAudioBuffer>
@@ -31,6 +32,7 @@
 #endif
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/audio/player_start_guard.hpp"
+#include "infrastructure/local/browsed_backup_file.hpp"
 #ifdef SEABASS_HAVE_QT_AUDIO
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
 #endif
@@ -45,6 +47,18 @@ namespace seabass::gui
 
 namespace
 {
+
+QString audioNotFoundMessage(const QString &filePath)
+{
+    if (filePath.isEmpty()) {
+        return QStringLiteral("audio file not found");
+    }
+    // A browsed backup's path is an internal one, and says nothing.
+    if (infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(filePath.toStdString()).parent_path())) {
+        return QStringLiteral("This track's audio is not in the backup, or the backup cannot be read.");
+    }
+    return QStringLiteral("audio file not found: ") + filePath;
+}
 
 // The track's analysis -- waveform and beat grid -- from one read of the
 // library. See domain::TrackAnalysis for why one.
@@ -145,6 +159,165 @@ QVariantList toVariantList(const std::vector<domain::WaveformColumn> &points)
 
 PlaybackController::PlaybackController(QObject *parent) : QObject(parent) {}
 
+PlaybackController::~PlaybackController()
+{
+    dropExtractedAudioFile();
+}
+
+void PlaybackController::dropExtractedAudioFile()
+{
+    m_extractRequest.cancel();
+    // Paths that could not be removed the last time (on Windows the
+    // player's decoder may still have held the file open): tried again
+    // now -- every track change and stop() come through here, and so does
+    // the destructor at quit.
+    retryPendingExtractRemovals();
+    // Whatever the cancelled extract left behind: its worker registers
+    // the files it writes in the flight, and a cancel that lands after
+    // the worker's last check finds them still registered here, so no
+    // completed extract outlives the cancel either (#226). The worker
+    // removes its own files when it sees the token; this is the window
+    // in between.
+    if (m_extractFlight) {
+        std::lock_guard<std::mutex> lock(m_extractFlight->mutex);
+        m_extractFlight->cancelled = true;
+        for (const auto &path : m_extractFlight->files) {
+            removeExtractFile(path);
+        }
+        m_extractFlight->files.clear();
+    }
+    if (m_extractedAudioFile) {
+        // The player may still hold the file open, and on Windows a
+        // remove of an open file fails, leaving the extract behind: the
+        // source is cleared first, which releases the handle (see
+        // stop()). A path that still will not go is kept and retried at
+        // the next track change and at quit.
+        if (m_player) {
+            m_player->setSource(QUrl());
+        }
+        removeExtractFile(*m_extractedAudioFile);
+        m_extractedAudioFile.reset();
+    }
+    m_playableFilePath.clear();
+}
+
+void PlaybackController::removeExtractFile(const std::filesystem::path &path)
+{
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    if (ec) {
+        // Already gone is not a failure: only a path that is still there
+        // is kept for the next try.
+        std::error_code existsEc;
+        if (std::filesystem::exists(path, existsEc)) {
+            m_extractRemovalsPending.push_back(path);
+        }
+    }
+}
+
+void PlaybackController::retryPendingExtractRemovals()
+{
+    for (const auto &path : std::exchange(m_extractRemovalsPending, {})) {
+        removeExtractFile(path);
+    }
+}
+
+void PlaybackController::startAudioExtract(const infrastructure::local::BrowsedBackupEntry &entry, bool startPlaying)
+{
+    m_extractFlight = std::make_shared<infrastructure::local::BrowsedBackupExtractFlight>();
+    const auto flight = m_extractFlight;
+    // The load's own wish seeds the flag, so the result callback reads one
+    // place: a pause() or togglePlay() pressed while the extract runs
+    // changes what the extract lands as (#226).
+    setPlayWhenExtracted(startPlaying);
+    m_extractRequest.start(
+        QString::number(m_trackSerial), QString(),
+        [entry, flight](application::CancellationToken cancel) {
+            return infrastructure::local::extractBrowsedBackupFile(entry, cancel, flight);
+        },
+        // Every change of track cancels this request first
+        // (dropExtractedAudioFile()), so an answer is the loaded track's.
+        {[this, flight](std::filesystem::path &&extract) {
+             // The file is this track's now: the flight no longer owns it.
+             {
+                 std::lock_guard<std::mutex> lock(flight->mutex);
+                 flight->files.erase(extract);
+             }
+             m_playableFilePath = QString::fromStdString(pathToUtf8(extract));
+             m_extractedAudioFile = std::move(extract);
+             // A play() pressed while the extract was still running is
+             // not lost: the extract lands, and it starts. A pause()
+             // pressed meanwhile is not lost either: it lands paused.
+             // The wish stands until the player, which loads the file
+             // first, reports playing: no Play on the key in between.
+             beginPlayback(m_playableFilePath, m_playWhenExtracted);
+             // The popup asked while the extract was still being written
+             // and so saw no audio file. Forget that audio-less answer --
+             // what is shown stays until the new answer arrives -- and
+             // cancel the request that produced it: both asks use this
+             // track's serial as their key, so without the cancel the new
+             // ask would be served by the still-running one, whose worker
+             // captured the empty audio path and would answer audio-less
+             // again. An Engine track's detail is made from its audio, so
+             // this is done for Engine only; a rekordbox one comes whole
+             // from the analysis files. Asking again depends on the popup
+             // still wanting it.
+             if (m_currentFormat == QLatin1String("engine")) {
+                 m_detailRequest.cancel();
+                 m_detailSerial = -1;
+             }
+             if (m_detailWanted) {
+                 requestDetailWaveform();
+             }
+         },
+         [this](const QString &message) { audioExtractFailed(message); }, [] {}});
+}
+
+void PlaybackController::setPlayWhenExtracted(bool play)
+{
+    if (m_playWhenExtracted != play) {
+        m_playWhenExtracted = play;
+        emit playWhenExtractedChanged();
+    }
+}
+
+void PlaybackController::audioExtractFailed(const QString &message)
+{
+    setPlayWhenExtracted(false);
+    setErrorMessage(message);
+    if (m_player) {
+        m_player->setSource(QUrl());
+    }
+    // No length will come: that is this track's answer.
+    markDurationKnown();
+}
+
+void PlaybackController::beginPlayback(const QString &playablePath, bool startPlaying)
+{
+    const QUrl source = QUrl::fromLocalFile(playablePath);
+    const bool sameFile = player()->source() == source;
+    m_startGuard->setFile(playablePath);
+    player()->setSource(source);
+    // The same file again: setSource() changes nothing and no length
+    // is reported again; the one it has is this track's. Only then:
+    // for another file the status read here can still be the old
+    // one's (stop() left it LoadedMedia, and a backend that loads
+    // asynchronously has not moved it to LoadingMedia yet), and the
+    // length with it.
+    const auto status = m_player->mediaStatus();
+    if (sameFile
+        && (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia
+            || status == QMediaPlayer::BufferingMedia || status == QMediaPlayer::EndOfMedia
+            || status == QMediaPlayer::InvalidMedia)) {
+        markDurationKnown();
+    }
+    if (startPlaying) {
+        m_startGuard->play();
+    } else {
+        m_player->pause();
+    }
+}
+
 QMediaPlayer *PlaybackController::player()
 {
     if (m_player) {
@@ -178,6 +351,8 @@ QMediaPlayer *PlaybackController::player()
     connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
         if (state != QMediaPlayer::PlayingState) {
             clearLevels();
+        } else {
+            setPlayWhenExtracted(false);
         }
     });
     // On to the next track by itself when one ends.
@@ -216,6 +391,7 @@ QMediaPlayer *PlaybackController::player()
     connect(m_bufferOutput, &QAudioBufferOutput::audioBufferReceived, this, &PlaybackController::meterBuffer);
 #endif
     connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
+        setPlayWhenExtracted(false);
         setErrorMessage(message);
     });
     return m_player;
@@ -280,6 +456,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     }
     m_advanceWhenLibraryFree = false;
     m_analysisPending = false;
+    setPlayWhenExtracted(false);
     m_waveform.clear();
     m_waveformLook.clear();
     m_beatTimesMs.clear();
@@ -287,6 +464,9 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     m_drawnBeats.clear();
     ++m_trackSerial;
     dropDetailWaveform();
+    // The previous track's archive extract, if it had one, is not needed
+    // any more (#226).
+    dropExtractedAudioFile();
 
     m_currentFormat = format;
     m_currentSourceId = sourceId;
@@ -304,24 +484,51 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     // A catalog names its artwork without checking it is on the stick
     // (that check is a stage of the catalog cache no page asks for just
     // to play a track). Settled here, once, with one stat: the player
-    // bar, the ring and the watermark fall back on their own, but the
-    // MPRIS art URL and anything else that takes artworkPath as a fact
-    // must never be handed a file that is not there.
-    const auto onDisk = [](const QString &artwork) {
+    // bar, the ring and the watermark read artworkPath through the cover
+    // cache and fall back on their own. A browsed stick backup keeps its
+    // artwork in the archive, so a path under its cache counts as there
+    // when the archive holds the entry (#226); the MPRIS art URL, which
+    // must name a real file, asks artworkIsFile().
+    const auto isThere = [this](const QString &artwork) {
+        m_artworkIsFile = false;
         if (artwork.isEmpty()) {
             return false;
         }
         const QUrl url(artwork);
         const QString local = url.isLocalFile() ? url.toLocalFile() : artwork;
-        return QFile::exists(local);
+        m_artworkIsFile = QFile::exists(local);
+        return m_artworkIsFile
+            || infrastructure::local::browsedBackupEntryFor(pathFromUtf8(local.toStdString())).has_value();
     };
-    if (!onDisk(m_artworkPath)) {
-        m_artworkPath = onDisk(m_fallbackArtworkPath) ? m_fallbackArtworkPath : QString();
+    if (!isThere(m_artworkPath)) {
+        m_artworkPath = isThere(m_fallbackArtworkPath) ? m_fallbackArtworkPath : QString();
         m_fallbackArtworkPath.clear();
     }
 
-    if (filePath.isEmpty() || !QFile::exists(filePath)) {
-        setErrorMessage("audio file not found" + (filePath.isEmpty() ? QString() : (": " + filePath)));
+    // A track of a browsed stick backup has its audio only in the
+    // backup's archive: extract the one file off the GUI thread and play
+    // from the extract when it lands (#226). The extract goes to the
+    // app's extracts folder and is removed when this track changes,
+    // stops, or the controller goes away; nothing is ever written into
+    // the archive.
+    std::optional<infrastructure::local::BrowsedBackupEntry> audioEntry;
+    if (!filePath.isEmpty() && !QFile::exists(filePath)) {
+        audioEntry = infrastructure::local::browsedBackupEntryFor(pathFromUtf8(filePath.toStdString()));
+    }
+    m_playableFilePath.clear();
+    if (audioEntry) {
+        // The extract starts now and the source is set only when it
+        // lands: until then the player holds no source, so a play(),
+        // togglePlay() or seek() in between cannot play the previous
+        // track's file under this track's title (#226).
+        if (m_player) {
+            m_player->setSource(QUrl());
+        }
+        startAudioExtract(*audioEntry, startPlaying);
+    }
+
+    if (!audioEntry && (filePath.isEmpty() || !QFile::exists(filePath))) {
+        setErrorMessage(audioNotFoundMessage(filePath));
         // Nothing left of the old track: stopped is not enough, its
         // source would still give the old length, and play() would play
         // the old file under the new title.
@@ -333,6 +540,8 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     } else {
         // An MP3 is played on Engine's timeline; the cues and a rekordbox
         // grid are not on it (#50). Out of the audio file: no library.
+        // A browsed backup's track is read in the archive, a few kilobytes
+        // like a file on a stick: the extract has not landed yet.
         const auto shift = infrastructure::audio::playbackShiftFor(
             filePath.toStdString(), format == QLatin1String("rekordbox")
                 ? infrastructure::audio::GridTimeline::Rekordbox : infrastructure::audio::GridTimeline::Engine);
@@ -356,27 +565,13 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
                 readLoadedAnalysis();
             }
         }
-        const QUrl source = QUrl::fromLocalFile(filePath);
-        const bool sameFile = player()->source() == source;
-        m_startGuard->setFile(filePath);
-        player()->setSource(source);
-        // The same file again: setSource() changes nothing and no length
-        // is reported again; the one it has is this track's. Only then:
-        // for another file the status read here can still be the old
-        // one's (stop() left it LoadedMedia, and a backend that loads
-        // asynchronously has not moved it to LoadingMedia yet), and the
-        // length with it.
-        const auto status = m_player->mediaStatus();
-        if (sameFile
-            && (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia
-                || status == QMediaPlayer::BufferingMedia || status == QMediaPlayer::EndOfMedia
-                || status == QMediaPlayer::InvalidMedia)) {
-            markDurationKnown();
-        }
-        if (startPlaying) {
-            m_startGuard->play();
-        } else {
-            m_player->pause();
+        // An archive-only track starts when its extract lands (see
+        // startAudioExtract()); a file on disk starts now.
+        if (!audioEntry) {
+            // The popup's audio detail decodes from the file itself; an
+            // archive-only track's extract sets this when it lands.
+            m_playableFilePath = filePath;
+            beginPlayback(filePath, startPlaying);
         }
     }
 
@@ -445,6 +640,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     dropQueue();
     m_advanceWhenLibraryFree = false;
     m_analysisPending = false;
+    setPlayWhenExtracted(false);
     m_waveform.clear();
     m_waveformLook.clear();
     m_beatTimesMs.clear();
@@ -452,6 +648,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_drawnBeats.clear();
     ++m_trackSerial;
     dropDetailWaveform();
+    dropExtractedAudioFile();
 
     m_currentFormat = format;
     m_currentSourceId = QStringLiteral("recording:") + filePath;
@@ -466,18 +663,32 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_beatShiftMs = 0.0;
     m_hasTrack = true;
 
+    // A track of a browsed stick backup has its audio only in the
+    // backup's archive: extract it off the GUI thread and play from the
+    // extract when it lands (#226).
+    std::optional<infrastructure::local::BrowsedBackupEntry> audioEntry;
+    if (!filePath.isEmpty() && !QFile::exists(filePath)) {
+        audioEntry = infrastructure::local::browsedBackupEntryFor(pathFromUtf8(filePath.toStdString()));
+    }
+    m_playableFilePath.clear();
+
     // Never readAnalysis(): no catalog knows this file.
-    if (filePath.isEmpty() || !QFile::exists(filePath)) {
-        setErrorMessage("audio file not found" + (filePath.isEmpty() ? QString() : (": " + filePath)));
+    if (audioEntry) {
+        // No source until the extract lands, so nothing of the previous
+        // file plays under this one's title (#226).
+        if (m_player) {
+            m_player->setSource(QUrl());
+        }
+        startAudioExtract(*audioEntry, true);
+    } else if (filePath.isEmpty() || !QFile::exists(filePath)) {
+        setErrorMessage(audioNotFoundMessage(filePath));
         if (m_player) {
             m_player->setSource(QUrl());
         }
         markDurationKnown();
     } else {
-        player();
-        m_startGuard->setFile(filePath);
-        m_player->setSource(QUrl::fromLocalFile(filePath));
-        m_startGuard->play();
+        m_playableFilePath = filePath;
+        beginPlayback(filePath, true);
     }
 
     emit loadedAnalysisChanged();
@@ -711,9 +922,13 @@ void PlaybackController::requestDetailWaveform()
     }
     const std::string path = m_currentLibraryPath.toStdString();
     const std::string sourceId = m_currentSourceId.toStdString();
-    const QString audioPath = engine ? m_currentFilePath : QString();
+    const QString audioPath = engine ? m_playableFilePath : QString();
+    // The detail cache is keyed on the track's own path, not the extract's
+    // unique one: reopening the popup on the same track does not decode
+    // the audio again (#226).
+    const QString cachePath = engine ? m_currentFilePath : QString();
     // What this session made of the file before, checked by the worker.
-    const std::shared_ptr<const AudioDetailEntry> known = engine ? audioDetailFor(audioPath) : nullptr;
+    const std::shared_ptr<const AudioDetailEntry> known = engine ? audioDetailFor(cachePath) : nullptr;
     // The overview load() kept (Engine 2.x and 3.x), for when the audio
     // cannot be decoded: no second opening of the database for it.
     std::optional<domain::DetailWaveform> overview;
@@ -728,7 +943,7 @@ void PlaybackController::requestDetailWaveform()
     }
     m_detailRequest.startOnSticks(
         QString::number(serial), sticks,
-        [path, sourceId, engine, index, audioPath, known, overview](application::CancellationToken cancel) {
+        [path, sourceId, engine, index, audioPath, cachePath, known, overview](application::CancellationToken cancel) {
             DetailRead read;
             if (cancel.cancelled()) {
                 return read;
@@ -748,8 +963,18 @@ void PlaybackController::requestDetailWaveform()
 #ifdef SEABASS_HAVE_QT_AUDIO
             const QFileInfo info(audioPath);
             if (!audioPath.isEmpty() && info.isFile()) {
-                const qint64 size = info.size();
-                const qint64 modifiedMs = info.lastModified().toMSecsSinceEpoch();
+                qint64 size = info.size();
+                qint64 modifiedMs = info.lastModified().toMSecsSinceEpoch();
+                // Archive-only audio: the extract is a fresh file on every
+                // load, so the freshness compared is the archive entry's
+                // (size, and the archive's timestamp), not the extract's
+                // own -- the cache key is the track's path, and that is
+                // what is the same when the popup reopens (#226).
+                if (const auto backupEntry = infrastructure::local::browsedBackupEntryFor(
+                        pathFromUtf8(cachePath.toStdString()))) {
+                    size = static_cast<qint64>(backupEntry->size);
+                    modifiedMs = backupEntry->archiveMtimeUnix * 1000;
+                }
                 if (known && known->size == size && known->modifiedMs == modifiedMs) {
                     // Made before from the file as it is now: no decode,
                     // and none for a file that could not be decoded.
@@ -760,7 +985,7 @@ void PlaybackController::requestDetailWaveform()
                     }
                 } else {
                     auto entry = std::make_shared<AudioDetailEntry>();
-                    entry->path = audioPath;
+                    entry->path = cachePath;
                     entry->size = size;
                     entry->modifiedMs = modifiedMs;
                     {
@@ -781,6 +1006,7 @@ void PlaybackController::requestDetailWaveform()
             }
 #else
             (void)audioPath;
+            (void)cachePath;
             (void)known;
 #endif
             if (cancel.cancelled()) {
@@ -1018,11 +1244,18 @@ int PlaybackController::playableRowFrom(int row, int step) const
         return -1;
     }
     const int rows = m_queue->rowCount();
+    // The queue's library resolved to a browsed-backup root once for the
+    // whole walk: a row whose audio is only in a browsed backup's archive
+    // is playable too (load() extracts it on demand, #226), and asking
+    // every row's path its own walk up would read the marker per row.
+    const auto backupRoot =
+        infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(m_queueLibraryPath.toStdString()));
     for (int candidate = row + step; candidate >= 0 && candidate < rows; candidate += step) {
         const QString filePath = queueValue(candidate, "filePath").toString();
         if (queueValue(candidate, "streamingSource").toString().isEmpty() && !filePath.isEmpty()
             && !queueValue(candidate, "unreadable").toBool() && !queueValue(candidate, "recording").toBool()
-            && QFile::exists(filePath)) {
+            && (QFile::exists(filePath)
+                || (backupRoot && backupRoot->entryFor(pathFromUtf8(filePath.toStdString()))))) {
             return candidate;
         }
     }
@@ -1088,13 +1321,24 @@ void PlaybackController::setDesktopMediaControls(bool enabled)
 
 void PlaybackController::play()
 {
-    if (m_hasTrack && m_player) {
+    if (!m_hasTrack) {
+        return;
+    }
+    if (m_extractRequest.busy()) {
+        // The archive extract has not landed yet: remember the press,
+        // and start playback when it does (startAudioExtract's result).
+        setPlayWhenExtracted(true);
+        return;
+    }
+    if (m_player) {
         m_startGuard->play();
     }
 }
 
 void PlaybackController::pause()
 {
+    // While the extract runs nothing is playing: it lands paused.
+    setPlayWhenExtracted(false);
     if (m_hasTrack && m_player) {
         m_player->pause();
     }
@@ -1102,11 +1346,20 @@ void PlaybackController::pause()
 
 void PlaybackController::togglePlay()
 {
-    if (!m_hasTrack || !m_player) {
+    if (!m_hasTrack) {
         return;
     }
-    if (playing()) {
-        m_player->pause();
+    if (m_extractRequest.busy()) {
+        // Nothing is playing yet; the press flips what the extract will
+        // do when it lands.
+        setPlayWhenExtracted(!m_playWhenExtracted);
+        return;
+    }
+    if (!m_player) {
+        return;
+    }
+    if (playing() || m_playWhenExtracted) {
+        pause();
     } else {
         m_startGuard->play();
     }
@@ -1114,6 +1367,13 @@ void PlaybackController::togglePlay()
 
 void PlaybackController::seek(qint64 positionMs)
 {
+    if (m_extractRequest.busy()) {
+        // No audio has landed yet: there is nothing to move, and a seek
+        // into a file that has not loaded is not kept for later. Not
+        // reported as done either: seeked() is forwarded as MPRIS's
+        // Seeked, and the seek has not happened.
+        return;
+    }
     // Not before the file's start on the player's timeline (#109): just
     // past the frame FFmpeg's trim cuts, 2 ms into a usual 44.1 kHz LAME
     // or Lavc MP3, 0 for anything without one (PlayerStartGuard).
@@ -1126,6 +1386,11 @@ void PlaybackController::seek(qint64 positionMs)
 bool PlaybackController::jumpToHotCue(int number)
 {
     if (!m_hasTrack) {
+        return false;
+    }
+    if (m_extractRequest.busy()) {
+        // No audio has landed yet: there is no cue position to jump to,
+        // and seek() would only report a move that never happened.
         return false;
     }
     for (const QVariant &value : std::as_const(m_cues)) {
@@ -1158,9 +1423,11 @@ void PlaybackController::stop()
     }
     m_hasTrack = false;
     m_analysisPending = false;
+    setPlayWhenExtracted(false);
     m_currentFormat.clear();
     m_currentSourceId.clear();
     m_currentFilePath.clear();
+    dropExtractedAudioFile();
     m_waveform.clear();
     m_waveformLook.clear();
     m_beatTimesMs.clear();

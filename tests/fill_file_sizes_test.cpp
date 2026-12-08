@@ -19,7 +19,11 @@
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
+#include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_writer.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -190,6 +194,46 @@ int main()
         check(scanned[1].artworkPath.empty() && scanned[2].artworkPath.empty(),
               "ScanLibrary drops the missing covers, as the GUI's Full stage does");
         check(scanned[3].artworkPath == gone, "and leaves rekordbox's alone");
+    }
+
+    // A browsed stick backup (#226): its covers are only in the archive.
+    // One the archive holds is kept, one it lacks is dropped.
+    {
+        using namespace seabass::infrastructure::stick_backup;
+        const fs::path cache = root / "browsed";
+        const fs::path archive = root / "backup.zip";
+        fs::create_directories(cache);
+        const std::string engineCover = "Engine Library/Artwork/cover.jpg";
+        const std::string oneLibraryCover = "PIONEER/Artwork/00001/a1.jpg";
+        {
+            PosixArchiveFile file(archive, PosixArchiveFile::OpenMode::ReadWrite);
+            Zip64Writer writer(file, {});
+            for (const std::string &name : {engineCover, oneLibraryCover}) {
+                writer.addFileFromMemory(name, 1700000000, zip::bytesOf(std::string_view("cover")), nullptr,
+                                         Compression::Store);
+            }
+            writer.finish("{}", "manifest.json", 1700000000);
+        }
+        check(seabass::infrastructure::local::writeBrowsedBackupMarker(cache, archive, cache), "the marker is written");
+        std::vector<Track> tracks;
+        // First one outside the backup, as a cover kept on the computer.
+        for (const auto &[format, art] : std::vector<std::pair<std::string, fs::path>>{
+                 {"engine", root / "elsewhere" / "gone.jpg"},
+                 {"engine", cache / engineCover},
+                 {"engine", cache / "Engine Library/Artwork/gone.jpg"},
+                 {"onelibrary", cache / oneLibraryCover},
+                 {"onelibrary", cache / "PIONEER/Artwork/00001/gone.jpg"}}) {
+            Track track = row(format, present);
+            track.format = format;
+            track.artworkPath = seabass::pathToUtf8(art);
+            tracks.push_back(track);
+        }
+        seabass::application::completeTracks(tracks);
+        check(tracks[0].artworkPath.empty(), "a missing cover outside the backup is dropped");
+        check(!tracks[1].artworkPath.empty(), "an Engine cover in the browsed backup's archive is kept");
+        check(tracks[2].artworkPath.empty(), "an Engine cover the archive lacks is dropped");
+        check(!tracks[3].artworkPath.empty(), "a OneLibrary cover in the browsed backup's archive is kept");
+        check(tracks[4].artworkPath.empty(), "a OneLibrary cover the archive lacks is dropped");
     }
 
     // A tick a row each pass counted, a second row of a file already looked

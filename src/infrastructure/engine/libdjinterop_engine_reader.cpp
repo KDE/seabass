@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
-#include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
@@ -836,7 +836,7 @@ std::vector<domain::CuePoint> engineRowCues(djinterop::track &track, double samp
 
 LibdjinteropEngineReader::LibdjinteropEngineReader(std::string engineLibraryPath)
     : m_engineLibraryPath(std::move(engineLibraryPath))
-    , m_leadInSource([](const std::string &file) { return audio::readMp3LeadIn(file); })
+    , m_leadInSource([](const std::string &file) { return audio::leadInOfTrack(file); })
 {
 }
 

@@ -5,6 +5,7 @@
 #include "infrastructure/backup/stick_space.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/available_memory.hpp"
@@ -150,6 +151,16 @@ std::optional<std::uint64_t> availableBytes(const fs::path &path)
 {
     std::error_code ec;
     return availableBytes(path, ec);
+}
+
+void requireFreeSpace(const fs::path &folder, std::uint64_t needed, const std::string &toDo)
+{
+    const auto available = availableBytes(folder);
+    if (available && *available < needed) {
+        throw std::runtime_error("not enough free space in " + pathToUtf8(folder) + " " + toDo + ": needs "
+                                 + std::to_string((needed + (1u << 20) - 1) >> 20) + " MB, "
+                                 + std::to_string(*available >> 20) + " MB free");
+    }
 }
 
 std::uint64_t StickSpace::headroomBytes() const

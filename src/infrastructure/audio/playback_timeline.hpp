@@ -33,6 +33,12 @@ namespace seabass::infrastructure::audio
 // changing after the rows were read, is closed by the catalog cache
 // treating an Engine entry read under the other setting as stale.
 
+// The lead-in of a library track's MP3, read from the file or, for a track
+// of a browsed stick backup, which is no file on disk, out of the backup's
+// archive (#226): a few kilobytes either way. The one lookup for the
+// Engine reader, which adds the shift, and the player, which takes it off.
+std::optional<domain::Mp3LeadIn> leadInOfTrack(const std::string &filePath);
+
 // Which library's analysis the beat grid came from.
 enum class GridTimeline { Rekordbox, Engine };
 

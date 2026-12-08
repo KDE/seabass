@@ -502,4 +502,9 @@ fs::path localEngineArtworkDir()
     return localMetadataDir() / "engine-artwork";
 }
 
+fs::path localExtractsDir()
+{
+    return localMetadataDir() / "extracts";
+}
+
 }  // namespace seabass::infrastructure::paths

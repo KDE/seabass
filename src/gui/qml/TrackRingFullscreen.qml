@@ -244,8 +244,10 @@ Window {
                 id: playButton
                 objectName: "fullscreenPlay"
                 primary: true
-                iconName: root.playbackController.playing === true ? "media-playback-pause" : "media-playback-start"
-                what: root.playbackController.playing === true ? "Pause (Space)" : "Play (Space)"
+                readonly property bool showsPause: root.playbackController.playing === true
+                    || root.playbackController.playWhenExtracted === true
+                iconName: playButton.showsPause ? "media-playback-pause" : "media-playback-start"
+                what: playButton.showsPause ? "Pause (Space)" : "Play (Space)"
                 onClicked: root.playbackController.togglePlay()
             }
             TransportButton {

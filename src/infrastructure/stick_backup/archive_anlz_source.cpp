@@ -11,8 +11,9 @@ namespace seabass::infrastructure::stick_backup
 {
 
 ArchiveAnlzSource::ArchiveAnlzSource(std::shared_ptr<const Zip64Reader> reader, std::string entryPrefix,
-                                       std::shared_ptr<const ArchiveFile> file)
-    : m_file(std::move(file)), m_reader(std::move(reader)), m_entryPrefix(std::move(entryPrefix))
+                                     std::shared_ptr<const ArchiveFile> file, std::shared_ptr<std::mutex> readMutex)
+    : m_file(std::move(file)), m_reader(std::move(reader)), m_entryPrefix(std::move(entryPrefix)),
+      m_readMutex(readMutex ? std::move(readMutex) : std::make_shared<std::mutex>())
 {
 }
 
@@ -29,7 +30,7 @@ std::optional<std::string> ArchiveAnlzSource::read(const std::string &relativePa
         // read itself -- pread plus inflate into local buffers -- runs
         // unlocked, so a scan on a worker does not serialise every
         // waveform lookup on the UI thread behind it.
-        std::lock_guard<std::mutex> lock(m_readMutex);
+        std::lock_guard<std::mutex> lock(*m_readMutex);
         index = m_reader->findEntry(m_entryPrefix + relativePath);
         if (index) {
             m_reader->dataOffset(*index);

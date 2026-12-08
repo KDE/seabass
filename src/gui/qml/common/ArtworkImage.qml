@@ -4,6 +4,7 @@
 
 import QtQuick
 import SeabassGui
+import "CoverUrl.js" as CoverUrl
 
 // Cover art with a second source to fall back on. The readers name the
 // art a catalog names without looking for the file (a stat per image on
@@ -20,7 +21,7 @@ import SeabassGui
 // Windows can take far longer than a frame to answer, and the whole page
 // waited for it. Now a row appears at once and its art when it is read.
 //
-// And read once: a decoded cover is kept on the computer (cacheUrl()), so
+// And read once: a decoded cover is kept on the computer (CoverUrl.js), so
 // coming back to a page, or starting again, does not read it again.
 Item {
     id: artwork
@@ -66,18 +67,11 @@ Item {
     readonly property url chosenSource: artwork.source.toString().length > 0 && !artwork.sourceFailed
         ? artwork.source : artwork.fallbackSource
 
-    // A local file goes through the cover cache (gui/cover_cache.hpp), so
-    // a cover read once is not read from the stick again, in this run or
-    // the next; anything else loads as it is.
-    function cacheUrl(url) {
-        const text = url.toString();
-        return text.startsWith("file:") ? "image://cover/" + encodeURIComponent(text) : text;
-    }
     // `source` as the image asks for it. A property, not a call: the
     // failure is noted after the fact (noteSourceFailed()), possibly while
     // a scrolled-away row is being destroyed, where no function of it may
     // run any more.
-    readonly property url sourceAsLoaded: artwork.cacheUrl(artwork.source)
+    readonly property url sourceAsLoaded: CoverUrl.cached(artwork.source)
 
     // Set when `source` failed to load, cleared when it changes.
     property bool sourceFailed: false
@@ -106,7 +100,7 @@ Item {
         // Until the item has a size, the image's own.
         readonly property real drawnSide: Math.ceil(Math.max(artwork.width, artwork.height) * Screen.devicePixelRatio)
         sourceSize: image.drawnSide > 0 ? Qt.size(image.drawnSide, image.drawnSide) : undefined
-        source: artwork.cacheUrl(artwork.chosenSource)
+        source: CoverUrl.cached(artwork.chosenSource)
         // A load can fail while `source` is still being assigned (a local
         // file used to load synchronously, and a cached failure still
         // answers at once); switching to the fallback right there is a

@@ -6,9 +6,12 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 
+#include "infrastructure/local/browsed_backup_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
@@ -61,6 +64,25 @@ void fillFileSizes(std::vector<domain::Track> &tracks, CancellationToken cancel,
 namespace
 {
 
+// Covers that are only in a browsed stick backup's archive (#226). The
+// backup is looked for once: after that every cover is asked of it. While
+// none is found, once per folder covers are named in.
+class BackupCovers
+{
+public:
+    bool holds(const std::filesystem::path &cover)
+    {
+        if (!m_root && m_askedFolders.insert(cover.parent_path()).second) {
+            m_root = infrastructure::local::BrowsedBackupRoot::atOrAbove(cover.parent_path());
+        }
+        return m_root && m_root->entryFor(cover);
+    }
+
+private:
+    std::optional<infrastructure::local::BrowsedBackupRoot> m_root;
+    std::set<std::filesystem::path> m_askedFolders;
+};
+
 // dropMissingArtwork() over the rows `checked` accepts; the others keep
 // their artworkPath untouched.
 template <typename Checked>
@@ -68,6 +90,7 @@ void dropMissingArtworkWhere(std::vector<domain::Track> &tracks, const Cancellat
                              ProgressReporter &progress, Checked checked)
 {
     std::unordered_map<std::string, bool> presentByPath;
+    BackupCovers backupCovers;
     size_t looked = 0;
     size_t toLook = 0;
     for (const auto &track : tracks) {
@@ -84,7 +107,8 @@ void dropMissingArtworkWhere(std::vector<domain::Track> &tracks, const Cancellat
             bool present = false;
             try {
                 std::error_code ec;
-                present = std::filesystem::exists(pathFromUtf8(track.artworkPath), ec);
+                const std::filesystem::path cover = pathFromUtf8(track.artworkPath);
+                present = std::filesystem::exists(cover, ec) || backupCovers.holds(cover);
             } catch (const std::exception &) {
             }
             known = presentByPath.emplace(track.artworkPath, present).first;

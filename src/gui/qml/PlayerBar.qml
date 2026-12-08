@@ -33,15 +33,22 @@ Frame {
             objectName: "playButton"
             // Both Rekordbox catalogs play on the same decks.
             readonly property bool pioneerForm: root.controller.currentFormat !== "engine"
+            // Playing, or about to once the audio is out of a browsed backup.
+            readonly property bool showsPause: root.controller.playing || root.controller.playWhenExtracted === true
+            onShowsPauseChanged: {
+                if (playButton.showsPause) {
+                    playButton.light = 1;
+                }
+            }
             // 0 is the play triangle, 1 the pause bars; in between, the
             // fold from one to the other.
-            property real morph: root.controller.playing ? 1 : 0
+            property real morph: playButton.showsPause ? 1 : 0
             Behavior on morph {
                 NumberAnimation { duration: Theme.transportMorphDuration; easing.type: Easing.InOutQuad }
             }
             // How lit the rim and glyph are, 0 to 1. Full while playing;
             // paused, the animations below own it.
-            property real light: root.controller.playing ? 1 : 0
+            property real light: playButton.showsPause ? 1 : 0
             property real keyWidth: pioneerForm ? Theme.transportPadSize : Theme.transportKeyWidth
             Behavior on keyWidth {
                 NumberAnimation { duration: Theme.arrivalTransitionDuration; easing.type: Easing.InOutCubic }
@@ -54,19 +61,10 @@ Frame {
             }
             color: playMouseArea.pressed ? Qt.darker(Theme.transportBody, 1.3) : Theme.transportBody
 
-            Connections {
-                target: root.controller
-                function onPlayingChanged() {
-                    if (root.controller.playing) {
-                        playButton.light = 1;
-                    }
-                }
-            }
-
             // The Pioneer pad's blink: on and off in equal halves, a
             // step and not a fade, the way the button on the deck does it.
             SequentialAnimation {
-                running: playButton.visible && !root.controller.playing && playButton.pioneerForm
+                running: playButton.visible && !playButton.showsPause && playButton.pioneerForm
                 loops: Animation.Infinite
                 PropertyAction { target: playButton; property: "light"; value: 1 }
                 PauseAnimation { duration: Theme.transportBlinkHalfPeriod }
@@ -76,7 +74,7 @@ Frame {
             // The Denon key's breath: a sine swell that never quite goes
             // out and never reaches the playing light.
             SequentialAnimation {
-                running: playButton.visible && !root.controller.playing && !playButton.pioneerForm
+                running: playButton.visible && !playButton.showsPause && !playButton.pioneerForm
                 loops: Animation.Infinite
                 NumberAnimation { target: playButton; property: "light"; to: 0.7; duration: Theme.transportBreathHalfPeriod; easing.type: Easing.InOutSine }
                 NumberAnimation { target: playButton; property: "light"; to: 0.1; duration: Theme.transportBreathHalfPeriod; easing.type: Easing.InOutSine }
@@ -423,6 +421,16 @@ Frame {
                         font.bold: true
                         elide: Text.ElideRight
                         Layout.fillWidth: true
+                    }
+                    // The loaded track's audio is still being taken out of
+                    // a browsed backup's archive (#226). In this row, so
+                    // the bar keeps its height.
+                    Label {
+                        objectName: "extractingLabel"
+                        visible: root.controller.extractingAudio === true && !face.isLeaving
+                        text: "Extracting audio from the backup"
+                        color: Theme.textMuted
+                        elide: Text.ElideRight
                     }
                     // The waveform zoomed in, the way a player shows it (#104):
                     // the bar's own waveform keeps its click for seeking.

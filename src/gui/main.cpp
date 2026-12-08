@@ -19,6 +19,7 @@
 #include "gui/async_request.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/stick_backup/backup_artwork_lookup.hpp"
+#include "infrastructure/local/browsed_backup_file.hpp"
 #include "gui/process_end.hpp"
 #include "gui/qt_workarounds.hpp"
 
@@ -143,6 +144,9 @@ int main(int argc, char **argv)
     seabass::infrastructure::removeStaleReadCopies();
     // And what its search of the stick backups for lost covers left (#228).
     seabass::infrastructure::stick_backup::sweepStaleRescueFolders();
+    // Audio extracts of a browsed stick backup a crashed Seabass left in
+    // the extracts folder (#226): its own are dropped as it closes.
+    seabass::infrastructure::local::removeStaleBrowsedBackupExtracts();
 
 #ifdef Q_OS_LINUX
     // Qt Quick's default text renderer draws glyphs from a distance

@@ -13,13 +13,16 @@
 #include <QStandardPaths>
 
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 
 #include <sqlite3.h>
 
 #include "gui/qt_path.hpp"
+#include "infrastructure/local/browsed_backup_file.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
 {
@@ -316,14 +319,26 @@ void CoverCache::evictIfNeeded()
 
 QImage CoverCache::cover(const QString &localPath, int side)
 {
-    const QFileInfo info(localPath);
-    if (!info.isFile()) {
-        return {};
-    }
     side = std::max(side, 0);
-    const QString key = localPath + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
-        + QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
-        + QString::number(side);
+    const QFileInfo info(localPath);
+    // A browsed stick backup keeps its artwork in the archive, not in the
+    // extracted cache, so a path that is not a file there is looked up in
+    // the backup's archive (#226): the key carries the entry's size and
+    // the archive's own timestamp, the same freshness a file's would.
+    std::optional<infrastructure::local::BrowsedBackupEntry> archiveEntry;
+    if (!info.isFile()) {
+        archiveEntry = infrastructure::local::browsedBackupEntryFor(
+            pathFromUtf8(localPath.toStdString()));
+        if (!archiveEntry) {
+            return {};
+        }
+    }
+    const QString key = archiveEntry
+        ? localPath + QLatin1Char('|') + QString::number(archiveEntry->size) + QLatin1Char('|')
+              + QString::number(archiveEntry->archiveMtimeUnix) + QLatin1Char('|') + QString::number(side)
+        : localPath + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+              + QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
+              + QString::number(side);
     if (side > 0) {
         const std::lock_guard<std::mutex> guard(m_lock);
         if (const QImage *kept = m_memory.object(key)) {
@@ -340,12 +355,21 @@ QImage CoverCache::cover(const QString &localPath, int side)
 
     // The read and the decode outside the lock: they are the slow part,
     // and other covers can be served from the cache meanwhile.
-    QFile file(localPath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
+    QByteArray bytes;
+    if (archiveEntry) {
+        const auto entryBytes = infrastructure::local::readBrowsedBackupFile(*archiveEntry);
+        if (!entryBytes) {
+            return {};
+        }
+        bytes = QByteArray(entryBytes->data(), static_cast<qsizetype>(entryBytes->size()));
+    } else {
+        QFile file(localPath);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        bytes = file.readAll();
+        file.close();
     }
-    const QByteArray bytes = file.readAll();
-    file.close();
     bool scaled = false;
     const QImage image = decode(bytes, side, scaled);
     {

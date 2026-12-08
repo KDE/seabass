@@ -109,7 +109,7 @@ public:
     // off every write, so a reader that skipped it would hand a writer
     // positions it then moves 51 ms early, once per save. Without a
     // source of its own the reader reads the file's first kilobytes
-    // itself (infrastructure::audio::readMp3LeadIn); a source is a
+    // itself (infrastructure::audio::leadInOfTrack); a source is a
     // cheaper answer to the same question, such as the stick's metadata
     // cache (CachedSampleRates::leadInOf). readTracks() asks per cued
     // MP3 row; fillCues() asks again and moves a row whose answer

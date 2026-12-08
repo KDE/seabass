@@ -52,8 +52,9 @@ void fillFileSizes(std::vector<domain::Track> &tracks,
                    CancellationToken cancel = CancellationToken::none(),
                    ProgressReporter &progress = NullProgressReporter::instance());
 
-// Clears artworkPath on every track whose image is not on disk: one stat
-// per distinct path. The Engine and OneLibrary readers used to do this
+// Clears artworkPath on every track whose image is not on disk, nor in
+// the archive of the browsed stick backup it is named in: one stat per
+// distinct path. The Engine and OneLibrary readers used to do this
 // inside every read; it is a stage of its own now, with the sizes, so a
 // page that only wants titles does not pay ~1500 stats on a stick.
 // `cancel` and `progress` as for fillFileSizes(): checked before, and

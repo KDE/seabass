@@ -140,6 +140,8 @@ TestCase {
             property string waveformLook: currentFormat === "engine" ? "engine" : "rekordbox-3band"
             property var cues: []
             property int trackSerial: 1
+            property bool extractingAudio: false
+            property bool playWhenExtracted: false
             property var calls: []
             function beatTicksAt(durationMs, widthPx) { return []; }
             function togglePlay() { playing = !playing; }
@@ -294,6 +296,45 @@ TestCase {
         compare(key.light, 1);
         wait(Theme.transportBreathHalfPeriod / 2);
         compare(key.light, 1);
+    }
+
+    // While the loaded track's audio is still being extracted from a
+    // browsed backup's archive (#226), the bar says so. The text carries
+    // no em-dash and no "--".
+    function test_theBarShowsTheExtractingState() {
+        const controller = createTemporaryObject(liveController, testCase, {extractingAudio: false});
+        const bar = createTemporaryObject(barComponent, testCase, {controller: controller});
+        verify(bar !== null);
+        waitForRendering(bar);
+        const label = findChild(bar, "extractingLabel");
+        verify(label !== null, "the player bar must have an extracting label");
+        compare(label.visible, false, "nothing is shown while the audio is there");
+        const height = bar.implicitHeight;
+        verify(label.text.indexOf("--") < 0, "no \"--\" in the extracting text: " + label.text);
+        verify(label.text.indexOf("\u2014") < 0, "no em-dash in the extracting text: " + label.text);
+        controller.extractingAudio = true;
+        tryCompare(label, "visible", true);
+        verify(label.text.length > 0, "the extracting state says something");
+        waitForRendering(bar);
+        compare(bar.implicitHeight, height, "the bar keeps its height");
+        controller.extractingAudio = false;
+        tryCompare(label, "visible", false);
+    }
+
+    // A track that will play once its audio is out of the backup shows
+    // the pause key, which is what a press does then.
+    function test_theKeyShowsPauseWhileTheExtractWillPlay() {
+        const controller = createTemporaryObject(liveController, testCase, {playing: false, extractingAudio: true});
+        const bar = createTemporaryObject(barComponent, testCase, {controller: controller});
+        const key = findChild(bar, "playButton");
+        compare(key.morph, 0);
+        controller.playWhenExtracted = true;
+        tryCompare(key, "morph", 1);
+        compare(key.light, 1);
+        wait(50);
+        compare(key.light, 1, "lit, not blinking");
+        controller.playWhenExtracted = false;
+        tryCompare(key, "morph", 0);
     }
 
     // The play triangle folds into the pause bars over the morph

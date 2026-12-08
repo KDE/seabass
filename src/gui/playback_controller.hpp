@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <vector>
 
 #include "domain/audio_levels.hpp"
 #include "domain/beat_grid.hpp"
@@ -32,6 +33,12 @@ class AnlzPathIndex;
 namespace seabass::infrastructure::audio
 {
 class PlayerStartGuard;
+}
+
+namespace seabass::infrastructure::local
+{
+struct BrowsedBackupEntry;
+struct BrowsedBackupExtractFlight;
 }
 
 class QAudioBuffer;
@@ -158,9 +165,18 @@ class PlaybackController : public QObject
     // has an answer, and where there is nothing finer (a view then draws
     // `waveform`).
     Q_PROPERTY(QVariantMap detailWaveform READ detailWaveform NOTIFY detailWaveformChanged)
+    // True while the loaded track's audio is being extracted from a
+    // browsed backup's archive, off the GUI thread (#226): the track is
+    // loaded and everything but the sound is there, and the source is
+    // set when the extract lands.
+    Q_PROPERTY(bool extractingAudio READ extractingAudio NOTIFY extractingAudioChanged)
+    // True while that extract is to play, until it does: a play key
+    // shows Pause then, which is what a press on it does.
+    Q_PROPERTY(bool playWhenExtracted READ playWhenExtracted NOTIFY playWhenExtractedChanged)
 
 public:
     explicit PlaybackController(QObject *parent = nullptr);
+    ~PlaybackController() override;
 
     bool hasTrack() const { return m_hasTrack; }
     // Which track is loaded, for a page's own track list to compare
@@ -174,6 +190,8 @@ public:
     QString title() const { return m_title; }
     QString artist() const { return m_artist; }
     QString artworkPath() const { return m_artworkPath; }
+    // False for artwork that is only in a browsed backup's archive (#226).
+    bool artworkIsFile() const { return m_artworkIsFile; }
     QString fallbackArtworkPath() const { return m_fallbackArtworkPath; }
     QVariantList waveform() const { return m_waveform; }
     QString waveformLook() const { return m_waveformLook; }
@@ -197,6 +215,8 @@ public:
     qreal levelHigh() const { return m_levels.high; }
     int beatCount() const { return m_beatCount; }
     QVariantMap detailWaveform() const;
+    bool extractingAudio() const { return m_extractRequest.busy(); }
+    bool playWhenExtracted() const { return m_playWhenExtracted; }
     // Linear gain, 0.0 (silent) to 1.0 (unattenuated) -- matches
     // QAudioOutput::volume()'s own scale directly, no remapping.
     qreal volume() const { return m_volume; }
@@ -299,6 +319,10 @@ public:
     // How many audio files this controller has decoded (or tried to) for
     // an Engine track's detail: for the tests of its cache.
     Q_INVOKABLE int audioDetailDecodes() const { return m_audioDetailDecodes; }
+    // How many extract removals are waiting for a retry (a remove that
+    // failed, on Windows the decoder still holding the file open): for
+    // the tests of the retry.
+    Q_INVOKABLE int extractRemovalsPending() const { return static_cast<int>(m_extractRemovalsPending.size()); }
 
     // A track's cues as a page holds them (on rekordbox's timeline, see
     // playback_timeline.hpp) moved onto the timeline of the beat grid
@@ -381,6 +405,8 @@ signals:
     void beatCountChanged();
     void detailWaveformChanged();
     void durationSerialChanged();
+    void extractingAudioChanged();
+    void playWhenExtractedChanged();
 
 private:
     void setErrorMessage(const QString &message);
@@ -422,6 +448,7 @@ private:
     QString m_title;
     QString m_artist;
     QString m_artworkPath;
+    bool m_artworkIsFile = false;
     QString m_fallbackArtworkPath;
     QVariantList m_waveform;
     QString m_waveformLook;
@@ -495,6 +522,49 @@ private:
     AsyncRequest<DetailRead> m_detailRequest{this, nullptr};
     // The loaded track's audio file, for an Engine track's detail.
     QString m_currentFilePath;
+    // Where the loaded track's audio is actually read from: the file
+    // itself, or -- when it is only in a browsed backup's archive -- the
+    // extract of it in the app's extracts folder (m_extractedAudioFile),
+    // which is removed when the track changes, stops, or the controller
+    // goes away (#226).
+    QString m_playableFilePath;
+    std::optional<std::filesystem::path> m_extractedAudioFile;
+    // Extract paths whose removal failed (on Windows the player's decoder
+    // may still hold the file open when the track changes): tried again
+    // at the next track change and at quit, so the file does not stay
+    // until the next start.
+    std::vector<std::filesystem::path> m_extractRemovalsPending;
+    // What load() asked for or a key pressed during the extract: whether
+    // the track plays when it lands. Cleared once it plays.
+    bool m_playWhenExtracted = false;
+    void setPlayWhenExtracted(bool play);
+    // The files the running archive extract owns, shared with its worker
+    // (infrastructure::local::BrowsedBackupExtractFlight):
+    // dropExtractedAudioFile() removes whatever a cancel leaves
+    // registered, so no extract outlives the cancel.
+    std::shared_ptr<infrastructure::local::BrowsedBackupExtractFlight> m_extractFlight;
+    // The archive extract of the loaded track, made off the GUI thread:
+    // a big WAV or AIFF costs seconds to pull out of the archive, and
+    // load() must not freeze on it. The result is dropped when the track
+    // has changed by the time it lands.
+    AsyncRequest<std::filesystem::path> m_extractRequest{this, [this] { emit extractingAudioChanged(); }};
+    void startAudioExtract(const infrastructure::local::BrowsedBackupEntry &entry, bool startPlaying);
+    void audioExtractFailed(const QString &message);
+    // Sets the player's source to `playablePath` and starts or pauses it:
+    // the one place playback actually begins, called from load() for a
+    // file on disk and from the extract's result for an archive-only one.
+    void beginPlayback(const QString &playablePath, bool startPlaying);
+    // Removes a previous track's extract, if any: the player's source is
+    // cleared first, so the file handle is released before the remove
+    // (on Windows a remove of an open file fails). A path that still will
+    // not go is kept in m_extractRemovalsPending and retried at the next
+    // track change and at quit.
+    void dropExtractedAudioFile();
+    // Removes one extract file; a path that does not go is kept for the
+    // next retry.
+    void removeExtractFile(const std::filesystem::path &path);
+    // Retries the removals kept in m_extractRemovalsPending.
+    void retryPendingExtractRemovals();
     // Details made from audio files this session, most recently used
     // first, the last MaximumAudioDetails files: opening the popup on the
     // same track again does not decode it again, and a file that could

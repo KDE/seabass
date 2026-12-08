@@ -565,6 +565,7 @@ add_library(seabass_core STATIC
     src/infrastructure/rekordbox/anlz_byte_source.cpp
     src/infrastructure/rekordbox/anlz_source_for_root.cpp
     src/infrastructure/local/browsed_backup_root.cpp
+    src/infrastructure/local/browsed_backup_file.cpp
     src/application/use_cases/open_stick_backup.cpp
     src/application/use_cases/manage_stick_backups.cpp
     src/infrastructure/stick_backup/archive_anlz_source.cpp
@@ -829,6 +830,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/hashing/sha1.cpp
     src/infrastructure/local/app_data_directory.cpp
     src/infrastructure/local/browsed_backup_root.cpp
+    src/infrastructure/local/browsed_backup_file.cpp
     src/infrastructure/local/rekordbox_baseline_file.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
     src/infrastructure/local/gzip_text.cpp
@@ -3009,7 +3011,7 @@ add_executable(playback_timeline_test
     tests/playback_timeline_test.cpp
 )
 target_link_libraries(playback_timeline_test PRIVATE seabass_core_testing)
-target_include_directories(playback_timeline_test PRIVATE src)
+target_include_directories(playback_timeline_test PRIVATE src tests)
 add_test(NAME playback_timeline_test COMMAND playback_timeline_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-lead-in)
 
@@ -7282,6 +7284,42 @@ target_link_libraries(open_stick_backup_test PRIVATE seabass_core)
 add_test(NAME open_stick_backup_test COMMAND open_stick_backup_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(open_stick_backup_test PROPERTIES LABELS "integration")
+
+# Browsing a full stick backup, the parts that live outside the catalogs
+# (#226): cover art out of the archive, a track played from a temporary
+# extract of its archive entry, the waveform popup's data. Real fixture
+# library, audio and image bytes at the paths the catalog names.
+if(TARGET seabass_audio_qt AND SEABASS_TESTS)
+    set(SEABASS_BROWSE_TEST_SOURCES
+        tests/browsed_backup_browse_test.cpp
+        src/gui/playback_controller.cpp
+        src/gui/cover_cache.cpp
+        src/gui/track_analysis_cache.cpp
+        src/gui/beat_grid_display.cpp
+        src/gui/stick_events.cpp
+        src/application/use_cases/open_stick_backup.cpp
+        src/domain/audio_levels.cpp
+        src/infrastructure/local/metadata_cache.cpp
+        src/infrastructure/rekordbox/rekordbox_waveform_reader.cpp
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND SEABASS_BROWSE_TEST_SOURCES src/gui/mpris_service.cpp)
+    endif()
+    add_executable(browsed_backup_browse_test ${SEABASS_BROWSE_TEST_SOURCES})
+    target_include_directories(browsed_backup_browse_test PRIVATE src tests)
+    target_compile_options(browsed_backup_browse_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+    target_link_libraries(browsed_backup_browse_test PRIVATE
+        seabass_core_testing seabass_audio_qt
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(browsed_backup_browse_test PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME browsed_backup_browse_test COMMAND browsed_backup_browse_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment)
+    set_tests_properties(browsed_backup_browse_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300 LABELS "integration")
+endif()
 
 add_executable(corpus_test tests/corpus_test.cpp tests/engine_edit_times.cpp)
 target_include_directories(corpus_test PRIVATE src)

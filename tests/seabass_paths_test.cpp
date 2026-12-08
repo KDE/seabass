@@ -169,6 +169,8 @@ int main()
     assert(localBackupsDir() == fake / "backups");
     assert(localFullBackupsDir() == fake / "backups" / "full");
     assert(localMetadataDir() == fake / "metadata");
+    assert(localBrowsedBackupsDir() == fake / "metadata" / "browsed-backups");
+    assert(localExtractsDir() == fake / "metadata" / "extracts");
     std::cout << "case 4 (the local layout, and SEABASS_HOME overrides it) OK\n";
 
     // Without the override it is ~/Seabass -- never a bare "." scattering

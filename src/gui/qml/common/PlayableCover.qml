@@ -63,8 +63,10 @@ Rectangle {
         && cover.playbackController.currentFormat === cover.playSource.format
         && cover.playbackController.currentSourceId === (cover.playSource.sourceId || "")
         && cover.playbackController.currentLibraryPath === (cover.playSource.libraryPath || "")
-    // Its track is the one loaded, and it is playing: the key pauses.
-    readonly property bool playingThis: cover.isCurrentTrack && cover.playbackController.playing
+    // Its track is the one loaded, and it is playing or about to: the key
+    // pauses.
+    readonly property bool playingThis: cover.isCurrentTrack
+        && (cover.playbackController.playing || cover.playbackController.playWhenExtracted === true)
     readonly property bool coverHovered: coverHover.hovered
     // The pointer is on the patch: its tooltip shows, not the cover's.
     readonly property bool badgeHovered: badge.hovered

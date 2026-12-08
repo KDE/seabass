@@ -47,8 +47,15 @@ public:
     // `file` is the ArchiveFile `reader` was opened over. Optional only so
     // a caller that keeps the file alive itself (a test) need not pass it;
     // anything longer-lived must.
+    //
+    // `readMutex` serializes reads of `reader` with every other reader of
+    // the same archive (its data-offset table fills lazily from a const
+    // method): pass the shared one from rekordbox::sharedArchiveReaderFor
+    // whenever there is one. Null gives the source a mutex of its own,
+    // which is only safe when nothing else reads that archive.
     ArchiveAnlzSource(std::shared_ptr<const Zip64Reader> reader, std::string entryPrefix,
-                       std::shared_ptr<const ArchiveFile> file = nullptr);
+                      std::shared_ptr<const ArchiveFile> file = nullptr,
+                      std::shared_ptr<std::mutex> readMutex = nullptr);
 
     std::optional<std::string> read(const std::string &relativePath) override;
 
@@ -58,7 +65,7 @@ private:
     std::shared_ptr<const ArchiveFile> m_file;
     std::shared_ptr<const Zip64Reader> m_reader;
     std::string m_entryPrefix;
-    mutable std::mutex m_readMutex;
+    std::shared_ptr<std::mutex> m_readMutex;
 };
 
 }  // namespace seabass::infrastructure::stick_backup

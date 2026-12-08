@@ -148,6 +148,22 @@ TestCase {
         compare(mark.visible, canDraw);
     }
 
+    // A cover is asked for at one size, so resizing the window neither
+    // reads it again nor fills the cover cache.
+    function test_resizingDoesNotLoadTheCoverAgain() {
+        const host = createTemporaryObject(windowLike, testCase, {});
+        const image = findChild(host.watermark, "watermarkImage");
+        host.watermark.isArtwork = true;
+        host.watermark.source = browseFixture.presentArtworkUrl();
+        tryCompare(image, "status", Image.Ready);
+        const size = image.sourceSize.width;
+        const width = host.watermark.width;
+        host.height = 500;
+        verify(host.watermark.width !== width);
+        compare(image.sourceSize.width, size);
+        compare(image.status, Image.Ready);
+    }
+
     // A cover the stick does not have is no cover: the fallback when
     // there is one, the brand mark when not, and never an empty corner.
     function test_aMissingCoverFallsBackThenShowsTheMark() {
@@ -159,7 +175,8 @@ TestCase {
         layer.fallbackSource = browseFixture.presentArtworkUrl();
         layer.source = browseFixture.missingArtworkUrl();
         tryCompare(image, "status", Image.Ready);
-        compare(image.source.toString(), browseFixture.presentArtworkUrl());
+        // A local file goes through the cover cache, as ArtworkImage's does.
+        compare(image.source.toString(), "image://cover/" + encodeURIComponent(browseFixture.presentArtworkUrl()));
         compare(layer.drawsArtwork, true);
 
         layer.fallbackSource = "";

@@ -11,6 +11,7 @@
 #include <iostream>
 #include <iterator>
 
+#include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
 

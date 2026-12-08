@@ -31,8 +31,18 @@ MprisService::MprisService(PlaybackController *controller) : QObject(controller)
 
     // Adaptor properties do not announce themselves: a desktop applet
     // only redraws on org.freedesktop.DBus.Properties.PropertiesChanged.
-    connect(controller, &PlaybackController::playingChanged, this,
-            [this, player] { announce(kPlayerInterface, {{QStringLiteral("PlaybackStatus"), player->playbackStatus()}}); });
+    const auto statusChanged = [this, player] {
+        announce(kPlayerInterface, {{QStringLiteral("PlaybackStatus"), player->playbackStatus()}});
+    };
+    connect(controller, &PlaybackController::playingChanged, this, statusChanged);
+    connect(controller, &PlaybackController::playWhenExtractedChanged, this, statusChanged);
+    // A browsed backup's track stands still until its audio is extracted,
+    // while the applet counts on: it is told where the track is.
+    connect(controller, &PlaybackController::extractingAudioChanged, player, [controller, player] {
+        if (!controller->extractingAudio()) {
+            emit player->Seeked(player->position());
+        }
+    });
     const auto trackChanged = [this, player] {
         announce(kPlayerInterface, {{QStringLiteral("Metadata"), player->metadata()},
                                     {QStringLiteral("PlaybackStatus"), player->playbackStatus()},
@@ -114,7 +124,7 @@ QString MprisPlayerAdaptor::playbackStatus() const
     if (!m_controller->hasTrack()) {
         return QStringLiteral("Stopped");
     }
-    return m_controller->playing() ? QStringLiteral("Playing") : QStringLiteral("Paused");
+    return m_controller->playing() || m_controller->playWhenExtracted() ? QStringLiteral("Playing") : QStringLiteral("Paused");
 }
 
 QVariantMap MprisPlayerAdaptor::metadata() const
@@ -131,7 +141,7 @@ QVariantMap MprisPlayerAdaptor::metadata() const
     if (m_controller->duration() > 0) {
         map.insert(QStringLiteral("mpris:length"), static_cast<qlonglong>(m_controller->duration()) * 1000);
     }
-    if (!m_controller->artworkPath().isEmpty()) {
+    if (!m_controller->artworkPath().isEmpty() && m_controller->artworkIsFile()) {
         map.insert(QStringLiteral("mpris:artUrl"), m_controller->artworkPath());
     }
     return map;

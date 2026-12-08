@@ -250,4 +250,14 @@ fs::path localBrowsedBackupsDir();
 // delete at any time, and never written to the stick.
 fs::path localEngineArtworkDir();
 
+// ~/Seabass/metadata/extracts -- audio files extracted from a browsed
+// stick backup's archive, to play them or decode a waveform from them
+// (#226). Beside browsed-backups, and outside every cache root a re-open
+// replaces: an extract is a few megabytes, not something to lose quietly,
+// and /tmp would put it on a RAM-backed filesystem where it costs its
+// size again in memory. Names carry the owning process's pid and start
+// id, so a run that crashed leaves files removeStaleBrowsedBackupExtracts()
+// can tell from a live one's.
+fs::path localExtractsDir();
+
 }  // namespace seabass::infrastructure::paths

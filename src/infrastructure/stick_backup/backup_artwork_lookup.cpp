@@ -16,7 +16,6 @@
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
-#include "infrastructure/system/process_liveness.hpp"
 
 #include <sqlite3.h>
 
@@ -39,38 +38,6 @@ namespace
 {
 
 constexpr const char *FolderPrefix = "rescue-";
-
-// Takes a number and the dash after it (or the end) off the front of `text`.
-template<typename Number>
-bool takeNumber(std::string &text, Number &number, bool last)
-{
-    const std::size_t digits = text.find_first_not_of("0123456789");
-    const std::size_t length = digits == std::string::npos ? text.size() : digits;
-    if (length == 0 || last != (digits == std::string::npos) || (!last && text[length] != '-')) {
-        return false;
-    }
-    try {
-        number = static_cast<Number>(std::stoull(text.substr(0, length)));
-    } catch (const std::exception &) {
-        return false;
-    }
-    text.erase(0, last ? length : length + 1);
-    return true;
-}
-
-bool ownerIsGone(const std::string &folderName)
-{
-    const std::string prefix = FolderPrefix;
-    if (folderName.rfind(prefix, 0) != 0) {
-        return false;
-    }
-    std::string rest = folderName.substr(prefix.size());
-    std::int64_t pid = 0;
-    std::uint64_t startId = 0;
-    std::uint64_t serial = 0;
-    return takeNumber(rest, pid, false) && takeNumber(rest, startId, false) && takeNumber(rest, serial, true)
-        && !system::isProcessAlive(pid, startId);
-}
 
 fs::path makeRescueFolder()
 {
@@ -108,11 +75,6 @@ bool looksLikeStickBackup(const fs::path &archive)
     } catch (const std::exception &) {
         return true;
     }
-}
-
-std::string megabytes(std::uint64_t bytes)
-{
-    return std::to_string((bytes + (1u << 20) - 1) >> 20) + " MB";
 }
 
 struct CloseDatabase
@@ -183,12 +145,7 @@ fs::path extractDatabase(const fs::path &archive, const Zip64Reader &reader, std
 {
     // Twice: where the covers are in its rows, the index grows as large.
     const std::uint64_t needed = 2 * reader.entries().at(entry).size + RescueSpaceMargin;
-    // One that cannot be measured is tried: a write that fails says so.
-    const auto available = backup::availableBytes(folder);
-    if (available && *available < needed) {
-        throw std::runtime_error("not enough free space in " + pathToUtf8(rescueFolder()) + " to read its library: needs "
-                                 + megabytes(needed) + ", " + std::to_string(*available >> 20) + " MB free");
-    }
+    backup::requireFreeSpace(rescueFolder(), needed, "to read its library");
     const auto &hook = rescueExtractHookForTesting();
     const fs::path database = folder / "m.db";
     std::ofstream out(database, std::ios::binary);
@@ -363,7 +320,7 @@ void sweepStaleRescueFolders(const LeftoverRemover &remove) noexcept
 {
     try {
         removeStaleEntries(
-            rescueFolder(), [](const fs::directory_entry &, const std::string &name) { return ownerIsGone(name); },
+            rescueFolder(), [](const fs::directory_entry &, const std::string &name) { return ownerIsGone(name, FolderPrefix); },
             remove);
     } catch (...) {
         // No app data directory to name: nothing to sweep.

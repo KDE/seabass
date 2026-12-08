@@ -8,6 +8,7 @@
 #include <QtQmlModels/private/qqmlobjectmodel_p.h>
 #include <QtQuick/private/qquickitemview_p_p.h>
 #endif
+#include <QBuffer>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -27,6 +28,11 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/local/browsed_backup_root.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
+#include "infrastructure/stick_backup/zip64_writer.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/scan_library.hpp"
@@ -2201,6 +2207,7 @@ class BrowseFixture : public QObject
     std::shared_ptr<Gate> m_gate;
     std::vector<std::unique_ptr<seabass::gui::LibraryCatalogCache>> m_caches;
     QTemporaryDir m_artDir;
+    QString m_browsedBackupArtwork;
     std::shared_ptr<std::atomic<bool>> m_deletesReleased;
     std::shared_ptr<std::atomic<int>> m_deletesWaiting;
     std::shared_ptr<std::atomic<bool>> m_keepsReleased;
@@ -2271,6 +2278,55 @@ public:
     // there failed on an image that could not be opened.
     Q_INVOKABLE QString presentArtworkUrl() { return QUrl::fromLocalFile(presentArtwork()).toString(); }
     Q_INVOKABLE QString missingArtworkUrl() const { return QUrl::fromLocalFile(missingArtwork()).toString(); }
+
+    // A browsed stick backup's artwork: a cache directory whose marker
+    // names a small archive holding one real cover at the path a rekordbox
+    // catalog names it by (PIONEER/Artwork/00001/a16.jpg), stored
+    // uncompressed as a full backup stores a stick's files. Returns the
+    // file:// URL of the artwork path inside the cache -- the artworkPath
+    // a track loaded from the browsed backup carries (#226).
+    Q_INVOKABLE QString browsedBackupArtworkUrl()
+    {
+        if (!m_browsedBackupArtwork.isEmpty()) {
+            return m_browsedBackupArtwork;
+        }
+        namespace fs = std::filesystem;
+        namespace backup = seabass::infrastructure::stick_backup;
+        const fs::path base = seabass::gui::pathFromQString(m_artDir.filePath(QStringLiteral("browsed-backup")));
+        const fs::path cache = base / "cache";
+        const fs::path archive = base / "backup.zip";
+        std::error_code ec;
+        fs::create_directories(cache / "PIONEER" / "Artwork" / "00001", ec);
+        if (ec) {
+            return {};
+        }
+        QImage image(24, 24, QImage::Format_RGB32);
+        image.fill(QColor(0x30, 0x60, 0x90));
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        if (!image.save(&buffer, "PNG")) {
+            return {};
+        }
+        backup::PosixArchiveFile file(archive, backup::PosixArchiveFile::OpenMode::ReadWrite);
+        backup::Zip64Writer writer(file, {});
+        backup::Zip64Writer::EntrySink sink =
+            writer.beginFile("PIONEER/Artwork/00001/a16.jpg", 1, backup::Compression::Store);
+        sink.write(backup::zip::bytesOf(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size()))));
+        sink.finish();
+        backup::BackupManifest manifest;
+        manifest.stickIdentifier = "uuid-qml-browse-test";
+        manifest.stickLabel = "QMLTEST";
+        manifest.status = backup::BackupStatus::Complete;
+        manifest.createdAtUnix = 1'757'000'000;
+        writer.finish(manifest.serialize(), std::string(backup::ManifestEntryName), 1);
+        if (!seabass::infrastructure::local::writeBrowsedBackupMarker(cache, archive, cache)) {
+            return {};
+        }
+        const fs::path artwork = cache / "PIONEER" / "Artwork" / "00001" / "a16.jpg";
+        m_browsedBackupArtwork = QUrl::fromLocalFile(QString::fromStdString(seabass::pathToUtf8(artwork))).toString();
+        return m_browsedBackupArtwork;
+    }
 
     // reversedPlaylist adds a second playlist, "Held Reversed", holding
     // every track in the opposite order, so a playlist's own order can be

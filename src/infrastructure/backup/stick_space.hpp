@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string>
 #include <system_error>
 
 namespace seabass::infrastructure::backup
@@ -83,6 +84,11 @@ std::optional<std::uint64_t> usableBytes(const SpaceFigures &figures);
 // side: saves, restore, clone, compact and the backup store all call this.
 std::optional<std::uint64_t> availableBytes(const std::filesystem::path &path, std::error_code &ec);
 std::optional<std::uint64_t> availableBytes(const std::filesystem::path &path);
+
+// Throws std::runtime_error, with a text for the user, when `folder` has
+// less than `needed` bytes free `toDo` ("to read its library"). One that
+// cannot be measured is let through: a write that fails says so.
+void requireFreeSpace(const std::filesystem::path &folder, std::uint64_t needed, const std::string &toDo);
 
 // When set, asked instead of the system; nullopt is "cannot be measured"
 // and sets `ec`. Set only while nothing else measures.

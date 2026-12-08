@@ -32,13 +32,19 @@ struct OpenedArchive
 {
     std::uintmax_t size = 0;
     fs::file_time_type mtime;
+    std::shared_ptr<SharedArchiveReader> shared;
     std::shared_ptr<AnlzByteSource> source;
 };
 
 std::mutex g_openedMutex;
 std::map<std::string, OpenedArchive> g_opened;
 
-std::shared_ptr<AnlzByteSource> openArchiveSource(const std::string &archivePath)
+}  // namespace
+
+// The shared open reader for `archivePath`, opening the archive when no
+// fresh one is cached. Null when the archive cannot be opened or holds no
+// readable central directory.
+std::shared_ptr<const SharedArchiveReader> sharedArchiveReaderFor(const std::string &archivePath)
 {
     std::error_code ec;
     const fs::path archive = pathFromUtf8(archivePath);
@@ -61,19 +67,20 @@ std::shared_ptr<AnlzByteSource> openArchiveSource(const std::string &archivePath
     {
         std::lock_guard<std::mutex> lock(g_openedMutex);
         auto it = g_opened.find(archivePath);
-        if (it != g_opened.end() && it->second.size == size && it->second.mtime == mtime) {
-            return it->second.source;
+        if (it != g_opened.end() && it->second.size == size && it->second.mtime == mtime && it->second.shared) {
+            return it->second.shared;
         }
     }
 
-    std::shared_ptr<AnlzByteSource> source;
+    std::shared_ptr<SharedArchiveReader> shared;
     try {
-        // The ArchiveFile is kept alive by the source itself, through the
-        // Zip64Reader's shared_ptr, for as long as any reader holds it.
+        // The ArchiveFile is kept alive by the reader's shared_ptr, for
+        // as long as any reader holds it.
         auto file = std::make_shared<stick_backup::PosixArchiveFile>(
             archive, stick_backup::PosixArchiveFile::OpenMode::ReadOnly);
         auto reader = std::make_shared<const stick_backup::Zip64Reader>(stick_backup::Zip64Reader::open(*file));
-        source = std::make_shared<stick_backup::ArchiveAnlzSource>(std::move(reader), "PIONEER/", std::move(file));
+        shared = std::make_shared<SharedArchiveReader>(
+            SharedArchiveReader{std::move(file), std::move(reader), std::make_shared<std::mutex>()});
     } catch (const std::exception &) {
         // A truncated or replaced archive: the caller browses the
         // extracted catalogs without cues rather than failing the scan.
@@ -84,11 +91,37 @@ std::shared_ptr<AnlzByteSource> openArchiveSource(const std::string &archivePath
 
     std::lock_guard<std::mutex> lock(g_openedMutex);
     auto it = g_opened.find(archivePath);
-    if (it != g_opened.end() && it->second.size == size && it->second.mtime == mtime) {
-        return it->second.source;  // someone else got there first; use theirs
+    if (it != g_opened.end() && it->second.size == size && it->second.mtime == mtime && it->second.shared) {
+        return it->second.shared;  // someone else got there first; use theirs
     }
-    g_opened[archivePath] = OpenedArchive{size, mtime, source};
-    return source;
+    g_opened[archivePath] = OpenedArchive{size, mtime, shared, nullptr};
+    return shared;
+}
+
+namespace
+{
+
+std::shared_ptr<AnlzByteSource> openArchiveSource(const std::string &archivePath)
+{
+    const auto shared = sharedArchiveReaderFor(archivePath);
+    if (!shared) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(g_openedMutex);
+    auto it = g_opened.find(archivePath);
+    if (it != g_opened.end() && it->second.shared == shared) {
+        if (!it->second.source) {
+            // The source shares the archive's read mutex, so its lazy
+            // offset-table fills stay serialized with every other read
+            // of the same archive.
+            it->second.source = std::make_shared<stick_backup::ArchiveAnlzSource>(
+                shared->reader, "PIONEER/", shared->file, shared->readMutex);
+        }
+        return it->second.source;
+    }
+    // The archive was reopened under us: build a source on the fresh reader.
+    return std::make_shared<stick_backup::ArchiveAnlzSource>(
+        shared->reader, "PIONEER/", shared->file, shared->readMutex);
 }
 
 }  // namespace

@@ -327,20 +327,22 @@ TestCase {
     }
 
     function test_rekordboxArtAsksForTheLargeCoverAndSettlesForTheSmall() {
-        var small = "file:///nowhere/PIONEER/Artwork/00001/a16.jpg";
-        var ring = make({artworkSource: small});
+        const small = "file:///nowhere/PIONEER/Artwork/00001/a16.jpg";
+        const ring = make({artworkSource: small});
         compare(ring.largeArtworkSource, "file:///nowhere/PIONEER/Artwork/00001/a16_m.jpg");
-        var art = findChild(ring, "ringArtwork");
+        const art = findChild(ring, "ringArtwork");
         // Neither file exists; what matters is that it gave up on the
-        // large one and asked for the one the library named.
+        // large one and asked for the one the library named -- through
+        // the cover cache, like ArtworkImage asks for it.
         tryCompare(ring, "largeArtworkMissing", true);
-        compare(art.source.toString(), small);
+        compare(art.source.toString(), "image://cover/" + encodeURIComponent(small));
     }
 
-    function test_artFromAnywhereElseIsAskedForAsItIs() {
-        var ring = make({artworkSource: "file:///nowhere/Engine Library/cover-12.jpg"});
+    function test_artFromAnywhereElseIsAskedForThroughTheCache() {
+        const source = "file:///nowhere/engine-covers/cover-12.jpg";
+        const ring = make({artworkSource: source});
         compare(ring.largeArtworkSource, "");
-        compare(findChild(ring, "ringArtwork").source.toString(), "file:///nowhere/Engine Library/cover-12.jpg");
+        compare(findChild(ring, "ringArtwork").source.toString(), "image://cover/" + encodeURIComponent(source));
     }
 
     // An Engine track whose cover is not on the stick: the ring tries
@@ -350,6 +352,22 @@ TestCase {
         const ring = make({artworkSource: browseFixture.missingArtworkUrl(), fallbackArtworkSource: present});
         const art = findChild(ring, "ringArtwork");
         tryCompare(art, "status", Image.Ready);
-        compare(art.source.toString(), present);
+        compare(art.source.toString(), "image://cover/" + encodeURIComponent(present));
+    }
+
+    // A track loaded from a browsed stick backup names artwork that is
+    // only in the backup's archive: no file on disk, and the ring shows
+    // it anyway, because it asks for the cover through the cache's
+    // archive fallback (image://cover, #226). The large _m.jpg candidate
+    // is asked for first, through the same provider, and given up on.
+    function test_aBrowsedBackupTracksCoverShowsInTheRing() {
+        const named = browseFixture.browsedBackupArtworkUrl();
+        verify(named.indexOf("/PIONEER/Artwork/") >= 0, named);
+        const ring = make({artworkSource: named});
+        const art = findChild(ring, "ringArtwork");
+        tryCompare(art, "status", Image.Ready, 10000);
+        verify(art.source.toString().startsWith("image://cover/"), art.source.toString());
+        compare(art.source.toString(), "image://cover/" + encodeURIComponent(named));
+        compare(ring.largeArtworkMissing, true, "the _m.jpg the library did not name was tried first");
     }
 }

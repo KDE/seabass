@@ -35,12 +35,13 @@ struct ArchiveLayout
 };
 
 // Reads archives written by Zip64Writer (and, structurally, any ZIP64
-// STORE archive with a single disk). Deliberately strict: every offset
+// archive with a single disk). Deliberately strict: every offset
 // and count is checked against the file size before it is used, the
 // EOCD must sit exactly at the end of the file (we never write a
-// comment), and only STORE entries can be read back. A structurally
-// broken file throws ArchiveFormatError from open(); it is the caller's
-// job (archive_recovery) to decide what that means.
+// comment), and only STORE and deflated entries can be read back
+// (readEntry inflates the deflated ones). A structurally broken file
+// throws ArchiveFormatError from open(); it is the caller's job
+// (archive_recovery) to decide what that means.
 class Zip64Reader
 {
 public:
@@ -73,14 +74,14 @@ public:
                    std::size_t chunkSize = 1u << 20) const;
     std::string readEntryToString(std::size_t index) const;
 
-    // Fills `out` from the entry's first data bytes (up to out.size()):
+    // Fills `out` from the entry's data bytes at `offset` (up to out.size()):
     // enough to read a file header -- a database's, to measure its free
     // pages -- without streaming the whole entry. Returns the number of
     // bytes read, and 0 for an entry that is not stored (its raw bytes are
     // compressed, not the file's header) or that holds no data: callers
     // treat a short read as "no header", so a reused buffer can never
     // hold an earlier entry's bytes.
-    std::size_t readEntryData(std::size_t index, std::span<std::byte> out) const;
+    std::size_t readEntryData(std::size_t index, std::span<std::byte> out, std::uint64_t offset = 0) const;
 
     // Streams the entry and compares its CRC32 with the central directory.
     bool verifyCrc(std::size_t index) const;

@@ -4,6 +4,7 @@
 
 import QtQuick
 import SeabassGui
+import "common/CoverUrl.js" as CoverUrl
 
 // A whole track as a ring around its cover art: twelve o'clock is the
 // start, clockwise is time, a bar's length is that moment's energy, and
@@ -378,7 +379,7 @@ Item {
         id: artImage
         objectName: "ringArtwork"
         source: root.artworkCandidates.length > 0
-            ? root.artworkCandidates[Math.min(root.artworkAttempt, root.artworkCandidates.length - 1)] : ""
+            ? CoverUrl.cached(root.artworkCandidates[Math.min(root.artworkAttempt, root.artworkCandidates.length - 1)]) : ""
         visible: false
         sourceSize: Qt.size(512, 512)
         onStatusChanged: {

@@ -70,7 +70,7 @@ SeabassDialog {
             && c.currentFormat === track.format && c.currentLibraryPath === track.libraryPath;
         if (!loaded) {
             c.load(track.format, track.libraryPath, track.sourceId, track.filePath, track.title, track.artist,
-                   track.artworkPath || "", track.cues || [], track.fallbackArtworkPath || "", c.playing === true);
+                   track.artworkPath || "", track.cues || [], track.fallbackArtworkPath || "", root.showsPause);
         }
         root.openLoaded();
     }
@@ -290,6 +290,9 @@ SeabassDialog {
     // move in steps.
     property real smoothMs: 0
     readonly property bool playing: root.controller ? root.controller.playing === true : false
+    // Playing, or about to once the audio is out of a browsed backup.
+    readonly property bool showsPause: root.playing
+        || (root.controller ? root.controller.playWhenExtracted === true : false)
     // The time under the line.
     readonly property real centerMs: !root.attached ? root.manualMs
         : (root.playing ? root.smoothMs : (root.controller ? root.controller.position || 0 : 0))
@@ -572,7 +575,7 @@ SeabassDialog {
         root.manualMs = root.centerMs;
         root.attached = false;
         c.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "", t.cues || [],
-               t.fallbackArtworkPath || "", c.playing === true);
+               t.fallbackArtworkPath || "", root.showsPause);
     }
     function finishSideSwitch() {
         if (root.pendingSideMs < 0 || !root.lengthKnown) {
@@ -777,8 +780,8 @@ SeabassDialog {
             IconToolButton {
                 objectName: "zoomPlayButton"
                 focusPolicy: Qt.NoFocus
-                text: root.playing ? "Pause" : "Play"
-                iconName: root.playing ? "media-playback-pause" : "media-playback-start"
+                text: root.showsPause ? "Pause" : "Play"
+                iconName: root.showsPause ? "media-playback-pause" : "media-playback-start"
                 onClicked: root.controller.togglePlay()
             }
             // Left is the whole track, right four bars across. No focus,
