@@ -448,11 +448,18 @@ void Zip64Reader::readEntry(std::size_t index, const std::function<void(std::spa
 
 std::string Zip64Reader::readEntryToString(std::size_t index) const
 {
+    const CentralEntry &entry = m_entries.at(index);
     std::string out;
-    out.reserve(static_cast<std::size_t>(m_entries.at(index).size));
-    readEntry(index, [&out](std::span<const std::byte> piece) {
+    out.reserve(static_cast<std::size_t>(entry.size));
+    std::uint32_t crc = 0;
+    readEntry(index, [&out, &crc](std::span<const std::byte> piece) {
+        crc = static_cast<std::uint32_t>(
+            ::crc32(crc, reinterpret_cast<const Bytef *>(piece.data()), static_cast<uInt>(piece.size())));
         out.append(reinterpret_cast<const char *>(piece.data()), piece.size());
     });
+    if (crc != entry.crc32) {
+        throw ArchiveFormatError("CRC mismatch in " + entry.name);
+    }
     return out;
 }
 

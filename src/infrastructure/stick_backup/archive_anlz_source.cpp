@@ -7,6 +7,8 @@
 #include <mutex>
 #include <utility>
 
+#include "infrastructure/stick_backup/zip_format.hpp"
+
 namespace seabass::infrastructure::stick_backup
 {
 
@@ -41,7 +43,13 @@ std::optional<std::string> ArchiveAnlzSource::read(const std::string &relativePa
         // cues", the same as one whose file is missing off a real stick.
         return std::nullopt;
     }
-    return m_reader->readEntryToString(*index);
+    try {
+        return m_reader->readEntryToString(*index);
+    } catch (const ArchiveFormatError &) {
+        // A damaged entry reads the same way: "no cues", never a crash of
+        // the scan or waveform lookup that asked.
+        return std::nullopt;
+    }
 }
 
 }  // namespace seabass::infrastructure::stick_backup

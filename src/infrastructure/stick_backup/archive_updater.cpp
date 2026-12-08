@@ -192,7 +192,12 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
         }
     }
     std::string manifestError;
-    std::optional<BackupManifest> manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+    std::optional<BackupManifest> manifest;
+    try {
+        manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+    } catch (const ArchiveFormatError &e) {
+        manifestError = e.what();
+    }
     if (!manifest) {
         return fail("manifest: " + manifestError);
     }

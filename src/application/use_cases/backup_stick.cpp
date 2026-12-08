@@ -299,7 +299,11 @@ struct OpenedArchive
             return false;
         }
         std::string manifestError;
-        manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+        try {
+            manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+        } catch (const ArchiveFormatError &e) {
+            manifestError = e.what();
+        }
         if (!manifest) {
             // A newer Seabass's backup is not damaged: deleting it, which
             // the way out says, would throw a whole backup away.

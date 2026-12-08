@@ -72,6 +72,10 @@ public:
 
     void readEntry(std::size_t index, const std::function<void(std::span<const std::byte>)> &sink,
                    std::size_t chunkSize = 1u << 20) const;
+    // The entry's whole content as a string. The CRC of what was read is
+    // compared with the central directory's, and a mismatch throws
+    // ArchiveFormatError: an entry whose bytes changed on the medium is
+    // not returned as if it were fine.
     std::string readEntryToString(std::size_t index) const;
 
     // Fills `out` from the entry's data bytes at `offset` (up to out.size()):

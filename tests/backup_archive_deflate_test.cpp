@@ -209,6 +209,40 @@ int main()
         assert(reader.verifyDataDescriptor(*reader.findEntry("empty.EXT")));
     }
 
+    // ---- case 7: readEntryToString checks the CRC -----------------------
+    // A stored entry whose bytes changed on the medium must throw, not
+    // hand back the changed bytes as if they were fine (#293). Intact
+    // entries, stored and deflated, still read back whole.
+    {
+        InMemoryArchiveFile file;
+        Zip64Writer writer(file, {});
+        writer.addFileFromMemory("stored.bin", 1700000000, bytes(payload), nullptr, Compression::Store);
+        writer.addFileFromMemory("deflated.bin", 1700000000, bytes(payload), nullptr, Compression::Deflate);
+        writer.finish("{}", "manifest.json", 1700000000);
+
+        Zip64Reader reader = Zip64Reader::open(file);
+        assert(reader.readEntryToString(*reader.findEntry("stored.bin")) == payload);
+        assert(reader.readEntryToString(*reader.findEntry("deflated.bin")) == payload);
+
+        // One flipped byte inside the stored entry's data.
+        std::vector<std::byte> damagedBytes = file.bytes();
+        const auto victim = *reader.findEntry("stored.bin");
+        damagedBytes[static_cast<std::size_t>(reader.dataOffset(victim)) + 10] ^= std::byte{0x01};
+        InMemoryArchiveFile damagedFile(damagedBytes);
+        Zip64Reader damagedReader = Zip64Reader::open(damagedFile);
+        bool threw = false;
+        try {
+            damagedReader.readEntryToString(*damagedReader.findEntry("stored.bin"));
+        } catch (const ArchiveFormatError &) {
+            threw = true;
+        }
+        assert(threw);
+        // The untouched entry in the same damaged file still reads fine.
+        assert(damagedReader.readEntryToString(*damagedReader.findEntry("deflated.bin")) == payload);
+        assert(damagedReader.verifyCrc(*damagedReader.findEntry("deflated.bin")));
+        std::cout << "case 7 (a changed byte in a stored entry throws; intact entries do not) OK\n";
+    }
+
     std::cout << "backup_archive_deflate_test: all cases passed\n";
     return 0;
 }

@@ -430,9 +430,15 @@ std::string BackupArtworkLookup::readArtworkFile(std::size_t archive, const std:
             if (!entry) {
                 continue;
             }
-            std::string bytes = reader.readEntryToString(*entry);
-            if (!bytes.empty()) {
-                return bytes;
+            try {
+                std::string bytes = reader.readEntryToString(*entry);
+                if (!bytes.empty()) {
+                    return bytes;
+                }
+            } catch (const ArchiveFormatError &) {
+                // A damaged cover is not in this backup: the next
+                // extension, and then the next backup, still get asked.
+                // Not a reason to give up on the whole archive.
             }
         }
     } catch (const std::exception &e) {

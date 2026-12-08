@@ -555,6 +555,34 @@ int main()
         std::cout << "case 12 (a torn backup is said, a stray zip is not) OK\n";
     }
 
+    // 13. A damaged cover in the newest backup is "not in this backup":
+    //     the search goes on and the older backup's good copy is used,
+    //     and the newest one is not reported as not searched (#293).
+    {
+        const fs::path newest = root / "NEWEST.zip";
+        writeBackup(newest, name, jpeg("A-DAMAGED-COVER"), "Contents/Artist/Album/song.mp3", hash);
+        {
+            // One byte inside the artwork entry's stored data changes.
+            PosixArchiveFile readFile(newest, PosixArchiveFile::OpenMode::ReadOnly);
+            const Zip64Reader reader = Zip64Reader::open(readFile);
+            const auto victim = *reader.findEntry("Engine Library/Artwork/" + name + ".jpg");
+            const std::uint64_t at = reader.dataOffset(victim) + 5;
+            std::fstream file(newest, std::ios::binary | std::ios::in | std::ios::out);
+            file.seekg(static_cast<std::streamoff>(at));
+            char byte = 0;
+            file.read(&byte, 1);
+            byte = static_cast<char>(byte ^ 0x01);
+            file.seekp(static_cast<std::streamoff>(at));
+            file.write(&byte, 1);
+        }
+        const fs::path older = root / "OLDERSTICK2.zip";
+        writeBackup(older, name, image, "Contents/Artist/Album/song.mp3", hash);
+        BackupArtworkLookup lookup({newest, older});
+        assert(lookup.find(name) == image && "the older backup's good copy is used");
+        assert(lookup.notSearched().empty() && "a damaged cover is not a backup that could not be searched");
+        std::cout << "case 13 (a damaged cover in the newest backup falls through to the older one) OK\n";
+    }
+
     assert(entriesIn(temp) == 0);
     fs::remove_all(root);
     std::cout << "backup_artwork_lookup_test: all cases passed\n";

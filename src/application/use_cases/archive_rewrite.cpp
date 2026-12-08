@@ -12,6 +12,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -56,7 +57,14 @@ bool OpenedForRewrite::open(const fs::path &archivePath, bool recover, const cha
     std::optional<std::size_t> manifestIndex = reader->findEntry(infrastructure::stick_backup::ManifestEntryName);
     std::string manifestError;
     if (manifestIndex) {
-        manifest = infrastructure::stick_backup::BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+        try {
+            manifest = infrastructure::stick_backup::BackupManifest::parse(reader->readEntryToString(*manifestIndex),
+                                                                           &manifestError);
+        } catch (const infrastructure::stick_backup::ArchiveFormatError &e) {
+            // An entry that cannot be read is a damaged manifest, the same
+            // as one that does not parse.
+            manifestError = e.what();
+        }
     }
     if (!manifest) {
         error = infrastructure::stick_backup::isUnsupportedManifestVersion(manifestError)

@@ -335,7 +335,11 @@ struct Opened
         std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);
         std::string manifestError;
         if (manifestIndex) {
-            manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+            try {
+                manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+            } catch (const ArchiveFormatError &e) {
+                manifestError = e.what();
+            }
         }
         if (!manifest) {
             newerVersion = isUnsupportedManifestVersion(manifestError);

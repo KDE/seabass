@@ -22,11 +22,13 @@
 #include "scratch_path.hpp"
 #include "application/use_cases/open_stick_backup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/local/browsed_backup_file.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/stick_backup/zip64_writer.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 
@@ -48,8 +50,10 @@ std::string readWholeFile(const fs::path &path)
 
 // A backup of a stick whose PIONEER folder is `pioneerRoot`, plus a
 // plausible audio file, so the "skipped everything that is not a
-// catalog" counting is exercised on something real.
-void writeBackupOf(const fs::path &archivePath, const fs::path &pioneerRoot)
+// catalog" counting is exercised on something real. `extraEntryName`
+// adds one non-catalog entry (a cover), stored, for the damage case.
+void writeBackupOf(const fs::path &archivePath, const fs::path &pioneerRoot,
+                   const std::string &extraEntryName = {}, const std::string &extraEntryBytes = {})
 {
     PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadWrite);
     Zip64Writer writer(file, {});
@@ -68,6 +72,11 @@ void writeBackupOf(const fs::path &archivePath, const fs::path &pioneerRoot)
     Zip64Writer::EntrySink sink = writer.beginFile("Contents/track.mp3", 1, Compression::Store);
     sink.write(zip::bytesOf(std::string_view(audio)));
     sink.finish();
+    if (!extraEntryName.empty()) {
+        Zip64Writer::EntrySink extra = writer.beginFile(extraEntryName, 1, Compression::Store);
+        extra.write(zip::bytesOf(std::string_view(extraEntryBytes)));
+        extra.finish();
+    }
 
     BackupManifest manifest;
     manifest.stickIdentifier = "uuid-open-test";
@@ -325,6 +334,39 @@ int main(int argc, char **argv)
         assert(!failed.error.empty());
         assert(failed.libraryRoot.empty());
         std::cout << "case 6 (not an archive refused) OK\n";
+    }
+
+    // A damaged cover in the archive does not stop the backup being
+    // browsed: covers stay in the archive and are read on demand, and a
+    // damaged one reads as not available while the tracks still show (#293).
+    {
+        const fs::path damagedCover = scratch / "DAMAGED-COVER.zip";
+        const std::string artworkName = "PIONEER/rekordbox/artwork/cover.jpg";
+        writeBackupOf(damagedCover, fixturePioneer, artworkName, std::string(4096, '\x7f'));
+        {
+            // One byte inside the stored cover entry's data changes.
+            PosixArchiveFile file(damagedCover, PosixArchiveFile::OpenMode::ReadOnly);
+            const Zip64Reader reader = Zip64Reader::open(file);
+            const auto victim = *reader.findEntry(artworkName);
+            const std::uint64_t at = reader.dataOffset(victim) + 3;
+            std::fstream edit(damagedCover, std::ios::binary | std::ios::in | std::ios::out);
+            edit.seekg(static_cast<std::streamoff>(at));
+            char byte = 0;
+            edit.read(&byte, 1);
+            byte = static_cast<char>(byte ^ 0x01);
+            edit.seekp(static_cast<std::streamoff>(at));
+            edit.write(&byte, 1);
+        }
+        const fs::path damagedCache = browseCache / "damaged-cover";
+        const auto opened = OpenStickBackup::execute(damagedCover, damagedCache);
+        assert(opened.error.empty());
+        assert(opened.filesExtracted > 0);
+        assert(opened.otherEntriesSkipped >= 2);  // the audio file and the cover
+        assert(cueDigest(damagedCache / "PIONEER") == cueDigest(fixturePioneer) && "the tracks still show");
+        const auto entry = seabass::infrastructure::local::browsedBackupEntryFor(damagedCache / artworkName);
+        assert(entry.has_value());
+        assert(!seabass::infrastructure::local::readBrowsedBackupFile(*entry) && "the damaged cover reads as absent");
+        std::cout << "case 7 (a damaged cover does not stop browsing: tracks show, the cover reads as absent) OK\n";
     }
 
     fs::remove_all(scratch);
