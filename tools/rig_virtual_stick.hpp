@@ -328,6 +328,21 @@ inline std::vector<DjCue> djCues(const std::vector<std::uint32_t> &beats)
             {0, double(beats.at(56)), beats.at(64), 8, u"Ende é", "Ende \xc3\xa9", 5, 0, 0}};
 }
 
+// The same cues set by hand, a little off their beats: by 6 to 15 ms, each
+// by another amount, which Align Cue Points takes for misplaced cues and
+// not for a shifted grid. Pad 5 is on its beat, pad 8 between two. The
+// memory loop's end is off with its start, pad 2's is on its beat.
+inline std::vector<DjCue> handSetCues(const std::vector<std::uint32_t> &beats)
+{
+    std::vector<DjCue> cues = djCues(beats);
+    const std::vector<double> off{12.0, -7.0, -9.0, 0.0, 0.0, 15.0, 6.0};
+    for (std::size_t i = 0; i < cues.size(); ++i) {
+        cues[i].ms += off[i];
+    }
+    cues.back().endMs += 6;
+    return cues;
+}
+
 inline std::string modernEntry(const DjCue &cue)
 {
     const double whole = std::floor(cue.ms);
@@ -571,8 +586,10 @@ void setCueTable(const VirtualStick &stick, const StickTrack &track, const std::
 void writePlainOneLibrary(const VirtualStick &stick, const fs::path &plain);
 
 // The stick under `root` (emptied first): the fixture's files copied, the
-// audio written, and the DJ's cues on every track that has audio.
-inline VirtualStick makeVirtualStick(const fs::path &fixture, const fs::path &root)
+// audio written, and the DJ's cues on every track that has audio: those
+// `cuesOn` gives for its beats.
+inline VirtualStick makeVirtualStick(const fs::path &fixture, const fs::path &root,
+                                     std::vector<DjCue> (*cuesOn)(const std::vector<std::uint32_t> &) = djCues)
 {
     VirtualStick stick{root};
     fs::remove_all(root);
@@ -583,7 +600,7 @@ inline VirtualStick makeVirtualStick(const fs::path &fixture, const fs::path &ro
         const fs::path audio = root / seabass::pathFromUtf8(track.path);
         writeClickFlac(audio, track.rate, track.seconds, track.bpm, track.clicksAtMs, track.fileBytes);
         const std::string dat = readFile(stick.anlz(track, "DAT"));
-        const std::vector<DjCue> cues = djCues(beatsOf(dat));
+        const std::vector<DjCue> cues = cuesOn(beatsOf(dat));
         writeFile(stick.anlz(track, "DAT"), withCues(dat, cues, false));
         writeFile(stick.anlz(track, "EXT"), withCues(readFile(stick.anlz(track, "EXT")), cues, true));
         if (track.twoEx) {

@@ -7005,14 +7005,15 @@ if(TARGET seabass_edit)
     target_link_libraries(rig_engine_update PRIVATE seabass_edit Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
 endif()
 
-# A1 to A3 (#245): Analyse again and Restore original analysis, Analyse
-# again killed in the middle of its save, and Sync Cue Points with Engine
-# winning a conflict, through the pages' controllers on a virtual stick
-# made from tests/fixtures/testshark_t73. tools/rig-analysis.sh runs them
+# A1 to A4 (#245): Analyse again and Restore original analysis, Analyse
+# again killed in the middle of its save, Sync Cue Points with Engine
+# winning a conflict, and Align Cue Points with its cues put back, through
+# the pages' controllers on a virtual stick made from tests/fixtures/testshark_t73. tools/rig-analysis.sh runs them
 # in the rig; here they run nightly.
 if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
     add_executable(rig_analysis
         tools/rig_analysis.cpp
+        tools/rig_check.hpp
         tools/rig_virtual_stick.hpp
         tools/rig_virtual_stick.cpp
         src/gui/track_import_controller.hpp
@@ -7025,6 +7026,10 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
         src/gui/edit/analysis_restore_prepare.cpp
         src/gui/original_analysis_controller.hpp
         src/gui/original_analysis_controller.cpp
+        src/gui/cue_alignment_controller.hpp
+        src/gui/cue_alignment_controller.cpp
+        src/gui/cue_origins_controller.hpp
+        src/gui/cue_origins_controller.cpp
         src/gui/stick_catalogs.cpp
         src/gui/damaged_audio_view.hpp
         src/gui/damaged_audio_view.cpp
@@ -7043,10 +7048,38 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
     if(TARGET seabass_audio_qt)
         target_link_libraries(rig_analysis PRIVATE seabass_audio_qt)
     endif()
-    foreach(_rig_analysis_check A1 A2 A3)
+    foreach(_rig_analysis_check A1 A2 A3 A4)
         add_test(NAME rig_analysis_${_rig_analysis_check} COMMAND rig_analysis
             ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_rig_analysis_check})
         set_tests_properties(rig_analysis_${_rig_analysis_check} PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+endif()
+
+# FB10 to FB12 (#245): Full Stick Backup and Manage Backups with two
+# backups under one name, write-protected and linked ones, a stick pulled
+# or exchanged, and an update killed halfway. On virtual sticks like A1's.
+if(TARGET seabass_gui_edit_session_testing)
+    add_executable(rig_backups
+        tools/rig_backups.cpp
+        tools/rig_check.hpp
+        tools/rig_virtual_stick.hpp
+        tools/rig_virtual_stick.cpp
+        src/gui/stick_backup_controller.hpp
+        src/gui/stick_backup_controller.cpp
+        src/gui/full_backups_controller.hpp
+        src/gui/full_backups_controller.cpp
+        src/gui/backup_changelog_text.cpp
+        src/gui/library_fingerprint_reader.cpp
+        src/gui/sleep_inhibitor.cpp
+    )
+    target_include_directories(rig_backups PRIVATE src tests tools)
+    target_link_libraries(rig_backups PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
+    foreach(_rig_backups_check FB10 FB11 FB12)
+        add_test(NAME rig_backups_${_rig_backups_check} COMMAND rig_backups
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_rig_backups_check})
+        set_tests_properties(rig_backups_${_rig_backups_check} PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
 endif()

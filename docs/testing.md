@@ -1042,7 +1042,7 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   picks the checks (the round runs W10 as a check of its own);
   `RIG_SCRATCH_STICK=1` with `RIG_EDITS_PARTS` naming W10, W11 or both
   runs them against a folder laid out as a stick, with no hardware.
-- `tools/rig-analysis.sh`: checks A1 to A3, issue #245, on a virtual stick
+- `tools/rig-analysis.sh`: checks A1 to A4 and FB10 to FB12, issue #245, on a virtual stick
   that `rig_analysis` lays out in a scratch folder from
   `tests/fixtures/testshark_t73`: no hardware and nobody needed. The cues
   (names, non-ASCII ones too, colours, loops, memory cues) are written into
@@ -1054,8 +1054,16 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   that has moved must be in the cue-origins record, and a fresh process
   must read all three libraries and undo the save. A3 settles one Sync
   conflict for Engine: that pad moves and every other cue stays as it was.
-  `RIG_ANALYSIS_PARTS` picks the checks. The same three are the ctest
-  cases `rig_analysis_A1` to `rig_analysis_A3`, labelled `integration`.
+  A4 aligns cues that are 6 to 15 ms off their beat, then puts them back
+  with "Cue points Seabass moved", and compares after each.
+  `rig_backups` has the full stick backups, judged by restoring them: FB10,
+  two other sticks' backups under this stick's name, and a write-protected
+  and a linked backup; FB11, the stick pulled or exchanged during an
+  update; FB12, an update that was killed. There a file on the virtual
+  stick stands in for its UUID, and a pull is its folder renamed away.
+  `RIG_ANALYSIS_PARTS` picks the checks. The same ones are the ctest cases
+  `rig_analysis_A1` to `_A4` and `rig_backups_FB10` to `_FB12`, labelled
+  `integration`.
 - `tools/rig-clones.sh`: the two-stick Backup USB Stick checks.
 - `tools/rig-interrupted-save.sh <stick> <device or ""> [shots] [baseline] [digests]`:
   check F6, issue #48. `tst_LiveInterruptedSave` starts a Sync save and

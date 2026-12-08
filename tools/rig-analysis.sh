@@ -4,19 +4,24 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-# Release rig checks A1 to A3 (issue #245): what a DJ typed, coloured and
-# looped is still there after Seabass moved it.
+# Release rig checks A1 to A4 and FB10 to FB12 (issue #245): what a DJ
+# typed, coloured and looped is still there after Seabass moved it, and
+# full stick backups stay whole when something is in the way.
 #
 #   tools/rig-analysis.sh
 #   SEABASS_BUILD_DIR=~/builds/seabass ...   a build outside <repo>/build
-#   RIG_ANALYSIS_PARTS="A1 A3" ...           only these
+#   RIG_ANALYSIS_PARTS="A1 FB10" ...         only these
 #
-# No stick and no person: tools/rig_analysis.cpp lays a virtual stick out
-# in a scratch folder, from tests/fixtures/testshark_t73. Its header says
-# what each check does. Three board rows:
+# No stick and no person: tools/rig_analysis.cpp and tools/rig_backups.cpp
+# lay virtual sticks out in a scratch folder, from tests/fixtures/
+# testshark_t73. Their headers say what each check does. The board rows:
 #   A1-analyse-again-and-restore
 #   A2-analyse-again-killed
 #   A3-engine-wins-conflict
+#   A4-align-and-put-back
+#   FB10-two-backups-one-name
+#   FB11-stick-pulled-or-swapped
+#   FB12-update-killed
 #
 # The last line is "RIG RESULT: PASS" or "RIG RESULT: FAIL".
 set -u
@@ -36,10 +41,14 @@ row_of() {
         A1) echo A1-analyse-again-and-restore ;;
         A2) echo A2-analyse-again-killed ;;
         A3) echo A3-engine-wins-conflict ;;
+        A4) echo A4-align-and-put-back ;;
+        FB10) echo FB10-two-backups-one-name ;;
+        FB11) echo FB11-stick-pulled-or-swapped ;;
+        FB12) echo FB12-update-killed ;;
     esac
 }
 
-parts="${RIG_ANALYSIS_PARTS:-A1 A2 A3}"
+parts="${RIG_ANALYSIS_PARTS:-A1 A2 A3 A4 FB10 FB11 FB12}"
 for part in $parts; do
     if [ -z "$(row_of "$part")" ]; then
         echo "RIG_ANALYSIS_PARTS names no check called $part"
@@ -52,8 +61,10 @@ done
 failed=0
 for part in $parts; do
     echo "=== $(row_of "$part")"
+    program=rig_analysis
+    case "$part" in FB*) program=rig_backups ;; esac
     rc=0
-    "$build/rig_analysis" "$fixture" "$part" || rc=1
+    "$build/$program" "$fixture" "$part" || rc=1
     rig_part_rc "$(row_of "$part")" "$rc"
     [ "$rc" -eq 0 ] || failed=1
 done
