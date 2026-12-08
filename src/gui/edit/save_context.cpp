@@ -892,8 +892,25 @@ void SaveContext::noteMovedForRollback(const std::string &from, const std::strin
     m_movesThisSave.push_back({from, to, sizeBytes});
 }
 
+namespace
+{
+
+// SaveContext::puttingBack(), for as long as it lives.
+class PuttingBack
+{
+public:
+    explicit PuttingBack(bool &flag) : m_flag(flag) { m_flag = true; }
+    ~PuttingBack() { m_flag = false; }
+
+private:
+    bool &m_flag;
+};
+
+}  // namespace
+
 std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &putBack)
 {
+    const PuttingBack now(m_puttingBack);
     std::optional<QString> firstError;
     for (auto it = moves.rbegin(); it != moves.rend(); ++it) {
         const fs::path from = pathFromUtf8(it->from);
@@ -1180,6 +1197,7 @@ void SaveContext::endChange(bool done)
 std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &checkpoints,
                                             std::set<std::string> &notPutBack, int &putBackCount)
 {
+    const PuttingBack now(m_puttingBack);
     std::optional<QString> firstError;
     // Where cues were first goes back after the cues: a stick pulled in
     // between still says it for every cue that is moved yet (#241).

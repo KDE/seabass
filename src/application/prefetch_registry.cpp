@@ -113,6 +113,15 @@ PrefetchRegistry::WriteScope &PrefetchRegistry::WriteScope::operator=(WriteScope
     return *this;
 }
 
+bool PrefetchRegistry::WriteScope::interrupted() const
+{
+    if (m_registry == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_registry->m_mutex);
+    return m_registry->m_quitting || m_registry->m_writers.at(m_id).lost;
+}
+
 void PrefetchRegistry::WriteScope::leave()
 {
     if (PrefetchRegistry *registry = std::exchange(m_registry, nullptr)) {
@@ -272,6 +281,9 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
     const auto deadline = std::chrono::steady_clock::now() + options.waitingShownAfter;
     std::optional<std::string> shownWaitingFor;
     bool sawGone = false;
+    bool filesFree = !options.heldFile;
+    std::string lastHeld;
+    std::string shownHeld;
     const auto call = [&](const std::function<void()> &callback) {
         if (callback) {
             lock.unlock();
@@ -298,13 +310,40 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
         }
         if (writer.gone != sawGone) {
             sawGone = writer.gone;
+            filesFree = !options.heldFile;  // asked again on the stick that comes back
+            lastHeld.clear();
+            if (!std::exchange(shownHeld, {}).empty() && options.onFileHeld) {
+                call([&] { options.onFileHeld({}); });
+            }
             call(sawGone ? options.onStickGone : options.onStickBack);
             continue;
         }
         const Live *inTheWay = inTheWayLocked(writer);
+        if (!writer.gone && inTheWay == nullptr && !filesFree) {
+            lock.unlock();
+            const std::string held = options.heldFile();
+            // Said from the second time on: a virus scanner is gone by then.
+            if (held != shownHeld && (held.empty() || held == lastHeld)) {
+                shownHeld = held;
+                if (options.onFileHeld) {
+                    options.onFileHeld(held);
+                }
+            }
+            lastHeld = held;
+            lock.lock();
+            filesFree = held.empty();
+            if (!filesFree) {
+                m_released.wait_for(lock, std::chrono::milliseconds(500), [&] {
+                    const Writer &now = m_writers.at(id);
+                    return m_quitting || options.cancel.cancelled() || now.gone || now.notIt || now.elsewhere || now.closed;
+                });
+            }
+            continue;  // anything may have happened meanwhile
+        }
         if (!writer.gone && inTheWay == nullptr) {
             // Under the lock, before the task goes on: anyone asking the
             // task whether it still waits sees the answer flip with it.
+            m_writers.at(id).lost = false;
             if (options.onClear) {
                 options.onClear();
             }
@@ -431,6 +470,7 @@ void PrefetchRegistry::stickGone(const std::string &mountPoint)
             // folder library inside the stick it writes is not its stick.
             if (pathIsAtOrUnder(writer.root, mountPoint)) {
                 writer.gone = true;
+                writer.lost = true;
             }
         }
         stop = goneLocked(mountPoint, false);
@@ -454,6 +494,7 @@ void PrefetchRegistry::libraryClosed(const std::string &mountPoint)
             // folder library inside the stick it writes is not its stick.
             if (pathIsAtOrUnder(writer.root, mountPoint)) {
                 writer.closed = true;
+                writer.lost = true;
             }
         }
         stop = goneLocked(mountPoint, true);
@@ -481,6 +522,7 @@ void PrefetchRegistry::stickBack(const std::string &mountPoint, const std::strin
                     writer.cameBack = true;
                 } else if (!itsOwn) {
                     writer.notIt = true;
+                    writer.lost = true;
                 }
             } else if (itsOwn && writer.gone) {
                 writer.elsewhere = true;

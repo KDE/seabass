@@ -63,6 +63,7 @@ public:
     QStringList targetPaths() const override { return m_inner->targetPaths(); }
     QString owner() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    std::vector<std::string> otherFilesReplaced() const override { return m_inner->otherFilesReplaced(); }
     std::vector<RekordboxWrite> rekordboxWrites() const override;
     void beforeSave(SaveContext &ctx) override;
     bool sharesHeldWrites() const override;

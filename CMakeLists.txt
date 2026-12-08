@@ -4429,6 +4429,13 @@ if(TARGET seabass_edit)
     add_test(NAME prefetch_yield_test COMMAND prefetch_yield_test ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(prefetch_yield_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
 
+    # A save waits for another program that has a library file open (#271).
+    add_executable(open_file_wait_test tests/open_file_wait_test.cpp)
+    target_include_directories(open_file_wait_test PRIVATE src tests)
+    target_link_libraries(open_file_wait_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME open_file_wait_test COMMAND open_file_wait_test)
+    set_tests_properties(open_file_wait_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+
     # The registry instance() makes, holding a lock as the process exits:
     # it goes with the statics, after StickReadSnapshots, and must not lock
     # that destroyed mutex on the way (#188: "mutex lock failed", libc++).

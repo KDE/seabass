@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -9,6 +10,7 @@
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
 
+#include <QPointer>
 #include <QtConcurrent>
 
 #include <filesystem>
@@ -16,7 +18,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -556,26 +560,42 @@ namespace
 
 // The rekordbox analysis files (under PIONEER/USBANLZ) the changes will
 // overwrite, as far as each can say before it runs (filesToBackup). A
-// change that cannot say, or fails to, adds none.
+// change that cannot say, or fails to, adds none. The library databases
+// they will overwrite, of those there are now, go into `databases`.
 std::vector<std::string> analysisFilesWrittenBy(const std::vector<std::shared_ptr<PendingChange>> &changes,
-                                                SaveContext &ctx, const QString &rekordboxPath)
+                                                SaveContext &ctx, const QString &rekordboxPath,
+                                                std::vector<std::string> &databases)
 {
     std::vector<std::string> files;
-    if (rekordboxPath.isEmpty()) {
-        return files;
-    }
     const std::string analysisRoot =
-        pathToUtf8(pathFromUtf8(rekordboxPath.toStdString()) / "USBANLZ");
+        rekordboxPath.isEmpty() ? std::string() : pathToUtf8(pathFromUtf8(rekordboxPath.toStdString()) / "USBANLZ");
+    const auto sort = [&](const std::string &file) {
+        const std::filesystem::path extension = pathFromUtf8(file).extension();
+        if (extension == ".db" || extension == ".pdb") {
+            databases.push_back(file);
+            return false;
+        }
+        return !analysisRoot.empty() && application::pathIsAtOrUnder(file, analysisRoot);
+    };
     for (const auto &change : changes) {
         try {
             for (const BackupTarget &target : change->filesToBackup(ctx)) {
-                if (application::pathIsAtOrUnder(target.file, analysisRoot)) {
+                if (sort(target.file)) {
                     files.push_back(target.file);
                 }
+            }
+            for (const std::string &file : change->otherFilesReplaced()) {
+                sort(file);
             }
         } catch (const std::exception &) {
         }
     }
+    std::sort(databases.begin(), databases.end());
+    databases.erase(std::unique(databases.begin(), databases.end()), databases.end());
+    std::erase_if(databases, [](const std::string &file) {
+        std::error_code ec;
+        return !std::filesystem::exists(pathFromUtf8(file), ec);
+    });
     std::sort(files.begin(), files.end());
     files.erase(std::unique(files.begin(), files.end()), files.end());
     return files;
@@ -869,6 +889,8 @@ std::vector<std::shared_ptr<PendingChange>> LibraryEditSession::changesReshaping
 
 void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> changes)
 {
+    m_writeNotice.clear();
+    m_waitingToPutBack = false;
     // No total yet: the save loop announces its one bar, with the undo
     // copy, the items and the commit in one total (#58), as soon as it
     // knows the count, and until then the bar sweeps.
@@ -884,6 +906,24 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             [this](int current) { setHalfProgress(m_writeLabel, current, m_halfTotal); });
     connect(bridge.get(), &QtProgressReporter::warningRaised, this,
             [this](const QString &text) { setHalfProgress(text, m_halfCurrent, m_halfTotal); });
+
+    // From the worker; run here.
+    const auto notice = [bridge = std::weak_ptr(bridge), self = QPointer(this)](const QString &text, bool puttingBack) {
+        const auto there = bridge.lock();
+        if (!there) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            there.get(),
+            [self, text, puttingBack] {
+                if (self && self->m_writing) {
+                    self->m_writeNotice = text;
+                    self->m_waitingToPutBack = puttingBack;
+                    emit self->writeProgressChanged();
+                }
+            },
+            Qt::QueuedConnection);
+    };
 
     QString rekordboxPath = m_rekordboxPath;
     QString enginePath = m_enginePath;
@@ -920,7 +960,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
                                            waitedForStick, waitOver, stickIdentity, heldBefore, speedRoot,
-                                           speedLabel, spare]() {
+                                           speedLabel, spare, notice]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -955,9 +995,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 ctx.setStickWriteCosts(loadStickWriteCosts(*writeKey));
             }
             ctx.spareBackupsOfThisClick(spare);
-            const std::vector<std::string> analysisFiles = analysisFilesWrittenBy(changes, ctx, rekordboxPath);
+            std::vector<std::string> databases;
+            const std::vector<std::string> analysisFiles = analysisFilesWrittenBy(changes, ctx, rekordboxPath, databases);
             const infrastructure::StickCatalogStamps catalogsBefore = infrastructure::stampStickCatalogs(
                 rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
+            bool waitedForFile = false;
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
@@ -965,11 +1007,35 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 status("Waiting for " + (what.empty() ? QStringLiteral("Seabass") : QString::fromStdString(what))
                        + " to finish reading " + stickName + "...");
             };
-            wait.onStickGone = [status, StickName, waitedForStick] {
+            wait.onStickGone = [status, StickName, waitedForStick, &waitedForFile] {
                 waitedForStick->store(true);
+                waitedForFile = false;  // everything is checked once it is back
                 status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");
             };
             wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
+            // Another program that has a library file open: waited for now,
+            // with nothing written, rather than halfway (#271).
+            wait.heldFile = [&databases, &waitedForFile] {
+                for (const std::string &file : databases) {
+                    std::error_code ec;
+                    // One that is not there any more: the stick is on its
+                    // way out, and the registry about to hear of it.
+                    if (infrastructure::fileIsHeldOpen(file)
+                        || (waitedForFile && !std::filesystem::exists(pathFromUtf8(file), ec))) {
+                        waitedForFile = true;
+                        return pathToUtf8(pathFromUtf8(file).filename());
+                    }
+                }
+                return std::string();
+            };
+            wait.onFileHeld = [notice, stickName](const std::string &file) {
+                notice(file.empty() ? QString()
+                                    : QStringLiteral("Another program has %1 on %2 open. Seabass saves as soon as that "
+                                                     "program lets go. Nothing has been written yet, and Cancel keeps "
+                                                     "your changes.")
+                                          .arg(QString::fromStdString(file), stickName),
+                       false);
+            };
             // Set as the wait ends Clear, before the save may write: a
             // Discard from then on leaves it alone.
             wait.onClear = [waitOver] { waitOver->store(true); };
@@ -1025,6 +1091,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                      "backup.";
                     return result;
                 }
+            }
+            if (reads.stickCameBack() || waitedForFile) {
                 // Sound, but written elsewhere while it was away (another
                 // computer, a player): what was staged was made on what
                 // it was. After the check above, so damage is named as
@@ -1036,7 +1104,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     for (const std::string &name : changed) {
                         names << QString::fromStdString(name);
                     }
-                    result.error = StickName + " was changed elsewhere while Seabass waited for it to come back ("
+                    result.error = StickName
+                                   + (reads.stickCameBack() ? " was changed elsewhere while Seabass waited for it to come back ("
+                                                            : " was changed by another program while Seabass waited for it (")
                                    + names.join(QStringLiteral(", "))
                                    + "). Nothing was changed. Open the stick again to see what is on it now.";
                     return result;
@@ -1054,6 +1124,42 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     (*heldBefore)[format] = LibraryCatalogCache::instance().heldStamp(format, path.toStdString());
                 }
             }
+            // And one that opens a file halfway. Cancel then ends the wait,
+            // and the save goes back. Going back is waited for without
+            // limit: giving up would leave Engine and rekordbox different.
+            // Unless the stick goes or Seabass quits; the note of a save in
+            // progress stays on the stick then, and Undo is offered.
+            std::optional<std::chrono::steady_clock::time_point> since;
+            bool said = false;
+            const infrastructure::WaitForOpenFiles openFiles(
+                [&](const std::string &file) {
+                    const auto now = std::chrono::steady_clock::now();
+                    since = since.value_or(now);
+                    const bool puttingBack = ctx.puttingBack();
+                    if (reads.interrupted() || (!puttingBack && cancel.cancelled())) {
+                        return false;
+                    }
+                    if (!said && now - *since > std::chrono::seconds(1)) {
+                        said = true;
+                        const QString name = QString::fromStdString(pathToUtf8(pathFromUtf8(file).filename()));
+                        notice(puttingBack
+                                   ? QStringLiteral("Another program has %1 open. Seabass is putting %2 back as it was "
+                                                    "and waits for that program. Do not remove the stick. If you "
+                                                    "close Seabass now, Undo Last Save is offered next time.")
+                                         .arg(name, stickName)
+                                   : QStringLiteral("Another program has %1 open. Seabass carries on as soon as that "
+                                                    "program lets go. Do not remove %2.")
+                                         .arg(name, stickName),
+                               puttingBack);
+                    }
+                    return true;
+                },
+                [&] {
+                    since.reset();
+                    if (std::exchange(said, false)) {
+                        notice(QString(), false);
+                    }
+                });
             result = runSaveLoop(changes, ctx);
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the

@@ -58,6 +58,25 @@ bool fileIsHeldOpen(const std::string &path);
 // fails and somebody has the file open. Returns its last answer.
 bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt);
 
+// While one lives, a file found open on this thread is tried again past
+// ReplaceRetryFor (WhenOpen::Fail apart) for as long as `keepWaiting` says
+// so; it is asked at every try. Once the file is done with, or given up
+// on, `over` is called.
+class WaitForOpenFiles
+{
+public:
+    WaitForOpenFiles(std::function<bool(const std::string &path)> keepWaiting, std::function<void()> over);
+    ~WaitForOpenFiles();
+    WaitForOpenFiles(const WaitForOpenFiles &) = delete;
+    WaitForOpenFiles &operator=(const WaitForOpenFiles &) = delete;
+
+private:
+    friend struct OpenFilesWait;
+    std::function<bool(const std::string &path)> m_keepWaiting;
+    std::function<void()> m_over;
+    const WaitForOpenFiles *m_outer;
+};
+
 // After a write or an attempt above returned false on this thread: whether
 // that was because of another program, which had the file open to the end
 // or changed it while Seabass waited.

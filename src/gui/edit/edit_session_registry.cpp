@@ -108,6 +108,15 @@ bool EditSessionRegistry::anyEditing() const
     return anyWriting();
 }
 
+bool EditSessionRegistry::onlyWaitingToPutBack() const
+{
+    const bool directWrite = std::any_of(m_directHolds.begin(), m_directHolds.end(),
+                                         [](const auto &holds) { return holds.second.writes > 0; });
+    return !directWrite && anyWriting() && std::all_of(m_sessions.begin(), m_sessions.end(), [](const auto &session) {
+        return !session.second->writing() || session.second->waitingToPutBack();
+    });
+}
+
 bool EditSessionRegistry::anyWriting() const
 {
     for (const auto &[id, session] : m_sessions) {

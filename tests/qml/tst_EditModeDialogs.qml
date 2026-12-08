@@ -29,6 +29,8 @@ TestCase {
             property int pendingCount: 0
             property var pendingDescriptions: []
             property string writeLabel: ""
+            property string writeNotice: ""
+            property bool waitingToPutBack: false
             property int writeCurrent: 0
             property int writeTotal: 0
             property bool cancelRequested: false
@@ -151,6 +153,31 @@ TestCase {
         cancel.clicked();
         compare(session.calls[session.calls.length - 1], "cancelWrite");
         tryCompare(cancel, "enabled", false);
+        session.writing = false;
+        tryCompare(dialog, "opened", false);
+    }
+
+    // Another program has a library file open (#271): said in full in the
+    // warning's place, and gone again once the save carries on.
+    function test_writeProgressDialogSaysWhatItWaitsFor() {
+        const session = createTemporaryObject(sessionComponent, testCase);
+        const dialog = createTemporaryObject(writeProgressComponent, testCase, {session: session});
+        session.writing = true;
+        tryCompare(dialog, "opened", true);
+        const warning = findByObjectName(dialog, "stickWarning");
+        const cancel = findByObjectName(dialog, "cancelButton");
+        const usual = warning.text;
+        session.writeNotice = "Another program has m.db open. Seabass is putting USB Stick A3 back as it was and waits "
+            + "for that program. Do not remove the stick. If you close Seabass now, Undo Last Save is offered next time.";
+        session.waitingToPutBack = true;
+        compare(warning.text, session.writeNotice);
+        compare(cancel.enabled, false, "going back cannot be cancelled");
+        tryVerify(() => cancel.mapToItem(null, 0, 0).y >= warning.mapToItem(null, 0, warning.height).y, 5000,
+                  "Cancel stays under it");
+        session.writeNotice = "";
+        session.waitingToPutBack = false;
+        compare(warning.text, usual);
+        compare(cancel.enabled, true);
         session.writing = false;
         tryCompare(dialog, "opened", false);
     }

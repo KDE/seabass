@@ -43,6 +43,7 @@ public:
         return paths;
     }
 
+    std::vector<std::string> otherFilesReplaced() const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:

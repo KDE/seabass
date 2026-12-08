@@ -71,6 +71,12 @@ class LibraryEditSession : public QObject
     // is anything else. The Save button names playlists by it.
     Q_PROPERTY(int playlistsEdited READ playlistsEdited NOTIFY pendingChanged)
     Q_PROPERTY(QString writeLabel READ writeLabel NOTIFY writeProgressChanged)
+    // In place of the save's "do not remove your USB stick": what the save
+    // waits for while another program has a library file open (#271).
+    Q_PROPERTY(QString writeNotice READ writeNotice NOTIFY writeProgressChanged)
+    // That wait is the rollback's: there is nothing left to cancel, and
+    // the window may be closed.
+    Q_PROPERTY(bool waitingToPutBack READ waitingToPutBack NOTIFY writeProgressChanged)
     Q_PROPERTY(int writeCurrent READ writeCurrent NOTIFY writeProgressChanged)
     Q_PROPERTY(int writeTotal READ writeTotal NOTIFY writeProgressChanged)
     Q_PROPERTY(bool cancelRequested READ cancelRequested NOTIFY writeProgressChanged)
@@ -135,6 +141,8 @@ public:
     const std::vector<std::shared_ptr<PendingChange>> &pendingChanges() const { return m_changes; }
     int playlistsEdited() const;
     QString writeLabel() const { return m_writeLabel; }
+    QString writeNotice() const { return m_writeNotice; }
+    bool waitingToPutBack() const { return m_waitingToPutBack; }
     // The save running now waited while the stick was away, and the same
     // stick (verified by its hardware or filesystem identity) is back
     // where it was: the save carries on by itself (#229), so the "stick
@@ -353,6 +361,8 @@ private:
     QFutureWatcher<SaveLoopResult> m_watcher;
     application::CancellationToken m_writeCancel;
     QString m_writeLabel;
+    QString m_writeNotice;
+    bool m_waitingToPutBack = false;
     int m_writeCurrent = 0;
     int m_writeTotal = 0;
     bool m_cancelRequested = false;

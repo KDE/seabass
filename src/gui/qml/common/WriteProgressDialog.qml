@@ -47,7 +47,7 @@ SeabassDialog {
         Button {
             objectName: "cancelButton"
             text: dialog.hasSession && dialog.session.cancelRequested ? "Stopping after the current item..." : "Cancel"
-            enabled: dialog.hasSession && !dialog.session.cancelRequested
+            enabled: dialog.hasSession && !dialog.session.cancelRequested && dialog.session.waitingToPutBack !== true
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: dialog.session.cancelWrite()
         }
@@ -123,7 +123,9 @@ SeabassDialog {
         StickWriteWarning {
             objectName: "stickWarning"
             visible: true
-            text: "Do not remove your USB stick until this finishes."
+            // Or what the save waits for (writeNotice).
+            text: dialog.hasSession && dialog.session.writeNotice ? dialog.session.writeNotice
+                : "Do not remove your USB stick until this finishes."
         }
     }
 }

@@ -427,10 +427,36 @@ std::error_code injectedDirectorySyncFailure(const std::string &filePath)
     return failure(pathToUtf8(pathFromUtf8(filePath).parent_path()));
 }
 
+thread_local const WaitForOpenFiles *waitForOpenFiles = nullptr;
+
 enum class Refused { No, FileOpen, FileChanged };
 
 thread_local bool mayWait = true;
 thread_local Refused refused = Refused::No;
+
+}  // namespace
+
+// One wait under a WaitForOpenFiles, if there is one.
+struct OpenFilesWait
+{
+    const WaitForOpenFiles *policy = waitForOpenFiles;
+    bool asked = false;
+
+    bool goesOn(const std::string &path)
+    {
+        asked = policy != nullptr;
+        return asked && policy->m_keepWaiting(path);
+    }
+    ~OpenFilesWait()
+    {
+        if (asked) {
+            policy->m_over();
+        }
+    }
+};
+
+namespace
+{
 
 // What tells whether the file was written while a replace waited.
 struct FileLook
@@ -455,9 +481,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
                   const std::function<bool()> &stillFine = {})
 {
     refused = Refused::No;
-    const auto open = [&files] {
-        return std::any_of(files.begin(), files.end(), [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); });
-    };
+    OpenFilesWait longer;
     // A test's open file is refused here: elsewhere than on Windows the
     // attempt would work.
     const auto openForTesting = [&files] {
@@ -476,7 +500,8 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
             refused = Refused::No;
             return true;
         }
-        const bool isOpen = open();
+        const bool isOpen =
+            std::any_of(files.begin(), files.end(), [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); });
         if (!isOpen && !wasOpen && !first) {
             refused = Refused::No;
             return false;  // failed twice with the file free: something else
@@ -489,7 +514,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         if (!isOpen) {
             continue;  // let go just now, or never the reason: once more
         }
-        if (std::chrono::steady_clock::now() >= deadline) {
+        if (!longer.goesOn(pathToUtf8(files.front())) && std::chrono::steady_clock::now() >= deadline) {
             return false;
         }
         std::this_thread::sleep_for(pause);
@@ -518,6 +543,17 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
 void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure)
 {
     directorySyncFailureForTests() = std::move(failure);
+}
+
+WaitForOpenFiles::WaitForOpenFiles(std::function<bool(const std::string &path)> keepWaiting, std::function<void()> over)
+    : m_keepWaiting(std::move(keepWaiting)), m_over(std::move(over)), m_outer(waitForOpenFiles)
+{
+    waitForOpenFiles = this;
+}
+
+WaitForOpenFiles::~WaitForOpenFiles()
+{
+    waitForOpenFiles = m_outer;
 }
 
 void neverWaitOnThisThread()

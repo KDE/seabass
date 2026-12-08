@@ -205,6 +205,10 @@ public:
         return {};
     }
 
+    // Files it replaces without declaring them above: Undo Last Save's.
+    // The save waits for another program to close them before it starts.
+    virtual std::vector<std::string> otherFilesReplaced() const { return {}; }
+
     // What this change wrote onto the rekordbox side (see RekordboxWrite),
     // asked by the save loop after the commit for every change that
     // landed and was not skipped. Nothing by default: a change that writes

@@ -162,6 +162,9 @@ public:
         // while the task waited: nobody knows what happened to it in
         // between, so the task checks what it will touch before it writes.
         bool stickCameBack() const { return m_cameBack; }
+        // Since the wait ended Clear: the stick went, or the process is
+        // ending. Whatever the task waits for now, it waits no longer.
+        bool interrupted() const;
         void leave();
 
     private:
@@ -199,6 +202,12 @@ public:
         // when it is back and the task carries on.
         std::function<void()> onStickGone;
         std::function<void()> onStickBack;
+        // The files the task will replace, asked once no read is in the
+        // way and then every half second: a file another program has open,
+        // or nothing. The task waits while there is one (#271). Called on
+        // the waiting thread, as is `onFileHeld` when the answer changes.
+        std::function<std::string()> heldFile;
+        std::function<void(const std::string &file)> onFileHeld;
         // Called on the waiting thread, under the registry's lock, at the
         // moment the wait ends Clear: the task is no longer waiting from
         // here on. Must be quick and take no lock (an atomic store).
@@ -208,7 +217,8 @@ public:
     // Called on the task's own (worker) thread, never the GUI's: it may
     // wait for as long as a prefetch keeps a file of the stick open. Woken
     // by the prefetches' release, the task's cancel, the stick going and
-    // coming back, or the end of the process; never by a timer. A stick
+    // coming back, or the end of the process; a timer only asks
+    // heldFile. A stick
     // that goes away while the task waits drops its prefetches (a read
     // stuck on the dead device is waited for no more), and the task waits
     // for it to come back: the same stick (options.stickIdentity) at the
@@ -284,6 +294,7 @@ private:
         bool cameBack = false;   // went and came back
         bool elsewhere = false;  // went and came back at another place
         bool closed = false;     // the folder library was closed
+        bool lost = false;       // went or was closed since the wait ended Clear
     };
 
     void releaseTicket(std::uint64_t id);

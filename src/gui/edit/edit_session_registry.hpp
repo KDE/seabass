@@ -115,6 +115,9 @@ public:
     Q_INVOKABLE seabass::gui::LibraryEditSession *sessionFor(const QString &libraryId,
                                                              const QString &stickLabel = QString());
     Q_INVOKABLE bool hasSession(const QString &libraryId) const;
+    // Whether every write running now only waits for another program, to
+    // put a stick back as it was: the window may be closed then.
+    Q_INVOKABLE bool onlyWaitingToPutBack() const;
 
     // The last save's undo, kept per library once its session is dropped
     // (#79): a page left and another opened is a new session, and Undo

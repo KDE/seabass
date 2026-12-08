@@ -112,6 +112,11 @@ ApplicationWindow {
         if (window.quitting) {
             return;
         }
+        // A save that only waits for another program, to put the stick
+        // back, may be left: Undo Last Save is offered next time (#271).
+        if (EditSessionRegistry.anyWriting && EditSessionRegistry.onlyWaitingToPutBack()) {
+            return;
+        }
         if (EditSessionRegistry.anyWriting) {
             close.accepted = false;
             // Matching listening to a stick asks whether to stop. Tracks

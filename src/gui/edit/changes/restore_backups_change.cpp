@@ -31,6 +31,20 @@ QString RestoreBackupsChange::description() const
     return QStringLiteral("Undo the last save (%1 backup(s))").arg(m_backups.size());
 }
 
+std::vector<std::string> RestoreBackupsChange::otherFilesReplaced() const
+{
+    std::vector<std::string> files;
+    for (const UndoableBackup &backup : m_backups) {
+        infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
+        for (const application::BackupRecord &record : store.list()) {
+            if (record.id == backup.id.toStdString()) {
+                files.insert(files.end(), record.filePaths.begin(), record.filePaths.end());
+            }
+        }
+    }
+    return files;
+}
+
 ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 {
     QStringList missing;
