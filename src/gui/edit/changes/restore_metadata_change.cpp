@@ -22,6 +22,7 @@
 #include "gui/onelibrary_cue_writer_adapter.hpp"
 #include "gui/unread_cues_text.hpp"
 #include "infrastructure/rekordbox/cue_list_check.hpp"
+#include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -41,21 +42,34 @@ namespace
 
 constexpr const char *LogTag = "metadata-restore";
 
+// The cues for an Engine row, on rekordbox's timeline.
+std::vector<domain::CuePoint> cuesForEngine(const domain::MetadataRestoreProposal &proposal, const std::string &sourceId)
+{
+    return domain::withNamesAndColoursNow(proposal.cues, proposal.cuesNowOn("engine", sourceId), proposal.cuesToleranceMs);
+}
+
 // The proposal's cues at Engine's own positions (#50), put back with
 // writeEngineStoredCues(). Cues the store took in from Engine carry the
 // shift the Engine reader had added then (0 for ones stored before the
 // store recorded it); the Engine position is theirs minus that.
-std::vector<domain::CuePoint> cuesAsEngineStored(const domain::MetadataRestoreProposal &proposal)
+std::vector<domain::CuePoint> cuesAsEngineStored(const domain::MetadataRestoreProposal &proposal, const std::string &sourceId)
 {
-    std::vector<domain::CuePoint> cues = proposal.cues;
+    std::vector<domain::CuePoint> cues = cuesForEngine(proposal, sourceId);
     infrastructure::engine::shiftCuePositions(cues, -proposal.cuesEngineShiftMs.value_or(0.0));
     return cues;
 }
 
 // And for a rekordbox catalog.
-std::vector<domain::CuePoint> cuesForPioneer(const domain::MetadataRestoreProposal &proposal)
+std::vector<domain::CuePoint> cuesForPioneer(const domain::MetadataRestoreProposal &proposal, const std::string &format,
+                                             const std::string &sourceId)
 {
-    return infrastructure::engine::backedUpCuesForRekordbox(proposal.cues, proposal.cuesEngineShiftMs, proposal.stickTrack);
+    auto cues = infrastructure::engine::backedUpCuesForRekordbox(proposal.cues, proposal.cuesEngineShiftMs, proposal.stickTrack);
+    for (domain::CuePoint &cue : cues) {
+        if (infrastructure::engine::isEngineDefaultLabel(cue)) {
+            cue.comment.clear();
+        }
+    }
+    return domain::withNamesAndColoursNow(std::move(cues), proposal.cuesNowOn(format, sourceId), proposal.cuesToleranceMs);
 }
 
 // One format's writer for a whole save: the format's cue writer plus,
@@ -97,8 +111,9 @@ struct RestoreWriterContext
         const std::string dbRoot = session.writeRoot();
 
         if (format == "rekordbox") {
-            writer = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(
-                realRoot, sharedAnlzPathIndex(ctx, path));
+            auto files = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(realRoot, sharedAnlzPathIndex(ctx, path));
+            files->setNamesNewCues(true);
+            writer = std::move(files);
             // The two rekordbox formats are one library, so a cue
             // written to one and not the other leaves them disagreeing.
             // A database that is THERE and will not open is allowed to
@@ -130,6 +145,7 @@ struct RestoreWriterContext
                     // goes. See docs/metadata-backup-plan.md.
                     mirror = &sharedOneLibraryWriter(ctx, realRoot,
                                                       pathToUtf8(pathFromUtf8(realRoot).parent_path()));
+                    oneLibrary = mirror;
                 }
             }
         } else if (format == "engine") {
@@ -154,8 +170,8 @@ struct RestoreWriterContext
             auto adapter = std::make_unique<OneLibraryCueWriterAdapter>(
                 realRoot, std::unordered_map<std::string, std::string>{},
                 pathToUtf8(pathFromUtf8(realRoot).parent_path()));
-            adapter->useSharedWriter(
-                sharedOneLibraryWriter(ctx, realRoot, pathToUtf8(pathFromUtf8(realRoot).parent_path())));
+            oneLibrary = &sharedOneLibraryWriter(ctx, realRoot, pathToUtf8(pathFromUtf8(realRoot).parent_path()));
+            adapter->useSharedWriter(*oneLibrary);
             writer = std::move(adapter);
         }
     }
@@ -164,6 +180,8 @@ struct RestoreWriterContext
     std::unique_ptr<application::CueWriter> writer;
     // Owned by the save (SaveContext::shared), not by this context.
     infrastructure::onelibrary::OneLibraryCueWriter *mirror = nullptr;
+    // The mirror, or the writer of a track only OneLibrary lists.
+    infrastructure::onelibrary::OneLibraryCueWriter *oneLibrary = nullptr;
 };
 
 // Writes the rating and the comment, per format, and says in the log
@@ -506,7 +524,7 @@ std::vector<RekordboxWrite> RestoreMetadataChange::rekordboxWrites() const
     write.filePath = m_proposal.stickTrack.filePath;
     if (m_proposal.cuesOffered) {
         write.cues = domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), m_sourceId.toStdString()),
-                                                  cuesForPioneer(m_proposal), false);
+                                                  cuesForPioneer(m_proposal, m_format.toStdString(), m_sourceId.toStdString()), false);
     }
     if (m_proposal.ratingOffered && m_proposal.rating) {
         write.rating = *m_proposal.rating;
@@ -599,6 +617,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     // exists to protect.
     bool wroteIntoWriteRoot = false;
     if (m_proposal.cuesOffered) {
+        const infrastructure::onelibrary::NamesForNewCues names(writer.oneLibrary);
         auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(writer.writer.get());
         // A stored copy taken from Engine goes back where Engine had it:
         // the shift it was read with taken off, the positions written as
@@ -608,9 +627,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         // Otherwise on rekordbox's timeline: an Engine writer takes the
         // file's shift off (and the mark with it, when that is known).
         const bool asStored = engine && m_proposal.cuesEngineShiftMs;
-        std::vector<domain::CuePoint> cues = asStored ? cuesAsEngineStored(m_proposal)
-                                                   : engine ? m_proposal.cues
-                                                            : cuesForPioneer(m_proposal);
+        std::vector<domain::CuePoint> cues = asStored ? cuesAsEngineStored(m_proposal, sourceId)
+                                           : engine ? cuesForEngine(m_proposal, sourceId)
+                                                    : cuesForPioneer(m_proposal, m_format.toStdString(), sourceId);
         // The track's cues in the first second stay where they are.
         std::vector<domain::CuePoint> startCues =
             domain::startCuesOf(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));

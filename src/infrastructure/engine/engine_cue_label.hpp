@@ -34,4 +34,13 @@ inline std::string engineCueLabel(const std::string &comment)
     return label.substr(0, cut);
 }
 
+// "Cue 3" or "Loop 3" on pad 3: what Engine OS calls a cue nobody named
+// (the cue-offsets fixture, WHALESHARK2). No name to give rekordbox.
+inline bool isEngineDefaultLabel(const domain::CuePoint &cue)
+{
+    const std::string pad = std::to_string(cue.hotCueNumber);
+    const std::string name = domain::withoutTrailingNuls(cue.comment);
+    return cue.kind == domain::CuePoint::Kind::Hot && (name == "Cue " + pad || name == "Loop " + pad);
+}
+
 }  // namespace seabass::infrastructure::engine

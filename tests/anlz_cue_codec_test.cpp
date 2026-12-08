@@ -476,6 +476,16 @@ int main()
         std::cout << "case 14 (a cue entry declaring no length is refused) OK\n";
     }
 
+    // A new entry takes a colour id, with a name and without (#281).
+    for (const std::string name : {"", "Pause"}) {
+        RawHotCueEntry fresh;
+        fresh.timeMs = 1'000;
+        const auto back = AnlzCueCodec::decodeHotCues(
+            AnlzCueCodec::encodeHotCues({withColour(withComment(fresh, name), "3")}, CueListTypeMemory), CueListTypeMemory);
+        assert(back.size() == 1 && colourOf(back[0]) == "3" && commentOf(back[0]) == name);
+    }
+    std::cout << "case 15 (a new entry takes a colour id) OK\n";
+
     std::cout << "all cases passed\n";
     return 0;
 }

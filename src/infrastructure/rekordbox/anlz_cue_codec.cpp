@@ -374,6 +374,12 @@ RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &wanted)
 {
     const std::string colour = inUpperCase(wanted);
     std::string &raw = entry.rawBytes;
+    const bool id = !colour.empty() && colour.find_first_not_of("0123456789") == std::string::npos && colour.size() <= 3;
+    if (raw.empty()) {
+        // Encoded with the rest; an RGB is in `color` already.
+        entry.colourId = static_cast<uint8_t>(id ? std::stoi(colour) : 0);
+        return entry;
+    }
     if (colour == colourOf(entry) || raw.size() < NoCommentEntrySize) {
         return entry;
     }
@@ -393,7 +399,6 @@ RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &wanted)
         raw.resize(at);
         entry.color.reset();
     }
-    const bool id = !colour.empty() && colour.find_first_not_of("0123456789") == std::string::npos && colour.size() <= 3;
     raw[ColourIdAt] = static_cast<char>(id ? std::stoi(colour) : 0);
     std::string length;
     appendU32BE(length, static_cast<uint32_t>(raw.size()));
@@ -456,7 +461,7 @@ std::string AnlzCueCodec::encodeHotCues(const std::vector<RawHotCueEntry> &cues,
         entry += std::string(reinterpret_cast<const char *>(Pad3Template), 3);
         appendU32BE(entry, cue.timeMs);
         appendU32BE(entry, cue.isLoop ? cue.loopEndMs : NotALoopSentinel);
-        entry.push_back(static_cast<char>(0));  // color_id (legacy field; RGB below is authoritative when present)
+        entry.push_back(static_cast<char>(cue.colourId));  // 0 with an RGB below, which is authoritative
         entry.push_back(static_cast<char>(Pad7FirstByte));
         appendU16BE(entry, ++orderCounter);  // see confidence notes: shape-matched, not confirmed semantics
         entry += std::string(4, '\0');

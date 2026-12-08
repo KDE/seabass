@@ -683,7 +683,7 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                 if (wanted[k].color) {
                     entry = withColour(std::move(entry), cue.color);
                 }
-                if (m_givesLostNamesBack && isBareSeabassEntry(entry.rawBytes)) {
+                if ((m_givesLostNamesBack || m_namesNewCues) && isBareSeabassEntry(entry.rawBytes)) {
                     if (colourOf(entry).empty()) {
                         entry = withColour(std::move(entry), cue.color);
                     }
@@ -692,7 +692,7 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                     }
                 }
             }
-            if (m_writesCueNames) {
+            if (m_writesCueNames || (m_namesNewCues && !kept[k])) {
                 if (!hasComment(entry, cue.comment)) {
                     entry = withComment(std::move(entry), cue.comment);
                 }

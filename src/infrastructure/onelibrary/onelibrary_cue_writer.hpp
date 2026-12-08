@@ -376,6 +376,8 @@ public:
     bool writesCueNames() const { return m_writesCueNames; }
     // As RekordboxCueWriter::setGivesLostNamesBack().
     void setGivesLostNamesBack(bool on) { m_givesLostNamesBack = on; }
+    // As RekordboxCueWriter::setNamesNewCues().
+    void setNamesNewCues(bool on) { m_namesNewCues = on; }
 
     // Removes a track's row entirely, along with its dependent cue/
     // playlist-membership rows, for cleanup call sites that just
@@ -862,6 +864,7 @@ private:
     std::string m_anlzRoot;
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
+    bool m_namesNewCues = false;
     std::function<void(const std::string &file)> m_beforeCueFileWrite;
     std::function<void()> m_readBackHook;
     std::string m_dbPath;
@@ -873,6 +876,30 @@ private:
     // post-commit read-back that could not be made, in order.
     std::vector<std::string> m_unmadeReadBacks;
     std::function<void(const std::string &detail)> m_unmadeReadBackHandler;
+};
+
+// setNamesNewCues() on while it lives: a save shares its writer. Nothing for
+// a null one.
+class NamesForNewCues
+{
+public:
+    explicit NamesForNewCues(OneLibraryCueWriter *writer) : m_writer(writer)
+    {
+        if (m_writer) {
+            m_writer->setNamesNewCues(true);
+        }
+    }
+    ~NamesForNewCues()
+    {
+        if (m_writer) {
+            m_writer->setNamesNewCues(false);
+        }
+    }
+    NamesForNewCues(const NamesForNewCues &) = delete;
+    NamesForNewCues &operator=(const NamesForNewCues &) = delete;
+
+private:
+    OneLibraryCueWriter *m_writer;
 };
 
 }  // namespace seabass::infrastructure::onelibrary

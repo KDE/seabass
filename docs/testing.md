@@ -1042,7 +1042,7 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   picks the checks (the round runs W10 as a check of its own);
   `RIG_SCRATCH_STICK=1` with `RIG_EDITS_PARTS` naming W10, W11 or both
   runs them against a folder laid out as a stick, with no hardware.
-- `tools/rig-analysis.sh`: checks A1 to A9 and FB10 to FB12, issue #245, on a virtual stick
+- `tools/rig-analysis.sh`: checks A1 to A10 and FB10 to FB12, issue #245, on a virtual stick
   that `rig_analysis` lays out in a scratch folder from
   `tests/fixtures/testshark_t73`: no hardware and nobody needed. The cues
   (names, non-ASCII ones too, colours, loops, memory cues) are written into
@@ -1071,6 +1071,9 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   Restore brings them back. A cue moved, deleted or added in Engine after
   the review leaves that track's cues where they are, and so do Engine's
   cues that cannot be read: the save ends, and nothing is written over them.
+  A10 backs the metadata up after a Sync, empties rekordbox's cue lists and
+  restores: the cues come back with their names and colours, and one that
+  got another name since keeps it.
   `rig_backups` has the full stick backups, judged by restoring them: FB10,
   two other sticks' backups under this stick's name, and a write-protected
   and a linked backup; FB11, the stick pulled or exchanged during an
@@ -1078,7 +1081,7 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   it); FB12, an update that was killed. There a file on the virtual
   stick stands in for its UUID, and a pull is its folder renamed away.
   `RIG_ANALYSIS_PARTS` picks the checks. The same ones are the ctest cases
-  `rig_analysis_A1` to `_A9` and `rig_backups_FB10` to `_FB12`, labelled
+  `rig_analysis_A1` to `_A10` and `rig_backups_FB10` to `_FB12`, labelled
   `integration`.
 - `tools/rig-clones.sh`: the two-stick Backup USB Stick checks.
 - `tools/rig-interrupted-save.sh <stick> <device or ""> [shots] [baseline] [digests]`:

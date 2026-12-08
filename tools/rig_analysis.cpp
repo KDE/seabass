@@ -2,15 +2,15 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Release rig checks A1 to A6, A8 and A9 (#245): the analysis features and the DJ's
+// Release rig checks A1 to A10 (#245): the analysis features and the DJ's
 // cues, end to end, on a virtual stick (rig_virtual_stick.hpp). No stick,
 // no person.
 //
-//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8|A9
+//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A7|A8|A9|A10
 //
 // The stick is made in a scratch folder under TMPDIR and goes with the
 // process. tools/rig-analysis.sh runs them for the rig; ctest runs
-// them as rig_analysis_A1 to A6, A8 and A9, labelled "integration".
+// them as rig_analysis_A1 to A10, labelled "integration".
 //
 // A1  Analyse again on two playlists, saved; then Restore original
 //     analysis, saved, cue points moved back. After the first: every cue
@@ -60,6 +60,10 @@
 //     brings them back. A cue moved, deleted or added in Engine after the
 //     review: no cue of that track moves. Nor where Engine's cues cannot
 //     be read: the save ends, and their blobs stay byte for byte.
+// A10 Metadata Backup after a Sync, then rekordbox loses its cues: Restore
+//     Metadata brings them back with their names and colours. One still
+//     there keeps the name and colour the DJ gave it since, and a pad set
+//     on a player does not take the name the player made up.
 //
 // What is expected comes from the stick before the operation, or from the
 // audio this tool wrote, never from what Seabass wrote.
@@ -1585,6 +1589,31 @@ void makeCopies(const VirtualStick &stick, const StickTrack &track, const StickT
     }
 }
 
+// A stick whose Engine has rekordbox's cues, put there by Sync.
+VirtualStick syncedStickNamed(const fs::path &fixture, const std::string &name,
+                              std::vector<rig::DjCue> (*cuesOn)(const std::vector<std::uint32_t> &) = rig::djCues)
+{
+    const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / name, cuesOn);
+    App app(stick);
+    SyncController sync;
+    app.scan(sync);
+    sync.stageSelected();
+    need(app.write(false).empty(), "Sync copies rekordbox's cues to Engine");
+    need(waitUntil([&] { return !sync.busy(); }), "the scan after the save ends");
+    return stick;
+}
+
+// The app looks at the analysis files again after a while; here at once.
+void lookAgain(const VirtualStick &stick, int unreadTracks)
+{
+    auto &cache = LibraryCatalogCache::instance();
+    cache.invalidateWithOneLibraryMirror("rekordbox", pathToUtf8(stick.pioneer()));
+    cache.invalidate("engine", pathToUtf8(stick.engine()));
+    const auto rows = cache.tracksFor("rekordbox", pathToUtf8(stick.pioneer()), application::NullProgressReporter::instance());
+    need(std::count_if(rows.begin(), rows.end(), [](const domain::Track &row) { return row.cuesDamaged; }) == unreadTracks,
+         std::to_string(unreadTracks) + " track(s) with cues that cannot be read");
+}
+
 void damagedCueLists(Check &check, const fs::path &fixture)
 {
     const StickTrack track = orderTracks().front();
@@ -1781,25 +1810,7 @@ void damagedCueLists(Check &check, const fs::path &fixture)
 
     // Metadata Backup and Restore. A stick whose Engine has rekordbox's cues.
     const StickTrack other = orderTracks().at(1);
-    const auto syncedStick = [&](const std::string &name) {
-        const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / name);
-        App app(stick);
-        SyncController sync;
-        app.scan(sync);
-        sync.stageSelected();
-        need(app.write(false).empty(), "Sync copies rekordbox's cues to Engine");
-        need(waitUntil([&] { return !sync.busy(); }), "the scan after the save ends");
-        return stick;
-    };
-    // The app looks at the analysis files again after a while; here at once.
-    const auto lookAgain = [](const VirtualStick &stick, int unreadTracks) {
-        auto &cache = LibraryCatalogCache::instance();
-        cache.invalidateWithOneLibraryMirror("rekordbox", pathToUtf8(stick.pioneer()));
-        cache.invalidate("engine", pathToUtf8(stick.engine()));
-        const auto rows = cache.tracksFor("rekordbox", pathToUtf8(stick.pioneer()), application::NullProgressReporter::instance());
-        need(std::count_if(rows.begin(), rows.end(), [](const domain::Track &row) { return row.cuesDamaged; }) == unreadTracks,
-             std::to_string(unreadTracks) + " track(s) with cues that cannot be read");
-    };
+    const auto syncedStick = [&](const std::string &name) { return syncedStickNamed(fixture, name); };
     const auto damageExt = [](const VirtualStick &stick, const StickTrack &which) {
         rig::writeFile(stick.anlz(which, "EXT"), withDamagedEntry(rig::readFile(stick.anlz(which, "EXT")), "PCO2 hot"));
     };
@@ -2323,6 +2334,114 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
     check.is("engine-cues-damaged:analysing-again-leaves-them-out", app.session->pendingCount() == 0);
 }
 
+// ---- A10 ---------------------------------------------------------------------------
+
+// A PCO2 entry's name, colour id and RGB, as its bytes have them. Not the
+// palette code before the RGB, which only rekordbox knows.
+std::string wordsOf(const rig::CueEntry &cue)
+{
+    const std::string &raw = cue.bytes;
+    const std::size_t name = rig::getBE(raw, 40);
+    const std::size_t colour = 44 + name + 1;
+    return "name " + hex(raw.substr(44, name)) + " colour id " + hex(raw.substr(28, 1)) + " RGB "
+        + (raw.size() >= colour + 3 ? hex(raw.substr(colour, 3)) : std::string("none"));
+}
+
+std::vector<rig::CueEntry> modernCues(const VirtualStick &stick, const StickTrack &track)
+{
+    auto cues = rig::cueEntries(rig::readFile(stick.anlz(track, "EXT")));
+    std::erase_if(cues, [](const rig::CueEntry &cue) { return cue.list.rfind("PCO2", 0) != 0; });
+    return cues;
+}
+
+void setRekordboxCues(const VirtualStick &stick, const StickTrack &track, const std::vector<rig::DjCue> &cues)
+{
+    for (const bool ext : {false, true}) {
+        const fs::path file = stick.anlz(track, ext ? "EXT" : "DAT");
+        rig::writeFile(file, rig::withCues(rig::readFile(file), cues, ext));
+    }
+}
+
+void restoreEverything(const VirtualStick &stick)
+{
+    App app(stick);
+    MetadataRestoreController page;
+    page.scan(app.pioneer);
+    need(waitUntil([&] { return !page.busy(); }) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
+    page.stageAll();
+    for (const auto &proposal : page.proposals()->proposals()) {
+        std::cout << "  " << proposal.stickTrack.title << ": " << restoreSummaryFor(proposal, 1, false).toStdString() << std::endl;
+    }
+    need(page.stagedCount() > 0, "something is offered");
+    const std::string said = app.write(false);
+    need(said.empty(), "the save: " + said);
+}
+
+// rekordbox loses B07's cues and all but two of B08's. The DJ names and
+// colours one anew, and takes the colour off the other. Engine has a pad only a player set, on B07.
+void metadataComesBack(Check &check, const fs::path &fixture)
+{
+    const StickTrack lost = orderTracks().at(0);
+    const StickTrack typed = orderTracks().at(1);
+    constexpr std::uint32_t PlayersPad = 7;
+    const VirtualStick stick = syncedStickNamed(fixture, "metadata");
+    {
+        auto database = djinterop::engine::load_database(pathToUtf8(stick.engine()));
+        auto row = database.track_by_id(lost.engineId);
+        auto cues = row->hot_cues();
+        need(!cues.at(PlayersPad - 1) && !row->loops().at(PlayersPad - 1), "pad 7 is free in Engine");
+        cues.at(PlayersPad - 1) = djinterop::hot_cue{"Cue 7", 661500.0, djinterop::pad_color{1, 2, 3, 255}};
+        row->set_hot_cues(cues);
+    }
+    lookAgain(stick, 0);
+    const std::map<std::string, std::vector<rig::CueEntry>> before{{lost.name, modernCues(stick, lost)},
+                                                                   {typed.name, modernCues(stick, typed)}};
+    backUpMetadata(stick, QStringLiteral("ONE"));
+
+    setRekordboxCues(stick, lost, {});
+    const auto typedCues = rig::djCues(rig::beatsOf(rig::readFile(stick.anlz(typed, "DAT"))));
+    rig::DjCue renamed = typedCues.front();
+    renamed.name = u"Getippt";
+    renamed.rgb = 0x123456;
+    const auto coloured = std::find_if(typedCues.begin(), typedCues.end(), [&](const rig::DjCue &cue) {
+        return cue.pad != 0 && cue.pad != renamed.pad && cue.rgb != 0;
+    });
+    need(renamed.pad != 0 && coloured != typedCues.end(), "B08 has two coloured pads");
+    rig::DjCue plain = *coloured;
+    plain.name = u"Ohne Farbe";
+    plain.noColour = true;
+    setRekordboxCues(stick, typed, {renamed, plain});
+    std::map<std::uint32_t, std::string> typedWords;
+    for (const rig::CueEntry &cue : modernCues(stick, typed)) {
+        typedWords[cue.pad] = wordsOf(cue);
+    }
+    lookAgain(stick, 0);
+    restoreEverything(stick);
+
+    Problems words;
+    Problems typedSince;
+    for (const StickTrack &track : {lost, typed}) {
+        const auto now = modernCues(stick, track);
+        for (const rig::CueEntry &cue : before.at(track.name)) {
+            const auto it = std::find_if(now.begin(), now.end(), [&](const rig::CueEntry &other) {
+                return padOf(other) == padOf(cue) && placeOf(other) == placeOf(cue);
+            });
+            const std::string name = track.name + " " + padOf(cue);
+            const bool isTyped = track.name == typed.name && typedWords.count(cue.pad);
+            const std::string wanted = isTyped ? typedWords.at(cue.pad) : wordsOf(cue);
+            const std::string is = it == now.end() ? "gone" : wordsOf(*it);
+            if (is != wanted) {
+                (isTyped ? typedSince : words).push_back(name + " was " + wanted + ", is " + is);
+            }
+        }
+    }
+    check.none("names-and-colours-back", words);
+    check.none("a-name-typed-since-stays", typedSince);
+    const auto now = modernCues(stick, lost);
+    const auto players = std::find_if(now.begin(), now.end(), [](const rig::CueEntry &cue) { return cue.pad == PlayersPad; });
+    check.is("no-name-the-player-made-up", players != now.end() && rig::getBE(players->bytes, 40) == 0);
+}
+
 int run(const std::string &id, const fs::path &fixture)
 {
     std::vector<std::string> names;
@@ -2390,6 +2509,9 @@ int run(const std::string &id, const fs::path &fixture)
             cueOneLibraryLacks(check, fixture);
             damagedEngineCues(check, fixture);
         };
+    } else if (id == "A10") {
+        names = {"names-and-colours-back", "a-name-typed-since-stays", "no-name-the-player-made-up"};
+        body = [&](Check &check) { metadataComesBack(check, fixture); };
     } else {
         std::cerr << "no check is called " << id << "\n";
         return 2;
@@ -2403,7 +2525,7 @@ int main(int argc, char **argv)
 {
     tests::assumeNothingElseRunning();
     if (argc != 3) {
-        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A7|A8|A9\n";
+        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A7|A8|A9|A10\n";
         return 2;
     }
     const std::string first = argv[1];

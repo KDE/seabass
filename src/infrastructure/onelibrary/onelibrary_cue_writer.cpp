@@ -903,6 +903,7 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
         rekordbox::RekordboxCueWriter fileWriter(m_anlzRoot);
         fileWriter.setWritesCueNames(m_writesCueNames);
         fileWriter.setGivesLostNamesBack(m_givesLostNamesBack);
+        fileWriter.setNamesNewCues(m_namesNewCues);
         for (const std::string &analysisFile : analysisFilesOf(db, contentIds, hasAnalysisPathColumn(db))) {
             std::error_code ec;
             if (!fs::is_regular_file(pathFromUtf8(rekordbox::extAnlzPath(m_anlzRoot, analysisFile)), ec)) {

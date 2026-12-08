@@ -694,6 +694,36 @@ int main()
         std::cout << "case cancel-unit (a cancel finishes a track's restore staged apart, and nothing else) OK\n";
     }
 
+    // Case looks: a cue still there keeps its name in the cue table too
+    // (#281); a new one gets the backup's.
+    {
+        Fixture fixture = freshFixture("keeps_names");
+        MetadataRestoreProposal proposal = proposalFor(fixture);
+        proposal.stickTrack.cues = {CuePoint{CuePoint::Kind::Hot, 1, 5010.0, "", "typed since"},
+                                    CuePoint{CuePoint::Kind::Hot, 2, 9000.0, "", ""}};
+        {
+            OneLibraryCueWriter writer(pathToUtf8(fixture.pioneerRoot));
+            writer.writeCuesForPath(fixture.filePath, proposal.stickTrack.cues);
+        }
+        proposal.cuesOffered = true;
+        proposal.cuesToleranceMs = 60.0;
+        proposal.cues = {CuePoint{CuePoint::Kind::Hot, 1, 5000.0, "#FF0000", "old"},
+                         CuePoint{CuePoint::Kind::Hot, 2, 9000.0, "#FF0000", "name taken off since"},
+                         CuePoint{CuePoint::Kind::Hot, 3, 20000.0, "#FF0000", "lost"}};
+        applyChange(fixture, proposal);
+        SqlCipherLibrary lib;
+        const std::string path = OneLibraryCueWriter::dbPathFor(pathToUtf8(fixture.pioneerRoot));
+        SqlCipherDb db(lib, path, /*readOnly=*/true);
+        db.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(path));
+        SqlCipherStatement stmt(db, "SELECT ifnull(cueComment, '') FROM cue WHERE content_id = 1 ORDER BY kind");
+        std::vector<std::string> names;
+        while (stmt.step()) {
+            names.push_back(stmt.columnText(0));
+        }
+        assert((names == std::vector<std::string>{"typed since", "", "lost"}));
+        std::cout << "case looks (a cue still there keeps its name in the cue table) OK\n";
+    }
+
     std::cout << "restore_metadata_change_test: all cases passed\n";
     return 0;
 }

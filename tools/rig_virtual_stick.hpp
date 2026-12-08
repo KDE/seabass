@@ -310,6 +310,7 @@ struct DjCue
     std::uint8_t colourId = 0;  // a memory cue's
     std::uint8_t colourCode = 0;
     std::uint32_t rgb = 0;
+    bool noColour = false;  // the entry ends with the name
 };
 
 // Between two beats, where no grid takes it: Analyse again leaves it.
@@ -369,7 +370,7 @@ inline std::string modernEntry(const DjCue &cue)
         }
         addBE(body, 0, 2);
     }
-    if (cue.pad) {
+    if (cue.pad && !cue.noColour) {
         addBE(body, (std::uint32_t{cue.colourCode} << 24) | cue.rgb);
         // Where the cue is in the file, as rekordbox has it for a FLAC
         // (sample, file offset, block size). It stays with a cue that

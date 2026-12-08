@@ -42,6 +42,8 @@ struct RawHotCueEntry
     // entry's comment; empty, none. An entry with stored bytes takes a
     // name through withComment().
     std::string comment;
+    // And its colour id, for one with no RGB; 0, none.
+    uint8_t colourId = 0;
 };
 
 // A cue name as an entry's comment stores it: UTF-16BE with one NUL
@@ -78,7 +80,8 @@ std::string commentOf(const RawHotCueEntry &entry);
 std::string colourOf(const RawHotCueEntry &entry);
 
 // `entry` in `colour` (spelled as colourOf() gives it), every other byte
-// kept: the name, the loop's length in beats, what follows the colour.
+// kept: the name, the loop's length in beats, what follows the colour. One
+// without stored bytes takes a colour id for its fresh encoding.
 RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &colour);
 
 // Whether an entry's stored bytes are the ones encodeHotCues() gives a

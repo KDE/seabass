@@ -5,6 +5,8 @@
 #include "domain/metadata_restore.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <tuple>
 #include <iterator>
 #include <map>
 #include <set>
@@ -29,6 +31,38 @@ bool rekordboxHasReadableCues(const Track &track)
 }
 
 }  // namespace
+
+std::vector<CuePoint> withNamesAndColoursNow(std::vector<CuePoint> cues, const std::vector<CuePoint> &now, double toleranceMs)
+{
+    // The nearest pairs first: two memory cues can be within the tolerance.
+    std::vector<std::tuple<double, std::size_t, std::size_t>> pairs;
+    for (std::size_t i = 0; i < cues.size(); ++i) {
+        for (std::size_t j = 0; j < now.size(); ++j) {
+            if (now[j].kind == cues[i].kind
+                && (cues[i].kind != CuePoint::Kind::Hot || now[j].hotCueNumber == cues[i].hotCueNumber)
+                && sameCuePlace(now[j], cues[i], toleranceMs)) {
+                pairs.emplace_back(std::abs(now[j].positionMs - cues[i].positionMs), i, j);
+            }
+        }
+    }
+    std::sort(pairs.begin(), pairs.end());
+    std::vector<bool> done(cues.size(), false);
+    std::vector<bool> used(now.size(), false);
+    for (const auto &[apart, i, j] : pairs) {
+        if (done[i] || used[j]) {
+            continue;
+        }
+        done[i] = used[j] = true;
+        const bool lost = now[j].bareSeabassEntry;
+        if (!lost || !withoutTrailingNuls(now[j].comment).empty()) {
+            cues[i].comment = now[j].comment;
+        }
+        if (!lost || !now[j].color.empty()) {
+            cues[i].color = now[j].color;
+        }
+    }
+    return cues;
+}
 
 bool RestoreAnalysisOffer::bringsCueFile(const std::string &analyzePath) const
 {

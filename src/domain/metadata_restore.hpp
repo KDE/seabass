@@ -72,6 +72,12 @@ struct RestoreAnalysisOffer
 //
 // Each field group is decided separately, so a track whose cues conflict
 // can still be given the comment it never had.
+// `cues`, each one that is in `now` too (kind, pad and place) with the name
+// and colour it has there, none included: they may be newer than the
+// backup's (#281). Only what went with a write of Seabass's own
+// (CuePoint::bareSeabassEntry) is taken from `cues`.
+std::vector<CuePoint> withNamesAndColoursNow(std::vector<CuePoint> cues, const std::vector<CuePoint> &now, double toleranceMs);
+
 struct MetadataRestoreProposal
 {
     Track stickTrack;

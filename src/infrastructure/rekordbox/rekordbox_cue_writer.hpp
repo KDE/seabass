@@ -166,6 +166,12 @@ public:
     // entry as with both off. For Restore original analysis (#239).
     void setGivesLostNamesBack(bool on) { m_givesLostNamesBack = on; }
 
+    // On: a new entry gets the list's name and its exact colour, a colour
+    // id included; one Seabass encoded without a name gets them as with
+    // setGivesLostNamesBack(). Any other keeps its name. For a list of the
+    // DJ's own cues from elsewhere: a backup, another copy (#281).
+    void setNamesNewCues(bool on) { m_namesNewCues = on; }
+
 private:
     std::optional<std::string> analyzePathFor(uint32_t trackId) const;
 
@@ -173,6 +179,7 @@ private:
     const AnlzPathIndex *m_pathIndex = nullptr;
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
+    bool m_namesNewCues = false;
 };
 
 // The bytes of a .DAT with `cues`, its .EXT's, in its legacy lists: hot cues

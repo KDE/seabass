@@ -761,5 +761,27 @@ int main()
         std::cout << "case gone (a library that lost its cue file costs no newer cue elsewhere) OK\n";
     }
 
+    // ---- case looks: a cue still there keeps its name and colour (#281) ---
+    {
+        const auto look = [](CuePoint cue, const char *colour, const char *name, bool bare = false) {
+            cue.color = colour;
+            cue.comment = name;
+            cue.bareSeabassEntry = bare;
+            return cue;
+        };
+        const std::vector<CuePoint> backup = {look(hotCue(1, 5000.0), "#FF0000", "old"), look(hotCue(2, 9000.0), "#FF0000", "old"),
+                                              look(hotCue(3, 12000.0), "#FF0000", "old"), look(hotCue(4, 15000.0), "#FF0000", "old")};
+        const std::vector<CuePoint> now = {look(hotCue(1, 5100.0), "#00FF00", "new"), look(hotCue(2, 9000.0), "", ""),
+                                           look(hotCue(3, 12000.0), "", "", true)};
+        const auto out = seabass::domain::withNamesAndColoursNow(backup, now, 200.0);
+        const auto is = [&](std::size_t i, const char *colour, const char *name) {
+            return out[i].color == colour && out[i].comment == name && out[i].positionMs == backup[i].positionMs;
+        };
+        assert(out.size() == 4 && is(0, "#00FF00", "new") && is(1, "", ""));
+        assert(is(2, "#FF0000", "old") && "lost in a write of Seabass's own");
+        assert(is(3, "#FF0000", "old") && "gone from the stick");
+        std::cout << "case looks (a cue still there keeps its name and colour) OK\n";
+    }
+
     return 0;
 }
