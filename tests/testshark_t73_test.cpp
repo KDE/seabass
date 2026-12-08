@@ -1577,7 +1577,7 @@ void testAnalysisGridsOnly()
     // And the part switched off, said (#178).
     assert(run.summary.value("notes").toString()
            == QStringLiteral("Analysis left alone: 3 tracks left for the player to analyse, one track whose beat "
-                             "grid or waveform on Engine differs from rekordbox's, a conflict for you to answer. "
+                             "grid or waveform on Engine differs from rekordbox's, a conflict for you to answer.\n"
                              "4 tracks were written to Engine without rekordbox's waveform, because copying "
                              "waveforms is off in Preferences, under Cues & Grids."));
     std::cout << "analysis grids only: B01 asked and left, the 3 new rows left for the player OK\n";
