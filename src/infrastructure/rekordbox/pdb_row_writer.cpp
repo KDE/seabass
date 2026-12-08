@@ -4842,8 +4842,12 @@ bool PdbRowWriter::commit()
     }
 
     if (!writeFileDurablyAtomic(m_pdbPath, m_buffer)) {
-        m_commitRefusal = "export.pdb could not be written to the stick (writing the new copy beside it, or putting "
-                          "it in the old one's place, failed); the file on the stick is as it was";
+        // export.pdb or exportExt.pdb, by its name when it is the open one.
+        const std::string note = lastReplaceNote();
+        m_commitRefusal = note.empty()
+            ? "export.pdb could not be written to the stick (writing the new copy beside it, or putting "
+              "it in the old one's place, failed); the file on the stick is as it was"
+            : pathToUtf8(pathFromUtf8(m_pdbPath).filename()) + " could not be written to the stick" + note;
         return false;
     }
     WorkCounters::instance().notePdbWriterCommit();

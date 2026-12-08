@@ -37,6 +37,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -282,6 +283,70 @@ int main()
             foundOpen = infrastructure::lastReplaceFoundFileOpen();
         }).join();
         check(!written && foundOpen && Clock::now() - started < 2s, "the GUI thread does not wait");
+    }
+    {
+        // The real writer of export.pdb, which replaces it itself.
+        const Stick stick("pdb_for_good");
+        fs::copy_file(fs::path(SEABASS_SOURCE_DIR) / "tests/fixtures/anonymized_library/rekordbox/rekordbox/export.pdb",
+                      stick.pdb, fs::copy_options::overwrite_existing);
+        const std::string bytes = read(stick.pdb);
+        infrastructure::rekordbox::PdbRowWriter writer(pathToUtf8(stick.pdb));
+        bool edited = false;
+        for (uint32_t id = 1; id < 5000 && !edited; ++id) {
+            std::string refusal;
+            edited = writer.setTrackComment(id, "open", &refusal);
+        }
+        check(edited, "a comment is changed in export.pdb");
+        const OpenElsewhere open(stick.pdb, ForGood);
+        check(!writer.commit() && writer.commitRefusal().find("export.pdb") != std::string::npos
+                  && writer.commitRefusal().find("another program has it open") != std::string::npos,
+              "export.pdb open for good is named: " + writer.commitRefusal());
+        check(read(stick.pdb) == bytes, "and left as it was");
+    }
+    {
+        // Written by the other program while Seabass waits for it.
+        const Stick stick("changed");
+        std::atomic<int> asked{0};
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path != pathToUtf8(stick.db) || ++asked > 6) {
+                return false;
+            }
+            if (asked == 4) {
+                write(stick.db, "theirs");
+            }
+            return true;
+        };
+        check(!infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "ours") && read(stick.db) == "theirs"
+                  && infrastructure::lastReplaceNote().find("changed it") != std::string::npos,
+              "a file changed meanwhile is not replaced" + infrastructure::lastReplaceNote());
+        asked = 0;
+        write(stick.db, stick.dbBefore);
+        check(infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "ours", infrastructure::WhenOpen::WaitAndReplace)
+                  && read(stick.db) == "ours",
+              "a rollback replaces it all the same");
+        infrastructure::fileIsOpenForTesting() = nullptr;
+    }
+    {
+        const Stick stick("cache");
+        const OpenElsewhere open(stick.db, ForGood);
+        const auto started = Clock::now();
+        check(!infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "data", infrastructure::WhenOpen::Fail)
+                  && Clock::now() - started < 2s,
+              "a cache is not waited for");
+    }
+    {
+        // A cover the failed change created, with a virus scanner on it.
+        const Stick stick("created");
+        const fs::path cover = stick.pioneer / "cover.jpg";
+        std::unique_ptr<OpenElsewhere> open;
+        const SaveLoopResult result =
+            stick.save({std::make_shared<ScriptedChange>("cover", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &ctx) {
+                ctx.protectForThisChange(pathToUtf8(cover));
+                write(cover, "cover");
+                open = std::make_unique<OpenElsewhere>(cover, 700ms);
+                return ChangeOutcome::failure("refused on purpose");
+            })});
+        check(result.rolledBack && !fs::exists(cover), "a rollback waits to remove a file: " + result.error.toStdString());
     }
     std::cout << (failures == 0 ? "all passed\n" : "FAILED\n");
     return failures == 0 ? 0 : 1;

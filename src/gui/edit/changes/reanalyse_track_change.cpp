@@ -1857,7 +1857,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             if (m.twoExIsNew) {
                 if (!infrastructure::writeFileDurablyAtomic(m.paths[2], files.twoEx->toBytes())) {
                     return ChangeOutcome::failure(
-                        QStringLiteral("Could not write the analysis file %1.").arg(QString::fromStdString(m.paths[2])));
+                        QStringLiteral("Could not write the analysis file %1%2.")
+                            .arg(QString::fromStdString(m.paths[2]),
+                                 QString::fromStdString(infrastructure::lastReplaceNote())));
                 }
             } else {
                 files.twoEx->writeRaw(m.paths[2]);

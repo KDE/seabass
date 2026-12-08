@@ -1221,7 +1221,7 @@ void LibdjinteropEngineCueWriter::putOverviewFile(const std::string &relative, c
         }
         std::filesystem::create_directories(path.parent_path());
         if (!writeFileDurablyAtomic(pathToUtf8(path), *bytes)) {
-            throw std::runtime_error("could not write the overview file " + pathToUtf8(path));
+            throw std::runtime_error("could not write the overview file " + pathToUtf8(path) + lastReplaceNote());
         }
         return;
     }

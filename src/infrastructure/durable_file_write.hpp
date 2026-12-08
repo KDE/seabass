@@ -31,26 +31,43 @@ namespace seabass::infrastructure
 //
 // Windows refuses to replace a file somebody has open (a virus scanner,
 // Explorer, a read of our own). There the replace is tried again for
-// ReplaceRetryFor, except on a thread that called neverWaitOnThisThread()
-// (#271).
-bool writeFileDurablyAtomic(const std::string &path, const std::string &data);
+// ReplaceRetryFor (#271), see WhenOpen and neverWaitOnThisThread().
+enum class WhenOpen {
+    // Try again, and stop when the file was changed meanwhile: the new
+    // content was made from what it held before.
+    Wait,
+    // Try again, and replace it whatever it holds by then: a rollback.
+    WaitAndReplace,
+    // Fail at once: a cache, which is not worth holding anything up for.
+    Fail,
+};
+bool writeFileDurablyAtomic(const std::string &path, const std::string &data, WhenOpen whenOpen = WhenOpen::Wait);
 
 constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 
-// The GUI thread says this of itself once: a refused replace fails there
-// at once.
+// The GUI thread says this of itself once: nothing is tried again there.
 void neverWaitOnThisThread();
 bool mayWaitOnThisThread();
 
-// After a write above returned false on this thread: whether the file was
-// still open somewhere when it gave up, as against any other failure.
+// Whether somebody has `path` open, so that it cannot be replaced, moved
+// or removed now. Windows only; false elsewhere, for a file that is not
+// there, and for one this user may not open.
+bool fileIsHeldOpen(const std::string &path);
+
+// `attempt` (to move or remove `path`), again for ReplaceRetryFor while it
+// fails and somebody has the file open. Returns its last answer.
+bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt);
+
+// After a write or an attempt above returned false on this thread: whether
+// that was because of another program, which had the file open to the end
+// or changed it while Seabass waited.
 bool lastReplaceFoundFileOpen();
-// " (another program has it open)" then, and nothing otherwise: for the
-// end of a message that names the file.
+// " (another program has it open)", or that it changed it; nothing for any
+// other failure. For the end of a message that names the file.
 std::string lastReplaceNote();
 
-// For tests: asked before every replace, with the file to be replaced.
-// True refuses it as Windows refuses an open file.
+// For tests: whether somebody has the file open. It is then refused as
+// Windows refuses it.
 std::function<bool(const std::string &path)> &fileIsOpenForTesting();
 
 // writeFileDurablyAtomic() without its last step: the file is written,
@@ -167,7 +184,8 @@ bool appendToFileDurably(const std::string &path, const std::string &data);
 // audio) are small enough that holding the whole thing in memory isn't
 // a concern. Returns false, leaving targetPath untouched, if sourcePath
 // can't be read.
-bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &targetPath);
+bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &targetPath,
+                           WhenOpen whenOpen = WhenOpen::Wait);
 
 // The second half of the durable-rename pattern on its own: fsync the
 // directory that contains `filePath`, so a rename/create/unlink of that

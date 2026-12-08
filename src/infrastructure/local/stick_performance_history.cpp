@@ -115,7 +115,7 @@ void StickPerformanceHistory::writeAll(const std::vector<StickPerformanceRecord>
     // Temp file, fsync, rename: a crash or a full disk mid-write leaves
     // the previous file intact rather than an empty one, like every
     // other store under infrastructure/local.
-    if (!infrastructure::writeFileDurablyAtomic(pathToUtf8(m_path), out.str())) {
+    if (!infrastructure::writeFileDurablyAtomic(pathToUtf8(m_path), out.str(), infrastructure::WhenOpen::Fail)) {
         throw std::runtime_error("could not write " + pathToUtf8(m_path));
     }
 }

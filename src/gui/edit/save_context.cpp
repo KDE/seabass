@@ -922,10 +922,14 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
                                  .arg(static_cast<qulonglong>(it->sizeBytes));
         } else {
             std::error_code moveEc;
-            fs::rename(to, from, moveEc);
-            if (moveEc) {
-                error = QStringLiteral("could not move %1 back to %2: %3")
-                            .arg(pathToQString(to), pathToQString(from), QString::fromStdString(moveEc.message()));
+            if (!infrastructure::retryWhileOpen(it->to, [&] {
+                    fs::rename(to, from, moveEc);
+                    return !moveEc;
+                })) {
+                error = QStringLiteral("could not move %1 back to %2%3: %4")
+                            .arg(pathToQString(to), pathToQString(from),
+                                 QString::fromStdString(infrastructure::lastReplaceNote()),
+                                 QString::fromStdString(moveEc.message()));
             } else {
                 ++putBack;
                 continue;
@@ -1187,6 +1191,10 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
         return !infrastructure::paths::isInCueOriginsDir(pathFromUtf8(checkpoint->original));
     });
     for (const Checkpoint *it : order) {
+        // A cue that is still moved keeps its record of where it was.
+        if (!notPutBack.empty() && infrastructure::paths::isInCueOriginsDir(pathFromUtf8(it->original))) {
+            continue;
+        }
         try {
             std::error_code ec;
             if (it->copy.empty()) {
@@ -1226,8 +1234,11 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 }
                 if (stillThere) {
                     std::string failure;
-                    if (!infrastructure::removeEntry(pathFromUtf8(it->original), failure)) {
-                        throw std::runtime_error("could not remove " + it->original + ": " + failure);
+                    if (!infrastructure::retryWhileOpen(it->original, [&] {
+                            return infrastructure::removeEntry(pathFromUtf8(it->original), failure);
+                        })) {
+                        throw std::runtime_error("could not remove " + it->original + infrastructure::lastReplaceNote()
+                                                 + ": " + failure);
                     }
                     ++putBackCount;
                 }
@@ -1238,7 +1249,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             if (fs::exists(pathFromUtf8(it->original), ec) && sameBytes(it->copy, it->original)) {
                 continue;
             }
-            if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original)) {
+            if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original, infrastructure::WhenOpen::WaitAndReplace)) {
                 throw std::runtime_error("could not put back " + it->original
                                          + infrastructure::lastReplaceNote());
             }

@@ -5405,6 +5405,7 @@ if(TARGET seabass_edit)
     add_executable(open_file_replace_test tests/open_file_replace_test.cpp)
     target_include_directories(open_file_replace_test PRIVATE src tests)
     target_link_libraries(open_file_replace_test PRIVATE seabass_edit Qt6::Core)
+    target_compile_definitions(open_file_replace_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME open_file_replace_test COMMAND open_file_replace_test)
 
     add_executable(edit_session_decline_wiring_test tests/edit_session_decline_wiring_test.cpp)

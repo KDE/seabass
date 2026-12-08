@@ -280,7 +280,7 @@ bool CachedAudioContentProbe::save()
     // every save fails silently on a stick Seabass has not written to.
     std::error_code dirEc;
     std::filesystem::create_directories(m_cachePath.parent_path(), dirEc);
-    if (!writeFileDurablyAtomic(pathToUtf8(m_cachePath), out)) {
+    if (!writeFileDurablyAtomic(pathToUtf8(m_cachePath), out, WhenOpen::Fail)) {
         return false;
     }
     m_dirty = false;

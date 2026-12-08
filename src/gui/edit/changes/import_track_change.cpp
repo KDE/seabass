@@ -926,7 +926,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             declareCreated(path);
             fs::create_directories(file.parent_path());
             if (!infrastructure::writeFileDurablyAtomic(path, *bytes)) {
-                throw std::runtime_error("could not write the cover " + path);
+                throw std::runtime_error("could not write the cover " + path + infrastructure::lastReplaceNote());
             }
         }
     };
@@ -1122,7 +1122,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 fs::create_directories(file.parent_path());
                 if (!infrastructure::writeFileDurablyAtomic(path, *bytes)) {
                     return ChangeOutcome::failure(
-                        QStringLiteral("Could not write the analysis file %1.").arg(QString::fromStdString(stem + extension)));
+                        QStringLiteral("Could not write the analysis file %1%2.")
+                            .arg(QString::fromStdString(stem + extension),
+                                 QString::fromStdString(infrastructure::lastReplaceNote())));
                 }
             }
         }

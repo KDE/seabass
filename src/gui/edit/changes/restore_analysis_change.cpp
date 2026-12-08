@@ -1178,7 +1178,9 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                     intended = *back.bytes;
                     if (!infrastructure::writeFileDurablyAtomic(back.path, intended)) {
                         return ChangeOutcome::failure(
-                            QStringLiteral("Could not write the analysis file %1.").arg(QString::fromStdString(back.path)));
+                            QStringLiteral("Could not write the analysis file %1%2.")
+                                .arg(QString::fromStdString(back.path),
+                                     QString::fromStdString(infrastructure::lastReplaceNote())));
                     }
                 }
                 if (fileBytes(back.path) != intended) {

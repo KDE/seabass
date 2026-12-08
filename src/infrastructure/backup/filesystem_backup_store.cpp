@@ -1030,7 +1030,7 @@ bool FilesystemBackupStore::restoreFromArchive(const OpenedArchive &opened,
                 // decomposition: something still has the -wal open, and
                 // the delete is refused.
                 std::string sidecarFailure;
-                if (!infrastructure::removeEntry(side, sidecarFailure)) {
+                if (!retryWhileOpen(pathToUtf8(side), [&] { return infrastructure::removeEntry(side, sidecarFailure); })) {
                     *failure = "restored " + pathToUtf8(target) + ", but " + pathToUtf8(side.filename())
                                + " beside it could not be removed, and its contents would be replayed over the "
                                  "restored file: " + sidecarFailure;
@@ -1450,8 +1450,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             continue;
         }
         std::string removeFailure;
-        if (!infrastructure::removeEntry(target, removeFailure)) {
-            m_lastRestoreError = "could not remove " + pathToUtf8(target)
+        if (!retryWhileOpen(pathToUtf8(target), [&] { return infrastructure::removeEntry(target, removeFailure); })) {
+            m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote()
                                  + ", which the backed-up save created: " + removeFailure;
             restored = false;
             break;
@@ -1484,9 +1484,12 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         std::error_code moveEc;
         fs::create_directories(move.from.parent_path(), moveEc);
         moveEc.clear();
-        fs::rename(move.to, move.from, moveEc);
-        if (moveEc) {
-            m_lastRestoreError = "could not move " + pathToUtf8(move.to) + " back to " + pathToUtf8(move.from) + ": "
+        if (!retryWhileOpen(pathToUtf8(move.to), [&] {
+                fs::rename(move.to, move.from, moveEc);
+                return !moveEc;
+            })) {
+            m_lastRestoreError = "could not move " + pathToUtf8(move.to) + " back to " + pathToUtf8(move.from)
+                                 + lastReplaceNote() + ": "
                                  + moveEc.message();
             restored = false;
             break;
@@ -1497,8 +1500,10 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         std::vector<std::string> stuck;
         for (auto it = made.rbegin(); it != made.rend(); ++it) {
             std::error_code backEc;
-            fs::rename((*it)->from, (*it)->to, backEc);
-            if (backEc) {
+            if (!retryWhileOpen(pathToUtf8((*it)->from), [&] {
+                    fs::rename((*it)->from, (*it)->to, backEc);
+                    return !backEc;
+                })) {
                 stuck.push_back(pathToUtf8((*it)->from) + " (" + backEc.message() + ")");
             }
         }

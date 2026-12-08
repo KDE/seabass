@@ -280,7 +280,8 @@ Writer &analysisWriterFor(SaveContext &ctx, FormatWriteSession &session, const s
             protectStickFile(ctx, file);
             fs::create_directories(pathFromUtf8(file).parent_path());
             if (!infrastructure::writeFileDurablyAtomic(file, bytes)) {
-                throw std::runtime_error("could not write the overview file " + file);
+                throw std::runtime_error("could not write the overview file " + file
+                                         + infrastructure::lastReplaceNote());
             }
         });
         made->setOverviewFileRemover([&ctx, realRoot = session.realRoot()](const std::string &relative) {

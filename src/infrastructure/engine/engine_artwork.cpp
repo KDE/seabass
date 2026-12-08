@@ -1636,7 +1636,7 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
                     const bool written = deferredImages ? deferredImages->write(destinationUtf8, bytes)
                                                         : writeFileDurablyAtomic(destinationUtf8, bytes);
                     if (!written) {
-                        return fail("could not write " + destinationUtf8);
+                        return fail("could not write " + destinationUtf8 + lastReplaceNote());
                     }
                     result.filesWritten.push_back(destinationUtf8);
                 }

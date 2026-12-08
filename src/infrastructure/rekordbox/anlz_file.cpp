@@ -143,7 +143,7 @@ void AnlzFile::write(const std::string &path, bool flushDirectory) const
     const bool written = flushDirectory ? infrastructure::writeFileDurablyAtomic(path, out)
                                         : infrastructure::writeFileDurablyAtomicDirectoryLater(path, out);
     if (!written) {
-        throw std::runtime_error("failed to durably write " + path);
+        throw std::runtime_error("failed to durably write " + path + infrastructure::lastReplaceNote());
     }
 }
 

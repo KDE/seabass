@@ -602,8 +602,9 @@ void StickCueOriginsStore::commit(const fs::path &file, const File &was, const s
         ++writeCounts().asides;
     }
     if (!writeFileDurablyAtomic(name, text)) {
+        const std::string note = lastReplaceNote();
         removeAside();
-        throw std::runtime_error("cannot write " + name);
+        throw std::runtime_error("cannot write " + name + note);
     }
     ++writeCounts().files;
     if (afterWriteHook()) {
