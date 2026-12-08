@@ -6679,6 +6679,8 @@ add_executable(key_from_audio_test tests/key_from_audio_test.cpp)
 target_include_directories(key_from_audio_test PRIVATE src tools)
 target_link_libraries(key_from_audio_test PRIVATE seabass_core seabass_synth_track)
 add_test(NAME key_from_audio_test COMMAND key_from_audio_test)
+# Two minutes on an idle laptop: more than five on a busy CI runner.
+set_tests_properties(key_from_audio_test PROPERTIES TIMEOUT 1200)
 
 # Matching's mix measures of one file, as its listen pass takes them
 # (tools/mix_measure.cpp says how).
