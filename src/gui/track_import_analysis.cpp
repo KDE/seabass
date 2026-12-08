@@ -218,6 +218,8 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
             provenance.keyMargin = infrastructure::local::formatKeyMargin(analysis->keyMargin);
         }
         provenance.damagedAudio = damagedAudioField;
+        provenance.analyserSettings =
+            infrastructure::local::formatAnalyserSettings(range.preferWholeBpm, range.straightOnly);
         analysis->provenance = std::move(provenance);
     }
     return analysis;

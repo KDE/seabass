@@ -38,7 +38,10 @@ using stick_backup::unescapeManifestField;
 
 constexpr std::string_view Magic = "seabass-analysis";
 constexpr std::string_view TrailerPrefix = "#sha256\t";
-constexpr std::size_t TrackFieldCount = 20;
+constexpr std::size_t TrackFieldCount = 21;
+// The version before, its lines without analyserSettings: read, and
+// written where no entry needs the field.
+constexpr int PreviousFormatVersion = 2;
 
 // A ledger of ten thousand tracks is a few megabytes of text; this only
 // stops a damaged file from taking the machine's memory with it.
@@ -174,6 +177,12 @@ bool isDamagedAudioText(std::string_view text)
     return text == "?" || parseLedgerDamagedAudio(text).has_value();
 }
 
+// "?", or what formatAnalyserSettings() writes.
+bool isAnalyserSettingsText(std::string_view text)
+{
+    return text == "?" || text == "-" || text == "w" || text == "s" || text == "ws";
+}
+
 // "-" or 64 lowercase hex digits; "-" reads as empty.
 bool parseFingerprint(std::string_view text, std::string &out)
 {
@@ -229,6 +238,9 @@ std::string unwritable(const std::string &key, const AnalysisLedgerEntry &entry)
     if (!isDamagedAudioText(entry.damagedAudio)) {
         return "the entry for " + key + " says of its audio what formatLedgerDamagedAudio() does not write";
     }
+    if (!isAnalyserSettingsText(entry.analyserSettings)) {
+        return "the entry for " + key + " has analyser settings not written as formatAnalyserSettings() writes them";
+    }
     return {};
 }
 
@@ -272,6 +284,7 @@ std::optional<AnalysisLedger> parseText(std::string_view text, std::string *prob
     }
 
     AnalysisLedger ledger;
+    std::size_t fieldCount = TrackFieldCount;
     std::optional<std::string> previousKey;
     std::size_t lineStart = 0;
     std::size_t lineNumber = 0;
@@ -294,18 +307,22 @@ std::optional<AnalysisLedger> parseText(std::string_view text, std::string *prob
             }
             incompleteSince->assign(f.size() == 4 ? std::string(f[3]) : std::string());
             int version = 0;
-            if (!parseInteger(f[1], version) || version != AnalysisLedgerFormatVersion) {
-                return fail("it is format version " + escapeManifestField(f[1]) + ", this Seabass reads version "
-                            + std::to_string(AnalysisLedgerFormatVersion) + " only");
+            if (!parseInteger(f[1], version) || (version != AnalysisLedgerFormatVersion && version != PreviousFormatVersion)) {
+                return fail("it is format version " + escapeManifestField(f[1]) + ", this Seabass reads versions "
+                            + std::to_string(PreviousFormatVersion) + " and " + std::to_string(AnalysisLedgerFormatVersion)
+                            + " only");
+            }
+            if (version == PreviousFormatVersion) {
+                fieldCount = TrackFieldCount - 1;
             }
             continue;
         }
         if (f[0] != "t") {
             return fail("unknown line kind \"" + escapeManifestField(f[0]) + "\"");
         }
-        if (f.size() != TrackFieldCount) {
+        if (f.size() != fieldCount) {
             return fail("a track line of " + std::to_string(f.size()) + " fields, not "
-                        + std::to_string(TrackFieldCount));
+                        + std::to_string(fieldCount));
         }
         AnalysisLedgerEntry e;
         std::optional<std::string> key = unescapeManifestField(f[1]);
@@ -356,6 +373,12 @@ std::optional<AnalysisLedger> parseText(std::string_view text, std::string *prob
             return fail("damagedAudio is none of \"?\", \"-\", d<ms>, u<ms> or d<ms>,u<ms>");
         }
         e.damagedAudio = std::string(f[19]);
+        if (fieldCount == TrackFieldCount) {
+            if (!isAnalyserSettingsText(f[20])) {
+                return fail("analyserSettings is none of \"?\", \"-\", w, s or ws");
+            }
+            e.analyserSettings = std::string(f[20]);
+        }
         if (previousKey && !(*previousKey < *key)) {
             return fail(*previousKey == *key ? "a key listed twice" : "keys out of order");
         }
@@ -399,6 +422,12 @@ std::string formatTempoBpm(double bpm)
     char text[32];
     std::snprintf(text, sizeof text, "%lld.%02lld", hundredths / 100, hundredths % 100);
     return text;
+}
+
+std::string formatAnalyserSettings(bool preferWholeBpm, bool staticGridsOnly)
+{
+    const std::string text = std::string(preferWholeBpm ? "w" : "") + (staticGridsOnly ? "s" : "");
+    return text.empty() ? std::string("-") : text;
 }
 
 std::string formatGridConfidence(double confidence)
@@ -485,9 +514,12 @@ std::optional<std::string> serializeAnalysisLedger(const AnalysisLedger &ledger,
         *problem = "the time the ledger is incomplete since is not one it can hold";
         return std::nullopt;
     }
+    const bool settingsOn = std::any_of(ledger.begin(), ledger.end(), [](const auto &item) {
+        return item.second.analyserSettings != "-" && item.second.analyserSettings != "?";
+    });
     std::string out;
     out += Magic;
-    out += '\t' + std::to_string(AnalysisLedgerFormatVersion);
+    out += '\t' + std::to_string(settingsOn ? AnalysisLedgerFormatVersion : PreviousFormatVersion);
     if (!incompleteSince.empty()) {
         out += "\tincomplete-since\t" + incompleteSince;
     }
@@ -516,6 +548,9 @@ std::optional<std::string> serializeAnalysisLedger(const AnalysisLedger &ledger,
         out += '\t' + (e.gridFollowsTempo.empty() ? std::string("-") : e.gridFollowsTempo);
         out += '\t' + (e.keyMargin.empty() ? std::string("-") : e.keyMargin);
         out += '\t' + e.damagedAudio;
+        if (settingsOn) {
+            out += '\t' + e.analyserSettings;
+        }
         out += '\n';
     }
     const std::string digest = hashing::toHex(hashing::Sha256::of(out));

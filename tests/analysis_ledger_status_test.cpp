@@ -12,6 +12,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "infrastructure/local/analysis_ledger_status.hpp"
 
@@ -139,6 +140,40 @@ int main()
         check(!behindRevisions(entry, behind), "and not behind");
     }
     std::cout << "case 3 (OlderAnalysis, each part and the range) done\n";
+
+    // 3b. The settings: only where they could give another grid.
+    {
+        struct Case
+        {
+            const char *made;
+            const char *follows;
+            const char *now;
+            bool stale;
+        };
+        for (const Case &c : std::vector<Case>{
+                 // One tempo without a choice: no choice touches it.
+                 {"-", "0", "w", false}, {"-", "0", "s", false}, {"?", "0", "ws", false},
+                 // Followed without one: either may straighten it.
+                 {"-", "1", "w", true}, {"-", "1", "s", true}, {"?", "1", "s", true}, {"?", "1", "-", false},
+                 // Followed although a whole BPM was preferred: none fits.
+                 {"w", "1", "-", false}, {"w", "1", "w", false}, {"w", "1", "s", true}, {"w", "1", "ws", true},
+                 // One tempo with a choice: perhaps its doing.
+                 {"w", "0", "-", true}, {"s", "0", "-", true}, {"s", "0", "s", false}, {"s", "0", "ws", true},
+                 // No grid: none to change.
+                 {"-", "", "s", false}, {"s", "", "-", false}}) {
+            AnalysisLedgerEntry made = recorded();
+            made.analyserSettings = c.made;
+            made.gridFollowsTempo = c.follows;
+            CurrentAnalyser now = today();
+            now.analyserSettings = c.now;
+            const AnalysisStatus status = classifyAnalysis(&made, now, asLeft());
+            const std::string what = std::string("made with ") + c.made + ", follows \"" + c.follows + "\", now " + c.now;
+            expect(status, c.stale ? AnalysisState::OlderAnalysis : AnalysisState::Current, what);
+            check(status.settingsStale == c.stale && !status.gridStale && !status.rangeStale, what + ": its flag only");
+            check(!behindRevisions(made, now), what + ": no revision behind");
+        }
+    }
+    std::cout << "case 3b (the settings) done\n";
 
     // 4. The file: size decides, the time is a hint.
     {

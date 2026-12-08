@@ -156,8 +156,9 @@ AnalysisLedgerEntry entry(const std::string &key, char grid)
     return e;
 }
 
-const std::string Header = "seabass-analysis\t2\n";
-const std::string GoodLine = "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n";
+const std::string Header = "seabass-analysis\t3\n";
+const std::string Format2Header = "seabass-analysis\t2\n";
+const std::string GoodLine = "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t?\n";
 // GoodLine up to its time, for a line whose last three fields a case sets.
 const std::string LineToTime = "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30";
 
@@ -196,6 +197,7 @@ int main()
         ledger[keyless.pathKey] = keyless;
         AnalysisLedgerEntry both = entry("contents/d.wav", 'd');
         both.damagedAudio = "d102000,u253000";
+        both.analyserSettings = "ws";
         ledger[both.pathKey] = both;
 
         std::vector<std::string> hooked;
@@ -213,15 +215,15 @@ int main()
         const std::string body =
             Header
             + "t\tcontents/a/track.mp3\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'a')
-            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\t?\n"
+            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\t?\t?\n"
             + "t\tcontents/b/track.mp3\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'b')
-            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\t?\n"
+            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\t?\t?\n"
             + "t\tcontents/c.wav\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'c') + "\t"
-            + std::string(64, 'e') + "\t-\t0\t1764163600\t1.000\t1\t-\tu253000\n"
+            + std::string(64, 'e') + "\t-\t0\t1764163600\t1.000\t1\t-\tu253000\t?\n"
             + "t\tcontents/d.wav\t1234567\t1764160000\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(64, 'd')
-            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\td102000,u253000\n"
+            + "\t" + std::string(64, 'e') + "\tF#m\t1\t1764163600\t0.875\t0\t4.20\td102000,u253000\tws\n"
             + "t\tcontents/odd\\tname\\nwith\\\\slash.mp3\t1234567\t-5\t1\t2\t1\t1\t0.3.0\\tlocal\t70.00\t180.00\t-\t-\t"
-              "A\\tm\\\\\t0\t1764163600\t-\t-\t-\t-\n";
+              "A\\tm\\\\\t0\t1764163600\t-\t-\t-\t-\t?\n";
         const std::string want = sealed(body);
         const std::string bytes = readBytes(infrastructure::paths::stickAnalysisLedger(stick));
         check(bytes.size() > 2 && static_cast<unsigned char>(bytes[0]) == 0x1f
@@ -232,10 +234,45 @@ int main()
         check(serializeAnalysisLedger(ledger, &problem) == want, "and is what serializeAnalysisLedger() says");
 
         check(writeAnalysisLedger(stick, {}, NoHook, &error), "an empty ledger is written");
-        check(gunzipped(readBytes(infrastructure::paths::stickAnalysisLedger(stick))) == sealed(Header),
+        check(gunzipped(readBytes(infrastructure::paths::stickAnalysisLedger(stick))) == sealed(Format2Header),
               "as its header and its #sha256 line");
         check(readAnalysisLedger(stick, &error).empty() && error.empty(), "and reads back empty, no error");
         std::cout << "case 1 (round trip, the documented text) done\n";
+    }
+
+    // 1b. Format 2, what a Seabass from before the settings writes and
+    //     reads: read whole, the settings unknown, and written on as format
+    //     2 until an entry has a setting on.
+    {
+        const fs::path stick = freshStick("format-2");
+        const std::string oldLine = LineToTime + "\t0.500\t1\t-\td5\n";
+        putBytes(stick, gzip(sealed("seabass-analysis\t2\tincomplete-since\t20261127T101500Z\n" + oldLine)));
+        std::string error;
+        AnalysisLedgerFault fault = AnalysisLedgerFault::Damaged;
+        std::string since;
+        const AnalysisLedger old = readAnalysisLedger(stick, &error, &fault, &since);
+        check(error.empty() && fault == AnalysisLedgerFault::None && old.size() == 1, "format 2 is read: " + error);
+        check(since == "20261127T101500Z", "its incomplete-since too");
+        check(old.size() == 1 && old.begin()->second.damagedAudio == "d5" && old.begin()->second.analyserSettings == "?",
+              "every field of it, the settings not recorded");
+        std::string problem;
+        check(serializeAnalysisLedger(old, &problem) == sealed(Format2Header + oldLine),
+              "and it is written on as format 2: " + problem);
+        AnalysisLedger next = old;
+        next.begin()->second.analyserSettings = "-";
+        check(serializeAnalysisLedger(next, &problem) == sealed(Format2Header + oldLine),
+              "with the settings off as well: " + problem);
+        next.begin()->second.analyserSettings = "s";
+        check(serializeAnalysisLedger(next, &problem) == sealed(Header + LineToTime + "\t0.500\t1\t-\td5\ts\n"),
+              "and as format 3 once one is on: " + problem);
+        // A line of one format under the header of the other is no ledger.
+        putBytes(stick, gzip(sealed("seabass-analysis\t2\n" + GoodLine)));
+        check(readAnalysisLedger(stick, &error, &fault).empty() && fault == AnalysisLedgerFault::Damaged,
+              "a format 3 line under a format 2 header is refused");
+        check(formatAnalyserSettings(false, false) == "-" && formatAnalyserSettings(true, false) == "w"
+                  && formatAnalyserSettings(false, true) == "s" && formatAnalyserSettings(true, true) == "ws",
+              "the settings as the ledger writes them");
+        std::cout << "case 1b (format 2, and 3 once a setting is on) done\n";
     }
 
     // 2. No file.
@@ -258,7 +295,7 @@ int main()
                   "the control file every damaged one is made from reads: " + error);
         }
         const auto line = [](const std::string &key) {
-            return "t\t" + key + "\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n";
+            return "t\t" + key + "\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t?\n";
         };
         const std::vector<std::tuple<std::string, std::string, std::string>> bad = {
             {"empty", "", "it is empty"},
@@ -280,47 +317,49 @@ int main()
             // Another version is refused as it always was: the format before this
             // one (development builds only), whose lines lack damagedAudio, and
             // one from a later Seabass.
-            {"format-1", gzip(sealed("seabass-analysis\t1\n" + LineToTime + "\t-\t-\t-\n")), "format version 1, this Seabass reads version 2 only"},
-            {"format-3", gzip(sealed("seabass-analysis\t3\n" + GoodLine)), "format version 3, this Seabass reads version 2 only"},
-            {"header-extra-field", gzip(sealed("seabass-analysis\t2\tx\n" + GoodLine)), "its header has 3 fields"},
+            {"format-1", gzip(sealed("seabass-analysis\t1\n" + LineToTime + "\t-\t-\t-\n")), "format version 1, this Seabass reads versions 2 and 3 only"},
+            {"format-4", gzip(sealed("seabass-analysis\t4\n" + GoodLine)), "format version 4, this Seabass reads versions 2 and 3 only"},
+            {"header-extra-field", gzip(sealed("seabass-analysis\t3\tx\n" + GoodLine)), "its header has 3 fields"},
             {"unknown-kind", gzip(sealed(Header + GoodLine + "x\tcontents/b.wav\n")), "unknown line kind \"x\""},
-            {"field-too-few", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\n")), "a track line of 19 fields"},
-            {"field-too-many", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t9\n")), "a track line of 21 fields"},
+            {"field-too-few", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "a track line of 20 fields"},
+            {"field-too-many", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t-\t9\n")), "a track line of 22 fields"},
             {"empty-key", gzip(sealed(Header + line(""))), "no key, or a key with a bad escape"},
             {"bad-escape", gzip(sealed(Header + line("contents/b\\x.wav"))), "no key, or a key with a bad escape"},
-            {"negative-size", gzip(sealed(Header + "t\tcontents/a.wav\t-10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "size or time is not a decimal number"},
-            {"revision-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\tx\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "a revision is not a decimal number"},
-            {"negative-revision", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t-1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "a revision is not a decimal number"},
-            {"tempo-one-decimal", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.0\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "tempo range is not two numbers"},
-            {"tempo-exponent", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t7e1.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\n")), "tempo range is not two numbers"},
-            {"short-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(63, 'a') + "\t-\t-\t0\t30\t-\t-\t-\t?\n")), "grid fingerprint is neither"},
-            {"uppercase-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t" + std::string(64, 'A') + "\t-\t0\t30\t-\t-\t-\t?\n")), "grid fingerprint is neither"},
-            {"empty-key-name", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t\t0\t30\t-\t-\t-\t?\n")), "the key is empty or has a bad escape"},
-            {"key-written-without-key", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t1\t30\t-\t-\t-\t?\n")), "keyWritten is not 0 or 1"},
-            {"key-written-not-a-bool", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\tAm\t2\t30\t-\t-\t-\t?\n")), "keyWritten is not 0 or 1"},
-            {"time-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\tsoon\t-\t-\t-\t?\n")), "time of the analysis is not a decimal number"},
+            {"negative-size", gzip(sealed(Header + "t\tcontents/a.wav\t-10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t?\n")), "size or time is not a decimal number"},
+            {"revision-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\tx\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t?\n")), "a revision is not a decimal number"},
+            {"negative-revision", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t-1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t?\n")), "a revision is not a decimal number"},
+            {"tempo-one-decimal", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.0\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t?\n")), "tempo range is not two numbers"},
+            {"tempo-exponent", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t7e1.00\t180.00\t-\t-\t-\t0\t30\t-\t-\t-\t?\t?\n")), "tempo range is not two numbers"},
+            {"short-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t" + std::string(63, 'a') + "\t-\t-\t0\t30\t-\t-\t-\t?\t?\n")), "grid fingerprint is neither"},
+            {"uppercase-fingerprint", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t" + std::string(64, 'A') + "\t-\t0\t30\t-\t-\t-\t?\t?\n")), "grid fingerprint is neither"},
+            {"empty-key-name", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t\t0\t30\t-\t-\t-\t?\t?\n")), "the key is empty or has a bad escape"},
+            {"key-written-without-key", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t1\t30\t-\t-\t-\t?\t?\n")), "keyWritten is not 0 or 1"},
+            {"key-written-not-a-bool", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\tAm\t2\t30\t-\t-\t-\t?\t?\n")), "keyWritten is not 0 or 1"},
+            {"time-not-a-number", gzip(sealed(Header + "t\tcontents/a.wav\t10\t20\t1\t2\t1\t1\t0.3.0\t70.00\t180.00\t-\t-\t-\t0\tsoon\t-\t-\t-\t?\t?\n")), "time of the analysis is not a decimal number"},
             {"repeated-key", gzip(sealed(Header + line("contents/a.wav") + line("contents/a.wav"))), "a key listed twice"},
             {"out-of-order", gzip(sealed(Header + line("contents/z.wav") + line("contents/a.wav"))), "keys out of order"},
             {"blank-line", gzip(sealed(Header + GoodLine + "\n")), "unknown line kind \"\""},
             {"no-header", gzip(sealed(GoodLine)), "not a Seabass analysis ledger"},
-            {"confidence-two-decimals", gzip(sealed(Header + LineToTime + "\t0.87\t0\t-\t?\n")), "grid's confidence is neither"},
-            {"confidence-over-one", gzip(sealed(Header + LineToTime + "\t1.001\t0\t-\t?\n")), "grid's confidence is neither"},
-            {"confidence-two-digits", gzip(sealed(Header + LineToTime + "\t10.000\t0\t-\t?\n")), "grid's confidence is neither"},
-            {"confidence-signed", gzip(sealed(Header + LineToTime + "\t+0.500\t0\t-\t?\n")), "grid's confidence is neither"},
-            {"confidence-comma", gzip(sealed(Header + LineToTime + "\t0,500\t0\t-\t?\n")), "grid's confidence is neither"},
-            {"follows-not-a-bool", gzip(sealed(Header + LineToTime + "\t0.500\t2\t-\t?\n")), "gridFollowsTempo is neither"},
-            {"follows-without-confidence", gzip(sealed(Header + LineToTime + "\t-\t1\t-\t?\n")), "are not both"},
-            {"confidence-without-follows", gzip(sealed(Header + LineToTime + "\t0.500\t-\t-\t?\n")), "are not both"},
-            {"margin-three-decimals", gzip(sealed(Header + LineToTime + "\t-\t-\t4.200\t?\n")), "key margin is neither"},
-            {"margin-negative", gzip(sealed(Header + LineToTime + "\t-\t-\t-4.20\t?\n")), "key margin is neither"},
-            {"margin-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t\t?\n")), "key margin is neither"},
-            {"damaged-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t-\t\n")), "damagedAudio is none of"},
-            {"damaged-leading-zero", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td0102\n")), "damagedAudio is none of"},
-            {"damaged-signed", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td-5\n")), "damagedAudio is none of"},
-            {"damaged-minus-zero", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tu-0\n")), "damagedAudio is none of"},
-            {"damaged-wrong-order", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tu5,d3\n")), "damagedAudio is none of"},
-            {"damaged-trailing-comma", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td5,\n")), "damagedAudio is none of"},
-            {"damaged-letter", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tx5\n")), "damagedAudio is none of"},
+            {"confidence-two-decimals", gzip(sealed(Header + LineToTime + "\t0.87\t0\t-\t?\t?\n")), "grid's confidence is neither"},
+            {"confidence-over-one", gzip(sealed(Header + LineToTime + "\t1.001\t0\t-\t?\t?\n")), "grid's confidence is neither"},
+            {"confidence-two-digits", gzip(sealed(Header + LineToTime + "\t10.000\t0\t-\t?\t?\n")), "grid's confidence is neither"},
+            {"confidence-signed", gzip(sealed(Header + LineToTime + "\t+0.500\t0\t-\t?\t?\n")), "grid's confidence is neither"},
+            {"confidence-comma", gzip(sealed(Header + LineToTime + "\t0,500\t0\t-\t?\t?\n")), "grid's confidence is neither"},
+            {"follows-not-a-bool", gzip(sealed(Header + LineToTime + "\t0.500\t2\t-\t?\t?\n")), "gridFollowsTempo is neither"},
+            {"follows-without-confidence", gzip(sealed(Header + LineToTime + "\t-\t1\t-\t?\t?\n")), "are not both"},
+            {"confidence-without-follows", gzip(sealed(Header + LineToTime + "\t0.500\t-\t-\t?\t?\n")), "are not both"},
+            {"margin-three-decimals", gzip(sealed(Header + LineToTime + "\t-\t-\t4.200\t?\t?\n")), "key margin is neither"},
+            {"margin-negative", gzip(sealed(Header + LineToTime + "\t-\t-\t-4.20\t?\t?\n")), "key margin is neither"},
+            {"margin-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t\t?\t?\n")), "key margin is neither"},
+            {"damaged-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t-\t\t?\n")), "damagedAudio is none of"},
+            {"damaged-leading-zero", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td0102\t?\n")), "damagedAudio is none of"},
+            {"damaged-signed", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td-5\t?\n")), "damagedAudio is none of"},
+            {"damaged-minus-zero", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tu-0\t?\n")), "damagedAudio is none of"},
+            {"damaged-wrong-order", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tu5,d3\t?\n")), "damagedAudio is none of"},
+            {"damaged-trailing-comma", gzip(sealed(Header + LineToTime + "\t-\t-\t-\td5,\t?\n")), "damagedAudio is none of"},
+            {"settings-empty", gzip(sealed(Header + LineToTime + "\t-\t-\t-\t?\t\n")), "analyserSettings is none of"},
+            {"settings-wrong-order", gzip(sealed(Header + LineToTime + "\t-\t-\t-\t?\tsw\n")), "analyserSettings is none of"},
+            {"damaged-letter", gzip(sealed(Header + LineToTime + "\t-\t-\t-\tx5\t?\n")), "damagedAudio is none of"},
         };
         for (const auto &[name, bytes, reason] : bad) {
             const fs::path stick = freshStick("bad-" + name);
@@ -449,6 +488,7 @@ int main()
         refuseWith("gridFollowsTempo not 0 or 1", [](AnalysisLedgerEntry &e) { e.gridFollowsTempo = "yes"; });
         refuseWith("gridFollowsTempo without a confidence", [](AnalysisLedgerEntry &e) { e.gridConfidence.clear(); });
         refuseWith("a confidence without gridFollowsTempo", [](AnalysisLedgerEntry &e) { e.gridFollowsTempo.clear(); });
+        refuseWith("settings in no form the ledger has", [](AnalysisLedgerEntry &e) { e.analyserSettings = "sw"; });
         refuseWith("a key margin with one decimal", [](AnalysisLedgerEntry &e) { e.keyMargin = "4.2"; });
         for (const auto &[what, l] : refused) {
             bool hooked = false;

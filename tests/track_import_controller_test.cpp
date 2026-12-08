@@ -2881,7 +2881,10 @@ int main(int argc, char **argv)
         };
         const auto logText = [&]() { return bytesOf(stick.root / "Seabass" / "seabass.log"); };
         // The entry against the stick and the libraries as they are now.
-        const auto checkEntry = [&](const std::string &name, const local::AnalysisLedgerEntry &entry) {
+        const auto checkEntry = [&](const std::string &name, const local::AnalysisLedgerEntry &entry,
+                                    const std::string &analyserSettings = "-") {
+            std::cerr << "  " << name << ": settings '" << entry.analyserSettings << "'" << std::endl;
+            assert(entry.analyserSettings == analyserSettings);
             const fs::path file = onStick / name;
             const musicanalyze::Revisions revisions = musicanalyze::revisions();
             assert(entry.pathKey == keyOf(name));
@@ -2959,7 +2962,21 @@ int main(int argc, char **argv)
         const std::string ledgerBefore = bytesOf(ledgerFile);
         writeBeatWav(onStick / "v one.wav", 37, 140.0);
         writeBeatWav(onStick / "v two.wav", 41, 128.0);
+        // With both settings on while it is analysed, and off again by the
+        // time it is saved: the entry has the ones it was analysed with.
+        {
+            QSettings settings = openSeabassSettings();
+            settings.setValue(QLatin1String(AnalysisPreferWholeBpmKey), true);
+            settings.setValue(QLatin1String(AnalysisStaticGridsOnlyKey), true);
+            settings.sync();
+        }
         QVariantMap again = analyseAgainOn(QStringLiteral("Ledger"));
+        {
+            QSettings settings = openSeabassSettings();
+            settings.remove(QLatin1String(AnalysisPreferWholeBpmKey));
+            settings.remove(QLatin1String(AnalysisStaticGridsOnlyKey));
+            settings.sync();
+        }
         assert(again.value("analysed").toInt() == 1 && again.value("leftAlone").toInt() == 1);
         {
             writeBeatWav(computer / "w blocked.wav", 42, 120.0);
@@ -3003,7 +3020,7 @@ int main(int argc, char **argv)
             assert(after.size() == imported.size() - 1);
             assert(after.count(keyOf("v two.wav")) == 0 && "a track left alone gets no entry");
             const local::AnalysisLedgerEntry &one = after.at(keyOf("v one.wav"));
-            checkEntry("v one.wav", one);
+            checkEntry("v one.wav", one, "ws");
             assert(one.rekordboxGrid != imported.at(keyOf("v one.wav")).rekordboxGrid);
             assert(one.engineGrid != imported.at(keyOf("v one.wav")).engineGrid);
             assert(one.analysedAtUnix >= imported.at(keyOf("v one.wav")).analysedAtUnix);
@@ -3042,7 +3059,9 @@ int main(int argc, char **argv)
             assert(saved.value("warning").toString().contains(QLatin1String("was damaged, so Seabass moved it aside")));
             const local::AnalysisLedger replaced = readLedger();
             assert(replaced.size() == 1);
-            checkEntry("v four.wav", replaced.at(keyOf("v four.wav")));
+            // A new ledger, no track in it analysed with a setting on:
+            // format 2, which does not hold them.
+            checkEntry("v four.wav", replaced.at(keyOf("v four.wav")), "?");
             bool aside = false;
             for (const auto &entry : fs::directory_iterator(ledgerFile.parent_path())) {
                 const std::string name = pathToUtf8(entry.path().filename());

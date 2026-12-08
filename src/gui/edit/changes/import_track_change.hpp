@@ -206,6 +206,9 @@ struct ImportAnalysis
         // (damagedAudioLedgerField()): "?" where the decoder could not
         // tell, "-" where there was nothing to say.
         std::string damagedAudio = "?";
+        // The two choices in Preferences the analysis ran with, as the
+        // ledger writes them (formatAnalyserSettings()).
+        std::string analyserSettings = "?";
     };
     // Set by analyseForImport() for a file decoded whole that did not
     // change while it was read. An analysis without it is written to the

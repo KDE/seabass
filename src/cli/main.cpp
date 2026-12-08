@@ -1266,6 +1266,12 @@ int runAnalysisLedgerCommand(bool wantRekordbox, bool wantEngine, const std::opt
                       + ", waveform " + std::to_string(entry.waveformRevision)
                       + (behind ? "  (older than this Seabass's)" : ""));
         Console::info("    tempo:     " + entry.tempoMin + " to " + entry.tempoMax + " BPM");
+        Console::info("    settings:  "
+                      + (entry.analyserSettings == "?"    ? std::string("the defaults, or not recorded")
+                         : entry.analyserSettings == "-"  ? std::string("the defaults")
+                         : entry.analyserSettings == "w"  ? std::string("prefer a whole BPM")
+                         : entry.analyserSettings == "s"  ? std::string("only static grids")
+                                                          : std::string("prefer a whole BPM, only static grids")));
         Console::info("    rekordbox: " + (entry.rekordboxGrid.empty() ? std::string("no grid recorded") : entry.rekordboxGrid));
         Console::info("    Engine:    " + (entry.engineGrid.empty() ? std::string("no grid recorded") : entry.engineGrid));
         Console::info("    key:       " + (entry.key.empty() ? std::string("none heard")

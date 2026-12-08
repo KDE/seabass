@@ -1981,9 +1981,10 @@ Beside it is a second setting, only static grids
 (`music/analysisStaticGridsOnly`, `TempoRange::straightOnly`), off as
 well: a track that would be followed keeps the straight grid, at the
 whole BPM where both are on and one fits. The stick's analysis ledger
-records neither setting, so grids made with different ones cannot be
-told apart (analysis_ledger_status.cpp compares the range only). That
-has to be solved before the app offers to renew an older analysis.
+records both with every track (format 3, `analyserSettings`), and
+analysis_ledger_status.cpp calls an analysis older where today's settings
+could give that track another grid: switching one on says nothing of the
+tracks that got one tempo without it.
 
 A public test set (the 140 tracks of Mixxx's draft benchmark, #15763) has
 one tempo a track, nearly always a whole number of BPM, and our grid bent

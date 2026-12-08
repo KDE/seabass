@@ -35,6 +35,8 @@ struct CurrentAnalyser
     // formatTempoBpm() of the ends of the range a new analysis would use.
     std::string tempoMin;
     std::string tempoMax;
+    // formatAnalyserSettings() of the choices it would run with.
+    std::string analyserSettings = "-";
 };
 
 // The track as the stick has it now.
@@ -55,8 +57,9 @@ struct TrackNow
 enum class AnalysisState {
     // The analysis is the one today's analyser would make, of this file.
     Current,
-    // Made by an older analyser, or with another tempo range: today's
-    // could improve it (AnalysisStatus says which parts are behind).
+    // Made by an older analyser, with another tempo range, or with other
+    // settings that could give it another grid: today's could improve it
+    // (AnalysisStatus says which parts are behind).
     OlderAnalysis,
     // The file is not the one analysed: another size, or not there.
     FileChanged,
@@ -79,6 +82,9 @@ struct AnalysisStatus
     bool keyStale = false;
     bool waveformStale = false;
     bool rangeStale = false;
+    // Today's settings could give the track another grid
+    // (settingsCouldChangeGrid()).
+    bool settingsStale = false;
     // Which library's grid has changed since (GridChangedSince).
     bool rekordboxGridChanged = false;
     bool engineGridChanged = false;
@@ -91,8 +97,17 @@ struct AnalysisStatus
 
 // Whether the entry was made by an analyser behind `now` in any revision
 // (input, grid, key, waveform). A revision above today's (a newer Seabass
-// wrote the entry) is not behind. The tempo range does not count.
+// wrote the entry) is not behind. The tempo range and the settings do not
+// count.
 bool behindRevisions(const AnalysisLedgerEntry &entry, const CurrentAnalyser &now);
+
+// Whether `now`'s settings could give the entry's track another grid than
+// the ones it was made with. Not simply whether they differ: both choices
+// only touch a track whose tempo would be followed, so switching one on
+// leaves every track alone that got one tempo without them, most of a
+// library. "?" (not recorded) counts as neither choice: nearly every such
+// entry is from before there were any.
+bool settingsCouldChangeGrid(const AnalysisLedgerEntry &entry, const CurrentAnalyser &now);
 
 // The track's state, in this order, the first that holds:
 //   1. no entry: NotOurs;
@@ -102,8 +117,8 @@ bool behindRevisions(const AnalysisLedgerEntry &entry, const CurrentAnalyser &no
 //      analysis did not give, a row that cannot be read now;
 //   3. the file is not on the stick, or its size is not the recorded
 //      size: FileChanged;
-//   4. a revision behind today's, or the tempo range's text not today's:
-//      OlderAnalysis;
+//   4. a revision behind today's, the tempo range's text not today's, or
+//      settings that could give another grid: OlderAnalysis;
 //   5. Current.
 //
 // The size decides whether the file is the one analysed; the

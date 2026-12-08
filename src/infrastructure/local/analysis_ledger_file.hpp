@@ -25,14 +25,18 @@
 // hand or on a player, which is never to be analysed over
 // (analysis_ledger_status.hpp).
 //
-// Format version 2: gzip (so `zcat` reads it) around tab-separated text:
+// Format version 3: gzip (so `zcat` reads it) around tab-separated text:
 //
-//   seabass-analysis<TAB>2[<TAB>incomplete-since<TAB>UTC time]
-//   t<TAB>pathKey<TAB>fileSize<TAB>fileMtimeUnix<TAB>inputRev<TAB>gridRev<TAB>keyRev<TAB>waveformRev<TAB>libraryVersion<TAB>tempoMin<TAB>tempoMax<TAB>rekordboxGrid|-<TAB>engineGrid|-<TAB>key|-<TAB>keyWritten(0|1)<TAB>analysedAtUnix<TAB>gridConfidence|-<TAB>gridFollowsTempo(0|1)|-<TAB>keyMargin|-<TAB>damagedAudio
+//   seabass-analysis<TAB>3[<TAB>incomplete-since<TAB>UTC time]
+//   t<TAB>pathKey<TAB>fileSize<TAB>fileMtimeUnix<TAB>inputRev<TAB>gridRev<TAB>keyRev<TAB>waveformRev<TAB>libraryVersion<TAB>tempoMin<TAB>tempoMax<TAB>rekordboxGrid|-<TAB>engineGrid|-<TAB>key|-<TAB>keyWritten(0|1)<TAB>analysedAtUnix<TAB>gridConfidence|-<TAB>gridFollowsTempo(0|1)|-<TAB>keyMargin|-<TAB>damagedAudio<TAB>analyserSettings
 //   #sha256<TAB>hex-of-everything-above
 //
-// Format version 1 (development builds only, never released) lacked the
-// last field. It is another version like any other: refused, as below.
+// Format version 2 is the same without the last field, which is then read
+// as "?". It is what is written while no entry has a setting on: a Seabass
+// from before version 3 takes version 3 for damaged and moves it aside, and
+// one stick may be used with both. "-" and "?" mean the same to
+// settingsCouldChangeGrid(), so nothing is lost by it. Version 1
+// (development builds only) is refused like any other, as below.
 //
 // - incomplete-since: written into a ledger started after an earlier one
 //   was moved aside (damaged, or reset from the command line), with the
@@ -87,16 +91,21 @@
 //   decoder's counts. Restore original analysis leaves it as it is where
 //   a library keeps Seabass's grid, and takes the entry away, the field
 //   with it, where none does.
+// - analyserSettings: the two choices in Preferences the analysis ran
+//   with (formatAnalyserSettings()): "w" prefer a whole BPM
+//   (TempoRange::preferWholeBpm), "s" only static grids (straightOnly),
+//   "ws" both, "-" neither, "?" not recorded (an entry read
+//   from version 2).
 //
 // Text fields (the key, libraryVersion, the pathKey) escape tab, newline
 // and backslash as \t \n \\, BackupManifest's rule and helpers. Every
 // line ends with a newline, the last one too.
 //
-// A reader that meets any other version refuses the file.
+// A reader that meets a version other than 2 and 3 refuses the file.
 namespace seabass::infrastructure::local
 {
 
-inline constexpr int AnalysisLedgerFormatVersion = 2;
+inline constexpr int AnalysisLedgerFormatVersion = 3;
 
 struct AnalysisLedgerEntry
 {
@@ -127,6 +136,8 @@ struct AnalysisLedgerEntry
     // Unknown unless the analysis said: an entry made elsewhere claims
     // nothing.
     std::string damagedAudio = "?";
+    // As written (formatAnalyserSettings(), or "?" for not recorded).
+    std::string analyserSettings = "?";
 
     bool operator==(const AnalysisLedgerEntry &other) const = default;
 };
@@ -156,6 +167,10 @@ using AnalysisLedger = std::map<std::string, AnalysisLedgerEntry>;
 // sign and no exponent ("70.00", "175.00"). Empty for a tempo that is not
 // a finite number from 0 to 1000.
 std::string formatTempoBpm(double bpm);
+
+// The analyser's two choices as the ledger writes them: "-", "w", "s" or
+// "ws".
+std::string formatAnalyserSettings(bool preferWholeBpm, bool staticGridsOnly);
 
 // A grid's confidence as the ledger writes it: exactly three decimals, a
 // point, no sign ("0.875", "1.000"). Empty for one that is not a finite

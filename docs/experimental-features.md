@@ -304,10 +304,15 @@ from day one.
   whose audio file was damaged (analysed from the part that could be
   read), which the track's details show. Restore original analysis
   keeps it where a library still holds Seabass's grid of that track, and
-  takes it away with the entry where none does. A ledger of format 1, written by
-  development builds only, is treated as damaged like any other format:
-  the next save that records an analysis moves it aside and starts a new
-  one, so the tracks it listed are no longer known as Seabass's.
+  takes it away with the entry where none does. A ledger of format 1,
+  written by development builds only, is treated as damaged like any other
+  format: the next save that records an analysis moves it aside and starts
+  a new one, so the tracks it listed are no longer known as Seabass's.
+
+  Since format 3 (2026-12-08) it also keeps the two analysis settings a
+  track was analysed with. It stays format 2 until a track was analysed
+  with one of them on; a Seabass from before that takes a format 3 ledger
+  for damaged.
 
   Verified with this app's own readers and, for export.pdb's rows, byte
   for byte against rekordbox's (`pdb_row_encoding_test`,
