@@ -138,11 +138,43 @@ bool positionsCoveredBy(const std::vector<CuePoint> &sub, const std::vector<CueP
 }
 
 // Every cue in `a`, then every cue in `b` not already at one of those
-// places.
+// places. OneToOne pairs the nearest cues first, so a far cue of `b` cannot
+// take the only cue of `a` that a nearer cue of `b` needs.
 std::vector<CuePoint> unionByPosition(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b,
                                       double toleranceMs, Matching matching = Matching::ManyToOne)
 {
     std::vector<CuePoint> out = a;
+    if (matching == Matching::OneToOne) {
+        struct Pair
+        {
+            double apart;
+            std::size_t i;
+            std::size_t j;
+        };
+        std::vector<Pair> pairs;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            for (std::size_t j = 0; j < b.size(); ++j) {
+                if (samePlace(b[j], a[i], toleranceMs)) {
+                    pairs.push_back({std::abs(b[j].positionMs - a[i].positionMs), i, j});
+                }
+            }
+        }
+        std::stable_sort(pairs.begin(), pairs.end(), [](const Pair &x, const Pair &y) { return x.apart < y.apart; });
+        std::vector<bool> usedA(a.size(), false);
+        std::vector<bool> matchedB(b.size(), false);
+        for (const Pair &pair : pairs) {
+            if (!usedA[pair.i] && !matchedB[pair.j]) {
+                usedA[pair.i] = true;
+                matchedB[pair.j] = true;
+            }
+        }
+        for (std::size_t j = 0; j < b.size(); ++j) {
+            if (!matchedB[j]) {
+                out.push_back(b[j]);
+            }
+        }
+        return out;
+    }
     std::vector<bool> used(a.size(), false);
     for (const CuePoint &cue : b) {
         bool present = false;

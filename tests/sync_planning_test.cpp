@@ -1027,6 +1027,37 @@ int main()
         assert(gainsSecond.direction == SyncPlan::Direction::ToB && "the side with one is written, not the one with both");
         one.cues = gainsSecond.cuesToApply;
         assert(SyncPlanner::plan(SyncMatch{two, one}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
+
+        // Of two memory cues less than a beat apart, the pairing must not
+        // let the nearer one lose its counterpart to a farther one (#251):
+        // pair the nearest first, and each cue is used once.
+        {
+            Track rbx = side("rekordbox", 128.0, {hot(1, 1000.0), memory(4190.0)});
+            Track ol = side("onelibrary", 128.0, {hot(1, 1000.0), memory(4000.0), memory(4200.0)});
+            for (const SyncPlan &plan : {SyncPlanner::plan(SyncMatch{rbx, ol}, now, now),
+                                         SyncPlanner::plan(SyncMatch{ol, rbx}, now, now)}) {
+                for (const std::vector<CuePoint> *cues : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
+                    std::size_t memoryCount = 0;
+                    bool has4000 = false;
+                    for (const CuePoint &cue : *cues) {
+                        if (cue.kind == CuePoint::Kind::Memory) {
+                            ++memoryCount;
+                            has4000 = has4000 || std::abs(cue.positionMs - 4000.0) < 1.0;
+                        }
+                    }
+                    assert(memoryCount == 2 && "both memory cues are carried, whichever side wins");
+                    assert(has4000 && "the cue at 4.000 s is copied too");
+                }
+            }
+            // After the plan is applied the way a Sync applies it, the
+            // next Sync calls both sides equal.
+            Track rbx2 = side("rekordbox", 128.0, {hot(1, 1000.0), memory(4190.0)});
+            Track ol2 = side("onelibrary", 128.0, {hot(1, 1000.0), memory(4000.0), memory(4200.0)});
+            const SyncPlan plan = SyncPlanner::plan(SyncMatch{rbx2, ol2}, now, now);
+            assert(plan.direction == SyncPlan::Direction::ToA && "rekordbox lacks the cue at 4.000 s");
+            rbx2.cues = plan.cuesToApply;
+            assert(SyncPlanner::plan(SyncMatch{rbx2, ol2}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
+        }
         std::cout << "case (a loop against a cue on one pad is a choice) OK\n";
     }
 
