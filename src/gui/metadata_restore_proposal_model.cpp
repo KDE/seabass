@@ -4,6 +4,8 @@
 
 #include "gui/metadata_restore_proposal_model.hpp"
 
+#include "domain/junk_cue.hpp"
+
 #include <algorithm>
 
 #include "gui/local_file_url.hpp"
@@ -68,7 +70,7 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
         const int count = static_cast<int>(proposal.cues.size());
         const QString cues = count == 1 ? QStringLiteral("1 cue") : QStringLiteral("%1 cues").arg(count);
         if (proposal.cuesConflict) {
-            const int current = static_cast<int>(proposal.stickTrack.cues.size());
+            const int current = static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size());
             what << QStringLiteral("%1, replacing the %2 the track has now").arg(cues).arg(current);
         } else {
             what << cues;
@@ -89,6 +91,10 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     } else {
         text = QStringLiteral("Restoring writes the stored %1 to this track on the stick").arg(spokenList(what));
         text += catalogs.isEmpty() ? QStringLiteral(".") : QStringLiteral(", in %1.").arg(spokenList(catalogs));
+    }
+    if (const int replaced = proposal.startCuesReplaced(); replaced > 0) {
+        text += replaced == 1 ? QStringLiteral(" One of them goes over a cue in the track's first second.")
+                              : QStringLiteral(" %1 of them go over cues in the track's first second.").arg(replaced);
     }
     if (proposal.commentOffered && commentHasSomewhereToGo && catalogs.contains(QStringLiteral("DeviceLibrary"))) {
         text += QStringLiteral(" The comment goes only to %1: DeviceLibrary has no room for one.")

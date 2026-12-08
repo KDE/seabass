@@ -9,6 +9,7 @@
 #include "domain/matching_policy.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace seabass::domain
@@ -228,6 +229,34 @@ std::vector<CuePoint> withStartCuesOf(const std::vector<CuePoint> &target, const
     }
     written.insert(written.end(), kept.begin(), kept.end());
     return written;
+}
+
+std::vector<CuePoint> writtenOverStartCues(const std::vector<CuePoint> &target, std::vector<CuePoint> written,
+                                           bool engine, int *replaced)
+{
+    const auto writtenHas = [&](const CuePoint &cue, bool atItsPlace) {
+        return std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
+            return w.kind == cue.kind && w.hotCueNumber == cue.hotCueNumber && !w.isLoop
+                && (!atItsPlace || std::abs(w.positionMs - cue.positionMs) < CueFallbackToleranceMs);
+        });
+    };
+    std::vector<CuePoint> goneOver;
+    std::vector<CuePoint> under = startCuesOf(target);
+    std::erase_if(under, [&](const CuePoint &cue) {
+        if (cue.kind == CuePoint::Kind::Hot || !writtenHas(cue, !engine)) {
+            return false;
+        }
+        goneOver.push_back(cue);
+        return true;
+    });
+    // Its loops stay in: a pad can hold one beside its start cue.
+    std::copy_if(target.begin(), target.end(), std::back_inserter(under), [](const CuePoint &cue) { return cue.isLoop; });
+    std::vector<CuePoint> result = withStartCuesOf(under, {}, written, engine, &goneOver);
+    if (replaced != nullptr) {
+        *replaced = static_cast<int>(std::count_if(goneOver.begin(), goneOver.end(),
+                                                   [&](const CuePoint &cue) { return !writtenHas(cue, true); }));
+    }
+    return result;
 }
 
 std::vector<CuePoint> withoutJunkCues(const std::vector<CuePoint> &cues)

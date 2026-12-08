@@ -11,6 +11,7 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cue_writer.hpp"
+#include "domain/junk_cue.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
@@ -402,7 +403,9 @@ QString RestoreMetadataChange::description() const
         return QStringLiteral("Put the stored %1 back on \"%2\"").arg(fields.join(QStringLiteral(" and ")), title);
     }
     if (m_proposal.cuesFillAGap) {
-        return QStringLiteral("Put %1 stored cue(s) back on \"%2\"").arg(cues).arg(title);
+        const QString text = QStringLiteral("Put %1 stored cue(s) back on \"%2\"").arg(cues).arg(title);
+        const int replaced = m_proposal.startCuesReplaced();
+        return replaced == 0 ? text : text + QStringLiteral(", over %1 in its first second").arg(replaced);
     }
     return QStringLiteral("Replace the cues on \"%1\" with the %2 stored one(s)").arg(title).arg(cues);
 }
@@ -455,7 +458,8 @@ std::vector<RekordboxWrite> RestoreMetadataChange::rekordboxWrites() const
     RekordboxWrite write;
     write.filePath = m_proposal.stickTrack.filePath;
     if (m_proposal.cuesOffered) {
-        write.cues = cuesForPioneer(m_proposal);
+        write.cues = domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), m_sourceId.toStdString()),
+                                                  cuesForPioneer(m_proposal), false);
     }
     if (m_proposal.ratingOffered && m_proposal.rating) {
         write.rating = *m_proposal.rating;
@@ -518,6 +522,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         } else {
             cues = cuesForPioneer(m_proposal);
         }
+        // The track's cues in the first second stay where they are.
+        cues = domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), sourceId), std::move(cues),
+                                            m_format == "engine");
         writer.writer->writeHotCues(sourceId, cues);
         // Counted, because FormatWriteSession throws a scratch copy away
         // on a cancel when nothing was applied to it. Engine and
