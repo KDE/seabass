@@ -1919,6 +1919,50 @@ int main()
         for (const auto &entry : fs::directory_iterator(marksDb.parent_path())) {
             assert(pathToUtf8(entry.path().filename()).find("superseded") == std::string::npos);
         }
+        // Both lists are on one timeline, whichever of the two is written:
+        // a restore moves them by the one shift of the row.
+        {
+            const fs::path shiftDb = root / "marks-shift" / "metadata.db";
+            Track file = sampleTrack(stick, "Contents/Kalte Nacht/Versatz.mp3", "Versatz");
+            file.format = "engine";
+            file.bpm = 128.0;
+            file.cueTimelineShiftMs = 26.0;
+            // Engine has `own` where rekordbox has the same pad elsewhere.
+            const auto keep = [&](const std::vector<CuePoint> &shared, const CuePoint &own, std::int64_t writtenAt) {
+                file.cues = shared;
+                file.catalogRows = rows(shared, with({shared[0]}, own));
+                file.catalogRows[1].cueTimelineShiftMs = file.cueTimelineShiftMs;
+                MetadataStore metadata(shiftDb);
+                store(metadata, {file}, sourceFor(stick, "RV2", writtenAt));
+                const Track kept = metadata.readAll().at(0);
+                assert(kept.engineCues.size() == 1);
+                return kept;
+            };
+            Track kept = keep({hotCue(1, 32026.0), hotCue(2, 50026.0)}, hotCue(2, 90026.0), CatalogMid);
+            assert(std::abs(kept.engineCues[0].positionMs - 90026.0) < 0.5);
+
+            // The same cues read without a shift: nothing of `cues` is
+            // written, Engine's moved pad comes in on the stored timeline.
+            file.cueTimelineShiftMs = 0.0;
+            kept = keep({hotCue(1, 32000.0), hotCue(2, 50000.0)}, hotCue(2, 100000.0), CatalogMid + 10000000);
+            assert(std::abs(kept.cues.at(0).positionMs - 32026.0) < 0.5);
+            const double moved = kept.engineCues[0].positionMs;
+
+            // `cues` change, Engine's pad does not: it moves along.
+            kept = keep({hotCue(1, 32000.0), hotCue(2, 50000.0), hotCue(3, 70000.0)}, hotCue(2, 100000.0), CatalogMid + 20000000);
+            assert(kept.cues.size() == 3 && std::abs(kept.cues.at(0).positionMs - 32000.0) < 0.5);
+            std::cout << "  Engine's pad at " << moved << ", then " << kept.engineCues[0].positionMs << std::endl;
+            assert(std::abs(moved - 100026.0) < 0.5 && std::abs(kept.engineCues[0].positionMs - 100000.0) < 0.5);
+
+            // rekordbox read alone, with one more cue: no Engine row says
+            // what the shift is, and Engine's pad stays where it was.
+            file.format = "rekordbox";
+            file.cues.push_back(hotCue(4, 80000.0));
+            file.catalogRows.pop_back();
+            MetadataStore metadata(shiftDb);
+            store(metadata, {file}, sourceFor(stick, "RV2", CatalogMid + 30000000));
+            assert(std::abs(metadata.readAll().at(0).engineCues.at(0).positionMs - 100000.0) < 0.5);
+        }
         std::cout << "case 36 (cues that are Engine's alone) OK\n";
     }
 

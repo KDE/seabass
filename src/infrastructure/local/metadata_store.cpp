@@ -1195,18 +1195,21 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // every label and colour stays as stored. Not authored work, so
         // authored_at does not move. The backup plan offers such a track
         // by the same function (MetadataBackupProposal::cueTimingCorrected).
-        std::optional<std::vector<CuePoint>> retimedCues;
-        if (exists && !writeCues && track.format == "engine" && track.engineCuesOnRekordboxTimeline) {
+        std::optional<double> storedShift;
+        if (exists) {
             Stmt shiftNow(m_db, "SELECT cue_engine_shift_ms IS NOT NULL, cue_engine_shift_ms FROM tracks WHERE id = ?");
             shiftNow.bindInt64(1, id);
             if (shiftNow.step() && shiftNow.columnInt(0) != 0) {
-                // Strays left out of the stored side as of the incoming one
-                // (an older build stored them): they are not compared, and
-                // not written back, as a cue write never writes them.
-                retimedCues = domain::cuesWithMisreadTimingCorrected(track, incomingCues,
-                                                                     domain::withoutJunkCues(storedCues),
-                                                                     shiftNow.columnDouble(1), cueToleranceMs);
+                storedShift = shiftNow.columnDouble(1);
             }
+        }
+        std::optional<std::vector<CuePoint>> retimedCues;
+        if (storedShift && !writeCues && track.format == "engine" && track.engineCuesOnRekordboxTimeline) {
+            // Strays left out of the stored side as of the incoming one
+            // (an older build stored them): they are not compared, and
+            // not written back, as a cue write never writes them.
+            retimedCues = domain::cuesWithMisreadTimingCorrected(track, incomingCues, domain::withoutJunkCues(storedCues),
+                                                                 *storedShift, cueToleranceMs);
         }
 
         // A track the rule decided against on at least one group: the
@@ -1388,6 +1391,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             }
         }
 
+        std::optional<double> newShift = storedShift;
         if (writeCues) {
             Stmt shift(m_db, "UPDATE tracks SET cue_engine_shift_ms = ? WHERE id = ?");
             // Cues from a row Engine's rekordbox import left unplayed are
@@ -1395,8 +1399,10 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             // not as Engine's own positions (0), which a restore would
             // write back unmoved onto a row that no longer has the mark.
             if (track.format == "engine" && !track.engineCuesOnRekordboxTimeline) {
-                shift.bind(1, track.cueTimelineShiftMs);
+                newShift = track.cueTimelineShiftMs;
+                shift.bind(1, *newShift);
             } else {
+                newShift.reset();
                 shift.bindNull(1);
             }
             shift.bindInt64(2, id);
@@ -1405,15 +1411,32 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             summary.cuesStored += static_cast<int>(incomingCues.size());
         }
 
-        if (writeEngineCues) {
-            replaceCues(id, split.engine, "engine_cues");
-        }
-
         if (retimedCues) {
             Stmt shift(m_db, "UPDATE tracks SET cue_engine_shift_ms = NULL WHERE id = ?");
             shift.bindInt64(1, id);
             shift.run();
             replaceCues(id, *retimedCues);
+            newShift.reset();
+        }
+
+        // cue_engine_shift_ms is for both lists, so Engine's own cues go
+        // along when it changes, and come in by it. Unset, the shift is the
+        // file's, which an Engine row with cues knows.
+        double fileShift = storedShift.value_or(0.0);
+        for (const domain::CatalogRowRef &row : track.catalogRows) {
+            if (row.format == "engine" && !row.cues.empty()) {
+                fileShift = track.format == "engine" && track.engineCuesOnRekordboxTimeline ? track.engineCueWriteShiftMs
+                                                                                            : row.cueTimelineShiftMs;
+            }
+        }
+        const double moved = newShift.value_or(fileShift) - (writeEngineCues ? fileShift : storedShift.value_or(fileShift));
+        if (writeEngineCues || (moved != 0.0 && !storedEngineCues.empty())) {
+            std::vector<CuePoint> own = writeEngineCues ? split.engine : storedEngineCues;
+            for (CuePoint &cue : own) {
+                cue.positionMs += moved;
+                cue.loopEndMs += cue.isLoop ? moved : 0.0;
+            }
+            replaceCues(id, own, "engine_cues");
         }
 
         // Playlist membership is authored but not conflicting: it is a
