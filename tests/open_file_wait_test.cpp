@@ -421,13 +421,15 @@ int main(int argc, char **argv)
                                : ChangeOutcome::failure("not written: " + QString::fromStdString(infrastructure::lastReplaceNote()));
                 });
             };
-            for (const bool cancel : {false, true}) {
+            for (const int mode : {0, 1, 2}) {  // let go, Cancel, changed by the other program
+                const bool cancel = mode == 1;
                 write(file, "before");
-                HANDLE held = ::CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                HANDLE held = ::CreateFileW(file.c_str(), mode == 2 ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, 0, nullptr,
+                                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
                 check(held != INVALID_HANDLE_VALUE, label + ": held without sharing");
                 start(replaceFile());
                 check(waitUntil([&] { return session->writing() && session->writeNotice().contains(QString::fromStdString(label)); }),
-                      label + (cancel ? " (cancel)" : " (release)") + ": the save waits and names the file: "
+                      label + (mode == 1 ? " (cancel)" : mode == 2 ? " (changed)" : " (release)") + ": the save waits and names the file: "
                           + session->writeNotice().toStdString() + " / " + error());
                 check(stillWaits(), label + ": and keeps waiting");
                 std::error_code sizeEc;
@@ -437,6 +439,16 @@ int main(int argc, char **argv)
                     check(waitUntil(done), label + ": Cancel ends the wait");
                     ::CloseHandle(held);
                     check(session->dirty() && read(file) == "before", label + ": Cancel leaves everything as it was: " + error());
+                } else if (mode == 2) {
+                    // The other program writes while Seabass waits: that
+                    // still stops the save, and Seabass writes nothing.
+                    const std::string theirs = "written by the other program";
+                    DWORD wrote = 0;
+                    ::WriteFile(held, theirs.data(), static_cast<DWORD>(theirs.size()), &wrote, nullptr);
+                    ::FlushFileBuffers(held);
+                    ::CloseHandle(held);
+                    ended([&] { return error().find("changed by another program") != std::string::npos && read(file) == theirs; },
+                          label + ": changed meanwhile, the save stops");
                 } else {
                     ::CloseHandle(held);
                     ended([&] { return error().empty() && read(file) == "after"; }, label + ": let go, the save finishes");

@@ -420,7 +420,7 @@ int main()
     }
 
     // Case 15: what ends a read's wait: its token, its page's, the end of
-    // the process; and the stick going, where the read fails by itself.
+    // the process; and the stick going (the read ends too, #271).
     for (const std::string how : {"token", "page", "quit", "stick"}) {
         PrefetchRegistry registry;
         auto scope = registry.beginWrite("/media/a");
@@ -445,7 +445,7 @@ int main()
             registry.stickGone("/media/a");
         }
         assert(read.wait_for(5s) == std::future_status::ready);
-        assert(read.get() == std::string(how == "stick" ? "let go" : "cancelled"));
+        assert(read.get() == std::string("cancelled"));
         std::cout << "case 15 (a waiting read ends: " << how << ") OK\n";
     }
 

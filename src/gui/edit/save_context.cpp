@@ -1115,7 +1115,18 @@ void SaveContext::protectForThisChange(const std::string &file)
             // names must not be reissued when it does.
             const fs::path copy = dir->path / std::to_string(m_nextCheckpointName++);
             checkpoint.copy = pathToUtf8(copy);
-            fs::copy_file(memberPath, copy, fs::copy_options::overwrite_existing);
+            // A file another program has open with no sharing cannot be
+            // read either: waited for like the databases, so that the save
+            // names it and carries on by itself when it is let go (#271).
+            std::error_code copyEc;
+            infrastructure::retryWhileOpen(member, [&] {
+                copyEc.clear();
+                fs::copy_file(memberPath, copy, fs::copy_options::overwrite_existing, copyEc);
+                return !copyEc;
+            });
+            if (copyEc) {
+                throw fs::filesystem_error("copy_file", memberPath, copy, copyEc);
+            }
         }
         if (firstInSave) {
             // Only once the copy exists: a copy that threw above leaves the

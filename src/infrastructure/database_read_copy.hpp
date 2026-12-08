@@ -328,8 +328,19 @@ struct StickDatabaseStamp
         std::uintmax_t size = 0;
         std::filesystem::file_time_type modified{};
         std::string head;
+        // False when the file could not be opened to read its first bytes
+        // (another program holds it with no sharing, #271). What could not
+        // be read says nothing: such a stamp is compared by size and time
+        // alone, so a file that was held when the first stamp was taken is
+        // not "changed" once it is let go, and one that really changed
+        // still differs in its size or its time.
+        bool headRead = true;
 
-        bool operator==(const File &) const = default;
+        bool operator==(const File &other) const
+        {
+            return present == other.present && size == other.size && modified == other.modified
+                   && ((!headRead || !other.headRead) || head == other.head);
+        }
     };
     File db;
     File wal;
@@ -348,6 +359,7 @@ struct StickDatabaseStamp
         out.size = std::filesystem::file_size(file, ec);
         out.modified = seabass::infrastructure::lastWriteTime(file, ec);
         std::ifstream in(file, std::ios::binary);
+        out.headRead = headBytes == 0 || in.is_open();
         std::string head(headBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(headBytes));
         head.resize(static_cast<std::size_t>(in.gcount()));

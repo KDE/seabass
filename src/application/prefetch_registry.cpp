@@ -213,7 +213,10 @@ PrefetchRegistry::Ticket PrefetchRegistry::beginRead(const std::string &path, Ca
             throw OperationCancelled();
         }
         if (writerOnLocked(path)) {
-            return {};  // its stick went
+            // Its stick went, and may be back: a pass given no ticket
+            // would read on without being held up by the save that is
+            // waiting for the stick, so it ends instead (#271).
+            throw OperationCancelled();
         }
     }
     const std::uint64_t id = m_nextId++;
