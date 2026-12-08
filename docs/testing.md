@@ -1042,7 +1042,7 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   picks the checks (the round runs W10 as a check of its own);
   `RIG_SCRATCH_STICK=1` with `RIG_EDITS_PARTS` naming W10, W11 or both
   runs them against a folder laid out as a stick, with no hardware.
-- `tools/rig-analysis.sh`: checks A1 to A6, A8, A9 and FB10 to FB12, issue #245, on a virtual stick
+- `tools/rig-analysis.sh`: checks A1 to A9 and FB10 to FB12, issue #245, on a virtual stick
   that `rig_analysis` lays out in a scratch folder from
   `tests/fixtures/testshark_t73`: no hardware and nobody needed. The cues
   (names, non-ASCII ones too, colours, loops, memory cues) are written into
@@ -1060,8 +1060,12 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   beat grids, takes analysis files and an Engine analysis away from one,
   and wants that stick's own back (not on Windows, where two folders are
   one stick). A6 reads the grids Analyse again wrote as the players do: no
-  tempo jumps from beat to beat, and a real change of tempo followed. A8
-  syncs tracks with a hot cue in their first second: it stays as it was.
+  tempo jumps from beat to beat, and a real change of tempo followed.
+  A7 damages one entry of a cue list (or Engine's quickCues, or removes the
+  `.EXT`): both Syncs, Cues on Duplicate Copies, Clean Up and Metadata
+  Backup may lose no other cue, the other tracks are saved, and Restore
+  Metadata brings the damaged list's cues back and leaves Engine's alone.
+  A8 syncs tracks with a hot cue in their first second: it stays as it was.
   A9 runs Analyse again where Engine lacks a cue of rekordbox's or has ones
   of its own: every cue on a beat follows in the library that has it, and
   Restore brings them back. A cue moved, deleted or added in Engine after
@@ -1074,7 +1078,7 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   it); FB12, an update that was killed. There a file on the virtual
   stick stands in for its UUID, and a pull is its folder renamed away.
   `RIG_ANALYSIS_PARTS` picks the checks. The same ones are the ctest cases
-  `rig_analysis_A1` to `_A6`, `_A8`, `_A9` and `rig_backups_FB10` to `_FB12`, labelled
+  `rig_analysis_A1` to `_A9` and `rig_backups_FB10` to `_FB12`, labelled
   `integration`.
 - `tools/rig-clones.sh`: the two-stick Backup USB Stick checks.
 - `tools/rig-interrupted-save.sh <stick> <device or ""> [shots] [baseline] [digests]`:

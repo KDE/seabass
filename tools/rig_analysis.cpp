@@ -95,14 +95,19 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/metadata_backup_controller.hpp"
+#include "gui/cleanup_controller.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/duplicates_controller.hpp"
 #include "gui/metadata_restore_controller.hpp"
 #include "gui/original_analysis_controller.hpp"
 #include "gui/process_end.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/sync_controller.hpp"
 #include "gui/track_import_controller.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -574,7 +579,7 @@ struct App
         auto *registry = EditSessionRegistry::instance();
         session = registry->openSession(registry->libraryIdForPath(pioneer), QStringLiteral("VIRTUAL"), pioneer, engine);
         need(session != nullptr, "the stick has an edit session");
-        QObject::connect(session, &LibraryEditSession::saveFinished, session, [this] { ++finished; });
+        QObject::connect(session, &LibraryEditSession::saveFinished, &alive, [this] { ++finished; });
         importer.setExperimentalEnabled(true);
     }
 
@@ -634,6 +639,7 @@ struct App
     TrackImportController importer;
     OriginalAnalysisController restorer;
     int finished = 0;
+    QObject alive;  // the session outlives this: a stick opened again has the same one
 };
 
 // The tracks of "T73 Order" that have audio: B11 is in it too, and left
@@ -1478,6 +1484,513 @@ void calmGrids(Check &check, const fs::path &fixture)
     check.none("beats-on-the-clicks", on);
 }
 
+// ---- A7 ----------------------------------------------------------------------------
+
+// `file` with the first entry of `list` ("PCO2 hot") damaged: its magic
+// overwritten, or with `length` the length it says.
+std::string withDamagedEntry(std::string file, const std::string &list, std::uint32_t length = 0)
+{
+    for (const rig::CueEntry &cue : rig::cueEntries(file)) {
+        if (cue.list == list) {
+            if (length) {
+                std::string size;
+                rig::addBE(size, length);
+                file.replace(cue.at + 8, 4, size);
+            } else {
+                file.replace(cue.at, 4, 4, '\xff');
+            }
+            return file;
+        }
+    }
+    throw std::runtime_error("no entry in " + list + " to damage");
+}
+
+// `ext` as an older rekordbox leaves it: its cues in the PCOB lists only.
+std::string withoutModernCues(const std::string &ext)
+{
+    std::string out = ext.substr(0, rig::getBE(ext, 4));
+    for (const rig::AnlzSection &section : rig::sectionsOf(ext)) {
+        if (section.tag != "PCO2") {
+            out += ext.substr(section.at, section.size);
+            continue;
+        }
+        out += "PCO2";
+        rig::addBE(out, 20);
+        rig::addBE(out, 20);
+        rig::addBE(out, rig::getBE(ext, section.at + 12));
+        rig::addBE(out, 0);
+    }
+    std::string size;
+    rig::addBE(size, static_cast<std::uint32_t>(out.size()));
+    return out.replace(8, 4, size);
+}
+
+// `from` in export.pdb written as `to`, of the same length.
+void renameInPdb(const VirtualStick &stick, const std::string &from, const std::string &to)
+{
+    const fs::path pdb = stick.pioneer() / "rekordbox" / "export.pdb";
+    std::string bytes = rig::readFile(pdb);
+    std::size_t at = bytes.find(from);
+    need(at != std::string::npos && from.size() == to.size(), from + " is in export.pdb");
+    for (; at != std::string::npos; at = bytes.find(from, at + 1)) {
+        bytes.replace(at, from.size(), to);
+    }
+    rig::writeFile(pdb, bytes);
+}
+
+// Every cue of `was` that is not in `is`, at its place: the damaged one,
+// the first of `damagedList`, is not asked about.
+Problems lostCues(const std::string &name, const std::string &was, const std::string &is, const std::string &damagedList)
+{
+    Problems out;
+    // A file left alone holds what it held.
+    if (was == is) {
+        return out;
+    }
+    std::vector<rig::CueEntry> now;
+    try {
+        now = rig::cueEntries(is);
+    } catch (const std::exception &e) {
+        return {name + " cannot be read: " + e.what()};
+    }
+    bool skipped = false;
+    for (const rig::CueEntry &cue : rig::cueEntries(was)) {
+        if (!skipped && cue.list == damagedList) {
+            skipped = true;
+            continue;
+        }
+        if (std::none_of(now.begin(), now.end(), [&](const rig::CueEntry &other) {
+                return padOf(other) == padOf(cue) && placeOf(other) == placeOf(cue);
+            })) {
+            out.push_back(name + " " + padOf(cue) + " at " + placeOf(cue) + " is lost");
+        }
+    }
+    return out;
+}
+
+// `copy`'s title made `track`'s in export.pdb, and the same audio in both.
+void makeCopies(const VirtualStick &stick, const StickTrack &track, const StickTrack &copy)
+{
+    renameInPdb(stick, "T73 B08 Click 116", "T73 B07 Click 114");
+    // The same audio in both, with no beat: copies of a steady click
+    // cannot be lined up.
+    std::vector<double> clicks;
+    std::uint32_t random = 3;
+    for (double at = 300.0; at < copy.seconds * 1000.0 - 500.0; at += 150.0 + (random >> 16) / 100.0) {
+        clicks.push_back(at);
+        random = random * 1664525u + 1013904223u;
+    }
+    for (const StickTrack &one : {track, copy}) {
+        rig::writeClickFlac(stick.root / pathFromUtf8(one.path), one.rate, one.seconds, one.bpm, 0.0, one.fileBytes, clicks);
+    }
+}
+
+void damagedCueLists(Check &check, const fs::path &fixture)
+{
+    const StickTrack track = orderTracks().front();
+    struct Damage
+    {
+        std::string name;
+        const char *extension;  // of the damaged file; null for Engine's
+        std::string list;
+        bool oneLibraryOnly = false;
+        bool olderListsOnly = false;
+        bool gone = false;        // the file, not an entry
+        bool engineLoop = false;  // one only Engine has, in a blob that is whole
+        bool noLoops = false;     // Engine has none
+        std::uint32_t length = 0;  // what the entry says, instead of a broken magic
+    };
+    const std::vector<Damage> damages{{"ext-pco2", "EXT", "PCO2 hot"},
+                                      {"ext-pcob", "EXT", "PCOB hot"},
+                                      {"dat-pcob", "DAT", "PCOB hot"},
+                                      {"dat-pcob-memory", "DAT", "PCOB memory"},
+                                      {"onelibrary-ext-pco2", "EXT", "PCO2 hot", true},
+                                      {"dat-pcob-older-export", "DAT", "PCOB hot", false, true},
+                                      {"ext-pco2-length", "EXT", "PCO2 hot", false, false, false, false, false, 40},
+                                      {"ext-empty", "EXT", ""},
+                                      {"ext-gone", "EXT", "", false, false, true},
+                                      {"engine-quickcues", nullptr, ""},
+                                      {"engine-all", nullptr, "", false, false, false, false, true},
+                                      {"engine-quickcues-loop", nullptr, "", false, false, false, true}};
+    for (const bool afterExport : {false, true}) {
+        for (const Damage &damage : damages) {
+            const std::string name = (afterExport ? "after-export:" : "sync:") + damage.name;
+            if (afterExport && damage.oneLibraryOnly) {
+                continue;  // that page compares export.pdb alone
+            }
+            // A folder of its own, so a session of its own: what a save
+            // left pending stays out of the next case.
+            const VirtualStick stick =
+                rig::makeVirtualStick(fixture, testing::scratchRoot() / ((afterExport ? "after-" : "sync-") + damage.name));
+            if (damage.oneLibraryOnly) {
+                // export.pdb's row is another track to Sync.
+                renameInPdb(stick, "T73 B07 Click 114", "T73 X07 Click 114");
+                renameInPdb(stick, "T73-B07-click", "T73-X07-click");
+                renameInPdb(stick, "P01E/00009ECC", "P01F/00009ECC");
+            }
+            if (damage.olderListsOnly) {
+                rig::writeFile(stick.anlz(track, "EXT"), withoutModernCues(rig::readFile(stick.anlz(track, "EXT"))));
+            }
+            std::map<std::string, std::string> was;
+            for (const char *extension : {"DAT", "EXT"}) {
+                was[extension] = rig::readFile(stick.anlz(track, extension));
+            }
+            std::map<std::string, std::string> planted = was;
+            if (damage.gone) {
+                fs::remove(stick.anlz(track, damage.extension));
+            } else if (damage.name == "ext-empty") {
+                // What a pulled stick leaves.
+                planted["EXT"].clear();
+                rig::writeFile(stick.anlz(track, "EXT"), {});
+            } else if (damage.extension) {
+                planted[damage.extension] = withDamagedEntry(was[damage.extension], damage.list, damage.length);
+                rig::writeFile(stick.anlz(track, damage.extension), planted[damage.extension]);
+            } else {
+                if (damage.noLoops) {
+                    djinterop::engine::load_database(pathToUtf8(stick.engine()))
+                        .track_by_id(track.engineId)
+                        ->set_loops(std::vector<std::optional<djinterop::loop>>(8));
+                }
+                if (damage.engineLoop) {
+                    auto database = djinterop::engine::load_database(pathToUtf8(stick.engine()));
+                    auto row = database.track_by_id(track.engineId);
+                    auto loops = row->loops();
+                    loops.at(5) = djinterop::loop{"Engine", 441000.0, 529200.0, djinterop::pad_color{1, 2, 3, 255}};
+                    row->set_loops(loops);
+                }
+                need(testing::sqlExec(pathToUtf8(stick.mdb()), "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 30) WHERE trackId = "
+                                                                   + std::to_string(track.engineId) + ";"),
+                     "Engine's quickCues are damaged");
+            }
+            Problems lost;
+            {
+                App app(stick);
+                SyncController sync;
+                RekordboxExportSyncController update;
+                if (afterExport) {
+                    update.analyze(QStringLiteral("VIRTUAL"), app.pioneer, app.engine);
+                    need(waitUntil([&] { return !update.busy(); }), "the comparison ends");
+                    need(update.errorMessage().isEmpty(), "Sync after Rekordbox Export: " + update.errorMessage().toStdString());
+                    update.stageSelected();
+                } else {
+                    app.scan(sync);
+                    std::cout << "  " << name << ": " << sync.planCount() << " offered, " << sync.conflictCount() << " conflict(s)" << std::endl;
+                    sync.stageSelected();
+                }
+                // Left alone, and said by name, unless the modern lists hold
+                // what the damaged one does.
+                const bool named = (afterExport ? update.introText() : sync.unreadCuesText()).contains(QStringLiteral("T73 B07 Click 114"));
+                if (named == (damage.name == "dat-pcob" || damage.name == "dat-pcob-memory")) {
+                    lost.push_back(named ? "the page says its cues could not be read" : "the page does not name the track");
+                }
+                if (app.session->pendingCount() > 0) {
+                    const std::string said = app.write(false);
+                    if (!said.empty()) {
+                        lost.push_back("the save stopped: " + said);
+                    }
+                    need(waitUntil([&] { return !sync.busy() && !update.busy(); }), "the scan after the save ends");
+                }
+            }
+            for (const char *extension : {"DAT", "EXT"}) {
+                if (!fs::exists(stick.anlz(track, extension))) {
+                    continue;
+                }
+                const std::string is = rig::readFile(stick.anlz(track, extension));
+                // A file left as it was lost nothing.
+                if (is != planted[extension]) {
+                    add(lost, lostCues(track.name + " ." + extension, was[extension], is,
+                                       damage.extension && std::string(extension) == damage.extension ? damage.list : ""));
+                }
+            }
+            if (!damage.extension) {
+                const auto blob = testing::sqlRows(pathToUtf8(stick.mdb()), "SELECT length(quickCues) FROM PerformanceData WHERE trackId = "
+                                                                                + std::to_string(track.engineId) + ";");
+                std::cout << "  " << name << ": quickCues of 30 bytes, now " << blob.at(0).at(0) << std::endl;
+            }
+            if (damage.engineLoop) {
+                auto database = djinterop::engine::load_database(pathToUtf8(stick.engine()));
+                const auto loops = database.track_by_id(track.engineId)->loops();
+                if (!loops.at(5)) {
+                    lost.push_back(track.name + " Engine's own loop on pad 6 is lost");
+                }
+            }
+            check.none(name, lost);
+        }
+    }
+
+    // Two copies of one track to Cues on Duplicate Copies: export.pdb's
+    // title of B08 made B07's. B08's list is damaged.
+    {
+        const StickTrack copy = orderTracks().at(1);
+        const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "copies");
+        makeCopies(stick, track, copy);
+        const std::string dat = rig::readFile(stick.anlz(copy, "DAT"));
+        const std::string ext = rig::readFile(stick.anlz(copy, "EXT"));
+        const std::string damaged = withDamagedEntry(ext, "PCO2 hot");
+        rig::writeFile(stick.anlz(copy, "EXT"), damaged);
+        App app(stick);
+        DuplicatesController duplicates;
+        duplicates.scan(QStringLiteral("rekordbox"), app.pioneer);
+        need(waitUntil([&] { return !duplicates.busy(); }), "the scan for copies ends");
+        need(duplicates.errorMessage().isEmpty(), "Cues on Duplicate Copies: " + duplicates.errorMessage().toStdString());
+        std::cout << "  duplicate-copies: " << duplicates.plansModel()->planCount() << " group(s)" << std::endl;
+        duplicates.applyAllUnambiguous();
+        std::cout << "  " << app.session->pendingCount() << " to copy" << std::endl;
+        if (app.session->pendingCount() > 0) {
+            const std::string said = app.write(false);
+            need(said.empty(), "the save: " + said);
+        }
+        Problems lost;
+        const std::string isDat = rig::readFile(stick.anlz(copy, "DAT"));
+        const std::string isExt = rig::readFile(stick.anlz(copy, "EXT"));
+        add(lost, lostCues("B08 .DAT", dat, isDat, ""));
+        if (isExt != damaged) {
+            add(lost, lostCues("B08 .EXT", ext, isExt, "PCO2 hot"));
+        }
+        if (!duplicates.audioComparisonNote().contains(QStringLiteral("could not be read, so it was left"))) {
+            lost.push_back("the page does not say so");
+        }
+        check.none("duplicate-copies", lost);
+    }
+
+    // Clean Up Duplicates reads all three libraries and may not remove a
+    // copy whose cues one of them could not read: Engine's, B08's here.
+    for (const bool damaged : {false, true}) {
+        const StickTrack copy = orderTracks().at(1);
+        const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / (damaged ? "cleanup" : "cleanup-whole"));
+        makeCopies(stick, track, copy);
+        if (damaged) {
+            need(testing::sqlExec(pathToUtf8(stick.mdb()), "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 30) WHERE trackId = "
+                                                               + std::to_string(copy.engineId) + ";"),
+                 "Engine's quickCues are damaged");
+        }
+        App app(stick);
+        CleanupController cleanup;
+        cleanup.scan(QStringLiteral("rekordbox"), app.pioneer);
+        need(waitUntil([&] { return !cleanup.busy(); }), "Clean Up's scan ends");
+        need(cleanup.errorMessage().isEmpty(), "Clean Up Duplicates: " + cleanup.errorMessage().toStdString());
+        const bool named = cleanup.audioComparisonNote().contains(QStringLiteral("The Engine cues of 1 track could not be read"));
+        const int groups = cleanup.plansModel()->rowCount();
+        std::cout << "  " << groups << " group(s) to clean up" << std::endl;
+        if (damaged) {
+            check.is("cleanup:engine-quickcues", groups == 0 && named);
+        } else {
+            need(groups == 1 && !named, "undamaged, the two copies are offered");
+        }
+    }
+
+    // Metadata Backup and Restore. A stick whose Engine has rekordbox's cues.
+    const StickTrack other = orderTracks().at(1);
+    const auto syncedStick = [&](const std::string &name) {
+        const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / name);
+        App app(stick);
+        SyncController sync;
+        app.scan(sync);
+        sync.stageSelected();
+        need(app.write(false).empty(), "Sync copies rekordbox's cues to Engine");
+        need(waitUntil([&] { return !sync.busy(); }), "the scan after the save ends");
+        return stick;
+    };
+    // The app looks at the analysis files again after a while; here at once.
+    const auto lookAgain = [](const VirtualStick &stick, int unreadTracks) {
+        auto &cache = LibraryCatalogCache::instance();
+        cache.invalidateWithOneLibraryMirror("rekordbox", pathToUtf8(stick.pioneer()));
+        cache.invalidate("engine", pathToUtf8(stick.engine()));
+        const auto rows = cache.tracksFor("rekordbox", pathToUtf8(stick.pioneer()), application::NullProgressReporter::instance());
+        need(std::count_if(rows.begin(), rows.end(), [](const domain::Track &row) { return row.cuesDamaged; }) == unreadTracks,
+             std::to_string(unreadTracks) + " track(s) with cues that cannot be read");
+    };
+    const auto damageExt = [](const VirtualStick &stick, const StickTrack &which) {
+        rig::writeFile(stick.anlz(which, "EXT"), withDamagedEntry(rig::readFile(stick.anlz(which, "EXT")), "PCO2 hot"));
+    };
+    const auto enginePads = [&](const VirtualStick &stick) {
+        std::vector<std::string> pads;
+        const auto row = djinterop::engine::load_database(pathToUtf8(stick.engine())).track_by_id(track.engineId);
+        for (const auto &cue : row->hot_cues()) {
+            pads.push_back(cue ? cue->label + "@" + std::to_string(std::lround(cue->sample_offset)) : "-");
+        }
+        for (const auto &loop : row->loops()) {
+            pads.push_back(loop ? loop->label + "@" + std::to_string(std::lround(loop->start_sample_offset)) : "-");
+        }
+        return pads;
+    };
+    const auto stored = [&](const char *title = "T73 B07 Click 114") {
+        std::vector<std::pair<int, long>> cues;
+        infrastructure::local::MetadataStore store;
+        for (const domain::Track &row : store.readAll()) {
+            if (row.title == title) {
+                for (const domain::CuePoint &cue : row.cues) {
+                    cues.emplace_back(cue.hotCueNumber, std::lround(cue.positionMs));
+                }
+            }
+        }
+        return cues;
+    };
+    // A backup of what there is to add; what the page says of unread cues.
+    const auto backUpAgain = [&](const VirtualStick &stick) {
+        MetadataBackupController backup;
+        const QString pioneer = pathToQString(stick.pioneer());
+        need(backup.selectStick(pioneer, EditSessionRegistry::instance()->libraryIdForPath(pioneer), QStringLiteral("ONE")), "the backup reads the stick");
+        need(waitUntil([&] { return !backup.busy(); }), "its scan ends");
+        const QString note = backup.property("unreadCuesNote").toString();
+        std::cout << "  " << note.toStdString() << std::endl;
+        backup.stageAllForAdd();
+        if (backup.dirty()) {
+            backup.save();
+            need(waitUntil([&] { return !backup.busy() && backup.hasResult(); }), "it ends");
+        }
+        return note;
+    };
+    // The very first backup. B07's list in rekordbox is damaged: not
+    // Engine's cues alone. B08's in Engine: all of rekordbox's.
+    {
+        const VirtualStick stick = syncedStick("first-backup");
+        const auto wanted = rig::cueEntries(rig::readFile(stick.anlz(other, "EXT")));
+        damageExt(stick, track);
+        need(testing::sqlExec(pathToUtf8(stick.mdb()), "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 30) WHERE trackId = "
+                                                           + std::to_string(other.engineId) + ";"),
+             "Engine's quickCues are damaged");
+        lookAgain(stick, 1);
+        const QString note = backUpAgain(stick);
+        const auto ofOther = stored("T73 B08 Click 116");
+        std::cout << "  first backup: " << stored().size() << " cues of B07, " << ofOther.size() << " of B08" << std::endl;
+        // Engine keeps its loops apart from its cues, so its copy of
+        // rekordbox's memory loop can be read and is stored beside it.
+        Problems wrong;
+        const auto at = [](const rig::CueEntry &cue, long ms) { return std::labs(static_cast<long>(cue.timeMs) - ms) <= 1; };
+        for (const rig::CueEntry &cue : wanted) {
+            if (cue.list.rfind("PCO2", 0) == 0 && std::none_of(ofOther.begin(), ofOther.end(), [&](const auto &kept) {
+                    return kept.first == static_cast<int>(cue.pad) && at(cue, kept.second);
+                })) {
+                wrong.push_back("B08 " + padOf(cue) + " at " + placeOf(cue) + " is not in the backup");
+            }
+        }
+        for (const auto &[pad, ms] : ofOther) {
+            const bool known = std::any_of(wanted.begin(), wanted.end(), [&, ms = ms](const rig::CueEntry &cue) { return at(cue, ms); });
+            const bool same = std::any_of(wanted.begin(), wanted.end(), [&, ms = ms, pad = pad](const rig::CueEntry &cue) {
+                return at(cue, ms) && static_cast<int>(cue.pad) == pad;
+            });
+            if (!same) {
+                std::cout << "  Engine's: pad " << pad << " at " << ms << std::endl;
+            }
+            if (!known) {
+                wrong.push_back("B08 has a cue at " + std::to_string(ms) + " that rekordbox has not");
+            }
+        }
+        if (wanted.empty() || note.contains(QStringLiteral("B08"))) {
+            wrong.push_back("B08 is named as not backed up");
+        }
+        check.is("first-backup:ext-pco2", stored().empty() && note.contains(QStringLiteral("not in the backup yet: T73 B07")));
+        check.none("first-backup:engine-quickcues", wrong);
+    }
+    const VirtualStick stick = syncedStick("backup");
+    const std::map<std::string, std::string> whole{{"DAT", rig::readFile(stick.anlz(track, "DAT"))},
+                                                   {"EXT", rig::readFile(stick.anlz(track, "EXT"))}};
+
+    lookAgain(stick, 0);
+    need(backUpAgain(stick).isEmpty(), "undamaged, no track is named");
+    const auto good = stored();
+
+    enum class EngineHas { AsSynced, OneMoreLoop, OneNewCue };
+    bool backupKept = !good.empty();
+    for (const auto &[name, engineHas] : std::map<std::string, EngineHas>{{"as-synced", EngineHas::AsSynced},
+                                                                          {"one-more-loop", EngineHas::OneMoreLoop},
+                                                                          {"one-new-cue", EngineHas::OneNewCue}}) {
+        const VirtualStick stick = syncedStick("restore-" + name);
+        if (engineHas != EngineHas::AsSynced) {
+            auto database = djinterop::engine::load_database(pathToUtf8(stick.engine()));
+            auto row = database.track_by_id(track.engineId);
+            auto loops = row->loops();
+            auto cues = row->hot_cues();
+            if (engineHas == EngineHas::OneNewCue) {
+                for (std::size_t pad = 0; pad < 8; ++pad) {
+                    loops.at(pad).reset();
+                    cues.at(pad).reset();
+                }
+                cues.at(6) = djinterop::hot_cue{"New", 661500.0, djinterop::pad_color{1, 2, 3, 255}};
+            } else {
+                std::size_t pad = 0;
+                while (pad < 8 && (loops.at(pad) || cues.at(pad))) {
+                    ++pad;
+                }
+                need(pad < 8, "Engine has a free pad");
+                loops.at(pad) = djinterop::loop{"Engine", 441000.0, 529200.0, djinterop::pad_color{1, 2, 3, 255}};
+            }
+            row->set_hot_cues(cues);
+            row->set_loops(loops);
+        }
+        damageExt(stick, track);
+        lookAgain(stick, 1);
+        const bool named = backUpAgain(stick).contains(QStringLiteral("B07"));
+        std::cout << "  " << name << ": " << good.size() << " cues kept, then " << stored().size() << std::endl;
+        backupKept = backupKept && named && stored() == good;
+
+        // rekordbox gets its own back, and Engine's stay.
+        const auto padsBefore = enginePads(stick);
+        Problems lost;
+        {
+            App app(stick);
+            MetadataRestoreController page;
+            page.scan(app.pioneer);
+            need(waitUntil([&] { return !page.busy(); }) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
+            page.stageAll();
+            for (const auto &proposal : page.proposals()->proposals()) {
+                std::cout << "  " << restoreSummaryFor(proposal, 1, false).toStdString() << std::endl;
+            }
+            if (page.stagedCount() != 1 || !app.write(false).empty() || !app.session->lastSkippedIds().isEmpty()) {
+                lost.push_back("B07 is not restored");
+            }
+            if (app.session->lastSummary().value("total").toInt() != 1) {
+                lost.push_back("more than rekordbox's side of B07 is written");
+            }
+        }
+        add(lost, lostCues("B07 .EXT", whole.at("EXT"), rig::readFile(stick.anlz(track, "EXT")), ""));
+        add(lost, lostCues("B07 .DAT", whole.at("DAT"), rig::readFile(stick.anlz(track, "DAT")), ""));
+        if (withDamagedEntry(whole.at("EXT"), "PCO2 hot") == rig::readFile(stick.anlz(track, "EXT"))) {
+            lost.push_back("B07 .EXT is still damaged");
+        }
+        if (enginePads(stick) != padsBefore) {
+            lost.push_back("B07 Engine's own cues are not as they were");
+        }
+        check.none("restore:engine-" + name, lost);
+    }
+    check.is("metadata-backup", backupKept);
+
+    // A .DAT cut short, which no writer takes: that track is left alone and
+    // named, and B08 gets its cues back.
+    {
+        const VirtualStick stick = syncedStick("restore-dat-short");
+        const std::string ext = rig::readFile(stick.anlz(other, "EXT"));
+        const std::string cut = whole.at("DAT").substr(0, whole.at("DAT").size() - 5);
+        rig::writeFile(stick.anlz(track, "DAT"), cut);
+        damageExt(stick, other);
+        lookAgain(stick, 2);
+        App app(stick);
+        MetadataRestoreController page;
+        page.scan(app.pioneer);
+        need(waitUntil([&] { return !page.busy(); }) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
+        page.stageAll();
+        Problems lost;
+        bool named = false;
+        for (const auto &proposal : page.proposals()->proposals()) {
+            const QString text = restoreSummaryFor(proposal, 1, false);
+            std::cout << "  " << text.toStdString() << std::endl;
+            named = named || (proposal.stickTrack.title == "T73 B07 Click 114" && text.contains(QStringLiteral("is damaged")));
+        }
+        if (!named) {
+            lost.push_back("the page does not say so of B07");
+        }
+        if (const std::string said = app.write(false); !said.empty()) {
+            lost.push_back("the save: " + said);
+        }
+        if (rig::readFile(stick.anlz(track, "DAT")) != cut || rig::readFile(stick.anlz(track, "EXT")) != whole.at("EXT")) {
+            lost.push_back("B07 is not left alone");
+        }
+        add(lost, lostCues("B08 .EXT", ext, rig::readFile(stick.anlz(other, "EXT")), ""));
+        check.none("restore:dat-cut-short", lost);
+    }
+}
+
 // ---- A8 ----------------------------------------------------------------------------
 
 constexpr std::uint32_t EarlyPad = 4;  // the first one djCues() leaves free
@@ -1791,6 +2304,15 @@ int run(const std::string &id, const fs::path &fixture)
         names = {"analysed-again", "saved", "steady-tracks-hold-one-tempo", "no-tempo-jumps-from-beat-to-beat",
                  "engine-starts-at-the-tracks-tempo", "a-real-tempo-change-is-followed", "beats-on-the-clicks"};
         body = [&](Check &check) { calmGrids(check, fixture); };
+    } else if (id == "A7") {
+        names = {"sync:ext-pco2", "sync:ext-pcob", "sync:dat-pcob", "sync:dat-pcob-memory", "sync:onelibrary-ext-pco2",
+                 "sync:dat-pcob-older-export", "after-export:dat-pcob-older-export",
+                 "sync:engine-quickcues", "sync:engine-quickcues-loop", "sync:engine-all", "after-export:engine-all", "sync:ext-gone", "after-export:ext-gone", "sync:ext-empty", "after-export:ext-empty", "sync:ext-pco2-length", "after-export:ext-pco2-length",
+                 "after-export:engine-quickcues-loop", "after-export:ext-pco2", "after-export:ext-pcob", "after-export:dat-pcob",
+                 "after-export:dat-pcob-memory", "after-export:engine-quickcues", "duplicate-copies", "cleanup:engine-quickcues",
+                 "first-backup:ext-pco2", "first-backup:engine-quickcues", "metadata-backup", "restore:engine-as-synced", "restore:engine-one-more-loop",
+                 "restore:engine-one-new-cue", "restore:dat-cut-short"};
+        body = [&](Check &check) { damagedCueLists(check, fixture); };
     } else if (id == "A8") {
         names = {"offered-without-a-question", "saved", "nothing-left-to-sync", "both-libraries-were-written",
                  "early-cue-as-before-in-rekordbox", "early-cue-as-before-in-onelibrary", "early-cue-as-before-in-engine"};
@@ -1820,7 +2342,7 @@ int main(int argc, char **argv)
 {
     tests::assumeNothingElseRunning();
     if (argc != 3) {
-        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8|A9\n";
+        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A7|A8|A9\n";
         return 2;
     }
     const std::string first = argv[1];

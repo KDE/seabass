@@ -7095,6 +7095,14 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
         src/gui/metadata_restore_controller.cpp
         src/gui/metadata_restore_proposal_model.hpp
         src/gui/metadata_restore_proposal_model.cpp
+        src/gui/rekordbox_export_sync_controller.hpp
+        src/gui/rekordbox_export_sync_controller.cpp
+        src/gui/rekordbox_export_sync_list_model.hpp
+        src/gui/rekordbox_export_sync_list_model.cpp
+        src/gui/duplicates_controller.hpp
+        src/gui/duplicates_controller.cpp
+        src/gui/cleanup_controller.hpp
+        src/gui/cleanup_controller.cpp
         src/gui/stick_catalogs.cpp
         src/gui/damaged_audio_view.hpp
         src/gui/damaged_audio_view.cpp
@@ -7113,7 +7121,7 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
     if(TARGET seabass_audio_qt)
         target_link_libraries(rig_analysis PRIVATE seabass_audio_qt)
     endif()
-    set(_rig_analysis_checks A1 A2 A3 A4 A6 A8 A9)
+    set(_rig_analysis_checks A1 A2 A3 A4 A6 A7 A8 A9)
     # A5 needs two folders that are two sticks: Windows goes by the volume.
     if(NOT WIN32)
         list(APPEND _rig_analysis_checks A5)
