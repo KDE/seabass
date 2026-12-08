@@ -14,6 +14,23 @@
 namespace seabass::gui
 {
 
+namespace
+{
+bool correctLinuxSizes = false;
+}  // namespace
+
+void SystemFontMetrics::setCorrectLinuxSizes(bool correct)
+{
+    correctLinuxSizes = correct;
+}
+
+FontSizes SystemFontMetrics::platformSizes()
+{
+    const FontSizes fromTheme{QFontDatabase::systemFont(QFontDatabase::GeneralFont).pointSizeF(),
+                              QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont).pointSizeF()};
+    return correctLinuxSizes ? linuxFontSizes(fromTheme) : fromTheme;
+}
+
 SystemFontMetrics::SystemFontMetrics(QObject *parent) : QObject(parent)
 {
     // Installed on the whole application, not a specific window: a
@@ -28,7 +45,7 @@ qreal SystemFontMetrics::generalPointSize() const
     if (m_generalPointSizeOverride > 0) {
         return m_generalPointSizeOverride;
     }
-    return QFontDatabase::systemFont(QFontDatabase::GeneralFont).pointSizeF();
+    return platformSizes().general;
 }
 
 qreal SystemFontMetrics::generalPixelSize() const
@@ -69,7 +86,7 @@ void SystemFontMetrics::setGeneralPointSizeOverride(qreal pointSize)
 
 qreal SystemFontMetrics::smallestReadablePointSize() const
 {
-    return QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont).pointSizeF();
+    return platformSizes().smallest;
 }
 
 bool SystemFontMetrics::eventFilter(QObject *watched, QEvent *event)

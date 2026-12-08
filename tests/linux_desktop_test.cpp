@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // Which Qt Quick Controls style and which platform theme Seabass asks for
-// on a Linux desktop.
+// on a Linux desktop, and the font sizes it makes of the platform's.
 
 #include <QByteArray>
 
@@ -67,6 +67,14 @@ int main()
     session.restore();
     check(qgetenv("QT_QPA_PLATFORMTHEME") == "gtk2", "a variable that was set is put back");
     check(!qEnvironmentVariableIsSet("QT_QUICK_CONTROLS_STYLE"), "one that was not is unset again");
+
+    // The font sizes.
+    const auto same = [](FontSizes a, FontSizes b) { return a.general == b.general && a.smallest == b.smallest; };
+    check(same(linuxFontSizes({10, 8}), {10, 8}), "Plasma's sizes stay");
+    check(same(linuxFontSizes({11, 11}), {11, 11}), "GNOME's through the GTK theme stay");
+    check(same(linuxFontSizes({9, 12}), {10, 8}), "a small font larger than the general one is no answer");
+    check(same(linuxFontSizes({11, 12}), {11, 8}), "and a general size above 10 is kept");
+    check(same(linuxFontSizes({-1, 12}), {-1, 12}), "a font set in pixels is left alone");
 
     std::cout << "linux_desktop_test: all passed\n";
     return 0;

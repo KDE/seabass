@@ -7,6 +7,8 @@
 #include <QObject>
 #include <QQmlEngine>
 
+#include "gui/linux_desktop.hpp"
+
 namespace seabass::gui
 {
 
@@ -61,6 +63,12 @@ public:
     void setGeneralPointSizeOverride(qreal pointSize);
 
     qreal generalPixelSize() const;
+
+    // What the platform theme answers, put right by linuxFontSizes() once
+    // main() has asked for that. A switch, so that the test suite keeps
+    // the sizes it was laid out at.
+    static FontSizes platformSizes();
+    static void setCorrectLinuxSizes(bool correct);
 
 signals:
     void changed();

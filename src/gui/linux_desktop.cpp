@@ -6,6 +6,8 @@
 
 #include <QtGlobal>
 
+#include <algorithm>
+
 #ifdef Q_OS_LINUX
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -107,6 +109,14 @@ void SessionStyleVariables::restore() const
             qputenv(name, value);
         }
     }
+}
+
+FontSizes linuxFontSizes(FontSizes fromTheme)
+{
+    if (fromTheme.general <= 0 || fromTheme.smallest <= fromTheme.general) {
+        return fromTheme;
+    }
+    return {std::max<qreal>(fromTheme.general, 10), 8};
 }
 
 }  // namespace seabass::gui
