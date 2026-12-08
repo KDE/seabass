@@ -424,21 +424,28 @@ public:
     class WaitWatch : public infrastructure::OpenFileWaitWatcher
     {
     public:
-        explicit WaitWatch(SaveContext &ctx) : m_ctx(ctx) {}
+        explicit WaitWatch(SaveContext &ctx) : m_ctx(ctx) { m_ctx.m_waitWatch = this; }
+        ~WaitWatch() override { m_ctx.m_waitWatch = nullptr; }
         void begins(const std::vector<std::string> &files) override;
         bool changed(bool seen) override;
         void ends(bool done) override;
+        // A stick that goes during a wait changes no file. When it is back,
+        // this compares what could not be compared without it; before a
+        // rollback writes anything.
+        void settle();
 
     private:
         struct Stamp
         {
             std::string path;
+            bool head = false;    // its first bytes count too
             bool own = false;     // a file the wait is for
             bool ownSet = false;  // or of the same database
             infrastructure::StickDatabaseStamp::File before;
         };
         void stamp(bool analysisFiles);
-        // Notes the ones that changed; true when there was one.
+        // Notes the ones that changed; true when there was one. Notes none
+        // without the stick, and is then unsettled.
         bool compare(const std::function<bool(const Stamp &)> &which);
 
         SaveContext &m_ctx;
@@ -447,6 +454,7 @@ public:
         std::vector<Stamp> m_stamps;
         std::chrono::steady_clock::time_point m_began;
         bool m_allStamped = false;
+        bool m_unsettled = false;
     };
 
     // A database this save wrote through a connection that keeps a
@@ -772,6 +780,10 @@ private:
     bool m_saveFailed = false;
     std::set<std::string> m_changedByOthers;  // normalizedPathKey, this save
     bool changedByOthers(const std::string &path) const;
+    WaitWatch *m_waitWatch = nullptr;
+    // Whether a library folder is there. Not the stick's root: a mount
+    // point can stay behind, empty.
+    bool stickIsThere() const;
     // What the rollback leaves to another program: key -> name.
     std::map<std::string, std::string> m_leftToOthers;
     QString leftToOthers() const;

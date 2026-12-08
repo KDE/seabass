@@ -526,7 +526,10 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
     bool wasOpen = false;
     for (bool first = true;; first = false) {
         if (!first && watched.changed(stillFine && !stillFine())) {
-            refused = Refused::FileChanged;
+            // With its folder gone it is the stick that went, and nobody's
+            // change.
+            std::error_code ec;
+            refused = fs::exists(longPathSafe(files.front().parent_path()), ec) ? Refused::FileChanged : Refused::No;
             return false;
         }
         if (!openForTesting() && attempt()) {

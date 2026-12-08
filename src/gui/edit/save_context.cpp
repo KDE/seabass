@@ -1321,49 +1321,88 @@ infrastructure::StickDatabaseStamp::File stampOf(const std::string &path, bool h
 
 }  // namespace
 
+bool SaveContext::stickIsThere() const
+{
+    const auto there = [](const QString &folder) {
+        std::error_code ec;
+        return !folder.isEmpty() && fs::exists(pathFromUtf8(folder.toStdString()), ec);
+    };
+    return !hasStick() || there(m_rekordboxPath) || there(m_enginePath);
+}
+
 void SaveContext::WaitWatch::stamp(bool analysisFiles)
 {
+    const std::size_t before = m_stamps.size();
     for (const Checkpoint &checkpoint : m_ctx.m_saveCheckpoints) {
         const std::string &path = checkpoint.original;
         const bool own = m_files.contains(application::normalizedPathKey(path));
         const bool analysis = !own && infrastructure::isAnalysisFilePath(path);
         if (analysis == analysisFiles) {
-            m_stamps.push_back({path, own, m_sets.contains(application::normalizedPathKey(databaseOf(path))),
+            m_stamps.push_back({path, !analysis, own,
+                                m_sets.contains(application::normalizedPathKey(databaseOf(path))),
                                 stampOf(path, !analysis)});
+            // Looked at after each file, here and in compare(): a stick
+            // that goes in between is seen to be gone, and a list of
+            // thousands may last as long as a replug.
+            if (!m_ctx.stickIsThere()) {
+                m_stamps.erase(m_stamps.begin() + static_cast<std::ptrdiff_t>(before), m_stamps.end());
+                return;
+            }
         }
     }
 }
 
 bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &which)
 {
-    bool any = false;
+    std::vector<std::string> changed;
+    m_unsettled = false;
     for (const Stamp &stamp : m_stamps) {
-        const bool head = stamp.own || !infrastructure::isAnalysisFilePath(stamp.path);
-        if (which(stamp) && !stampOf(stamp.path, head).sameAsFarAsRead(stamp.before)) {
-            m_ctx.m_changedByOthers.insert(application::normalizedPathKey(stamp.path));
-            any = true;
+        if (which(stamp) && !stampOf(stamp.path, stamp.head).sameAsFarAsRead(stamp.before)) {
+            if (!m_ctx.stickIsThere()) {
+                m_unsettled = true;
+                return false;
+            }
+            changed.push_back(application::normalizedPathKey(stamp.path));
         }
     }
-    return any;
+    m_ctx.m_changedByOthers.insert(changed.begin(), changed.end());
+    return !changed.empty();
+}
+
+void SaveContext::WaitWatch::settle()
+{
+    if (m_unsettled) {
+        compare([](const Stamp &) { return true; });
+    }
 }
 
 void SaveContext::WaitWatch::begins(const std::vector<std::string> &files)
 {
+    settle();
     m_files.clear();
     m_sets.clear();
-    m_stamps.clear();
     for (const std::string &file : files) {
         m_files.insert(application::normalizedPathKey(file));
         m_sets.insert(application::normalizedPathKey(databaseOf(file)));
     }
     m_began = std::chrono::steady_clock::now();
+    if (m_unsettled) {
+        // Still without the stick: what the files were before it went is
+        // what they are compared with when it is back.
+        for (Stamp &stamp : m_stamps) {
+            stamp.own = m_files.contains(application::normalizedPathKey(stamp.path));
+            stamp.ownSet = m_sets.contains(application::normalizedPathKey(databaseOf(stamp.path)));
+        }
+        return;
+    }
+    m_stamps.clear();
     m_allStamped = false;
     stamp(false);
 }
 
 bool SaveContext::WaitWatch::changed(bool seen)
 {
-    if (seen) {
+    if (seen && m_ctx.stickIsThere()) {
         m_ctx.m_changedByOthers.insert(m_files.begin(), m_files.end());
     }
     // The other analysis files, of which a save may have thousands, only
@@ -1377,7 +1416,11 @@ bool SaveContext::WaitWatch::changed(bool seen)
 
 void SaveContext::WaitWatch::ends(bool done)
 {
-    compare([done](const Stamp &stamp) { return !done || !stamp.own; });
+    if (done) {
+        // Seabass's work now, also when the rest is compared later.
+        std::erase_if(m_stamps, [](const Stamp &stamp) { return stamp.own; });
+    }
+    compare([](const Stamp &) { return true; });
 }
 
 bool SaveContext::changedByOthers(const std::string &path) const
@@ -1433,6 +1476,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
         return !infrastructure::paths::isInCueOriginsDir(pathFromUtf8(checkpoint->original));
     });
     for (const Checkpoint *it : order) {
+        if (m_waitWatch) {
+            m_waitWatch->settle();
+        }
         // A cue that is still moved keeps its record of where it was.
         if (!notPutBack.empty() && infrastructure::paths::isInCueOriginsDir(pathFromUtf8(it->original))) {
             continue;
@@ -1588,6 +1634,9 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
 {
     // Puts files back onto the stick: never under the undo copy reading them.
     joinUndoCopyQuietly();
+    if (m_waitWatch) {
+        m_waitWatch->settle();  // closing the writers may write
+    }
     // Which registered databases this save actually wrote -- asked now,
     // because the next line destroys the writers that know.
     std::set<std::string> written;
@@ -1681,6 +1730,9 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
 std::optional<QString> SaveContext::rollBackSave()
 {
     joinUndoCopyQuietly();
+    if (m_waitWatch) {
+        m_waitWatch->settle();
+    }
     // Every writer closed before anything goes back, for the reason
     // rollBackChange() gives; the write sessions too, whose finish hooks
     // have run by now and whose scratch copies are not coming back.

@@ -655,6 +655,96 @@ int main()
             check(read(wal) == "wal after" && read(shm) == "shm", "with the log it had at the time");
         }
     }
+    // A stick that goes while the save waits for export.pdb, with m.db
+    // written already, is no change by another program.
+    enum class Pull { Never, ForGood, Back, BackChanged, OtherStick, LogFolded };
+    for (const auto &[pull, what] : std::initializer_list<std::pair<Pull, std::string>>{
+             {Pull::Never, "never pulled: "},
+             {Pull::ForGood, "pulled for good: "},
+             {Pull::Back, "pulled, back before the rollback: "},
+             {Pull::BackChanged, "pulled, back with their change: "},
+             {Pull::OtherStick, "pulled, another stick in its place: "},
+             {Pull::LogFolded, "not pulled, their m.db-wal folded in and gone: "},
+         }) {
+        const Stick stick("pulled");
+        const Stick other("pulled_other");
+        const fs::path away = testing::scratchRoot() / "seabass_open_file_pulled_away";
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        fs::remove_all(away);
+        if (pull == Pull::LogFolded) {
+            write(wal, "wal before");
+        }
+        write(other.pdb, "other pdb");
+        write(other.db, "other db");
+        const bool pulls = pull != Pull::Never && pull != Pull::LogFolded;
+        const auto move = [&what = what](const fs::path &from, const fs::path &to) {
+            std::error_code ec;
+            fs::remove_all(to, ec);  // what the log made there meanwhile
+            fs::rename(from, to, ec);
+            check(!ec, what + "the stick's folder is moved " + ec.message());
+        };
+        int asked = 0;
+        const SaveLoopResult result = stick.save({
+            change(stick.db, [&](SaveContext &) { return writes(stick.db, "db after"); }),
+            change(stick.pdb, [&](SaveContext &) {
+                infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+                    if (path != pathToUtf8(stick.pdb) || ++asked > 6) {
+                        return false;
+                    }
+                    if (asked == 6 && pull == Pull::LogFolded) {
+                        fs::remove(wal);
+                    } else if (asked == 6 && pulls) {
+                        if (pull == Pull::BackChanged) {
+                            write(stick.db, "theirs");
+                        }
+                        move(stick.root, away);
+                    }
+                    return asked < 6;
+                };
+                const ChangeOutcome outcome = writes(stick.pdb, "pdb after");
+                infrastructure::fileIsOpenForTesting() = nullptr;
+                check(asked >= 6 && outcome.ok != pulls, what + "export.pdb is waited for");
+                if (pull == Pull::OtherStick) {
+                    move(other.root, stick.root);
+                } else if (pulls && pull != Pull::ForGood) {
+                    move(away, stick.root);
+                }
+                return outcome.ok ? ChangeOutcome::failure("refused on purpose") : outcome;
+            }),
+        });
+        const std::string error = what + result.error.toStdString();
+        switch (pull) {
+        case Pull::Never:
+        case Pull::Back:
+            check(result.rolledBack && stick.before(), what + "everything goes back");
+            check(!result.error.contains("another program"), "and nobody is blamed: " + error);
+            break;
+        case Pull::ForGood:
+            move(away, stick.root);
+            check(!result.rolledBack && result.error.contains("putting the stick back as it was before this save failed")
+                      && result.error.contains("Undo Last Save"),
+                  "it says that putting back failed: " + error);
+            check(!result.error.contains("another program") && !result.error.contains("are back"),
+                  "and blames nobody: " + error);
+            check(recordsOn(stick) > 0, what + "the undo records stay");
+            undoPutsBack(stick, result);
+            break;
+        case Pull::BackChanged:
+            check(read(stick.db) == "theirs", what + "m.db stays theirs");
+            leftToThem(stick, result, "m.db", what);
+            break;
+        case Pull::OtherStick:
+            check(read(stick.db) == "other db" && read(stick.pdb) == "other pdb", what + "nothing is written over on it");
+            check(!result.rolledBack, "and the save does not claim to be undone: " + error);
+            break;
+        case Pull::LogFolded:
+            check(read(stick.db) == "db after" && !fs::exists(wal), what + "m.db stays as it is");
+            leftToThem(stick, result, "m.db", what);
+            break;
+        }
+        std::error_code ec;
+        fs::remove_all(away, ec);
+    }
     // The copy a large save works on, held at that moment.
     for (const bool changed : {false, true}) {
         const Stick stick("copy_held");
