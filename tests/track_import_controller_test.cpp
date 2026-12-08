@@ -68,6 +68,7 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/track_import_analysis.hpp"
@@ -4334,6 +4335,8 @@ int main(int argc, char **argv)
         writeWav(dir / "n silent.wav", 20 * 44100, 31);
         writeBeatWav(dir / "n stalls again.wav", 23, 122.0);
         writeBeatWav(dir / "n stalls third.wav", 25, 121.0);
+        writeBeatWav(dir / "n stalls fourth.wav", 26, 120.0);
+        writeBeatWav(dir / "n stalls fifth.wav", 27, 119.0);
         auto calls = std::make_shared<std::map<std::string, int>>();
         auto callsMutex = std::make_shared<std::mutex>();
         // While set, a second read of a file that stalled waits here: the
@@ -4349,7 +4352,7 @@ int main(int argc, char **argv)
                 const std::lock_guard<std::mutex> lock(*callsMutex);
                 call = ++(*calls)[name];
             }
-            const bool stalls = name == "n stalls.wav" || name == "n stalls again.wav" || name == "n stalls third.wav";
+            const bool stalls = name.rfind("n stalls", 0) == 0;
             if (stalls && call == 1) {
                 // The decoder opens and then gives nothing, as a stalled
                 // Qt Multimedia decode ends.
@@ -4499,6 +4502,7 @@ int main(int argc, char **argv)
         assert(offer(QVariantList{pathToQString(dir / "n stalls third.wav")}, QStringLiteral("Unanalysed"), false));
         assert(controller.stagedCount() == 1 && linesOf(controller.lastResult()).size() == 1);
         resultsBefore = results.count();
+        held->store(false);  // still set by the case before
         hold->store(true);
         assert(controller.analyseUnanalysedAgain());
         assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return held->load(); }));
@@ -4524,9 +4528,54 @@ int main(int argc, char **argv)
         assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
         assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
         assert(controller.stagedCount() == 0);
-        controller.setAnalyserForTesting(nullptr);
         std::cout << "case 31f (a save still writing when Analyse again is ready: said that the save took them as "
                      "they were) OK\n";
+
+        // The save meets Analyse again while that still reads the stick, and
+        // the read fails. What is said is the save, not a stick to check.
+        for (const bool saveEnds : {false, true}) {
+            assert(offer(QVariantList{pathToQString(dir / (saveEnds ? "n stalls fifth.wav" : "n stalls fourth.wav"))},
+                         QStringLiteral("Unanalysed"), false));
+            assert(controller.stagedCount() == 1 && linesOf(controller.lastResult()).size() == 1);
+            resultsBefore = results.count();
+            std::atomic<bool> reading{false};
+            std::atomic<bool> readFails{false};
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+            infrastructure::StickReadSnapshots::instance().forget();
+            infrastructure::StickReadSnapshots::copyHookForTesting() = [&reading, &readFails]() {
+                reading.store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (!readFails.load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                throw std::runtime_error("the copy failed (test)");
+            };
+            assert(controller.analyseUnanalysedAgain());
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return reading.load(); }));
+            auto entered = std::make_shared<std::atomic<bool>>(false);
+            auto release = std::make_shared<std::atomic<bool>>(saveEnds);
+            assert(session->stageAll({std::make_shared<HoldingChange>(entered, release)}));
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished,
+                           [&] { return saveEnds ? !finished.isEmpty() : entered->load(); }));
+            assert(session->writing() == !saveEnds && controller.busy());
+            readFails.store(true);
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            infrastructure::StickReadSnapshots::copyHookForTesting() = nullptr;
+            std::cerr << "  read failed, save " << (saveEnds ? "done: " : "writing: ")
+                      << controller.errorMessage().toStdString() << std::endl;
+            assert(results.count() == resultsBefore && controller.errorSource() == QLatin1String("reanalysis"));
+            assert(controller.errorMessage().contains(
+                saveEnds ? QLatin1String("were saved or taken back while they were being analysed again")
+                         : QLatin1String("the save took the tracks as they were")));
+            release->store(true);
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+            assert(controller.stagedCount() == 0);
+        }
+        controller.setAnalyserForTesting(nullptr);
+        std::cout << "case 31h (a save makes Analyse again's read of the stick fail: the save is said) OK\n";
 
         // A file replaced on the computer after it was analysed: the save
         // leaves its analysis out and counts it apart, as nothing named it.

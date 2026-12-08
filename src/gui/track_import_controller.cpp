@@ -737,20 +737,44 @@ void TrackImportController::onPrepared()
     if (!allowedToStage()) {
         return;
     }
-    if (!thrown.isEmpty()) {
-        setErrorMessage(tr("The import could not be prepared: %1").arg(thrown));
-        return;
-    }
-    if (!prepared.refusal.empty()) {
-        setErrorMessage(QString::fromStdString(prepared.refusal));
-        return;
-    }
     // A save writing now takes the batch as it was staged: the new
     // analyses come too late for it, and once it has finished there is
     // no batch left to analyse again.
     if (analysingAgain && m_session && m_session->writing()) {
         setErrorMessage(tr("The tracks were being analysed again when the stick was saved: the save took the "
                            "tracks as they were, without the new analyses."));
+        return;
+    }
+    const auto sayBatchChanged = [this, analysingAgain]() {
+        if (analysingAgain) {
+            setErrorMessage(m_staged.empty()
+                                ? tr("The tracks were saved or taken back while they were being analysed again, "
+                                     "so the new analyses were not used.")
+                                : tr("The tracks waiting to be imported changed while they were being analysed "
+                                     "again, so the new analyses were not used."));
+        } else {
+            setErrorMessage(tr("The import that was waiting changed while more was added to it. Offer the new "
+                               "files again."));
+        }
+    };
+    // A save can make a read of the stick fail while this was prepared.
+    // That is then what is said, not a stick to check.
+    if ((!thrown.isEmpty() || !prepared.refusal.empty()) && m_session) {
+        if (m_session->writing()) {
+            setErrorMessage(tr("A save is writing to the stick. Try again when it has finished."));
+            return;
+        }
+        if (m_joining && m_staged != m_joined) {
+            sayBatchChanged();
+            return;
+        }
+    }
+    if (!thrown.isEmpty()) {
+        setErrorMessage(tr("The import could not be prepared: %1").arg(thrown));
+        return;
+    }
+    if (!prepared.refusal.empty()) {
+        setErrorMessage(QString::fromStdString(prepared.refusal));
         return;
     }
     // The stick may have started a save, or taken an edit, meanwhile.
@@ -762,16 +786,7 @@ void TrackImportController::onPrepared()
     // the stick by now, or that were just refused.
     const bool joining = m_joining;
     if (joining && m_staged != m_joined) {
-        if (analysingAgain) {
-            setErrorMessage(m_staged.empty()
-                                ? tr("The tracks were saved or taken back while they were being analysed again, "
-                                     "so the new analyses were not used.")
-                                : tr("The tracks waiting to be imported changed while they were being analysed "
-                                     "again, so the new analyses were not used."));
-        } else {
-            setErrorMessage(tr("The import that was waiting changed while more was added to it. Offer the new "
-                               "files again."));
-        }
+        sayBatchChanged();
         return;
     }
     // Nothing but that batch may wait.
