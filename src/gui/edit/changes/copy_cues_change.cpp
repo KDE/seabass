@@ -62,7 +62,9 @@ std::unique_ptr<DuplicatesFormatContext> makeContext(
     auto ctx = std::make_unique<DuplicatesFormatContext>();
     if (format == "rekordbox") {
         std::string pioneerRoot = path.toStdString();
-        ctx->writer = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(pioneerRoot);
+        auto writer = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(pioneerRoot);
+        writer->setNamesNewCues(true);
+        ctx->writer = std::move(writer);
         // A database that is there and will not open throws, and the save
         // puts this change back; a stick without one has nothing to
         // disagree with. See mirrorCuesToSharingRowsOrExplain().
@@ -77,6 +79,7 @@ std::unique_ptr<DuplicatesFormatContext> makeContext(
         // Through the save's writer, like every other OneLibrary write in a
         // save: the adapter's private fallback is never checkpointed.
         adapter->useSharedWriter(sharedOneLibraryWriter(saveCtx, pioneerRoot));
+        adapter->setNamesNewCues(true);
         ctx->writer = std::move(adapter);
     } else {
         // Through the save's shared session for this database, never
@@ -255,6 +258,7 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
         }
         ctx.log().record(line);
         if (format.mirror && !target.filePath.empty()) {
+            const infrastructure::onelibrary::NamesForNewCues names(format.mirror);
             const QString failed = mirrorCuesToSharingRowsOrExplain(
                 *format.mirror, target.filePath, deviceLibraryCueFiles(ctx, m_path, target.sourceId), cues, ctx,
                 "duplicate-cue-consolidation", QStringLiteral("copy the cues"));

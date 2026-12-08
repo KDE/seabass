@@ -63,7 +63,8 @@
 // A10 Metadata Backup after a Sync, then rekordbox loses its cues: Restore
 //     Metadata brings them back with their names and colours. One still
 //     there keeps the name and colour the DJ gave it since, and a pad set
-//     on a player does not take the name the player made up.
+//     on a player does not take the name the player made up. Clean Up and
+//     Cues on Duplicate Copies bring names and colours along too.
 //
 // What is expected comes from the stick before the operation, or from the
 // audio this tool wrote, never from what Seabass wrote.
@@ -2442,6 +2443,73 @@ void metadataComesBack(Check &check, const fs::path &fixture)
     check.is("no-name-the-player-made-up", players != now.end() && rig::getBE(players->bytes, 40) == 0);
 }
 
+// Two copies of one track. Clean Up brings the cues of the removed one to
+// the other, Cues on Duplicate Copies those of the one that has some: with
+// their names and colours.
+void copiesKeepNames(Check &check, const fs::path &fixture)
+{
+    const StickTrack one = orderTracks().at(0);
+    const StickTrack two = orderTracks().at(1);
+    for (const bool cleanUp : {true, false}) {
+        const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / (cleanUp ? "names-cleanup" : "names-copies"));
+        makeCopies(stick, one, two);
+        const auto all = rig::djCues(rig::beatsOf(rig::readFile(stick.anlz(one, "DAT"))));
+        const auto first = std::vector<rig::DjCue>{all.at(0), all.at(5)};
+        const auto second = std::vector<rig::DjCue>{all.at(1), all.at(4), all.at(6)};
+        setRekordboxCues(stick, one, cleanUp ? first : all);
+        setRekordboxCues(stick, two, cleanUp ? second : std::vector<rig::DjCue>{});
+        for (const StickTrack &track : {one, two}) {
+            rig::setEnginePads(stick, track, {});
+        }
+        std::vector<rig::CueEntry> wanted = modernCues(stick, one);
+        const auto others = modernCues(stick, two);
+        wanted.insert(wanted.end(), others.begin(), others.end());
+        lookAgain(stick, 0);
+        const std::map<std::string, std::string> before{{one.name, rig::readFile(stick.anlz(one, "EXT"))},
+                                                        {two.name, rig::readFile(stick.anlz(two, "EXT"))}};
+        {
+            App app(stick);
+            CleanupController cleanup;
+            DuplicatesController duplicates;
+            if (cleanUp) {
+                cleanup.scan(QStringLiteral("rekordbox"), app.pioneer);
+                need(waitUntil([&] { return !cleanup.busy(); }), "Clean Up's scan ends");
+                need(cleanup.plansModel()->rowCount() == 1, "the two copies are offered");
+                cleanup.setAllIncluded(true);
+                cleanup.apply();
+            } else {
+                duplicates.scan(QStringLiteral("rekordbox"), app.pioneer);
+                need(waitUntil([&] { return !duplicates.busy(); }), "the scan for copies ends");
+                duplicates.applyAllUnambiguous();
+            }
+            need(app.session->pendingCount() > 0, "the copies are staged");
+            const std::string said = app.write(false);
+            need(said.empty(), "the save: " + said);
+            need(waitUntil([&] { return !cleanup.busy() && !duplicates.busy(); }), "the scan after the save ends");
+        }
+        Problems words;
+        int written = 0;
+        for (const StickTrack &track : {one, two}) {
+            if (rig::readFile(stick.anlz(track, "EXT")) == before.at(track.name)) {
+                continue;
+            }
+            ++written;
+            const auto now = modernCues(stick, track);
+            for (const rig::CueEntry &cue : wanted) {
+                const auto it = std::find_if(now.begin(), now.end(), [&](const rig::CueEntry &other) { return padOf(other) == padOf(cue); });
+                const std::string is = it == now.end() ? "gone" : wordsOf(*it);
+                if (is != wordsOf(cue)) {
+                    words.push_back(track.name + " " + padOf(cue) + " was " + wordsOf(cue) + ", is " + is);
+                }
+            }
+        }
+        if (written != 1) {
+            words.push_back(std::to_string(written) + " copies were written, not one");
+        }
+        check.none(cleanUp ? "cleanup-keeps-names" : "duplicate-copies-keep-names", words);
+    }
+}
+
 int run(const std::string &id, const fs::path &fixture)
 {
     std::vector<std::string> names;
@@ -2510,8 +2578,12 @@ int run(const std::string &id, const fs::path &fixture)
             damagedEngineCues(check, fixture);
         };
     } else if (id == "A10") {
-        names = {"names-and-colours-back", "a-name-typed-since-stays", "no-name-the-player-made-up"};
-        body = [&](Check &check) { metadataComesBack(check, fixture); };
+        names = {"names-and-colours-back", "a-name-typed-since-stays", "no-name-the-player-made-up",
+                 "cleanup-keeps-names", "duplicate-copies-keep-names"};
+        body = [&](Check &check) {
+            metadataComesBack(check, fixture);
+            copiesKeepNames(check, fixture);
+        };
     } else {
         std::cerr << "no check is called " << id << "\n";
         return 2;

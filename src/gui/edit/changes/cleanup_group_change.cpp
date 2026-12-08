@@ -74,7 +74,10 @@ CleanupFormatContext makeContext(const QString &format, const QString &path, Sav
     CleanupFormatContext ctx;
     if (format == "rekordbox") {
         std::string pioneerRoot = path.toStdString();
-        ctx.cueWriter = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(pioneerRoot);
+        // The copy with the names goes.
+        auto cueWriter = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(pioneerRoot);
+        cueWriter->setNamesNewCues(true);
+        ctx.cueWriter = std::move(cueWriter);
         ctx.cleanupWriter =
             std::make_unique<infrastructure::rekordbox::RekordboxCleanupWriter>(writeRoot.value_or(pioneerRoot));
         ctx.pioneerRoot = pioneerRoot;
@@ -114,6 +117,7 @@ CleanupFormatContext makeContext(const QString &format, const QString &path, Sav
         // writer is always the one against the real stick.
         auto &shared = sharedOneLibraryWriter(saveCtx, pioneerRoot, realStickRoot);
         adapter->useSharedWriter(shared);
+        adapter->setNamesNewCues(true);
         ctx.cueWriter = std::move(adapter);
         auto cleanupAdapter = std::make_unique<OneLibraryCleanupWriterAdapter>(effectivePath, realStickRoot);
         // Through the same writer: a private one here closes the only
@@ -648,8 +652,10 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         if (domain::catalogNeedsMergedCues(plan, "onelibrary") && !fc.pioneerRoot.empty()
             && !plan.survivor.filePath.empty()
             && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(fc.pioneerRoot) && !oneLibraryWrittenAsCatalog) {
+            auto &mirror = sharedOneLibraryWriter(ctx, fc.pioneerRoot);
+            const infrastructure::onelibrary::NamesForNewCues names(&mirror);
             const QString failed =
-                mirrorCuesToSharingRowsOrExplain(sharedOneLibraryWriter(ctx, fc.pioneerRoot), plan.survivor.filePath,
+                mirrorCuesToSharingRowsOrExplain(mirror, plan.survivor.filePath,
                                                  deviceLibraryCueFiles(ctx, m_path, survivorId), forTheMirror, ctx, "cleanup",
                                     QStringLiteral("write the merged cues onto \"%1\"")
                                         .arg(QString::fromStdString(plan.survivor.title)));

@@ -45,6 +45,7 @@ struct RepairWriterContext
         if (format == "rekordbox") {
             rekordboxCues = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(
                 root, sharedAnlzPathIndex(ctx, path));
+            rekordboxCues->setNamesNewCues(true);  // the row with the names goes
             rekordboxCleanup = std::make_unique<infrastructure::rekordbox::RekordboxCleanupWriter>(session.writeRoot());
             hasOneLibrary = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(root);
         } else if (format == "engine") {
@@ -197,8 +198,10 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
             // the two disagreeing, which is the exact state this whole
             // feature exists to remove.
             if (w.hasOneLibrary && !survivor.filePath.empty()) {
+                auto &mirror = sharedOneLibraryWriter(ctx, root);
+                const infrastructure::onelibrary::NamesForNewCues names(&mirror);
                 const QString failed = mirrorCuesToSharingRowsOrExplain(
-                    sharedOneLibraryWriter(ctx, root), survivor.filePath,
+                    mirror, survivor.filePath,
                     analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{},
                     m_issue.survivorCues, ctx, "consistency", QStringLiteral("merge the cues onto the survivor"));
                 if (!failed.isEmpty()) {
@@ -269,6 +272,7 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
         if (!m_issue.survivorCues.empty()) {
             // The survivor's row (its sourceId is its content id) and the
             // rows naming its analysis file, never another row of the file.
+            const infrastructure::onelibrary::NamesForNewCues names(w.oneLibrary);
             writeOneLibraryRow(*w.oneLibrary, std::stoll(survivor.sourceId), m_issue.survivorCues);
             w.session.noteItemApplied();
             ctx.log().record("consistency: merged cues onto survivor \"" + survivor.title + "\"");

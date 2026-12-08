@@ -58,8 +58,12 @@ public:
         // file can be listed under rows naming different analysis files,
         // and `cues` is this row's list.
         auto &w = writer();
+        const infrastructure::onelibrary::NamesForNewCues names(m_namesNewCues ? &w : nullptr);
         w.writeCuesForContents(w.contentIdsWithAnalysisOf(std::stoll(trackSourceId)), cues);
     }
+
+    // As RekordboxCueWriter::setNamesNewCues(), for this adapter's writes.
+    void setNamesNewCues(bool on) { m_namesNewCues = on; }
 
     // For a caller that learns its tracks one at a time rather than
     // handing over the whole map up front -- a per-track staged change,
@@ -114,6 +118,7 @@ private:
     // Exactly one of these is used: the save's shared writer when a save
     // set one, otherwise this adapter's own.
     infrastructure::onelibrary::OneLibraryCueWriter *m_shared = nullptr;
+    bool m_namesNewCues = false;
     std::unique_ptr<infrastructure::onelibrary::OneLibraryCueWriter> m_writer;
 };
 
