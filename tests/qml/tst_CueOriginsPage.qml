@@ -270,6 +270,36 @@ TestCase {
         tryVerify(() => o.c.checked && !o.c.busy && o.c.awayCount === 3, 120000, "listed again after Undo");
     }
 
+    // A name nobody can say who gave (Sync writes Engine's, #261): the
+    // line says what it would replace, Select All and the track's box leave
+    // it out, and its own box takes it.
+    function test_aNameThatMayBeTheDjsIsNotTickedAlong() {
+        const s = alignedStick();
+        verify(stickFixture.sayCuesMovedBy(s.stick, "sync"));
+        // Align's page may still be reading Engine's database.
+        tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "My drop"), 30000);
+        stickFixture.forgetCatalogs(s.stick);
+        const o = openOn(s);
+        compare(o.c.awayCount, 3);
+        o.c.selectAll(true);
+        compare(o.c.selectedCount, 2, "all but the one");
+        compare(findChild(o.page, "selectAllButton").enabled, false, "nothing more to select");
+        o.c.selectAll(false);
+        const at = rowWith(o.c, "Engine OS", "Pad 1");
+        const line = o.c.tracks.get(at).lines.find(one => one.library === "Engine OS");
+        compare(line.unsure, true);
+        o.c.setTrackSelected(at, true);
+        verify(!o.c.tracks.get(at).lines.find(one => one.id === line.id).selected, "the track's box leaves it out");
+        const row = findChild(o.page, "cueOriginsRow_" + at);
+        mouseClick(findChild(row, "expandButton"));
+        const text = findChild(findChild(row, "cueLine_" + line.id), "cueReplaces");
+        verify(text.visible);
+        verify(text.text.indexOf("\"My drop\"") > 0, text.text);
+        verify(text.text.indexOf("--") < 0 && text.text.indexOf(String.fromCharCode(0x2014)) < 0, text.text);
+        o.c.setLineSelected(at, line.id, true);
+        verify(o.c.tracks.get(at).lines.find(one => one.id === line.id).selected, "its own box takes it");
+    }
+
     // A cue the DJ moved on a player after Align did: not listed for the
     // whole stick (nothing of it can go back); for that track alone it is,
     // dimmed, and cannot be chosen.

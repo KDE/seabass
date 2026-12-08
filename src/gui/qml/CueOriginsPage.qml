@@ -11,8 +11,8 @@ import SeabassGui
 // Align Cue Points, Analyse again or another path of Seabass's moved and
 // that is still where Seabass left it, each cue with where the DJ first
 // put it. Chosen cues (a track's, or single ones) are staged, and the
-// page's Put Back writes them at their first place, colour and name too
-// (CueOriginsController, PutBackCuesChange), backed up and undoable.
+// page's Put Back writes them at their first place, with a colour or name
+// Seabass lost (CueOriginsController, PutBackCuesChange), backed up and undoable.
 //
 // A cue the DJ moved on a player since Seabass last moved it is listed
 // dimmed and cannot be chosen: that place is the DJ's.
@@ -112,7 +112,8 @@ Page {
             wrapMode: Text.WordWrap
             color: Theme.textMuted
             text: "Before Seabass moves a cue point, it notes where you put it. These cue points are still where "
-                + "Seabass left them: putting them back returns each to its first place, with its colour and name."
+                + "Seabass left them: putting them back returns each to its first place, with a name or colour Seabass "
+                + "lost. Names and colours you gave them since stay."
         }
 
         RowLayout {
@@ -149,7 +150,7 @@ Page {
                 objectName: "selectAllButton"
                 flat: true
                 text: "Select All"
-                enabled: root.controller.stagedCount === 0 && root.controller.selectedCount < root.controller.awayCount
+                enabled: root.controller.stagedCount === 0 && root.controller.selectableCount > 0
                 onClicked: root.controller.selectAll(true)
             }
             Button {
@@ -222,7 +223,10 @@ Page {
                 required property var lines
                 required property int awayCount
                 required property int selectedCount
+                required property int sureCount
+                required property int sureSelectedCount
                 required property bool staged
+                readonly property bool allChosen: trackRow.sureCount > 0 && trackRow.sureSelectedCount === trackRow.sureCount
                 // One track's details open with its lines; the whole
                 // stick's list opens with the tracks.
                 property bool expanded: root.onlyFilePath.length > 0
@@ -268,17 +272,19 @@ Page {
                         SeabassCheckBox {
                             id: trackTick
                             objectName: "trackTick"
-                            enabled: trackRow.awayCount > 0 && root.controller.stagedCount === 0 && !root.controller.busy
+                            enabled: trackRow.sureCount > 0 && root.controller.stagedCount === 0 && !root.controller.busy
                                 && !root.controller.writing
-                            checked: trackRow.awayCount > 0 && trackRow.selectedCount === trackRow.awayCount
+                            checked: trackRow.allChosen
                             ToolTip.visible: hovered
                             ToolTip.text: trackRow.staged ? "Staged: press Put Back to write it."
                                 : trackRow.awayCount === 0 ? "Every cue point of this track was moved on a player since."
+                                : trackRow.sureCount === 0 ? "Open the track to choose its cue points one by one."
+                                : trackRow.sureCount < trackRow.awayCount
+                                    ? "Choose this track's cue points, but not those whose name or colour may be your own."
                                 : "Choose every cue point of this track that Seabass moved."
                             onToggled: {
                                 root.controller.setTrackSelected(trackRow.index, checked);
-                                checked = Qt.binding(() => trackRow.awayCount > 0
-                                                     && trackRow.selectedCount === trackRow.awayCount);
+                                checked = Qt.binding(() => trackRow.allChosen);
                             }
                         }
 
@@ -389,6 +395,16 @@ Page {
                                         + (cueLine.away ? ", now at " + root.formatMs(cueLine.modelData.nowMs) + " ("
                                                           + root.offText(cueLine.modelData.offMs) + ")"
                                                         : ", moved on a player since")
+                                }
+                                Label {
+                                    objectName: "cueReplaces"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    visible: cueLine.modelData.unsure
+                                    text: cueLine.modelData.replaces
+                                    textFormat: Text.PlainText
+                                    color: Theme.warnText
+                                    font.pointSize: Theme.fontSmall
                                 }
                                 Label {
                                     objectName: "cueHistory"

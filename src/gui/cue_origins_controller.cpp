@@ -109,6 +109,26 @@ QString historyOf(const domain::CueOrigin &line)
     return text;
 }
 
+// What putting back a cue replaces that may be the DJ's own.
+QString replacesText(const domain::CuePoint &now, const domain::CueOriginLineState &state)
+{
+    QStringList what;
+    if (state.replacesName) {
+        const QString name = QString::fromStdString(domain::withoutTrailingNuls(now.comment));
+        what << (state.back.comment.empty()
+                     ? QStringLiteral("takes the name \"%1\" away").arg(name)
+                     : QStringLiteral("replaces the name \"%1\" with \"%2\"")
+                           .arg(name, QString::fromStdString(state.back.comment)));
+    }
+    if (state.replacesColour) {
+        const QString colour = QString::fromStdString(now.color);
+        what << (!domain::hasColour(state.back.color) ? QStringLiteral("takes the colour %1 away").arg(colour)
+                                          : QStringLiteral("replaces the colour %1 with %2")
+                                                .arg(colour, QString::fromStdString(state.back.color)));
+    }
+    return QStringLiteral("Putting it back %1. That may be your own choice.").arg(what.join(QStringLiteral(" and ")));
+}
+
 QString lineIdOf(const std::string &key, std::size_t row, std::size_t line)
 {
     return QString::fromStdString(key) + QLatin1Char('|') + QString::number(row) + QLatin1Char('|')
@@ -323,6 +343,10 @@ QVariant CueOriginsListModel::data(const QModelIndex &index, int role) const
         return entry.away;
     case SelectedCountRole:
         return entry.selected;
+    case SureCountRole:
+        return entry.sure;
+    case SureSelectedCountRole:
+        return entry.sureSelected;
     case StagedRole:
         return entry.staged;
     }
@@ -344,6 +368,8 @@ QHash<int, QByteArray> CueOriginsListModel::roleNames() const
         {LinesRole, "lines"},
         {AwayCountRole, "awayCount"},
         {SelectedCountRole, "selectedCount"},
+        {SureCountRole, "sureCount"},
+        {SureSelectedCountRole, "sureSelectedCount"},
         {StagedRole, "staged"},
     };
 }
@@ -376,7 +402,7 @@ void CueOriginsListModel::update(int row, Entry entry)
         return;
     }
     m_entries[static_cast<std::size_t>(row)] = std::move(entry);
-    emit dataChanged(index(row), index(row), {LinesRole, SelectedCountRole, StagedRole, AwayCountRole});
+    emit dataChanged(index(row), index(row), {LinesRole, SelectedCountRole, SureCountRole, SureSelectedCountRole, StagedRole, AwayCountRole});
 }
 
 // ---- The controller ----
@@ -456,8 +482,12 @@ CueOriginsListModel::Entry CueOriginsController::entryFor(std::size_t index) con
             map.insert(QStringLiteral("library"), libraryLabel(row.library));
             map.insert(QStringLiteral("cue"), cueName(row.library, line.origin));
             map.insert(QStringLiteral("hot"), line.origin.kind == domain::CuePoint::Kind::Hot);
-            map.insert(QStringLiteral("colour"), QString::fromStdString(line.origin.color));
-            map.insert(QStringLiteral("name"), QString::fromStdString(line.origin.comment));
+            const domain::CuePoint &look = away ? state.back : line.origin;
+            map.insert(QStringLiteral("colour"), QString::fromStdString(look.color));
+            map.insert(QStringLiteral("name"), QString::fromStdString(look.comment));
+            const bool unsure = state.replacesName || state.replacesColour;
+            map.insert(QStringLiteral("unsure"), unsure);
+            map.insert(QStringLiteral("replaces"), unsure ? replacesText(row.now[*state.cue], state) : QString());
             map.insert(QStringLiteral("firstMs"), line.origin.positionMs);
             const double nowMs = away && state.cue ? row.now[*state.cue].positionMs : -1.0;
             map.insert(QStringLiteral("nowMs"), nowMs);
@@ -468,6 +498,8 @@ CueOriginsListModel::Entry CueOriginsController::entryFor(std::size_t index) con
             entry.lines.append(map);
             entry.away += away ? 1 : 0;
             entry.selected += selected ? 1 : 0;
+            entry.sure += away && !unsure ? 1 : 0;
+            entry.sureSelected += selected && !unsure ? 1 : 0;
         }
     }
     return entry;
@@ -501,6 +533,15 @@ int CueOriginsController::awayCount() const
     int n = 0;
     for (const auto &entry : m_model.entries()) {
         n += entry.away;
+    }
+    return n;
+}
+
+int CueOriginsController::selectableCount() const
+{
+    int n = 0;
+    for (const auto &entry : m_model.entries()) {
+        n += entry.sure - entry.sureSelected;
     }
     return n;
 }
@@ -647,7 +688,8 @@ void CueOriginsController::setTrackSelected(int row, bool selected)
     const auto &entry = m_model.entries()[static_cast<std::size_t>(row)];
     for (const QVariant &line : entry.lines) {
         const QVariantMap map = line.toMap();
-        if (map.value(QStringLiteral("standing")).toString() != QStringLiteral("away")) {
+        if (map.value(QStringLiteral("standing")).toString() != QStringLiteral("away")
+            || (selected && map.value(QStringLiteral("unsure")).toBool())) {
             continue;
         }
         if (selected) {
@@ -672,7 +714,8 @@ void CueOriginsController::selectAll(bool selected)
         const auto &entry = m_model.entries()[static_cast<std::size_t>(row)];
         for (const QVariant &line : entry.lines) {
             const QVariantMap map = line.toMap();
-            if (selected && map.value(QStringLiteral("standing")).toString() == QStringLiteral("away")) {
+            if (selected && map.value(QStringLiteral("standing")).toString() == QStringLiteral("away")
+                && !map.value(QStringLiteral("unsure")).toBool()) {
                 m_selected.insert(map.value(QStringLiteral("id")).toString());
             }
         }

@@ -93,10 +93,16 @@ public:
         FilePathRole,
         CuesRole,
         // One map a line: {id, library, cue, colour, name, firstMs, nowMs,
-        // offMs, history, standing ("away", "movedSince"), selected}.
+        // offMs, history, standing ("away", "movedSince"), selected,
+        // unsure, replaces}. Colour and name as putting it back leaves
+        // them; unsure where that replaces one that may be the DJ's own,
+        // and `replaces` says which: only its own box chooses such a line.
         LinesRole,
         AwayCountRole,
         SelectedCountRole,
+        // Of the away lines, those not unsure, and of them the chosen.
+        SureCountRole,
+        SureSelectedCountRole,
         StagedRole,
     };
     struct Entry
@@ -105,6 +111,8 @@ public:
         QVariantList lines;
         int away = 0;
         int selected = 0;
+        int sure = 0;
+        int sureSelected = 0;
         bool staged = false;
     };
 
@@ -161,6 +169,8 @@ class CueOriginsController : public QObject
     // Of the tracks listed.
     Q_PROPERTY(int awayCount READ awayCount NOTIFY listChanged)
     Q_PROPERTY(int movedSinceCount READ movedSinceCount NOTIFY listChanged)
+    // Lines Select All would still choose.
+    Q_PROPERTY(int selectableCount READ selectableCount NOTIFY listChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY listChanged)
     Q_PROPERTY(int selectedTrackCount READ selectedTrackCount NOTIFY listChanged)
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY listChanged)
@@ -187,6 +197,7 @@ public:
     int unreadableRecords() const { return m_result ? m_result->unreadableRecords : 0; }
     int awayCount() const;
     int movedSinceCount() const;
+    int selectableCount() const;
     int selectedCount() const { return static_cast<int>(m_selected.size()); }
     int selectedTrackCount() const;
     int stagedCount() const { return static_cast<int>(m_staged.size()); }
@@ -196,7 +207,7 @@ public:
     Q_INVOKABLE void scan(const QString &rekordboxPath, const QString &enginePath);
     Q_INVOKABLE void cancelScan();
     // A line by its id (the lines role's), every line of a track that can
-    // go back, or every one listed.
+    // go back, or every one listed; the unsure ones only by their id.
     Q_INVOKABLE void setLineSelected(int row, const QString &lineId, bool selected);
     Q_INVOKABLE void setTrackSelected(int row, bool selected);
     Q_INVOKABLE void selectAll(bool selected);

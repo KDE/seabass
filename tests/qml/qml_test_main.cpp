@@ -39,6 +39,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/work_counters.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/local/metadata_store.hpp"
@@ -819,6 +820,44 @@ public:
                 seabass::infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeHotCues(sourceId.toStdString(), cues);
                 return true;
             }
+        } catch (const std::exception &) {
+        }
+        return false;
+    }
+
+    // Every cue origins record of the stick as if `path` had moved the cues.
+    Q_INVOKABLE bool sayCuesMovedBy(const QString &stickRoot, const QString &path)
+    {
+        namespace local = seabass::infrastructure::local;
+        try {
+            const std::filesystem::path root = seabass::pathFromUtf8(stickRoot.toStdString());
+            local::StickCueOriginsStore store(root);
+            std::vector<seabass::domain::CueOrigins> records;
+            for (const auto &file : std::filesystem::directory_iterator(local::cueOriginsFile(root, "0").parent_path())) {
+                for (const auto &block : store.load(file.path()).content.blocks) {
+                    records.push_back(block.record.value());
+                }
+            }
+            for (auto &record : records) {
+                for (auto &line : record.cues) {
+                    line.movedBy = line.lastBy = path.toStdString();
+                }
+                store.keep(record);
+            }
+            return !records.empty();
+        } catch (const std::exception &) {
+        }
+        return false;
+    }
+    // Names Engine's cue at `index` of the row, as on a player.
+    Q_INVOKABLE bool nameEngineCue(const QString &stickRoot, const QString &sourceId, int index, const QString &name)
+    {
+        try {
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer((stickRoot + "/Engine Library").toStdString());
+            auto cues = writer.storedCues(sourceId.toStdString());
+            cues.value().at(static_cast<std::size_t>(index)).comment = name.toStdString();
+            writer.writeEngineStoredCues(sourceId.toStdString(), *cues);
+            return true;
         } catch (const std::exception &) {
         }
         return false;

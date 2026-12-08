@@ -234,37 +234,59 @@ std::vector<std::optional<std::size_t>> linesLeaving(const CueOrigins &record, c
     return leftBy;
 }
 
-// Whether the name `cue` has now, not the line's, is the DJ's own doing:
-// given or taken away after Seabass moved the cue (#239).
-//
-// rekordbox's files: no path of Seabass's writes another name there, but
-// encoding a cue afresh dropped it. So a name is the DJ's, and no name is
-// too, unless the entry is one Seabass encoded. Engine's rows do not say
-// who wrote a label: paths that only move cues never do, so theirs is the
-// DJ's; Sync, Copy Cues and the rest write labels, and there the
-// record's goes back.
-bool nameIsTheDjs(const CueOrigin &line, const CuePoint &cue)
+// Who gave a cue the name or colour it has now, where that is not the
+// line's. The DJ's stays; what Seabass lost goes back; where nothing says,
+// a page leaves it to the person (CueOriginLineState::replacesName).
+enum class LookIs { TheDjs, LostBySeabass, Unknown };
+
+// Whether the paths that wrote the line's cue leave its name and colour as
+// the DJ has them (#239, #261): the ones that only move cues; and Put Back
+// and Restore Metadata last, after which it has the line's or the DJ's own.
+bool pathsLeaveTheLook(const CueOrigin &line)
 {
-    if (line.library != "engine") {
-        return !withoutTrailingNuls(cue.comment).empty() || !cue.bareSeabassEntry;
-    }
     const auto onlyMoves = [](const std::string &path) {
         return path == "align-cues" || path == "cue-offset" || path == "analyse-again" || path == "restore-analysis"
-            || path == "put-back";
+            || path == "put-back" || path == "restore-metadata";
     };
-    return onlyMoves(line.movedBy) && (line.lastBy.empty() || onlyMoves(line.lastBy));
+    return line.lastBy == "put-back" || line.lastBy == "restore-metadata"
+        || (onlyMoves(line.movedBy) && (line.lastBy.empty() || onlyMoves(line.lastBy)));
+}
+
+// rekordbox's files: no path of Seabass's writes another name there, but a
+// build before #239 dropped it when it encoded a cue afresh. So a name is
+// the DJ's, and no name is too, unless the entry is one Seabass encoded.
+// Engine's rows do not say who wrote a label.
+LookIs nameIs(const CueOrigin &line, const CuePoint &cue)
+{
+    const bool empty = withoutTrailingNuls(cue.comment).empty();
+    if (line.library != "engine") {
+        return empty && cue.bareSeabassEntry ? LookIs::LostBySeabass : LookIs::TheDjs;
+    }
+    return pathsLeaveTheLook(line) ? LookIs::TheDjs : empty ? LookIs::LostBySeabass : LookIs::Unknown;
+}
+
+// The same for the colour, which Sync and the rest do write to rekordbox's
+// files. One on an entry Seabass encoded may be either's.
+LookIs colourIs(const CueOrigin &line, const CuePoint &cue)
+{
+    if (cue.bareSeabassEntry) {
+        return !hasColour(cue.color) ? LookIs::LostBySeabass : LookIs::Unknown;
+    }
+    return pathsLeaveTheLook(line) ? LookIs::TheDjs : !hasColour(cue.color) ? LookIs::LostBySeabass : LookIs::Unknown;
 }
 
 // `cue`, which `line` left where it is, put back.
 CuePoint putBack(const CueOrigin &line, CuePoint cue)
 {
+    const bool name = withoutTrailingNuls(cue.comment) != line.origin.comment && nameIs(line, cue) != LookIs::TheDjs;
+    const bool colour = cue.color != line.origin.color
+        && (cue.bareSeabassEntry || hasColour(cue.color) || hasColour(line.origin.color))
+        && colourIs(line, cue) != LookIs::TheDjs;
     cue.positionMs = line.origin.positionMs;
     cue.loopEndMs = line.origin.isLoop ? line.origin.loopEndMs : cue.loopEndMs;
     if (CueOriginRestoresColourAndName) {
-        cue.color = line.origin.color;
-        if (withoutTrailingNuls(cue.comment) != line.origin.comment && !nameIsTheDjs(line, cue)) {
-            cue.comment = line.origin.comment;
-        }
+        cue.color = colour ? line.origin.color : cue.color;
+        cue.comment = name ? line.origin.comment : cue.comment;
     }
     return cue;
 }
@@ -366,6 +388,13 @@ std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, con
         state.standing = !cueOf[k]                                         ? CueOriginStanding::MovedSince
             : awayFrom(now[*cueOf[k]], record.cues[k]) ? CueOriginStanding::Away
                                                                            : CueOriginStanding::Back;
+        if (state.standing == CueOriginStanding::Away) {
+            const CueOrigin &line = record.cues[k];
+            const CuePoint &cue = now[*cueOf[k]];
+            state.back = putBack(line, cue);
+            state.replacesName = state.back.comment != cue.comment && nameIs(line, cue) == LookIs::Unknown;
+            state.replacesColour = state.back.color != cue.color && colourIs(line, cue) == LookIs::Unknown;
+        }
         out.push_back(state);
     }
     return out;

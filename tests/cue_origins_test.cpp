@@ -328,6 +328,56 @@ void continueOnly()
           "pad 1's line: last place the first one again: " + describe(back));
 }
 
+// A name and a colour the DJ gave after the record was written are theirs
+// (#261), in every library; what Seabass lost goes back; and where nothing
+// says who gave them, the line says what it would replace.
+void djLook()
+{
+    const CueOrigins none{"key", "/Contents/a.mp3", {}};
+    const std::vector<CuePoint> first{hot(1, 1000.0, "#FF0000", "1.1Bars")};
+    const std::vector<CuePoint> typed{hot(1, 1000.0, "#00FF00", "Gr\xc3\xb6\xc3\x9f" "e")};
+    const auto movedAs = [&](const std::string &library, const std::string &by, const std::string &then) {
+        return domain::withCueMoves(domain::withCueMoves(none, library, first, movedBy(first, 30.0), by, 1), library,
+                                    movedBy(first, 30.0), first, then, 2);
+    };
+    for (const std::string library : {"rekordbox:a", "onelibrary:a", "engine"}) {
+        for (const auto &[by, then] : {std::pair<std::string, std::string>{"analyse-again", "restore-analysis"},
+                                       {"sync", "put-back"}, {"sync", "restore-metadata"}}) {
+            const std::string what = library + ", " + by + " and " + then + ": ";
+            const CueOrigins record = movedAs(library, by, then);
+            check(domain::restoredCues(record, library, typed).restored == 0, what + "nothing to put back");
+            const auto states = domain::cueOriginStandings(record, library, typed);
+            check(states.size() == 1 && states.front().standing == domain::CueOriginStanding::Back, what + "not offered");
+        }
+        const CueOrigins aligned = domain::withCueMoves(none, library, first, movedBy(first, 30.0), "align-cues", 1);
+        const auto back = domain::restoredCues(aligned, library, movedBy(typed, 30.0));
+        check(back.restored == 1 && exactly(back.cues, typed), library + ": put back, the DJ's name and colour stay: "
+                                                                   + describe(back.cues));
+
+        // Written by Sync: nothing says whose the colour is, nor, on
+        // Engine, the name.
+        const CueOrigins synced = domain::withCueMoves(none, library, first, movedBy(first, 30.0), "sync", 1);
+        const bool engine = library == "engine";
+        auto states = domain::cueOriginStandings(synced, library, movedBy(typed, 30.0));
+        check(states.size() == 1 && states.front().standing == domain::CueOriginStanding::Away && states.front().replacesColour
+                  && states.front().replacesName == engine && states.front().back.color == "#FF0000"
+                  && states.front().back.comment == (engine ? "1.1Bars" : typed.front().comment),
+              library + ": after Sync, the line says what it replaces");
+        std::vector<CuePoint> bare{hot(1, 1030.0)};
+        bare.front().bareSeabassEntry = !engine;
+        states = domain::cueOriginStandings(synced, library, bare);
+        check(states.size() == 1 && states.front().standing == domain::CueOriginStanding::Away && !states.front().replacesName
+                  && !states.front().replacesColour && exactly({states.front().back}, first),
+              library + ": a lost name and colour replace nothing");
+        if (!engine) {
+            // Monday's loss (#239): moved and back, encoded afresh.
+            bare.front().positionMs = 1000.0;
+            const auto lost = domain::restoredCues(movedAs(library, "analyse-again", "restore-analysis"), library, bare);
+            check(lost.restored == 1 && exactly(lost.cues, first), library + ": what Seabass lost goes back");
+        }
+    }
+}
+
 // ---- the file ---------------------------------------------------------------
 
 std::string readAll(const fs::path &file)
@@ -1013,7 +1063,7 @@ std::string describe(const std::vector<domain::CueOriginLineState> &states)
     std::string out;
     for (const auto &state : states) {
         out += std::to_string(state.line) + ":"
-            + (state.standing == CueOriginStanding::Away ? "away" : state.standing == CueOriginStanding::Back ? "back" : "moved-since")
+            + (state.standing == domain::CueOriginStanding::Away ? "away" : state.standing == CueOriginStanding::Back ? "back" : "moved-since")
             + " ";
     }
     return out;
@@ -1042,7 +1092,7 @@ void putBack(const Stick &stick, const QString &catalog, const std::string &form
     auto states = domain::cueOriginStandings(*record, library, aligned->cues);
     bool allAway = states.size() == dj->cues.size();
     for (const auto &state : states) {
-        allAway = allAway && state.standing == CueOriginStanding::Away;
+        allAway = allAway && state.standing == domain::CueOriginStanding::Away;
     }
     check(allAway, library + ": every line stands away: " + describe(states));
 
@@ -1069,8 +1119,8 @@ void putBack(const Stick &stick, const QString &catalog, const std::string &form
               library + ": the first line continued by put-back: " + describe(*afterOne));
         check(afterOne->cues.back() == record->cues.back(), library + ": the other line untouched");
         states = domain::cueOriginStandings(*afterOne, library, now->cues);
-        check(states.size() == dj->cues.size() && states.front().standing == CueOriginStanding::Back
-                  && states.back().standing == CueOriginStanding::Away,
+        check(states.size() == dj->cues.size() && states.front().standing == domain::CueOriginStanding::Back
+                  && states.back().standing == domain::CueOriginStanding::Away,
               library + ": the first back, the other away: " + describe(states));
     }
 
@@ -1091,7 +1141,7 @@ void putBack(const Stick &stick, const QString &catalog, const std::string &form
         states = domain::cueOriginStandings(*afterAll, library, home->cues);
         bool allBack = states.size() == dj->cues.size();
         for (const auto &state : states) {
-            allBack = allBack && state.standing == CueOriginStanding::Back;
+            allBack = allBack && state.standing == domain::CueOriginStanding::Back;
         }
         check(allBack, library + ": every line stands back: " + describe(states));
         check(domain::restoredCues(*afterAll, library, home->cues).restored == 0, library + ": nothing left to put back");
@@ -1161,7 +1211,7 @@ void putBackMovedSince()
     check(readAll(pathFromUtf8(recordFile)) == recordBytes, "the record is untouched byte for byte");
     if (after) {
         const auto states = domain::cueOriginStandings(*record, library, after->cues);
-        check(states.size() == 1 && states.front().standing == CueOriginStanding::MovedSince,
+        check(states.size() == 1 && states.front().standing == domain::CueOriginStanding::MovedSince,
               "the line stands moved since: " + describe(states));
         check(domain::restoredCues(*record, library, after->cues).restored == 0, "nothing to put back");
     }
@@ -1269,8 +1319,9 @@ std::vector<std::pair<std::int64_t, std::string>> oneLibraryCommentsOf(const Sti
     return out;
 }
 
-// Align moves the named hot cue, another writer then recolours it, which
-// leaves its name alone (#239); Put Back puts place and colour back, the line stands back, and nothing is left to put back. The
+// Align moves the named hot cue, then it is recoloured, which leaves its
+// name alone (#239): Put Back puts the place back and leaves the new colour
+// (#261), the line stands back, and nothing is left to put back. The
 // OneLibrary row sharing the files says the same name in its table.
 void putBackName()
 {
@@ -1302,16 +1353,18 @@ void putBackName()
     result = save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *recolouredRow, rest.cues, 0.0, rest.restored)});
     check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the put-back saves");
     const std::optional<Track> home = rekordboxRow(stick);
-    check(home && exactly(home->cues, dj->cues),
-          "place, colour and name back: " + (home ? describe(home->cues) : std::string("unread")) + " against "
-              + describe(dj->cues));
+    std::vector<CuePoint> green = dj->cues;
+    green.front().color = "#00FF00";
+    check(home && exactly(home->cues, green),
+          "the place back, the new colour and the name kept: " + (home ? describe(home->cues) : std::string("unread"))
+              + " against " + describe(green));
     if (home) {
         const std::optional<CueOrigins> after = recordOf(stick.pioneer(), *dj);
         const auto states = after ? domain::cueOriginStandings(*after, library, home->cues)
                                   : std::vector<domain::CueOriginLineState>{};
         bool allBack = !states.empty();
         for (const auto &state : states) {
-            allBack = allBack && state.standing == CueOriginStanding::Back;
+            allBack = allBack && state.standing == domain::CueOriginStanding::Back;
         }
         check(allBack, "every line stands back: " + describe(states));
         check(after && domain::restoredCues(*after, library, home->cues).restored == 0, "nothing left to put back");
@@ -2404,7 +2457,7 @@ void putBackKeepsDjName()
 
 // The same on Engine, whose rows say nothing of who wrote a label: paths
 // that never write one (Align) leave a changed label the DJ's; Sync does
-// write labels, so there the record's goes back.
+// write labels, so there the record's goes back when the line is chosen.
 void putBackEngineLabel()
 {
     CueOrigins record{"k", "/k", {}};
@@ -3055,6 +3108,8 @@ int main(int argc, char **argv)
         alignEngine();
     } else if (which == "continue-only") {
         continueOnly();
+    } else if (which == "dj-look") {
+        djLook();
     } else if (which == "align-onelibrary") {
         alignOneLibrary();
     } else if (which == "read-back") {

@@ -34,12 +34,18 @@ namespace seabass::domain
 
 inline constexpr double CueOriginWithinMs = 1.0;
 
+// Black is how a cue without a colour reads.
+inline bool hasColour(const std::string &colour)
+{
+    return !colour.empty() && colour != "#000000";
+}
+
 // The decisions #192 leaves to Sebastian, each in one place so it is easy
 // to turn (see the design note):
 //
-// - A restore puts back the colour and the name the record holds (the
-//   issue's "exactly": a writer can drop a rekordbox cue's name when it
-//   encodes the cue afresh), not the ones the cue has now.
+// - A restore puts back the colour and the name the record holds where
+//   Seabass lost them (a build before #239 dropped a rekordbox cue's name
+//   when it encoded the cue afresh). The DJ's own since then stay (#261).
 inline constexpr bool CueOriginRestoresColourAndName = true;
 
 // Whether a move may start a line. A move onto a place Seabass knows from
@@ -107,7 +113,8 @@ struct CueOriginsRestore
 {
     // `now` with every cue the record knows at its last place put back at
     // its origin: start, loop end, colour and name; kind and pad as matched.
-    // A name the DJ gave the cue or took away since stays (#239).
+    // A name or colour the DJ gave the cue or took away since stays (#239,
+    // #261).
     std::vector<CuePoint> cues;
     // How many went back.
     int restored = 0;
@@ -160,6 +167,13 @@ struct CueOriginLineState
     CueOriginStanding standing = CueOriginStanding::MovedSince;
     // The cue of `now` it left, for Away and Back.
     std::optional<std::size_t> cue;
+    // Away: the cue as restoredCues() puts it back, and whether that
+    // replaces a name or colour that may be the DJ's own (nothing on the
+    // stick says who gave it): a page says so and never ticks such a line
+    // by itself.
+    CuePoint back;
+    bool replacesName = false;
+    bool replacesColour = false;
 };
 // Lines of `library` only, in the record's order.
 std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, const std::string &library,
