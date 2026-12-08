@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/engine_sample_rates.hpp"
+#include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -135,7 +136,7 @@ SampleRateAudit auditSampleRates(const std::string &engineLibraryPath, const Sam
         // Both reads from the shared read copy when one of the stick's own
         // would write beside m.db (#110); the audio files from the stick.
         const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
-        auto db = djinterop::engine::load_database(read.rootUtf8());
+        auto db = openEngineForReading(read);
         const auto tracks = db.tracks();
         const std::set<std::int64_t> notAnalysed = rowsWithoutTrackData(read.rootUtf8());
         // The blobs checked in the database the decodes below read: the

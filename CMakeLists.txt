@@ -178,13 +178,13 @@ if(MSVC)
 endif()
 add_subdirectory(third_party/libdjinterop)
 # Its connections wait for a lock, as Seabass's own do (the header says why).
-set(seabass_djinterop_busy_timeout "${CMAKE_CURRENT_SOURCE_DIR}/src/infrastructure/engine/djinterop_busy_timeout.hpp")
+set(seabass_djinterop_open_hook "${CMAKE_CURRENT_SOURCE_DIR}/src/infrastructure/engine/djinterop_open_hook.hpp")
 if(MSVC)
     target_compile_options(DjInterop PRIVATE
-        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:/FI\"${seabass_djinterop_busy_timeout}\">")
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:/FI\"${seabass_djinterop_open_hook}\">")
 else()
     target_compile_options(DjInterop PRIVATE
-        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${seabass_djinterop_busy_timeout}\">")
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${seabass_djinterop_open_hook}\">")
 endif()
 
 # System SQLite3, already required to build libdjinterop (Engine's
@@ -2530,6 +2530,15 @@ endif()
 add_test(NAME engine_track_rows_test COMMAND engine_track_rows_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(engine_track_rows_test PROPERTIES LABELS "integration")
+
+# A read left on an m.db that was replaced leaves the next write's journal
+# alone (#266).
+add_executable(engine_stale_read_test tests/engine_stale_read_test.cpp)
+target_include_directories(engine_stale_read_test PRIVATE src)
+target_link_libraries(engine_stale_read_test PRIVATE seabass_core SQLite::SQLite3)
+add_test(NAME engine_stale_read_test COMMAND engine_stale_read_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(engine_stale_read_test PROPERTIES LABELS "integration")
 
 # A write to m.db waits for a read in progress, and fails cleanly on one
 # that stays; so does a read that meets a write.

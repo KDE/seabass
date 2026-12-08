@@ -209,7 +209,8 @@ bool markRekordboxLibraryImported(const std::string &engineLibraryPath, std::uin
         ok = sqlite3_step(stmt) == SQLITE_DONE;
     }
     if (!ok && error != nullptr) {
-        *error = std::string("could not write the Engine import counter: ") + sqlite3_errmsg(handle);
+        *error = std::string("could not write the Engine import counter: ") + sqlite3_errmsg(handle)
+            + ", code " + std::to_string(sqlite3_extended_errcode(handle));
     }
     sqlite3_finalize(stmt);
     sqlite3_close(handle);

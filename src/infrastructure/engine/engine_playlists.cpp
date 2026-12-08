@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
 #include <algorithm>
@@ -132,7 +133,7 @@ bool enginePlaylistExists(const std::string &engineLibraryPath, const std::strin
 {
     try {
         const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
-        auto db = djinterop::engine::load_database(read.rootUtf8());
+        auto db = openEngineForReading(read);
         return playlistAtPath(db, playlistPath).has_value();
     } catch (const std::exception &) {
         return false;
@@ -245,7 +246,7 @@ std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot,
     // Live for a save, else from the shared read copy when a read would
     // write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(databaseRoot, StickDatabaseRead::IfNoCopy::Make, purpose);
-    auto db = djinterop::engine::load_database(read.rootUtf8());
+    auto db = openEngineForReading(read, purpose);
     std::vector<std::int64_t> ids;
     for (const auto &t : tracksForFile(db, filePath, realLibraryPath)) {
         ids.push_back(t.id());
@@ -351,7 +352,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
     const std::string file = pathToUtf8(pathFromUtf8(read.rootUtf8()) / "Database2" / "m.db");
     std::error_code ec;
     if (!std::filesystem::is_regular_file(pathFromUtf8(file), ec)) {
-        auto db = djinterop::engine::load_database(read.rootUtf8());
+        auto db = openEngineForReading(read, m_purpose);
         std::vector<std::int64_t> ids;
         for (const auto &t : tracksForFile(db, filePath, m_realLibraryPath)) {
             ids.push_back(t.id());
@@ -518,7 +519,7 @@ int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::s
     // Live for a save, else from the shared read copy when a read would
     // write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, purpose);
-    auto db = djinterop::engine::load_database(read.rootUtf8());
+    auto db = openEngineForReading(read, purpose);
     int count = 0;
     for (const auto &root : db.root_playlists()) {
         countSpelled(root, "", playlistPath, count);
@@ -546,7 +547,7 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
 {
     // From a copy when a read would write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
-    auto db = djinterop::engine::load_database(read.rootUtf8());
+    auto db = openEngineForReading(read);
     std::vector<domain::EnginePlaylistInfo> out;
     for (const auto &root : db.root_playlists()) {
         collectPlaylists(root, "", out);

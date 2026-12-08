@@ -109,6 +109,7 @@ const std::map<std::string, Entry> &knownWriters()
         {"infrastructure/backup/stick_write_lock.cpp", {Kind::NeverAnalysis, "the stick's lock file"}},
         {"infrastructure/database_read_copy.hpp", {Kind::NeverAnalysis, "read copies of a database"}},
         {"infrastructure/durable_file_write.cpp", {Kind::NotesItself, "the two durable writes themselves"}},
+        {"infrastructure/engine/djinterop_open_hook.hpp", {Kind::NeverAnalysis, "an Engine database as libdjinterop opens it"}},
         {"infrastructure/engine/engine_artwork.cpp", {Kind::NeverAnalysis, "an Engine database's covers"}},
         {"infrastructure/engine/engine_import_state.cpp", {Kind::NeverAnalysis, "an Engine database's import counter"}},
         {"infrastructure/engine/engine_pending_journals.hpp", {Kind::NeverAnalysis, "an Engine database whose journal is settled"}},

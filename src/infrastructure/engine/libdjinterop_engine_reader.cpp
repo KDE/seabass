@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
@@ -1041,7 +1042,7 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
         // From a copy when a read would write beside m.db (#110), and the
         // blobs checked in that same copy.
         const StickDatabaseRead read = StickDatabaseRead::engine(m_engineLibraryPath);
-        auto db = djinterop::engine::load_database(read.rootUtf8());
+        auto db = openEngineForReading(read);
         const std::unordered_map<int64_t, EngineBlobs> damagedRows =
             damagedBlobRows(read.rootUtf8(), *m_progress, "the blobs were not checked");
         for (domain::Track *track : cued) {
@@ -1180,7 +1181,7 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
     // beside it (#110), as readTracks() reads.
     const StickDatabaseRead read = StickDatabaseRead::engine(m_engineLibraryPath);
     const std::string databaseRoot = read.rootUtf8();
-    auto db = djinterop::engine::load_database(databaseRoot);
+    auto db = openEngineForReading(read);
     auto row = db.track_by_id(id);
     if (!row) {
         return std::nullopt;
@@ -1253,11 +1254,11 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
     // still found from the real one.
     const StickDatabaseRead read = StickDatabaseRead::engine(m_engineLibraryPath);
     const std::string databaseRoot = read.rootUtf8();
-    if (!djinterop::engine::database_exists(databaseRoot)) {
+    if (!engineExistsForReading(read)) {
         throw std::runtime_error("no Engine Library found at " + m_engineLibraryPath);
     }
 
-    auto db = djinterop::engine::load_database(databaseRoot);
+    auto db = openEngineForReading(read);
     auto allTracks = db.tracks();
 
     std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId;

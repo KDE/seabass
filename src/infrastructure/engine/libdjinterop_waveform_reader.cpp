@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
+#include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
 #include <algorithm>
@@ -144,10 +145,10 @@ domain::TrackAnalysis readTrackAnalysisFrom(const StickDatabaseRead &read, const
         if (!decodable.waveform && !decodable.beats && !decodable.trackData) {
             return {};
         }
-        if (!djinterop::engine::database_exists(databaseRoot)) {
+        if (!engineExistsForReading(read)) {
             return {};
         }
-        auto db = djinterop::engine::load_database(databaseRoot);
+        auto db = openEngineForReading(read);
         std::optional<djinterop::track> track = db.track_by_id(trackId);
         if (!track) {
             return {};

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
+#include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
 #include <algorithm>
@@ -180,10 +181,10 @@ std::vector<domain::Beat> readBeatGrid(const std::string &engineLibraryPath, con
             return {};
         }
         const bool rateReadable = !damaged || !contains(*damaged, EngineBlob::TrackData);
-        if (!djinterop::engine::database_exists(read.rootUtf8())) {
+        if (!engineExistsForReading(read)) {
             return {};
         }
-        auto db = djinterop::engine::load_database(read.rootUtf8());
+        auto db = openEngineForReading(read);
         std::optional<djinterop::track> track = db.track_by_id(id);
         return track ? beatGridOf(*track, rateReadable) : std::vector<domain::Beat>{};
     } catch (const std::exception &) {
@@ -203,13 +204,13 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
         // database the decode reads, then the database itself.
         const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
         EngineBlobGuard guard(read.rootUtf8());
-        if (!djinterop::engine::database_exists(read.rootUtf8())) {
+        if (!engineExistsForReading(read)) {
             if (error) {
                 *error = "the Engine library has no database";
             }
             return grids;
         }
-        auto db = djinterop::engine::load_database(read.rootUtf8());
+        auto db = openEngineForReading(read);
         // A lock is not about one track: the rest would wait it out one
         // after the other. They are named unreadable together.
         const auto locked = [&](const std::string &sourceId, const std::string &why) {

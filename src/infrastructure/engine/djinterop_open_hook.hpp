@@ -4,7 +4,11 @@
 
 #pragma once
 
+#include <string_view>
+
 #include <sqlite3.h>
+
+#include "djinterop_open.hpp"
 
 // Read ahead of every libdjinterop source file (see CMakeLists.txt, after
 // add_subdirectory(third_party/libdjinterop)), and by nothing else.
@@ -13,12 +17,20 @@
 // to nobody, so a write that met any read of m.db failed at once with
 // "database is locked" and the save was rolled back. Here each connection
 // it opens waits as long as Seabass's own do.
-static inline int seabassOpenWithBusyTimeout(const char *file, sqlite3 **db, int flags, const char *vfs)
+//
+// And it opens read-write whatever it is for. A read of ours asks for
+// read-only (DjinteropOpensReadOnly). Not Engine 1.x, which libdjinterop
+// attaches to a ":memory:" database: a journal left there has only that
+// read-write open to roll it back.
+static inline int seabassOpenForDjinterop(const char *file, sqlite3 **db, int flags, const char *vfs)
 {
+    if (DjinteropOpensReadOnly::active() && std::string_view(file) != ":memory:") {
+        flags = (flags & ~(SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_READONLY;
+    }
     const int result = sqlite3_open_v2(file, db, flags, vfs);
     if (result == SQLITE_OK) {
         sqlite3_busy_timeout(*db, 5000);
     }
     return result;
 }
-#define sqlite3_open_v2(file, db, flags, vfs) seabassOpenWithBusyTimeout(file, db, flags, vfs)
+#define sqlite3_open_v2(file, db, flags, vfs) seabassOpenForDjinterop(file, db, flags, vfs)
