@@ -4,7 +4,13 @@
 
 #include "domain/metadata_merge.hpp"
 
+#include <algorithm>
+
+#include "domain/cue_tolerance.hpp"
+#include "domain/junk_cue.hpp"
+
 #include "domain/track_matching.hpp"
+#include "domain/unread_cues.hpp"
 
 namespace seabass::domain
 {
@@ -62,6 +68,35 @@ bool takeIncomingCues(const std::vector<CuePoint> &incoming, const std::vector<C
         return incoming.size() > existing.size();
     }
     return incomingIsLater(incomingModifiedAt, existingModifiedAt);
+}
+
+bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
+                     std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs)
+{
+    if (!takeIncomingCues(incoming, stored, incomingModifiedAt, storedModifiedAt, toleranceMs)) {
+        return false;
+    }
+    if (!track.cuesDamaged) {
+        return true;
+    }
+    // Strays an older build stored are no cues to keep.
+    const std::vector<CuePoint> keep = withoutJunkCues(stored);
+    if (keep.empty()) {
+        return !rekordboxCuesUnread(track);
+    }
+    std::vector<bool> used(incoming.size(), false);
+    return std::all_of(keep.begin(), keep.end(), [&](const CuePoint &cue) {
+        for (std::size_t i = 0; i < incoming.size(); ++i) {
+            const CuePoint &other = incoming[i];
+            if (!used[i] && other.kind == cue.kind
+                && (cue.kind != CuePoint::Kind::Hot || other.hotCueNumber == cue.hotCueNumber)
+                && sameCuePlace(other, cue, toleranceMs)) {
+                used[i] = true;
+                return true;
+            }
+        }
+        return false;
+    });
 }
 
 bool takeIncomingRating(const std::optional<int> &incoming, const std::optional<int> &existing,

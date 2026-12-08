@@ -142,7 +142,10 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             // by field, because "the store has never seen this track" is
             // one fact and not three.
             proposal.isNew = true;
-            proposal.cuesOffered = !withoutJunkCues(stick.cues).empty();
+            proposal.cuesOffered = backupTakesCues(stick, withoutJunkCues(stick.cues), {}, 0, 0, 0.0);
+            if (stick.cuesDamaged && !proposal.cuesOffered) {
+                plan.cuesNotStored.push_back(stick);
+            }
             proposal.cuesFillAGap = proposal.cuesOffered;
             proposal.ratingOffered = stick.rating.has_value();
             proposal.commentOffered = !stick.comment.empty();
@@ -179,10 +182,11 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesFillAGap = storedCues.empty() && !stickCues.empty();
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
-        // Not over a backup while a library of the stick has cues that could
-        // not be read (#263): the rest may be as many, and others.
-        proposal.cuesOffered = (!stick.cuesDamaged || storedCues.empty())
-            && takeIncomingCues(stickCues, storedCues, stickModifiedAt, storedAt, toleranceMs);
+        proposal.cuesOffered =
+            backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, storedAt, toleranceMs);
+        if (stick.cuesDamaged && !proposal.cuesOffered) {
+            (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
+        }
         // The store's own decision on correcting the cue timing: it leaves
         // strays out of both sides for this comparison too. (Its merge
         // rule above, takeIncomingCues and the conflict, still compares

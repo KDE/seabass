@@ -66,6 +66,14 @@ bool takeIncomingCues(const std::vector<CuePoint> &incoming, const std::vector<C
                        std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt,
                        double toleranceMs = CueFallbackToleranceMs);
 
+// takeIncomingCues() for a backup of a stick track, `incoming` its cues.
+// Where one of its libraries has cues that could not be read (#263) they
+// may be a part of them: then they are taken only when they have every cue
+// of `stored` and more. As the first ones only where rekordbox's libraries
+// could be read: Engine holds no more than a part of those.
+bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
+                     std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs);
+
 // Convenience wrappers so call sites read as the rule rather than as
 // three bools in the right order.
 bool takeIncomingRating(const std::optional<int> &incoming, const std::optional<int> &existing,

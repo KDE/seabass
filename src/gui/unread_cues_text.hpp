@@ -7,10 +7,11 @@
 #include <QString>
 #include <QStringList>
 
-#include <algorithm>
 #include <vector>
 
+#include "domain/metadata_backup_plan.hpp"
 #include "domain/track.hpp"
+#include "domain/unread_cues.hpp"
 
 namespace seabass::gui
 {
@@ -21,6 +22,29 @@ inline QString namedTracks(const QStringList &titles)
     constexpr int Named = 3;
     const QString names = titles.mid(0, Named).join(QStringLiteral(", "));
     return titles.size() > Named ? names + QStringLiteral(" and %1 more").arg(titles.size() - Named) : names;
+}
+
+// What Metadata Backup says of the tracks with cues that could not be read.
+inline QString unreadCuesText(const domain::MetadataBackupPlan &plan)
+{
+    QStringList said;
+    const auto say = [&said](const std::vector<domain::Track> &tracks, const QString &one, const QString &many) {
+        QStringList titles;
+        for (const domain::Track &track : tracks) {
+            titles << QString::fromStdString(track.title.empty() ? track.filename : track.title);
+        }
+        titles.removeDuplicates();
+        if (!titles.isEmpty()) {
+            said << (titles.size() == 1 ? one : many.arg(titles.size())) + namedTracks(titles) + QLatin1Char('.');
+        }
+    };
+    say(plan.cuesKept,
+        QStringLiteral("Some cues of 1 track could not be read, so the backup keeps the cues it has for it: "),
+        QStringLiteral("Some cues of %1 tracks could not be read, so the backup keeps the cues it has for them: "));
+    say(plan.cuesNotStored,
+        QStringLiteral("Some cues of 1 track could not be read, so its cues are not in the backup yet: "),
+        QStringLiteral("Some cues of %1 tracks could not be read, so their cues are not in the backup yet: "));
+    return said.join(QLatin1Char(' '));
 }
 
 // What a page says of the tracks it left alone because of their cues
@@ -37,12 +61,7 @@ inline QString unreadCuesText(const std::vector<domain::Track> &tracks)
             missing << title;
             continue;
         }
-        const bool inRekordbox = track.catalogRows.empty()
-            ? track.format != "engine"
-            : std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [](const domain::CatalogRowRef &row) {
-                  return row.cuesDamaged && row.format != "engine";
-              });
-        (inRekordbox ? rekordbox : engine) << title;
+        (domain::rekordboxCuesUnread(track) ? rekordbox : engine) << title;
     }
     QStringList said;
     const auto say = [&said](QStringList titles, const QString &one, const QString &many, const QString &hint) {

@@ -26,6 +26,7 @@
 #include "application/phased_progress.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -677,6 +678,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_hasScanned = false;
     m_scanCancelled = false;
     m_catalogsUnreadable.clear();
+    m_unreadCuesNote.clear();
     // The playlist filter belonged to the stick being left. Keeping it
     // would silently narrow the new stick's list by a playlist that may
     // not even exist on it.
@@ -739,6 +741,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_hasScanned = false;
     m_scanCancelled = false;
     m_catalogsUnreadable.clear();
+    m_unreadCuesNote.clear();
     m_sourceLibraryPath.clear();
     m_sourceLibraryId.clear();
     m_sourceStickLabel.clear();
@@ -868,6 +871,7 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_storedTrackCount = result.storedTrackCount;
     m_tracksSeen = result.plan.tracksSeen;
     m_alreadyCurrent = result.plan.alreadyCurrent;
+    m_unreadCuesNote = unreadCuesText(result.plan);
     m_withoutIdentity = result.plan.withoutIdentity;
     m_otherCopies = result.plan.otherCopies;
     m_playlistNames = result.playlistNames;

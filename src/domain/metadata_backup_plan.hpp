@@ -134,6 +134,11 @@ struct MetadataBackupPlan
     // whose length cannot be read counts here too, once the store holds a
     // row with its cues, rating and comment.
     int otherCopies = 0;
+    // Tracks with cues that could not be read (#263), where the backup keeps
+    // what it has (backupTakesCues()).
+    std::vector<Track> cuesKept;
+    // And those it has no cues for.
+    std::vector<Track> cuesNotStored;
 };
 
 // Pairs each stick track with its stored copy and works out what storing

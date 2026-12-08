@@ -626,19 +626,37 @@ int main()
         std::cout << "case misread (stored cue timing an earlier build misread is offered for correction) OK\n";
     }
 
-    // #263: one library's cues could not be read. What the others have
-    // does not go over the backup, but does fill a gap in it.
+    // #263: one library's cues could not be read. What the others have goes
+    // into the backup only with every cue that is there, and never as the
+    // first: it may be a part of them.
     {
         Track stored = storedTrack("Unread");
         stored.cues = {hotCue(1, 5000.0)};
         Track stick = stickTrack("Unread");
         stick.cues = {hotCue(1, 9000.0), hotCue(2, 12000.0)};
-        assert(planMetadataBackup({stick}, {stored}, StickWrittenRecently).proposals.front().cuesOffered);
+        const auto cuesTaken = [&](const std::vector<Track> &backup) {
+            const auto plan = planMetadataBackup({stick}, backup, StickWrittenRecently);
+            const bool taken = !plan.proposals.empty() && plan.proposals.front().cuesOffered;
+            const bool any = !backup.empty() && !backup.front().cues.empty();
+            assert(plan.cuesKept.size() == (stick.cuesDamaged && !taken && any ? 1u : 0u));
+            assert(plan.cuesNotStored.size() == (stick.cuesDamaged && !taken && !any ? 1u : 0u));
+            return taken;
+        };
+        Track without = stored;
+        without.cues.clear();
+        assert(cuesTaken({stored}) && cuesTaken({without}) && cuesTaken({}));
         stick.cuesDamaged = true;
-        const auto unread = planMetadataBackup({stick}, {stored}, StickWrittenRecently);
-        assert(unread.proposals.empty() || !unread.proposals.front().cuesOffered);
-        stored.cues.clear();
-        assert(planMetadataBackup({stick}, {stored}, StickWrittenRecently).proposals.front().cuesOffered);
+        assert(!cuesTaken({stored}) && !cuesTaken({without}) && !cuesTaken({}));
+        stick.cues = {hotCue(1, 5000.0), hotCue(2, 12000.0)};
+        assert(cuesTaken({stored}) && !cuesTaken({without}) && !cuesTaken({}));
+        // Only Engine's unread: rekordbox's are the first to be stored.
+        stick.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "42"}, seabass::domain::CatalogRowRef{"engine", "7"}};
+        stick.catalogRows[1].cuesDamaged = true;
+        assert(cuesTaken({without}) && cuesTaken({}));
+        stick.cues = {hotCue(1, 9000.0), hotCue(2, 12000.0)};
+        assert(!cuesTaken({stored}));
+        stick.catalogRows[0].cuesDamaged = true;
+        assert(!cuesTaken({without}) && !cuesTaken({}));
         std::cout << "case unread (cues beside unread ones do not go over the backup) OK\n";
     }
 

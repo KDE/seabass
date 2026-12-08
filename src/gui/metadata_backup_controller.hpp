@@ -244,6 +244,8 @@ class MetadataBackupController : public QObject
     Q_PROPERTY(bool allProposalsStaged READ allProposalsStaged NOTIFY selectionChanged)
     Q_PROPERTY(int tracksSeen READ tracksSeen NOTIFY analysisChanged)
     Q_PROPERTY(int alreadyCurrent READ alreadyCurrent NOTIFY analysisChanged)
+    // Names the tracks with cues that could not be read; empty for none.
+    Q_PROPERTY(QString unreadCuesNote READ unreadCuesNote NOTIFY analysisChanged)
     Q_PROPERTY(int withoutIdentity READ withoutIdentity NOTIFY analysisChanged)
     // Further copies of a recording already listed or current: counted so
     // the summary adds up (domain::MetadataBackupPlan::otherCopies).
@@ -328,6 +330,7 @@ public:
     }
     int tracksSeen() const { return m_tracksSeen; }
     int alreadyCurrent() const { return m_alreadyCurrent; }
+    QString unreadCuesNote() const { return m_unreadCuesNote; }
     int withoutIdentity() const { return m_withoutIdentity; }
     int otherCopies() const { return m_otherCopies; }
     bool scanCancelled() const { return m_scanCancelled; }
@@ -512,6 +515,7 @@ private:
     int m_matchCount = 0;
     int m_tracksSeen = 0;
     int m_alreadyCurrent = 0;
+    QString m_unreadCuesNote;
     int m_withoutIdentity = 0;
     int m_otherCopies = 0;
     // From the last scan (MetadataBackupScanResult::analysesToKeep), and

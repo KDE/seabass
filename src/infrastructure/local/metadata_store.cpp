@@ -1156,11 +1156,8 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // agree on the tempo, else the fallback, and a loop only ever
         // equals a loop: the same comparison Sync makes.
         const double cueToleranceMs = domain::cueToleranceMsFor(track.bpm, storedBpm);
-        // As planMetadataBackup() decides it: never over a backup while the
-        // stick has cues for the track that could not be read (#263).
-        const bool writeCues = (!track.cuesDamaged || storedCues.empty())
-            && domain::takeIncomingCues(incomingCues, storedCues, source.catalogModifiedAt, storedModifiedAt,
-                                        cueToleranceMs);
+        const bool writeCues = domain::backupTakesCues(track, incomingCues, storedCues,
+                                                       source.catalogModifiedAt, storedModifiedAt, cueToleranceMs);
         const bool writeRating =
             domain::takeIncomingRating(track.rating, storedRating, source.catalogModifiedAt, storedModifiedAt);
         const bool writeComment =

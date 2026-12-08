@@ -651,6 +651,10 @@ Page {
                     if (!controller.hasScanned) {
                         return "Reading " + controller.sourceStickLabel + "...";
                     }
+                    const unread = controller.unreadCuesNote;
+                    if (controller.proposalCount === 0 && unread.length > 0) {
+                        return "There is nothing on " + controller.sourceStickLabel + " to add to the backup. " + unread;
+                    }
                     if (controller.proposalCount === 0) {
                         return "Everything on " + controller.sourceStickLabel
                              + " is already backed up. Nothing to do.";
@@ -675,6 +679,9 @@ Page {
                              + (controller.otherCopies === 1
                                  ? " further copy of a track already covered is left out."
                                  : " further copies of tracks already covered are left out.");
+                    }
+                    if (unread.length > 0) {
+                        line += " " + unread;
                     }
                     return line;
                 }

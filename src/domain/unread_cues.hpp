@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <vector>
 
 #include "domain/sync_planning.hpp"
@@ -30,6 +31,17 @@ inline const Track *unreadAmong(const std::vector<const Track *> &tracks)
         }
     }
     return nullptr;
+}
+
+// Whether cues that could not be read are in rekordbox's libraries, not
+// (only) in Engine.
+inline bool rekordboxCuesUnread(const Track &track)
+{
+    if (track.catalogRows.empty()) {
+        return track.cuesDamaged && track.format != "engine";
+    }
+    return std::any_of(track.catalogRows.begin(), track.catalogRows.end(),
+                       [](const CatalogRowRef &row) { return row.cuesDamaged && row.format != "engine"; });
 }
 
 inline const Track *trackWithUnreadCues(const std::vector<Track> &tracks)
