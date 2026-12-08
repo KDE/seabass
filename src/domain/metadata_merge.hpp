@@ -90,6 +90,10 @@ CueSplit splitCues(const Track &track, const std::vector<CuePoint> &storedCues, 
 bool backupTakesEngineCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
                            std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs);
 
+// A loop and a plain cue at its start, on one pad: one cue, of which the
+// loop is the whole (Create Engine Library once wrote loops as plain pads).
+bool loopAndItsStart(const CuePoint &a, const CuePoint &b, double toleranceMs);
+
 // What Engine gets of a backup: `cues`, with `engineCues` on the pads they
 // leave free, and its own main cue, where known, for the memory cues.
 std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vector<CuePoint> &engineCues);

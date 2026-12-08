@@ -179,9 +179,16 @@ struct MetadataRestoreProposal
     // Whether the cues can be written to `row`; `withAnalysis`: with the
     // beat grid and waveforms restored in the same save.
     bool cuesGoTo(const CatalogRowRef &row, bool withAnalysis) const;
-    // What a library gets: rekordbox's two `cues`, Engine `cues` with its
-    // own (withEngineCues), both with the DJ's answer on padsThatDiffer().
-    std::vector<CuePoint> cuesFor(const std::string &format) const;
+    // The whole list a library gets, the one place it is made: `cues`, with
+    // the DJ's answer on padsThatDiffer(), and every cue the library has now
+    // that the backup has no cue for; for Engine the backup's `engineCues`
+    // where there is room. A restore never takes away a cue but for the
+    // backup's on that pad, or by that answer (#280, #282).
+    std::vector<CuePoint> cuesFor(const std::string &format, const std::string &sourceId = {}) const;
+    // Whether the offer is for `row` and changes it.
+    bool takesCues(const CatalogRowRef &row) const;
+    // The cues `row` has, without strays, on the timeline of `cues`.
+    std::vector<CuePoint> cuesNow(const CatalogRowRef &row) const;
 
     // A pad that Engine, on the stick or else in the backup, has elsewhere
     // than the backup's `cues`, where nothing says that rekordbox went along

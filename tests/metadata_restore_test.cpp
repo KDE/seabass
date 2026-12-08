@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <cassert>
 #include <iostream>
+#include <random>
 #include <string>
 #include <vector>
 
+#include "domain/junk_cue.hpp"
 #include "domain/metadata_merge.hpp"
 #include "domain/metadata_restore.hpp"
 
@@ -33,6 +35,13 @@ namespace
 constexpr std::int64_t StickWrittenLongAgo = 1'700'000'000;
 constexpr std::int64_t StickWrittenRecently = 1'900'000'000;
 constexpr std::int64_t StoredAt = 1'800'000'000;
+
+int padAtAny(const std::vector<CuePoint> &cues, int pad)
+{
+    return static_cast<int>(std::count_if(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+        return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad;
+    }));
+}
 
 CuePoint hotCue(int number, double positionMs)
 {
@@ -905,6 +914,244 @@ int main()
             assert(plan.size() == 1 && !plan[0].padsOpen() && writes(plan[0], 0));
         }
         std::cout << "case asks (pads that differ wait for an answer) OK\n";
+
+        // ---- case keeps: what a library has now stays (#280, #282) -------
+        const auto loopOn = [](int pad, double ms, double endMs) {
+            CuePoint cue = hotCue(pad, ms);
+            cue.isLoop = true;
+            cue.loopEndMs = endMs;
+            return cue;
+        };
+        const auto memoryAt = [&](double ms) {
+            CuePoint cue = memory;
+            cue.positionMs = ms;
+            return cue;
+        };
+        const auto has = [](const std::vector<CuePoint> &cues, const std::vector<CuePoint> &wanted) {
+            return seabass::domain::everyCueIn(wanted, cues, 10.0);
+        };
+        int wrong = 0;
+        const auto expect = [&](bool ok, const char *what) {
+            std::cout << (ok ? "  ok: " : "  WRONG: ") << what << std::endl;
+            wrong += ok ? 0 : 1;
+        };
+        const auto backup = [&](std::vector<CuePoint> cues, std::vector<CuePoint> engines = {}) {
+            Track stored = storedTrack("Own");
+            stored.cues = std::move(cues);
+            stored.engineCues = std::move(engines);
+            return stored;
+        };
+        const auto engineOnly = [&](const std::vector<CuePoint> &cues) {
+            Track stick = onStick({}, cues);
+            stick.catalogRows.erase(stick.catalogRows.begin());
+            return stick;
+        };
+        const std::vector<CuePoint> four = {hotCue(1, 10000.0), hotCue(2, 20000.0), memoryAt(60000.0), memoryAt(90000.0)};
+        for (const std::int64_t written : {StickWrittenLongAgo, StickWrittenRecently}) {
+            const std::vector<CuePoint> engines = {hotCue(1, 10000.0), hotCue(4, 60000.0), hotCue(5, 90000.0), memoryAt(150000.0)};
+            for (const auto &now : {std::vector<CuePoint>{four[0], four[2], four[3]}, std::vector<CuePoint>{}}) {
+                for (const auto &proposal : planMetadataRestore({onStick(now, engines)}, {backup(four)}, written)) {
+                    expect(!proposal.padsOpen() && (!writes(proposal, 1) || has(proposal.cuesFor("engine"), engines)),
+                           "1: Engine keeps its pads and its main cue");
+                }
+            }
+        }
+        {
+            const Track stored = backup({hotCue(1, 10000.0), memoryAt(60000.0), memoryAt(90000.0), memoryAt(120000.0)});
+            const auto plan = [&](const std::vector<CuePoint> &now) {
+                return planMetadataRestore({engineOnly(now)}, {stored}, StickWrittenRecently);
+            };
+            const auto moved = plan({hotCue(1, 40000.0)});
+            expect(moved.empty() || moved[0].padsOpen(), "2: a pad moved on a stick with only Engine is asked about");
+            expect(plan({hotCue(1, 10000.0), hotCue(5, 50000.0)}).empty(), "2: no offer over Engine's new pad");
+            expect(plan({hotCue(1, 10000.0), memoryAt(60000.0)}).empty(), "2: no offer once Engine has all it can hold");
+        }
+        {
+            const CuePoint loop = loopOn(3, 30000.0, 38000.0);
+            for (const bool loopInBackup : {true, false}) {
+                const CuePoint plain = hotCue(3, 30000.0);
+                const auto plan = planMetadataRestore({onStick({}, {loopInBackup ? plain : loop})},
+                                                      {backup({loopInBackup ? loop : plain, memoryAt(60000.0)})}, StickWrittenLongAgo);
+                expect(plan.size() == 1 && !plan[0].padsOpen() && has(plan[0].cuesFor("engine"), {loop})
+                           && !has(plan[0].cuesFor("engine"), {plain}),
+                       "3: the loop stays, without a question");
+            }
+        }
+        {
+            const std::vector<CuePoint> strays = {hotCue(1, 300.0)};
+            const Track now = onStick({}, strays);
+            const Track stored = backup({hotCue(1, 30000.0), memoryAt(60000.0)});
+            const auto plan = planMetadataRestore({now}, {stored}, StickWrittenLongAgo);
+            expect(plan.size() == 1 && !plan[0].padsOpen(), "4: a stray cue asks nothing");
+            expect(seabass::domain::splitCues(onStick({hotCue(1, 30000.0)}, strays), {}, {}).engine.empty(), "4: nor is it stored");
+        }
+        {
+            const std::vector<CuePoint> engines = {hotCue(3, 40000.0), loopOn(3, 50000.0, 58000.0)};
+            auto plan = planMetadataRestore({onStick({memoryAt(60000.0)}, engines)},
+                                            {backup({hotCue(3, 30000.0), memoryAt(60000.0), memoryAt(90000.0), memoryAt(120000.0)})},
+                                            StickWrittenLongAgo);
+            const bool asked = plan.size() == 1 && plan[0].padsOpen();
+            if (asked) {
+                plan[0].answer = Answer::Engine;
+            }
+            expect(asked && has(plan[0].cuesFor("engine"), engines), "5: Engine's answer keeps its cue and its loop");
+        }
+
+        // ---- property: no cue goes but by rule ---------------------------
+        //
+        // A cue a library has now goes only where the backup has one on its
+        // pad and the row says so, and from Engine only with rekordbox's
+        // same one, or where the question was answered. And a restore done
+        // leaves nothing to offer.
+        std::mt19937 random(280);
+        const auto below = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+        const auto place = [&] { return below(12) == 0 ? 400.0 : 10000.0 * (1 + below(4)); };
+        const auto list = [&](bool engine) {
+            std::vector<CuePoint> cues;
+            for (int pad = 1; pad <= 3; ++pad) {
+                const int kind = below(engine ? 5 : 4);  // 0, 1: none
+                const double ms = place();
+                if (kind == 2 || kind == 4) {
+                    cues.push_back(hotCue(pad, ms));
+                }
+                if (kind >= 3) {
+                    const double start = below(2) == 0 ? ms : place();
+                    cues.push_back(loopOn(pad, start, start + 4000.0));
+                }
+            }
+            for (int i = below(engine ? 2 : 4); i > 0; --i) {
+                cues.push_back(memoryAt(10000.0 * (1 + below(6)) + 40.0 * i));
+            }
+            return below(6) == 0 ? std::vector<CuePoint>{} : cues;
+        };
+        const auto loopAtStart = [](const std::vector<CuePoint> &cues, const CuePoint &cue) {
+            return cue.kind == CuePoint::Kind::Hot && !cue.isLoop && std::any_of(cues.begin(), cues.end(), [&](const CuePoint &other) {
+                return other.isLoop && other.hotCueNumber == cue.hotCueNumber && std::abs(other.positionMs - cue.positionMs) < 100.0;
+            });
+        };
+        const auto state = [&] {
+            const int libraries = 1 + below(7);  // 1: rekordbox, 2: OneLibrary, 4: Engine
+            Track stick = onStick({}, {});
+            stick.catalogRows.clear();
+            for (const auto &[bit, format] : {std::pair{1, "rekordbox"}, {2, "onelibrary"}, {4, "engine"}}) {
+                if ((libraries & bit) != 0) {
+                    stick.catalogRows.push_back(seabass::domain::CatalogRowRef{format, std::to_string(bit)});
+                    auto &rows = stick.catalogRows;
+                    rows.back().cues = bit == 2 && rows.size() > 1 && below(3) != 0 ? rows[0].cues : list(bit == 4);
+                }
+            }
+            return stick;
+        };
+        const auto fold = [](Track &stick) {
+            stick.cues.clear();
+            for (const auto &row : stick.catalogRows) {
+                const std::vector<CuePoint> before = stick.cues;
+                for (const CuePoint &cue : row.cues) {
+                    if (!seabass::domain::everyCueIn({cue}, before, 10.0)
+                        && (cue.kind == CuePoint::Kind::Memory || padAtAny(before, cue.hotCueNumber) == 0)) {
+                        stick.cues.push_back(cue);
+                    }
+                }
+            }
+        };
+        const auto shown = [](const std::vector<CuePoint> &cues) {
+            std::string text;
+            for (const CuePoint &cue : cues) {
+                text += (cue.kind == CuePoint::Kind::Memory ? "m" : (cue.isLoop ? "L" : "p") + std::to_string(cue.hotCueNumber)) + "@"
+                    + std::to_string(static_cast<int>(cue.positionMs)) + " ";
+            }
+            return text;
+        };
+        int restores = 0, questions = 0, broken = 0;
+        for (int round = 0; round < 60000 && broken < 5; ++round) {
+            Track from = state();
+            fold(from);
+            Track now = state();
+            fold(now);
+            const Track stored = below(4) == 0 ? backup(list(false)) : backupOf(from);
+            const std::int64_t written = below(2) == 0 ? StickWrittenLongAgo : StickWrittenRecently;
+            for (const Answer answer : {Answer::Open, Answer::Rekordbox, Answer::Engine}) {
+                auto plan = planMetadataRestore({now}, {stored}, written);
+                if (plan.empty() || !plan[0].cuesOffered) {
+                    break;
+                }
+                auto &proposal = plan[0];
+                proposal.answer = answer;
+                const auto asked = proposal.padsThatDiffer();
+                std::string why;
+                Track after = now;
+                bool wrote = false;
+                for (std::size_t i = 0; i < now.catalogRows.size(); ++i) {
+                    const auto &row = now.catalogRows[i];
+                    const bool engine = row.format == "engine";
+                    // A write to the one of rekordbox's libraries goes into the other.
+                    bool written = writes(proposal, i);
+                    for (std::size_t j = 0; j < now.catalogRows.size(); ++j) {
+                        written = written || (!engine && now.catalogRows[j].format != "engine" && writes(proposal, j));
+                    }
+                    if (!written) {
+                        continue;
+                    }
+                    wrote = true;
+                    if (answer == Answer::Open && !asked.empty()) {
+                        why += "written with a question open; ";
+                    }
+                    auto &to = after.catalogRows[i].cues;
+                    to = seabass::domain::writtenOverStartCues(row.cues, proposal.cuesFor(row.format), engine);
+                    std::vector<CuePoint> memories;
+                    for (const CuePoint &cue : seabass::domain::withoutJunkCues(row.cues)) {
+                        if (cue.kind == CuePoint::Kind::Memory) {
+                            memories.push_back(cue);
+                            continue;
+                        }
+                        const auto onPad = [&](const CuePoint &other) {
+                            return other.kind == cue.kind && other.hotCueNumber == cue.hotCueNumber;
+                        };
+                        const bool answered = std::any_of(asked.begin(), asked.end(), [&](const auto &pad) { return onPad(pad.backup); });
+                        const bool told = proposal.cuesConflict && std::any_of(stored.cues.begin(), stored.cues.end(), onPad)
+                            && (!engine || std::any_of(now.catalogRows.begin(), now.catalogRows.end(), [&](const auto &other) {
+                                   return other.format != "engine" && has(other.cues, {cue})
+                                       && proposal.rekordboxTakesCues();
+                               }));
+                        if (!has(to, {cue}) && !loopAtStart(to, cue) && !answered && !told) {
+                            why += row.format + " lost " + shown({cue}) + "; ";
+                        }
+                    }
+                    if (!seabass::domain::everyCueIn(memories, to, 200.0)) {
+                        why += row.format + " lost a memory cue; ";
+                    }
+                }
+                questions += asked.empty() ? 0 : 1;
+                restores += wrote ? 1 : 0;
+                if (!wrote && asked.empty()) {
+                    why += "an offer that writes nothing; ";
+                }
+                if (wrote) {
+                    fold(after);
+                    const auto again = planMetadataRestore({after}, {stored}, written);
+                    if (asked.empty() && !again.empty() && again[0].cuesOffered) {
+                        why += "offered again; ";
+                    }
+                }
+                if (!why.empty()) {
+                    ++broken;
+                    std::cout << "  WRONG (round " << round << ", answer " << static_cast<int>(answer) << "): " << why << "\n    backup "
+                              << shown(stored.cues) << "| Engine's " << shown(stored.engineCues) << "\n";
+                    for (std::size_t i = 0; i < now.catalogRows.size(); ++i) {
+                        std::cout << "    " << now.catalogRows[i].format << ": " << shown(now.catalogRows[i].cues) << "-> "
+                                  << shown(after.catalogRows[i].cues) << "\n";
+                    }
+                    break;
+                }
+                if (asked.empty()) {
+                    break;
+                }
+            }
+        }
+        std::cout << "  " << restores << " restores, " << questions << " with a question" << std::endl;
+        assert(wrong == 0 && broken == 0);
+        assert(restores > 1000 && questions > 1000);
+        std::cout << "case keeps (a library keeps what it has) OK\n";
     }
 
     // ---- case looks: a cue still there keeps its name and colour (#281) ---

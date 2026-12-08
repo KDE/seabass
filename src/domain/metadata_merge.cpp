@@ -145,7 +145,7 @@ CueSplit splitCues(const Track &track, const std::vector<CuePoint> &storedCues, 
         if (row.format != "engine") {
             continue;
         }
-        for (const CuePoint &cue : row.cues) {
+        for (const CuePoint &cue : withoutJunkCues(row.cues)) {
             const bool padTaken = cue.kind == CuePoint::Kind::Hot
                 && std::any_of(split.cues.begin(), split.cues.end(), [&](const CuePoint &other) {
                        return other.kind == cue.kind && other.hotCueNumber == cue.hotCueNumber;
@@ -166,6 +166,15 @@ bool backupTakesEngineCues(const Track &track, const std::vector<CuePoint> &inco
         && takeIncomingCues(incoming, stored, incomingModifiedAt, storedModifiedAt, toleranceMs);
 }
 
+bool loopAndItsStart(const CuePoint &a, const CuePoint &b, double toleranceMs)
+{
+    CuePoint start = a;
+    start.isLoop = b.isLoop;
+    start.loopEndMs = b.loopEndMs;
+    return a.isLoop != b.isLoop && a.kind == CuePoint::Kind::Hot && b.kind == a.kind && a.hotCueNumber == b.hotCueNumber
+        && sameCuePlace(start, b, toleranceMs);
+}
+
 std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vector<CuePoint> &engineCues)
 {
     if (std::any_of(engineCues.begin(), engineCues.end(), [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Memory; })) {
@@ -173,6 +182,16 @@ std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vect
     }
     const std::size_t shared = cues.size();
     for (const CuePoint &cue : engineCues) {
+        const auto asLoop = std::find_if(cues.begin(), cues.begin() + static_cast<std::ptrdiff_t>(shared),
+                                         [&](const CuePoint &other) { return loopAndItsStart(cue, other, CueFallbackToleranceMs); });
+        if (asLoop != cues.begin() + static_cast<std::ptrdiff_t>(shared)) {
+            if (cue.isLoop && std::none_of(cues.begin(), cues.end(), [&](const CuePoint &other) {
+                    return other.isLoop && other.kind == cue.kind && other.hotCueNumber == cue.hotCueNumber;
+                })) {
+                *asLoop = cue;
+            }
+            continue;
+        }
         // Engine keeps a cue and a loop of one number apart.
         if (cue.kind == CuePoint::Kind::Memory
             || std::none_of(cues.begin(), cues.begin() + static_cast<std::ptrdiff_t>(shared), [&](const CuePoint &other) {

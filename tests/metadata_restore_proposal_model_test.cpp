@@ -310,5 +310,35 @@ int main(int argc, char **argv)
     }
 
     std::cout << "metadata_restore_proposal_model_test: all cases passed\n";
+    // The places of a pad in question: a loop is called one, and times
+    // that look equal get as many decimals as they need.
+    {
+        const auto note = [](double backupMs, double engineMs, bool loop) {
+            seabass::domain::MetadataRestoreProposal proposal;
+            proposal.cuesOffered = true;
+            proposal.cuesToleranceMs = 10.0;
+            seabass::domain::CuePoint cue;
+            cue.kind = seabass::domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 3;
+            cue.positionMs = backupMs;
+            proposal.cues = {cue};
+            cue.positionMs = engineMs;
+            cue.isLoop = loop;
+            cue.loopEndMs = loop ? engineMs + 4000.0 : 0.0;
+            proposal.stickTrack.catalogRows = {{"engine", "1"}};
+            proposal.stickTrack.catalogRows[0].cues = {cue};
+            RestoreProposalListModel model;
+            model.setProposals({proposal});
+            const int role = model.roleNames().key("padsNote");
+            const QString text = model.data(model.index(0, 0), role).toString();
+            std::cout << "  " << text.toStdString() << std::endl;
+            return text;
+        };
+        assert(note(10600.0, 70000.0, false) == "Pad 3: 0:11 in the backup, 1:10 in Engine.");
+        assert(note(10600.0, 70000.0, true) == "Pad 3: 0:11 in the backup, loop at 1:10 in Engine.");
+        assert(note(10600.0, 10800.0, false) == "Pad 3: 0:10.6 in the backup, 0:10.8 in Engine.");
+        assert(note(59980.0, 60010.0, false) == "Pad 3: 0:59.98 in the backup, 1:00.01 in Engine.");
+    }
+
     return 0;
 }

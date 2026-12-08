@@ -4129,10 +4129,6 @@ public:
             result.proposals[0].stickTrack.catalogRows.push_back(engine);
             result.proposals[0].engineCues = {hot(1, 90, "")};
         }
-        if (conflictsLeftAlone) {
-            // And one with nothing to offer at all, which has no row.
-            result.conflictsDropped.push_back(proposal("Dropped", "Nobody", 300, "uuid-two", "NO NAME", {"Peak Time"}, {}));
-        }
         if (unnamedStick) {
             result.proposals.push_back(proposal("Nameless", "Nobody", 300, "", "", {"Warm Up"},
                                                 {hot(1, 10, "#e03c3c")}));

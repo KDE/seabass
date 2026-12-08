@@ -35,6 +35,66 @@ bool isOnPad(const CuePoint &cue, int pad)
     return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad;
 }
 
+bool engineAlone(const Track &track)
+{
+    return !track.catalogRows.empty()
+        && std::all_of(track.catalogRows.begin(), track.catalogRows.end(), [](const CatalogRowRef &row) { return row.format == "engine"; });
+}
+
+// `cues` with those of `now` they have no entry for: on a pad, or for a
+// memory cue at that place. Of a loop and a cue at its start the loop stays.
+std::vector<CuePoint> withCuesKept(std::vector<CuePoint> cues, std::vector<CuePoint> now, bool engine, double toleranceMs)
+{
+    const auto earlier = [](const CuePoint &a, const CuePoint &b) { return a.positionMs < b.positionMs; };
+    std::stable_sort(now.begin(), now.end(), earlier);
+    std::stable_sort(cues.begin(), cues.end(), earlier);
+    const std::size_t stored = cues.size();
+    std::vector<bool> used(stored, false);
+    for (const CuePoint &cue : now) {
+        bool keep = true;
+        for (std::size_t i = 0; i < stored && keep; ++i) {
+            if (cue.kind == CuePoint::Kind::Memory) {
+                if (!used[i] && everyCueIn({cue}, {cues[i]}, toleranceMs)) {
+                    used[i] = true;
+                    keep = false;
+                }
+            } else if (isOnPad(cues[i], cue.hotCueNumber)) {
+                if (loopAndItsStart(cue, cues[i], toleranceMs) && !everyCueIn({cues[i]}, now, toleranceMs)) {
+                    cues[i] = cue.isLoop ? cue : cues[i];
+                    keep = false;
+                } else {
+                    keep = engine && cue.isLoop != cues[i].isLoop;
+                }
+            }
+        }
+        if (keep) {
+            cues.push_back(cue);
+        }
+    }
+    return cues;
+}
+
+// What an Engine row can have of `cues`: pads 1 to 8 and one main cue.
+std::vector<CuePoint> cuesEngineHolds(std::vector<CuePoint> cues, double shiftMs)
+{
+    std::optional<CuePoint> main;
+    std::erase_if(cues, [&](const CuePoint &cue) {
+        if (cue.kind == CuePoint::Kind::Hot) {
+            return cue.hotCueNumber < 1 || cue.hotCueNumber > 8;
+        }
+        if (engineCanHoldMemoryCue(cue, shiftMs) && (!main || cue.positionMs < main->positionMs)) {
+            main = cue;
+        }
+        return true;
+    });
+    if (main) {
+        main->isLoop = false;
+        main->loopEndMs = 0.0;
+        cues.push_back(*main);
+    }
+    return cues;
+}
+
 }  // namespace
 
 std::vector<CuePoint> withNamesAndColoursNow(std::vector<CuePoint> cues, const std::vector<CuePoint> &now, double toleranceMs)
@@ -83,16 +143,19 @@ bool MetadataRestoreProposal::writesRow(const CatalogRowRef &row) const
                            [](const CatalogRowRef &other) { return other.format == "rekordbox"; });
 }
 
-bool MetadataRestoreProposal::cuesGoTo(const CatalogRowRef &row, bool withAnalysis) const
+bool MetadataRestoreProposal::takesCues(const CatalogRowRef &row) const
 {
-    if (!cuesOffered || !writesRow(row) || (!cuesOnlyTo.empty() && !cuesOnlyTo.count(rowKey(row)))) {
-        return false;
-    }
-    if (padsOpen() || cuesFor(row.format).empty()) {
-        return false;
+    if (!cuesOnlyTo.empty()) {
+        return cuesOnlyTo.count(rowKey(row)) != 0;
     }
     // A write goes to both of rekordbox's libraries.
-    if (cuesOnlyTo.empty() && row.format != "engine" && !rekordboxTakesCues()) {
+    return row.format == "engine" ? !cueSetsEqual(cuesFor(row.format, row.sourceId), cuesNow(row), cuesToleranceMs)
+                                  : rekordboxTakesCues();
+}
+
+bool MetadataRestoreProposal::cuesGoTo(const CatalogRowRef &row, bool withAnalysis) const
+{
+    if (!cuesOffered || !writesRow(row) || padsOpen() || !takesCues(row) || cuesFor(row.format, row.sourceId).empty()) {
         return false;
     }
     // An analysis is not restored over files whose cues could not be read.
@@ -100,66 +163,128 @@ bool MetadataRestoreProposal::cuesGoTo(const CatalogRowRef &row, bool withAnalys
         || (withAnalysis && !row.cuesDamaged && analysis.bringsCueFile(row.analysisFile));
 }
 
-std::vector<CuePoint> MetadataRestoreProposal::cuesFor(const std::string &format) const
+std::vector<CuePoint> MetadataRestoreProposal::cuesNow(const CatalogRowRef &row) const
 {
+    std::vector<CuePoint> now = withoutJunkCues(row.cues);
+    if (row.format == "engine" && cuesEngineShiftMs) {
+        for (CuePoint &cue : now) {
+            cue.positionMs += *cuesEngineShiftMs - row.cueTimelineShiftMs;
+            cue.loopEndMs += cue.isLoop ? *cuesEngineShiftMs - row.cueTimelineShiftMs : 0.0;
+        }
+    }
+    return now;
+}
+
+std::vector<CuePoint> MetadataRestoreProposal::cuesFor(const std::string &format, const std::string &sourceId) const
+{
+    const bool engine = format == "engine";
     std::vector<CuePoint> out = cues;
     std::vector<CuePoint> engines = engineCues;
+    // One list goes to both of rekordbox's libraries.
+    std::vector<const CatalogRowRef *> rows;
+    for (const CatalogRowRef &row : stickTrack.catalogRows) {
+        if ((row.format == "engine") == engine && (!engine || (rows.empty() && (sourceId.empty() || row.sourceId == sourceId)))) {
+            rows.push_back(&row);
+        }
+    }
+    std::vector<CuePoint> enginesNow = engine && !rows.empty() ? cuesNow(*rows.front()) : std::vector<CuePoint>{};
     if (answer != PadAnswer::Open) {
         for (const PadDifference &pad : padsThatDiffer()) {
             const auto onPad = [&](const CuePoint &cue) { return isOnPad(cue, pad.backup.hotCueNumber); };
-            std::erase_if(engines, onPad);
-            if (answer == PadAnswer::Engine) {
-                std::erase_if(out, onPad);
+            if (answer == PadAnswer::Rekordbox) {
+                std::erase_if(engines, onPad);
+                std::erase_if(enginesNow, onPad);
+                continue;
+            }
+            std::erase_if(out, onPad);
+            if (!engine || (std::none_of(enginesNow.begin(), enginesNow.end(), onPad) && std::none_of(engines.begin(), engines.end(), onPad))) {
                 out.push_back(pad.engine);
             }
         }
     }
-    return format == "engine" ? withEngineCues(std::move(out), engines) : out;
+    // Also where a loop takes the place of the cue at its start.
+    std::erase_if(engines, [&](const CuePoint &cue) {
+        return cue.kind == CuePoint::Kind::Hot && std::any_of(out.begin(), out.end(), [&](const CuePoint &other) {
+            return isOnPad(other, cue.hotCueNumber) && other.isLoop == cue.isLoop;
+        });
+    });
+    // Where rekordbox keeps its cues, Engine keeps those the two share.
+    if (engine && !rekordboxTakesCues()) {
+        for (const CuePoint &cue : enginesNow) {
+            const bool shared = std::any_of(stickTrack.catalogRows.begin(), stickTrack.catalogRows.end(), [&](const CatalogRowRef &row) {
+                return row.format != "engine" && everyCueIn({cue}, row.cues, cuesToleranceMs);
+            });
+            std::erase_if(out, [&](const CuePoint &other) {
+                return shared && cue.kind == CuePoint::Kind::Hot && isOnPad(other, cue.hotCueNumber) && other.isLoop == cue.isLoop;
+            });
+        }
+    }
+    // What the libraries have now and the backup has no cue for stays.
+    for (const CatalogRowRef *row : rows) {
+        std::vector<CuePoint> now = engine ? enginesNow : cuesNow(*row);
+        if (engine) {
+            const auto isMain = [&](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Memory; };
+            if (std::any_of(now.begin(), now.end(), isMain)) {
+                std::erase_if(out, isMain);
+                std::erase_if(engines, isMain);
+            }
+        }
+        out = withCuesKept(std::move(out), now, engine, cuesToleranceMs);
+    }
+    return engine ? cuesEngineHolds(withEngineCues(std::move(out), engines),
+                                    cuesEngineShiftMs.value_or(rows.empty() ? 0.0 : rows.front()->cueTimelineShiftMs))
+                  : out;
 }
 
 std::vector<MetadataRestoreProposal::PadDifference> MetadataRestoreProposal::padsThatDiffer() const
 {
     const auto &rows = stickTrack.catalogRows;
-    const auto isEngine = [](const CatalogRowRef &row) { return row.format == "engine"; };
-    std::vector<PadDifference> differ;
-    if (std::none_of(rows.begin(), rows.end(), isEngine)) {
-        return differ;
+    std::vector<std::vector<CuePoint>> engines;
+    for (const CatalogRowRef &row : rows) {
+        if (row.format == "engine") {
+            engines.push_back(cuesNow(row));
+        }
     }
-    const bool engineAlone = std::all_of(rows.begin(), rows.end(), isEngine);
-    for (int pad = 1; pad <= 8; ++pad) {
+    const auto hasEntryFor = [&](const CuePoint &cue) {
+        return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &entry) {
+            return isOnPad(entry, cue.hotCueNumber) && entry.isLoop == cue.isLoop;
+        });
+    };
+    const auto inCues = [&](const CuePoint &cue) {
+        return everyCueIn({cue}, cues, cuesToleranceMs)
+            || (!hasEntryFor(cue) && std::any_of(cues.begin(), cues.end(), [&](const CuePoint &other) {
+                   return loopAndItsStart(cue, other, cuesToleranceMs);
+               }));
+    };
+    const auto rekordboxHas = [&](const CuePoint &cue) {
+        return std::any_of(rows.begin(), rows.end(), [&](const CatalogRowRef &row) {
+            return row.format != "engine" && everyCueIn({cue}, row.cues, cuesToleranceMs);
+        });
+    };
+    std::vector<PadDifference> differ;
+    for (int pad = 1; pad <= 8 && !engines.empty(); ++pad) {
         const auto onPad = [&](const CuePoint &cue) { return isOnPad(cue, pad); };
         const auto mine = std::find_if(cues.begin(), cues.end(), onPad);
-        std::vector<CuePoint> theirs;
-        for (const CatalogRowRef &row : rows) {
-            if (isEngine(row)) {
-                for (CuePoint cue : row.cues) {
-                    if (onPad(cue)) {
-                        // `cues` from an Engine library carry that one's shift.
-                        const double shiftMs = cuesEngineShiftMs ? *cuesEngineShiftMs - row.cueTimelineShiftMs : 0.0;
-                        cue.positionMs += shiftMs;
-                        cue.loopEndMs += cue.isLoop ? shiftMs : 0.0;
-                        theirs.push_back(std::move(cue));
-                    }
-                }
-            }
-        }
-        const bool knownApart = std::any_of(engineCues.begin(), engineCues.end(), onPad);
-        if (theirs.empty()) {
-            std::copy_if(engineCues.begin(), engineCues.end(), std::back_inserter(theirs), onPad);
-        }
-        // On a stick with Engine alone, another place is an older or newer
-        // one of Engine's own, unless the backup knows better.
-        if (mine == cues.end() || theirs.empty() || (engineAlone && !knownApart)
-            || std::any_of(theirs.begin(), theirs.end(), [&](const CuePoint &cue) { return everyCueIn({cue}, cues, cuesToleranceMs); })) {
+        if (mine == cues.end()) {
             continue;
         }
-        const auto rekordboxHas = [&](const CuePoint &cue) {
-            return std::any_of(rows.begin(), rows.end(), [&](const CatalogRowRef &row) {
-                return !isEngine(row) && everyCueIn({cue}, row.cues, cuesToleranceMs);
+        const bool knownApart = std::any_of(engineCues.begin(), engineCues.end(), onPad);
+        std::vector<std::vector<CuePoint>> lists = engines;
+        if (std::none_of(engines.begin(), engines.end(), [&](const auto &list) { return std::any_of(list.begin(), list.end(), onPad); })) {
+            lists = {engineCues};
+        }
+        for (std::vector<CuePoint> &theirs : lists) {
+            std::erase_if(theirs, [&](const CuePoint &cue) { return !onPad(cue); });
+            // Engine has a cue and a loop on one pad: the one the backup has
+            // no such entry for stays beside the other.
+            const bool shared = std::any_of(theirs.begin(), theirs.end(), inCues);
+            const auto other = std::find_if(theirs.begin(), theirs.end(), [&](const CuePoint &cue) {
+                return !inCues(cue) && !rekordboxHas(cue) && (!shared || hasEntryFor(cue));
             });
-        };
-        if (!rekordboxHas(theirs.front())) {
-            differ.push_back({*mine, theirs.front(), knownApart || rekordboxHas(*mine)});
+            if (other != theirs.end()) {
+                differ.push_back({*mine, *other, knownApart || rekordboxHas(*mine)});
+                break;
+            }
         }
     }
     return differ;
@@ -180,20 +305,26 @@ bool MetadataRestoreProposal::rekordboxTakesCues() const
         });
         return list;
     };
-    const std::vector<CuePoint> backup = cuesFor("rekordbox");
+    const std::vector<CuePoint> gets = cuesFor("rekordbox");
     bool gains = false;
     for (const CatalogRowRef &row : stickTrack.catalogRows) {
         if (row.format == "engine") {
             continue;
         }
         const std::vector<CuePoint> now = withoutJunkCues(row.cues);
-        if (takeIncomingCues(rest(backup), rest(now), storedAt, stickModifiedAt, cuesToleranceMs)) {
-            gains = true;
-        } else if (!cueSetsEqual(rest(backup), rest(now), cuesToleranceMs)) {
+        if (!takeIncomingCues(rest(cues), rest(now), storedAt, stickModifiedAt, cuesToleranceMs)
+            && !cueSetsEqual(rest(cues), rest(now), cuesToleranceMs)) {
             return false;
-        } else {
-            gains = gains || !cueSetsEqual(backup, now, cuesToleranceMs);
         }
+        // The two may differ on a pad the backup says nothing of.
+        for (const CuePoint &cue : now) {
+            if (cue.kind == CuePoint::Kind::Hot && !everyCueIn({cue}, gets, cuesToleranceMs)
+                && std::none_of(cues.begin(), cues.end(), [&](const CuePoint &other) { return isOnPad(other, cue.hotCueNumber); })
+                && std::none_of(gets.begin(), gets.end(), [&](const CuePoint &other) { return loopAndItsStart(cue, other, cuesToleranceMs); })) {
+                return false;
+            }
+        }
+        gains = gains || !cueSetsEqual(gets, now, cuesToleranceMs);
     }
     return gains;
 }
@@ -255,8 +386,8 @@ std::vector<CuePoint> MetadataRestoreProposal::cuesShown() const
     const auto &rows = stickTrack.catalogRows;
     std::vector<CuePoint> most = rows.empty() ? cues : std::vector<CuePoint>{};
     for (const CatalogRowRef &row : rows) {
-        if (cuesOnlyTo.empty() ? row.format == "engine" || rekordboxTakesCues() : cuesOnlyTo.count(rowKey(row)) != 0) {
-            std::vector<CuePoint> gets = cuesFor(row.format);
+        if (takesCues(row)) {
+            std::vector<CuePoint> gets = cuesFor(row.format, row.sourceId);
             if (gets.size() > most.size()) {
                 most = std::move(gets);
             }
@@ -304,11 +435,11 @@ int MetadataRestoreProposal::startCuesReplaced() const
         return most;
     }
     for (const CatalogRowRef &row : stickTrack.catalogRows) {
-        if (cuesOnlyTo.empty() ? row.format != "engine" && !rekordboxTakesCues() : !cuesOnlyTo.count(rowKey(row))) {
+        if (!takesCues(row)) {
             continue;
         }
         int replaced = 0;
-        writtenOverStartCues(row.cues, cuesFor(row.format), row.format == "engine", &replaced);
+        writtenOverStartCues(row.cues, cuesFor(row.format, row.sourceId), row.format == "engine", &replaced);
         most = std::max(most, replaced);
     }
     return most;
@@ -371,8 +502,12 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
                 storedCues.push_back(cue);
             }
         }
-        const std::vector<CuePoint> stickCues = splitCues(*stick, storedCues, stored->engineCues).cues;
-        proposal.engineCues = stored->engineCues;
+        std::vector<CuePoint> stickCues = splitCues(*stick, storedCues, stored->engineCues).cues;
+        if (engineAlone(*stick)) {
+            storedCues = cuesEngineHolds(std::move(storedCues), stored->storedEngineCueShiftMs.value_or(0.0));
+            stickCues = cuesEngineHolds(std::move(stickCues), 0.0);
+        }
+        proposal.engineCues = withoutJunkCues(stored->engineCues);
         proposal.storedAt = storedAt;
         proposal.stickModifiedAt = stickModifiedAt;
         // Half a beat when both copies know the tempo, else the fallback;
@@ -426,10 +561,10 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
                 proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
             }
         }
-        // Neither of rekordbox's libraries may lose a cue the fold hid.
+        // With what each library keeps, nothing may be left to write.
         const auto &rows = stick->catalogRows;
-        if (proposal.cuesOffered && proposal.cuesOnlyTo.empty() && !rows.empty() && !proposal.rekordboxTakesCues()
-            && std::none_of(rows.begin(), rows.end(), [](const CatalogRowRef &row) { return row.format == "engine"; })) {
+        if (proposal.cuesOffered && proposal.cuesOnlyTo.empty() && !rows.empty() && !proposal.padsOpen()
+            && std::none_of(rows.begin(), rows.end(), [&](const CatalogRowRef &row) { return proposal.takesCues(row); })) {
             proposal.cuesOffered = proposal.cuesFillAGap = false;
             proposal.cues.clear();
         }

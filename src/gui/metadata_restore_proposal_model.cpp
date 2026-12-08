@@ -122,6 +122,19 @@ QString cueFileNote(const MetadataRestoreProposal &proposal, bool analysesCompar
                             : notThere + QStringLiteral(" Backed-up beat grids and waveforms may bring it back.");
 }
 
+// "0:10", "0:10.4", "loop at 0:10".
+QString cuePlaceText(const domain::CuePoint &cue, int decimals)
+{
+    const int perSecond = decimals == 0 ? 1 : decimals == 1 ? 10 : 100;
+    const int total = static_cast<int>(std::max(cue.positionMs, 0.0) * perSecond / 1000.0 + 0.5);
+    const int seconds = total / perSecond;
+    QString text = QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+    if (decimals > 0) {
+        text += QStringLiteral(".%1").arg(total % perSecond, decimals, 10, QLatin1Char('0'));
+    }
+    return cue.isLoop ? QStringLiteral("loop at ") + text : text;
+}
+
 // "Pad 3: 0:10 in rekordbox, 0:40 in Engine.", for each pad in question.
 QString padsNote(const MetadataRestoreProposal &proposal)
 {
@@ -130,11 +143,15 @@ QString padsNote(const MetadataRestoreProposal &proposal)
     }
     QStringList pads;
     for (const auto &pad : proposal.padsThatDiffer()) {
+        // As many decimals as it takes to tell the two apart.
+        int decimals = 0;
+        while (decimals < 2 && cuePlaceText(pad.backup, decimals) == cuePlaceText(pad.engine, decimals)) {
+            ++decimals;
+        }
         pads << QStringLiteral("Pad %1: %2 in %3, %4 in Engine.")
                     .arg(pad.backup.hotCueNumber)
-                    .arg(metadataDurationText(pad.backup.positionMs / 1000.0),
-                         pad.fromRekordbox ? QStringLiteral("rekordbox") : QStringLiteral("the backup"),
-                         metadataDurationText(pad.engine.positionMs / 1000.0));
+                    .arg(cuePlaceText(pad.backup, decimals), pad.fromRekordbox ? QStringLiteral("rekordbox") : QStringLiteral("the backup"),
+                         cuePlaceText(pad.engine, decimals));
     }
     return pads.join(QLatin1Char(' '));
 }
