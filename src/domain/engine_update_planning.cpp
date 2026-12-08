@@ -1734,7 +1734,28 @@ private:
         const CueTolerance tolerance = cueToleranceFor(r.bpm, e.bpm);
         const double tol = tolerance.ms;
         const std::vector<CuePoint> rC = withoutJunkCues(r.cues);
-        const std::vector<CuePoint> eC = withoutJunkCues(e.cues);
+        std::vector<CuePoint> eC = withoutJunkCues(e.cues);
+        // Engine's cues in the first second stay, and their pads are taken.
+        // Where rekordbox has a real cue for such a pad and Engine none,
+        // the early one counts after all, in the record too: the three-way
+        // rule decides the pad, or the DJ (as SyncPlanner::plan).
+        std::vector<int> startPads;
+        std::set<int> startPadsCompared;
+        const auto holdsCueOn = [](const std::vector<CuePoint> &cues, int pad) {
+            return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+                return isHotCue(cue) && cue.hotCueNumber == pad && !cue.isLoop;
+            });
+        };
+        for (const CuePoint &cue : startCuesOf(e.cues)) {
+            if (!isHotCue(cue)) {
+                continue;
+            }
+            startPads.push_back(cue.hotCueNumber);
+            if (holdsCueOn(rC, cue.hotCueNumber) && !holdsCueOn(eC, cue.hotCueNumber)) {
+                eC.push_back(cue);
+                startPadsCompared.insert(cue.hotCueNumber);
+            }
+        }
 
         std::map<int, std::vector<CuePoint>> rHot;
         std::map<int, std::vector<const BaselineCue *>> bHot;
@@ -1748,7 +1769,8 @@ private:
             }
         }
         for (const BaselineCue &cue : b.cues) {
-            if (isJunkCue(cue.cue)) {
+            if (isJunkCue(cue.cue)
+                && !(isHotCue(cue.cue) && cue.cue.positionMs >= 0.0 && startPadsCompared.count(cue.cue.hotCueNumber))) {
                 continue;
             }
             if (isHotCue(cue.cue)) {
@@ -1778,12 +1800,12 @@ private:
         for (const CuePoint &cue : eC) {
             (isHotCue(cue) ? eHotCues : eMain).push_back(cue);
         }
-        const CuesFromEngine seen = cuesFromEngine(eHotCues, reference, tol);
+        const CuesFromEngine seen = cuesFromEngine(eHotCues, reference, tol, startPads);
         std::map<int, std::vector<CuePoint>> eHot;
         for (const CuePoint &cue : seen.hotCues) {
             eHot[cue.hotCueNumber].push_back(cue);
         }
-        const std::vector<CuePoint> leftOut = translateCuesForEngine(rC, eC, tol, e.cueTimelineShiftMs).leftOut;
+        const std::vector<CuePoint> leftOut = translateCuesForEngine(rC, eC, tol, e.cueTimelineShiftMs, startPads).leftOut;
         // rekordbox's cues at 0:00 on pads where Engine holds a real cue:
         // export noise over Engine's, never a change of rekordbox's
         // (startCuesOverEngine). Engine's cue goes back onto rekordbox.
@@ -2119,12 +2141,15 @@ private:
                 cues.insert(cues.end(), list.begin(), list.end());
             }
             cues.insert(cues.end(), memory.begin(), memory.end());
-            const EngineCueTranslation translation = translateCuesForEngine(cues, eC, tol, e.cueTimelineShiftMs);
-            if (sameCuesForSync(translation.cues, eC, tol)) {
+            const EngineCueTranslation translation = translateCuesForEngine(cues, eC, tol, e.cueTimelineShiftMs, startPads);
+            const auto withStartCues = [&](const std::vector<CuePoint> &list) {
+                return withStartCuesOf(e.cues, eC, list, true);
+            };
+            if (sameCuesForSync(withStartCues(translation.cues), withStartCues(eC), tol)) {
                 return std::nullopt;
             }
             SyncPlan plan =
-                cuePlan(r, e, SyncPlan::Direction::ToB, keepExistingColours(translation.cues, eC, tol), tol);
+                cuePlan(r, e, SyncPlan::Direction::ToB, withStartCues(keepExistingColours(translation.cues, eC, tol)), tol);
             plan.cuesLeftOut = translation.leftOut;
             return plan;
         };
