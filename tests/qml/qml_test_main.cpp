@@ -2556,9 +2556,23 @@ public:
     }
 
     // Every job of a KeepRecordingController waits before its first step
-    // until releaseKeeps(), and then fails: it has no encoder.
+    // until releaseKeeps(), and then fails: it has no encoder. Every part
+    // is there, each one failing, as a build without the encoder has them.
     Q_INVOKABLE void holdKeeps()
     {
+        struct NoCovers : seabass::application::CoverArtPreparer {
+            seabass::application::CoverArtResult prepare(const std::string &) override
+            {
+                return {std::nullopt, "held for a test"};
+            }
+        };
+        struct NoTags : seabass::application::RecordingTagWriter {
+            seabass::application::RecordingTagWriteResult tagInPlace(const seabass::application::VerifiedFlac &,
+                                                                     const seabass::application::RecordingTags &) override
+            {
+                return {false, "held for a test", {}};
+            }
+        };
         auto released = std::make_shared<std::atomic<bool>>(false);
         auto waiting = std::make_shared<std::atomic<int>>(0);
         m_keepsReleased = released;
@@ -2572,6 +2586,8 @@ public:
             seabass::gui::KeepRecordingParts parts;
             parts.files = std::make_unique<seabass::infrastructure::LocalKeepRecordingFiles>();
             parts.encoder = std::make_unique<seabass::application::NullRecordingEncoder>();
+            parts.covers = std::make_unique<NoCovers>();
+            parts.tags = std::make_unique<NoTags>();
             return parts;
         });
     }
