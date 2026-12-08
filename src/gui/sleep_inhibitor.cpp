@@ -18,6 +18,7 @@
 #include <QDBusMessage>
 #include <QDBusReply>
 #include <QDBusUnixFileDescriptor>
+#include <QFileInfo>
 #endif
 
 namespace seabass::gui
@@ -35,7 +36,26 @@ class LogindBackend : public SleepInhibitor::Backend
 public:
     bool acquire(const QString &why) override
     {
-        QDBusConnection bus = QDBusConnection::systemBus();
+        // Handed to the connection, not put in the environment, which the
+        // programs Seabass opens would inherit.
+        const QString address = SleepInhibitor::appImageSystemBus(
+            !qEnvironmentVariableIsEmpty("APPIMAGE"), qgetenv("DBUS_SYSTEM_BUS_ADDRESS"),
+            [](const QString &path) { return QFileInfo::exists(path); });
+        if (address.isEmpty()) {
+            return inhibit(QDBusConnection::systemBus(), why);
+        }
+        const QString name = QStringLiteral("seabass-system-bus");
+        const bool granted = inhibit(QDBusConnection::connectToBus(address, name), why);
+        // logind goes by the descriptor, not by the connection.
+        QDBusConnection::disconnectFromBus(name);
+        return granted;
+    }
+
+    void release() override { m_descriptor = QDBusUnixFileDescriptor(); }
+
+private:
+    bool inhibit(QDBusConnection bus, const QString &why)
+    {
         if (!bus.isConnected()) {
             qWarning("seabass: cannot keep the system awake: no D-Bus system bus");
             return false;
@@ -59,9 +79,6 @@ public:
         return m_descriptor.isValid();
     }
 
-    void release() override { m_descriptor = QDBusUnixFileDescriptor(); }
-
-private:
     QDBusUnixFileDescriptor m_descriptor;
 };
 #elif defined(Q_OS_WIN)
@@ -160,6 +177,20 @@ SleepInhibitor::Hold::~Hold()
         s.backend->release();
         s.acquired = false;
     }
+}
+
+QString SleepInhibitor::appImageSystemBus(bool insideAppImage, const QByteArray &configured,
+                                          const std::function<bool(const QString &)> &exists)
+{
+    if (insideAppImage && configured.isEmpty()) {
+        for (const QString &path : {QStringLiteral("/run/dbus/system_bus_socket"),
+                                    QStringLiteral("/var/run/dbus/system_bus_socket")}) {
+            if (exists(path)) {
+                return QStringLiteral("unix:path=") + path;
+            }
+        }
+    }
+    return {};
 }
 
 int SleepInhibitor::activeHolds()
