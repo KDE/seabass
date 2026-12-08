@@ -30,9 +30,11 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
@@ -1174,6 +1176,15 @@ bool StickBackupController::renameArchiveTo(const QString &target)
         // Someone else's archive already has this name. The collision
         // path handles choosing another; silently overwriting here would
         // destroy a backup.
+        return false;
+    }
+    // Not while something writes to it, this page's own open question
+    // included: that lock keeps the old name, so the next run would take a
+    // free one and roll the update back under its writer.
+    std::optional<infrastructure::backup::StickWriteLock> lock;
+    try {
+        lock.emplace(infrastructure::stick_backup::journal::lockPathFor(from));
+    } catch (const std::exception &) {
         return false;
     }
     fs::rename(from, to, ec);

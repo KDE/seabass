@@ -40,6 +40,7 @@ using namespace infrastructure::stick_backup;
 namespace engine = infrastructure::engine;
 
 std::function<void()> stickWaitForTesting;
+std::function<void()> archiveOpenedForTesting;
 
 namespace
 {
@@ -221,6 +222,9 @@ struct OpenedArchive
                 // protected (a reference copy, a read-only share) can
                 // still be previewed against and verified.
                 archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+                if (archiveOpenedForTesting) {
+                    archiveOpenedForTesting();
+                }
                 const fs::path journalPath = BackupStick::journalPathFor(options.archivePath);
                 if (fs::exists(journalPath, ec) && !Zip64Reader::tryOpen(*archive)) {
                     const JournalState state = journal::read(PosixArchiveFile(journalPath, PosixArchiveFile::OpenMode::ReadOnly));
@@ -229,6 +233,11 @@ struct OpenedArchive
                         error = "Something is writing to this backup right now (a backup, a restore or a compaction). "
                                 "Open this page again once that has finished.";
                         return false;
+                    }
+                    if (!unfinished) {
+                        // A run may have finished since: its end is past the
+                        // size remembered from the first opening.
+                        archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadOnly);
                     }
                     if (unfinished && state.record.preLength <= archive->size()) {
                         settled = std::make_unique<SettledArchiveView>(*archive, state.record.preLength);
@@ -269,7 +278,7 @@ struct OpenedArchive
         reader = Zip64Reader::tryOpen(readable(), &openError);
         if (!reader) {
             error = "the existing backup archive is unreadable: " + openError
-                + (unfinished ? ". Back this stick up under another name to start a new one." : wayOut);
+                + (unfinished ? ". Back this stick up under another name in Full Stick Backup to start a new one." : wayOut);
             return false;
         }
         std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);

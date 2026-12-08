@@ -95,7 +95,14 @@ struct Fixture
         options.stickLabel = "MYSTICK";
         return options;
     }
-    void backUpOnce() const { assert(BackupStick::execute(options()).status == BackupOutcomeStatus::Complete); }
+    void backUpOnce(const std::string &name = {}) const
+    {
+        BackupStickOptions run = options();
+        if (!name.empty()) {
+            run.userName = name;
+        }
+        assert(BackupStick::execute(run).status == BackupOutcomeStatus::Complete);
+    }
     void addMusic() const
     {
         for (const char *name : {"b.mp3", "c.mp3", "d.mp3"}) {
@@ -134,6 +141,24 @@ struct Fixture
             }
         }
         assert(false && "the controller never settled");
+    }
+    void addLongMusic() const
+    {
+        for (int i = 0; i < 24; ++i) {
+            writeFile(stick / "Contents" / ("long" + std::to_string(i) + ".mp3"), std::string(2'000'000, char('a' + i)));
+        }
+    }
+    // Leaves the Keep or Discard question open.
+    void backUpAndCancel()
+    {
+        QObject::connect(page.get(), &StickBackupController::progressChanged, [this] {
+            if (page->bytesDone() > 0) {
+                page->cancel();
+            }
+        });
+        page->backUp();
+        settle();
+        assert(page->pendingCancelDecision());
     }
     std::string pageError() const { return page->lastBackup().value("error").toString().toStdString(); }
     std::string clonePreviewError() const
@@ -212,18 +237,9 @@ void closedWithTheQuestionOpen()
 {
     Fixture f;
     f.backUpOnce();
-    for (int i = 0; i < 24; ++i) {
-        writeFile(f.stick / "Contents" / ("long" + std::to_string(i) + ".mp3"), std::string(2'000'000, char('a' + i % 26)));
-    }
+    f.addLongMusic();
     f.open();
-    QObject::connect(f.page.get(), &StickBackupController::progressChanged, [&f] {
-        if (f.page->bytesDone() > 0) {
-            f.page->cancel();
-        }
-    });
-    f.page->backUp();
-    f.settle();
-    assert(f.page->pendingCancelDecision());
+    f.backUpAndCancel();
     expect(f.page->errorMessage().isEmpty() && f.pageError().empty(), "the question open: the page has no error", f.pageError());
     f.page.reset();
     expect(fs::file_size(f.journal) > 0, "closed with the question open: the update is left for the next run");
@@ -251,6 +267,67 @@ void heldByAnotherTask()
     assert(other->keep().status == BackupOutcomeStatus::KeptPartial);
     f.open();
     expect(f.pageError().empty(), "held by another task: gone once that has finished", f.pageError());
+}
+
+// The page calls MYSTICK.zip after its name, GIG, but never while something
+// writes to it: the lock would stay behind with the old name.
+void notRenamedWhileHeld()
+{
+    const std::string busy = "Something is writing to this backup right now";
+    {
+        Fixture f;
+        const fs::path named = f.backups / "GIG.zip";
+        f.backUpOnce("GIG");
+        f.addMusic();
+        const std::unique_ptr<PendingBackup> other = f.interrupt();
+        f.open();
+        expect(fs::exists(f.archive) && !fs::exists(named), "held by another task: not renamed");
+        f.page->backUp();
+        f.settle();
+        expect(f.page->errorMessage().toStdString().starts_with(busy), "held by another task, with a name: Back Up Now says that",
+               f.page->errorMessage().toStdString());
+        expect(other->keep().status == BackupOutcomeStatus::KeptPartial && BackupStick::verify(fs::exists(named) ? named : f.archive).ok,
+               "held by another task, with a name: Keep there leaves a good backup");
+        f.open();
+        expect(fs::exists(named) && !fs::exists(f.archive), "held by another task: renamed once that has finished");
+    }
+    {
+        Fixture f;
+        const fs::path named = f.backups / "GIG.zip";
+        f.backUpOnce("GIG");
+        f.addLongMusic();
+        // The name is taken until the page has looked.
+        writeFile(named, "x");
+        f.open();
+        assert(fs::exists(f.archive));
+        fs::remove(named);
+        f.backUpAndCancel();
+        expect(fs::exists(f.archive) && !fs::exists(named), "the question open: not renamed");
+        f.page->keepPartial();
+        f.settle();
+        expect(BackupStick::verify(fs::exists(named) ? named : f.archive).ok && f.page->errorMessage().isEmpty(),
+               "the question open, with a name: Keep leaves a good backup", f.page->errorMessage().toStdString());
+        expect(fs::exists(named) && !fs::exists(f.archive), "the question open: renamed after Keep");
+    }
+}
+
+// The archive is opened while a run still adds to it, and its journal is read
+// when that run has finished.
+void finishedWhileLooking()
+{
+    Fixture f;
+    f.backUpOnce();
+    f.addMusic();
+    const std::unique_ptr<PendingBackup> other = f.interrupt();
+    archiveOpenedForTesting = [&other] {
+        if (!other->decided()) {
+            other->keep();
+        }
+    };
+    const BackupPreview preview = BackupStick::preview(f.options());
+    archiveOpenedForTesting = {};
+    assert(other->decided());
+    expect(preview.error.empty() && preview.archiveExists, "finished while looking: no error", preview.error);
 }
 
 void reallyDamaged()
@@ -294,6 +371,8 @@ int main(int argc, char **argv)
     afterAnInterruptedFirstBackup();
     closedWithTheQuestionOpen();
     heldByAnotherTask();
+    notRenamedWhileHeld();
+    finishedWhileLooking();
     reallyDamaged();
 
     fs::remove_all(sandbox, ec);
