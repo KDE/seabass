@@ -3,11 +3,17 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <chrono>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "application/use_cases/advise_stick_backup.hpp"
+#include "application/use_cases/backup_stick.hpp"
+#include "scratch_path.hpp"
 
 using namespace seabass::application;
 using namespace seabass::domain;
@@ -63,10 +69,81 @@ Peer makePeer(const std::string &mount, const std::string &label, const std::vec
 
 constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
 
+// A library stick with a changed catalog, whose backup was cancelled before
+// the catalog was read, and kept: what the stick list says about it.
+void cancelledAndKeptIsNotNewer()
+{
+    namespace fs = std::filesystem;
+    using seabass::infrastructure::stick_backup::BackupStatus;
+    const fs::path root = seabass::testing::scratchRoot() / "advise-stick-backup";
+    fs::remove_all(root);
+    const auto write = [&root](const char *path, const std::string &content) {
+        const fs::path file = root / "stick" / path;
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << content;
+        // Last written a minute ago, before any backup here.
+        fs::last_write_time(file, fs::last_write_time(file) - std::chrono::seconds(60));
+    };
+    write("Contents/a.mp3", "a");
+    write("PIONEER/rekordbox/export.pdb", std::string(4096, 'o'));
+
+    BackupStickOptions options;
+    options.stickRoot = root / "stick";
+    options.archivePath = root / "backups" / "STICK.zip";
+    options.stickIdentifier = "uuid-stick";
+    options.stickLabel = "STICK";
+    options.readLibraryFingerprint = [] { return fingerprintLibrary(makeLibrary(300, 1)).serialize(); };
+    const BackupStickOutcome whole = BackupStick::execute(options);
+    assert(whole.status == BackupOutcomeStatus::Complete);
+
+    StickBackupAdviceInput input;
+    input.hasLibrary = true;
+    input.stickIdentifier = "uuid-stick";
+    input.catalogModifiedAtUnix = static_cast<std::int64_t>(std::time(nullptr)) - 60;
+    input.liveFingerprint = fingerprintLibrary(makeLibrary(320, 1));
+    input.backups = {RestoreStickBackup::describe(options.archivePath)};
+    assert(input.backups[0].status == BackupStatus::Complete);
+    // A complete backup written after the stick's library is a newer copy.
+    assert(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup);
+    assert(adviseStickBackup(input).updateSource.kind == Kind::DiskBackup);
+
+    write("Contents/b.mp3", "b");
+    write("PIONEER/rekordbox/export.pdb", std::string(8192, 'n'));
+    CancellationToken cancel;
+    options.cancel = cancel;
+    options.onProgress = [&cancel](const BackupProgress &progress) {
+        if (progress.phase == BackupProgress::Phase::Reading && progress.filesDone == 1) {
+            cancel.cancel();
+        }
+    };
+    BackupStickOutcome cancelled = BackupStick::execute(options);
+    assert(cancelled.pending);
+    const BackupStickOutcome kept = cancelled.pending->keep();
+    assert(kept.status == BackupOutcomeStatus::KeptPartial);
+    cancelled.pending.reset();
+
+    input.backups = {RestoreStickBackup::describe(options.archivePath)};
+    assert(input.backups[0].status != BackupStatus::Complete);
+    StickBackupAdvice advice = adviseStickBackup(input);
+    std::cout << "cancelled and kept: " << toString(advice.state) << ", update from " << toString(advice.updateSource.kind)
+              << ": " << advice.detail << std::endl;
+    assert(advice.updateSource.kind == Kind::None && "the stick has the newest library: never updated from this backup");
+    assert(advice.state == StickBackupAdvice::State::Outdated);
+
+    // Nor is it up to date when the stick's library is the one it recorded.
+    input.liveFingerprint = fingerprintLibrary(makeLibrary(300, 1));
+    advice = adviseStickBackup(input);
+    assert(advice.state == StickBackupAdvice::State::Outdated);
+    assert(advice.detail == "The last backup of this library is not complete.");
+    assert(advice.updateSource.kind == Kind::None);
+    fs::remove_all(root);
+}
+
 }  // namespace
 
 int main()
 {
+    cancelledAndKeptIsNotNewer();
     const std::vector<Track> libraryA = makeLibrary(300, 1);
     const std::vector<Track> libraryB = makeLibrary(300, 2);
     const StickBackupDescription backupA = makeBackup("/b/A.zip", "uuid-a", "STICKA", 200, libraryA);
