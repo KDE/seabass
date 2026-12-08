@@ -44,6 +44,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_sample_rates.hpp"
@@ -105,11 +106,15 @@ public:
     {
         const bool ok = sqlite3_open_v2(file.c_str(), &m_db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK
             && sqlite3_exec(m_db,
-                            "PRAGMA cache_size = 5; BEGIN IMMEDIATE;"
+                            // cache_spill is what makes the pages reach the file before
+                            // COMMIT (and the journal get its live header); cache_size
+                            // alone spills nothing on Apple's SQLite, whose cache_spill
+                            // default is 20000 pages.
+                            "PRAGMA cache_size = 5; PRAGMA cache_spill = 5; BEGIN IMMEDIATE;"
                             "UPDATE Track SET comment = 'half written ' || hex(zeroblob(400));",
                             nullptr, nullptr, nullptr)
                 == SQLITE_OK;
-        if (!ok || !journalBeside(file)) {
+        if (!ok || !journalBeside(file) || !hasPendingJournal(pathFromUtf8(file))) {
             std::cerr << "the write could not be started: " << sqlite3_errmsg(m_db) << "\n";
             std::abort();
         }
@@ -325,6 +330,7 @@ int main(int argc, char **argv)
     for (const auto &[name, read] : meets) {
         const fs::path library = scratch / ("hot" + std::to_string(++n));
         copyAsPulled(dbOf(source), library);
+        const std::uint64_t copiesBefore = readCopiesMade();
         std::string error;
         bool answered = false;
         try {
@@ -333,7 +339,12 @@ int main(int argc, char **argv)
             error = e.what();
         }
         check(answered, name + ": read from a library left mid-write: " + error);
-        check(journalBeside(dbOf(library)), name + ": from a copy, the stick left as it was");
+        // From a copy, not in place: a read copy was made, and the stick's
+        // own journal is still the hot one it was.
+        const std::uint64_t copies = readCopiesMade() - copiesBefore;
+        check(copies > 0, name + ": answered from a copy: " + std::to_string(copies) + " made");
+        check(journalBeside(dbOf(library)) && hasPendingJournal(pathFromUtf8(dbOf(library))),
+              name + ": from a copy, the stick left as it was");
     }
 
     // A journal that cannot be rolled back, as its copy cannot be kept: a

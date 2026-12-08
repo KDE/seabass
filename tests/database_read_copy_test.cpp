@@ -30,6 +30,7 @@
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/sqlite_pending_journal.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -210,8 +211,20 @@ int main()
         const fs::path mid = root / "readonly.db";
         sqlite3 *writer = nullptr;
         assert(sqlite3_open(from.c_str(), &writer) == SQLITE_OK);
-        exec(writer, "CREATE TABLE t(v); INSERT INTO t VALUES(zeroblob(90000)); PRAGMA cache_size=2; BEGIN;");
+        // cache_spill, not cache_size, is what makes the update spill its
+        // changed pages into the file before COMMIT, which syncs the journal
+        // and gives it its live header: only then is it hot. Apple's SQLite
+        // spills nothing below its own cache_spill default of 20000 pages,
+        // and left this journal with a zeroed header, one no read rolls back.
+        // Twenty rows, as the pages of the one row being written are pinned
+        // and never spill; the rows already written do.
+        exec(writer, "CREATE TABLE t(v);");
+        for (int row = 0; row < 20; ++row) {
+            exec(writer, "INSERT INTO t VALUES(zeroblob(90000));");
+        }
+        exec(writer, "PRAGMA cache_size=2; PRAGMA cache_spill=2; BEGIN;");
         exec(writer, "UPDATE t SET v = randomblob(90000);");
+        assert(seabass::infrastructure::hasPendingJournal(from) && "the journal to copy is hot");
         for (const char *suffix : {"", "-journal"}) {
             fs::path source = from;
             source += suffix;
@@ -228,9 +241,9 @@ int main()
         const auto read = seabass::infrastructure::StickDatabaseRead::file(mid);
         assert(read.copied());
         assert((fs::status(read.path()).permissions() & fs::perms::owner_write) != fs::perms::none);
-        fs::path journal = read.path();
-        journal += "-journal";
-        assert(!fs::exists(journal) && "rolled back in the copy");
+        // Rolled back: the journal is gone, or SQLite has finished with it
+        // (truncated, or its header zeroed) and it is no longer hot.
+        assert(!seabass::infrastructure::hasPendingJournal(read.path()) && "rolled back in the copy");
         assert((fs::status(mid).permissions() & fs::perms::owner_write) == fs::perms::none && "the stick's own as it was");
         std::cout << "a read-only database left mid-write is read from a copy OK\n";
     }
