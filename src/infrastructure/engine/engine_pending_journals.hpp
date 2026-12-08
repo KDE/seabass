@@ -7,12 +7,14 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 
 #include <sqlite3.h>
 
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
@@ -43,6 +45,8 @@ inline std::string recoverEnginePendingJournals(const std::string &engineLibrary
                                                 std::chrono::milliseconds busyWait = std::chrono::milliseconds(0))
 {
     const std::filesystem::path database2 = pathFromUtf8(engineLibraryPath) / "Database2";
+    // It opens the databases: a save waits for it as for any read (#271).
+    const std::shared_ptr<void> hold = stickReadHold() ? stickReadHold()(pathToUtf8(database2 / "m.db")) : nullptr;
     std::string busy;
     std::error_code ec;
     for (const auto &entry : std::filesystem::directory_iterator(database2, ec)) {

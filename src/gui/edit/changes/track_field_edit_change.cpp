@@ -134,15 +134,12 @@ std::vector<std::pair<std::int64_t, std::string>> enginePathsUntouched(const std
     return infrastructure::engine::engineTrackPaths(engineRoot);
 }
 
-// As enginePathsUntouched(), with each row's comment, for the index.
+// As enginePathsUntouched(), with each row's comment, for the index. Not
+// a save's own lookup: a save waits for it (#271).
 std::vector<infrastructure::engine::EngineTrackRow> engineRowsUntouched(const std::string &engineRoot)
 {
-    const fs::path db = pathFromUtf8(engineRoot) / "Database2" / "m.db";
-    if (infrastructure::isWalModeSqlite(db)) {
-        const infrastructure::DatabaseReadCopy copy(db, fs::path("Database2") / "m.db");
-        return infrastructure::engine::engineTrackRows(pathToUtf8(copy.root()));
-    }
-    return infrastructure::engine::engineTrackRows(engineRoot);
+    const auto read = infrastructure::StickDatabaseRead::engine(engineRoot);
+    return infrastructure::engine::engineTrackRows(read.rootUtf8());
 }
 
 std::vector<std::pair<std::int64_t, std::string>> pdbPaths(const infrastructure::rekordbox::PdbRowWriter &pdb)
