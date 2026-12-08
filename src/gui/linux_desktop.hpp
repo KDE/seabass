@@ -38,6 +38,21 @@ bool isPlasma(const LinuxSession &session);
 // Fusion too, which draws the text of an icon-only button over its icon.
 QByteArray linuxControlsStyle(const LinuxSession &session);
 
+// The platform theme an AppImage should run under, given
+// QT_QPA_PLATFORMTHEME as it is; the same value back means leave it.
+//
+// An AppImage has neither GNOME's nor Plasma's plugin, which left Qt's
+// own file dialog, with pale text on white in its path bar, on both.
+// (linuxdeploy's start script sets "gtk2" on GNOME and Xfce, a plugin no
+// Qt 6 AppImage carries either.) The portal's plugin is in the AppImage
+// and opens the desktop's own dialog; fonts and colours stay what they
+// were. Only with a portal that answers: without one its dialogs never
+// open at all. A theme the user named stays.
+QByteArray appImagePlatformTheme(const LinuxSession &session, const QByteArray &current, bool portalHasFileChooser);
+
+// Applies appImagePlatformTheme(). Before the QGuiApplication exists.
+void applyAppImagePlatformTheme();
+
 // The style and platform theme variables as the session had them. Seabass
 // sets them for itself, and a program it starts inherits them: a browser
 // or file manager opened from it would look for SeabassStyle too. So main()

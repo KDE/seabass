@@ -133,6 +133,8 @@ int main(int argc, char **argv)
     const seabass::gui::SessionStyleVariables sessionStyle;
 #endif
     const bool useSystemTheme = exportMaterialPalette();
+    // An AppImage's file dialogs: the desktop's own, through the portal.
+    seabass::gui::applyAppImagePlatformTheme();
     QGuiApplication app(argc, argv);
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/SeabassGui/qml/icons/seabass_icon.png")));
     // The installed org.kde.seabass.desktop, by name: on Wayland this is the
