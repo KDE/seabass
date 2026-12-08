@@ -44,6 +44,13 @@ bool isComplete(const StickBackupDescription &backup)
     return backup.status == infrastructure::stick_backup::BackupStatus::Complete;
 }
 
+// When the library in it was the stick's. After an unfinished update that is
+// the last complete run, whatever was written since. 0: not known.
+std::int64_t libraryDate(const StickBackupDescription &backup)
+{
+    return isComplete(backup) ? backup.createdAtUnix : backup.wholeLibraryFrom.value_or(0);
+}
+
 struct Candidate
 {
     const StickBackupDescription *backup = nullptr;
@@ -263,7 +270,7 @@ SourceRef diskSource(const StickBackupDescription &backup, bool enoughSpace)
     source.kind = SourceRef::Kind::DiskBackup;
     source.label = backup.stickLabel;
     source.backupPath = backup.archivePath;
-    source.modifiedAtUnix = backup.createdAtUnix;
+    source.modifiedAtUnix = libraryDate(backup);
     source.enoughSpace = enoughSpace;
     return source;
 }
@@ -293,6 +300,11 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
     }
 
     if (!input.hasLibrary) {
+        // Not "complete first": one from yesterday without one track is
+        // better than one from last year. But one without its catalog is no
+        // library, so it comes after the others.
+        std::stable_partition(readable.begin(), readable.end(),
+                              [](const StickBackupDescription *backup) { return !backup->lacksCatalog; });
         advice.state = StickBackupAdvice::State::Restore;
         if (const StickBackupDescription *backup = firstByIdentifier(input, readable)) {
             fillBackup(advice, *backup);
@@ -343,14 +355,16 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
     if (backupIsCurrent(input, *candidate.backup)) {
         advice.state = StickBackupAdvice::State::Current;
         advice.detail = "Backup is up to date.";
+    } else if (!holdsThisLibrary(input, *candidate.backup)
+               && newerThan(libraryDate(*candidate.backup), input.catalogModifiedAtUnix)) {
+        advice.state = StickBackupAdvice::State::BehindBackup;
+        advice.detail = "The backup holds a newer copy of this library than the stick.";
     } else if (!isComplete(*candidate.backup)
                && (holdsThisLibrary(input, *candidate.backup)
                    || newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix))) {
         advice.state = StickBackupAdvice::State::Outdated;
-        advice.detail = "The last backup of this library is not complete.";
-    } else if (isComplete(*candidate.backup) && newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix)) {
-        advice.state = StickBackupAdvice::State::BehindBackup;
-        advice.detail = "The backup holds a newer copy of this library than the stick.";
+        advice.detail = candidate.backup->wholeLibraryFrom ? "The last update of this backup was not finished."
+                                                           : "The last backup of this library is not complete.";
     } else {
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = candidate.similarity.verdict == FingerprintSimilarity::Verdict::SameCollectionDifferentState
@@ -406,7 +420,7 @@ void adviseUpdate(const StickBackupAdviceInput &input, const StickBackupDescript
     }
     const bool diskIsNewer = advice.state == StickBackupAdvice::State::BehindBackup && matched != nullptr;
 
-    if (newestPeer != nullptr && (!diskIsNewer || newestPeer->catalogModifiedAtUnix >= matched->createdAtUnix)) {
+    if (newestPeer != nullptr && (!diskIsNewer || newestPeer->catalogModifiedAtUnix >= libraryDate(*matched))) {
         advice.updateSource = peerSource(*newestPeer, fitsOn(capacityBytes, newestPeer->usedBytes));
         // Diverged: the disk backup is the common ancestor, and both
         // copies moved away from it. The date of one that is not complete

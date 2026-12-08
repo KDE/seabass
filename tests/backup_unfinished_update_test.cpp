@@ -367,6 +367,7 @@ void lacksFiles()
         const auto whole = [&f] { return RestoreStickBackup::describe(f.archive).wholeLibraryFrom.has_value(); };
         const std::string what = first ? "a first backup without export.pdb" : "an update without the new export.pdb";
         expect(!whole(), what + ": incomplete");
+        expect(RestoreStickBackup::describe(f.archive).lacksCatalog == first, what + ": its catalog is known to be missing, or not");
         writeFile(f.stick / "Contents" / "later1.mp3", "1");
         writeFile(f.stick / "Contents" / "later2.mp3", "2");
         CancellationToken cancel;

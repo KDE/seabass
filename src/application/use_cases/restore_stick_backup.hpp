@@ -161,6 +161,8 @@ struct StickBackupDescription
     // DbSetFingerprint hex it had: the exact "has the library changed
     // since" test against the same database on a stick.
     std::vector<std::pair<std::string, std::string>> databaseFingerprints;
+    // Not complete, and a catalog (export.pdb or m.db) is missing from it.
+    bool lacksCatalog = false;
     // What vacuuming this backup would reclaim (SQLite freelist pages plus
     // zip dead space; see vacuumableSpace()), measured only when describe()
     // is asked to, from the very archive view the rest was read from: an

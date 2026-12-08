@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "application/use_cases/advise_stick_backup.hpp"
@@ -137,7 +138,20 @@ void cancelledAndKeptIsNotNewer()
               << ": " << advice.detail << std::endl;
     assert(advice.updateSource.kind == Kind::None && "the stick has the newest library: never updated from this backup");
     assert(advice.state == StickBackupAdvice::State::Outdated);
-    check(advice.detail == "The last backup of this library is not complete.", "right after it, the text is about the backup");
+    check(advice.detail == "The last update of this backup was not finished.", "right after it, the text is about the backup");
+
+    // An unfinished update is as old as the library that is whole in it: not
+    // newer than this stick, but newer than one last changed before that.
+    const std::optional<std::int64_t> wholeFrom = input.backups[0].wholeLibraryFrom;
+    assert(wholeFrom && *wholeFrom <= input.catalogModifiedAtUnix);
+    const std::int64_t catalogModifiedAt = std::exchange(input.catalogModifiedAtUnix, *wholeFrom - 1000);
+    check(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup
+              && adviseStickBackup(input).updateSource.modifiedAtUnix == *wholeFrom,
+          "a stick from before that library is offered it, with its date");
+    input.backups[0].wholeLibraryFrom = 0;
+    check(adviseStickBackup(input).updateSource.kind == Kind::None, "its date not known: not offered");
+    input.backups[0].wholeLibraryFrom = wholeFrom;
+    input.catalogModifiedAtUnix = catalogModifiedAt;
 
     // Another stick with a newer copy, changed before that Keep as well: the
     // warning about this stick's own changes stays.
@@ -165,6 +179,10 @@ void cancelledAndKeptIsNotNewer()
 
     // Nor is it up to date when the stick's library is the one it recorded.
     input.liveFingerprint = fingerprintLibrary(makeLibrary(300, 1));
+    advice = adviseStickBackup(input);
+    assert(advice.state == StickBackupAdvice::State::Outdated);
+    assert(advice.detail == "The last update of this backup was not finished.");
+    input.backups[0].wholeLibraryFrom.reset();
     advice = adviseStickBackup(input);
     assert(advice.state == StickBackupAdvice::State::Outdated);
     assert(advice.detail == "The last backup of this library is not complete.");
@@ -214,6 +232,24 @@ int main()
         advice = adviseStickBackup(input);
         assert(advice.matchedBy == StickBackupAdvice::MatchedBy::Newest);
         assert(advice.backupPath == "/b/A.zip");
+    }
+
+    // Empty stick: one that lacks its catalog comes after the others, one
+    // that is merely not complete does not.
+    {
+        StickBackupDescription newest = backupA;
+        newest.status = seabass::infrastructure::stick_backup::BackupStatus::PartialSkipped;
+        StickBackupAdviceInput input;
+        input.hasLibrary = false;
+        input.backups = {newest, backupB};
+        assert(adviseStickBackup(input).backupPath == "/b/A.zip");
+        input.backups[0].lacksCatalog = true;
+        assert(adviseStickBackup(input).backupPath == "/b/B.zip");
+        // This stick's own is still better than another stick's.
+        input.stickIdentifier = "uuid-a";
+        assert(adviseStickBackup(input).backupPath == "/b/A.zip");
+        input.backups = {input.backups[0]};
+        assert(adviseStickBackup(input).backupPath == "/b/A.zip");
     }
 
     // A stick labelled with a space was identified as "<label>-<size>" on

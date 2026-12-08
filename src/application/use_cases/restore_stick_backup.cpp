@@ -932,6 +932,26 @@ std::string coverLinksSentence(const RestoreSummary &summary)
            + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
 }
 
+namespace
+{
+
+// Judged by what a catalog leaves beside it. A stick with OneLibrary alone
+// has no export.pdb, and then no exportExt.pdb either.
+bool lacksCatalog(const BackupManifest &manifest)
+{
+    if (manifest.status == infrastructure::stick_backup::BackupStatus::Complete || manifest.wholeLibraryFrom()) {
+        return false;
+    }
+    const auto has = [&manifest](std::string_view path) { return manifest.findRow(path) != nullptr; };
+    const bool pdb = has("PIONEER/rekordbox/export.pdb");
+    const bool rekordbox = pdb || has("PIONEER/rekordbox/exportLibrary.db");
+    const bool engine = has("Engine Library/Database2/m.db");
+    return (!rekordbox && !engine) || (!rekordbox && has("PIONEER/rekordbox")) || (!pdb && has("PIONEER/rekordbox/exportExt.pdb"))
+        || (!engine && has("Engine Library/Database2"));
+}
+
+}  // namespace
+
 StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath, bool measureVacuum)
 {
     StickBackupDescription description;
@@ -962,6 +982,7 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath,
             description.databaseFingerprints.emplace_back(row.path, row.extra);
         }
     }
+    description.lacksCatalog = lacksCatalog(*opened.manifest);
     if (measureVacuum) {
         // The reader above, over the settled view when an update did not
         // finish: the figure describes the same archive as the size and
