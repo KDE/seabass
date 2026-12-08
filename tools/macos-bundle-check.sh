@@ -199,7 +199,16 @@ seabass_bundle_self_contained() {
             fi
             case "$rel" in
                 Contents/MacOS/*/*) ;;
-                Contents/MacOS/*) _sbc_qt_framework_present "$value" "$app" "$rel" ;;
+                Contents/MacOS/*)
+                    _sbc_qt_framework_present "$value" "$app" "$rel"
+                    # The apps carry their own SQLite: Apple's /usr/lib one
+                    # fails a save while a read is under way. otool -l
+                    # reads every slice, so this holds for each of them. Not
+                    # bundle-wide: a Qt SQL driver may link it unused.
+                    case "$value" in
+                        /usr/lib/libsqlite3*)
+                            problems+=("$rel: $cmd $value: the app must carry its own SQLite, not Apple's") ;;
+                    esac ;;
             esac
             case "$value" in
                 @rpath/*) deferred+=("$rel"$'\t'"$cmd"$'\t'"$value"); continue ;;

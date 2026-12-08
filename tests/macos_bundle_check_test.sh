@@ -211,7 +211,13 @@ expect "a fat binary's per-slice file lines name one file" 0 "self-contained: 7 
 add_to seabass-cli LC_LOAD_DYLIB /opt/homebrew/lib/libz.1.dylib
 expect "and the fat binary's load commands are still read" 1 \
     "Contents/MacOS/seabass-cli: LC_LOAD_DYLIB /opt/homebrew/lib/libz.1.dylib lies outside the bundle"
+add_to seabass-cli LC_LOAD_DYLIB /usr/lib/libsqlite3.dylib
+expect "the app linking Apple's libsqlite3 is refused, in a fat binary's slices too" 1 \
+    "Contents/MacOS/seabass-cli: LC_LOAD_DYLIB /usr/lib/libsqlite3.dylib: the app must carry its own SQLite"
 rm -f "$work/bin/file"
+make_bundle "$app"
+add_to libqcocoa.dylib LC_LOAD_DYLIB /usr/lib/libsqlite3.dylib
+expect "a plugin linking libsqlite3 is not the app's: passes" 0 "self-contained"
 
 make_bundle "$app"
 add_to libavcodec.62.dylib LC_LOAD_DYLIB "$app/Contents/Frameworks/QtCore.framework/Versions/A/QtCore"
