@@ -70,6 +70,9 @@ int main(int argc, char **argv)
     first.cuesConflict = true;
     first.cues.resize(3);
     first.stickTrack.cues.resize(2);
+    for (auto &cue : first.stickTrack.cues) {
+        cue.positionMs = 30000.0;  // in the first second they would stay
+    }
     first.ratingOffered = true;
     first.rating = 4;
     MetadataRestoreProposal copy = proposal("7", "Major Tom (copy).mp3", {"engine"});

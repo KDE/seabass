@@ -13,6 +13,7 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cue_writer.hpp"
+#include "domain/junk_cue.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
@@ -440,7 +441,9 @@ QString RestoreMetadataChange::description() const
         return QStringLiteral("Put the stored %1 back on \"%2\"").arg(fields.join(QStringLiteral(" and ")), title);
     }
     if (m_proposal.cuesFillAGap) {
-        return QStringLiteral("Put %1 stored cue(s) back on \"%2\"").arg(cues).arg(title);
+        const QString text = QStringLiteral("Put %1 stored cue(s) back on \"%2\"").arg(cues).arg(title);
+        const int replaced = m_proposal.startCuesReplaced();
+        return replaced == 0 ? text : text + QStringLiteral(", over %1 in its first second").arg(replaced);
     }
     return QStringLiteral("Replace the cues on \"%1\" with the %2 stored one(s)").arg(title).arg(cues);
 }
@@ -501,7 +504,8 @@ std::vector<RekordboxWrite> RestoreMetadataChange::rekordboxWrites() const
     RekordboxWrite write;
     write.filePath = m_proposal.stickTrack.filePath;
     if (m_proposal.cuesOffered) {
-        write.cues = cuesForPioneer(m_proposal);
+        write.cues = domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), m_sourceId.toStdString()),
+                                                  cuesForPioneer(m_proposal), false);
     }
     if (m_proposal.ratingOffered && m_proposal.rating) {
         write.rating = *m_proposal.rating;
@@ -601,6 +605,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         std::vector<domain::CuePoint> cues = asStored ? cuesOnTargetTimeline(m_proposal, 0.0)
                                                    : engine ? m_proposal.cues
                                                             : cuesForPioneer(m_proposal);
+        // The track's cues in the first second stay where they are.
+        std::vector<domain::CuePoint> startCues =
+            domain::startCuesOf(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
         // Where the track's cues were first (#192), just before they are
         // written. A record that cannot be written leaves the track alone,
         // its rating with it.
@@ -612,9 +619,20 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                 // The backup may hold rekordbox's whole milliseconds: a cue
                 // only that rounding away stays where Engine has it.
                 std::vector<domain::CuePoint> now = cuesForRecord(ctx, m_path.toStdString(), row, engine);
+                if (asStored) {
+                    // At Engine's own positions, like the cues written.
+                    for (domain::CuePoint &cue : startCues) {
+                        for (const domain::CuePoint &stored : now) {
+                            if (stored.kind == cue.kind && stored.hotCueNumber == cue.hotCueNumber && !stored.isLoop) {
+                                cue.positionMs = stored.positionMs;
+                            }
+                        }
+                    }
+                }
                 infrastructure::engine::shiftCuePositions(now, asStored ? 0.0 : engine->cueTimelineShiftMs(sourceId));
                 cues = domain::keepExistingPlaces(std::move(cues), now);
             }
+            cues = domain::writtenOverStartCues(startCues, std::move(cues), engine != nullptr);
             recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
                            asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox);
         } catch (const infrastructure::engine::DamagedEngineRowError &) {

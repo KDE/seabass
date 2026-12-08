@@ -250,6 +250,24 @@ int main()
         std::cout << "case 2: an offered cue set replaces what was there\n";
     }
 
+    // Case 2b: a stored set leaves the track's cue in the first second
+    // where it is, unless it has a cue for that pad.
+    for (const int pad : {4, 1}) {
+        Fixture fixture = freshFixture("keeps_early_cue_" + std::to_string(pad));
+        const std::vector<CuePoint> early{CuePoint{CuePoint::Kind::Hot, pad, 173.0, "", "1.1Bars"}};
+        {
+            OneLibraryCueWriter writer(pathToUtf8(fixture.pioneerRoot));
+            writer.writeCuesForPath(fixture.filePath, early);
+        }
+        MetadataRestoreProposal proposal = proposalFor(fixture);
+        proposal.stickTrack.catalogRows.push_back({.format = "onelibrary", .sourceId = "1", .cues = early});
+        proposal.cuesOffered = proposal.cuesFillAGap = true;
+        proposal.cues = {CuePoint{CuePoint::Kind::Hot, 1, 32000.0, "", ""}};
+        applyChange(fixture, proposal);
+        assert(cueCount(fixture.pioneerRoot) == (pad == 1 ? 1 : 2));
+        std::cout << "case 2b: an early cue on pad " << pad << "\n";
+    }
+
     // Case 3: the two scales the format decides and no OneLibrary reader
     // reads back. A rating is stars, 0 to 5 -- four stars is a 4 in the
     // column and not Engine's 80 -- and the comment column is djComment,

@@ -176,6 +176,12 @@ struct MetadataRestoreProposal
     void offerCuesWhereLost();
     // How many cues the write would add, for a sentence a person reads.
     int cuesAdded() const;
+    // The cues a row has now, as scanned. Its ones in the first second stay
+    // under a restore (writtenOverStartCues()).
+    std::vector<CuePoint> cuesNowOn(const std::string &format, const std::string &sourceId) const;
+    // How many of those the stored cues go over, in the library where it
+    // is the most.
+    int startCuesReplaced() const;
 };
 
 // Pairs each stick track with its stored copy and works out what a

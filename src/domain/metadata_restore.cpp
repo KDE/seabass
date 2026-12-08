@@ -80,6 +80,33 @@ int MetadataRestoreProposal::cuesAdded() const
     return after > before ? after - before : 0;
 }
 
+std::vector<CuePoint> MetadataRestoreProposal::cuesNowOn(const std::string &format, const std::string &sourceId) const
+{
+    if (stickTrack.catalogRows.empty()) {
+        return stickTrack.cues;
+    }
+    for (const CatalogRowRef &row : stickTrack.catalogRows) {
+        if (row.format == format && row.sourceId == sourceId) {
+            return row.cues;
+        }
+    }
+    return {};
+}
+
+int MetadataRestoreProposal::startCuesReplaced() const
+{
+    int most = 0;
+    if (!cuesOffered) {
+        return most;
+    }
+    for (const CatalogRowRef &row : stickTrack.catalogRows) {
+        int replaced = 0;
+        writtenOverStartCues(row.cues, cues, row.format == "engine", &replaced);
+        most = std::max(most, replaced);
+    }
+    return most;
+}
+
 std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track> &stickTracks,
                                                           const std::vector<Track> &storedTracks,
                                                           std::int64_t stickModifiedAt, bool everyMatch)
