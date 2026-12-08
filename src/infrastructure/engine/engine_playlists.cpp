@@ -105,6 +105,7 @@ int removeDanglingPlaylistEntries(const std::string &databaseFile)
         sqlite3_close(handle);
         throw std::runtime_error("engine: could not open " + databaseFile + ": " + why);
     }
+    sqlite3_busy_timeout(handle, 5000);
     const std::string sql = std::string("DELETE FROM PlaylistEntity WHERE id IN (SELECT e.id ") + DanglingWhere + ");";
     char *error = nullptr;
     if (sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &error) != SQLITE_OK) {

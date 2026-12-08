@@ -87,7 +87,8 @@ CleanupFormatContext makeContext(const QString &format, const QString &path, Sav
         cueWriter->setAudioRoot(engineLibraryPath);
         useSaveLeadIns(saveCtx, *cueWriter, engineLibraryPath);
         ctx.cueWriter = std::move(cueWriter);
-        ctx.cleanupWriter = std::make_unique<infrastructure::engine::LibdjinteropEngineCleanupWriter>(effectivePath);
+        ctx.cleanupWriter = std::make_unique<infrastructure::engine::LibdjinteropEngineCleanupWriter>(
+            effectivePath, [&saveCtx](const std::string &line) { saveCtx.log().record("cleanup: " + line); });
         std::string engineDbFile = pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db");
     } else {
         // onelibrary. `path` here is the PIONEER root, same as the

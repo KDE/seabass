@@ -553,8 +553,8 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
         // resolve against the working directory.
         // Not while a library is being written, the rule cachedAnalysis()
         // keeps: Engine's analysis is read through libdjinterop, which
-        // opens m.db, and a save's writer that meets this read's lock
-        // fails at once with "database is locked" and rolls the save back
+        // opens m.db, and this read and the save's writer would then wait
+        // for each other's locks, this one on the GUI thread
         // (export.pdb, read for a rekordbox track, is being rewritten
         // too). The audio plays now; the analysis is read when the write
         // ends.
@@ -726,9 +726,9 @@ PlaybackController::CachedAnalysis PlaybackController::cachedAnalysis(const QStr
     }
     // Not while a library is being written, the rule the popup's detail
     // read keeps. Engine's analysis is read through libdjinterop, which
-    // opens m.db: a save's own connection then meets this one's lock and
-    // fails at once with "database is locked", and the whole save rolls
-    // back. A list's rows ask here as they are built, which a save's
+    // opens m.db: this read and the save's writer would then wait for each
+    // other's locks, this one on the GUI thread.
+    // A list's rows ask here as they are built, which a save's
     // changes to the list make happen in the middle of it. Nothing is
     // kept, so the row asks again when the write ends (analysisRevision).
     if (m_libraryBusy) {

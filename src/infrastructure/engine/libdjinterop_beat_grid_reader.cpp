@@ -210,6 +210,21 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
             return grids;
         }
         auto db = djinterop::engine::load_database(read.rootUtf8());
+        // A lock is not about one track: the rest would wait it out one
+        // after the other. They are named unreadable together.
+        const auto locked = [&](const std::string &sourceId, const std::string &why) {
+            if (engineBlobGuardFailureReadsUnchecked(why)) {
+                return false;
+            }
+            if (unreadable) {
+                unreadable->insert(unreadable->end(), std::find(trackSourceIds.begin(), trackSourceIds.end(), sourceId),
+                                   trackSourceIds.end());
+            }
+            if (error) {
+                *error = why;
+            }
+            return true;
+        };
         for (const std::string &sourceId : trackSourceIds) {
             if (stop && stop()) {
                 break;
@@ -218,8 +233,10 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
                 const std::int64_t id = std::stoll(sourceId);
                 std::string guardError;
                 const std::optional<EngineBlobs> damaged = guard.damaged(id, &guardError);
-                if (damaged ? contains(*damaged, EngineBlob::BeatData)
-                            : !engineBlobGuardFailureReadsUnchecked(guardError)) {
+                if (!damaged && locked(sourceId, guardError)) {
+                    return grids;
+                }
+                if (damaged && contains(*damaged, EngineBlob::BeatData)) {
                     if (unreadable) {
                         unreadable->push_back(sourceId);
                     }
@@ -232,7 +249,10 @@ std::map<std::string, std::vector<domain::Beat>> readBeatGrids(const std::string
                         grids.emplace(sourceId, std::move(beats));
                     }
                 }
-            } catch (const std::exception &) {
+            } catch (const std::exception &e) {
+                if (locked(sourceId, e.what())) {
+                    return grids;
+                }
                 // This track's grid cannot be read: it has none here, and
                 // a caller that asks is told it could not be read.
                 if (unreadable) {

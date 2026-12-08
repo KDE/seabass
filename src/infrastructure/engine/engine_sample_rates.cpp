@@ -49,7 +49,10 @@ std::optional<double> rateOf(djinterop::track &track, bool &unreadable)
         if (rate && *rate > 0.0) {
             return rate;
         }
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        if (!engineBlobGuardFailureReadsUnchecked(e.what())) {
+            throw;  // a lock, not this row: the audit could not be made
+        }
         unreadable = true;
     }
     return std::nullopt;
@@ -221,8 +224,13 @@ SampleRateRepair repairSampleRates(const std::string &engineLibraryPath,
             }
             std::string error;
             const std::optional<EngineBlobs> damaged = guard.damaged(entry.trackId, &error);
-            if (damaged ? (*damaged & engine_blobs_for::setSampleRate) != 0
-                        : !engineBlobGuardFailureReadsUnchecked(error)) {
+            if (!damaged && !engineBlobGuardFailureReadsUnchecked(error)) {
+                // A lock is not about this row: the rest would wait it out
+                // one after the other.
+                result.error = "could not write the sample rates: " + error;
+                return result;
+            }
+            if (damaged && (*damaged & engine_blobs_for::setSampleRate) != 0) {
                 result.skipped++;
                 continue;
             }
@@ -238,7 +246,11 @@ SampleRateRepair repairSampleRates(const std::string &engineLibraryPath,
                 }
                 track->set_sample_rate(entry.sampleRateFromFile);
                 result.repaired++;
-            } catch (const std::exception &) {
+            } catch (const std::exception &e) {
+                if (!engineBlobGuardFailureReadsUnchecked(e.what())) {
+                    result.error = std::string("could not write the sample rates: ") + e.what();
+                    return result;
+                }
                 result.skipped++;
             }
         }

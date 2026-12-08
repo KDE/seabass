@@ -133,9 +133,9 @@ public:
 
     void exec(const std::string &sql) const;
 
-    // How long a read-only connection waits for a lock before it gives up
-    // with "database is locked"; the Engine reads wait as long.
-    static constexpr int ReadBusyTimeoutMs = 5000;
+    // How long a connection waits for a lock before it gives up with
+    // "database is locked"; Engine's wait as long.
+    static constexpr int BusyTimeoutMs = 5000;
 
 private:
     const SqlCipherLibrary &m_lib;

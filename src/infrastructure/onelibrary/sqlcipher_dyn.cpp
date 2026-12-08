@@ -422,18 +422,17 @@ SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, b
         }
         throw SqlCipherError("onelibrary: failed to open " + path + ": " + message, code);
     }
-    if (readOnly) {
-        // A read waits for a lock, it does not fail on it. Reads share one
-        // read copy (database_read_copy.hpp), a WAL-mode database: the
-        // first connection to a fresh copy recovers its write-ahead log
-        // under a lock, and a connection that closes takes the file for
-        // itself for a moment. A second read opening in either moment was
-        // refused at once with "database is locked", so two reads after a
-        // save could fail one of them. The call touches no page, so it is
-        // safe before the key is given. A write connection is left as it
-        // was: OneLibraryCueWriter sets a wait where it folds the log.
-        (void)lib.busyTimeout(m_db, ReadBusyTimeoutMs);
-    }
+    // A connection waits for a lock, it does not fail on it. Reads share
+    // one read copy (database_read_copy.hpp), a WAL-mode database: the
+    // first connection to a fresh copy recovers its write-ahead log under
+    // a lock, and a connection that closes takes the file for itself for a
+    // moment. A second read opening in either moment was refused at once
+    // with "database is locked", so two reads after a save could fail one
+    // of them. A write meets the same moments on the stick's own file, and
+    // a save that did was rolled back. The call touches no page, so it is
+    // safe before the key is given. OneLibraryCueWriter sets a shorter
+    // wait where it folds the log.
+    (void)lib.busyTimeout(m_db, BusyTimeoutMs);
 }
 
 SqlCipherDb::~SqlCipherDb()

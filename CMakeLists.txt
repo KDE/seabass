@@ -177,6 +177,15 @@ if(MSVC)
     include_directories(BEFORE third_party/libdjinterop/ext/sqlite-amalgamation)
 endif()
 add_subdirectory(third_party/libdjinterop)
+# Its connections wait for a lock, as Seabass's own do (the header says why).
+set(seabass_djinterop_busy_timeout "${CMAKE_CURRENT_SOURCE_DIR}/src/infrastructure/engine/djinterop_busy_timeout.hpp")
+if(MSVC)
+    target_compile_options(DjInterop PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:/FI\"${seabass_djinterop_busy_timeout}\">")
+else()
+    target_compile_options(DjInterop PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${seabass_djinterop_busy_timeout}\">")
+endif()
 
 # System SQLite3, already required to build libdjinterop (Engine's
 # library format is itself SQLite), so LocalCueStore reuses it rather
@@ -2521,6 +2530,15 @@ endif()
 add_test(NAME engine_track_rows_test COMMAND engine_track_rows_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(engine_track_rows_test PROPERTIES LABELS "integration")
+
+# A write to m.db waits for a read in progress, and fails cleanly on one
+# that stays; so does a read that meets a write.
+add_executable(engine_write_waits_test src/gui/library_catalog_cache.cpp tests/engine_write_waits_test.cpp)
+target_include_directories(engine_write_waits_test PRIVATE src)
+target_link_libraries(engine_write_waits_test PRIVATE seabass_core SQLite::SQLite3 Threads::Threads)
+add_test(NAME engine_write_waits_test COMMAND engine_write_waits_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(engine_write_waits_test PROPERTIES LABELS "integration")
 
 # createEnginePlaylist, renameEnginePlaylist and insertIntoEnginePlaylist
 # over a copy of the fixture's Engine library, every chain walked both
@@ -6462,7 +6480,7 @@ add_test(NAME onelibrary_reader_test COMMAND onelibrary_reader_test)
 
 # Reads of OneLibrary at the same moment all get their rows: a read
 # waits for the first connection to a fresh read copy to set it up
-# (SqlCipherDb::ReadBusyTimeoutMs), it is not refused with "database is
+# (SqlCipherDb::BusyTimeoutMs), it is not refused with "database is
 # locked".
 add_executable(onelibrary_reads_together_test tests/onelibrary_reads_together_test.cpp)
 target_link_libraries(onelibrary_reads_together_test PRIVATE seabass_core_testing Threads::Threads)
@@ -6474,6 +6492,17 @@ endif()
 add_test(NAME onelibrary_reads_together_test COMMAND onelibrary_reads_together_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(onelibrary_reads_together_test PROPERTIES LABELS "integration")
+
+# And a write waits for another connection's write.
+add_executable(onelibrary_write_waits_test tests/onelibrary_write_waits_test.cpp)
+target_link_libraries(onelibrary_write_waits_test PRIVATE seabass_core_testing Threads::Threads ZLIB::ZLIB)
+target_include_directories(onelibrary_write_waits_test PRIVATE src tests)
+if(NOT WIN32)
+    target_link_libraries(onelibrary_write_waits_test PRIVATE ${CMAKE_DL_LIBS})
+endif()
+add_test(NAME onelibrary_write_waits_test COMMAND onelibrary_write_waits_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(onelibrary_write_waits_test PROPERTIES LABELS "integration")
 
 # SQLCipher is loaded for each read and write: 400 times in one process.
 add_executable(sqlcipher_load_again_test tests/sqlcipher_load_again_test.cpp)

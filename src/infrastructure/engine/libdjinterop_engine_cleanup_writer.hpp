@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "application/ports/library_cleanup_writer.hpp"
@@ -24,7 +25,9 @@ namespace seabass::infrastructure::engine
 class LibdjinteropEngineCleanupWriter : public application::LibraryCleanupWriter
 {
 public:
-    explicit LibdjinteropEngineCleanupWriter(std::string engineLibraryPath);
+    // `log` is told what a removal left behind without failing.
+    explicit LibdjinteropEngineCleanupWriter(std::string engineLibraryPath,
+                                             std::function<void(const std::string &)> log = {});
 
     void removeTrackReplacingWith(const std::string &doomedTrackId, const std::string &survivorTrackId) override;
 
@@ -46,6 +49,7 @@ public:
 
 private:
     std::string m_engineLibraryPath;
+    std::function<void(const std::string &)> m_log;
 };
 
 }  // namespace seabass::infrastructure::engine

@@ -93,8 +93,9 @@ void reassignPlaylistMembership(djinterop::playlist pl, const djinterop::track &
 
 }  // namespace
 
-LibdjinteropEngineCleanupWriter::LibdjinteropEngineCleanupWriter(std::string engineLibraryPath)
-    : m_engineLibraryPath(std::move(engineLibraryPath))
+LibdjinteropEngineCleanupWriter::LibdjinteropEngineCleanupWriter(std::string engineLibraryPath,
+                                                                 std::function<void(const std::string &)> log)
+    : m_engineLibraryPath(std::move(engineLibraryPath)), m_log(std::move(log))
 {
 }
 
@@ -155,19 +156,25 @@ void LibdjinteropEngineCleanupWriter::removeTrackReplacingWith(const std::string
     //
     // Done through sqlite directly because libdjinterop exposes no way to
     // reach performance data for a track that has just been deleted.
+    //
+    // The track itself is gone by now, which is what the caller asked for.
+    // A row left behind is untidy, not lost data, and not worth failing the
+    // save for, so a delete that fails is logged with the track and the
+    // save goes on.
     sqlite3 *raw = nullptr;
-    const std::string dbPath = engineDatabaseFile(m_engineLibraryPath);
-    if (dbPath.empty() || sqlite3_open_v2(dbPath.c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
-        sqlite3_close(raw);
-        // The track itself is gone, which is what the caller asked for;
-        // an orphaned row is untidy, not lost data, and is not worth
-        // failing a save that has already written to the stick.
-        return;
-    }
     sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(raw, "DELETE FROM PerformanceData WHERE trackId = ?;", -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, doomedId);
-        sqlite3_step(stmt);
+    const std::string dbPath = engineDatabaseFile(m_engineLibraryPath);
+    bool deleted = false;
+    if (!dbPath.empty() && sqlite3_open_v2(dbPath.c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(raw, 5000);
+        if (sqlite3_prepare_v2(raw, "DELETE FROM PerformanceData WHERE trackId = ?;", -1, &stmt, nullptr) == SQLITE_OK) {
+            sqlite3_bind_int64(stmt, 1, doomedId);
+            deleted = sqlite3_step(stmt) == SQLITE_DONE;
+        }
+    }
+    if (!deleted && m_log) {
+        m_log("engine: removed track id=" + std::to_string(doomedId) + ", but its PerformanceData row may be left: "
+              + (raw ? sqlite3_errmsg(raw) : "no database to open"));
     }
     sqlite3_finalize(stmt);
     sqlite3_close(raw);

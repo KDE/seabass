@@ -72,6 +72,18 @@ std::string colorHex(const djinterop::pad_color &c)
 namespace
 {
 
+// For the handlers below that read on without a field or a row: a lock is
+// not about that one. Every read after it would wait the lock out in turn,
+// and the library would come back with blank rows, which a sync or a backup
+// would take for the truth. So it fails the whole read.
+void failOnLock(const std::exception &e)
+{
+    if (!engineBlobGuardFailureReadsUnchecked(e.what())) {
+        throw std::runtime_error(std::string("the Engine Library is being written right now (") + e.what()
+                                 + "); try again once that has finished");
+    }
+}
+
 // Some individual fields on some tracks (observed: sample_rate() on a
 // track just re-cued on real Denon hardware) throw a decode error from
 // libdjinterop even when the rest of the track, including hot_cues(),
@@ -84,6 +96,7 @@ T safeGet(application::ProgressReporter &progress, int64_t trackId, const char *
     try {
         return fn();
     } catch (const std::exception &e) {
+        failOnLock(e);
         progress.warn("track id=" + std::to_string(trackId) + ": " + fieldName + " unreadable (" + e.what() + ")");
         return fallback;
     }
@@ -140,6 +153,7 @@ djinterop::track_snapshot snapshotFromGetters(application::ProgressReporter &pro
         try {
             read();
         } catch (const std::exception &e) {
+            failOnLock(e);
             progress.warn("track id=" + std::to_string(id) + ": " + name + " unreadable (" + e.what() + ")");
         }
     };
@@ -665,19 +679,32 @@ std::unordered_map<int64_t, std::int64_t> readLastEditTimes(const std::string &d
         return result;
     }
 
+    sqlite3_busy_timeout(db, 5000);
+    const auto fail = [&db] {
+        const std::string why = sqlite3_errmsg(db);
+        sqlite3_close(db);
+        throw std::runtime_error(why);
+    };
     sqlite3_stmt *stmt = nullptr;
     const char *sql = "SELECT id, lastEditTime FROM Track WHERE lastEditTime IS NOT NULL AND lastEditTime > 0";
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+    if (const int prepared = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr); prepared != SQLITE_OK) {
+        if ((prepared & 0xff) == SQLITE_BUSY) {
+            fail();
+        }
         // An older schema without the column: no per-track clock, not an
         // error. Sync falls back to the catalog dates.
         sqlite3_close(db);
         return result;
     }
 
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    int step;
+    while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
         result[sqlite3_column_int64(stmt, 0)] = sqlite3_column_int64(stmt, 1);
     }
     sqlite3_finalize(stmt);
+    if ((step & 0xff) == SQLITE_BUSY) {
+        fail();
+    }
     sqlite3_close(db);
     return result;
 }
@@ -1044,7 +1071,8 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
                 std::optional<double> stored;
                 try {
                     stored = row->sample_rate();
-                } catch (const std::exception &) {
+                } catch (const std::exception &e) {
+                    failOnLock(e);
                     // Unreadable is no rate, as readTracks() takes it.
                 }
                 if (stored && *stored > 0.0) {
@@ -1061,7 +1089,8 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
                 reRead.push_back(track);
             } catch (const application::OperationCancelled &) {
                 throw;
-            } catch (const std::exception &) {
+            } catch (const std::exception &e) {
+                failOnLock(e);  // ends the lookup, with the warning below
                 ++failures;
             }
         }
@@ -1160,6 +1189,7 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
     try {
         snap = row->snapshot();
     } catch (const std::exception &e) {
+        failOnLock(e);
         m_progress->warn("track id=" + trackSourceId + ": read field by field (" + e.what() + ")");
         snap = snapshotFromGetters(*m_progress, *row);
     }
@@ -1236,6 +1266,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
             collectPlaylistMemberships(root, "", playlistsByTrackId);
         }
     } catch (const std::exception &e) {
+        failOnLock(e);
         m_progress->warn(std::string("could not read playlists: ") + e.what());
     }
 
@@ -1253,6 +1284,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
     try {
         lastEditTimeByTrackId = readLastEditTimes(databaseRoot);
     } catch (const std::exception &e) {
+        failOnLock(e);
         m_progress->warn(std::string("could not read track edit times: ") + e.what());
     }
 
@@ -1287,6 +1319,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
             try {
                 snap = tr.snapshot();
             } catch (const std::exception &e) {
+                failOnLock(e);
                 // snapshot() decodes every blob of the row, waveforms
                 // included, and throws for one it cannot (a real stick had
                 // a track with a truncated overview waveform). The track is

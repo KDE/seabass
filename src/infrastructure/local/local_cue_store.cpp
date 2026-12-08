@@ -315,6 +315,7 @@ LocalCueStore::LocalCueStore(std::string path)
         }
     } closeOnThrow{m_db};
 
+    sqlite3_busy_timeout(m_db, 5000);
     exec(m_db, "PRAGMA foreign_keys = ON;");
     exec(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS tracks (

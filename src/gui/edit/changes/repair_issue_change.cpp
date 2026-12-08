@@ -53,7 +53,8 @@ struct RepairWriterContext
             engineCues->setAudioRoot(session.realRoot());
             useSaveLeadIns(ctx, *engineCues, session.realRoot());
             engineCleanup =
-                std::make_unique<infrastructure::engine::LibdjinteropEngineCleanupWriter>(session.writeRoot());
+                std::make_unique<infrastructure::engine::LibdjinteropEngineCleanupWriter>(
+                    session.writeRoot(), [&ctx](const std::string &line) { ctx.log().record("consistency: " + line); });
         } else {
             // The save's one writer for this database -- see the same
             // change in SyncPlanChange for why a private instance is a
