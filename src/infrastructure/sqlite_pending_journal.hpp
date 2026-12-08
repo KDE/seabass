@@ -5,7 +5,9 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -36,6 +38,15 @@ namespace seabass::infrastructure
 // manual check P3 (issue #48): after a pull mid-sync, every page that read
 // OneLibrary failed with "failed to prepare statement ... readonly", the
 // Sync page included, and with it the Undo that would have repaired it.
+
+// How many copies of a database and its journal this process set out to
+// keep, for a test: two within a second share a folder, so the folders do
+// not tell.
+inline std::atomic<std::uint64_t> &pendingJournalCopiesStarted()
+{
+    static std::atomic<std::uint64_t> started{0};
+    return started;
+}
 
 // The first eight bytes of a rollback journal with a live header. A journal
 // SQLite has finished with is deleted, truncated or has this zeroed, and is
@@ -174,6 +185,7 @@ inline PendingJournalRecovery recoverPendingJournal(const std::filesystem::path 
     stamp << std::put_time(&local, "%Y%m%dT%H%M%S");
     const std::filesystem::path keep = safekeepingRoot / pathFromUtf8(stamp.str() + "-" + pathToUtf8(database.filename()));
     std::error_code ec;
+    pendingJournalCopiesStarted().fetch_add(1, std::memory_order_relaxed);
     std::filesystem::create_directories(keep, ec);
     if (!ec) {
         std::filesystem::copy_file(database, keep / database.filename(),

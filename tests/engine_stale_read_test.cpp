@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -44,7 +45,9 @@
 #include "infrastructure/engine/engine_sample_rates.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/sqlite_pending_journal.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -294,6 +297,31 @@ int main(int argc, char **argv)
         }
         check(answered, name + ": read from a library left mid-write: " + error);
         check(journalBeside(dbOf(library)), name + ": from a copy, the stick left as it was");
+    }
+
+    // A journal that cannot be rolled back, as its copy cannot be kept: a
+    // file is in the way. The read says so after one try. The folder's
+    // name is in the error, and is what readTracks() starts over for.
+    {
+        const fs::path library = scratch / "unkept";
+        copyAsPulled(dbOf(source), library);
+        const fs::path home = scratch / "attempt to write a readonly database";
+        fs::create_directories(home);
+        std::ofstream(home / "recovered") << "in the way";
+        paths::setLocalRootOverride(home);
+        const std::uint64_t before = pendingJournalCopiesStarted();
+        std::string error;
+        try {
+            engine::LibdjinteropEngineReader(pathToUtf8(library)).readTracks();
+        } catch (const std::exception &e) {
+            error = e.what();
+        }
+        paths::setLocalRootOverride({});
+        const std::uint64_t tries = pendingJournalCopiesStarted() - before;
+        check(error.find("could not be put back: could not keep a copy") != std::string::npos,
+              "a library left mid-write whose copy cannot be kept: " + error);
+        check(journalBeside(dbOf(library)), "its journal is left alone");
+        check(tries == 1, "and it is tried once: " + std::to_string(tries));
     }
 
     {

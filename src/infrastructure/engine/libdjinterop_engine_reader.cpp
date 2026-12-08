@@ -1237,6 +1237,8 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
 {
     try {
         return readTracksOnce();
+    } catch (const EngineJournalNotRecovered &) {
+        throw;  // a journal that could not be rolled back or checked
     } catch (const std::exception &e) {
         // A read-only connection says this of a journal it takes for a
         // crashed write's. Mostly it is none: m.db was replaced under the

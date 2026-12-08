@@ -282,8 +282,9 @@ private:
 // one with a -journal beside it: a read-only connection cannot read past
 // a hot journal, and one that can write rolls it back. Recovering one on
 // the stick is the readers' own step (recoverEnginePendingJournals(),
-// which keeps a copy first), never a side effect of a read. A database with a rollback journal and nothing
-// beside it is read without a write (#110).
+// which keeps a copy first), never a side effect of a read. A database
+// with a rollback journal and nothing beside it is read without a write
+// (#110).
 inline bool readWritesBeside(const std::filesystem::path &db)
 {
     std::error_code ec;
@@ -303,8 +304,9 @@ inline bool readWritesBeside(const std::filesystem::path &db)
 // rollback journal and nothing beside it: the -wal folded in, a pending
 // journal rolled back, in the copy (sqlite_settle_copy.cpp). Its readers
 // open it read-only (openEngineForReading()), which cannot roll a journal
-// back, and none of them then changes a file the others are reading. Does nothing to an encrypted database (OneLibrary's), whose
-// readers all open it read-only. Throws when it cannot be done.
+// back, and none of them then changes a file the others are reading. Does
+// nothing to an encrypted database (OneLibrary's), whose readers all open
+// it read-only. Throws when it cannot be done.
 void settleReadCopy(const std::filesystem::path &copy);
 
 // What a database on the stick and the files beside it look like, for

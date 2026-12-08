@@ -23,6 +23,13 @@ namespace seabass::infrastructure::engine
 static_assert(SQLITE_READONLY_ROLLBACK == pending_journal_codes::readOnlyRollback);
 static_assert(SQLITE_BUSY == pending_journal_codes::busy && SQLITE_LOCKED == pending_journal_codes::locked);
 
+// What recoverEnginePendingJournals() throws: trying again cannot help.
+class EngineJournalNotRecovered : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // Engine's databases after a stick was pulled mid-save: every one with a
 // hot journal is rolled back before anything reads it, with a copy kept
 // on this computer first. See sqlite_pending_journal.hpp (#48).
@@ -62,18 +69,19 @@ inline std::string recoverEnginePendingJournals(const std::string &engineLibrary
                                   [&openAndRead]() { return openAndRead(SQLITE_OPEN_READONLY); },
                                   [&openAndRead]() { return openAndRead(SQLITE_OPEN_READWRITE); }, busyWait);
         if (recovery.found && !recovery.recovered) {
-            throw std::runtime_error("the Engine Library on this stick was left mid-save (was the stick pulled while "
-                                     "saving?) and " + pathToUtf8(db.filename()) + " could not be put back: "
-                                     + recovery.error
-                                     + ". If the stick is mounted read-only, repair it in Library Health first.");
+            throw EngineJournalNotRecovered("the Engine Library on this stick was left mid-save (was the stick pulled "
+                                            "while saving?) and " + pathToUtf8(db.filename())
+                                            + " could not be put back: " + recovery.error
+                                            + ". If the stick is mounted read-only, repair it in Library Health first.");
         }
         if (recovery.busy) {
             if (busy.empty()) {
                 busy = pathToUtf8(db.filename());
             }
         } else if (!recovery.found && !recovery.error.empty()) {
-            throw std::runtime_error("the Engine Library on this stick has an unfinished save beside "
-                                     + pathToUtf8(db.filename()) + " that could not be checked: " + recovery.error);
+            throw EngineJournalNotRecovered("the Engine Library on this stick has an unfinished save beside "
+                                            + pathToUtf8(db.filename()) + " that could not be checked: "
+                                            + recovery.error);
         }
         if (recovery.recovered) {
             std::cerr << "engine: rolled back an unfinished save in " << pathToUtf8(db)
