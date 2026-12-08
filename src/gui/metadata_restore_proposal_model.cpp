@@ -148,10 +148,12 @@ QString padsNote(const MetadataRestoreProposal &proposal)
         while (decimals < 2 && cuePlaceText(pad.rekordbox, decimals) == cuePlaceText(pad.engine, decimals)) {
             ++decimals;
         }
+        const QString from = !pad.fromRekordbox ? QStringLiteral("the backup")
+            : proposal.rekordboxHas(pad.rekordbox) ? QStringLiteral("rekordbox")
+                                                   : QStringLiteral("the backup of rekordbox");
         pads << QStringLiteral("Pad %1: %2 in %3, %4 in Engine.")
                     .arg(pad.rekordbox.hotCueNumber)
-                    .arg(cuePlaceText(pad.rekordbox, decimals), pad.fromRekordbox ? QStringLiteral("rekordbox") : QStringLiteral("the backup"),
-                         cuePlaceText(pad.engine, decimals));
+                    .arg(cuePlaceText(pad.rekordbox, decimals), from, cuePlaceText(pad.engine, decimals));
     }
     return pads.join(QLatin1Char(' '));
 }

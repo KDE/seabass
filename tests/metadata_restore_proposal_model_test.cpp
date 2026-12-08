@@ -322,7 +322,7 @@ int main(int argc, char **argv)
     // The places of a pad in question: a loop is called one, and times
     // that look equal get as many decimals as they need.
     {
-        const auto note = [](double backupMs, double engineMs, bool loop) {
+        const auto note = [](double backupMs, double engineMs, bool loop, bool known = false, bool rekordboxHasIt = false) {
             seabass::domain::MetadataRestoreProposal proposal;
             proposal.cuesOffered = true;
             proposal.cuesToleranceMs = 10.0;
@@ -331,11 +331,19 @@ int main(int argc, char **argv)
             cue.hotCueNumber = 3;
             cue.positionMs = backupMs;
             proposal.cues = {cue};
+            if (known) {
+                proposal.engineCues = {cue};  // so the other is rekordbox's
+            }
+            const seabass::domain::CuePoint rekordbox = cue;
             cue.positionMs = engineMs;
             cue.isLoop = loop;
             cue.loopEndMs = loop ? engineMs + 4000.0 : 0.0;
             proposal.stickTrack.catalogRows = {{"engine", "1"}};
             proposal.stickTrack.catalogRows[0].cues = {cue};
+            if (rekordboxHasIt) {
+                proposal.stickTrack.catalogRows.push_back({"rekordbox", "2"});
+                proposal.stickTrack.catalogRows[1].cues = {rekordbox};
+            }
             RestoreProposalListModel model;
             model.setProposals({proposal});
             const int role = model.roleNames().key("padsNote");
@@ -346,6 +354,8 @@ int main(int argc, char **argv)
         assert(note(10600.0, 70000.0, false) == "Pad 3: 0:11 in the backup, 1:10 in Engine.");
         assert(note(10600.0, 70000.0, true) == "Pad 3: 0:11 in the backup, loop at 1:10 in Engine.");
         assert(note(10600.0, 10800.0, false) == "Pad 3: 0:10.6 in the backup, 0:10.8 in Engine.");
+        assert(note(10600.0, 70000.0, false, true) == "Pad 3: 0:11 in the backup of rekordbox, 1:10 in Engine.");
+        assert(note(10600.0, 70000.0, false, true, true) == "Pad 3: 0:11 in rekordbox, 1:10 in Engine.");
         assert(note(59980.0, 60010.0, false) == "Pad 3: 0:59.98 in the backup, 1:00.01 in Engine.");
     }
 

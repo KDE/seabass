@@ -185,6 +185,7 @@ struct MetadataRestoreProposal
     // where there is room. A restore never takes away, moves or shortens a
     // cue but for the backup's on that pad, which cuesReplaced() tells of, or
     // by that answer (#280, #282). From Engine only with rekordbox's same one.
+    // What Engine lacks on a pad stays out where rekordbox keeps another there.
     std::vector<CuePoint> cuesFor(const std::string &format, const std::string &sourceId = {}) const;
     // Whether the offer is for `row` and changes it.
     bool takesCues(const CatalogRowRef &row) const;
@@ -197,10 +198,11 @@ struct MetadataRestoreProposal
     std::vector<CuePoint> cuesReplaced() const;
 
     // A pad that Engine, on the stick or else in the backup, has elsewhere
-    // than the backup's `cues`, where nothing says that rekordbox went along
-    // (#282). Seabass never picks: no cues are written until `answer`. The
-    // two places are the choice: one goes to every library, and only
-    // `engine` leaves Engine for it.
+    // than the backup's `cues`, or than rekordbox now where rekordbox's is
+    // not the backup's; not where a rekordbox library has Engine's (#282).
+    // Seabass never picks: no cues are written until `answer`. The two places
+    // are the choice: one goes to every library, and only `engine` leaves
+    // Engine for it.
     struct PadDifference
     {
         CuePoint rekordbox;  // what rekordbox has there now, else the backup's
