@@ -77,6 +77,26 @@ private:
     const WaitForOpenFiles *m_outer;
 };
 
+// While one lives, what this thread replaces, moves or removes puts the
+// stick back as it was.
+class PuttingBack
+{
+public:
+    PuttingBack();
+    ~PuttingBack();
+    PuttingBack(const PuttingBack &) = delete;
+    PuttingBack &operator=(const PuttingBack &) = delete;
+
+private:
+    bool m_outer;
+};
+bool puttingBackOnThisThread();
+
+// Called by retryWhileOpen() with the file it is about to move or remove,
+// and again while that is open: Seabass's own player lets go of it. Must
+// not wait. Set before any thread writes.
+std::function<void(const std::string &path)> &letGoOfFile();
+
 // After a write or an attempt above returned false on this thread: whether
 // that was because of another program, which had the file open to the end
 // or changed it while Seabass waited.

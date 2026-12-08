@@ -957,10 +957,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             spare.push_back(backup.id.toStdString());
         }
     }
+    const bool undoing = m_savingUndo;
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
                                            waitedForStick, waitOver, stickIdentity, heldBefore, speedRoot,
-                                           speedLabel, spare, notice]() {
+                                           speedLabel, spare, notice, undoing]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -1028,8 +1029,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 }
                 return std::string();
             };
-            wait.onFileHeld = [notice, stickName](const std::string &file) {
+            wait.onFileHeld = [notice, stickName, undoing](const std::string &file) {
                 notice(file.empty() ? QString()
+                       : undoing    ? QStringLiteral("Another program has %1 on %2 open. Undo carries on as soon as that "
+                                                     "program lets go. Nothing has been written yet.")
+                                       .arg(QString::fromStdString(file), stickName)
                                     : QStringLiteral("Another program has %1 on %2 open. Seabass saves as soon as that "
                                                      "program lets go. Nothing has been written yet, and Cancel keeps "
                                                      "your changes.")
@@ -1108,7 +1112,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                    + (reads.stickCameBack() ? " was changed elsewhere while Seabass waited for it to come back ("
                                                             : " was changed by another program while Seabass waited for it (")
                                    + names.join(QStringLiteral(", "))
-                                   + "). Nothing was changed. Open the stick again to see what is on it now.";
+                                   + "). Seabass wrote nothing. Open the stick again to see what is on it now.";
                     return result;
                 }
             }
@@ -1135,7 +1139,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 [&](const std::string &file) {
                     const auto now = std::chrono::steady_clock::now();
                     since = since.value_or(now);
-                    const bool puttingBack = ctx.puttingBack();
+                    const bool puttingBack = infrastructure::puttingBackOnThisThread();
                     if (reads.interrupted() || (!puttingBack && cancel.cancelled())) {
                         return false;
                     }
@@ -1147,9 +1151,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                                     "and waits for that program. Do not remove the stick. If you "
                                                     "close Seabass now, Undo Last Save is offered next time.")
                                          .arg(name, stickName)
-                                   : QStringLiteral("Another program has %1 open. Seabass carries on as soon as that "
-                                                    "program lets go. Do not remove %2.")
-                                         .arg(name, stickName),
+                                   : QStringLiteral("Another program has %1 open. %2 carries on as soon as that "
+                                                    "program lets go. Do not remove %3.")
+                                         .arg(name, undoing ? QStringLiteral("Undo") : QStringLiteral("Seabass"), stickName),
                                puttingBack);
                     }
                     return true;
@@ -1264,6 +1268,11 @@ void LibraryEditSession::onSaveFinished()
     m_changes.erase(std::remove_if(m_changes.begin(), m_changes.end(),
                                    [&](const auto &c) { return applied.count(c->id()) > 0; }),
                     m_changes.end());
+    if (m_savingUndo) {
+        // One that was cancelled or failed is offered again, by its
+        // button: it is no edit left to save or discard.
+        m_changes.clear();
+    }
     clearOwnerIfClean();
 
     // The worker tells the catalog cache what it wrote unless it stopped

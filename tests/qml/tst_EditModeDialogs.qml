@@ -172,6 +172,7 @@ TestCase {
         session.waitingToPutBack = true;
         compare(warning.text, session.writeNotice);
         compare(cancel.enabled, false, "going back cannot be cancelled");
+        compare(cancel.text, "Putting back...");
         tryVerify(() => cancel.mapToItem(null, 0, 0).y >= warning.mapToItem(null, 0, warning.height).y, 5000,
                   "Cancel stays under it");
         session.writeNotice = "";

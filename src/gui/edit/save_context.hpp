@@ -396,8 +396,6 @@ public:
     // loop when a change failed, or when a finish hook's commit did.
     void markSaveFailed() { m_saveFailed = true; }
     bool saveFailed() const { return m_saveFailed; }
-    // Files are being put back right now (rollBackChange(), rollBackSave()).
-    bool puttingBack() const { return m_puttingBack; }
     // Closes every writer, then puts every file this save wrote back as it
     // was before the save: the copy the first change to protect it took. A
     // scratch copy is not among them; it never reached the stick, or, when
@@ -716,7 +714,6 @@ private:
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;
     bool m_noteStands = false;
-    bool m_puttingBack = false;
     // The .seabass-stale files setAsideMixedSidecars() made in this save,
     // removed again once rollBackSave() has put everything back.
     std::vector<std::string> m_setAsideThisSave;

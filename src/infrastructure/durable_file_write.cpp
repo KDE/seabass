@@ -7,6 +7,7 @@
 #if defined(__APPLE__)
 #include <sys/mount.h>
 #endif
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -432,6 +433,7 @@ thread_local const WaitForOpenFiles *waitForOpenFiles = nullptr;
 enum class Refused { No, FileOpen, FileChanged };
 
 thread_local bool mayWait = true;
+thread_local bool puttingBack = false;
 thread_local Refused refused = Refused::No;
 
 }  // namespace
@@ -575,8 +577,8 @@ bool fileIsHeldOpen(const std::string &path)
     // Shared with nobody, so refused while anybody has it open. A folder, a
     // file this user may not read and one that is not there give another
     // error.
-    HANDLE h = CreateFileW(pathFromUtf8(path).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
-                           nullptr);
+    HANDLE h = CreateFileW(longPathSafe(pathFromUtf8(path)).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
         return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
@@ -588,7 +590,32 @@ bool fileIsHeldOpen(const std::string &path)
 
 bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt)
 {
-    return tryWhileOpen({pathFromUtf8(path)}, attempt, true);
+    const auto askOwnPlayer = [&path] {
+        if (letGoOfFile()) {
+            letGoOfFile()(path);
+        }
+        return true;
+    };
+    askOwnPlayer();
+    return tryWhileOpen({pathFromUtf8(path)}, attempt, true, askOwnPlayer);
+}
+
+PuttingBack::PuttingBack() : m_outer(std::exchange(puttingBack, true)) {}
+
+PuttingBack::~PuttingBack()
+{
+    puttingBack = m_outer;
+}
+
+bool puttingBackOnThisThread()
+{
+    return puttingBack;
+}
+
+std::function<void(const std::string &path)> &letGoOfFile()
+{
+    static std::function<void(const std::string &)> hook;
+    return hook;
 }
 
 bool lastReplaceFoundFileOpen()

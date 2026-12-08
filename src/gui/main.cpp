@@ -17,6 +17,7 @@
 
 #include "application/prefetch_registry.hpp"
 #include "gui/async_request.hpp"
+#include "gui/stick_events.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_backup/backup_artwork_lookup.hpp"
@@ -153,6 +154,9 @@ int main(int argc, char **argv)
     // otherwise falls back to its own non-native one (#222).
     QApplication app(argc, argv);
     seabass::infrastructure::neverWaitOnThisThread();
+    seabass::infrastructure::letGoOfFile() = [](const std::string &path) {
+        seabass::gui::StickEvents::instance().announceFileGoing(QString::fromStdString(path));
+    };
     // A save waits for the reads of a stick's databases, and they for it.
     seabass::infrastructure::stickReadHold() = [](const std::string &database) {
         using seabass::application::CancellationToken;

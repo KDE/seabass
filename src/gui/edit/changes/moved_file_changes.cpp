@@ -24,6 +24,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/cleanup/stick_containment.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -318,11 +319,14 @@ ChangeOutcome RelocateMovedFileChange::apply(SaveContext &ctx)
     // Noted before the move (see SaveContext::noteMoved), so Undo and a
     // failed save know to move it back.
     ctx.noteMoved(m_file.filePath, m_finding.expectedPath, label);
-    fs::rename(from, to, ec);
-    if (ec) {
-        return ChangeOutcome::failure(QStringLiteral("Could not move %1 to %2: %3")
+    if (!infrastructure::retryWhileOpen(m_file.filePath, [&] {
+            fs::rename(from, to, ec);
+            return !ec;
+        })) {
+        return ChangeOutcome::failure(QStringLiteral("Could not move %1 to %2%3: %4")
                                           .arg(QString::fromStdString(m_file.filePath),
                                                QString::fromStdString(m_finding.expectedPath),
+                                               QString::fromStdString(infrastructure::lastReplaceNote()),
                                                QString::fromStdString(ec.message())));
     }
     ctx.log().record(label + ": moved " + m_file.filePath + " back to " + m_finding.expectedPath + " (\""

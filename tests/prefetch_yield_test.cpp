@@ -801,7 +801,7 @@ int main(int argc, char **argv)
                       << summary.value("written").toInt() << "\n";
         }
         assert(error.contains(QStringLiteral("USB Stick E was changed elsewhere while Seabass waited")));
-        assert(error.contains(QStringLiteral("m.db")) && error.contains(QStringLiteral("Nothing was changed.")));
+        assert(error.contains(QStringLiteral("m.db")) && error.contains(QStringLiteral("Seabass wrote nothing.")));
         assert(summary.value("written").toInt() == 0 && stand.events.count("replace") == 0);
         assert(session->pendingCount() == 1);
         stand.release();

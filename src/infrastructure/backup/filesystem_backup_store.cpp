@@ -1498,6 +1498,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     }
     if (!restored && !made.empty()) {
         std::vector<std::string> stuck;
+        const PuttingBack now;
         for (auto it = made.rbegin(); it != made.rend(); ++it) {
             std::error_code backEc;
             if (!retryWhileOpen(pathToUtf8((*it)->from), [&] {

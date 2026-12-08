@@ -30,6 +30,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -59,6 +60,7 @@
 #include "gui/mpris_service.hpp"
 #endif
 #include "gui/playback_controller.hpp"
+#include "gui/stick_events.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -728,6 +730,18 @@ int main(int argc, char **argv)
                     QStringLiteral("gone"), QStringLiteral("gone"), QString(), QVariantList{});
         assert(player.hasTrack());
         assert(!player.errorMessage().isEmpty());
+        // A save is about to remove or move a file: the player lets go of
+        // it, and only of that one (#271).
+        const auto going = [](const std::filesystem::path &file) {
+            std::thread([&file] {
+                seabass::gui::StickEvents::instance().announceFileGoing(QString::fromStdString(seabass::pathToUtf8(file)));
+            }).join();
+            QCoreApplication::processEvents();
+        };
+        going(cache / "Contents/other.mp3");
+        assert(player.hasTrack());
+        going(cache / "Contents/nope.mp3");
+        assert(!player.hasTrack());
         std::cout << "case 7 (missing archive entry reports not available) OK\n";
     }
 

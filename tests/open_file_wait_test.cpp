@@ -234,6 +234,7 @@ int main(int argc, char **argv)
     write(db, "theirs, and longer");
     other.close();
     ended([&] { return error().find("changed by another program") != std::string::npos
+                  && error().find("Seabass wrote nothing") != std::string::npos
               && read(db) == "theirs, and longer"; }, "changed meanwhile, nothing is written");
 
     write(db, "before");
@@ -288,6 +289,104 @@ int main(int argc, char **argv)
             again->undoLastSave();
             check(waitUntil([&] { return undone.count() == 1; }) && read(db) == "before", "which puts m.db back");
         }
+    }
+    // An Undo. Its sentences are its own, and one that is cancelled is
+    // offered again, not left behind as a change to save.
+    const fs::path pdb = pioneer / "rekordbox" / "export.pdb";
+    const auto openedAgain = [&](EditSessionRegistry &in) {
+        return in.openSession(QStringLiteral("lib-271"), QStringLiteral("E"), pathToQString(pioneer), pathToQString(engine));
+    };
+    const auto saved = [&](const fs::path &file) {
+        return std::make_unique<ScriptedChange>("test:" + pathToQString(file), pathToUtf8(file), [file] {
+            write(file, "after");
+            return ChangeOutcome::success();
+        });
+    };
+    write(db, "before");
+    write(pdb, "before");
+    session->discard();
+    start(saved(db), saved(pdb));
+    ended([&] { return error().empty() && session->canUndo(); }, "both libraries saved");
+    other.open();
+    finished.clear();
+    session->undoLastSave();
+    check(noticeSays("Undo carries on") && session->writeNotice().contains("Nothing has been written yet")
+              && !session->writeNotice().contains("Cancel"),
+          "an undo waits in its own words");
+    session->cancelWrite();
+    ended([&] { return !session->dirty() && session->canUndo() && read(db) == "after"; }, "cancelled, it is offered again");
+    other.close();
+
+    // Halfway: one library is back, the other open. Cancel, with the first
+    // one open now as it goes forward again, and Seabass closed.
+    {
+        std::atomic<bool> both{false};
+        auto hook = std::exchange(infrastructure::fileIsOpenForTesting(), [&](const std::string &path) {
+            const bool isDb = path == dbName;
+            if (!isDb && path != pathToUtf8(pdb)) {
+                return false;
+            }
+            return both || read(isDb ? pdb : db) == "before";
+        });
+        finished.clear();
+        session->undoLastSave();
+        check(waitUntil([&] { return session->writeNotice().contains("Undo carries on"); }), "an undo waits halfway");
+        both = true;
+        session->cancelWrite();
+        check(waitUntil([&] { return session->waitingToPutBack(); }), "cancelled, it waits to go back");
+        check(registry.onlyWaitingToPutBack(), "the window may be closed");
+        {
+            LibraryEditSession *second = registry.openSession(QStringLiteral("lib-2"), QStringLiteral("F"), pathToQString(scratch / "two" / "PIONEER"));
+            check(second->stage(std::make_unique<ScriptedChange>("test:two", "", [] { return ChangeOutcome::success(); }))
+                      && !registry.onlyWaitingToPutBack(),
+                  "not with unsaved changes for another stick");
+            second->discard();
+        }
+        PrefetchRegistry::instance().beginShutdown();
+        ended([&] { return read(db) != read(pdb); }, "closed, the stick is half undone");
+        infrastructure::fileIsOpenForTesting() = hook;
+        PrefetchRegistry::instance().resetForTesting();
+        EditSessionRegistry next(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks3"));
+        LibraryEditSession *again = openedAgain(next);
+        check(again->canUndo() && again->interruptedSave(), "the undo is offered next time");
+        QSignalSpy undone(again, &LibraryEditSession::saveFinished);
+        again->undoLastSave();
+        check(waitUntil([&] { return undone.count() == 1; }) && read(db) == "before" && read(pdb) == "before",
+              "which puts both libraries back");
+        EditSessionRegistry last(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks4"));
+        check(!openedAgain(last)->canUndo(), "and is then no longer offered");
+    }
+
+    // The file an undo removes is in Seabass's own player, which lets go.
+    {
+        const fs::path song = stick / "Contents" / "song.mp3";
+        struct Import : ScriptedChange
+        {
+            using ScriptedChange::ScriptedChange;
+            std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override
+            {
+                auto targets = ScriptedChange::filesToBackup(ctx);
+                targets[0].removeOnRestoreIfAbsent = true;
+                return targets;
+            }
+        };
+        start(std::make_unique<Import>("test:import", pathToUtf8(song), [song] {
+            write(song, "audio");
+            return ChangeOutcome::success();
+        }));
+        ended([&] { return error().empty() && fs::exists(song); }, "imported");
+        OtherProgram player(song);
+        player.open();
+        std::atomic<int> asked{0};
+        infrastructure::letGoOfFile() = [&](const std::string &path) {
+            if (path == pathToUtf8(song) && ++asked == 3) {
+                player.close();
+            }
+        };
+        finished.clear();
+        session->undoLastSave();
+        ended([&] { return error().empty() && !fs::exists(song); }, "the player lets go, and the undo removes the file");
+        infrastructure::letGoOfFile() = nullptr;
     }
     std::cout << (failures == 0 ? "all passed\n" : "FAILED\n");
     return failures == 0 ? 0 : 1;

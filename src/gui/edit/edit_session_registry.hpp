@@ -116,7 +116,8 @@ public:
                                                              const QString &stickLabel = QString());
     Q_INVOKABLE bool hasSession(const QString &libraryId) const;
     // Whether every write running now only waits for another program, to
-    // put a stick back as it was: the window may be closed then.
+    // put a stick back as it was, and no other stick has unsaved changes:
+    // the window may be closed then.
     Q_INVOKABLE bool onlyWaitingToPutBack() const;
 
     // The last save's undo, kept per library once its session is dropped

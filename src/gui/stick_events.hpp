@@ -42,7 +42,12 @@ public:
     // listens.
     void announceStickContentsChanged(const QString &stickRoot) { emit stickContentsChanged(stickRoot); }
 
+    // A save or an undo is about to move or remove this file, or waits
+    // to: the player lets go of it (#271). From any thread.
+    void announceFileGoing(const QString &path) { emit fileGoing(path); }
+
 signals:
+    void fileGoing(const QString &path);
     void stickGone(const QString &mountPoint);
     // Any stick: whether it is the one that went is for the listener.
     void stickBack(const QString &mountPoint);

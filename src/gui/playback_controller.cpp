@@ -27,7 +27,9 @@
 #include <QVariantMap>
 
 #include "beat_grid_display.hpp"
+#include "application/path_key.hpp"
 #include "domain/beat_grid.hpp"
+#include "gui/stick_events.hpp"
 #if defined(Q_OS_LINUX)
 #include "mpris_service.hpp"
 #endif
@@ -234,7 +236,15 @@ struct PlaybackController::LandedExtract
     ExtractDecode decode = ExtractDecode::Decodes;
 };
 
-PlaybackController::PlaybackController(QObject *parent) : QObject(parent) {}
+PlaybackController::PlaybackController(QObject *parent) : QObject(parent)
+{
+    connect(&StickEvents::instance(), &StickEvents::fileGoing, this, [this](const QString &path) {
+        if (m_hasTrack && !m_currentFilePath.isEmpty()
+            && application::samePath(m_currentFilePath.toStdString(), path.toStdString())) {
+            stop();
+        }
+    });
+}
 
 PlaybackController::~PlaybackController()
 {

@@ -46,7 +46,8 @@ SeabassDialog {
     footer: DialogButtonBox {
         Button {
             objectName: "cancelButton"
-            text: dialog.hasSession && dialog.session.cancelRequested ? "Stopping after the current item..." : "Cancel"
+            text: dialog.hasSession && dialog.session.waitingToPutBack === true ? "Putting back..."
+                : dialog.hasSession && dialog.session.cancelRequested ? "Stopping after the current item..." : "Cancel"
             enabled: dialog.hasSession && !dialog.session.cancelRequested && dialog.session.waitingToPutBack !== true
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: dialog.session.cancelWrite()
