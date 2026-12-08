@@ -22,7 +22,10 @@
 #include <iostream>
 #include <string>
 
+#include <vector>
+
 #include "application/find_stick_archive.hpp"
+#include "domain/library_fingerprint.hpp"
 #include "application/use_cases/backup_stick.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
@@ -30,10 +33,30 @@
 
 using namespace seabass;
 using namespace seabass::application;
+using seabass::domain::fingerprintLibrary;
+using seabass::domain::Track;
 namespace fs = std::filesystem;
 
 namespace
 {
+
+std::vector<Track> libraryOf(int seed)
+{
+    std::vector<Track> tracks;
+    for (int i = 0; i < 20; ++i) {
+        Track track;
+        track.title = "Track " + std::to_string(i + seed * 1000);
+        track.artist = "Artist";
+        track.durationSeconds = 200.0 + i;
+        tracks.push_back(track);
+    }
+    return tracks;
+}
+
+std::string legacyLibrary()
+{
+    return seabass::domain::fingerprintLibrary(libraryOf(1)).serialize();
+}
 
 fs::path makeStick(const fs::path &root, const std::string &name)
 {
@@ -47,13 +70,16 @@ fs::path makeStick(const fs::path &root, const std::string &name)
 // is asked for. The point of the check is that the FILE NAME and the
 // stick it belongs to have come apart, so a fake would prove nothing.
 fs::path backUp(const fs::path &stick, const fs::path &archivePath, const std::string &identifier,
-                const std::string &label)
+                const std::string &label, const std::string &fingerprint = {})
 {
     BackupStickOptions options;
     options.stickRoot = stick;
     options.archivePath = archivePath;
     options.stickIdentifier = identifier;
     options.stickLabel = label;
+    if (!fingerprint.empty()) {
+        options.readLibraryFingerprint = [fingerprint] { return fingerprint; };
+    }
     const BackupStickOutcome outcome = BackupStick::execute(options);
     assert(outcome.status == BackupOutcomeStatus::Complete);
     return archivePath;
@@ -151,7 +177,7 @@ void aBackupThatMayBeAnotherSticksIsNotTaken(const fs::path &root)
 void theLegacyBackupIsUpdatedInPlace(const fs::path &root)
 {
     const fs::path stick = makeStick(root, "space");
-    const fs::path archive = backUp(stick, root / "Stick 1.zip", "Stick 1-1000", "Stick 1");
+    const fs::path archive = backUp(stick, root / "Stick 1.zip", "Stick 1-1000", "Stick 1", legacyLibrary());
     std::ofstream(stick / "Contents" / "b.mp3", std::ios::binary) << std::string(4096, 'b');
 
     BackupStickOptions options;
@@ -160,14 +186,23 @@ void theLegacyBackupIsUpdatedInPlace(const fs::path &root)
     options.stickIdentifier = "ABCD-1234";
     options.legacyStickIdentifier = "Stick 1-1000";
     options.stickLabel = "Stick 1";
+    // The legacy identifier alone cannot vouch for it (#243): the library
+    // does. The same collection, as at the first backup.
+    options.readLibraryFingerprint = [] { return legacyLibrary(); };
     const BackupPreview preview = BackupStick::preview(options);
     std::cout << "  preview says another stick: " << (preview.identifierMismatch ? "yes" : "no") << "\n";
     assert(!preview.identifierMismatch);
-    // But not when it was found by its identifier, under any file name.
-    options.currentIdentifierOnly = true;
-    assert(BackupStick::execute(options).status == BackupOutcomeStatus::Failed);
-    assert(BackupStick::preview(options).previousIdentifier == "Stick 1-1000");
-    options.currentIdentifierOnly = false;
+    // Under any other file name too, and another collection under neither.
+    options.laterName = true;
+    assert(!BackupStick::preview(options).identifierMismatch);
+    for (const bool later : {true, false}) {
+        BackupStickOptions different = options;
+        different.laterName = later;
+        different.readLibraryFingerprint = [] { return fingerprintLibrary(libraryOf(2)).serialize(); };
+        assert(BackupStick::execute(different).status == BackupOutcomeStatus::Failed);
+        assert(BackupStick::preview(options).previousIdentifier == "Stick 1-1000");
+    }
+    options.laterName = false;
     const BackupStickOutcome outcome = BackupStick::execute(options);
     std::cout << "  update: " << outcome.message << "\n";
     assert(outcome.status == BackupOutcomeStatus::Complete);
@@ -178,8 +213,37 @@ void theLegacyBackupIsUpdatedInPlace(const fs::path &root)
     other.stickRoot = makeStick(root, "stranger");
     other.stickIdentifier = "EEEE-0000";
     other.legacyStickIdentifier = "Stick 1-2000";
+    other.readLibraryFingerprint = [] { return fingerprintLibrary(libraryOf(2)).serialize(); };
     assert(BackupStick::preview(other).identifierMismatch);
     assert(BackupStick::execute(other).status != BackupOutcomeStatus::Complete);
+}
+
+// Label and size only: another stick can have both, so the library finds
+// the stick's own backup under another file name.
+void labelAndSizeFindItByTheLibrary(const fs::path &root)
+{
+    const fs::path dir = root / "backups";
+    fs::create_directories(dir);
+    const std::string theirs = fingerprintLibrary(libraryOf(2)).serialize();
+    const fs::path other = backUp(makeStick(root, "other"), dir / "A.zip", "Stick 1-1000", "Stick 1", theirs);
+    const auto run = [&] {
+        BackupStickOptions options;
+        options.stickRoot = root / "stick-mine";
+        options.archivePath = dir / "Stick 1.zip";
+        options.stickIdentifier = "Stick 1-1000";
+        options.stickLabel = "Stick 1";
+        options.readLibraryFingerprint = [] { return legacyLibrary(); };
+        return options;
+    };
+    fs::path possible;
+    assert(findStickArchive(dir, "Stick 1-1000", "Stick 1", {}, &possible).empty());
+    assert(possible == other);
+    BackupStickOptions options = run();
+    assert(!takeCertainArchive(options) && options.archivePath == dir / "Stick 1.zip");
+
+    const fs::path mine = backUp(makeStick(root, "mine"), dir / "Gig.zip", "Stick 1-1000", "Stick 1", legacyLibrary());
+    options = run();
+    assert(takeCertainArchive(options) && options.archivePath == mine);
 }
 
 }  // namespace
@@ -200,6 +264,7 @@ int main()
         {"an empty or missing folder is not an error", anEmptyOrMissingFolderIsNotAnError},
         {"a backup that may be another stick's is not taken", aBackupThatMayBeAnotherSticksIsNotTaken},
         {"the legacy backup is updated in place", theLegacyBackupIsUpdatedInPlace},
+        {"label and size: found by the library", labelAndSizeFindItByTheLibrary},
     };
     for (const Case &c : cases) {
         const fs::path here = scratch / c.name;

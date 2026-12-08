@@ -133,4 +133,12 @@ struct FingerprintSimilarity
 
 FingerprintSimilarity compareFingerprints(const LibraryFingerprint &a, const LibraryFingerprint &b);
 
+// The same collection of tracks, whatever the cues say: what the advice and
+// the backup both count as one stick's library.
+inline bool isSameCollection(FingerprintSimilarity::Verdict verdict)
+{
+    return verdict == FingerprintSimilarity::Verdict::Same
+           || verdict == FingerprintSimilarity::Verdict::SameCollectionDifferentState;
+}
+
 }  // namespace seabass::domain

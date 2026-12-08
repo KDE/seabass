@@ -7,9 +7,22 @@
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <string_view>
 
 namespace seabass::infrastructure::system
 {
+
+// Whether a stick identifier is the fallback, "<label>-<size in bytes>",
+// for a stick with this label: not a volume's own, and shared by any two
+// sticks of one kind with one name.
+inline bool isFallbackStickIdentifier(std::string_view identifier, std::string_view stickLabel)
+{
+    if (identifier.size() < stickLabel.size() + 2 || identifier.substr(0, stickLabel.size()) != stickLabel
+        || identifier[stickLabel.size()] != '-') {
+        return false;
+    }
+    return identifier.substr(stickLabel.size() + 1).find_first_not_of("0123456789") == std::string_view::npos;
+}
 
 // Best-effort hardware facts about a mounted stick, resolved from its
 // mount point alone (the GUI only ever has stick root paths, never a raw

@@ -60,8 +60,7 @@ struct Candidate
 
 bool verdictIsSame(FingerprintSimilarity::Verdict verdict)
 {
-    return verdict == FingerprintSimilarity::Verdict::Same
-           || verdict == FingerprintSimilarity::Verdict::SameCollectionDifferentState;
+    return domain::isSameCollection(verdict);
 }
 
 // The backup whose content matches best: a plain "same" beats "same

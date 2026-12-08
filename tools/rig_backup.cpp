@@ -187,6 +187,14 @@ int main(int argc, char **argv)
         const auto hardware = infrastructure::system::readStickHardwareInfo(pathToUtf8(root), options.stickLabel);
         options.stickIdentifier = hardware.stickIdentifier;
         options.legacyStickIdentifier = hardware.legacyStickIdentifier;
+        // The backup takes this itself once the copy is done -- see
+        // BackupStickOptions::readLibraryFingerprint -- so the header
+        // describes what the archive holds. The preview asks it too when
+        // the identifiers do not say whose backup the archive is.
+        options.readLibraryFingerprint = [&root]() -> std::string {
+            const auto fingerprint = rig::fingerprintStick(root);
+            return fingerprint ? fingerprint->serialize() : std::string();
+        };
         std::cout << "stick " << options.stickLabel << " (" << options.stickIdentifier << ") -> " << pathToUtf8(archive)
                   << "\n";
 
@@ -242,13 +250,6 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        // The backup takes this itself once the copy is done -- see
-        // BackupStickOptions::readLibraryFingerprint -- so the header
-        // describes what the archive holds.
-        options.readLibraryFingerprint = [&root]() -> std::string {
-            const auto fingerprint = rig::fingerprintStick(root);
-            return fingerprint ? fingerprint->serialize() : std::string();
-        };
         options.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
         int lastPhase = -1;
         int lastPercent = -1;

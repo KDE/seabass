@@ -4379,6 +4379,23 @@ if(TARGET seabass_edit)
     set_tests_properties(stick_backup_name_test PROPERTIES
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+    # The same through both pages with a readable library: whose backup it is
+    # when only label and size are known (#243).
+    add_executable(stick_backup_same_library_test
+        src/gui/clone_stick_controller.cpp
+        src/gui/stick_backup_controller.cpp
+        src/gui/backup_changelog_text.cpp
+        src/gui/library_fingerprint_reader.cpp
+        src/gui/sleep_inhibitor.cpp
+        tests/stick_backup_same_library_test.cpp
+    )
+    target_include_directories(stick_backup_same_library_test PRIVATE src tests)
+    target_link_libraries(stick_backup_same_library_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Gui)
+    add_test(NAME stick_backup_same_library_test
+        COMMAND stick_backup_same_library_test ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    set_tests_properties(stick_backup_same_library_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     # Full Stick Backup with the stick exchanged for one of the same name, or
     # pulled, while the page looks and as Back Up Now is pressed (#249).
     add_executable(stick_backup_swapped_test
@@ -6337,6 +6354,11 @@ add_executable(find_stick_archive_test tests/find_stick_archive_test.cpp)
 target_include_directories(find_stick_archive_test PRIVATE src)
 target_link_libraries(find_stick_archive_test PRIVATE seabass_core)
 add_test(NAME find_stick_archive_test COMMAND find_stick_archive_test)
+
+add_executable(backup_same_collection_test tests/backup_same_collection_test.cpp)
+target_include_directories(backup_same_collection_test PRIVATE src)
+target_link_libraries(backup_same_collection_test PRIVATE seabass_core)
+add_test(NAME backup_same_collection_test COMMAND backup_same_collection_test)
 
 # Issue #1: My Tag names in an exportExt.pdb. Needs the source dir for
 # tests/fixtures/exportExt.pdb, which tools/anonymize_export_ext produces

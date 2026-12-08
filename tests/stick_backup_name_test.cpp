@@ -140,6 +140,15 @@ int main(int argc, char **argv)
     }
     const QByteArray thirdSha = sha(third);
 
+    // A volume with an identifier of its own: the library here cannot be
+    // read, so without one every run would be beside the last (#243,
+    // stick_backup_same_library_test).
+    auto hardware = seabass::infrastructure::system::readStickHardwareInfo(seabass::pathToUtf8(stick), "MYSTICK");
+    hardware.stickIdentifier = "ABCD-1234";
+    hardware.legacyStickIdentifier = "MYSTICK-1000";
+    StickBackupController::setStickReaderForTesting([hardware](const QString &) { return hardware; });
+    seabass::gui::CloneStickController::setStickReaderForTesting([hardware](const QString &) { return hardware; });
+
     StickBackupController controller;
     int previews = 0;
     QObject::connect(&controller, &StickBackupController::previewChanged, [&previews] { ++previews; });
@@ -439,19 +448,15 @@ int main(int argc, char **argv)
 
     // ---- the usual backup refused: no other one is taken instead, here or for a clone ----
     {
-        const auto hardware = seabass::infrastructure::system::readStickHardwareInfo(seabass::pathToUtf8(stick), "MYSTICK");
         struct Beside
         {
             const char *what;
             std::string identifier;
         };
-        // Not every system has a legacy identifier for a scratch folder;
-        // without one the third is only shaped like it.
         const Beside others[] = {
             {"this stick's", hardware.stickIdentifier},
             {"the same label, no identifier", ""},
-            {"the legacy identifier",
-             hardware.legacyStickIdentifier.empty() ? "MYSTICK-1000" : hardware.legacyStickIdentifier},
+            {"the legacy identifier", hardware.legacyStickIdentifier},
         };
         const fs::path dir = scratch / "Refused";
         const fs::path usual = dir / "MYSTICK.zip";
@@ -615,16 +620,8 @@ int main(int argc, char **argv)
 
     // ---- only a backup that is certainly this stick's is updated or renamed (#243) ----
     {
-        auto hardware = seabass::infrastructure::system::readStickHardwareInfo(seabass::pathToUtf8(stick), "MYSTICK");
         const std::string mine = hardware.stickIdentifier;
-        // Linux has no legacy identifier for a scratch folder: the page and
-        // a clone are given one.
-        if (hardware.legacyStickIdentifier.empty()) {
-            hardware.legacyStickIdentifier = "MYSTICK-1000";
-        }
         const std::string legacy = hardware.legacyStickIdentifier;
-        StickBackupController::setStickReaderForTesting([hardware](const QString &) { return hardware; });
-        seabass::gui::CloneStickController::setStickReaderForTesting([hardware](const QString &) { return hardware; });
         const fs::path dir = scratch / "Certain";
         const fs::path usual = dir / "MYSTICK.zip";
         const fs::path moved = dir / "moved.zip";
@@ -718,22 +715,22 @@ int main(int argc, char **argv)
                    what + ", another file name: a clone leaves it alone");
             fs::remove_all(dir, ec);
 
-            // This stick's own old backup under the usual file name: updated
-            // as ever. Only then is it called after its name, or the next
-            // visit would not know it.
+            // An old backup under the usual file name, with no stored library
+            // fingerprint: the identifiers cannot vouch for it and the
+            // library cannot either, so it may be another stick's. It is not
+            // updated and not renamed; this stick gets "MYSTICK (2).zip".
+            // (That the same collection IS updated is
+            // backup_same_collection_test; the library here is not readable.)
             make(stick, usual, identifier, "GIG");
             writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
             {
+                const QByteArray usualSha = sha(usual);
                 const auto v = visit();
-                expect(fs::exists(usual) && !fs::exists(named), what + ", the usual file name: not renamed yet");
-                expect(v->page.sinceLastBackup().value("added").toLongLong() == 1, what + ", the usual file name: an update");
-            }
-            {
-                const auto v = visit();
-                expect(v->page.lastBackup().value("exists").toBool(), what + ", the usual file name: still found a visit later");
+                expect(fs::exists(usual) && !fs::exists(named) && endsWith(v->page.archivePath(), "MYSTICK (2).zip"),
+                       what + ", the usual file name: not renamed, a second backup is offered");
                 backUp(*v);
-                expect(identifierOf(named) == mine && archives() == 1,
-                       what + ", the usual file name: updated, and then called after its name");
+                expect(sha(usual) == usualSha && identifierOf(dir / "MYSTICK (2).zip") == mine && archives() == 2,
+                       what + ", the usual file name: not updated, this stick has its own");
             }
             fs::remove(stick / "Contents" / "new.mp3");
             fs::remove_all(dir, ec);
@@ -772,8 +769,10 @@ int main(int argc, char **argv)
             make(stick, usual, identifier, "GIG");
             writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
             visit();
-            expect(clone() && archives() == 1 && identifierOf(usual) == mine,
-                   what + ", the usual file name: a clone updates it, also after a visit to this page");
+            const QByteArray beforeSecondClone = sha(usual);
+            clone();
+            expect(archives() == 1 && sha(usual) == beforeSecondClone,
+                   what + ", the usual file name: a clone leaves it alone, library not readable");
             fs::remove(stick / "Contents" / "new.mp3");
             fs::remove_all(dir, ec);
         }
@@ -890,10 +889,14 @@ int main(int argc, char **argv)
         make(stick, usual, legacy, "MYSTICK");
         writeFile(stick / "Contents" / "new.mp3", std::string(5'000, 'n'));
         {
+            // No stored fingerprint and no readable library here (#243): the
+            // legacy identifier alone does not make it this stick's.
+            const QByteArray legacySha = sha(usual);
             const auto v = visit(false);
             backUp(*v);
-            expect(identifierOf(usual) == mine && archives() == 1 && v->page.errorMessage().isEmpty(),
-                   "started at once: this stick's old backup is updated");
+            expect(sha(usual) == legacySha && identifierOf(usual) == legacy && archives() == 1
+                       && !v->page.errorMessage().isEmpty(),
+                   "started at once: an old backup that only the legacy identifier names is not updated");
         }
         fs::remove(stick / "Contents" / "new.mp3");
         fs::remove_all(dir, ec);

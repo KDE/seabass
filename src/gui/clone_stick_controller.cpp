@@ -207,7 +207,9 @@ void CloneStickController::refreshPreview(bool restart)
     // request for the same thing must not start another.
     CloneStickOptions options = baseOptions();
     const QString key = m_archivePath + QLatin1Char('\n') + m_sourceRoot + QLatin1Char('\n') + m_targetRoot;
-    AsyncRequest<std::shared_ptr<PreviewResult>>::Work work = [options, root = m_sourceRoot, label = m_sourceLabel](
+    AsyncRequest<std::shared_ptr<PreviewResult>>::Work work = [options, root = m_sourceRoot, label = m_sourceLabel,
+                                                                rekordboxPath = m_sourceRekordboxPath,
+                                                                enginePath = m_sourceEnginePath](
                                                                   application::CancellationToken cancel) mutable {
         // Nothing to read for a preview nobody waits for any more, and
         // the source walk inside stops on the same token.
@@ -217,12 +219,12 @@ void CloneStickController::refreshPreview(bool restart)
         auto result = std::make_shared<PreviewResult>();
         result->blockedBy = QString::fromStdString(infrastructure::system::conflictingDjSoftwareName());
         cancel.throwIfCancelled();
-        // Only to find the archive: the preview itself goes without.
-        application::BackupStickOptions identified = options.backup;
-        identified.stickIdentifier = readSourceStick(root, label).stickIdentifier;
-        if (application::takeCertainArchive(identified)) {
-            options.backup.archivePath = identified.archivePath;
-        }
+        // As the run does it, so the page says what the run will do.
+        const auto sourceHardware = readSourceStick(root, label);
+        options.backup.stickIdentifier = sourceHardware.stickIdentifier;
+        options.backup.legacyStickIdentifier = sourceHardware.legacyStickIdentifier;
+        options.backup.readLibraryIdentity = libraryIdentityReader(rekordboxPath, enginePath, false, cancel);
+        application::takeCertainArchive(options.backup);
         result->archivePath = pathToQString(options.backup.archivePath);
         cancel.throwIfCancelled();
         result->preview = CloneStick::preview(options);
@@ -424,6 +426,8 @@ void CloneStickController::start(bool exact)
         const auto sourceHardware = readSourceStick(sourceRoot, sourceLabel);
         options.backup.stickIdentifier = sourceHardware.stickIdentifier;
         options.backup.legacyStickIdentifier = sourceHardware.legacyStickIdentifier;
+        options.backup.cancel = options.cancel;
+        options.backup.readLibraryIdentity = libraryIdentityReader(rekordboxPath, enginePath, true, options.cancel);
         application::takeCertainArchive(options.backup);
         options.backup.stickStillThere = [sourceRoot, sourceLabel, identifier = sourceHardware.stickIdentifier] {
             return readSourceStick(sourceRoot, sourceLabel).stickIdentifier == identifier;

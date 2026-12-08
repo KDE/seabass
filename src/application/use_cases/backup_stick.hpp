@@ -57,7 +57,7 @@ struct BackupStickOptions
     bool archiveHeldByCaller = false;   // preview(): by a PendingBackup of its own, so not "in use"
     std::string stickIdentifier;
     // StickHardwareInfo::legacyStickIdentifier: an archive recorded under
-    // it is this stick's, and an update records stickIdentifier instead.
+    // it may be this stick's; the library decides (identifiersDecide).
     std::string legacyStickIdentifier;
     // Whether the stick at stickRoot is still the one stickIdentifier was
     // read from, asked after the walk and again after the reading. A
@@ -67,10 +67,11 @@ struct BackupStickOptions
     // With that answer "no": whether another stick is certainly there, not
     // one that is gone or cannot be identified. Unset: never.
     std::function<bool()> anotherStickThere;
-    // For an archive whose file name does not say it is this stick's: one
-    // found by its identifier, or "<label> (2).zip" and on. It is another
-    // stick's unless it has stickIdentifier, not the legacy one or none.
-    bool currentIdentifierOnly = false;
+    // The archive is not the plain "<label>.zip" but "<label> (2).zip" and
+    // on, or one found under another name. There, when neither identifiers
+    // nor fingerprints can tell, equal identifiers (or none at all) and the
+    // same files make it this stick's, or every run would start another.
+    bool laterName = false;
     std::string stickLabel;
     // How to read the library's content identity, as
     // domain::LibraryFingerprint::serialize(). Called by the backup ITSELF
@@ -91,6 +92,10 @@ struct BackupStickOptions
     // exactly the gap this closes: the cache answers for the catalogs as
     // they were, the archive holds them as they are.
     std::function<std::string()> readLibraryFingerprint;
+    // The same, read before anything is written, to decide whose backup the
+    // archive is when the identifiers cannot. May answer from what it read
+    // earlier in the same run. Unset: readLibraryFingerprint is asked.
+    std::function<std::string()> readLibraryIdentity;
     // The stick is mounted read-only, i.e. damaged: the run still reads
     // everything it can, and the archive is marked as an emergency copy.
     bool sourceReadOnly = false;
@@ -131,8 +136,16 @@ struct BackupStickOptions
     std::uint64_t freeSpaceMarginBytes = 64u << 20;
 };
 
+// Whether a backup recorded with this identifier and label is the stick's:
+// true or false only when both have a volume identifier of their own.
+// Label and size (fallbackIdentifier) are shared by any two sticks of one
+// kind, so they decide nothing: nullopt, and the libraries do (#243).
+std::optional<bool> identifiersDecide(const BackupStickOptions &options, const std::string &storedIdentifier,
+                                      const std::string &storedLabel);
+
 // What a backup run would do, computed from a stat-only walk -- the
-// "since last backup" line in the UI. Never reads file contents.
+// "since last backup" line in the UI. Reads no file contents, except the
+// catalogs when the identifiers do not decide whose backup it is.
 struct BackupPreview
 {
     bool archiveExists = false;
@@ -148,6 +161,7 @@ struct BackupPreview
     // is not known either: never an identifierMismatch.
     bool stickNotRead = false;
     bool identifierMismatch = false;  // same archive name, different stick
+    std::string anotherSticksMessage;  // with identifierMismatch: what execute() would say
 
     std::size_t entriesOnStick = 0;
     std::uint64_t stickBytes = 0;
@@ -272,6 +286,9 @@ public:
                                 CancellationToken cancel = CancellationToken::none(),
                                 const std::function<void(std::uint64_t bytesDone, std::uint64_t bytesTotal)> &onProgress = {});
 
+    // Whether the archive at options.archivePath is this stick's, as
+    // execute() decides it. False as well when it cannot be read.
+    static bool holdsThisStick(const BackupStickOptions &options);
     static BackupPreview preview(const BackupStickOptions &options,
                                  ProgressReporter &reporter = NullProgressReporter::instance());
 

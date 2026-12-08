@@ -536,8 +536,8 @@ Page {
                             label: "NAME TAKEN"
                             badgeColor: Theme.warnIcon
                             tooltipText: "\"" + root.controller.nameCollidedWith + "\" already has a backup under "
-                                + "this name, so this stick is being backed up under a new one. That stick's "
-                                + "backup is untouched."
+                                + "this name, so this stick is being backed up under a new one. The other "
+                                + "backup stays as it is."
                         }
                         Item { Layout.fillWidth: true }
                     }

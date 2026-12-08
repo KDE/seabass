@@ -74,6 +74,10 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     return restore;
 }
 
+// A clone takes no typed name, so there is no other name to offer: the file
+// has to make way.
+constexpr const char *MakeWay = " Give that file another name in the backup folder, then clone again.";
+
 }  // namespace
 
 CloneStickPreview CloneStick::preview(const CloneStickOptions &options)
@@ -97,6 +101,10 @@ CloneStickPreview CloneStick::preview(const CloneStickOptions &options)
     preview.backup = BackupStick::preview(backupOptionsFor(options));
     if (!preview.backup.error.empty()) {
         preview.error = preview.backup.error;
+        return preview;
+    }
+    if (preview.backup.identifierMismatch) {
+        preview.error = preview.backup.anotherSticksMessage + MakeWay;
         return preview;
     }
     preview.sourceBytes = preview.backup.stickBytes;
@@ -149,11 +157,8 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         }
     }
     if (backup.anotherSticksBackup) {
-        // A clone takes no typed name, so there is no other name to offer:
-        // the file has to make way.
         outcome.status = CloneStickOutcome::Status::Refused;
-        outcome.message = backup.message
-            + " Give that file another name in the backup folder, then clone again. The target was not touched.";
+        outcome.message = backup.message + MakeWay + " The target was not touched.";
         return outcome;
     }
     outcome.backupStatus = backup.status;

@@ -7,6 +7,7 @@
 #include <exception>
 #include <string_view>
 #include <utility>
+#include <memory>
 #include <vector>
 
 #include "domain/track.hpp"
@@ -99,6 +100,19 @@ std::optional<domain::LibraryFingerprint> readLibraryFingerprintUncached(const Q
         }
     }
     return readLibraryFingerprint(rekordboxPath, enginePath, FingerprintPass::Cues, std::move(cancel));
+}
+
+std::function<std::string()> libraryIdentityReader(const QString &rekordboxPath, const QString &enginePath, bool fresh,
+                                                   application::CancellationToken cancel)
+{
+    return [rekordboxPath, enginePath, fresh, cancel, known = std::make_shared<std::optional<std::string>>()] {
+        if (!*known) {
+            const auto fingerprint = fresh ? readLibraryFingerprintUncached(rekordboxPath, enginePath, cancel)
+                                           : readLibraryFingerprint(rekordboxPath, enginePath, FingerprintPass::Cues, cancel);
+            *known = fingerprint ? fingerprint->serialize() : std::string();
+        }
+        return **known;
+    };
 }
 
 }  // namespace seabass::gui

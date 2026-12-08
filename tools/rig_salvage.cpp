@@ -66,6 +66,12 @@ int backup(const fs::path &root, const fs::path &archive)
     const auto hardware = infrastructure::system::readStickHardwareInfo(rootUtf8, options.stickLabel);
     options.stickIdentifier = hardware.stickIdentifier;
     options.legacyStickIdentifier = hardware.legacyStickIdentifier;
+    // As the app: it decides whose backup an existing archive is, and is
+    // stored with the copy.
+    options.readLibraryFingerprint = [&root]() -> std::string {
+        const auto fingerprint = rig::fingerprintStick(root);
+        return fingerprint ? fingerprint->serialize() : std::string();
+    };
     options.sourceReadOnly = readOnly;
     options.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
 

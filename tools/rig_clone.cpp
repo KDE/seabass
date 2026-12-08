@@ -166,6 +166,13 @@ int main(int argc, char **argv)
             infrastructure::system::readStickHardwareInfo(pathToUtf8(source), options.backup.stickLabel);
         options.backup.stickIdentifier = hardware.stickIdentifier;
         options.backup.legacyStickIdentifier = hardware.legacyStickIdentifier;
+        // Read when the copy is done, and before it when the identifiers do
+        // not say whose backup the archive is: see
+        // BackupStickOptions::readLibraryFingerprint.
+        options.backup.readLibraryFingerprint = [&source]() -> std::string {
+            const auto fingerprint = rig::fingerprintStick(source);
+            return fingerprint ? fingerprint->serialize() : std::string();
+        };
         options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
         options.targetRoot = target;
         options.targetLabel = rig::stickLabelFor(target);
@@ -208,13 +215,6 @@ int main(int argc, char **argv)
             std::cout << "RIG RESULT: FAIL\n";
             return 1;
         }
-
-        // Read when the copy is done, not now: see
-        // BackupStickOptions::readLibraryFingerprint.
-        options.backup.readLibraryFingerprint = [&source]() -> std::string {
-            const auto fingerprint = rig::fingerprintStick(source);
-            return fingerprint ? fingerprint->serialize() : std::string();
-        };
 
         const TreeSnapshot before = cancelAtPercent > 0 ? snapshot(target) : TreeSnapshot{};
         application::CancellationToken cancel;

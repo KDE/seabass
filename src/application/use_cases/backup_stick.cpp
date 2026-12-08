@@ -7,11 +7,13 @@
 #include "application/path_key.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/archive_refusal.hpp"
+#include "domain/library_fingerprint.hpp"
 
 #include <algorithm>
 #include <ctime>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <thread>
@@ -21,6 +23,7 @@
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/system/stick_hardware_info.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
 #include "infrastructure/stick_backup/archive_stats.hpp"
@@ -653,18 +656,94 @@ bool stickStillThere(const BackupStickOptions &options)
 
 constexpr const char *StickNotRead = "The stick could not be read, so the backup was not changed.";
 
-// Both sides name a stick and they differ. The legacy identifier is this
-// stick's too, unless currentIdentifierOnly: see BackupStickOptions.
+// How much of a backup, in bytes, must be on the stick at the same path and
+// size for the files to say it is this stick's.
+constexpr double SameFilesShare = 0.9;
+
+bool hasOwnIdentifier(const std::string &identifier, const std::string &label)
+{
+    return !identifier.empty() && !infrastructure::system::isFallbackStickIdentifier(identifier, label);
+}
+
+// Whether the libraries are the same collection, as the advice decides it
+// (advise_stick_backup.cpp): also when the cues differ. nullopt: there is
+// no stored fingerprint, the library cannot be read now, or it is too small
+// to tell.
+std::optional<bool> librariesDecide(const BackupStickOptions &options, const BackupManifest &manifest)
+{
+    const std::optional<domain::LibraryFingerprint> stored = domain::LibraryFingerprint::parse(manifest.libraryFingerprint);
+    const auto &read = options.readLibraryIdentity ? options.readLibraryIdentity : options.readLibraryFingerprint;
+    if (!stored || !read) {
+        return std::nullopt;
+    }
+    std::string text;
+    try {
+        text = read();
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+    const std::optional<domain::LibraryFingerprint> live = domain::LibraryFingerprint::parse(text);
+    if (!live) {
+        return std::nullopt;
+    }
+    const auto verdict = domain::compareFingerprints(*live, *stored).verdict;
+    if (verdict == domain::FingerprintSimilarity::Verdict::Unknown) {
+        return std::nullopt;
+    }
+    return domain::isSameCollection(verdict);
+}
+
+// By bytes, so the music counts and the small files every stick has do not.
+bool sameFilesOnStick(const BackupStickOptions &options, const BackupManifest &manifest)
+{
+    std::uint64_t stored = 0;
+    std::uint64_t onStick = 0;
+    for (const ManifestRow &row : manifest.rows) {
+        if (row.kind != ManifestRow::Kind::File) {
+            continue;
+        }
+        if (options.cancel.cancelled()) {
+            return false;
+        }
+        stored += row.size;
+        std::error_code ec;
+        const std::uint64_t size = fs::file_size(options.stickRoot / pathFromUtf8(row.path), ec);
+        if (!ec && size == row.size) {
+            onStick += size;
+        }
+    }
+    return stored > 0 && static_cast<double>(onStick) >= SameFilesShare * static_cast<double>(stored);
+}
+
+// The identifiers first, then the libraries, then, for a backup that has
+// this stick's label and size, the files. Not for a whole backup with the
+// plain name and no stored fingerprint: that one gets a "(2)" beside it. A
+// first backup that was stopped and kept has none yet, and goes on. Unsure
+// is another stick's: wrongly saying "another" costs one more backup, wrongly saying
+// "same" drops another stick's files (#243).
 bool belongsToAnotherStick(const BackupStickOptions &options, const BackupManifest &manifest)
 {
-    if (options.currentIdentifierOnly) {
-        return manifest.stickIdentifier != options.stickIdentifier;
+    if (const auto same = identifiersDecide(options, manifest.stickIdentifier, manifest.stickLabel)) {
+        return !*same;
     }
-    if (options.stickIdentifier.empty() || manifest.stickIdentifier.empty()) {
-        return false;
+    if (const auto same = librariesDecide(options, manifest)) {
+        return !*same;
     }
-    return manifest.stickIdentifier != options.stickIdentifier
-           && manifest.stickIdentifier != options.legacyStickIdentifier;
+    const std::string &stored = manifest.stickIdentifier;
+    const bool agree = stored.empty() ? options.laterName && options.stickIdentifier.empty()
+                                      : stored == options.stickIdentifier || stored == options.legacyStickIdentifier;
+    const bool whole = manifest.status == BackupStatus::Complete || manifest.wholeLibraryFrom().has_value();
+    const bool filesMaySpeak = options.laterName || !manifest.libraryFingerprint.empty() || !whole;
+    return !agree || !filesMaySpeak || !sameFilesOnStick(options, manifest);
+}
+
+std::string anotherSticksMessage(const BackupStickOptions &options, const BackupManifest &manifest)
+{
+    const bool certain = identifiersDecide(options, manifest.stickIdentifier, manifest.stickLabel).has_value();
+    return pathToUtf8(options.archivePath.filename())
+        + (certain ? " is the backup of another stick (" + manifest.stickLabel + ")"
+                   : std::string(" may be the backup of another stick"))
+        + ", so it was not updated.";
 }
 
 }  // namespace
@@ -1033,6 +1112,27 @@ namespace
 // label, and there is always another button.
 }  // namespace
 
+std::optional<bool> identifiersDecide(const BackupStickOptions &options, const std::string &storedIdentifier,
+                                      const std::string &storedLabel)
+{
+    if (!hasOwnIdentifier(options.stickIdentifier, options.stickLabel)) {
+        return std::nullopt;
+    }
+    if (storedIdentifier == options.stickIdentifier) {
+        return true;
+    }
+    if (!hasOwnIdentifier(storedIdentifier, storedLabel) || storedIdentifier == options.legacyStickIdentifier) {
+        return std::nullopt;
+    }
+    return false;
+}
+
+bool BackupStick::holdsThisStick(const BackupStickOptions &options)
+{
+    OpenedArchive opened;
+    return opened.open(options, false) && opened.manifest && !belongsToAnotherStick(options, *opened.manifest);
+}
+
 BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressReporter &reporter)
 {
     BackupPreview preview;
@@ -1062,6 +1162,9 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
         preview.previousLabel = opened.manifest->stickLabel;
         preview.previousUserName = opened.manifest->userName;
         preview.identifierMismatch = belongsToAnotherStick(options, *opened.manifest);
+        if (preview.identifierMismatch) {
+            preview.anotherSticksMessage = anotherSticksMessage(options, *opened.manifest);
+        }
         preview.archiveBytes = opened.readable().size();
         preview.deadBytes = deadSpace(*opened.reader).deadBytes;
     }
@@ -1133,21 +1236,6 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         return outcome;
     }
     impl->firstBackup = !opened.existedBefore;
-    // The archive is chosen by label, and two sticks can share one. An
-    // update from a different stick would diff the newcomer against the
-    // archive and record every file of the original as removed, which is
-    // the original's backup gone. Refuse; preview flags the same thing.
-    if (opened.manifest && belongsToAnotherStick(options, *opened.manifest)) {
-        const std::string &recorded = opened.manifest->stickIdentifier;
-        const bool certain = !recorded.empty() && recorded != options.legacyStickIdentifier;
-        outcome.anotherSticksBackup = true;
-        outcome.message = pathToUtf8(options.archivePath.filename())
-            + (certain ? " is the backup of another stick (" + opened.manifest->stickLabel + ")"
-                       : std::string(" may be the backup of another stick"))
-            + ", so it was not updated.";
-        return outcome;
-    }
-
     BackupProgress progress;
     auto report = [&](BackupProgress::Phase phase) {
         progress.phase = phase;
@@ -1155,7 +1243,30 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             options.onProgress(progress);
         }
     };
+    // Before the question below, which may read the stick's library.
     report(BackupProgress::Phase::Scanning);
+    // The archive is chosen by label, and two sticks can share one. An
+    // update from a different stick would diff the newcomer against the
+    // archive and record every file of the original as removed, which is
+    // the original's backup gone. Refuse; preview flags the same thing.
+    if (opened.manifest && belongsToAnotherStick(options, *opened.manifest)) {
+        // Not so when the library went unread because the run was stopped
+        // or the stick went.
+        const bool certain =
+            identifiersDecide(options, opened.manifest->stickIdentifier, opened.manifest->stickLabel).has_value();
+        const bool there = certain || stickStillThere(options);
+        if (!certain && options.cancel.cancelled()) {
+            outcome.status = BackupOutcomeStatus::Cancelled;
+            outcome.message = "Cancelled. The backup was not changed.";
+        } else if (!there) {
+            outcome.message = StickNotRead;
+        } else {
+            outcome.anotherSticksBackup = true;
+            outcome.message = anotherSticksMessage(options, *opened.manifest);
+        }
+        return outcome;
+    }
+
     reporter.start("Scanning stick", 0);
     RunPlan plan = planRun(options, opened);
     reporter.finish();
@@ -1224,7 +1335,14 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // previous generation.
     std::vector<CentralEntry> carriedEntries;
     BackupManifest &manifest = impl->manifest;
+    // A stick whose identifier could not be read keeps the one the archive
+    // has: neither nothing nor label and size replaces a volume's own.
     manifest.stickIdentifier = options.stickIdentifier;
+    if (opened.manifest && !hasOwnIdentifier(options.stickIdentifier, options.stickLabel)
+        && (options.stickIdentifier.empty()
+            || hasOwnIdentifier(opened.manifest->stickIdentifier, opened.manifest->stickLabel))) {
+        manifest.stickIdentifier = opened.manifest->stickIdentifier;
+    }
     manifest.stickLabel = options.stickLabel;
     // Starts as whatever the previous generation recorded. A run that
     // completes replaces it further down, once the files are captured; a
@@ -1650,11 +1768,11 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // generation's, set when the manifest was built: a half-copied stick
     // has no library identity of its own to record.
     //
-    // Failure is not fatal and not silent. The fingerprint is an
-    // advisory number -- it decides what the advisor says, never what is
-    // written -- so a backup that copied every byte must not be thrown
-    // away because a catalog would not parse. It leaves the previous
-    // value and says so in the outcome.
+    // Failure is not fatal and not silent: a backup that copied every
+    // byte must not be thrown away because a catalog would not parse. It
+    // leaves the previous value and says so in the outcome. Without one
+    // the next run may start a new backup instead of updating this one
+    // (belongsToAnotherStick).
     if (status == BackupStatus::Complete && options.readLibraryFingerprint) {
         try {
             if (const std::string fresh = options.readLibraryFingerprint(); !fresh.empty()) {

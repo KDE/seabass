@@ -6,7 +6,9 @@
 
 #include <QString>
 
+#include <functional>
 #include <optional>
+#include <string>
 
 #include "application/ports/cancellation_token.hpp"
 #include "domain/library_fingerprint.hpp"
@@ -74,5 +76,11 @@ std::optional<domain::LibraryFingerprint> fingerprintAfterCuesPass(const std::op
 std::optional<domain::LibraryFingerprint> readLibraryFingerprintUncached(
     const QString &rekordboxPath, const QString &enginePath,
     application::CancellationToken cancel = application::CancellationToken::none());
+
+// For BackupStickOptions::readLibraryIdentity: reads once, when first asked,
+// and gives that answer from then on. `fresh` for a run, which writes: around
+// the cache. A preview takes what the cache has.
+std::function<std::string()> libraryIdentityReader(const QString &rekordboxPath, const QString &enginePath, bool fresh,
+                                                   application::CancellationToken cancel);
 
 }  // namespace seabass::gui
