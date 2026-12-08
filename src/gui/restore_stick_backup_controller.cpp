@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/async_request.hpp"
+#include "gui/backup_status_map.hpp"
 
 #include "application/prefetch_registry.hpp"
 #include "gui/backup_changelog_text.hpp"
@@ -234,7 +235,7 @@ void RestoreStickBackupController::refreshKnownBackups()
             map["error"] = QString::fromStdString(d.error);
             map["label"] = QString::fromStdString(d.stickLabel);
             map["identifier"] = QString::fromStdString(d.stickIdentifier);
-            map["status"] = QString::fromUtf8(std::string(infrastructure::stick_backup::toString(d.status)).c_str());
+            setBackupStatus(map, d.status, d.wholeLibraryFrom);
             map["createdAt"] = QDateTime::fromSecsSinceEpoch(d.createdAtUnix).toString(Qt::ISODate);
             map["entries"] = static_cast<qlonglong>(d.entries);
             map["bytes"] = static_cast<qlonglong>(d.archiveBytes);
@@ -379,7 +380,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         info["error"] = QString::fromStdString(p.error);
         info["label"] = QString::fromStdString(p.stickLabel);
         info["identifier"] = QString::fromStdString(p.stickIdentifier);
-        info["status"] = QString::fromUtf8(std::string(infrastructure::stick_backup::toString(p.status)).c_str());
+        setBackupStatus(info, p.status, p.wholeLibraryFrom);
         info["createdAt"] = QDateTime::fromSecsSinceEpoch(p.createdAtUnix).toString(Qt::ISODate);
         info["entries"] = static_cast<qlonglong>(p.entries);
         info["bytes"] = static_cast<qlonglong>(p.bytes);

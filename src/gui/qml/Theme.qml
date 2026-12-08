@@ -215,6 +215,14 @@ QtObject {
     // ---- Number formatting shared by pages that talk about sizes and
     // durations (stick backup, statistics). Binary units, one decimal
     // above bytes: "23.4 GiB". ----
+    // A backup whose last update did not finish, with the library from
+    // before it still whole (status "update-unfinished").
+    function unfinishedUpdateText(libraryFrom) {
+        return "The last update was not finished. This backup holds your library "
+            + (libraryFrom ? "from " + new Date(libraryFrom).toLocaleString(Qt.locale(), "d MMM yyyy, HH:mm") + "."
+                           : "as it was before that.");
+    }
+
     // A full stick backup is picked by its file, so that is what a list
     // calls it: "SHAKEDOWN_8.zip" reads "SHAKEDOWN_8". The stick label in
     // its manifest is shown beside it only when it differs -- a copy

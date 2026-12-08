@@ -102,6 +102,18 @@ TestCase {
         grabImage(page).save(screenshotDir + "/" + name + ".png");
     }
 
+    // Its library is whole, so it is not called incomplete.
+    function test_anUnfinishedUpdateNamesItsLibrary() {
+        const controller = makeController();
+        const backups = controller.backups;
+        backups[1].status = "update-unfinished";
+        backups[1].libraryFrom = "2026-11-30T21:14:00";
+        controller.backups = backups;
+        const status = findChild(row(makePage(controller, {}), 1), "backupStatus");
+        compare(status.visible, true);
+        verify(status.text.indexOf("The last update was not finished. This backup holds your library from 30 ") === 0, status.text);
+    }
+
     function test_rowsSayWhatEachBackupIs() {
         // The page holds its own copy of a plain-object controller, so
         // what it did is read back from page.controller.

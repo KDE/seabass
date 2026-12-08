@@ -394,6 +394,20 @@ std::optional<BackupManifest> BackupManifest::parse(std::string_view text, std::
     return manifest;
 }
 
+std::optional<std::int64_t> BackupManifest::wholeLibraryFrom() const
+{
+    if (status != BackupStatus::PartialSkipped || generations.empty()
+        || generations.back().status != BackupStatus::PartialCancelled) {
+        return std::nullopt;
+    }
+    for (auto it = generations.rbegin(); it != generations.rend(); ++it) {
+        if (it->status == BackupStatus::Complete) {
+            return it->createdAtUnix;
+        }
+    }
+    return 0;
+}
+
 const ManifestRow *BackupManifest::findRow(std::string_view path) const
 {
     for (const ManifestRow &row : rows) {

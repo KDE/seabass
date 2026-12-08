@@ -97,6 +97,7 @@ Page {
     function statusBadge(status) {
         switch (status) {
         case "complete": return {label: "VERIFIED", color: Theme.good, tip: "Every entry was checked against its checksum when this backup was written."};
+        case "update-unfinished": return {label: "NOT UP TO DATE", color: Theme.textMuted, tip: Theme.unfinishedUpdateText(root.lastBackup.libraryFrom)};
         case "partial-cancelled": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "The last backup was cancelled and kept; the next run continues from there."};
         case "partial-conflict": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "The database was not captured: Engine DJ or rekordbox was running, or the database kept changing."};
         case "partial-db-too-large": return {label: "INCOMPLETE", color: Theme.warnIcon, tip: "The Engine database is too large for Seabass to back up safely; back it up by hand."};

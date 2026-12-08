@@ -211,6 +211,16 @@ struct BackupManifest
     static std::optional<BackupManifest> parse(std::string_view text, std::string *error = nullptr);
 
     const ManifestRow *findRow(std::string_view path) const;
+
+    // The last update did not finish, and the library of the last complete
+    // run is whole in this backup, with perhaps some new music beside it.
+    // When that run was; 0 when the log does not go back that far.
+    //
+    // Recorded as PartialSkipped in the header while the last generation says
+    // PartialCancelled. Nothing else writes the two apart, and Seabass 1.0.x
+    // reads it as an incomplete backup.
+    std::optional<std::int64_t> wholeLibraryFrom() const;
+    void markWholeLibrary() { status = BackupStatus::PartialSkipped; }  // after its generation is recorded
 };
 
 std::string escapeManifestField(std::string_view raw);

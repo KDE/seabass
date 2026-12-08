@@ -392,8 +392,10 @@ Page {
                         Label {
                             objectName: "backupStatus"
                             visible: backupRow.readable && backupRow.modelData.status !== "complete"
-                            text: root.statusNames[backupRow.modelData.status] || "Incomplete"
-                            color: Theme.warnIcon
+                            readonly property bool libraryWhole: backupRow.modelData.status === "update-unfinished"
+                            text: libraryWhole ? Theme.unfinishedUpdateText(backupRow.modelData.libraryFrom)
+                                               : root.statusNames[backupRow.modelData.status] || "Incomplete"
+                            color: libraryWhole ? Theme.textMuted : Theme.warnIcon
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }

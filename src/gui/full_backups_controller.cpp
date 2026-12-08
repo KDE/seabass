@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "full_backups_controller.hpp"
+#include "gui/backup_status_map.hpp"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -172,7 +173,7 @@ void FullBackupsController::refresh()
             map["newerVersion"] = d.newerVersion;
             map["label"] = QString::fromStdString(d.stickLabel);
             map["identifier"] = QString::fromStdString(d.stickIdentifier);
-            map["status"] = QString::fromUtf8(std::string(infrastructure::stick_backup::toString(d.status)).c_str());
+            setBackupStatus(map, d.status, d.wholeLibraryFrom);
             map["createdAt"] = d.createdAtUnix > 0 ? QDateTime::fromSecsSinceEpoch(d.createdAtUnix).toString(Qt::ISODate)
                                                    : QString();
             map["bytes"] = static_cast<qlonglong>(d.archiveBytes);

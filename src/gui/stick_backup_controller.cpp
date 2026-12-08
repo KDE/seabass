@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "stick_backup_controller.hpp"
+#include "gui/backup_status_map.hpp"
 #include "gui/sleep_inhibitor.hpp"
 
 #include "domain/library_fingerprint.hpp"
@@ -373,7 +374,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
                                       : QFileInfo(result->keptArchivePath).fileName();
         last["keptMayBeAnotherSticks"] = result->keptMayBeAnotherSticks;
         if (p.previousStatus) {
-            last["status"] = statusToString(*p.previousStatus);
+            setBackupStatus(last, *p.previousStatus, p.previousWholeLibraryFrom);
             last["createdAt"] = QDateTime::fromSecsSinceEpoch(p.previousCreatedAtUnix).toString(Qt::ISODate);
             last["label"] = QString::fromStdString(p.previousLabel);
             last["identifierMismatch"] = p.identifierMismatch;

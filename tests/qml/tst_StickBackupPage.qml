@@ -187,6 +187,15 @@ TestCase {
         compare(findChild(existing, "newBackupNotice").visible, false);
     }
 
+    function test_anUnfinishedUpdateIsNotIncomplete() {
+        const page = makePage({lastBackup: {exists: true, status: "update-unfinished", createdAt: "2026-12-03T21:14:00",
+                                            libraryFrom: "", archiveBytes: 1, entries: 1}});
+        const badge = page.statusBadge("update-unfinished");
+        compare(badge.label, "NOT UP TO DATE");
+        compare(badge.tip, "The last update was not finished. This backup holds your library as it was before that.");
+        compare(page.statusBadge("partial-cancelled").label, "INCOMPLETE");
+    }
+
     function calls(page) {
         return page.controller.calls.join(",");
     }

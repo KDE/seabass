@@ -709,6 +709,11 @@ struct PendingBackup::Impl
     std::size_t keepFiles = 0;
     std::size_t keepAdded = 0;  // folders included
 
+    bool hadWholeLibrary() const
+    {
+        return opened.manifest && (opened.manifest->status == BackupStatus::Complete || opened.manifest->wholeLibraryFrom());
+    }
+
     // For an update that did not finish: every file the backup had stays as
     // it was, and only those new ones are added. A changed file waits for a
     // run that does finish, so export.pdb always fits its analysis files.
@@ -796,6 +801,9 @@ BackupStickOutcome PendingBackup::keep()
         // above, so logging it would record a generation of all zeroes for a
         // run that copied real files.
         recordGeneration(m_impl->manifest, outcome);
+        if (m_impl->hadWholeLibrary()) {
+            m_impl->manifest.markWholeLibrary();
+        }
         m_impl->updater->commit(m_impl->manifest);
     } catch (const ArchiveDiskFullError &e) {
         outcome = m_impl->rollBack(e);
@@ -945,6 +953,7 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
     preview.archiveExists = opened.existedBefore;
     if (opened.manifest) {
         preview.previousStatus = opened.manifest->status;
+        preview.previousWholeLibraryFrom = opened.manifest->wholeLibraryFrom();
         preview.previousCreatedAtUnix = opened.manifest->createdAtUnix;
         preview.previousIdentifier = opened.manifest->stickIdentifier;
         preview.previousLabel = opened.manifest->stickLabel;
@@ -1482,8 +1491,12 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "Engine DJ or rekordbox started during the backup. New music that was copied is kept, and the "
                           "library in this backup is as it was.";
     }
-    if (gone) {
+    if (opened.manifest && (gone || conflict)) {
+        status = BackupStatus::PartialCancelled;
+    } else if (gone) {
         status = BackupStatus::PartialSkipped;
+    }
+    if (gone) {
         outcome.status = BackupOutcomeStatus::KeptPartial;
         outcome.message = opened.manifest
             ? "The stick could not be read to the end. New music that was copied is kept, and the library in this backup is "
@@ -1562,6 +1575,9 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     }
     manifest.createdAtUnix = nowUnix();
     recordGeneration(manifest, outcome);
+    if ((gone || conflict) && impl->hadWholeLibrary()) {
+        manifest.markWholeLibrary();
+    }
     // A salvage backup carries its own account of what is missing, so it
     // can be read on a machine that has never heard of Seabass -- which
     // is the machine somebody reaches for when a stick has died.

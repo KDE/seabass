@@ -949,6 +949,7 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath,
     description.stickLabel = opened.manifest->stickLabel;
     description.stickIdentifier = opened.manifest->stickIdentifier;
     description.status = opened.manifest->status;
+    description.wholeLibraryFrom = opened.manifest->wholeLibraryFrom();
     description.createdAtUnix = opened.manifest->createdAtUnix;
     description.entries = opened.manifest->rows.size();
     // The settled size for an unfinished update: what a restore would read.
@@ -1027,6 +1028,7 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     preview.stickLabel = opened.manifest->stickLabel;
     preview.stickIdentifier = opened.manifest->stickIdentifier;
     preview.status = opened.manifest->status;
+    preview.wholeLibraryFrom = opened.manifest->wholeLibraryFrom();
     preview.sourceReadOnly = opened.manifest->sourceReadOnly;
     preview.createdAtUnix = opened.manifest->createdAtUnix;
     preview.unreadableEntries = opened.unreadableEntries;

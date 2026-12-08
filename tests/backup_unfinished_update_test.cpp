@@ -195,6 +195,7 @@ void cancelAndKeep()
         f.backUp();
         const Files old = filesIn(f.stick);
         const std::string before = readFile(f.archive);
+        const std::int64_t backedUpAt = manifestOf(f.archive).createdAtUnix;
         f.change();
         const Files now = filesIn(f.stick);
         int reports = 0;
@@ -226,12 +227,15 @@ void cancelAndKeep()
                    what + "not recorded as complete");
         }
         expect(BackupStick::verify(f.archive, CancellationToken::none()).ok, what + "it verifies");
+        const auto libraryFrom = [&f] { return RestoreStickBackup::describe(f.archive).wholeLibraryFrom; };
+        const std::optional<std::int64_t> expected = added > 0 ? std::optional(backedUpAt) : std::nullopt;
+        expect(libraryFrom() == expected, what + "it says which library is whole in it");
         CompactStickBackupOptions compact;
         compact.archivePath = f.archive;
         const CompactionOutcome compacted = CompactStickBackup::execute(compact);
         expect((compacted.status == CompactionOutcome::Status::Compacted
                 || compacted.status == CompactionOutcome::Status::NothingToReclaim)
-                   && oldLibraryAndNewFiles(f.restored(), old, now) == added,
+                   && oldLibraryAndNewFiles(f.restored(), old, now) == added && libraryFrom() == expected,
                what + "Compact keeps it all");
         // The next run, not stopped.
         f.options.cancel = CancellationToken();
@@ -327,10 +331,51 @@ void keepsDroppingOut()
         const std::size_t held = f.restored().size();
         expect(held == before + 2, "keeps dropping out, run " + std::to_string(run) + ": two files further");
         before = held;
+        expect(RestoreStickBackup::describe(f.archive).wholeLibraryFrom.has_value(), "and the old library is still whole");
     }
     f.options.onProgress = {};
     expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
            "keeps dropping out: complete once it holds");
+}
+
+// A backup that really lacks files is incomplete, and an unfinished update
+// does not make it look better: one without export.pdb, as 1.0.x could leave
+// it, and one whose export.pdb is older than the rest.
+void lacksFiles()
+{
+    for (const bool first : {true, false}) {
+        Fixture f;
+        const std::string pdb = "PIONEER/rekordbox/export.pdb";
+        if (!first) {
+            f.backUp();
+            f.change();
+        }
+        f.options.readLimitForTesting = [&pdb](const std::string &file) {
+            return file == pdb ? std::optional<std::uint64_t>(10) : std::nullopt;
+        };
+        BackupStick::execute(f.options);
+        f.options.readLimitForTesting = {};
+        const auto whole = [&f] { return RestoreStickBackup::describe(f.archive).wholeLibraryFrom.has_value(); };
+        const std::string what = first ? "a first backup without export.pdb" : "an update without the new export.pdb";
+        expect(!whole(), what + ": incomplete");
+        writeFile(f.stick / "Contents" / "later1.mp3", "1");
+        writeFile(f.stick / "Contents" / "later2.mp3", "2");
+        CancellationToken cancel;
+        f.options.cancel = cancel;
+        f.options.onProgress = [&cancel](const BackupProgress &progress) {
+            if (progress.phase == BackupProgress::Phase::Reading && progress.filesDone == 1) {
+                cancel.cancel();
+            }
+        };
+        BackupStickOutcome outcome = BackupStick::execute(f.options);
+        assert(outcome.pending);
+        expect(outcome.pending->keep().status == BackupOutcomeStatus::KeptPartial && !whole(), what + ", then Keep: still incomplete");
+        outcome.pending.reset();
+        f.options.cancel = CancellationToken();
+        f.options.onProgress = {};
+        expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == filesIn(f.stick),
+               what + ": the next run completes it");
+    }
 }
 
 // Another stick with the same name in its place: whose files were read last
@@ -475,6 +520,7 @@ int main()
     pulledOrDjSoftware(true);
     pulledOrDjSoftware(false);
     keepsDroppingOut();
+    lacksFiles();
     exchangedForAnother();
     oneFileNotRead();
     databaseAndItsLogStayTogether();

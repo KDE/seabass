@@ -175,9 +175,16 @@ Cancel stops after the current file. At that point the archive is in the
 "orphan bytes + journal" state above, and the two follow-up choices are
 exactly the two existing recovery paths:
 
-- **Keep for later** -- commit a central directory over the entries that
-  completed, with the manifest status `partial-cancelled`. The next run's
-  stat-diff sees those files as already backed up and resumes from there.
+- **Keep for later** -- on a first backup, commit a central directory over
+  the entries that completed, with the manifest status `partial-cancelled`.
+  The next run's stat-diff sees those files as already backed up and resumes
+  from there. On an update, every entry the backup had stays listed as it
+  was, and only new music and the analysis of new tracks join it: `export.pdb`
+  always fits its analysis files. Changed and deleted files wait for a run
+  that finishes. An update therefore reads that new music first, then changed
+  files, the rekordbox catalogs after them and the databases last; what it
+  read after the new music is cut off again. With nothing new, the backup is
+  left as it was.
 - **Discard** -- truncate back to the journaled pre-update length. On an
   update the previous backup is untouched; on a first backup the archive
   file is removed.
@@ -185,9 +192,18 @@ exactly the two existing recovery paths:
 If the app dies before the user chooses, journal recovery discards -- the
 safe default (nothing on the stick is ever at risk, only read time). The
 mid-run process detection uses the same primitive but decides on its own:
-it commits the completed entries as `partial-conflict` and skips the DB
-set, since data already read is worth keeping and nothing about it is
-uncertain.
+it keeps what Keep would, and skips the DB set (`partial-conflict` on a first
+backup). So does a stick that is pulled, unless another stick is certainly in
+its place: then the update is rolled back.
+
+If the library was whole before such an update, it still is. The header then
+says `partial-skipped` and the last generation `partial-cancelled`, which
+nothing else writes: the pages name the date of that library instead of
+calling the backup incomplete, and 1.0.x shows it as incomplete.
+
+A run that finishes but could not read a changed file keeps that file's old
+copy (`partial-skipped`), a database together with its log. A failed write,
+a full disk for one, rolls the run back at once.
 
 fsync barrier notes — the placement between steps 4 and 5 is what prevents
 a power loss from producing a structurally valid archive whose new entries

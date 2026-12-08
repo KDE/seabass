@@ -176,6 +176,13 @@ Page {
         }
     }
 
+    function statusLabel(status) {
+        return status === "complete" ? "VERIFIED" : status === "update-unfinished" ? "NOT UP TO DATE" : "INCOMPLETE";
+    }
+    function statusColor(status) {
+        return status === "complete" ? Theme.good : status === "update-unfinished" ? Theme.textMuted : Theme.warnIcon;
+    }
+
     function friendlyTimestamp(iso) {
         if (!iso) return "";
         var d = new Date(iso);
@@ -563,11 +570,12 @@ Page {
                                         + "could still be read; restore it only as a last resort."
                                 }
                                 StatusBadge {
-                                    label: backupRadio.unreadable ? "UNREADABLE"
-                                        : (backupRadio.modelData.status === "complete" ? "VERIFIED" : "INCOMPLETE")
-                                    badgeColor: backupRadio.unreadable ? Theme.danger
-                                        : (backupRadio.modelData.status === "complete" ? Theme.good : Theme.warnIcon)
+                                    objectName: "backupStatusBadge"
+                                    label: backupRadio.unreadable ? "UNREADABLE" : root.statusLabel(backupRadio.modelData.status)
+                                    badgeColor: backupRadio.unreadable ? Theme.danger : root.statusColor(backupRadio.modelData.status)
                                     tooltipText: backupRadio.unreadable ? backupRadio.modelData.error
+                                        : backupRadio.modelData.status === "update-unfinished"
+                                        ? Theme.unfinishedUpdateText(backupRadio.modelData.libraryFrom)
                                         : (backupRadio.modelData.status === "complete"
                                            ? "Every entry was verified when this backup was written."
                                            : "This backup was interrupted or its database was not captured; restoring gives you what it holds.")
@@ -613,8 +621,10 @@ Page {
                             }
                             StatusBadge {
                                 visible: root.archiveReady
-                                label: root.info.status === "complete" ? "VERIFIED" : "INCOMPLETE"
-                                badgeColor: root.info.status === "complete" ? Theme.good : Theme.warnIcon
+                                label: root.statusLabel(root.info.status)
+                                badgeColor: root.statusColor(root.info.status)
+                                tooltipText: root.info.status === "update-unfinished"
+                                    ? Theme.unfinishedUpdateText(root.info.libraryFrom) : ""
                             }
                             Label { visible: root.archiveReady; font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(root.info.bytes) }
                         }
