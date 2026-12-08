@@ -171,6 +171,11 @@ private:
     bool m_givesLostNamesBack = false;
 };
 
+// The bytes of a .DAT with `cues`, its .EXT's, in its legacy lists: hot cues
+// 1 to 3 and the memory cues, and no other cue the lists had. One that is
+// where the list has it keeps its bytes.
+std::string withLegacyCues(const std::string &dat, const std::vector<domain::CuePoint> &cues);
+
 // Why the analysis file at `path` is not what was just written to it, or
 // nothing when it is: the same bytes, every section's length inside the
 // file, and every legacy cue list one the codec's strict check passes.

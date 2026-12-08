@@ -402,6 +402,11 @@ The files put back may hold older cue lists than the cues written into them
 origins record (#192) goes by what the stick had before the files went back
 (`noteCuesBeforePutBack()`).
 
+A .DAT lost on its own comes back with the cues the stick's .EXT has now in
+its older lists (hot cues 1 to 3, the memory cues), not the backup's. Cues
+written to Engine from the backup's whole milliseconds leave one under 2 ms
+away where Engine has it (`keepExistingPlaces()`, as in Sync).
+
 A library that lost its files lost its cues with them, also where Engine
 still has the same ones. Those are offered to the library that lost them
 (`offerCuesWhereLost()`), unticked as Q6 asks. Where Engine's differ from

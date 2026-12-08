@@ -42,6 +42,11 @@
 //     the stick's .EXT still had, not at the backup's older one.
 // 18. A lost .2EX that only OneLibrary's backup has: not a healthy track, so
 //     it is said.
+// 19. A .DAT lost on its own comes back with the cues the stick's .EXT has
+//     now in its lists, one the DJ moved and one added since the backup
+//     too, and no line in the cue origins record.
+// 20. Cues written to Engine: one only a rounding away from the backup's
+//     whole milliseconds stays where it is.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -57,6 +62,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -80,7 +86,9 @@
 #include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -150,6 +158,7 @@ bool sqlExec(const fs::path &db, const std::string &sql)
 constexpr std::uint32_t Ppth = 0x50505448;
 constexpr std::uint32_t Pqtz = 0x5051545a;
 constexpr std::uint32_t Pqt2 = 0x50515432;
+constexpr std::uint32_t Pcob = 0x50434f42;
 
 std::string sectionBytes(const fs::path &file, std::uint32_t fourcc)
 {
@@ -900,6 +909,118 @@ void lost2exOneLibraryKnows()
           "18: the lost .2EX is said: " + c.refusals());
 }
 
+// The cues of a file's older lists: kind, pad, place, loop end.
+std::multiset<std::string> olderCues(const std::string &bytes)
+{
+    std::multiset<std::string> out;
+    for (const auto &section : infrastructure::rekordbox::AnlzFile::fromBytes(bytes, "a set's file").sections) {
+        if (section.fourcc != Pcob) {
+            continue;
+        }
+        for (const auto &cue : infrastructure::rekordbox::AnlzLegacyCueCodec::decodeCues(section.rawBytes)) {
+            out.insert((cue.hotCueNumber ? "pad " + std::to_string(cue.hotCueNumber) : std::string("memory")) + " at "
+                       + std::to_string(cue.timeMs) + (cue.isLoop ? " to " + std::to_string(cue.loopEndMs) : std::string()));
+        }
+    }
+    return out;
+}
+
+void lostDatGetsTheCuesThereNow()
+{
+    Case c("lost-dat");
+    c.backUp(false);
+    const Picked lost = c.picked[0];
+    domain::Track track;
+    std::string analyzePath;
+    std::vector<domain::CuePoint> cues;
+    for (const auto &one : c.tracks) {
+        for (const auto &row : one.catalogRows) {
+            if (one.filePath == lost.file && row.format == Rekordbox) {
+                track = one;
+                analyzePath = row.analysisFile;
+                cues = row.cues;
+            }
+        }
+    }
+    const auto pad = std::find_if(cues.begin(), cues.end(), [](const auto &cue) {
+        return cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 1;
+    });
+    if (pad == cues.end()) {
+        check(false, "19: the track has a hot cue 1");
+        return;
+    }
+    pad->positionMs += 5000.0;
+    domain::CuePoint memory;
+    memory.kind = domain::CuePoint::Kind::Memory;
+    memory.positionMs = 9000.0;
+    cues.push_back(memory);
+    for (const char *extension : {"DAT", "EXT"}) {
+        writeFile(lost.part(extension), readFile(lost.part(extension)));
+    }
+    infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(c.root / "PIONEER")).writeCuesToAnalysisFile(analyzePath, cues);
+    const auto expected = olderCues(readFile(lost.dat));
+    const std::string ext = readFile(lost.part("EXT"));
+    check(expected.count("memory at 9000") == 1 && expected.size() >= 2, "19: the .DAT has the cues");
+    lost.lose({"DAT"});
+    c.scan();
+    c.choose();
+    c.controller->stageAnalysis(c.rowOf(lost));
+    check(!c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)),
+          "19: the beat grid alone is ticked");
+    c.save();
+    const auto now = fs::exists(lost.dat) ? olderCues(readFile(lost.dat)) : std::multiset<std::string>{"no .DAT"};
+    std::string has;
+    for (const std::string &cue : now) {
+        has += cue + "; ";
+    }
+    check(now == expected, "19: the .DAT's lists have the stick's cues: " + has);
+    check(readFile(lost.part("EXT")) == ext, "19: the .EXT is as it was");
+    track.format = Rekordbox;
+    check(local::StickCueOriginsStore(c.root)
+              .find(local::cueOriginsKeyOf(pathToUtf8(c.root / "PIONEER"), track))
+              .record.cues.empty(),
+          "19: no cue moved, so no line");
+}
+
+void engineCuesARoundingAway()
+{
+    Case c("rounding");
+    c.backUp(true);
+    const Picked track = c.picked[0];
+    const std::string library = pathToUtf8(c.root / "Engine Library");
+    std::vector<domain::CuePoint> cues;
+    for (const auto &one : c.tracks) {
+        for (const auto &row : one.catalogRows) {
+            if (one.filePath == track.file && row.format == Rekordbox) {
+                std::copy_if(row.cues.begin(), row.cues.end(), std::back_inserter(cues),
+                             [](const auto &cue) { return cue.kind == domain::CuePoint::Kind::Hot; });
+            }
+        }
+    }
+    {
+        infrastructure::engine::LibdjinteropEngineCueWriter writer(library);
+        const double shift = writer.cueTimelineShiftMs(track.engineId);
+        for (auto &cue : cues) {
+            cue.positionMs += 0.5 - shift;
+            cue.loopEndMs += cue.isLoop ? 0.5 - shift : 0.0;
+        }
+        writer.writeEngineStoredCues(track.engineId, cues);
+    }
+    c.scan();
+    c.controller->stage(c.rowOf(track));
+    c.save();
+    check(hasCueMore(tracksOf(c.root), track.file, Engine), "20: the cues are written to Engine");
+    const auto now = infrastructure::engine::LibdjinteropEngineCueWriter(library).storedCues(track.engineId);
+    check(!cues.empty() && now.has_value(), "20: Engine has cues");
+    for (const auto &was : cues) {
+        check(now && std::any_of(now->begin(), now->end(), [&](const auto &cue) {
+                  return cue.kind == was.kind && cue.hotCueNumber == was.hotCueNumber
+                         && std::abs(cue.positionMs - was.positionMs) < 0.01;
+              }),
+              "20: pad " + std::to_string(was.hotCueNumber) + " stays at " + std::to_string(was.positionMs));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -924,7 +1045,8 @@ int main(int argc, char **argv)
         cuesEngineStillHas, fullerRecord,         replaceWithoutTheExt, oneLibraryRefused,
         copiesThatCannotBeTold, twoBackupsOfOneSet, refusedStaging,
         noOriginsFromFilesPutBack, gridTickedAfterTheRating, cuesBehindAReplace, whatTheRowSays,
-        olderBackupBesideAHealthySet, originOfTheCueStillThere, lost2exOneLibraryKnows};
+        olderBackupBesideAHealthySet, originOfTheCueStillThere, lost2exOneLibraryKnows, lostDatGetsTheCuesThereNow,
+        engineCuesARoundingAway};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

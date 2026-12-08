@@ -27,6 +27,8 @@
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -407,6 +409,16 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
             ppthNow = *ppth;
         }
     }
+    // A .DAT lost on its own: its lists say what the .EXT says now.
+    std::optional<std::vector<domain::CuePoint>> datCues;
+    if (!current["DAT"] && current["EXT"]) {
+        try {
+            rekordbox::FilesystemAnlzSource source(pathToUtf8(pioneerRoot));
+            datCues = rekordbox::readAnalysisFileCues(source, analyzePath);
+        } catch (const rekordbox::AnalysisFileUnreadable &) {
+            // No cues to go by: as where both are gone.
+        }
+    }
     for (const char *extension : AnlzExtensions) {
         const auto kept = analysis.anlzFiles.find(extension);
         if (kept == analysis.anlzFiles.end()) {
@@ -416,6 +428,8 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
         rekordbox::AnlzFile restored = rekordbox::AnlzFile::fromBytes(kept->second, "the kept ." + std::string(extension));
         if (const auto &now = current[extension]) {
             restored = rekordbox::restoreAnlzAnalysis(restored, rekordbox::AnlzFile::fromBytes(*now, pathToUtf8(path)));
+        } else if (datCues && std::string(extension) == "DAT") {
+            restored = rekordbox::AnlzFile::fromBytes(rekordbox::withLegacyCues(kept->second, *datCues), "the kept .DAT");
         } else if (!withKeptCueLists) {
             std::erase_if(restored.sections, [](const rekordbox::AnlzRawSection &section) {
                 return rekordbox::isCueListSection(section.fourcc);

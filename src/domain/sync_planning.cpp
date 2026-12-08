@@ -159,45 +159,6 @@ std::vector<CuePoint> unionByPosition(const std::vector<CuePoint> &a, const std:
     return out;
 }
 
-// `cues`, to be written onto a track holding `existing`, each that is one
-// of those cues a rounding away (same pad, under 2 ms) at the place it is
-// stored at: Engine's samples against rekordbox's whole milliseconds. The
-// nearest pair first, each cue taken once. Farther apart the winner's
-// place is written, though Sync counts the two as one cue: one side may be
-// wrong (MP3 cue offsets), and a memory cue's neighbour may be nearer.
-std::vector<CuePoint> keepExistingPlaces(std::vector<CuePoint> cues, const std::vector<CuePoint> &existing,
-                                         double toleranceMs)
-{
-    constexpr double RoundingMs = 2.0;
-    struct Pair
-    {
-        double apart;
-        std::size_t cue;
-        std::size_t stored;
-    };
-    std::vector<Pair> pairs;
-    for (std::size_t i = 0; i < cues.size(); ++i) {
-        for (std::size_t j = 0; j < existing.size(); ++j) {
-            if (existing[j].kind == cues[i].kind
-                && (cues[i].kind != CuePoint::Kind::Hot || existing[j].hotCueNumber == cues[i].hotCueNumber)
-                && samePlace(cues[i], existing[j], std::min(RoundingMs, toleranceMs))) {
-                pairs.push_back({std::abs(existing[j].positionMs - cues[i].positionMs), i, j});
-            }
-        }
-    }
-    std::stable_sort(pairs.begin(), pairs.end(), [](const Pair &a, const Pair &b) { return a.apart < b.apart; });
-    std::vector<bool> placed(cues.size(), false);
-    std::vector<bool> used(existing.size(), false);
-    for (const Pair &pair : pairs) {
-        if (!placed[pair.cue] && !used[pair.stored]) {
-            placed[pair.cue] = used[pair.stored] = true;
-            cues[pair.cue].positionMs = existing[pair.stored].positionMs;
-            cues[pair.cue].loopEndMs = existing[pair.stored].loopEndMs;
-        }
-    }
-    return cues;
-}
-
 std::string formatTempo(double bpm)
 {
     char text[32];
@@ -825,6 +786,39 @@ SyncPlan planBetween(const SyncMatch &original, const SyncMatch &match, double t
 }
 
 }  // namespace
+
+std::vector<CuePoint> keepExistingPlaces(std::vector<CuePoint> cues, const std::vector<CuePoint> &existing,
+                                         double toleranceMs)
+{
+    constexpr double RoundingMs = 2.0;
+    struct Pair
+    {
+        double apart;
+        std::size_t cue;
+        std::size_t stored;
+    };
+    std::vector<Pair> pairs;
+    for (std::size_t i = 0; i < cues.size(); ++i) {
+        for (std::size_t j = 0; j < existing.size(); ++j) {
+            if (existing[j].kind == cues[i].kind
+                && (cues[i].kind != CuePoint::Kind::Hot || existing[j].hotCueNumber == cues[i].hotCueNumber)
+                && samePlace(cues[i], existing[j], std::min(RoundingMs, toleranceMs))) {
+                pairs.push_back({std::abs(existing[j].positionMs - cues[i].positionMs), i, j});
+            }
+        }
+    }
+    std::stable_sort(pairs.begin(), pairs.end(), [](const Pair &a, const Pair &b) { return a.apart < b.apart; });
+    std::vector<bool> placed(cues.size(), false);
+    std::vector<bool> used(existing.size(), false);
+    for (const Pair &pair : pairs) {
+        if (!placed[pair.cue] && !used[pair.stored]) {
+            placed[pair.cue] = used[pair.stored] = true;
+            cues[pair.cue].positionMs = existing[pair.stored].positionMs;
+            cues[pair.cue].loopEndMs = existing[pair.stored].loopEndMs;
+        }
+    }
+    return cues;
+}
 
 std::string catalogDisplayName(const std::string &format)
 {

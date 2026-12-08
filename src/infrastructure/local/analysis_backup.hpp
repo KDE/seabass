@@ -259,7 +259,8 @@ inline constexpr const char *TwoGridsRefusal =
 // - where it has not: the backup's file, its PPTH that of a file of the
 //   set the stick has (else the backup's .DAT's: the .EXT may come from an
 //   older record), and its cue lists left out unless
-//   `withKeptCueLists` (Q6).
+//   `withKeptCueLists` (Q6). But a .DAT whose .EXT the stick still has gets
+//   that one's cues in its lists, as they are now, whatever the backup's.
 // - where the stick has a file the record left out on purpose
 //   (partsNotKept): not written, in keptAsTheyAre; refused where that
 //   would leave two grids (RefuseTwoGridsInOneSet).

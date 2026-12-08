@@ -1289,8 +1289,9 @@ void lostAnalyses(Check &check, const fs::path &fixture)
         check.none("onelibrary-as-before", oneLibrary);
         Problems pads;
         for (const StickTrack &track : rig::stickTracks()) {
-            // Written from the backup, which has rekordbox's whole ms.
-            add(pads, samePads(before, after, track, false, 1.0));
+            // Written from the backup, which has rekordbox's whole ms: they
+            // stay all the same.
+            add(pads, samePads(before, after, track, false));
         }
         check.none("engine-cues-as-before", pads);
         check.none("engine-as-before", sameRows(before.engineRows, after.engineRows));

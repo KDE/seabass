@@ -242,6 +242,15 @@ public:
                           std::chrono::system_clock::time_point mtimeB);
 };
 
+// `cues`, to be written onto a track holding `existing`, each that is one
+// of those cues a rounding away (same pad, under 2 ms) at the place it is
+// stored at: Engine's samples against rekordbox's whole milliseconds. The
+// nearest pair first, each cue taken once. Farther apart the winner's
+// place is written, though Sync counts the two as one cue: one side may be
+// wrong (MP3 cue offsets), and a memory cue's neighbour may be nearer.
+std::vector<CuePoint> keepExistingPlaces(std::vector<CuePoint> cues, const std::vector<CuePoint> &existing,
+                                         double toleranceMs = CueFallbackToleranceMs);
+
 // What putting `written` on a track that currently has `current` does to
 // its cues, counted the way a DJ reads it. A cue already on the track at
 // the same place -- and, for a hot cue, on the same pad -- is kept; one

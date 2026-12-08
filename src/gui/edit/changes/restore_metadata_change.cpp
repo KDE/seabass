@@ -13,6 +13,7 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cue_writer.hpp"
+#include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
@@ -597,7 +598,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         // Otherwise on rekordbox's timeline: an Engine writer takes the
         // file's shift off (and the mark with it, when that is known).
         const bool asStored = engine && m_proposal.cuesEngineShiftMs;
-        const std::vector<domain::CuePoint> cues = asStored ? cuesOnTargetTimeline(m_proposal, 0.0)
+        std::vector<domain::CuePoint> cues = asStored ? cuesOnTargetTimeline(m_proposal, 0.0)
                                                    : engine ? m_proposal.cues
                                                             : cuesForPioneer(m_proposal);
         // Where the track's cues were first (#192), just before they are
@@ -607,6 +608,13 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         row.format = m_format.toStdString();
         row.sourceId = sourceId;
         try {
+            if (engine) {
+                // The backup may hold rekordbox's whole milliseconds: a cue
+                // only that rounding away stays where Engine has it.
+                std::vector<domain::CuePoint> now = cuesForRecord(ctx, m_path.toStdString(), row, engine);
+                infrastructure::engine::shiftCuePositions(now, asStored ? 0.0 : engine->cueTimelineShiftMs(sourceId));
+                cues = domain::keepExistingPlaces(std::move(cues), now);
+            }
             recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
                            asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox);
         } catch (const infrastructure::engine::DamagedEngineRowError &) {
