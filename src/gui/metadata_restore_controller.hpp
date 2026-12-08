@@ -53,6 +53,9 @@ struct MetadataRestoreTaskResult
     QString libraryPath;
     int stickTrackCount = 0;
     int storedTrackCount = 0;
+    // Nothing is offered for these: rekordbox's other library has cues of
+    // its own. Only counted, with the conflicts left alone.
+    std::vector<domain::MetadataRestoreProposal> conflictsDropped;
     int conflictCount = 0;  // tracks whose cues differ, whichever side the merge rule then chose
     // Catalogs on the stick whose database is present but could not be
     // read, by format key ("onelibrary", ...). Their rows are missing
@@ -317,6 +320,7 @@ private:
     int m_storedTrackCount = 0;
     int m_conflictCount = 0;
     int m_conflictsLeftAlone = 0;
+    std::vector<domain::MetadataRestoreProposal> m_conflictsDropped;
     int m_padQuestions = 0;
     int m_commentsRekordboxCannotTake = 0;
     QVariantList m_sourceSticks;

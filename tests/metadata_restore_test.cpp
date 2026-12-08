@@ -758,7 +758,8 @@ int main()
         // that has readable cues in a file of its own.
         stick.catalogRows.push_back(seabass::domain::CatalogRowRef{"onelibrary", "9"});
         stick.catalogRows[2].cues = {hotCue(7, 15000.0)};
-        assert(!planned({hotCue(7, 15000.0)}).cuesOffered);
+        const auto dropped = planned({hotCue(7, 15000.0)});
+        assert(!dropped.cuesOffered && dropped.cuesConflict && "counted with the conflicts left alone");
         std::cout << "case gone (a library that lost its cue file costs no newer cue elsewhere) OK\n";
     }
 

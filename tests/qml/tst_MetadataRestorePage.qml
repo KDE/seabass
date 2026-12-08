@@ -259,7 +259,7 @@ TestCase {
         waitForRendering(page);
         const line = findChild(page, "matchSummary");
         verify(line !== null);
-        compare(line.text, "Matched 5 tracks on the stick against 5 in the store. 2 tracks have cues of their "
+        compare(line.text, "Matched 5 tracks on the stick against 5 in the store. 3 tracks have cues of their "
                 + "own that the stored copy did not beat; they are left alone.");
 
         findChild(page, "sourcePicker").activated(pickerIndex(page.sourceModel, "USB Stick RV2"));

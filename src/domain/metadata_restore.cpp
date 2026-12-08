@@ -239,6 +239,7 @@ void MetadataRestoreProposal::keepNewerCuesElsewhere()
         cuesOnlyTo.clear();
         cues.clear();
         cuesOffered = false;
+        cuesConflict = true;
     }
 }
 

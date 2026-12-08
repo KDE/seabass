@@ -231,7 +231,10 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
             }
         }
         // Nothing left to offer where rekordbox's other library has cues.
-        std::erase_if(result.proposals, [](const auto &proposal) { return !proposal.offersAnything(); });
+        const auto dropped = std::stable_partition(result.proposals.begin(), result.proposals.end(),
+                                                   [](const auto &proposal) { return proposal.offersAnything(); });
+        result.conflictsDropped.assign(dropped, result.proposals.end());
+        result.proposals.erase(dropped, result.proposals.end());
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
@@ -355,6 +358,8 @@ void MetadataRestoreController::applyScanResult(MetadataRestoreTaskResult result
     // Once, over the whole set: which stick an unstamped row belongs to
     // depends on every stick the store recorded under its label.
     domain::resolveRestoreSources(result.proposals, result.recordedIdsByLabel);
+    domain::resolveRestoreSources(result.conflictsDropped, result.recordedIdsByLabel);
+    m_conflictsDropped = std::move(result.conflictsDropped);
     m_model.setAnalysesCompared(false);
     m_model.setProposals(std::move(result.proposals));
     m_stickTrackCount = result.stickTrackCount;
@@ -422,6 +427,15 @@ void MetadataRestoreController::refreshScope()
     // the restore: a warning about comments that cannot go back is about
     // this restore, and a track outside the scope is not in it.
     m_conflictsLeftAlone = 0;
+    for (const auto &dropped : m_conflictsDropped) {
+        // Choosing beat grids can list the track after all: counted below.
+        if (domain::proposalInRestoreScope(dropped, scope)
+            && std::none_of(proposals.begin(), proposals.end(), [&dropped](const MetadataRestoreProposal &proposal) {
+                   return proposal.stickTrack.filePath == dropped.stickTrack.filePath;
+               })) {
+            m_conflictsLeftAlone++;
+        }
+    }
     m_padQuestions = 0;
     m_commentsRekordboxCannotTake = 0;
     for (const auto &proposal : proposals) {
