@@ -71,6 +71,19 @@ std::string stickRelativeAnalysisFile(const std::string &stickRoot, const std::s
 std::optional<BackupTarget> cueOriginsBackupTarget(const std::string &catalogPath, const domain::Track &row,
                                                    const std::string &label);
 
+// The same for a record's file, whatever names it.
+std::optional<BackupTarget> cueOriginsBackupTargetAt(const std::string &file, const std::string &label);
+
+// A track's file has another name on the stick (Library Health's relink):
+// the lines of its record under `oldKey` go to `newKey`, after the ones
+// there, those of Engine and of the rekordbox libraries each only when
+// asked. Call before the rows are pointed: the lines are on the stick under
+// the new name at once and leave the old one when the save ends, so a save
+// that stops has them under both. Whether any went. Throws, with both
+// records as they were, when either cannot be read or written.
+bool carryCueOrigins(SaveContext &ctx, const std::string &stickRoot, const std::string &oldKey,
+                     const std::string &newKey, const std::string &newStickPath, bool rekordbox, bool engine);
+
 // Just before a change writes `after` over `before` (one library's whole
 // cue list as the stick holds it, on its own timeline) for the catalog row
 // `row`, after every check that could still leave the track alone: the

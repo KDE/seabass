@@ -19,6 +19,7 @@
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -26,6 +27,7 @@
 #include "infrastructure/cleanup/stick_containment.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -416,6 +418,12 @@ std::vector<BackupTarget> RelinkMovedFileChange::filesToBackup(SaveContext &ctx)
                     targets.push_back({kept, RelinkLabel, true});
                 }
             }
+            for (const std::string &key : {oldKey, newKey}) {
+                const fs::path origins = infrastructure::local::cueOriginsFile(pathFromUtf8(root), key);
+                if (const auto target = cueOriginsBackupTargetAt(pathToUtf8(origins), RelinkLabel)) {
+                    targets.push_back(*target);
+                }
+            }
         }
         if (const auto ledger = analysisLedgerBackupTarget(root, RelinkLabel); ledger && existsAt(ledger->file)) {
             targets.push_back(*ledger);
@@ -649,6 +657,22 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
     };
     size_t pointed = 0;
     std::vector<std::string> carried;
+    // Where the cue points were first, before any row is pointed.
+    const std::string root = stickRoot();
+    if (const std::string newKey = trackKeyOf(newPath, root); !newKey.empty()) {
+        for (const std::string &oldKey : oldKeys()) {
+            try {
+                if (carryCueOrigins(ctx, root, oldKey, newKey, "/" + application::stickRelativePathOf(newPath, root),
+                                    has("rekordbox") || has("onelibrary"), has("engine"))) {
+                    carried.push_back("where its cue points were first carried to the new name");
+                }
+            } catch (const std::exception &e) {
+                carried.push_back(std::string("where its cue points were first could not be carried and stays under "
+                                              "the old name (")
+                                  + e.what() + ")");
+            }
+        }
+    }
     std::string engineWriteRoot;
     try {
         if (const auto rows = spellings.find("rekordbox"); rows != spellings.end()) {

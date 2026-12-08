@@ -68,8 +68,8 @@ private:
 // What Seabass keeps about a track by its path goes with it in the same
 // save, declared for backup and taken back with it: rekordbox's and the
 // player's kept original analyses (Restore original analysis, Restore
-// Engine's Analysis), the analysis ledger's entry and the beat grid
-// ledger's line. Left behind, the kept originals would read as those of a
+// Engine's Analysis), where the DJ first put its cue points (#192), the
+// analysis ledger's entry and the beat grid ledger's line. Left behind, the kept originals would read as those of a
 // track no longer on the stick, and Analyse again at the new name would
 // take Seabass's own analysis for the original. Carrying is best effort
 // and never fails nor refuses the relink: a kept original of a kind kept

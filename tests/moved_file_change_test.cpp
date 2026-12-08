@@ -33,12 +33,16 @@
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/moved_files.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -46,6 +50,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -1289,6 +1294,168 @@ int main(int argc, char **argv)
         fs::remove_all(music, ec);
         fs::remove_all(elsewhere, ec);
         std::cout << "case 16 (moving back through a link to a folder elsewhere is refused, nothing there moves) OK\n";
+    }
+
+    // 17. Where the DJ first put the cue points goes with a relinked file
+    //     (#192): a record under the old name would read as a track's that
+    //     is no longer on the stick, and the next move would take
+    //     Seabass's own place for the DJ's.
+    if (runs(17)) {
+        using Status = infrastructure::local::CueOriginsLookup::Status;
+        const FixtureStick f(fixture, "seabass_moved_file_origins");
+        const std::string root = infrastructure::paths::normalStickRootForCatalogPath(pathToUtf8(f.pioneer));
+        infrastructure::local::StickCueOriginsStore store(pathFromUtf8(root));
+        const auto require = [](bool ok, const std::string &what) {
+            if (!ok) {
+                std::cerr << "case 17 FAILED: " << what << "\n";
+                std::exit(1);
+            }
+        };
+        const auto keyOf = [&](const std::string &file) {
+            return key(application::stickRelativePathOf(file, root));
+        };
+        const auto line = [](const std::string &library, int pad, double first, double last) {
+            domain::CueOrigin out;
+            out.library = library;
+            out.origin.kind = domain::CuePoint::Kind::Hot;
+            out.origin.hotCueNumber = pad;
+            out.origin.positionMs = first;
+            out.lastMs = last;
+            out.movedBy = out.lastBy = "align-cues";
+            out.firstUnix = out.lastUnix = 1;
+            return out;
+        };
+        const auto linesAt = [&](const std::string &file) {
+            const auto found = store.find(keyOf(file));
+            return found.status == Status::Found ? found.record.cues : std::vector<domain::CueOrigin>{};
+        };
+
+        fs::path rekordboxFile;
+        domain::MovedFileFinding rekordboxFinding = f.relinkableRekordboxFinding(rekordboxFile);
+        require(rekordboxFinding.rows.size() == 2, "a relinkable rekordbox track");
+        write(rekordboxFile, "audio bytes");
+        domain::MovedFileFinding engineFinding;
+        for (const auto &r : f.readAll()) {
+            if (r.format == "engine" && !r.filePath.empty() && key(r.filePath) != key(rekordboxFinding.expectedPath)) {
+                engineFinding.expectedPath = r.filePath;
+                engineFinding.rows = {r};
+                break;
+            }
+        }
+        require(engineFinding.rows.size() == 1, "an Engine row");
+        const fs::path engineFile = f.stick / "Contents" / "Moved" / "engine one.mp3";
+        write(engineFile, "other audio bytes");
+        const std::string oldRb = rekordboxFinding.expectedPath;
+        const std::string newRb = pathToUtf8(rekordboxFile);
+        const std::string oldEn = engineFinding.expectedPath;
+        const std::string newEn = pathToUtf8(engineFile);
+        const auto relink = [&](const domain::MovedFileFinding &finding, const fs::path &file) {
+            return std::make_shared<RelinkMovedFileChange>(pathToQString(f.pioneer), pathToQString(f.engine), finding,
+                                                           fileAt(file));
+        };
+        const auto undo = [&](const SaveLoopResult &of) {
+            const auto undone = save({std::make_shared<RestoreBackupsChange>(of.backups)}, pathToQString(f.pioneer),
+                                     pathToQString(f.engine));
+            require(undone.error.isEmpty(), "the undo lands: " + undone.error.toStdString());
+        };
+
+        // The rekordbox libraries' lines, and Engine's own of a track only
+        // Engine has; what is under the new name already stays, before them.
+        const domain::CueOrigin device = line("rekordbox:pioneer/a.dat", 1, 4298, 4310);
+        const domain::CueOrigin one = line("onelibrary:pioneer/b.dat", 2, 100, 120);
+        const domain::CueOrigin engine = line("engine", 1, 500, 510);
+        const domain::CueOrigin gone = line("rekordbox:pioneer/c.dat", 3, 700, 710);
+        const domain::CueOrigin earlier = line("engine", 4, 900, 910);
+        store.keep({keyOf(oldRb), "/old", {device, one}});
+        store.keep({keyOf(oldEn), "/old", {engine, gone}});
+        store.keep({keyOf(newEn), "/earlier", {earlier}});
+
+        // A pulled stick: the lines are under the new name before any row
+        // is, and stay under the old one until the save ends.
+        const std::string pdbBefore = read(f.pioneer / "rekordbox" / "export.pdb");
+        bool ahead = false;
+        infrastructure::local::setCueOriginsAfterWriteHookForTesting([&](const std::string &) {
+            if (!ahead && linesAt(newRb).size() == 2) {
+                ahead = linesAt(oldRb).size() == 2 && read(f.pioneer / "rekordbox" / "export.pdb") == pdbBefore;
+                require(ahead, "the new name has the lines first, the old name still has them");
+            }
+        });
+        const auto result = save({relink(rekordboxFinding, rekordboxFile), relink(engineFinding, engineFile)},
+                                 pathToQString(f.pioneer), pathToQString(f.engine));
+        infrastructure::local::setCueOriginsAfterWriteHookForTesting({});
+        require(result.error.isEmpty() && result.appliedIds.size() == 2, "the relinks land");
+        require(linesAt(newRb) == std::vector<domain::CueOrigin>{device, one}, "the rekordbox lines have the new name");
+        require(ahead, "written before the rows were");
+        require(store.find(keyOf(newRb)).record.stickPath == "/" + application::stickRelativePathOf(newRb, root),
+                "with the new path");
+        require(store.find(keyOf(oldRb)).status == Status::None, "nothing is left under the old one");
+        require(linesAt(newEn) == std::vector<domain::CueOrigin>{earlier, engine}, "Engine's lines follow the ones there");
+        require(linesAt(oldEn) == std::vector<domain::CueOrigin>{gone}, "a library not pointed keeps its lines");
+        undo(result);
+        require(linesAt(oldRb) == std::vector<domain::CueOrigin>{device, one} && linesAt(newRb).empty()
+                    && linesAt(oldEn) == std::vector<domain::CueOrigin>{engine, gone}
+                    && linesAt(newEn) == std::vector<domain::CueOrigin>{earlier},
+                "Undo puts every record back");
+
+        // A cue moved by an earlier change of the same save, in the
+        // scratch copy of m.db or not: its line goes along.
+        domain::CuePoint was;
+        was.kind = domain::CuePoint::Kind::Hot;
+        was.hotCueNumber = 1;
+        was.positionMs = 510;
+        domain::CuePoint to = was;
+        to.positionMs = 530;
+        for (const bool scratch : {false, true}) {
+            const auto moveCue = std::make_shared<ScriptedChange>("move", [&](SaveContext &ctx) {
+                FormatWriteSession &session =
+                    sharedFormatWriteSession(ctx, "engine", pathToUtf8(f.engine), scratch ? 1000 : 1, "test");
+                require(session.usesScratch() == scratch, "m.db is written where the case says");
+                recordCueMoves(ctx, pathToUtf8(f.engine), engineFinding.rows.front(), "engine", {was}, {to}, "align-cues");
+                return ChangeOutcome::success();
+            });
+            const auto both = save({moveCue, relink(engineFinding, engineFile)}, pathToQString(f.pioneer),
+                                   pathToQString(f.engine));
+            require(both.error.isEmpty() && both.appliedIds.size() == 2, "a move and a relink in one save land");
+            const auto joined = linesAt(newEn);
+            require(joined.size() == 2 && joined[1].origin.positionMs == 500 && joined[1].lastMs == 530,
+                    "the relinked track has the line as the move left it");
+            require(linesAt(oldEn) == std::vector<domain::CueOrigin>{gone}, "and the old name has not");
+            undo(both);
+        }
+
+        // A relink that is refused leaves the records alone.
+        write(pathFromUtf8(oldEn), "back again");
+        const auto refused = save({relink(engineFinding, engineFile)}, pathToQString(f.pioneer), pathToQString(f.engine));
+        require(refused.appliedIds.isEmpty(), "a file back at the old name refuses the relink");
+        require(linesAt(oldEn) == std::vector<domain::CueOrigin>{engine, gone}, "and its lines stay");
+        fs::remove(pathFromUtf8(oldEn));
+        domain::MovedFileFinding tooMany = engineFinding;
+        tooMany.rows.push_back(tooMany.rows.front());
+        const auto failed = save({relink(tooMany, engineFile)}, pathToQString(f.pioneer), pathToQString(f.engine));
+        require(failed.appliedIds.isEmpty(), "a row that is gone fails the relink");
+        require(linesAt(oldEn) == std::vector<domain::CueOrigin>{engine, gone}
+                    && linesAt(newEn) == std::vector<domain::CueOrigin>{earlier},
+                "and the records are as they were");
+
+        // One that cannot be read stays where it is, and the relink lands:
+        // under the old name, then under the new one.
+        for (const std::string &damagedName : {oldEn, newEn}) {
+            const fs::path file = infrastructure::local::cueOriginsFile(pathFromUtf8(root), keyOf(damagedName));
+            const std::string good = read(file);
+            std::string bad = good;
+            const std::string path = damagedName == oldEn ? "/old" : "/earlier";
+            bad.replace(bad.find(path), path.size(), std::string(path.size(), 'z'));
+            write(file, bad);
+            const auto landed = save({relink(engineFinding, engineFile)}, pathToQString(f.pioneer),
+                                     pathToQString(f.engine));
+            require(landed.error.isEmpty() && landed.appliedIds.size() == 1, "a damaged record never stops a relink");
+            require(read(file) == bad, "and is not written over");
+            require(linesAt(damagedName == oldEn ? newEn : oldEn).size() == (damagedName == oldEn ? 1u : 2u),
+                    "nor is the other name's");
+            undo(landed);
+            write(file, good);
+        }
+        std::cout << "case 17 (a relinked file keeps the first places of its cue points) OK\n";
     }
 
     std::cout << "moved_file_change_test: all cases OK\n";
