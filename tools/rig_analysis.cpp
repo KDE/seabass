@@ -2185,7 +2185,8 @@ void cueOneLibraryLacks(Check &check, const fs::path &fixture)
 }
 
 // Engine's cues that cannot be read (#263), one track's quickCues and one's
-// loops cut in half: the save ends, and nothing is written over them.
+// loops cut in half after the review: the save ends, and nothing is written
+// over them. Analysed again with the damage there, they are left out.
 void damagedEngineCues(Check &check, const fs::path &fixture)
 {
     const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "damaged");
@@ -2196,6 +2197,8 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
         }
     }
     need(damaged.size() == 2, "two tracks a player analysed");
+    App app(stick);
+    app.analyseAgain(QStringLiteral("T73 Folder/T73 New"));
     const std::string mdb = pathToUtf8(stick.mdb());
     const char *const columns[] = {"quickCues", "loops"};
     for (std::size_t i = 0; i < damaged.size(); ++i) {
@@ -2219,8 +2222,6 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
         gridBefore.push_back(blobs(track, "hex(beatData)"));
     }
 
-    App app(stick);
-    app.analyseAgain(QStringLiteral("T73 Folder/T73 New"));
     const bool saved = app.write(false).empty();
     const std::string notes = app.session->lastSummary().value("notes").toString().toStdString();
     std::cout << "  notes: " << notes << std::endl;
@@ -2260,6 +2261,9 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
     }
     check.is("engine-cues-damaged:restore-saved", back);
     check.none("engine-cues-damaged:restore-leaves-them", last);
+
+    app.analyseAgain(QStringLiteral("T73 Folder/T73 New"));
+    check.is("engine-cues-damaged:analysing-again-leaves-them-out", app.session->pendingCount() == 0);
 }
 
 int run(const std::string &id, const fs::path &fixture)
@@ -2324,7 +2328,7 @@ int run(const std::string &id, const fs::path &fixture)
                  "restore-staged", "restore-saved", "restore-brings-every-cue-back", "engine-cues-damaged:saved",
                  "engine-cues-damaged:the-save-says-so", "engine-cues-damaged:no-cue-moves",
                  "engine-cues-damaged:the-grids-are-written", "engine-cues-damaged:restore-saved",
-                 "engine-cues-damaged:restore-leaves-them"};
+                 "engine-cues-damaged:restore-leaves-them", "engine-cues-damaged:analysing-again-leaves-them-out"};
         body = [&](Check &check) {
             cueOneLibraryLacks(check, fixture);
             damagedEngineCues(check, fixture);
