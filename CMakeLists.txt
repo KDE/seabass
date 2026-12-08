@@ -230,6 +230,10 @@ endif()
 # its QML module, so a build that will not run it should not pay for it.
 option(SEABASS_GUI "Build the Qt GUI (requires Qt6)" ON)
 option(SEABASS_TESTS "Build and run the test suite" ON)
+# For the Linux tarball, which runs with the distribution's Qt. QML compiled
+# to C++ uses symbols private to the Qt it was built with, and openSUSE's
+# refuses the program for them.
+option(SEABASS_QML_BYTECODE_ONLY "Compile the app's QML to bytecode, not to C++" OFF)
 option(SEABASS_QML_TESTS "Build seabass_qml_tests and register the QML suite (tests/qml, qml-shader, qml-storm); needs SEABASS_TESTS and SEABASS_GUI" ON)
 option(SEABASS_STORM_TESTS "Also register the storm lane (tests/qml-storm) with ctest; minutes long, for nightlies and hunts" OFF)
 

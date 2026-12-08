@@ -1253,7 +1253,7 @@ linux:package:
     # checks for updates (see CMakeLists.txt).
     - cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
         -DSEABASS_LIBDJINTEROP_TESTS=OFF -DSEABASS_TESTS=OFF
-        -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON
+        -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON -DSEABASS_QML_BYTECODE_ONLY=ON
     - cmake --build build-rel --target seabass seabass-cli
     - name="seabass-${SEABASS_VERSION}_${SEABASS_CHANNEL}_linux"
     - mkdir -p "stage/$name/bin" package-out
@@ -1261,6 +1261,12 @@ linux:package:
     # (the macOS bundle lives there too); the CLI stays at the top.
     - cp build-rel/src/gui/seabass build-rel/seabass-cli "stage/$name/bin/"
     - cp README.md LICENSES/* "stage/$name/" 2>/dev/null || true
+    # It runs with any Qt from 6.10 on, so nothing private to this one.
+    - |
+      if nm -D "stage/$name/bin/seabass" | grep PRIVATE_API; then
+        echo "bin/seabass needs symbols private to the Qt it was built with"
+        exit 1
+      fi
     # The menu entry and the icon, laid out so that copying bin and share
     # into ~/.local installs them: a Wayland desktop shows a grey default
     # icon for a window whose desktop file it cannot find.
@@ -1277,9 +1283,9 @@ linux:package:
       Seabass $SEABASS_VERSION ($SEABASS_CHANNEL), Linux x86_64.
 
       Run bin/seabass. This package carries Seabass only: it uses the Qt 6
-      your distribution ships (with QtQuick, QtMultimedia and QtSvg), plus
-      sqlite3, zlib, SQLCipher 4 and TagLib 2. It was built on Ubuntu 26.04,
-      where this is everything it needs:
+      your distribution ships (6.10 or newer, with QtQuick, QtMultimedia and
+      QtSvg), plus sqlite3, zlib, SQLCipher 4 and TagLib 2. It was built on
+      Ubuntu 26.04, where this is everything it needs:
 
         sudo apt install libqt6gui6 libqt6qml6 libqt6quick6 libqt6svg6 \\
              libqt6multimedia6 libqt6network6 libqt6concurrent6 \\
@@ -1294,8 +1300,8 @@ linux:package:
       For a menu entry and the Seabass icon: cp -r bin share ~/.local/
       and log in again.
 
-      Another distribution's Qt can refuse to run it: openSUSE's says
-      "version \`Qt_6_PRIVATE_API' not found". The AppImage brings its own.
+      On openSUSE Tumbleweed with Plasma, only SQLCipher is missing:
+      sudo zypper install libsqlcipher0
 
       Without SQLCipher it still starts and reads export.pdb and Engine
       libraries, but cannot open rekordbox's OneLibrary (exportLibrary.db).
