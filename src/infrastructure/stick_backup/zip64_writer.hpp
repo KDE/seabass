@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -158,6 +159,9 @@ public:
     // how a torn database copy is retracted before the central directory
     // exists. Never reaches into carried entries.
     void forgetLastEntries(std::size_t count);
+
+    // The same for new entries by name, wherever among the new ones.
+    void forgetEntries(const std::set<std::string> &names);
 
     // More entries that are already in the file, listed like the ones the
     // writer was given at the start.

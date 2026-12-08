@@ -1015,7 +1015,9 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
                 detail += (detail.isEmpty() ? QString() : QStringLiteral(" ")) + QString::fromStdString(warning);
             }
         }
-        setStatusMessage(QStringLiteral("Backup is incomplete: ") + detail);
+        // An update that DJ software stopped took nothing out of the backup.
+        const bool asItWas = outcome.status == BackupOutcomeStatus::ConflictAborted && outcome.updatedBackup;
+        setStatusMessage(asItWas ? detail : QStringLiteral("Backup is incomplete: ") + detail);
         emit actionFeedback(m_statusMessage, true);
         break;
     }

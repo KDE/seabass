@@ -4,6 +4,7 @@
 
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "application/human_bytes.hpp"
+#include "application/path_key.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/archive_refusal.hpp"
 
@@ -339,17 +340,13 @@ struct RunPlan
     bool stickNotRead = false;
 };
 
-// Two names FAT may take for one get the same key. So may others, which
-// only moves them to the end of a run.
-std::string sameNameKey(std::string_view path)
+// The main database a file belongs to, by name alone.
+std::optional<std::string> dbSetOf(const std::string &path)
 {
-    std::string key;
-    for (const char c : path) {
-        if (static_cast<unsigned char>(c) < 0x80) {
-            key.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
-        }
+    if (const auto main = engine::dbSetMainFile(seabass::pathFromUtf8(path))) {
+        return pathToGenericUtf8(*main);
     }
-    return key;
+    return std::nullopt;
 }
 
 // New on the stick, and no part of the library the backup already has: music,
@@ -362,42 +359,49 @@ public:
     explicit IndependentFiles(const DiffResult &diff, const OpenedArchive &opened) : m_opened(opened)
     {
         for (const std::string &path : diff.removed) {
-            m_removed.insert(sameNameKey(path));
+            m_removed.insert(normalizedPathKey(path));
         }
         for (const TreeEntry *entry : diff.added) {
             m_added.insert(entry->relativePath);
+        }
+        // Folders alone do not count: an unfinished update keeps those of
+        // all new tracks at once.
+        for (const auto &[path, row] : opened.rowsByPath) {
+            if (row->kind == ManifestRow::Kind::File && path.starts_with("PIONEER/USBANLZ/")) {
+                m_analysed.insert(path.substr(0, path.rfind('/')));
+            }
         }
     }
     bool operator()(const TreeEntry &entry) const
     {
         const std::string &path = entry.relativePath;
         if (m_added.count(path) == 0 || path.starts_with("PIONEER/rekordbox/") || path.starts_with("Seabass/")
-            || engine::dbSetMainFile(seabass::pathFromUtf8(path).filename())) {
+            || dbSetOf(path)) {
             return false;
         }
-        // Renamed in upper and lower case only: the old name stays for now,
-        // and a restore to FAT cannot have both. Nor below such a folder, or
+        // Renamed in upper and lower case, or in how an accent is stored: the
+        // old name stays for now, and a restore to FAT cannot have both. Nor below such a folder, or
         // below one that was a file.
-        if (m_removed.count(sameNameKey(path)) != 0) {
+        if (m_removed.count(normalizedPathKey(path)) != 0) {
             return false;
         }
         for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {
             const std::string parent = path.substr(0, slash);
             const auto old = m_opened.rowsByPath.find(parent);
-            if (m_removed.count(sameNameKey(parent)) != 0
+            if (m_removed.count(normalizedPathKey(parent)) != 0
                 || (old != m_opened.rowsByPath.end() && old->second->kind == ManifestRow::Kind::File)) {
                 return false;
             }
         }
         // The files of one track's analysis belong together.
-        const std::string folder = path.substr(0, path.rfind('/') == std::string::npos ? 0 : path.rfind('/'));
-        return !path.starts_with("PIONEER/USBANLZ/") || m_opened.rowsByPath.count(folder) == 0;
+        return !path.starts_with("PIONEER/USBANLZ/") || m_analysed.count(path.substr(0, path.rfind('/'))) == 0;
     }
 
 private:
     const OpenedArchive &m_opened;
     std::set<std::string> m_removed;
     std::set<std::string> m_added;
+    std::set<std::string> m_analysed;
 };
 
 RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
@@ -689,8 +693,10 @@ struct PendingBackup::Impl
     {
         BackupStickOutcome outcome;
         outcome.message = dynamic_cast<const ArchiveDiskFullError *>(&e) != nullptr
-            ? "The disk with the backups is full, so the backup was not changed. Free up some space and try again."
-            : std::string("The backup could not be written, so it was not changed: ") + e.what();
+            ? std::string("The disk with the backups is full, so ")
+                + (firstBackup ? "no backup was made" : "the backup was not changed") + ". Free up some space and try again."
+            : std::string("The backup could not be written, so ") + (firstBackup ? "no backup was made: " : "it was not changed: ")
+                + e.what();
         try {
             updater->abort();
             if (firstBackup) {
@@ -744,6 +750,82 @@ struct PendingBackup::Impl
         outcome.removed = 0;
         outcome.carried = opened.manifest->rows.size();
         return true;
+    }
+
+    void keepOldCopies(const RunPlan &plan, BackupStickOutcome &outcome, bool damagedStick)
+    {
+        std::map<std::string, std::uint64_t> have;  // salvagedFromSize
+        for (const ManifestRow &row : manifest.rows) {
+            have.emplace(row.path, row.salvagedFromSize);
+        }
+        const std::set<std::string> captured(plan.dbSetsToCapture.begin(), plan.dbSetsToCapture.end());
+        const auto oldWhole = [this](const std::string &path) {
+            const auto row = opened.rowsByPath.find(path);
+            return row != opened.rowsByPath.end() && row->second->kind == ManifestRow::Kind::File
+                && row->second->salvagedFromSize == 0;
+        };
+        std::set<std::string> again;       // ordinary files
+        std::set<std::string> failedSets;  // by main file
+        for (const std::string &mainDb : captured) {
+            if (have.count(mainDb) == 0) {
+                failedSets.insert(mainDb);
+            }
+        }
+        for (const std::vector<const TreeEntry *> *group : {&plan.diff.added, &plan.diff.changed}) {
+            for (const TreeEntry *entry : *group) {
+                if (entry->isDirectory) {
+                    continue;
+                }
+                const auto read = have.find(entry->relativePath);
+                const std::optional<std::string> set = dbSetOf(entry->relativePath);
+                if (!set) {
+                    if (read == have.end()) {
+                        again.insert(entry->relativePath);
+                    }
+                } else if (captured.count(*set) == 0
+                           && (read == have.end() || (read->second != 0 && oldWhole(*set)))) {
+                    failedSets.insert(*set);
+                }
+            }
+        }
+        if (damagedStick) {
+            // What was read of it is better than nothing, or than another part.
+            std::erase_if(failedSets, [&](const std::string &set) { return have.count(set) != 0 && !oldWhole(set); });
+        }
+        if (again.empty() && failedSets.empty()) {
+            return;
+        }
+
+        std::set<std::string> carried;
+        for (const TreeEntry *entry : plan.carried) {
+            carried.insert(entry->relativePath);
+        }
+        for (const ManifestRow *row : plan.keptUnseen) {
+            carried.insert(row->path);
+        }
+        const auto ofFailedSet = [&](const std::string &path) {
+            const std::optional<std::string> set = dbSetOf(path);
+            return set && failedSets.count(*set) != 0 && carried.count(path) == 0;
+        };
+        std::set<std::string> forgotten;
+        std::erase_if(manifest.rows, [&](const ManifestRow &row) {
+            return row.kind == ManifestRow::Kind::File && ofFailedSet(row.path) && forgotten.insert(row.path).second;
+        });
+        updater->forgetEntries(forgotten);
+        std::erase_if(outcome.salvaged, [&forgotten](const SalvagedFile &file) { return forgotten.count(file.path) != 0; });
+
+        std::vector<CentralEntry> old;
+        for (const ManifestRow &row : opened.manifest->rows) {
+            if (row.kind == ManifestRow::Kind::File && (again.count(row.path) != 0 || ofFailedSet(row.path))) {
+                old.push_back(*opened.entriesByName.at(row.path));
+                manifest.rows.push_back(row);
+                outcome.keptOld += again.count(row.path);
+            }
+        }
+        for (const std::string &set : failedSets) {
+            outcome.keptOld += opened.rowsByPath.count(set);
+        }
+        updater->returnTo(updater->mark(), old);
     }
 
     // For a first backup that came to nothing. Removed while the lock is
@@ -1077,6 +1159,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // walk explains; anything added after this line is a file the
     // backup meant to capture and could not.
     const std::size_t walkWarnings = outcome.warnings.size();
+    outcome.updatedBackup = opened.manifest.has_value();
     outcome.added = plan.diff.added.size();
     outcome.changed = plan.diff.changed.size();
     outcome.removed = plan.diff.removed.size();
@@ -1432,7 +1515,10 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
                 }
             } else {
                 outcome.databaseCaptured = false;
-                outcome.warnings.push_back(mainDb + " not backed up: " + capture.detail);
+                outcome.warnings.push_back(mainDb + " not backed up: " + capture.detail
+                                           + (opened.rowsByPath.count(mainDb) != 0
+                                                  ? ". The copy from the last backup is kept."
+                                                  : ""));
                 if (capture.status == DbSetCapture::Status::TooLarge) {
                     if (status == BackupStatus::Complete) {
                         status = BackupStatus::PartialDbTooLarge;
@@ -1461,6 +1547,9 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // cancelled one does, and is never complete. With another stick in its
     // place, or nothing new, a backup that was there is not touched.
     const bool gone = !stickStillThere(options);
+    const std::string keptNewMusic = impl->hadWholeLibrary()
+        ? " New music that was copied is kept, and the library in this backup is as it was."
+        : " New music that was copied is kept, and the next backup continues from here.";
     if (opened.manifest && (gone || conflict)) {
         const bool exchanged = gone && options.anotherStickThere && options.anotherStickThere();
         bool kept = false;
@@ -1475,6 +1564,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         }
         if (!kept) {
             BackupStickOutcome unchanged;
+            unchanged.updatedBackup = true;
             unchanged.message = gone ? StickNotRead
                                      : "Engine DJ or rekordbox started during the backup, so the backup was not changed.";
             unchanged.status = gone ? BackupOutcomeStatus::Failed : BackupOutcomeStatus::ConflictAborted;
@@ -1488,8 +1578,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             return std::none_of(manifest.rows.begin(), manifest.rows.end(),
                                 [&file](const ManifestRow &row) { return row.path == file.path; });
         });
-        outcome.message = "Engine DJ or rekordbox started during the backup. New music that was copied is kept, and the "
-                          "library in this backup is as it was.";
+        outcome.message = "Engine DJ or rekordbox started during the backup." + keptNewMusic;
     }
     if (opened.manifest && (gone || conflict)) {
         status = BackupStatus::PartialCancelled;
@@ -1498,43 +1587,19 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     }
     if (gone) {
         outcome.status = BackupOutcomeStatus::KeptPartial;
-        outcome.message = opened.manifest
-            ? "The stick could not be read to the end. New music that was copied is kept, and the library in this backup is "
-              "as it was."
-            : "The stick could not be read to the end. What was copied is kept, and the next backup continues from here.";
+        outcome.message = "The stick could not be read to the end."
+            + (opened.manifest ? keptNewMusic : " What was copied is kept, and the next backup continues from here.");
     }
 
     // A run that finished, and could not read every changed file: those keep
-    // the copy from the last backup. A database does with its log, or an old
-    // log would come to sit beside a new database.
+    // the copy from the last backup. A database does with its log, by name, so
+    // that the two are always of one run.
     if (opened.manifest && !gone && !conflict) {
-        std::set<std::string> have;
-        for (const ManifestRow &row : manifest.rows) {
-            have.insert(row.path);
+        try {
+            impl->keepOldCopies(plan, outcome, options.sourceReadOnly);
+        } catch (const std::exception &e) {
+            return impl->rollBack(e);
         }
-        std::vector<CentralEntry> old;
-        const auto keepOld = [&](const std::string &path) {
-            const auto row = opened.rowsByPath.find(path);
-            if (row != opened.rowsByPath.end() && row->second->kind == ManifestRow::Kind::File && have.insert(path).second) {
-                old.push_back(*opened.entriesByName.at(path));
-                manifest.rows.push_back(*row->second);
-                return true;
-            }
-            return false;
-        };
-        for (const TreeEntry *entry : plan.diff.changed) {
-            if (!entry->isDirectory && plan.dbSetMemberPaths.count(entry->relativePath) == 0 && keepOld(entry->relativePath)) {
-                ++outcome.keptOld;
-            }
-        }
-        for (const std::string &mainDb : plan.dbSetsToCapture) {
-            if (keepOld(mainDb)) {
-                ++outcome.keptOld;
-                keepOld(mainDb + "-wal");
-                keepOld(mainDb + "-journal");
-            }
-        }
-        updater.returnTo(updater.mark(), old);
     }
 
     // A file that could not be read, or changed while it was, is not in

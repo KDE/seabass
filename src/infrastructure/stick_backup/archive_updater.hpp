@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -83,6 +84,7 @@ public:
     // Retracts the last `count` appended entries (they become dead space);
     // see Zip64Writer::forgetLastEntries.
     void forgetLastEntries(std::size_t count);
+    void forgetEntries(const std::set<std::string> &names);
 
     // Goes back to an earlier point of this update: what was appended since
     // is cut off again, and `carried` are entries of the archive as it was

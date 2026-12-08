@@ -96,6 +96,12 @@ void ArchiveUpdater::forgetLastEntries(std::size_t count)
     m_writer.forgetLastEntries(count);
 }
 
+void ArchiveUpdater::forgetEntries(const std::set<std::string> &names)
+{
+    requireBegun();
+    m_writer.forgetEntries(names);
+}
+
 void ArchiveUpdater::returnTo(const Mark &mark, const std::vector<CentralEntry> &carried)
 {
     requireBegun();

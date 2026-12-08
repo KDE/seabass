@@ -137,12 +137,16 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     }
 
     BackupStickOutcome backup = BackupStick::execute(backupOptionsFor(options), reporter);
+    bool kept = false;
     if (backup.status == BackupOutcomeStatus::Cancelled && backup.pending) {
         // Keep, never discard: the next run resumes from here instead of
         // re-reading the whole stick.
         std::unique_ptr<PendingBackup> pending = std::move(backup.pending);
         backup = pending->keep();
-        backup.status = BackupOutcomeStatus::Cancelled;
+        if (backup.status == BackupOutcomeStatus::KeptPartial || backup.status == BackupOutcomeStatus::Discarded) {
+            kept = backup.status == BackupOutcomeStatus::KeptPartial;
+            backup.status = BackupOutcomeStatus::Cancelled;
+        }
     }
     if (backup.anotherSticksBackup) {
         // A clone takes no typed name, so there is no other name to offer:
@@ -159,10 +163,17 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     case BackupOutcomeStatus::NothingToDo:
         break;
     case BackupOutcomeStatus::Cancelled:
-    case BackupOutcomeStatus::KeptPartial:
         outcome.status = CloneStickOutcome::Status::Cancelled;
-        outcome.message = "Stopped during the backup step; the partial backup was kept, so running again resumes it. "
-                          "The target was not touched.";
+        outcome.message = kept ? "Stopped during the backup step; the partial backup was kept, so running again resumes it. "
+                                 "The target was not touched."
+            : backup.message.empty() || backup.message.starts_with("Cancelled")
+            ? "Stopped during the backup step. The backup and the target were not changed."
+            : "Stopped during the backup step. " + backup.message + " The target was not touched.";
+        return outcome;
+    case BackupOutcomeStatus::KeptPartial:
+        // The source went while it was read.
+        outcome.status = CloneStickOutcome::Status::BackupIncomplete;
+        outcome.message = backup.message + " The target was not touched.";
         return outcome;
     case BackupOutcomeStatus::Discarded:
     case BackupOutcomeStatus::ConflictAborted:

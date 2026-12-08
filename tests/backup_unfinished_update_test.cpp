@@ -106,6 +106,7 @@ struct Fixture
         writeFile(stick / "Contents" / "Name.mp3", std::string(7'000, 'n'));
         writeFile(stick / "Contents" / "was a folder" / "x.mp3", "x");
         writeFile(stick / "Contents" / "was a file", "y");
+        writeFile(stick / "Contents" / seabass::pathFromUtf8("\xC3\xA9.mp3"), "one letter");
         writeFile(stick / Anlz / "ANLZ0000.DAT", std::string(600, 'd'));
         writeFile(stick / Anlz / "ANLZ0000.EXT", std::string(700, 'e'));
         writeFile(stick / "PIONEER" / "rekordbox" / "export.pdb", std::string(4'096, 'p'));
@@ -134,6 +135,9 @@ struct Fixture
         writeFile(stick / "Contents" / "was a folder", "a file now");
         fs::remove(stick / "Contents" / "was a file");
         writeFile(stick / "Contents" / "was a file" / "z.mp3", "z");
+        // The same name as macOS writes it.
+        fs::remove(stick / "Contents" / seabass::pathFromUtf8("\xC3\xA9.mp3"));
+        writeFile(stick / "Contents" / seabass::pathFromUtf8("e\xCC\x81.mp3"), "e and an accent");
         writeFile(stick / "Contents" / "new1.mp3", std::string(5'000, '1'));
         writeFile(stick / "music" / "new2.mp3", std::string(5'000, '2'));
         writeFile(stick / Anlz / "ANLZ0000.DAT", std::string(610, 'D'));
@@ -317,10 +321,15 @@ void keepsDroppingOut()
     for (int i = 0; i < 6; ++i) {
         writeFile(f.stick / "Contents" / ("more" + std::to_string(i) + ".mp3"), std::string(1'000, char('0' + i)));
     }
+    for (const std::string number : {"3", "4", "5", "6"}) {
+        const fs::path folder = f.stick / "PIONEER" / "USBANLZ" / ("P00" + number) / ("000" + number);
+        writeFile(folder / "ANLZ0000.DAT", "d" + number);
+        writeFile(folder / "ANLZ0000.EXT", "e" + number);
+    }
     const Files now = filesIn(f.stick);
     f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
     std::size_t before = old.size();
-    for (int run = 1; run <= 4; ++run) {
+    for (int run = 1; run <= 7; ++run) {
         f.options.onProgress = [&f](const BackupProgress &progress) {
             if (progress.phase == BackupProgress::Phase::Reading && progress.filesDone == 2 && fs::exists(f.stick)) {
                 fs::rename(f.stick, f.root / "pulled");
@@ -368,6 +377,27 @@ void lacksFiles()
             }
         };
         BackupStickOutcome outcome = BackupStick::execute(f.options);
+        assert(outcome.pending);
+        outcome.pending->discard();
+        outcome.pending.reset();
+        bool started = false;
+        f.options.cancel = CancellationToken();
+        f.options.probeInterval = std::chrono::milliseconds(0);
+        f.options.conflictingProcessProbe = [&started] { return started; };
+        f.options.onProgress = [&started](const BackupProgress &progress) { started = progress.filesDone == 1; };
+        const BackupStickOutcome stopped = BackupStick::execute(f.options);
+        expect(stopped.status == BackupOutcomeStatus::ConflictAborted && stopped.updatedBackup && !whole()
+                   && stopped.message.find("library") == std::string::npos,
+               what + ", then DJ software: " + stopped.message);
+        f.options.conflictingProcessProbe = {};
+        writeFile(f.stick / "Contents" / "later3.mp3", "3");
+        f.options.cancel = cancel = CancellationToken();
+        f.options.onProgress = [&cancel](const BackupProgress &progress) {
+            if (progress.phase == BackupProgress::Phase::Reading && progress.filesDone == 1) {
+                cancel.cancel();
+            }
+        };
+        outcome = BackupStick::execute(f.options);
         assert(outcome.pending);
         expect(outcome.pending->keep().status == BackupOutcomeStatus::KeptPartial && !whole(), what + ", then Keep: still incomplete");
         outcome.pending.reset();
@@ -472,6 +502,94 @@ void databaseAndItsLogStayTogether()
     }
 }
 
+// By name, not only those that open as SQLite: OneLibrary's is encrypted.
+void everySetIsOfOneRun()
+{
+    const std::string one = "PIONEER/rekordbox/exportLibrary.db";
+    const std::string engine = "Engine Library/Database2/m.db";
+    struct Case
+    {
+        std::string what, main, notRead;
+        bool oldLog, newLog;
+        std::string log = "-wal";
+    };
+    for (const bool readOnly : {false, true}) {
+        for (const Case &c : {Case{"its new log not read", one, one + "-wal", true, true},
+                              Case{"not read, with a new log", one, one, true, true},
+                              Case{"not read, with a first log", one, one, false, true},
+                              Case{"not read, its log gone", one, one, true, false},
+                              Case{"a damaged header, not read", engine, engine, false, true, "-journal"}}) {
+            Fixture f;
+            if (c.main == one) {
+                writeFile(f.stick / one, std::string(4'000, 'o'));
+            }
+            if (c.oldLog) {
+                writeFile(f.stick / (one + "-wal"), std::string(400, 'l'));
+            }
+            f.backUp();
+            const Files old = filesIn(f.stick);
+            f.change();
+            writeFile(f.stick / c.main, std::string(5'000, 'O'));
+            fs::remove(f.stick / (c.main + c.log));
+            if (c.newLog) {
+                writeFile(f.stick / (c.main + c.log), std::string(500, 'L'));
+            }
+            const Files now = filesIn(f.stick);
+            f.options.sourceReadOnly = readOnly;
+            f.options.readLimitForTesting = [&c](const std::string &file) {
+                return file == c.notRead ? std::optional<std::uint64_t>(10) : std::nullopt;
+            };
+            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+            const std::string what = c.main + ", " + c.what + (readOnly ? ", on a damaged stick: " : ": ");
+            const std::string result = oldAndNow(f.restored(), old, now, c.main);
+            expect(result == "as expected", what + "the old set stays whole (" + result + ")");
+            expect(outcome.keptOld == 1 && outcome.salvaged.empty() && manifestOf(f.archive).status != BackupStatus::Complete
+                       && BackupStick::verify(f.archive, CancellationToken::none()).ok,
+                   what + "said, incomplete, and it verifies");
+            f.options.readLimitForTesting = {};
+            f.options.sourceReadOnly = false;
+            expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
+                   what + "the next run completes it");
+        }
+    }
+}
+
+void cloneSaysWhy()
+{
+    for (const bool pulled : {true, false}) {
+        Fixture f;
+        f.backUp();
+        f.change();
+        CancellationToken cancel;
+        f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
+        CloneStickOptions clone;
+        clone.cancel = cancel;
+        clone.onProgress = [&](const CloneProgress &clone) {
+            const BackupProgress &progress = clone.backup;
+            if (clone.stage != CloneProgress::Stage::Backup || progress.phase != BackupProgress::Phase::Reading
+                || !fs::exists(f.stick)) {
+                return;
+            }
+            if (!pulled) {
+                cancel.cancel();
+            } else if (progress.filesDone == 2) {
+                fs::rename(f.stick, f.root / "pulled");
+            }
+        };
+        clone.backup = f.options;
+        clone.targetRoot = f.root / "target";
+        fs::create_directories(clone.targetRoot);
+        const CloneStickOutcome cloned = CloneStick::execute(clone);
+        expect(pulled ? cloned.status == CloneStickOutcome::Status::BackupIncomplete
+                       && cloned.message.starts_with("The stick could not be read to the end.")
+                      : cloned.status == CloneStickOutcome::Status::Cancelled
+                       && cloned.message
+                           == "Stopped during the backup step. No new file was finished yet, so the backup is as it was. The "
+                              "target was not touched.",
+               std::string(pulled ? "a clone whose source is pulled" : "a clone cancelled at once") + ": " + cloned.message);
+    }
+}
+
 // Full, or failing, at every file: rolled back at once.
 void writingFails()
 {
@@ -502,7 +620,9 @@ void writingFails()
             const std::string what = std::string(first ? "a first backup" : "an update") + ", disk full at write " + std::to_string(at) + ": ";
             expect(outcome.status == BackupOutcomeStatus::Failed
                        && outcome.message
-                           == "The disk with the backups is full, so the backup was not changed. Free up some space and try again.",
+                           == std::string("The disk with the backups is full, so ")
+                               + (first ? "no backup was made" : "the backup was not changed")
+                               + ". Free up some space and try again.",
                    what + "said (" + outcome.message + ")");
             expect(first ? !fs::exists(f.archive) : readFile(f.archive) == before, what + "nothing is left of the run");
             expect(!fs::exists(BackupStick::journalPathFor(f.archive)) || fs::is_empty(BackupStick::journalPathFor(f.archive)),
@@ -524,6 +644,8 @@ int main()
     exchangedForAnother();
     oneFileNotRead();
     databaseAndItsLogStayTogether();
+    everySetIsOfOneRun();
+    cloneSaysWhy();
     writingFails();
     if (failures > 0) {
         return 1;

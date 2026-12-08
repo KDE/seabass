@@ -214,6 +214,8 @@ struct BackupStickOutcome
     // Changed files and databases a run that finished could not read: their
     // copies from the last backup stay.
     std::size_t keptOld = 0;
+    // There was a backup before this run, and it still holds what it did.
+    bool updatedBackup = false;
     // That, or a first backup of a root that listed only in part.
     bool partOfStickNotRead = false;
     std::uint64_t bytesRead = 0;
