@@ -284,9 +284,10 @@ void FormatWriteSession::commit(bool ok)
     }
     const auto commitStarted = std::chrono::steady_clock::now();
     if (!infrastructure::copyFileDurablyAtomic(pathToUtf8(scratchFile), m_dbFile)) {
-        m_ctx.log().record(m_label + ": FAILED to commit the " + m_format + " scratch copy back onto the stick");
+        const std::string open = infrastructure::lastReplaceNote();
+        m_ctx.log().record(m_label + ": FAILED to commit the " + m_format + " scratch copy back onto the stick" + open);
         throw std::runtime_error(m_label + ": failed to commit the scratch-built " + m_format
-                                 + " database back onto the stick");
+                                 + " database back onto the stick" + open);
     }
     {
         std::error_code ec;

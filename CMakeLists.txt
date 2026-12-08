@@ -5401,6 +5401,12 @@ if(TARGET seabass_edit)
     target_link_libraries(format_write_session_test PRIVATE seabass_edit Qt6::Core)
     add_test(NAME format_write_session_test COMMAND format_write_session_test)
 
+    # A library file another program has open while it is replaced (#271).
+    add_executable(open_file_replace_test tests/open_file_replace_test.cpp)
+    target_include_directories(open_file_replace_test PRIVATE src tests)
+    target_link_libraries(open_file_replace_test PRIVATE seabass_edit Qt6::Core)
+    add_test(NAME open_file_replace_test COMMAND open_file_replace_test)
+
     add_executable(edit_session_decline_wiring_test tests/edit_session_decline_wiring_test.cpp)
     target_compile_definitions(edit_session_decline_wiring_test PRIVATE
         SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

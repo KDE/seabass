@@ -1239,7 +1239,8 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 continue;
             }
             if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original)) {
-                throw std::runtime_error("could not put back " + it->original);
+                throw std::runtime_error("could not put back " + it->original
+                                         + infrastructure::lastReplaceNote());
             }
             ++putBackCount;
         } catch (const std::exception &e) {

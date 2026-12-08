@@ -425,11 +425,84 @@ std::error_code injectedDirectorySyncFailure(const std::string &filePath)
     return failure(pathToUtf8(pathFromUtf8(filePath).parent_path()));
 }
 
+thread_local bool mayWait = true;
+thread_local bool foundFileOpen = false;
+
+// Whether a refused replace of `target` means that somebody has the file
+// open. Access denied is Windows' usual answer for that, and also the one
+// for a folder or a read-only file in the way, which no wait helps.
+bool refusedBecauseOpen([[maybe_unused]] const fs::path &target, [[maybe_unused]] const std::error_code &ec)
+{
+#if defined(_WIN32)
+    switch (ec.value()) {
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_USER_MAPPED_FILE:
+        return true;
+    case ERROR_ACCESS_DENIED: {
+        const DWORD attributes = GetFileAttributesW(target.c_str());
+        return attributes != INVALID_FILE_ATTRIBUTES
+            && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) == 0;
+    }
+    default:
+        return false;
+    }
+#else
+    return false;
+#endif
+}
+
+// Renames `from` over `target`, again while somebody has it open.
+bool replaceFile(const fs::path &from, const fs::path &target)
+{
+    const auto deadline = std::chrono::steady_clock::now() + ReplaceRetryFor;
+    auto pause = std::chrono::milliseconds(10);
+    for (;;) {
+        std::error_code ec;
+        const auto &openForTesting = fileIsOpenForTesting();
+        if (openForTesting && openForTesting(pathToUtf8(target))) {
+            foundFileOpen = true;
+        } else {
+            fs::rename(from, target, ec);
+            foundFileOpen = ec && refusedBecauseOpen(target, ec);
+            if (!foundFileOpen) {
+                return !ec;
+            }
+        }
+        if (!mayWait || std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(pause);
+        pause = std::min(pause * 2, std::chrono::milliseconds(200));
+    }
+}
+
 }  // namespace
 
 void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure)
 {
     directorySyncFailureForTests() = std::move(failure);
+}
+
+void neverWaitOnThisThread()
+{
+    mayWait = false;
+}
+
+bool lastReplaceFoundFileOpen()
+{
+    return foundFileOpen;
+}
+
+std::string lastReplaceNote()
+{
+    return foundFileOpen ? " (another program has it open)" : "";
+}
+
+std::function<bool(const std::string &path)> &fileIsOpenForTesting()
+{
+    static std::function<bool(const std::string &)> hook;
+    return hook;
 }
 
 #if defined(_WIN32)
@@ -512,6 +585,7 @@ enum class DirectorySync { Now, Later };
 bool writeAtomic(const std::string &path, const std::string &data, DirectorySync directorySync)
 {
     WorkCounters::instance().noteDurableFileWrite();
+    foundFileOpen = false;
     const fs::path target = pathFromUtf8(path);
     fs::path tempPath = target;
     tempPath += ".tmp-seabass-write";
@@ -526,9 +600,8 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
         return false;
     }
 
-    std::error_code ec;
-    fs::rename(tempPath, target, ec);
-    if (ec) {
+    if (!replaceFile(tempPath, target)) {
+        std::error_code ec;
         fs::remove(tempPath, ec);
         return false;
     }
@@ -781,6 +854,7 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
     // Not badbit, because badbit does not survive the platform (see
     // FileEntrySource::readFailed(), fixed for the same reason): what
     // was read has to equal what the file says it holds.
+    foundFileOpen = false;
     const fs::path source = pathFromUtf8(sourcePath);
     std::error_code sizeEc;
     const std::uintmax_t declared = fs::file_size(source, sizeEc);

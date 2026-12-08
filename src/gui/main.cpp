@@ -18,6 +18,7 @@
 #include "application/prefetch_registry.hpp"
 #include "gui/async_request.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_backup/backup_artwork_lookup.hpp"
 #include "infrastructure/local/browsed_backup_file.hpp"
 #include "gui/process_end.hpp"
@@ -151,6 +152,7 @@ int main(int argc, char **argv)
     // dialog) only to an application with widgets, and QtQuick.Dialogs
     // otherwise falls back to its own non-native one (#222).
     QApplication app(argc, argv);
+    seabass::infrastructure::neverWaitOnThisThread();
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/SeabassGui/qml/icons/seabass_icon.png")));
     // The installed org.kde.seabass.desktop, by name: on Wayland this is the
     // app id a compositor matches the window's icon and taskbar entry by.

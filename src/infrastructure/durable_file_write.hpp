@@ -4,9 +4,10 @@
 
 #pragma once
 
-#include <functional>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <system_error>
 #include <string_view>
@@ -27,7 +28,29 @@ namespace seabass::infrastructure
 //
 // Returns false, leaving whatever was at `path` before (if anything)
 // completely untouched, if the write, fsync, or rename failed.
+//
+// Windows refuses to replace a file somebody has open (a virus scanner,
+// Explorer, a read of our own). There the replace is tried again for
+// ReplaceRetryFor, except on a thread that called neverWaitOnThisThread()
+// (#271).
 bool writeFileDurablyAtomic(const std::string &path, const std::string &data);
+
+constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
+
+// The GUI thread says this of itself once: a refused replace fails there
+// at once.
+void neverWaitOnThisThread();
+
+// After a write above returned false on this thread: whether the file was
+// still open somewhere when it gave up, as against any other failure.
+bool lastReplaceFoundFileOpen();
+// " (another program has it open)" then, and nothing otherwise: for the
+// end of a message that names the file.
+std::string lastReplaceNote();
+
+// For tests: asked before every replace, with the file to be replaced.
+// True refuses it as Windows refuses an open file.
+std::function<bool(const std::string &path)> &fileIsOpenForTesting();
 
 // writeFileDurablyAtomic() without its last step: the file is written,
 // flushed and renamed into place, and the directory is left unflushed.
