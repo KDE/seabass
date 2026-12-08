@@ -238,6 +238,17 @@ int main(int argc, char **argv)
         assert(std::abs(restore(5000.0, std::nullopt) - (original - 2257.0)) < 1e-3);
     }
 
+    // The track's own cue point, on a row with the rekordbox import's mark,
+    // nearer to 0 than the lead-in: it stays, as near to 0 as Engine holds one.
+    {
+        bare.cues = {CuePoint{CuePoint::Kind::Memory, 0, 10.0, "", ""}};
+        restore(5000.0, std::nullopt);
+        bare.cues.clear();
+        auto db = djinterop::engine::load_database(seabass::pathToUtf8(restoreLibrary));
+        const auto point = db.tracks().front().main_cue();
+        assert(point && *point > 0.0 && *point < 44.1 && "the cue point is kept");
+    }
+
     // Restored to rekordbox: the Engine position plus the shift rekordbox
     // is ahead by today, which for a row stored with the shift on is the
     // position as stored. What the change writes is what rekordboxWrites()

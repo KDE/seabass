@@ -238,7 +238,7 @@ std::vector<CuePoint> withStartCuesOf(const std::vector<CuePoint> &target, const
 }
 
 std::vector<CuePoint> writtenOverStartCues(const std::vector<CuePoint> &target, std::vector<CuePoint> written,
-                                           bool engine, int *replaced)
+                                           bool engine, int *replaced, double engineShiftMs)
 {
     const auto writtenHas = [&](const CuePoint &cue, bool atItsPlace) {
         return std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
@@ -257,7 +257,7 @@ std::vector<CuePoint> writtenOverStartCues(const std::vector<CuePoint> &target, 
     });
     // Its loops stay in: a pad can hold one beside its start cue.
     std::copy_if(target.begin(), target.end(), std::back_inserter(under), [](const CuePoint &cue) { return cue.isLoop; });
-    std::vector<CuePoint> result = withStartCuesOf(under, {}, written, engine, &goneOver);
+    std::vector<CuePoint> result = withStartCuesOf(under, {}, written, engine, &goneOver, engineShiftMs);
     if (replaced != nullptr) {
         *replaced = static_cast<int>(std::count_if(goneOver.begin(), goneOver.end(),
                                                    [&](const CuePoint &cue) { return !writtenHas(cue, true); }));

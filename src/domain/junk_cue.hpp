@@ -101,9 +101,9 @@ std::vector<CuePoint> withStartCuesOf(const std::vector<CuePoint> &target, const
 // The same for cues the DJ asked to have put on the track, from a backup or
 // another copy: `written` goes over a start cue on a pad it has a cue for,
 // and over Engine's cue point when it has one. `replaced` counts those
-// that were somewhere else.
+// that were somewhere else. `engineShiftMs` as for withStartCuesOf().
 std::vector<CuePoint> writtenOverStartCues(const std::vector<CuePoint> &target, std::vector<CuePoint> written,
-                                           bool engine, int *replaced = nullptr);
+                                           bool engine, int *replaced = nullptr, double engineShiftMs = 0.0);
 
 // rekordbox's export puts a hot cue at 0:00 on almost every track
 // (Sebastian, 2026-10-10: "Yet again, I saw rekordbox putting a 0:00 cue

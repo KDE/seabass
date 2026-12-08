@@ -116,7 +116,7 @@ CopyCuesChange::CopyCuesChange(QString format, QString path, QString groupKey, D
         if (!moved.cues.empty() || m_op.source.cues.empty()) {
             int replaced = 0;
             moved.cues = domain::writtenOverStartCues(m_op.targets[i].cues, std::move(moved.cues), m_format == "engine",
-                                                      &replaced);
+                                                      &replaced, m_op.targets[i].engineCueWriteShiftMs);
             m_startCuesReplaced += replaced;
         }
         m_leftOutOf.push_back(moved.leftOut);

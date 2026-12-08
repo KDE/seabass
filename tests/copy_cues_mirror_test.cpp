@@ -447,6 +447,26 @@ int main()
             }
             assert(found && "read back on rekordbox's timeline, the copy is the source");
         }
+        // The target's own cue point, on a row with the rekordbox import's
+        // mark, nearer to 0 than the lead-in: it stays a cue point.
+        {
+            op.source.cues = {CuePoint{CuePoint::Kind::Hot, 2, 30000.0, "", ""}};
+            op.targets.front().cues = {CuePoint{CuePoint::Kind::Memory, 0, 10.0, "", ""}};
+            op.targets.front().engineCueWriteShiftMs = shiftMs;
+            SaveContext ctx(token, noProgress, {}, {}, root);
+            assert(CopyCuesChange(QStringLiteral("engine"), root, QStringLiteral("group"), op).apply(ctx).ok);
+            assert(!ctx.runFinishHooks(true).error);
+            seabass::infrastructure::engine::LibdjinteropEngineReader raw(seabass::pathToUtf8(engineRoot));
+            raw.setCorrectMp3CueTiming(false);
+            const std::vector<Track> tracks = raw.readAll();
+            const auto target = std::find_if(tracks.begin(), tracks.end(), [&](const Track &track) {
+                return track.sourceId == op.targets.front().sourceId;
+            });
+            assert(target != tracks.end());
+            assert(std::any_of(target->cues.begin(), target->cues.end(), [](const CuePoint &cue) {
+                return cue.kind == CuePoint::Kind::Memory && cue.positionMs > 0.0 && cue.positionMs < 1.0;
+            }) && "the cue point is kept, as near to 0 as Engine holds one");
+        }
         std::cout << "case 4 (an Engine copy onto an MP3 is written on Engine's timeline through a scratch copy) OK\n";
         fs::remove_all(scratch, cleared);
     }

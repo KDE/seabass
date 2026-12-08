@@ -252,6 +252,7 @@ QVariant ConsolidationPlanListModel::data(const QModelIndex &index, int role) co
                 cues << cueMap;
             }
             trackMap["cues"] = cues;
+            trackMap["canGiveCues"] = !domain::withoutJunkCues(t.cues).empty();
             trackMap["durationMs"] = t.durationSeconds * 1000.0;
 
             result << trackMap;
@@ -650,6 +651,10 @@ void DuplicatesController::copyFromTrack(int index, const QString &sourceTrackId
     // Cues in its first second stay its own, as when the plan picks it.
     domain::Track from = group.tracks[*source];
     from.cues = domain::withoutJunkCues(from.cues);
+    if (from.cues.empty()) {
+        setErrorMessage(QStringLiteral("This copy only has cues in the first second, so there is nothing to copy."));
+        return;
+    }
     stageCopy(index, {std::move(from), std::move(targets), std::move(shifts)});
 }
 

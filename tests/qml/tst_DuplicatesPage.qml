@@ -268,6 +268,39 @@ TestCase {
         compare(findWhere(page, (item) => item.objectName === "kindBadge").label, "Fixable");
     }
 
+    // A copy whose only cue is in its first second has none to give: used
+    // as the source, it would clear the other copies' cues.
+    function test_aCopyWithOnlyAnEarlyCueIsNoSource() {
+        const own = artworkFixture.libraryCopy(testCase.fixtureEngineRoot);
+        writeAudio(own, "the same bytes", "the same bytes");
+        verify(artworkFixture.setOnlyHotCue(own, 2, 173));
+        const page = createTemporaryObject(pageComponent, testCase, {width: 960, height: 660, enginePath: own});
+        verify(page, "page did not instantiate");
+        tryVerify(() => findWhere(page.header, (item) => item.visible && item.text !== undefined
+                                  && /^1 duplicate group/.test(String(item.text))) !== null,
+                  5000, "the scan never reported the fixture's duplicate group");
+        const group = findWhere(page, (item) => item.expanded !== undefined && item.tracks !== undefined);
+        verify(group, "the group was not found");
+        group.expanded = true;
+        waitForPolish(page);
+        const card = (id) => findWhere(page, (item) => item.actionButtonEnabled !== undefined
+                                       && item.track && item.track.sourceId === id);
+        verify(card("1") && card("2"), "both copies have a card");
+        compare(card("2").track.cues.length, 1, "copy 2 has its early cue");
+        verify(card("1").actionButtonEnabled, "copy 1 can be used");
+        verify(!card("2").actionButtonEnabled, "copy 2 cannot");
+
+        const controller = findChild(page, "duplicatesController");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(own));
+        controller.copyFromTrack(0, "2");
+        compare(controller.errorMessage, "This copy only has cues in the first second, so there is nothing to copy.");
+        compare(session.pendingCount, 0, "nothing is staged");
+        controller.copyFromTrack(0, "1");
+        compare(controller.errorMessage, "");
+        compare(session.pendingCount, 1, "copy 1's cues are staged");
+        session.discard();
+    }
+
     // One frame round the whole group: the header and, opened, the copies
     // below it. The frame used to be round the copies only, so an opened
     // group was a bare header floating over a box.

@@ -632,7 +632,8 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                 infrastructure::engine::shiftCuePositions(now, asStored ? 0.0 : engine->cueTimelineShiftMs(sourceId));
                 cues = domain::keepExistingPlaces(std::move(cues), now);
             }
-            cues = domain::writtenOverStartCues(startCues, std::move(cues), engine != nullptr);
+            cues = domain::writtenOverStartCues(startCues, std::move(cues), engine != nullptr, nullptr,
+                                                engine && !asStored ? engine->cueTimelineShiftMs(sourceId) : 0.0);
             recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
                            asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox);
         } catch (const infrastructure::engine::DamagedEngineRowError &) {
