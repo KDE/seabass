@@ -23,6 +23,7 @@
 #include "gui/interface_font.hpp"
 #include "gui/linux_desktop.hpp"
 #include "gui/seabass_settings.hpp"
+#include "gui/system_font_metrics.hpp"
 
 namespace
 {
@@ -186,7 +187,17 @@ int main(int argc, char **argv)
     // systemFont(GeneralFont) is the platform's own interface font, so
     // this changes nothing where the default already resolved and gives
     // a real family where it did not.
-    app.setFont(seabass::gui::interfaceFont());
+    QFont font = seabass::gui::interfaceFont();
+#ifdef Q_OS_LINUX
+    // The controls and Theme's own text at one size, also where the
+    // platform theme names no small font (linuxFontSizes()).
+    seabass::gui::SystemFontMetrics::setCorrectLinuxSizes(true);
+    const qreal pointSize = seabass::gui::SystemFontMetrics::platformSizes().general;
+    if (pointSize > 0) {
+        font.setPointSizeF(pointSize);
+    }
+#endif
+    app.setFont(font);
 
     // FluentWinUI3 (opted into above) draws native Windows 11 controls and
     // deliberately ignores the Material attached properties, so Main.qml's

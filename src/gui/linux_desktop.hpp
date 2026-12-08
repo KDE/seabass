@@ -67,4 +67,17 @@ private:
     QList<std::pair<const char *, QByteArray>> m_values;
 };
 
+// The point sizes of the interface font and of the smallest readable one,
+// from what the platform theme says. A theme that names no small font
+// gets Qt's 12 point default as its answer, and next to a general font of
+// 9 that is no floor: Theme's text came out at 12 and every control at 9.
+// Then the sizes are Plasma's defaults, 10 and 8, or the theme's general
+// size where it is larger.
+struct FontSizes
+{
+    qreal general = 0;
+    qreal smallest = 0;
+};
+FontSizes linuxFontSizes(FontSizes fromTheme);
+
 }  // namespace seabass::gui
