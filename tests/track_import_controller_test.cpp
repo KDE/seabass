@@ -1776,11 +1776,12 @@ int main(int argc, char **argv)
                              "the new one in all three libraries) OK\n";
             }
 
-            // 16e. All or nothing. One track's Engine row holds a cue on a beat
-            //      the others lack; another track's cue is put on another beat
-            //      after the review. With every switch on, no cue of either moves in any
-            //      library, their grids move all the same, and the save says
-            //      why.
+            // 16e. One track's Engine row holds a cue on a beat the others
+            //      lack: every cue of it moves where it is, that one in Engine
+            //      alone (#260). Another track's cue is put on another beat
+            //      after the review: with every switch on, no cue of it moves
+            //      in any library, its grid moves all the same, and the save
+            //      says why.
             {
                 auto onBeat = cuedTracks({{"t extra.wav", 37}}, QStringLiteral("Differ"));
                 writeBeatChordWav(computer / "t later.wav", 38, 120.0, aMinor);
@@ -1811,7 +1812,7 @@ int main(int argc, char **argv)
                 writeBeatChordWav(onStick / "t extra.wav", 37, 120.0, aMinor, 0.29);
                 writeBeatChordWav(onStick / "t later.wav", 38, 120.0, aMinor, 0.29);
                 analyseAgainOn(QStringLiteral("Differ"));
-                assert(controller.lastReanalysis().value("cuesToMove").toInt() == 2);
+                assert(controller.lastReanalysis().value("cuesToMove").toInt() == 3);
                 controller.setMoveCuesForAll(true);
                 // After the review, its hot cue put on another beat in
                 // rekordbox's analysis file (shared by OneLibrary), as another
@@ -1829,14 +1830,23 @@ int main(int argc, char **argv)
                 const QVariantMap summary = saveNow();
                 std::cerr << "  notes: " << summary.value("notes").toString().toStdString() << std::endl;
                 assert(summary.value("written").toInt() == 2);
-                assert(before("t extra.wav") == extraBefore && before("t later.wav") == laterBefore);
+                assert(before("t later.wav") == laterBefore);
+                const auto extraAfter = before("t extra.wav");
+                assert(extraBefore[0].size() == 1 && extraBefore[2].size() == 2 && extraAfter.size() == extraBefore.size());
+                for (std::size_t row = 0; row < extraBefore.size(); ++row) {
+                    assert(extraAfter[row].size() == extraBefore[row].size() && "no cue copied, none lost");
+                    for (std::size_t i = 0; i < extraBefore[row].size(); ++i) {
+                        assert(extraAfter[row][i].first == extraBefore[row][i].first);
+                        assert(std::abs(extraAfter[row][i].second - extraBefore[row][i].second - 40.0) < 4.0);
+                    }
+                }
                 const auto gridAfter = infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer),
                                                                                rowsOf("t extra.wav")[0].sourceId);
                 assert(std::abs(gridAfter[8].timeMs - gridBefore[8].timeMs - 40.0) < 4.0 && "the grid moved all the same");
                 assert(summary.value("notes").toString().contains(
-                    QLatin1String("The cue points of 2 tracks analysed again were left where they are")));
-                std::cout << "case 16e (a cue only Engine holds, and one added after the review: no cue moves anywhere, the "
-                             "grids do, and the save says why) OK\n";
+                    QLatin1String("The cue points of one track analysed again were left where they are")));
+                std::cout << "case 16e (a cue only Engine holds moves there with the rest; one put elsewhere after the "
+                             "review: no cue of that track moves, its grid does, and the save says why) OK\n";
             }
 
             // 16f. A row whose grid is locked on the player is left whole. With
@@ -2031,14 +2041,13 @@ int main(int argc, char **argv)
                 }
             }
 
-            // 16j. Each library compared for the kinds it holds. A track with a
+            // 16j. Each library moves the cues it holds (#260). A track with a
             //      hot cue, two memory cues and a memory loop on beats in
             //      rekordbox's libraries, the hot cue in Engine too, and
-            //      Engine's main cue on a beat rekordbox has no memory cue at:
-            //      everything moves but Engine's main cue, which stays and is
-            //      no reason to refuse. Another track whose Engine hot cue sits
-            //      on another beat than rekordbox's, and one whose Engine row
-            //      lacks a pad rekordbox moves: nothing of theirs moves.
+            //      Engine's main cue on a beat rekordbox has no memory cue at;
+            //      one whose Engine hot cue sits on another beat than
+            //      rekordbox's; and one whose Engine row lacks a pad rekordbox
+            //      moves: every cue follows its own beat, none is copied.
             {
                 auto onBeat = cuedTracks({{"k all.wav", 40}}, QStringLiteral("Kinds"));
                 writeBeatChordWav(computer / "k differ.wav", 41, 120.0, aMinor);
@@ -2086,8 +2095,8 @@ int main(int argc, char **argv)
                 controller.setMoveCuesForAll(true);
                 const std::size_t from = logSize();
                 const QVariantMap summary = saveNow();
-                // The log says what Engine itself moved: its pad, not rekordbox's
-                // memory cues it does not hold, nor its main cue that stayed.
+                // The log says what Engine itself moved: its pad and its main
+                // cue, not rekordbox's memory cues it does not hold.
                 {
                     const std::string log = logSince(from);
                     const std::string engineRow = "Engine id " + all[2].sourceId + ": moved ";
@@ -2096,7 +2105,7 @@ int main(int argc, char **argv)
                         ++lines;
                     }
                     std::cerr << "  Engine moves logged: " << lines << std::endl;
-                    assert(lines == 1 && log.find(engineRow + "Hot cue 1") != std::string::npos);
+                    assert(lines == 2 && log.find(engineRow + "Hot cue 1") != std::string::npos);
                 }
                 std::cerr << "  notes: " << summary.value("notes").toString().toStdString() << std::endl;
                 assert(summary.value("written").toInt() == 3);
@@ -2104,13 +2113,12 @@ int main(int argc, char **argv)
                 for (std::size_t library = 0; library < after.size(); ++library) {
                     for (const domain::CuePoint &was : allBefore[library]) {
                         bool found = false;
-                        const bool stays = library == 2 && was.kind == domain::CuePoint::Kind::Memory;
                         for (const domain::CuePoint &now : after[library].cues) {
                             if (now.kind == was.kind && now.hotCueNumber == was.hotCueNumber && now.isLoop == was.isLoop) {
                                 const double by = now.positionMs - was.positionMs;
                                 std::cerr << "  k all " << after[library].format << ": " << (was.isLoop ? "loop " : "cue ")
                                           << was.positionMs << " to " << now.positionMs << std::endl;
-                                found = found || (stays ? std::abs(by) < 1.0 : std::abs(by - 40.0) < 4.0);
+                                found = found || std::abs(by - 40.0) < 4.0;
                             }
                         }
                         assert(found);
@@ -2123,14 +2131,14 @@ int main(int argc, char **argv)
                     for (std::size_t library = 0; library < now.size(); ++library) {
                         assert(now[library].size() == wasBefore[library].size());
                         for (std::size_t i = 0; i < now[library].size(); ++i) {
-                            assert(std::abs(now[library][i].positionMs - wasBefore[library][i].positionMs) < 1.0);
+                            assert(now[library][i].hotCueNumber == wasBefore[library][i].hotCueNumber);
+                            assert(std::abs(now[library][i].positionMs - wasBefore[library][i].positionMs - 40.0) < 4.0);
                         }
                     }
                 }
-                assert(summary.value("notes").toString().contains(
-                    QLatin1String("The cue points of 2 tracks analysed again were left where they are")));
-                std::cout << "case 16j (memory cues and a memory loop move beside Engine's pads; Engine's own main cue "
-                             "stays and blocks nothing; a differing hot cue still blocks) OK\n";
+                assert(!summary.value("notes").toString().contains(QLatin1String("left where they are")));
+                std::cout << "case 16j (memory cues and a memory loop move beside Engine's pads; Engine's own main cue, "
+                             "a hot cue on another beat and a missing one block nothing, each follows its beat) OK\n";
             }
 
             // 16k. A cue change asking first, with hint 0, does not decide for

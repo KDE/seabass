@@ -220,6 +220,59 @@ int main()
         std::cout << "case 5 (the grids start on different beats: the main cue follows the beat the review found) done\n";
     }
 
+    // 6. An Engine row on its own (#260): what is a cue of the review does
+    // what that one does, the rest follows its own beat or stays.
+    {
+        using Cues = std::vector<domain::CuePoint>;
+        const std::vector<double> was = grid(40.0, 500.0, 40);
+        const std::vector<double> now = grid(52.0, 500.0, 40);
+        const Cues shown{hot(1, 1040.0), hotLoop(2, 2040.0, 4040.0), hot(3, 3180.0), memory(5040.0), memory(6040.0)};
+        const CueGridPlan review = application::planCueGridMoves(shown, was, now);
+        const auto in = [&](const Cues &cues) {
+            return ReanalyseTrackChange::engineRowOntoNewGrid(review, shown, cues, was, now, tolerance);
+        };
+        const auto places = [&](const Cues &cues, const std::vector<double> &wanted, const std::string &what) {
+            const auto row = in(cues);
+            check(row.moved.size() == wanted.size(), what + ": no cue added or gone");
+            for (std::size_t i = 0; i < wanted.size() && i < row.moved.size(); ++i) {
+                check(near(row.moved[i].positionMs, wanted[i]),
+                      what + ": cue " + std::to_string(i) + " at " + std::to_string(row.moved[i].positionMs));
+            }
+            return row;
+        };
+        // All of the review's, a memory cue on a pad and one as the main cue.
+        auto row = places({hot(1, 1040.4), hotLoop(2, 2040.0, 4040.0), hot(3, 3180.0), hot(4, 5040.0), memory(5040.0)},
+                          {1052.4, 2052.0, 3180.0, 5052.0, 5052.0}, "the review's");
+        check(row.own.empty() && row.ownStay.empty() && near(row.moved[1].loopEndMs, 4052.0), "nothing is Engine's own");
+        // Pad 1 missing, pad 2 on another beat, pad 6 Engine's, pad 7 off a beat.
+        row = places({hotLoop(2, 2540.0, 4540.0), hot(6, 9041.0), hot(7, 9200.0)}, {2552.0, 9053.0, 9200.0}, "Engine's own");
+        check(row.own.size() == 2 && row.ownStay.size() == 1 && row.ownStay[0].hotCueNumber == 7,
+              "two of its own move, one stays and is named");
+        // Either side of the 5 ms that are on a beat: the same cue still.
+        row = places({hot(1, 1036.0), hot(3, 3182.0)}, {1048.0, 3182.0}, "a little apart");
+        check(row.own.empty() && row.ownStay.empty(), "a little apart is the same cue");
+        // The same pad half a beat off: not on a beat, so it stays.
+        row = places({hot(1, 1200.0)}, {1200.0}, "off the beat");
+        check(row.ownStay.size() == 1, "and is named");
+        // The main cue away from every memory cue: its own beat, or it stays unnamed.
+        row = places({memory(9040.0)}, {9052.0}, "the main cue");
+        check(row.own.size() == 1 && row.own[0].kind == domain::CuePoint::Kind::Memory, "the main cue is Engine's own");
+        row = places({memory(9200.0)}, {9200.0}, "a main cue off the beat");
+        check(row.own.empty() && row.ownStay.empty(), "a main cue off the beat is not named");
+        // Earlier by 40 ms: never onto the very start, which Engine reads as no cue.
+        const auto start = ReanalyseTrackChange::engineRowOntoNewGrid(
+            application::planCueGridMoves({hot(1, 40.0)}, was, grid(0.0, 500.0, 41)), {hot(1, 40.0)},
+            {memory(40.0), hot(5, 40.0)}, was, grid(0.0, 500.0, 41), tolerance);
+        check(near(start.moved[0].positionMs, 40.0) && near(start.moved[1].positionMs, 40.0), "not onto the track's start");
+        // Two grids too different: nothing moves, Engine's own is named.
+        CueGridPlan tooMuch;
+        tooMuch.verdict = CueGridPlan::Verdict::GridChangedTooMuch;
+        const auto left = ReanalyseTrackChange::engineRowOntoNewGrid(tooMuch, shown, {hot(1, 1040.0), hot(6, 9040.0)}, was,
+                                                                     now, tolerance);
+        check(near(left.moved[1].positionMs, 9040.0) && left.own.empty() && left.ownStay.size() == 1, "too different: all stay");
+        std::cout << "case 6 (an Engine row on its own) done\n";
+    }
+
     if (failures > 0) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

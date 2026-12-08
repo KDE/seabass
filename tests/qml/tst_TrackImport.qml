@@ -1371,6 +1371,30 @@ TestCase {
         result.close();
     }
 
+    // Cue points only Engine holds that stay are named under their track.
+    function test_cuesOnlyEngineHoldsThatStayAreNamed() {
+        const page = makePage(true);
+        const strip = {spanMs: 2000, columns: [], oldBeats: [200], newBeats: [240], oldCueMs: 700, newCueMs: 740};
+        const track = {id: "a", title: "A", oldBpm: 120, newBpm: 120, moveCues: false, largestMoveMs: 40, offBeat: 0,
+                       engineStays: ["Hot cue 6, Break, 1:01.200", "Hot cue 7, 2:00.000"],
+                       rows: [{label: "Hot cue 1", name: "", color: "", isLoop: false, oldText: "0:01.000",
+                               newText: "0:01.040", diffMs: 40, strip: strip}]};
+        page.trackImportController.cueReview = [track];
+        const review = findChild(page, "cueReviewDialog");
+        review.open();
+        tryCompare(review, "opened", true);
+        tryVerify(() => findChild(review.contentItem, "cueReviewEngineStays") !== null);
+        const stays = findChild(review.contentItem, "cueReviewEngineStays");
+        compare(stays.visible, true);
+        compare(stays.text, "Only in Engine, and staying where they are: Hot cue 6, Break, 1:01.200; Hot cue 7, 2:00.000");
+        page.trackImportController.cueReview = [Object.assign({}, track, {engineStays: []})];
+        tryVerify(() => {
+            const label = findChild(review.contentItem, "cueReviewEngineStays");
+            return label !== null && !label.visible;
+        });
+        review.close();
+    }
+
     // A switch turned, or all of them: only the switches follow; the list,
     // its pictures and where it is scrolled to stay as they are.
     function test_aCueChoiceKeepsTheReviewWhereItIs() {

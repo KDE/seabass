@@ -102,9 +102,14 @@ namespace seabass::gui
 // library for the kinds it holds: rekordbox's two exactly as the review
 // (cuesMatchTheReview()), Engine by its pads, with its one main cue
 // following a memory cue the review moves and otherwise staying
-// (engineCuesOntoNewGrid()). The cues move only if every library that
-// holds cues for the track agrees, each library's rows hold one set and
-// DeviceLibrary's is OneLibrary's (a cue only one of them holds would be
+// (engineCuesOntoNewGrid()). An Engine row need not hold rekordbox's cues
+// (#260): the review remembers each row's own (CueReview::engineRows), and
+// a row whose cues that move are still those moves them, each of its own
+// place, name and colour (engineRowOntoNewGrid()). A cue it lacks is not
+// missed, one only Engine holds follows where it is on a beat of the old
+// grid, and nothing is copied from one library into another. The cues
+// move only if no library's changed since the review, each library's rows
+// in rekordbox hold one set and DeviceLibrary's is OneLibrary's (a cue only one of them holds would be
 // lost to the other's set), and every library holding cues takes the new
 // grid; otherwise no cue of the track
 // moves anywhere, the grid part still applies, and the log and the
@@ -157,6 +162,8 @@ public:
     // ("Hot cue 2", "Hot loop 4", "Memory cue", "Memory loop").
     static QString clockText(double ms);
     static QString cueLabel(domain::CuePoint::Kind kind, int hotCueNumber, bool isLoop);
+    // The same for a cue only Engine holds ("Main cue (only in Engine)").
+    static QString engineOwnCueLabel(domain::CuePoint::Kind kind, int hotCueNumber, bool isLoop);
 
     static QString idFor(const std::string &stickPath);
     static QString unitKeyFor(const std::string &stickPath);
@@ -208,6 +215,32 @@ public:
                                                                              const std::vector<double> &newBeats,
                                                                              double toleranceMs);
 
+    // What an Engine row's cues do on the new grid, cue by cue (#260), from
+    // the row alone and the review's cues (`reviewCues`, planned as
+    // `review`). One that is a cue of the review does what that one does:
+    // the same pad (or a memory cue's copy on a pad) within
+    // CueOnBeatToleranceMs of it, or the same pad on the same beat. Any
+    // other is Engine's own: on a beat of the old grid it follows that
+    // beat, else it stays; and it stays where its beat cannot be told on
+    // the new grid, or is the track's very start, which Engine reads as no
+    // cue. The main cue follows a memory cue as in engineCuesOntoNewGrid(),
+    // else is Engine's own too. Nothing moves where the review's grids
+    // differ too much.
+    struct EngineRowPlan
+    {
+        // The row's cues in its order, moved.
+        std::vector<domain::CuePoint> moved;
+        // The moves of Engine's own cues, and its own cues that stay off a
+        // beat (not the main cue, which the player sets by itself too).
+        std::vector<application::CueGridMove> own;
+        std::vector<domain::CuePoint> ownStay;
+    };
+    static EngineRowPlan engineRowOntoNewGrid(const application::CueGridPlan &review,
+                                              const std::vector<domain::CuePoint> &reviewCues,
+                                              const std::vector<domain::CuePoint> &cues,
+                                              const std::vector<double> &oldBeats, const std::vector<double> &newBeats,
+                                              double toleranceMs);
+
     // Test seam: called at each step of apply() named here, with the step
     // ("engine-grid:<id>" before an Engine row's grid write,
     // "rekordbox-cues:<id>" and "engine-cues:<id>" after a row's cue
@@ -229,6 +262,22 @@ public:
         application::CueGridPlan plan;
         double waveformOffsetMs = 0.0;
         double oldBpm = 0.0;
+        // Engine's rows of the file with the cues each held then (#260):
+        // how the save tells a cue Engine lacks from one changed since.
+        // Set with setEngineRows(), which works out what only Engine holds:
+        // the moves, and the cues that stay. Each once, whatever the rows.
+        struct EngineRowCues
+        {
+            std::string id;
+            std::vector<domain::CuePoint> cues;
+        };
+        std::vector<EngineRowCues> engineRows;
+        std::vector<application::CueGridMove> engineOwnMoves;
+        std::vector<domain::CuePoint> engineOwnStay;
+        // After every other field is set.
+        void setEngineRows(std::vector<EngineRowCues> rows);
+        // Every move the track's switch makes: the plan's, then Engine's own.
+        application::CueGridPlan following() const;
     };
     void setCueReview(CueReview review) { m_cueReview = std::move(review); }
     const CueReview &cueReview() const { return m_cueReview; }

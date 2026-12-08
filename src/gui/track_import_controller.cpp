@@ -1083,7 +1083,7 @@ void TrackImportController::onReanalysed()
     int autoCues = 0;
     int tooMuch = 0;
     for (const auto &change : prepared.changes) {
-        const auto &plan = change->cueReview().plan;
+        const auto plan = change->cueReview().following();
         const int moves = static_cast<int>(plan.moves.size());
         cueTracks += moves > 0 ? 1 : 0;
         cuesToMove += moves;
@@ -1171,7 +1171,7 @@ bool TrackImportController::setMoveCuesForAll(bool move)
         return false;
     }
     for (const auto &change : m_reviewed) {
-        if (change->cueReview().plan.moves.empty()) {
+        if (change->cueReview().following().moves.empty()) {
             continue;
         }
         // The person's choice for every track, those already so included.
@@ -1209,7 +1209,7 @@ int TrackImportController::applyCueThreshold(int ms)
     }
     int keptByHand = 0;
     for (const auto &change : m_reviewed) {
-        const auto &plan = change->cueReview().plan;
+        const auto plan = change->cueReview().following();
         if (plan.moves.empty()) {
             continue;
         }
@@ -1232,11 +1232,11 @@ QVariantList TrackImportController::cueReview() const
     QVariantList tracks;
     for (const auto &change : m_reviewed) {
         const auto &review = change->cueReview();
-        if (review.plan.moves.empty()) {
+        const application::CueGridPlan following = review.following();
+        if (following.moves.empty()) {
             continue;
         }
-        QVariantList rows;
-        for (const application::CueGridMove &move : review.plan.moves) {
+        const auto rowOf = [&](const application::CueGridMove &move) {
             QVariantMap row{
                 {QStringLiteral("label"), ReanalyseTrackChange::cueLabel(move.kind, move.hotCueNumber, move.isLoop)},
                 {QStringLiteral("name"), QString::fromStdString(move.comment)},
@@ -1251,7 +1251,23 @@ QVariantList TrackImportController::cueReview() const
                 row.insert(QStringLiteral("oldEndText"), ReanalyseTrackChange::clockText(move.oldEndMs));
                 row.insert(QStringLiteral("newEndText"), ReanalyseTrackChange::clockText(move.newEndMs));
             }
+            return row;
+        };
+        QVariantList rows;
+        for (const application::CueGridMove &move : review.plan.moves) {
+            rows << rowOf(move);
+        }
+        for (const application::CueGridMove &move : review.engineOwnMoves) {
+            QVariantMap row = rowOf(move);
+            row.insert(QStringLiteral("label"),
+                       ReanalyseTrackChange::engineOwnCueLabel(move.kind, move.hotCueNumber, move.isLoop));
             rows << row;
+        }
+        QStringList engineStays;
+        for (const domain::CuePoint &cue : review.engineOwnStay) {
+            engineStays << ReanalyseTrackChange::cueLabel(cue.kind, cue.hotCueNumber, cue.isLoop)
+                    + (cue.comment.empty() ? QString() : QStringLiteral(", ") + QString::fromStdString(cue.comment))
+                    + QStringLiteral(", ") + ReanalyseTrackChange::clockText(cue.positionMs);
         }
         tracks << QVariantMap{
             {QStringLiteral("id"), change->id()},
@@ -1259,8 +1275,9 @@ QVariantList TrackImportController::cueReview() const
             {QStringLiteral("oldBpm"), review.oldBpm},
             {QStringLiteral("newBpm"), change->analysis()->bpm},
             {QStringLiteral("moveCues"), change->moveCues()},
-            {QStringLiteral("largestMoveMs"), application::largestCueMoveMs(review.plan)},
+            {QStringLiteral("largestMoveMs"), application::largestCueMoveMs(following)},
             {QStringLiteral("offBeat"), review.plan.offBeat},
+            {QStringLiteral("engineStays"), engineStays},
             {QStringLiteral("rows"), rows},
         };
     }

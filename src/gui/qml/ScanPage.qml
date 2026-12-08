@@ -1063,6 +1063,16 @@ Page {
                     color: Theme.textMuted
                     text: qsTr("%n cue point(s) not on a beat stay where they are.", "", reviewTrack.modelData.offBeat ?? 0)
                 }
+                // Cue points only Engine holds that cannot follow (#260).
+                Label {
+                    objectName: "cueReviewEngineStays"
+                    readonly property var stays: reviewTrack.modelData.engineStays ?? []
+                    visible: stays.length > 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    text: qsTr("Only in Engine, and staying where they are: %1").arg(stays.join("; "))
+                }
             }
         }
         ScrollView {

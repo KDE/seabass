@@ -91,6 +91,11 @@ from day one.
   person. A switch set by hand stays as set when the threshold changes.
   A track whose grid changed too much to carry its cues keeps them where
   they are.
+  Engine need not hold rekordbox's cues: each library's own move where
+  they are, one only Engine holds is listed as such, and one of those
+  that is on no beat stays and is named. Nothing is copied from one
+  library into another. A cue that moves and was changed in a library
+  after the review leaves all the track's cues where they are.
 
   **Keeping the original, and Restore original analysis** (added
   2026-11-26): before Analyse again first replaces a track's analysis

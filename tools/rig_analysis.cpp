@@ -2,15 +2,15 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Release rig checks A1 to A6 and A8 (#245): the analysis features and the DJ's
+// Release rig checks A1 to A6, A8 and A9 (#245): the analysis features and the DJ's
 // cues, end to end, on a virtual stick (rig_virtual_stick.hpp). No stick,
 // no person.
 //
-//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8
+//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8|A9
 //
 // The stick is made in a scratch folder under TMPDIR and goes with the
 // process. tools/rig-analysis.sh runs them for the rig; ctest runs
-// them as rig_analysis_A1 to A6 and A8, labelled "integration".
+// them as rig_analysis_A1 to A6, A8 and A9, labelled "integration".
 //
 // A1  Analyse again on two playlists, saved; then Restore original
 //     analysis, saved, cue points moved back. After the first: every cue
@@ -54,6 +54,11 @@
 //     track is written onto rekordbox, for a pad only Engine has, and the
 //     others onto Engine. The early cue stays in both, as it was stored, and a
 //     sync after that offers nothing.
+// A9  Analyse again where Engine does not hold rekordbox's cues (#260):
+//     each cue on a beat moves in the library that has it, with its own
+//     name and colour, the others stay, and Restore original analysis
+//     brings them back. A cue moved, deleted or added in Engine after the
+//     review: no cue of that track moves.
 //
 // What is expected comes from the stick before the operation, or from the
 // audio this tool wrote, never from what Seabass wrote.
@@ -1554,6 +1559,108 @@ void earlyCuesStay(Check &check, const fs::path &fixture)
     check.none("early-cue-as-before-in-engine", engine);
 }
 
+// ---- A9 ----------------------------------------------------------------------------
+
+void cueOneLibraryLacks(Check &check, const fs::path &fixture)
+{
+    const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "stick");
+    // Restore brings Engine's cues back only where the player's analysis
+    // was kept, so the two cases with a Restore are player-analysed tracks.
+    std::vector<StickTrack> player;
+    std::vector<StickTrack> others;
+    for (const StickTrack &track : rig::stickTracks()) {
+        need(track.cuesMoveMs > 0.0, track.name + "'s cues move");
+        (track.playerAnalysed ? player : others).push_back(track);
+    }
+    need(player.size() == 2 && others.size() == 3, "two tracks a player analysed, three it did not");
+    const auto beatsIn = [&](const StickTrack &track) { return rig::beatsOf(rig::readFile(stick.anlz(track, "DAT"))); };
+    const auto cuesOf = [&](const StickTrack &track) { return rig::djCues(beatsIn(track)); };
+    const auto without = [](std::vector<rig::DjCue> cues, std::uint32_t pad) {
+        std::erase_if(cues, [&](const rig::DjCue &cue) { return cue.pad == pad; });
+        return cues;
+    };
+    const auto withPad6 = [&](const StickTrack &track) {
+        std::vector<rig::DjCue> cues = cuesOf(track);
+        rig::DjCue more = cues.front();
+        more.pad = 6;
+        more.ms = beatsIn(track).at(72);
+        more.nameUtf8 = "Nur Engine \xc3\xb6";
+        more.rgb = 0x24FF8C;
+        cues.push_back(more);
+        return cues;
+    };
+    const StickTrack &lacks = player[0];
+    const StickTrack &own = player[1];
+    const StickTrack &moved = others[0];
+    const StickTrack &deleted = others[1];
+    const StickTrack &added = others[2];
+    rig::setEnginePads(stick, lacks, without(cuesOf(lacks), 1));
+    // Engine's own: pad 6, pad 3 twelve beats after rekordbox's, and pad 8
+    // off the beat at another place than rekordbox's.
+    const std::vector<std::uint32_t> ownBeats = beatsIn(own);
+    rig::setEnginePads(stick, own, withPad6(own), {{3, double(ownBeats.at(36)) - ownBeats.at(24)}, {rig::OffBeatPad, 40.0}});
+    const StickState first = stateOf(stick);
+
+    App app(stick);
+    const int analysed = app.analyseAgain(QStringLiteral("T73 Folder/T73 New")) + app.analyseAgain(QStringLiteral("T73 Order"));
+    check.is("analysed-again", analysed == static_cast<int>(rig::stickTracks().size()));
+    int only = 0;
+    int stay = 0;
+    for (const QVariant &track : app.importer.cueReview()) {
+        for (const QVariant &row : track.toMap().value("rows").toList()) {
+            only += row.toMap().value("label").toString().contains(QStringLiteral("only in Engine")) ? 1 : 0;
+        }
+        const QStringList stays = track.toMap().value("engineStays").toStringList();
+        stay += static_cast<int>(stays.size());
+        std::cout << "  " << track.toMap().value("title").toString().toStdString() << ": stays "
+                  << stays.join(QStringLiteral("; ")).toStdString() << std::endl;
+    }
+    std::cout << "  only in Engine: " << only << " move, " << stay << " stay" << std::endl;
+    check.is("review-names-what-only-engine-has", only == 2 && stay == 1);
+    // On a player, between the review and the save.
+    rig::setEnginePads(stick, moved, cuesOf(moved), {{1, 1000.0}});
+    rig::setEnginePads(stick, deleted, without(cuesOf(deleted), 1));
+    rig::setEnginePads(stick, added, withPad6(added));
+    const StickState before = stateOf(stick);
+    if (!check.is("saved", app.write(false).empty())) {
+        return;
+    }
+    const StickState after = stateOf(stick);
+    const auto follows = [&](const StickTrack &track) {
+        Problems out = movedWithTheGrid(before, after, track);
+        add(out, samePads(before, after, track, true));
+        return out;
+    };
+    const auto stays = [&](const StickTrack &track) {
+        Problems out = sameCues(before, after, track);
+        add(out, samePads(before, after, track, false));
+        return out;
+    };
+    check.none("cue-engine-lacks:the-others-follow", follows(lacks));
+    check.none("cues-only-engine-has:each-follows-its-own-beat", follows(own));
+    check.none("moved-in-engine-since-the-review:nothing-moves", stays(moved));
+    check.none("deleted-in-engine-since-the-review:nothing-moves", stays(deleted));
+    check.none("added-in-engine-since-the-review:nothing-moves", stays(added));
+
+    int restored = app.restoreOriginal(QStringLiteral("T73 Folder/T73 New"));
+    restored += app.restoreOriginal(QStringLiteral("T73 Order"));
+    check.is("restore-staged", restored == static_cast<int>(rig::stickTracks().size()));
+    if (!check.is("restore-saved", app.write(false).empty())) {
+        return;
+    }
+    const StickState back = stateOf(stick);
+    // Without the seek data of the cues that moved, as in A1.
+    StickState expected = first;
+    Problems cues;
+    for (const StickTrack &track : player) {
+        std::string &ext = expected.anlz.at(track.anlz + "/ANLZ0000.EXT");
+        ext = rig::withoutSeekData(ext, [&](const rig::CueEntry &cue) { return movesBy(track, cue.pad) > 0.0; });
+        add(cues, sameCues(expected, back, track));
+        add(cues, samePads(first, back, track, false));
+    }
+    check.none("restore-brings-every-cue-back", cues);
+}
+
 int run(const std::string &id, const fs::path &fixture)
 {
     std::vector<std::string> names;
@@ -1600,6 +1707,12 @@ int run(const std::string &id, const fs::path &fixture)
         names = {"offered-without-a-question", "saved", "nothing-left-to-sync", "both-libraries-were-written",
                  "early-cue-as-before-in-rekordbox", "early-cue-as-before-in-onelibrary", "early-cue-as-before-in-engine"};
         body = [&](Check &check) { earlyCuesStay(check, fixture); };
+    } else if (id == "A9") {
+        names = {"analysed-again", "review-names-what-only-engine-has", "saved", "cue-engine-lacks:the-others-follow",
+                 "cues-only-engine-has:each-follows-its-own-beat", "moved-in-engine-since-the-review:nothing-moves",
+                 "deleted-in-engine-since-the-review:nothing-moves", "added-in-engine-since-the-review:nothing-moves",
+                 "restore-staged", "restore-saved", "restore-brings-every-cue-back"};
+        body = [&](Check &check) { cueOneLibraryLacks(check, fixture); };
     } else {
         std::cerr << "no check is called " << id << "\n";
         return 2;
@@ -1613,7 +1726,7 @@ int main(int argc, char **argv)
 {
     tests::assumeNothingElseRunning();
     if (argc != 3) {
-        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8\n";
+        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A8|A9\n";
         return 2;
     }
     const std::string first = argv[1];
