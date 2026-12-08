@@ -3050,6 +3050,14 @@ target_link_libraries(cue_beat_alignment_test PRIVATE seabass_core_testing)
 target_include_directories(cue_beat_alignment_test PRIVATE src)
 add_test(NAME cue_beat_alignment_test COMMAND cue_beat_alignment_test)
 
+# Every loop of the rekordbox fixtures through the rule before #257 and the
+# rule after, side by side: nothing differs at the default tolerance.
+add_executable(cue_beat_alignment_fixtures_test tests/cue_beat_alignment_fixtures_test.cpp)
+target_link_libraries(cue_beat_alignment_fixtures_test PRIVATE seabass_core Qt6::Core DjInterop SQLite::SQLite3)
+target_include_directories(cue_beat_alignment_fixtures_test PRIVATE src)
+target_compile_definitions(cue_beat_alignment_fixtures_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME cue_beat_alignment_fixtures_test COMMAND cue_beat_alignment_fixtures_test)
+
 add_executable(beat_timeline_test tests/beat_timeline_test.cpp)
 target_link_libraries(beat_timeline_test PRIVATE seabass_core_testing)
 target_include_directories(beat_timeline_test PRIVATE src)

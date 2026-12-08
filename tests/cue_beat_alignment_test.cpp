@@ -5,8 +5,9 @@
 // domain::measureCuesAgainstBeats, offBeatWithin and cuesAlignedToBeats: a
 // cue is measured against the nearest beat, a millisecond or less is on
 // the beat, the tolerance is applied afterwards, a cue further off than
-// the tolerance stays where it was put, a loop keeps its length unless its
-// end is off a beat too, and cues all off by one amount are said to be.
+// the tolerance stays where it was put, a loop keeps its length unless
+// putting each end on its own beat changes it by under an eighth of a
+// beat (#257), and cues all off by one amount are said to be.
 
 #include <cassert>
 #include <cmath>
@@ -77,13 +78,15 @@ int main()
     }
 
     // 2. Loops. One whose start is 6 ms late and whose end is on no beat
-    //    (a three-quarter-beat loop): it keeps its length. One whose start
+    //    (a three-quarter-beat loop): it keeps its length, and its end is
+    //    not measured, so no tolerance lists it (#257). One whose start
     //    and end are each a few ms off their own beats: each goes to its
     //    beat. One on the beat with only its end off.
     {
         const std::vector<CuePoint> cues = {cue(1106.0, 1481.0), cue(2104.0, 4097.0), cue(5100.0, 6107.0)};
         const CueBeatAlignment a = measureCuesAgainstBeats(cues, beats);
-        assert(a.points.size() == 6 && a.points[1].loopEnd && a.points[1].cueIndex == 0);
+        assert(a.points.size() == 5 && !a.points[1].loopEnd && a.points[1].cueIndex == 1);
+        assert(offBeatWithin(a, 250.0).size() == 4 && "the three-quarter loop's end is on no beat of its own");
         const std::vector<CuePoint> aligned = cuesAlignedToBeats(cues, a, 20.0);
         assert(near(aligned[0].positionMs, 1100.0) && near(aligned[0].loopEndMs, 1475.0) && "the length is kept");
         assert(near(aligned[1].positionMs, 2100.0) && near(aligned[1].loopEndMs, 4100.0) && "both onto their beats");
@@ -157,6 +160,49 @@ int main()
             assert(c.loopEndMs > c.positionMs && "no loop is closed up");
         }
         std::cout << "case 2b (short loops keep their length and are never closed up) OK\n";
+    }
+
+    // 2d. How much would the loop's length change, each end on its own
+    //     beat? Under an eighth of a beat: each end goes there. Otherwise
+    //     the loop keeps its length, whatever the tolerance (#257): a loop
+    //     of three quarters of a beat does not become a whole beat.
+    {
+        // Sebastian's two: a three-quarter loop with its start 2 ms off,
+        // and one starting on its beat, ending 125 ms before the next.
+        const std::vector<CuePoint> cues = {cue(1102.0, 1477.0), cue(2100.0, 2475.0), cue(3103.0, 3546.0),
+                                            cue(4100.0, 4537.5), cue(5104.0, 6062.0)};
+        const CueBeatAlignment a = measureCuesAgainstBeats(cues, beats);
+        // Measured: every start, and the ends whose beat the loop can take
+        // without changing by an eighth: 3546 (0.89 of a beat, 54 ms off
+        // the beat, 57 ms longer put there), 6062 (1.92 beats, 38 ms off its
+        // beat 6100, 42 ms longer put there). Not the three-quarter ends,
+        // nor the seven-eighth one (62.5 ms, an eighth exactly, not under).
+        assert(a.points.size() == 7);
+        assert(a.points[3].loopEnd && a.points[3].cueIndex == 2 && near(a.points[3].beatMs, 3600.0));
+        assert(a.points[6].loopEnd && a.points[6].cueIndex == 4 && near(a.points[6].beatMs, 6100.0));
+        // Listed at 250 ms: what aligning touches, nothing else.
+        const auto listed = offBeatWithin(a, 250.0);
+        assert(listed.size() == 5 && "three starts, two ends; no end of a loop that keeps its length");
+        for (const CueBeatDistance &point : listed) {
+            assert(!(point.loopEnd && (point.cueIndex == 0 || point.cueIndex == 1 || point.cueIndex == 3)));
+        }
+        // At 130 ms and at 250: the three-quarter loops stay three quarters.
+        for (const double tolerance : {130.0, 250.0}) {
+            const std::vector<CuePoint> aligned = cuesAlignedToBeats(cues, a, tolerance);
+            assert(near(aligned[0].positionMs, 1100.0) && near(aligned[0].loopEndMs, 1475.0) && "moved whole by its 2 ms");
+            assert(near(aligned[1].positionMs, 2100.0) && near(aligned[1].loopEndMs, 2475.0) && "not touched at all");
+            assert(near(aligned[2].positionMs, 3100.0) && near(aligned[2].loopEndMs, 3600.0) && "each end onto its own beat");
+            assert(near(aligned[3].positionMs, 4100.0) && near(aligned[3].loopEndMs, 4537.5) && "seven eighths stay");
+            assert(near(aligned[4].positionMs, 5100.0) && near(aligned[4].loopEndMs, 6100.0) && "each end onto its own beat");
+        }
+        // At the default 20 ms the same loops: the 2 ms start moves, whole;
+        // the 54 and 38 ms ends are past the tolerance and go along.
+        const std::vector<CuePoint> at20 = cuesAlignedToBeats(cues, a, 20.0);
+        assert(near(at20[0].positionMs, 1100.0) && near(at20[0].loopEndMs, 1475.0));
+        assert(near(at20[2].positionMs, 3100.0) && near(at20[2].loopEndMs, 3543.0) && "the end goes along by the start's 3 ms");
+        assert(near(at20[4].positionMs, 5100.0) && near(at20[4].loopEndMs, 6058.0));
+        std::cout << "case 2d (a loop's length changes by under an eighth of a beat, or the loop keeps it; the list "
+                     "follows) OK\n";
     }
 
     // 3. Every cue 26 ms late, as against a grid that is itself shifted:

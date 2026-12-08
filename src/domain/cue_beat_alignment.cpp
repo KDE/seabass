@@ -55,18 +55,21 @@ CueBeatAlignment measureCuesAgainstBeats(const std::vector<CuePoint> &cues, cons
     };
     for (std::size_t i = 0; i < cues.size(); ++i) {
         measure(i, false, cues[i].positionMs);
-        // A loop's end is measured only where it has a beat of its own:
-        // a loop shorter than a beat ends nearest the beat it starts on
-        // (or the next), and moving its end there would close it up or
-        // stretch it to a whole beat. Such a loop keeps its length and
-        // goes with its start.
+        // A loop's end is measured only where it has a beat of its own,
+        // and that is decided by how much the loop's LENGTH would change
+        // with each end on its own beat: under an eighth of a beat, and
+        // the ends are two cue points on two beats; otherwise the loop was
+        // put between the beats on purpose (three quarters of a beat, a
+        // loop shorter than a beat), keeps its length and goes with its
+        // start, whatever the tolerance (#257). An end that is not
+        // measured is not listed either: aligning will not touch it.
         if (cues[i].isLoop && cues[i].loopEndMs > cues[i].positionMs) {
             const double startBeat = nearestBeat(beatsMs, cues[i].positionMs);
             const double endBeat = nearestBeat(beatsMs, cues[i].loopEndMs);
             const auto next = std::upper_bound(beatsMs.begin(), beatsMs.end(), startBeat);
-            const bool ownBeat = endBeat > startBeat && (next == beatsMs.end() || endBeat > *next
-                                                         || cues[i].loopEndMs - cues[i].positionMs >= 0.75 * (*next - startBeat));
-            if (ownBeat) {
+            const double beatLength = next == beatsMs.end() ? startBeat - beatsMs[beatsMs.size() - 2] : *next - startBeat;
+            const double lengthChange = (endBeat - startBeat) - (cues[i].loopEndMs - cues[i].positionMs);
+            if (endBeat > startBeat && std::abs(lengthChange) < beatLength / 8.0) {
                 measure(i, true, cues[i].loopEndMs);
             }
         }
@@ -101,13 +104,11 @@ std::vector<CueBeatDistance> offBeatWithin(const CueBeatAlignment &alignment, do
 std::vector<CuePoint> cuesAlignedToBeats(std::vector<CuePoint> cues, const CueBeatAlignment &alignment, double toleranceMs)
 {
     const std::vector<CuePoint> original = cues;
-    // By cue: where its start goes, and where its end does.
+    // By cue: how far its start moved, whether its end went onto a beat of
+    // its own, and the beat an end already on one is exactly on.
     std::vector<double> startMove(cues.size(), 0.0);
     std::vector<bool> endOnItsOwn(cues.size(), false);
-    // An end that is on its beat, with that beat, and the start's move from
-    // which it goes along all the same.
     std::vector<std::optional<double>> endBeat(cues.size());
-    std::vector<double> staysBelow(cues.size(), 0.0);
     for (const CueBeatDistance &point : alignment.points) {
         if (point.cueIndex >= cues.size()) {
             continue;
@@ -124,16 +125,16 @@ std::vector<CuePoint> cuesAlignedToBeats(std::vector<CuePoint> cues, const CueBe
             endOnItsOwn[point.cueIndex] = true;
         } else {
             startMove[point.cueIndex] = point.beatMs - point.positionMs;
-            staysBelow[point.cueIndex] = point.beatLengthMs / 8.0;
             cues[point.cueIndex].positionMs = std::max(0.0, point.beatMs);
         }
     }
+    // An end measured and a hair off its beat goes exactly onto it when
+    // the start moves, or what it is off adds up with every repeat. Every
+    // other end that did not go onto a beat of its own keeps the loop's
+    // length: it moves by the start's amount.
     for (std::size_t i = 0; i < cues.size(); ++i) {
         if (cues[i].isLoop && startMove[i] != 0.0 && !endOnItsOwn[i] && cues[i].loopEndMs > 0.0) {
-            // Exactly onto its beat, or what it is off adds up with every
-            // repeat.
-            const bool stays = endBeat[i] && std::abs(startMove[i]) < staysBelow[i];
-            cues[i].loopEndMs = std::max(0.0, stays ? *endBeat[i] : cues[i].loopEndMs + startMove[i]);
+            cues[i].loopEndMs = std::max(0.0, endBeat[i] ? *endBeat[i] : cues[i].loopEndMs + startMove[i]);
         }
     }
     // Never a loop closed up or turned round: such a loop goes back to
