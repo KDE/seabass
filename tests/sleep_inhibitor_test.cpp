@@ -276,6 +276,21 @@ int main(int argc, char **argv)
         std::cout << "case 4 (a refusal costs nothing and is asked again next time) OK\n";
     }
 
+    // Case 5: the address an AppImage is given for logind's bus.
+    {
+        const QString run = QStringLiteral("/run/dbus/system_bus_socket");
+        const QString varRun = QStringLiteral("/var/run/dbus/system_bus_socket");
+        const auto both = [](const QString &) { return true; };
+        const auto onlyVarRun = [&](const QString &path) { return path == varRun; };
+        const auto none = [](const QString &) { return false; };
+        assert(SleepInhibitor::appImageSystemBus(true, {}, both) == QStringLiteral("unix:path=") + run);
+        assert(SleepInhibitor::appImageSystemBus(true, {}, onlyVarRun) == QStringLiteral("unix:path=") + varRun);
+        assert(SleepInhibitor::appImageSystemBus(true, {}, none).isEmpty());
+        assert(SleepInhibitor::appImageSystemBus(true, "unix:path=/mine", both).isEmpty() && "the user's own stays");
+        assert(SleepInhibitor::appImageSystemBus(false, {}, both).isEmpty() && "only in an AppImage");
+        std::cout << "case 5 (the system bus address an AppImage is given) OK\n";
+    }
+
     SleepInhibitor::setBackendForTesting(nullptr);
     std::cout << "sleep_inhibitor_test: all cases passed\n";
     return 0;

@@ -4,8 +4,10 @@
 
 #pragma once
 
+#include <QByteArray>
 #include <QString>
 
+#include <functional>
 #include <memory>
 
 namespace seabass::gui
@@ -47,6 +49,14 @@ public:
     // Whether the system actually granted the inhibitor behind the tokens
     // alive right now: false with none alive, or when it was refused.
     static bool granted();
+
+    // Where logind's bus is, for an AppImage: its libdbus was built to look
+    // for the socket in a folder of the build machine, so it never found
+    // one and kept nothing awake. Empty for libdbus's own answer: outside
+    // an AppImage, with DBUS_SYSTEM_BUS_ADDRESS set (`configured`), or
+    // where neither usual socket exists.
+    static QString appImageSystemBus(bool insideAppImage, const QByteArray &configured,
+                                     const std::function<bool(const QString &)> &exists);
 
     // What actually talks to the system; swapped out by tests.
     class Backend
