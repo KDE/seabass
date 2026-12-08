@@ -12,7 +12,10 @@
 #include <chrono>
 #include <future>
 #include <iostream>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "application/prefetch_registry.hpp"
 
@@ -102,7 +105,7 @@ int main()
         options.cancel = CancellationToken();
         std::atomic<int> waiting{0};
         options.waitingShownAfter = 50ms;
-        options.onWaiting = [&] { ++waiting; };
+        options.onWaiting = [&](const std::string &) { ++waiting; };
         auto writer = writeAsync(registry, "/media/a", options);
         assert(stillWaiting(writer));
         assert(waiting == 1 && "said once that it waits");
@@ -319,6 +322,131 @@ int main()
         assert(unaffected && "still waiting on its prefetch, its stick not gone");
         assert(scope.clear() && !scope.stickCameBack() && clear == 1);
         std::cout << "case 11 (a folder library inside the stick closed or gone: the writer is unaffected) OK\n";
+    }
+
+    // The reads the user asked for (#271). Off, as it is except on Windows,
+    // a save and a read do not wait for each other.
+    const CancellationToken none;
+    const bool byDefault = PrefetchRegistry::readsHoldUpWrites();
+#if defined(_WIN32)
+    assert(byDefault);
+#else
+    assert(!byDefault);
+#endif
+    (void)byDefault;
+    PrefetchRegistry::setReadsHoldUpWritesForTesting(false);
+    {
+        PrefetchRegistry registry;
+        auto read = registry.beginRead("/media/a/m.db", CancellationToken(), none, true);
+        auto writer = writeAsync(registry, "/media/a");
+        assert(writer.wait_for(5s) == std::future_status::ready && writer.get().clear());
+        std::cout << "case 12 (switched off, nobody waits) OK\n";
+    }
+    PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
+    const auto readAsync = [&none](PrefetchRegistry &registry, const std::string &path) {
+        return std::async(std::launch::async,
+                          [&registry, &none, path] { registry.beginRead(path, CancellationToken(), none, true).release(); });
+    };
+
+    // Case 13: a writer waits for a read, and says for what, again when
+    // that changes. The reading thread's next read is let through, or the
+    // two would wait for each other; another thread's waits for the writer.
+    {
+        PrefetchRegistry registry;
+        CancellationToken stop;
+        PrefetchRegistry::Ticket first;
+        PrefetchRegistry::Ticket second;
+        std::thread([&] {
+            const seabass::application::ReadingFor page(none, "Sync");
+            second = registry.beginRead("/media/a/hm.db", CancellationToken(), none, true);
+        }).join();
+        std::mutex mutex;
+        std::vector<std::string> said;
+        PrefetchRegistry::WaitOptions options;
+        options.waitingShownAfter = 50ms;
+        options.onWaiting = [&](const std::string &what) {
+            std::lock_guard<std::mutex> lock(mutex);
+            said.push_back(what);
+        };
+        const seabass::application::ReadingFor page(none, "Library Health");
+        first = registry.beginRead("/media/a/m.db", stop, none, true);
+        auto writer = writeAsync(registry, "/media/a", options);
+        assert(stillWaiting(writer) && stop.cancelled());
+        auto nested = registry.beginRead("/media/a/m.db", CancellationToken(), none, true);
+        assert(nested.admitted() && "a read inside a read does not wait");
+        auto other = readAsync(registry, "/media/a/m.db");
+        assert(other.wait_for(200ms) == std::future_status::timeout && "a new read waits");
+        assert(readAsync(registry, "/media/b/m.db").wait_for(5s) == std::future_status::ready && "not on another stick");
+        second.release();
+        assert(stillWaiting(writer));
+        first.release();
+        assert(stillWaiting(writer) && "the one inside is still open");
+        nested.release();
+        assert(writer.wait_for(5s) == std::future_status::ready);
+        auto scope = writer.get();
+        assert(scope.clear());
+        assert((said == std::vector<std::string>{"Sync", "Library Health"}));
+        assert(other.wait_for(200ms) == std::future_status::timeout && "until the writer is done");
+        scope.leave();
+        assert(other.wait_for(5s) == std::future_status::ready);
+        std::cout << "case 13 (a writer and the user's reads wait for each other, never both) OK\n";
+    }
+
+    // Case 14: the writer's own reads, before and during; the GUI thread's;
+    // and a prefetch's, whose ticket was taken on another thread.
+    {
+        PrefetchRegistry registry;
+        auto before = registry.beginRead("/media/a/m.db", CancellationToken(), none, true);
+        auto scope = registry.beginWrite("/media/a");
+        assert(scope.clear() && "its own read is not waited for");
+        registry.beginRead("/media/a/m.db", CancellationToken(), none, true).release();
+        auto gui = std::async(std::launch::async, [&] { return registry.beginRead("/media/a/m.db", CancellationToken(), none, false); });
+        assert(gui.wait_for(5s) == std::future_status::ready && !gui.get().admitted());
+        scope.leave();
+        before.release();
+
+        int owner = 0;
+        auto ticket = registry.begin("/media/a/PIONEER", CancellationToken(), &owner, "k", [] {});
+        auto writer = writeAsync(registry, "/media/a");
+        assert(stillWaiting(writer));
+        auto work = std::async(std::launch::async, [&] {
+            ticket.workingHere();
+            registry.beginRead("/media/a/m.db", CancellationToken(), none, true).release();
+            ticket.release();
+        });
+        assert(work.wait_for(5s) == std::future_status::ready && "a prefetch that has begun may read");
+        assert(writer.wait_for(5s) == std::future_status::ready && writer.get().clear());
+        std::cout << "case 14 (the writer's own reads, the GUI thread's and a prefetch's do not wait) OK\n";
+    }
+
+    // Case 15: what ends a read's wait: its token, its page's, the end of
+    // the process; and the stick going, where the read fails by itself.
+    for (const std::string how : {"token", "page", "quit", "stick"}) {
+        PrefetchRegistry registry;
+        auto scope = registry.beginWrite("/media/a");
+        CancellationToken token;
+        CancellationToken pageToken;
+        auto read = std::async(std::launch::async, [&] {
+            const seabass::application::ReadingFor page(pageToken, "Sync");
+            try {
+                return registry.beginRead("/media/a/m.db", CancellationToken(), token, true).admitted() ? "admitted" : "let go";
+            } catch (const seabass::application::OperationCancelled &) {
+                return "cancelled";
+            }
+        });
+        assert(read.wait_for(200ms) == std::future_status::timeout);
+        if (how == "token") {
+            token.cancel();
+        } else if (how == "page") {
+            pageToken.cancel();
+        } else if (how == "quit") {
+            registry.beginShutdown();
+        } else {
+            registry.stickGone("/media/a");
+        }
+        assert(read.wait_for(5s) == std::future_status::ready);
+        assert(read.get() == std::string(how == "stick" ? "let go" : "cancelled"));
+        std::cout << "case 15 (a waiting read ends: " << how << ") OK\n";
     }
 
     std::cout << "prefetch_registry_test OK\n";

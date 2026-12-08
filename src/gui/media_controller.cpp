@@ -922,6 +922,7 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
         return;
     }
     auto work = [rekordboxPath, enginePath, ticket, yield](application::CancellationToken cancel) {
+        ticket->workingHere();
         return readEngineUpdate(rekordboxPath, enginePath, application::CancellationToken::either(cancel, yield));
     };
     AsyncRequest<EngineUpdateReading>::Ending ending{

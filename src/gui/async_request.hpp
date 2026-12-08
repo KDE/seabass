@@ -23,6 +23,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -30,6 +32,7 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/prefetch_registry.hpp"
 #include "gui/future_result.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/running_reads.hpp"
@@ -140,6 +143,26 @@ auto runRead(F work) -> QFuture<std::invoke_result_t<F>>
     return AsyncWorkers::instance().run<Result>(std::function<Result()>(std::move(work)));
 }
 
+
+// The page a controller reads for, by the name it has on screen, for the
+// save that waits for it ("Waiting for Library Health to finish
+// reading"). Empty for the rest: then it is Seabass.
+inline std::string readerName(const QObject *owner)
+{
+    const std::string_view type = owner->metaObject()->className();
+    for (const auto &[controller, page] : {std::pair<std::string_view, const char *>
+             {"LibraryConsistencyController", "Library Health"},
+             {"SyncController", "Sync"},
+             {"CueAlignmentController", "Align Cue Points"},
+             {"BeatGridsController", "Beat Grids & Waveforms"},
+             {"CleanupController", "Clean Up Duplicates"},
+             {"StickStatisticsController", "Library Statistics"}}) {
+        if (type.ends_with(controller)) {
+            return page;
+        }
+    }
+    return {};
+}
 
 // One read a page is waiting for, run on the thread pool, under the rule
 // docs/async-requests.md writes down. In short:
@@ -286,7 +309,8 @@ public:
         m_ending = std::move(ending);
         QObject::connect(watcher, &QFutureWatcher<Result>::finished, m_owner,
                          [this, ticket]() { onFinished(ticket); });
-        watcher->setFuture(AsyncWorkers::instance().run<Result>([work = std::move(work), cancel, done]() {
+        watcher->setFuture(AsyncWorkers::instance().run<Result>([work = std::move(work), cancel, done,
+                                                                 page = readerName(m_owner)]() {
             struct SayDone
             {
                 Done &done;
@@ -299,6 +323,7 @@ public:
                     done.cv.notify_all();
                 }
             } sayDone{*done};
+            const application::ReadingFor reading(cancel, page);
             return work(cancel);
         }));
         if (watcher->future().isFinished()) {

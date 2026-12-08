@@ -296,6 +296,7 @@ void OriginalAnalysisController::warmKeptCounts(const QString &rekordboxPath, co
         return;
     }
     m_warmFutures.push_back(runRead([request, cancel = token->second, ticket]() {
+        ticket->workingHere();
         try {
             seabass::gui::warmKeptCounts(request, cancel);
             return true;

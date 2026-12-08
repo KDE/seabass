@@ -40,6 +40,7 @@ constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 // The GUI thread says this of itself once: a refused replace fails there
 // at once.
 void neverWaitOnThisThread();
+bool mayWaitOnThisThread();
 
 // After a write above returned false on this thread: whether the file was
 // still open somewhere when it gave up, as against any other failure.

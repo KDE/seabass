@@ -5,6 +5,8 @@
 #include "application/prefetch_registry.hpp"
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 
 #include "application/path_key.hpp"
 
@@ -21,6 +23,14 @@ bool sameStick(const std::string &a, const std::string &b)
     return pathIsAtOrUnder(a, b) || pathIsAtOrUnder(b, a);
 }
 
+// Not std::thread::id, which a later thread may get again.
+std::uint64_t thisThread()
+{
+    static std::atomic<std::uint64_t> last{0};
+    thread_local const std::uint64_t id = ++last;
+    return id;
+}
+
 // One and the same place, however spelled: a stick that appears at a
 // task's stick root, not in a folder on it.
 bool samePlace(const std::string &a, const std::string &b)
@@ -29,6 +39,32 @@ bool samePlace(const std::string &a, const std::string &b)
 }
 
 }  // namespace
+
+#if defined(_WIN32)
+std::atomic<bool> PrefetchRegistry::s_readsHoldUpWrites{true};
+#else
+std::atomic<bool> PrefetchRegistry::s_readsHoldUpWrites{false};
+#endif
+
+namespace
+{
+thread_local const ReadingFor *readingFor = nullptr;
+}
+
+ReadingFor::ReadingFor(CancellationToken cancel, std::string what)
+    : m_cancel(std::move(cancel)), m_what(std::move(what)), m_outer(std::exchange(readingFor, this))
+{
+}
+
+ReadingFor::~ReadingFor()
+{
+    readingFor = m_outer;
+}
+
+const ReadingFor *ReadingFor::current()
+{
+    return readingFor;
+}
 
 PrefetchRegistry &PrefetchRegistry::instance()
 {
@@ -52,6 +88,16 @@ void PrefetchRegistry::Ticket::release()
 {
     if (PrefetchRegistry *registry = std::exchange(m_registry, nullptr)) {
         registry->releaseTicket(m_id);
+    }
+}
+
+void PrefetchRegistry::Ticket::workingHere()
+{
+    if (m_registry != nullptr) {
+        std::lock_guard<std::mutex> lock(m_registry->m_mutex);
+        if (const auto it = m_registry->m_live.find(m_id); it != m_registry->m_live.end()) {
+            it->second.thread = thisThread();
+        }
     }
 }
 
@@ -80,10 +126,16 @@ bool PrefetchRegistry::writerOnLocked(const std::string &path) const
                        [&](const auto &writer) { return sameStick(path, writer.second.root); });
 }
 
-bool PrefetchRegistry::ticketOnLocked(const std::string &root) const
+bool PrefetchRegistry::countsFor(const Live &live, const Writer &writer)
 {
-    return std::any_of(m_live.begin(), m_live.end(),
-                       [&](const auto &live) { return sameStick(live.second.path, root); });
+    return live.thread != writer.thread && sameStick(live.path, writer.root);
+}
+
+const PrefetchRegistry::Live *PrefetchRegistry::inTheWayLocked(const Writer &writer) const
+{
+    const auto it = std::find_if(m_live.begin(), m_live.end(),
+                                 [&](const auto &live) { return countsFor(live.second, writer); });
+    return it == m_live.end() ? nullptr : &it->second;
 }
 
 void PrefetchRegistry::oweLocked(const std::string &path, const void *owner, const std::string &key,
@@ -115,8 +167,48 @@ PrefetchRegistry::Ticket PrefetchRegistry::begin(const std::string &path, Cancel
         return {};
     }
     const std::uint64_t id = m_nextId++;
-    m_live.emplace(id, Live{path, std::move(cancel), owner, std::move(key), std::move(rerun)});
+    m_live.emplace(id, Live{path, std::move(cancel), owner, std::move(key), std::move(rerun), 0, {}});
     ++m_admitted;
+    return Ticket(this, id);
+}
+
+PrefetchRegistry::Ticket PrefetchRegistry::beginRead(const std::string &path, CancellationToken stop,
+                                                     const CancellationToken &cancel, bool mayWait)
+{
+    if (!readsHoldUpWrites() || !mayWait) {
+        return {};
+    }
+    const std::uint64_t me = thisThread();
+    const ReadingFor *page = ReadingFor::current();
+    std::unique_lock<std::mutex> lock(m_mutex);
+    if (std::any_of(m_writers.begin(), m_writers.end(), [&](const auto &writer) { return writer.second.thread == me; })) {
+        return {};
+    }
+    const bool holding =
+        std::any_of(m_live.begin(), m_live.end(), [&](const auto &live) { return live.second.thread == me; });
+    if (!holding && writerOnLocked(path)) {
+        const CancellationToken either = page != nullptr ? CancellationToken::either(cancel, page->cancel()) : cancel;
+        const auto writing = [&] {
+            return std::any_of(m_writers.begin(), m_writers.end(), [&](const auto &entry) {
+                const Writer &writer = entry.second;
+                return sameStick(path, writer.root) && !writer.gone && !writer.closed && !writer.notIt
+                       && !writer.elsewhere;
+            });
+        };
+        // Its hook takes m_mutex, and may run on this very thread's behalf.
+        lock.unlock();
+        const CancellationToken::Subscription woken = either.onCancel([this] { wakeWriters(); });
+        lock.lock();
+        m_released.wait(lock, [&] { return m_quitting || either.cancelled() || !writing(); });
+        if (writing()) {
+            throw OperationCancelled();
+        }
+        if (writerOnLocked(path)) {
+            return {};  // its stick went
+        }
+    }
+    const std::uint64_t id = m_nextId++;
+    m_live.emplace(id, Live{path, std::move(stop), nullptr, {}, {}, me, page != nullptr ? page->what() : std::string()});
     return Ticket(this, id);
 }
 
@@ -158,12 +250,13 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
     Writer entry;
     entry.root = stickRoot;
     entry.identity = options.stickIdentity;
+    entry.thread = thisThread();
     m_writers.emplace(id, std::move(entry));
-    // Every prefetch on the stick is told to stop, and owed a rerun. Told
+    // Every read on the stick is told to stop, a prefetch owed a rerun. Told
     // outside the lock: a token's hooks may take it.
     std::vector<CancellationToken> stop;
     for (auto &[ticket, live] : m_live) {
-        if (sameStick(live.path, stickRoot)) {
+        if (countsFor(live, m_writers.at(id))) {
             stop.push_back(live.cancel);
             oweLocked(live.path, live.owner, live.key, live.rerun, false);
         }
@@ -177,7 +270,7 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
     // went or came back, the process ending. Nothing here waits on time
     // except the one moment after which the task says it is waiting.
     const auto deadline = std::chrono::steady_clock::now() + options.waitingShownAfter;
-    bool shownWaiting = false;
+    std::optional<std::string> shownWaitingFor;
     bool sawGone = false;
     const auto call = [&](const std::function<void()> &callback) {
         if (callback) {
@@ -208,7 +301,8 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
             call(sawGone ? options.onStickGone : options.onStickBack);
             continue;
         }
-        if (!writer.gone && !ticketOnLocked(stickRoot)) {
+        const Live *inTheWay = inTheWayLocked(writer);
+        if (!writer.gone && inTheWay == nullptr) {
             // Under the lock, before the task goes on: anyone asking the
             // task whether it still waits sees the answer flip with it.
             if (options.onClear) {
@@ -218,14 +312,23 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
         }
         const auto changed = [&] {
             const Writer &now = m_writers.at(id);
+            const Live *still = inTheWayLocked(now);
             return m_quitting || options.cancel.cancelled() || now.notIt || now.elsewhere || now.closed
                    || now.gone != sawGone
-                   || (!now.gone && !ticketOnLocked(stickRoot));
+                   || (!now.gone && (still == nullptr || (shownWaitingFor && still->what != *shownWaitingFor)));
         };
-        if (!shownWaiting && !writer.gone) {
+        const auto say = [&](const std::string what) {
+            shownWaitingFor = what;
+            if (options.onWaiting) {
+                call([&] { options.onWaiting(what); });
+            }
+        };
+        if (!writer.gone && shownWaitingFor && inTheWay->what != *shownWaitingFor) {
+            say(inTheWay->what);
+        } else if (!shownWaitingFor && !writer.gone) {
             if (!m_released.wait_until(lock, deadline, changed)) {
-                shownWaiting = true;
-                call(options.onWaiting);
+                const Live *still = inTheWayLocked(m_writers.at(id));
+                say(still != nullptr ? still->what : std::string());
             }
         } else {
             m_released.wait(lock, changed);
@@ -244,6 +347,7 @@ void PrefetchRegistry::leaveWrite(std::uint64_t id)
         std::lock_guard<std::mutex> lock(m_mutex);
         m_writers.erase(id);
     }
+    m_released.notify_all();  // the reads that wait for it
     // What is owed on a stick no other task is writing starts again.
     runOwed([this](const Owed &owed) { return !writerOnLocked(owed.path); });
 }

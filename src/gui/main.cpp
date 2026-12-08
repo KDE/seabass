@@ -153,6 +153,13 @@ int main(int argc, char **argv)
     // otherwise falls back to its own non-native one (#222).
     QApplication app(argc, argv);
     seabass::infrastructure::neverWaitOnThisThread();
+    // A save waits for the reads of a stick's databases, and they for it.
+    seabass::infrastructure::stickReadHold() = [](const std::string &database) {
+        using seabass::application::CancellationToken;
+        using seabass::application::PrefetchRegistry;
+        return std::make_shared<PrefetchRegistry::Ticket>(PrefetchRegistry::instance().beginRead(
+            database, CancellationToken(), CancellationToken(), seabass::infrastructure::mayWaitOnThisThread()));
+    };
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/SeabassGui/qml/icons/seabass_icon.png")));
     // The installed org.kde.seabass.desktop, by name: on Wayland this is the
     // app id a compositor matches the window's icon and taskbar entry by.

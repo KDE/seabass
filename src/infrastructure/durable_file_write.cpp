@@ -489,6 +489,11 @@ void neverWaitOnThisThread()
     mayWait = false;
 }
 
+bool mayWaitOnThisThread()
+{
+    return mayWait;
+}
+
 bool lastReplaceFoundFileOpen()
 {
     return foundFileOpen;

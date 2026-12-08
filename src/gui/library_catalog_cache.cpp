@@ -7,6 +7,7 @@
 #include "application/prefetch_registry.hpp"
 
 #include "gui/running_reads.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
 #include <algorithm>
@@ -571,7 +572,10 @@ std::optional<size_t> LibraryCatalogCache::countTracks(const std::string &format
         count = m_countFn;
     }
     cancel.throwIfCancelled();
+    auto hold = application::PrefetchRegistry::instance().beginRead(path, application::CancellationToken(), cancel,
+                                                                    infrastructure::mayWaitOnThisThread());
     const std::optional<size_t> rows = count(format, path);
+    hold.release();
     if (mtime) {
         std::lock_guard<std::mutex> lock(m_mutex);
         // Not when an invalidation landed during the count: it may have
@@ -717,9 +721,31 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                                                                        application::ProgressReporter &progress,
                                                                        application::CancellationToken cancel)
 {
+    for (;;) {
+        application::CancellationToken yield;
+        try {
+            return stagedTracksOnce(format, path, detail, progress,
+                                    application::CancellationToken::either(cancel, yield), yield);
+        } catch (const application::OperationCancelled &) {
+            if (!yield.cancelled() || cancel.cancelled()) {
+                throw;
+            }
+            // Stopped by a save on the stick (#271): read once it is over.
+        }
+    }
+}
+
+LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const std::string &format,
+                                                                        const std::string &path, Detail detail,
+                                                                        application::ProgressReporter &progress,
+                                                                        application::CancellationToken cancel,
+                                                                        application::CancellationToken yield)
+{
     const int wanted = stageNumber(detail);
     const std::string key = keyFor(format, path);
-    const auto currentMtime = m_mtimeFn(format, path);
+    auto currentMtime = m_mtimeFn(format, path);
+    application::PrefetchRegistry::Ticket hold;
+    bool holdAsked = !application::PrefetchRegistry::readsHoldUpWrites();
     // Taken once, so every pass this call runs reads under the settings
     // the entry is stamped with: handed to each pass (StageNotes).
     const bool correctMp3CueTiming = domain::MatchingPolicy::correctMp3CueTiming();
@@ -785,6 +811,18 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
             // The stage with the tracks, under this one lock.
             return {entry.tracks,
                     cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks)};
+        }
+        if (entry.passInFlight == 0 && !entry.refreshing && !holdAsked) {
+            // A read of the stick, so it waits for a save that writes it,
+            // and before the pass is claimed: the save may ask for these
+            // tracks itself, and would wait for a pass that waits for it.
+            lock.unlock();
+            hold = application::PrefetchRegistry::instance().beginRead(path, yield, cancel,
+                                                                       infrastructure::mayWaitOnThisThread());
+            holdAsked = true;
+            currentMtime = m_mtimeFn(format, path);
+            lock.lock();
+            continue;
         }
         if (entry.passInFlight == 0 && !entry.refreshing) {
             if (!fresh) {
@@ -995,6 +1033,7 @@ void LibraryCatalogCache::prefetchLoop()
         application::PrefetchRegistry::Ticket ticket = application::PrefetchRegistry::instance().begin(
             job.path, cancel, this, "catalog\n" + keyFor(job.format, job.path),
             [this, job] { prefetch(job.format, job.path); });
+        ticket.workingHere();
         if (ticket.admitted()) {
             try {
                 tracksFor(job.format, job.path, Detail::Full, application::NullProgressReporter::instance(), cancel);

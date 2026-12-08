@@ -50,6 +50,7 @@
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "application/prefetch_registry.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -970,6 +971,121 @@ int main(int argc, char **argv)
         emit media.stickReturned(QStringLiteral("lib-229"), QStringLiteral("hardware"), stickQ);
         registry.acknowledgeStickReturned();
         std::cout << "case 16 (a closed folder library ends the save waiting for it) OK\n";
+    }
+
+    // The reads a page asked for (#271), switched on here as on Windows.
+    using seabass::application::CancellationToken;
+    using seabass::application::PrefetchRegistry;
+    PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
+    const std::string engineCatalog271 = seabass::pathToUtf8(stick / "Engine Library");
+    const auto fresh = [&](Reader reader) {
+        cache.waitUntilPrefetchIdle();
+        cache.invalidate("rekordbox", catalog);
+        cache.invalidate("engine", engineCatalog271);
+        stand.events.clear();
+        stand.setNext(reader);
+    };
+    // A page's read on its own thread; "<name> read" or "<name> left".
+    const auto openPage = [&](const std::string &name, const std::string &format, CancellationToken token) {
+        return std::thread([&, name, format, token] {
+            const seabass::application::ReadingFor page(token, name);
+            try {
+                cache.tracksFor(format, format == "engine" ? engineCatalog271 : catalog,
+                                seabass::application::NullProgressReporter::instance(), token);
+                stand.events.add(name + " read");
+            } catch (const seabass::application::OperationCancelled &) {
+                stand.events.add(name + " left");
+            }
+        });
+    };
+
+    // Case 18: a save stops a page's library read, and the read starts
+    // again by itself after it.
+    if (wanted("18")) {
+        fresh(Reader::Stoppable);
+        std::thread page = openPage("Sync", "rekordbox", CancellationToken());
+        assert(stand.events.waitFor("open rekordbox"));
+        assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
+        const QVariantMap summary = saveAndWait(session);
+        assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1);
+        assert(stand.events.waitFor("Sync read"));
+        page.join();
+        const int replace = stand.events.indexOf("replace");
+        assert(replace > stand.events.indexOf("close rekordbox"));
+        assert(stand.events.indexOf("open rekordbox", replace) > replace);
+        std::cout << "case 18 (a save stops a page's library read, which starts again after it) OK\n";
+    }
+
+    // Case 19: the save reads the library itself, while a page that wants
+    // the same one waits for the save.
+    if (wanted("19")) {
+        fresh(Reader::Quick);
+        std::thread page;
+        assert(session->stage(std::make_unique<ReplaceChange>(stand.events, [&] {
+            page = openPage("Sync", "rekordbox", CancellationToken());
+            std::this_thread::sleep_for(300ms);
+            stand.events.add("save reads");
+            cache.tracksFor("rekordbox", catalog, seabass::application::NullProgressReporter::instance());
+            stand.events.add("save has read");
+        })));
+        const QVariantMap summary = saveAndWait(session, 20000);
+        assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1);
+        assert(stand.events.waitFor("Sync read"));
+        page.join();
+        assert(stand.events.indexOf("open rekordbox") > stand.events.indexOf("save reads") && "the page did not read");
+        std::cout << "case 19 (a save that reads the library a waiting page wants does not hang) OK\n";
+    }
+
+    // Case 20: a read that cannot stop is waited for by name. Pages opened
+    // meanwhile wait for the save; one is left again.
+    if (wanted("20")) {
+        fresh(Reader::Stubborn);
+        std::thread health = openPage("Library Health", "rekordbox", CancellationToken());
+        assert(stand.events.waitFor("open rekordbox"));
+        assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(waitForLabel(session, QStringLiteral("Waiting for Library Health to finish reading")));
+        CancellationToken left;
+        std::thread stays = openPage("Sync", "engine", CancellationToken());
+        std::thread leaves = openPage("Statistics", "engine", left);
+        std::this_thread::sleep_for(300ms);
+        left.cancel();
+        assert(stand.events.waitFor("Statistics left"));
+        leaves.join();
+        assert(stand.events.count("open engine") == 0 && stand.events.count("replace") == 0);
+        stand.release();
+        if (finished.count() == 0) {
+            finished.wait(20000);
+        }
+        assert(finished.count() == 1 && finished.takeFirst().at(0).toMap().value("written").toInt() == 1);
+        assert(stand.events.waitFor("Sync read") && stand.events.waitFor("Library Health read"));
+        stays.join();
+        health.join();
+        assert(stand.events.indexOf("open engine") > stand.events.indexOf("replace"));
+        std::cout << "case 20 (a page opened while a save waits reads after it) OK\n";
+    }
+
+    // Case 21: Cancel while the save waits for a page's read.
+    if (wanted("21")) {
+        fresh(Reader::Stubborn);
+        std::thread health = openPage("Library Health", "rekordbox", CancellationToken());
+        assert(stand.events.waitFor("open rekordbox"));
+        assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(waitForLabel(session, QStringLiteral("Library Health")));
+        session->cancelWrite();
+        if (finished.count() == 0) {
+            finished.wait(10000);
+        }
+        assert(finished.count() == 1 && finished.takeFirst().at(0).toMap().value("cancelled").toBool());
+        assert(stand.events.count("replace") == 0 && session->pendingCount() == 1);
+        stand.release();
+        health.join();
+        assert(stand.events.count("Library Health read") == 1 && "the read starts again after a cancelled save too");
+        session->discard();
+        std::cout << "case 21 (Cancel ends the wait for a page's read) OK\n";
     }
     LibraryCatalogCache::setInstanceForTesting(nullptr);
 

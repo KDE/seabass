@@ -509,6 +509,16 @@ enum class ReadFor {
     Writing,
 };
 
+// Called before a read opens a database on the stick, with its path: what
+// it returns is kept until the read is over. The app has a save and its
+// reads wait for each other with it (PrefetchRegistry::beginRead(), #271).
+// Set before any thread reads.
+inline std::function<std::shared_ptr<void>(const std::string &database)> &stickReadHold()
+{
+    static std::function<std::shared_ptr<void>(const std::string &)> hold;
+    return hold;
+}
+
 // A database on the stick as one read opens it (#110): reading a stick
 // does not change it. The stick's own file where a read-only open writes
 // nothing beside it, else the read copy StickReadSnapshots shares, held
@@ -546,6 +556,9 @@ public:
         if (purpose == ReadFor::Writing) {
             return;
         }
+        if (const auto &hold = stickReadHold()) {
+            m_hold = hold(pathToUtf8(m_file));
+        }
         // Copied even when it is not there, so the copy throws: a caller
         // that opens the database read-write would make an empty one on
         // the stick in its place.
@@ -568,6 +581,7 @@ public:
         }
         m_root = m_copy->root();
         m_file = m_copy->path();
+        m_hold.reset();  // the stick's own file is closed again
     }
 
     // Engine's m.db below its Engine Library folder.
@@ -593,6 +607,7 @@ public:
     bool ready() const { return m_ready; }
 
 private:
+    std::shared_ptr<void> m_hold;
     std::shared_ptr<const DatabaseReadCopy> m_copy;
     std::filesystem::path m_root;
     std::filesystem::path m_file;

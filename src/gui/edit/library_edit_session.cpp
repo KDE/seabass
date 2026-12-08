@@ -961,7 +961,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
-            wait.onWaiting = [status, stickName] { status("Waiting for Seabass to finish reading " + stickName + "..."); };
+            wait.onWaiting = [status, stickName](const std::string &what) {
+                status("Waiting for " + (what.empty() ? QStringLiteral("Seabass") : QString::fromStdString(what))
+                       + " to finish reading " + stickName + "...");
+            };
             wait.onStickGone = [status, StickName, waitedForStick] {
                 waitedForStick->store(true);
                 status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");

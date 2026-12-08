@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -18,6 +19,26 @@
 
 namespace seabass::application
 {
+
+// What the current thread reads for, while this lives: the token of the
+// page that asked, and its name as a save that waits for it says it.
+class ReadingFor
+{
+public:
+    ReadingFor(CancellationToken cancel, std::string what);
+    ~ReadingFor();
+    ReadingFor(const ReadingFor &) = delete;
+    ReadingFor &operator=(const ReadingFor &) = delete;
+
+    static const ReadingFor *current();
+    const CancellationToken &cancel() const { return m_cancel; }
+    const std::string &what() const { return m_what; }
+
+private:
+    CancellationToken m_cancel;
+    std::string m_what;
+    const ReadingFor *m_outer;
+};
 
 // Background prefetches give way to the tasks that write a library (#229).
 //
@@ -36,7 +57,8 @@ namespace seabass::application
 // save. Linux and macOS allow the replace, so the rule is kept everywhere:
 // nothing is replaced while a prefetch has it open.
 //
-// Reads the user asked for take no ticket and are never stopped by this.
+// Reads the user asked for give way too, where an open file cannot be
+// replaced (#271, readsHoldUpWrites()): see beginRead().
 // The stick write lock is not involved: no ticket ever waits for it, and
 // the registry's own mutex is never held while anybody reads or waits for
 // I/O, so a read stuck on a pulled stick blocks nothing but the task that
@@ -67,6 +89,9 @@ public:
         bool admitted() const { return m_registry != nullptr; }
         // The prefetch has closed every file it opened.
         void release();
+        // Called on the thread that does the prefetch's reading: what it
+        // reads is this ticket's, and waits for nobody.
+        void workingHere();
 
     private:
         friend class PrefetchRegistry;
@@ -84,6 +109,26 @@ public:
     // itself there.
     Ticket begin(const std::string &path, CancellationToken cancel, const void *owner, std::string key,
                  std::function<void()> rerun);
+
+    // Whether a task waits for the reads the user asked for, and they for
+    // it. On Windows only: elsewhere an open file can be replaced, and a
+    // save has no reason to wait for a long check. Tests turn it on.
+    static bool readsHoldUpWrites() { return s_readsHoldUpWrites.load(); }
+    static void setReadsHoldUpWritesForTesting(bool on) { s_readsHoldUpWrites.store(on); }
+
+    // A read of a file on the stick that the user asked for, held for as
+    // long as the file is open. Waits while a task writes the stick; ended
+    // by `cancel`, the page's own token (ReadingFor) or the end of the
+    // process, with OperationCancelled. `stop` is set when a task starts
+    // to wait for this read: for one that can start again by itself.
+    //
+    // Nobody waits here while holding anything, so no two can wait for each
+    // other: a thread that holds a read (or works for a ticket) already
+    // gets the next one at once, and the reads of the task that writes are
+    // neither counted nor held up. A stick that went is not waited for: the
+    // read fails by itself. `mayWait` false, for the GUI thread: not
+    // counted, never held up.
+    Ticket beginRead(const std::string &path, CancellationToken stop, const CancellationToken &cancel, bool mayWait);
 
     // An owner that goes away: none of its reruns is called after this
     // returns (it waits for one being called right now).
@@ -144,9 +189,10 @@ public:
         // back at its place has this very identity; empty, nothing that
         // comes back is trusted, and the task ends.
         std::string stickIdentity;
-        // Called once, on the waiting thread, when the prefetches have not
-        // let go after `waitingShownAfter`: the task says it is waiting.
-        std::function<void()> onWaiting;
+        // Called on the waiting thread when the reads have not let go after
+        // `waitingShownAfter`: the task says it is waiting, and for what
+        // (ReadingFor, empty when nobody said). Again when that changes.
+        std::function<void(const std::string &what)> onWaiting;
         std::chrono::milliseconds waitingShownAfter = WaitingShownAfter;
         // Called on the waiting thread when the stick goes away while the
         // task waits (it waits on, for the same stick to come back), and
@@ -217,6 +263,9 @@ private:
         const void *owner = nullptr;
         std::string key;
         std::function<void()> rerun;
+        // The thread that reads, once known.
+        std::uint64_t thread = 0;
+        std::string what;
     };
     struct Owed
     {
@@ -229,6 +278,7 @@ private:
     {
         std::string root;
         std::string identity;
+        std::uint64_t thread = 0;
         bool gone = false;       // away right now
         bool notIt = false;      // what came back is not the stick that went
         bool cameBack = false;   // went and came back
@@ -245,7 +295,11 @@ private:
     void oweLocked(const std::string &path, const void *owner, const std::string &key,
                    const std::function<void()> &rerun, bool parked);
     bool writerOnLocked(const std::string &path) const;
-    bool ticketOnLocked(const std::string &root) const;
+    // A read on the stick that the writer has to wait for: not its own.
+    const Live *inTheWayLocked(const Writer &writer) const;
+    static bool countsFor(const Live &live, const Writer &writer);
+
+    static std::atomic<bool> s_readsHoldUpWrites;
     // Calls, outside m_mutex and under m_runMutex, every owed rerun `take`
     // picks.
     void runOwed(const std::function<bool(const Owed &)> &take);

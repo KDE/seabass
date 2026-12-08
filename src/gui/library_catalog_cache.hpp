@@ -483,6 +483,11 @@ private:
     // Whether `entry` holds cues from analysis files that were not
     // checked within analysisCheckWindow().
     bool analysisCheckDueLocked(const Entry &entry) const;
+    // One try of stagedTracksFor(). `yield` is set when a save needs the
+    // stick: the passes then stop.
+    StagedTracks stagedTracksOnce(const std::string &format, const std::string &path, Detail detail,
+                                  application::ProgressReporter &progress, application::CancellationToken cancel,
+                                  application::CancellationToken yield);
     // The files' state, counted; nothing when `cancel` was set first.
     std::optional<std::uint64_t> checkAnalysisFiles(const std::vector<std::string> &files,
                                                     const application::CancellationToken &cancel);
