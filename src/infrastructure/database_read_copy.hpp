@@ -44,7 +44,9 @@ namespace seabass::infrastructure
 // object.
 //
 // A copy always has a -wal beside it, an empty one when the stick has
-// none: macOS's own SQLite (the one the Mac build links, 3.51) refuses a
+// none: Apple's own SQLite (/usr/lib/libsqlite3, 3.51; the Mac build
+// bundles stock SQLite instead, but a read-only open elsewhere may meet
+// Apple's) refuses a
 // read-only connection to a WAL-mode database whose -wal does not exist,
 // "unable to open database file" at the first statement, where upstream
 // SQLite, so Linux and Windows, makes the -wal itself. A -wal with no

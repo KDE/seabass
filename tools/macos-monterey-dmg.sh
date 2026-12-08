@@ -46,8 +46,9 @@
 #     leave behind. The series Qt 6.8.3 itself carries (7.1), so an
 #     analysis and the player decode with the same decoders' code. It is
 #     linked into seabass and seabass-cli; Qt's own copy stays Qt's.
-# zlib and SQLite are the system's: both are in every macOS since long
-# before 12.
+# zlib is the system's: it is in every macOS since long before 12.
+# SQLite is not: the build compiles its own (the amalgamation under
+# third_party/libdjinterop/ext), and links nothing from /usr/lib/libsqlite3.
 #
 # The versions and checksums below are pins; FFmpeg's, and what of it is
 # built, are in tools/ffmpeg-audio-only.sh, shared with the Linux package.
