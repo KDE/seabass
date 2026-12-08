@@ -606,8 +606,12 @@ int main(int argc, char **argv)
     }
 
     // Case 9: a read the user asked for is not a prefetch: the save does
-    // not stop it.
+    // not stop it. This is the rule of the other systems, where a save does
+    // not wait for the user's reads; on Windows it does (readsHoldUpWrites()
+    // is on there, case 18 covers that), so it is switched off here.
     if (wanted("9")) {
+        const bool readsHoldUpWrites = seabass::application::PrefetchRegistry::readsHoldUpWrites();
+        seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(false);
         cache.waitUntilPrefetchIdle();
         cache.invalidate("rekordbox", catalog);
         stand.events.clear();
@@ -628,6 +632,7 @@ int main(int argc, char **argv)
         assert(!userToken.cancelled() && !stand.sawCancel && "the user's read was left alone");
         stand.release();
         user.join();
+        seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(readsHoldUpWrites);
         std::cout << "case 9 (a read the user asked for is not stopped by a save) OK\n";
     }
 
