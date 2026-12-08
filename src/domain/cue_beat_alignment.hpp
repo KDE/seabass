@@ -42,6 +42,8 @@ struct CueBeatDistance
     // when the cue comes before its beat.
     double beatMs = 0.0;
     double offMs = 0.0;
+    // From that beat to the next (to the one before, from the last).
+    double beatLengthMs = 0.0;
 };
 
 struct CueBeatAlignment
@@ -68,9 +70,12 @@ CueBeatAlignment measureCuesAgainstBeats(const std::vector<CuePoint> &cues, cons
 // Engine reads a main cue at 0 as none.
 std::vector<CueBeatDistance> offBeatWithin(const CueBeatAlignment &alignment, double toleranceMs);
 
-// `cues` with every such point moved onto its beat. A loop whose start
-// moves and whose end is not itself within the tolerance keeps its
-// length: the end moves by the start's amount. Positions never below 0.
+// `cues` with every such point moved onto its beat. A loop's end that is
+// on its beat stays on it where the start moves by under an eighth of a
+// beat. Where it moves further the loop starts between the beats on
+// purpose, and keeps its length: the end moves by the start's amount. So
+// does one further off than the tolerance, or with no beat of its own.
+// Positions never below 0.
 std::vector<CuePoint> cuesAlignedToBeats(std::vector<CuePoint> cues, const CueBeatAlignment &alignment, double toleranceMs);
 
 }  // namespace seabass::domain

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace seabass::domain
 {
@@ -48,7 +49,9 @@ CueBeatAlignment measureCuesAgainstBeats(const std::vector<CuePoint> &cues, cons
     }
     const auto measure = [&](std::size_t index, bool loopEnd, double ms) {
         const double beat = nearestBeat(beatsMs, ms);
-        alignment.points.push_back({index, loopEnd, ms, beat, ms - beat});
+        const auto next = std::upper_bound(beatsMs.begin(), beatsMs.end(), beat);
+        const double length = next == beatsMs.end() ? beat - beatsMs[beatsMs.size() - 2] : *next - beat;
+        alignment.points.push_back({index, loopEnd, ms, beat, ms - beat, length});
     };
     for (std::size_t i = 0; i < cues.size(); ++i) {
         measure(i, false, cues[i].positionMs);
@@ -101,8 +104,19 @@ std::vector<CuePoint> cuesAlignedToBeats(std::vector<CuePoint> cues, const CueBe
     // By cue: where its start goes, and where its end does.
     std::vector<double> startMove(cues.size(), 0.0);
     std::vector<bool> endOnItsOwn(cues.size(), false);
+    // An end that is on its beat, with that beat, and the start's move from
+    // which it goes along all the same.
+    std::vector<std::optional<double>> endBeat(cues.size());
+    std::vector<double> staysBelow(cues.size(), 0.0);
     for (const CueBeatDistance &point : alignment.points) {
-        if (point.cueIndex >= cues.size() || !counts(point, toleranceMs)) {
+        if (point.cueIndex >= cues.size()) {
+            continue;
+        }
+        if (point.loopEnd && std::abs(point.offMs) <= CueOnBeatWithinMs) {
+            endBeat[point.cueIndex] = point.beatMs;
+            continue;
+        }
+        if (!counts(point, toleranceMs)) {
             continue;
         }
         if (point.loopEnd) {
@@ -110,12 +124,16 @@ std::vector<CuePoint> cuesAlignedToBeats(std::vector<CuePoint> cues, const CueBe
             endOnItsOwn[point.cueIndex] = true;
         } else {
             startMove[point.cueIndex] = point.beatMs - point.positionMs;
+            staysBelow[point.cueIndex] = point.beatLengthMs / 8.0;
             cues[point.cueIndex].positionMs = std::max(0.0, point.beatMs);
         }
     }
     for (std::size_t i = 0; i < cues.size(); ++i) {
         if (cues[i].isLoop && startMove[i] != 0.0 && !endOnItsOwn[i] && cues[i].loopEndMs > 0.0) {
-            cues[i].loopEndMs = std::max(0.0, cues[i].loopEndMs + startMove[i]);
+            // Exactly onto its beat, or what it is off adds up with every
+            // repeat.
+            const bool stays = endBeat[i] && std::abs(startMove[i]) < staysBelow[i];
+            cues[i].loopEndMs = std::max(0.0, stays ? *endBeat[i] : cues[i].loopEndMs + startMove[i]);
         }
     }
     // Never a loop closed up or turned round: such a loop goes back to

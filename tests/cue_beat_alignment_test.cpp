@@ -92,6 +92,52 @@ int main()
         std::cout << "case 2 (loops: the length kept, or each end onto its own beat) OK\n";
     }
 
+    // 2a. An end that is on its beat stays there when the start moves
+    //     (#256): four beats with the start 7 ms early, one beat with the
+    //     start 6 ms late. An end a hair off its beat, as it is stored, goes
+    //     exactly onto it, or it would add up with every repeat.
+    //     Start and end off by the same amount: both onto their beats. A
+    //     start too far off to be moved: the loop stays.
+    {
+        const std::vector<CuePoint> cues = {cue(1093.0, 3100.0), cue(4106.0, 4600.0), cue(5109.0, 7100.9),
+                                            cue(8107.0, 10107.0), cue(11150.0, 13100.0), cue(14101.9, 16101.3)};
+        const CueBeatAlignment a = measureCuesAgainstBeats(cues, beats);
+        assert(a.points.size() == 12 && !a.sameOffset);
+        const std::vector<CuePoint> aligned = cuesAlignedToBeats(cues, a, 20.0);
+        const std::vector<CuePoint> expected = {cue(1100.0, 3100.0), cue(4100.0, 4600.0), cue(5100.0, 7100.0),
+                                                cue(8100.0, 10100.0), cue(11150.0, 13100.0), cue(14100.0, 16100.0)};
+        for (std::size_t i = 0; i < cues.size(); ++i) {
+            std::cout << "  loop " << aligned[i].positionMs << " to " << aligned[i].loopEndMs << "\n" << std::flush;
+            assert(near(aligned[i].positionMs, expected[i].positionMs) && near(aligned[i].loopEndMs, expected[i].loopEndMs));
+        }
+        std::cout << "case 2a (a loop's end on its beat stays there) OK\n";
+    }
+
+    // 2c. A loop that starts between two beats on purpose and ends on one:
+    //     with a tolerance wide enough to move its start, it keeps its
+    //     length. Not so one that starts under an eighth of a beat off.
+    for (const double bpm : {120.0, 174.0}) {
+        const double beat = 60000.0 / bpm;
+        std::vector<double> grid;
+        for (int i = 0; i < 64; ++i) {
+            grid.push_back(100.0 + beat * i);
+        }
+        for (const double length : {0.75, 1.75, 1.5}) {
+            const double end = 100.0 + 20.0 * beat;
+            const std::vector<CuePoint> cues = {cue(end - length * beat, end)};
+            const CuePoint aligned = cuesAlignedToBeats(cues, measureCuesAgainstBeats(cues, grid), 250.0)[0];
+            std::cout << "  " << bpm << " BPM, " << length << " beats: " << (aligned.loopEndMs - aligned.positionMs) / beat << " now\n"
+                      << std::flush;
+            assert(std::abs(aligned.positionMs - cues[0].positionMs) > 80.0 && "its start moves");
+            assert(std::abs(aligned.loopEndMs - aligned.positionMs - length * beat) < 1e-6 && "and the length stays");
+        }
+        const std::vector<CuePoint> near = {cue(100.0 + 8.12 * beat, 100.0 + 12.0 * beat), cue(100.0 + 8.13 * beat, 100.0 + 12.0 * beat)};
+        const std::vector<CuePoint> aligned = cuesAlignedToBeats(near, measureCuesAgainstBeats(near, grid), 250.0);
+        assert(std::abs(aligned[0].loopEndMs - near[0].loopEndMs) < 1e-6 && "under an eighth: the end stays");
+        assert(std::abs(aligned[1].loopEndMs - (near[1].loopEndMs - 0.13 * beat)) < 1e-6 && "over it: the end goes along");
+    }
+    std::cout << "case 2c (a loop that starts between the beats keeps its length) OK\n";
+
     // 2b. Short loops, which have no beat of their own to end on: an
     //     eighth of a beat starting on the beat is not listed at all (its
     //     end is no cue point off a beat), and one starting 6 ms late moves
