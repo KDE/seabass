@@ -382,7 +382,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                 return true;
             }
             const auto now = datNow.find(setKey);
-            if (now == datNow.end() || !now->second) {
+            if (now == datNow.end() || !now->second || now->second->empty()) {
                 return false;
             }
             const auto gridTempo = local::anlzGridTempo(*now->second);
@@ -507,7 +507,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             for (const auto &[setKey, a] : bySet) {
                 const bool putBack = std::any_of(files.begin(), files.end(), [&, set = a](const auto &file) {
                     const std::string extension = pathToUtf8(file.path.extension());
-                    return !file.current && extension != ".2EX"
+                    return (!file.current || file.current->empty()) && extension != ".2EX"
                            && file.path == local::anlzSetFile(pathFromUtf8(pioneer), set->analyzePath, extension.substr(1));
                 });
                 if (!putBack) {

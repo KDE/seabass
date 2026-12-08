@@ -121,6 +121,8 @@ struct MetadataRestoreProposal
     // an offer. Kept apart so the row can say "replaces 4" rather than
     // presenting a replacement as a gap being filled.
     bool cuesConflict = false;
+    // Within which a cue of one side is a cue of the other.
+    double cuesToleranceMs = 0.0;
     // The headline case: the stick has no cues at all for this track and
     // the store has some. Unambiguous, and what a re-export leaves
     // behind.
@@ -149,8 +151,11 @@ struct MetadataRestoreProposal
     // look.
     std::set<std::string> cueFileGone;
     // The cues are for these rows alone (rowKey()); empty: for every row.
-    // See offerCuesWhereLost(); also the rows whose cues could not be read.
+    // See offerCuesWhereLost() and keepNewerCuesElsewhere(); also the rows
+    // whose cues could not be read.
     std::set<std::string> cuesOnlyTo;
+    // offerCuesWhereLost() offered them: they go when the analysis does.
+    bool cuesOfferedWithAnalysis = false;
     static std::string rowKey(const CatalogRowRef &row) { return row.format + ":" + row.sourceId; }
 
     // Cues, rating or comment: what there is to restore. Whether it can be
@@ -180,6 +185,10 @@ struct MetadataRestoreProposal
     // Offers the backup's to the rows `analysis` brings the files back for.
     // Not where the cues the stick still has differ from the backup's.
     void offerCuesWhereLost();
+    // A library whose cue file is gone shows no cues, so one another library
+    // has and the backup has not may be newer (#274): the cues are then for
+    // the rows in `cueFileGone` alone. Call once that is filled.
+    void keepNewerCuesElsewhere();
     // Whether the cues go over a rekordbox or OneLibrary list that could not
     // be read: what it holds is not known, so it may be newer.
     bool replacesUnreadCues(bool withAnalysis) const;

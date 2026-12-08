@@ -729,5 +729,37 @@ int main()
         std::cout << "case unread (a library whose cues could not be read gets the backup's) OK\n";
     }
 
+    // ---- case gone: a library that lost its cue file (#274) ---------------
+    //
+    // It shows no cues, so the ones another library has may be newer than the
+    // backup. One the backup has not stays: the cues are for the library
+    // that lost its file.
+    {
+        Track stored = storedTrack("Gone");
+        stored.cues = {hotCue(1, 5000.0), hotCue(2, 12000.0), hotCue(3, 20000.0)};
+        Track stick = stickTrack("Gone");
+        stick.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "42"}, seabass::domain::CatalogRowRef{"engine", "7"}};
+        const auto planned = [&](const std::vector<CuePoint> &engineCues) {
+            stick.cues = stick.catalogRows[1].cues = engineCues;
+            auto offered = planMetadataRestore({stick}, {stored}, StickWrittenLongAgo);
+            assert(offered.size() == 1 && offered[0].cuesOffered);
+            offered[0].cueFileGone = {"rekordbox:42"};
+            offered[0].keepNewerCuesElsewhere();
+            return offered[0];
+        };
+        const auto &engine = stick.catalogRows[1];
+        assert(!planned({hotCue(7, 15000.0)}).cuesGoTo(engine, true) && "a new cue stays");
+        assert(planned({hotCue(7, 15000.0)}).cuesOnlyTo == std::set<std::string>{"rekordbox:42"});
+        assert(!planned({hotCue(1, 6000.0)}).cuesGoTo(engine, true) && "so does a moved one");
+        assert(planned({hotCue(1, 5000.0)}).cuesGoTo(engine, false) && "nothing is lost: the two others are added");
+        assert(planned({}).cuesGoTo(engine, false) && "a gap is filled");
+        // A write to the rekordbox row goes into OneLibrary too: not while
+        // that has readable cues in a file of its own.
+        stick.catalogRows.push_back(seabass::domain::CatalogRowRef{"onelibrary", "9"});
+        stick.catalogRows[2].cues = {hotCue(7, 15000.0)};
+        assert(!planned({hotCue(7, 15000.0)}).cuesOffered);
+        std::cout << "case gone (a library that lost its cue file costs no newer cue elsewhere) OK\n";
+    }
+
     return 0;
 }

@@ -18,6 +18,18 @@
 namespace seabass::domain
 {
 
+namespace
+{
+
+bool rekordboxHasReadableCues(const Track &track)
+{
+    return std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [](const CatalogRowRef &row) {
+        return row.format != "engine" && !row.cuesDamaged && !row.cues.empty();
+    });
+}
+
+}  // namespace
+
 bool RestoreAnalysisOffer::bringsCueFile(const std::string &analyzePath) const
 {
     return offered() && std::any_of(parts.begin(), parts.end(), [&](const Part &part) {
@@ -63,7 +75,27 @@ void MetadataRestoreProposal::offerCuesWhereLost()
             cuesOnlyTo.insert(rowKey(row));
         }
     }
-    cuesOffered = !cuesOnlyTo.empty();
+    cuesOffered = cuesOfferedWithAnalysis = !cuesOnlyTo.empty();
+}
+
+void MetadataRestoreProposal::keepNewerCuesElsewhere()
+{
+    if (!cuesOffered || !cuesOnlyTo.empty()
+        || everyCueIn(withoutJunkCues(stickTrack.cues), cues, cuesToleranceMs)) {
+        return;
+    }
+    for (const CatalogRowRef &row : stickTrack.catalogRows) {
+        if (writesRow(row) && cueFileGone.count(rowKey(row))) {
+            cuesOnlyTo.insert(rowKey(row));
+        }
+    }
+    // Not while rekordbox's other library has cues in a file of its own: a
+    // write to the one goes into the other.
+    if (!cuesOnlyTo.empty() && rekordboxHasReadableCues(stickTrack)) {
+        cuesOnlyTo.clear();
+        cues.clear();
+        cuesOffered = false;
+    }
 }
 
 bool MetadataRestoreProposal::replacesUnreadCues(bool withAnalysis) const
@@ -166,6 +198,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // Half a beat when both copies know the tempo, else the fallback;
         // a loop only ever equals a loop (domain::sameCuePlace).
         const double toleranceMs = cueToleranceMsFor(stick->bpm, stored->bpm);
+        proposal.cuesToleranceMs = toleranceMs;
         proposal.cuesFillAGap = stickCues.empty() && !storedCues.empty();
         proposal.cuesConflict =
             !stickCues.empty() && !storedCues.empty() && !cueSetsEqual(stickCues, storedCues, toleranceMs);
@@ -187,10 +220,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // Not Engine: nothing writes to a row with a damaged blob. And not
         // while rekordbox's other library has cues that can be read, in a
         // file of its own: a write to the one goes into the other.
-        if (unread && !storedCues.empty()
-            && std::none_of(stick->catalogRows.begin(), stick->catalogRows.end(), [](const CatalogRowRef &row) {
-                   return row.format != "engine" && !row.cuesDamaged && !row.cues.empty();
-               })) {
+        if (unread && !storedCues.empty() && !rekordboxHasReadableCues(*stick)) {
             for (const CatalogRowRef &row : stick->catalogRows) {
                 if (row.cuesDamaged && row.format != "engine" && proposal.writesRow(row)) {
                     proposal.cuesOnlyTo.insert(MetadataRestoreProposal::rowKey(row));

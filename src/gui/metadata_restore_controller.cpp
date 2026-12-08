@@ -145,6 +145,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
                 addCueOrigins(proposal, cueOrigins, ownCueOrigins, libraryPath);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
+                proposal.keepNewerCuesElsewhere();
                 proposal.offerCuesWhereLost();
                 result.proposals.push_back(std::move(proposal));
             }
@@ -226,8 +227,11 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
                 addCueOrigins(proposal, cueOrigins, ownCueOrigins, libraryPath);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
+                proposal.keepNewerCuesElsewhere();
             }
         }
+        // Nothing left to offer where rekordbox's other library has cues.
+        std::erase_if(result.proposals, [](const auto &proposal) { return !proposal.offersAnything(); });
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {

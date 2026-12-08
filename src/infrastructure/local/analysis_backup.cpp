@@ -12,6 +12,7 @@
 #include <functional>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <system_error>
 
@@ -374,11 +375,17 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
         plan.refusal = "the backup holds no .DAT";
         return plan;
     }
+    // One of 0 bytes, as a pulled stick leaves it, is no file.
     std::map<std::string, std::optional<std::string>> current;
+    std::set<std::string> empty;
     std::optional<rekordbox::AnlzRawSection> ppthNow;
     for (const char *extension : AnlzExtensions) {
         const fs::path path = anlzSetFile(pioneerRoot, analyzePath, extension);
         current[extension] = readIfThere(path);
+        if (current[extension] && current[extension]->empty()) {
+            current[extension].reset();
+            empty.insert(extension);
+        }
         if (current[extension] && !analysis.anlzFiles.count(extension)) {
             const bool leftOutOnPurpose = std::find(analysis.partsNotKept.begin(), analysis.partsNotKept.end(),
                                                     std::string(extension))
@@ -442,7 +449,8 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
                 }
             }
         }
-        plan.files.push_back({path, current[extension], restored.toBytes()});
+        plan.files.push_back({path, empty.count(extension) ? std::optional<std::string>(std::string()) : current[extension],
+                              restored.toBytes()});
     }
     return plan;
 }

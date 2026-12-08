@@ -1989,6 +1989,63 @@ void damagedCueLists(Check &check, const fs::path &fixture)
         add(lost, lostCues("B08 .EXT", ext, rig::readFile(stick.anlz(other, "EXT")), ""));
         check.none("restore:dat-cut-short", lost);
     }
+
+    // The .EXT gone or of 0 bytes, and a new cue in Engine: that one stays,
+    // and with the beat grids chosen rekordbox's cues come back (#274).
+    for (const bool empty : {false, true}) {
+        const std::string name = empty ? "restore:ext-empty" : "restore:ext-gone";
+        const VirtualStick stick = syncedStick(empty ? "restore-ext-empty" : "restore-ext-gone");
+        backUpMetadata(stick, QStringLiteral("ONE"));
+        {
+            auto database = djinterop::engine::load_database(pathToUtf8(stick.engine()));
+            auto row = database.track_by_id(track.engineId);
+            std::vector<std::optional<djinterop::hot_cue>> cues(8);
+            cues.at(6) = djinterop::hot_cue{"New", 661500.0, djinterop::pad_color{1, 2, 3, 255}};
+            row->set_hot_cues(cues);
+            row->set_loops(std::vector<std::optional<djinterop::loop>>(8));
+        }
+        const std::string ext = rig::readFile(stick.anlz(track, "EXT"));
+        const std::string dat = rig::readFile(stick.anlz(track, "DAT"));
+        if (empty) {
+            rig::writeFile(stick.anlz(track, "EXT"), {});
+        } else {
+            fs::remove(stick.anlz(track, "EXT"));
+        }
+        lookAgain(stick, 0);
+        const auto padsBefore = enginePads(stick);
+        Problems lost;
+        for (const bool withGrids : {false, true}) {
+            App app(stick);
+            MetadataRestoreController page;
+            page.scan(app.pioneer);
+            need(waitUntil([&] { return !page.busy(); }) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
+            if (withGrids) {
+                page.setAnalysesChosen(true);
+                need(waitUntil([&] { return !page.busy(); }) && page.analysesChosen(), "the beat grids are compared: " + page.errorMessage().toStdString());
+            }
+            page.stageAll();
+            for (const auto &proposal : page.proposals()->proposals()) {
+                std::cout << "  " << restoreSummaryFor(proposal, 1, withGrids).toStdString() << std::endl;
+            }
+            if (app.session->pendingCount() > 0) {
+                if (const std::string said = app.write(false); !said.empty()) {
+                    lost.push_back("the save: " + said);
+                }
+            } else if (withGrids) {
+                lost.push_back("nothing is offered with the beat grids");
+            }
+            if (enginePads(stick) != padsBefore) {
+                lost.push_back(std::string("B07 Engine's new cue is replaced, ") + (withGrids ? "with" : "without") + " the beat grids");
+            }
+        }
+        if (!fs::exists(stick.anlz(track, "EXT")) || rig::readFile(stick.anlz(track, "EXT")).empty()) {
+            lost.push_back("B07 .EXT is not back");
+        } else {
+            add(lost, lostCues("B07 .EXT", ext, rig::readFile(stick.anlz(track, "EXT")), ""));
+            add(lost, lostCues("B07 .DAT", dat, rig::readFile(stick.anlz(track, "DAT")), ""));
+        }
+        check.none(name, lost);
+    }
 }
 
 // ---- A8 ----------------------------------------------------------------------------
@@ -2315,7 +2372,7 @@ int run(const std::string &id, const fs::path &fixture)
                  "after-export:engine-quickcues-loop", "after-export:ext-pco2", "after-export:ext-pcob", "after-export:dat-pcob",
                  "after-export:dat-pcob-memory", "after-export:engine-quickcues", "duplicate-copies", "cleanup:engine-quickcues",
                  "first-backup:ext-pco2", "first-backup:engine-quickcues", "metadata-backup", "restore:engine-as-synced", "restore:engine-one-more-loop",
-                 "restore:engine-one-new-cue", "restore:dat-cut-short"};
+                 "restore:engine-one-new-cue", "restore:dat-cut-short", "restore:ext-gone", "restore:ext-empty"};
         body = [&](Check &check) { damagedCueLists(check, fixture); };
     } else if (id == "A8") {
         names = {"offered-without-a-question", "saved", "nothing-left-to-sync", "both-libraries-were-written",

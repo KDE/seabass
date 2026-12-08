@@ -581,15 +581,10 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
         const auto found = offerOf.find(keyOf(m_proposals[i]));
         MetadataRestoreProposal &proposal = m_proposals[i];
         proposal.analysis = {};
-        const auto &rows = proposal.stickTrack.catalogRows;
-        const bool unread = std::any_of(rows.begin(), rows.end(), [&](const domain::CatalogRowRef &row) {
-            return row.cuesDamaged && proposal.cuesOnlyTo.count(MetadataRestoreProposal::rowKey(row));
-        });
-        if (!proposal.cuesOnlyTo.empty() && !proposal.cueFileGone.empty() && !unread) {
-            // Offered with the analysis, and gone with it.
+        if (proposal.cuesOfferedWithAnalysis) {
             proposal.cuesOnlyTo.clear();
             proposal.cues.clear();
-            proposal.cuesOffered = false;
+            proposal.cuesOffered = proposal.cuesOfferedWithAnalysis = false;
         }
         if (found != offerOf.end()) {
             const MetadataRestoreProposal &offer = offers[found->second];
@@ -600,6 +595,7 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
                 proposal.cues = offer.cues;
                 proposal.cuesEngineShiftMs = offer.cuesEngineShiftMs;
                 proposal.cuesOffered = true;
+                proposal.cuesOfferedWithAnalysis = offer.cuesOfferedWithAnalysis;
             }
             taken[found->second] = true;
         }
@@ -639,7 +635,7 @@ void RestoreProposalListModel::landed(int index, bool metadata, bool analysis)
         }
         proposal.cues.clear();
         proposal.cuesOnlyTo.clear();
-        proposal.cuesOffered = proposal.cuesConflict = proposal.cuesFillAGap = false;
+        proposal.cuesOffered = proposal.cuesOfferedWithAnalysis = proposal.cuesConflict = proposal.cuesFillAGap = false;
         proposal.ratingOffered = proposal.commentOffered = false;
     }
     if (analysis) {

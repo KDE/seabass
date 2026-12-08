@@ -59,6 +59,14 @@ std::string analysisOfDat(const std::string &bytes)
     return MetadataStore::analysisShaOf(dat);
 }
 
+// One of 0 bytes, as a pulled stick leaves it, is no file.
+bool onStick(const fs::path &stickRoot, const std::string &analyzePath, const char *extension)
+{
+    const fs::path path = anlzSetFile(stickRoot / "PIONEER", analyzePath, extension);
+    std::error_code ec;
+    return !analyzePath.empty() && fs::is_regular_file(path, ec) && fs::file_size(path, ec) > 0;
+}
+
 constexpr const char *BackupDamaged = "the backup of it is damaged";
 
 Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAnalysis &facts, const fs::path &pioneer,
@@ -69,8 +77,9 @@ Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAna
         return refused(BackupDamaged);
     }
     const auto there = [&](const char *extension) {
+        const fs::path path = anlzSetFile(pioneer, analyzePath, extension);
         std::error_code ec;
-        return fs::exists(anlzSetFile(pioneer, analyzePath, extension), ec);
+        return fs::exists(path, ec) && (!fs::is_regular_file(path, ec) || fs::file_size(path, ec) > 0);
     };
     Standing standing;
     std::optional<std::string> datNow;
@@ -177,24 +186,15 @@ Standing engineStanding(MetadataStore &store, const MetadataStore::AnalysisRecor
     return standing;
 }
 
-bool onStick(const fs::path &stickRoot, const std::string &analyzePath, const char *extension)
-{
-    std::error_code ec;
-    return !analyzePath.empty() && fs::is_regular_file(anlzSetFile(stickRoot / "PIONEER", analyzePath, extension), ec);
-}
-
 }  // namespace
 
 std::set<std::string> rowsWithoutCueFile(const domain::Track &track, const fs::path &stickRoot)
 {
     std::set<std::string> rows;
     // The files are opened only where the cues could not be read: a stat
-    // tells the rest, and the 0 bytes a pulled stick leaves.
+    // tells the rest.
     const auto usable = [&stickRoot](const domain::CatalogRowRef &row) {
-        const fs::path ext = anlzSetFile(stickRoot / "PIONEER", row.analysisFile, "EXT");
-        std::error_code ec;
-        return row.cuesDamaged ? rekordbox::canWriteCueFiles(pathToUtf8(stickRoot / "PIONEER"), row.analysisFile)
-                               : fs::file_size(ext, ec) > 0;
+        return !row.cuesDamaged || rekordbox::canWriteCueFiles(pathToUtf8(stickRoot / "PIONEER"), row.analysisFile);
     };
     for (const domain::CatalogRowRef &row : track.catalogRows) {
         if ((row.format == AnalysisLibraryRekordbox || row.format == AnalysisLibraryOneLibrary)

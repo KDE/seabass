@@ -70,6 +70,23 @@ bool takeIncomingCues(const std::vector<CuePoint> &incoming, const std::vector<C
     return incomingIsLater(incomingModifiedAt, existingModifiedAt);
 }
 
+bool everyCueIn(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &in, double toleranceMs)
+{
+    std::vector<bool> used(in.size(), false);
+    return std::all_of(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+        for (std::size_t i = 0; i < in.size(); ++i) {
+            const CuePoint &other = in[i];
+            if (!used[i] && other.kind == cue.kind
+                && (cue.kind != CuePoint::Kind::Hot || other.hotCueNumber == cue.hotCueNumber)
+                && sameCuePlace(other, cue, toleranceMs)) {
+                used[i] = true;
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
 bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
                      std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs)
 {
@@ -84,19 +101,7 @@ bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, 
     if (keep.empty()) {
         return !rekordboxCuesUnread(track);
     }
-    std::vector<bool> used(incoming.size(), false);
-    return std::all_of(keep.begin(), keep.end(), [&](const CuePoint &cue) {
-        for (std::size_t i = 0; i < incoming.size(); ++i) {
-            const CuePoint &other = incoming[i];
-            if (!used[i] && other.kind == cue.kind
-                && (cue.kind != CuePoint::Kind::Hot || other.hotCueNumber == cue.hotCueNumber)
-                && sameCuePlace(other, cue, toleranceMs)) {
-                used[i] = true;
-                return true;
-            }
-        }
-        return false;
-    });
+    return everyCueIn(keep, incoming, toleranceMs);
 }
 
 bool takeIncomingRating(const std::optional<int> &incoming, const std::optional<int> &existing,

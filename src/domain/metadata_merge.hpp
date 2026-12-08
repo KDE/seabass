@@ -66,6 +66,9 @@ bool takeIncomingCues(const std::vector<CuePoint> &incoming, const std::vector<C
                        std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt,
                        double toleranceMs = CueFallbackToleranceMs);
 
+// Whether each of `cues` has one of its own in `in`: kind, pad and place.
+bool everyCueIn(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &in, double toleranceMs);
+
 // takeIncomingCues() for a backup of a stick track, `incoming` its cues.
 // Where one of its libraries has cues that could not be read (#263) they
 // may be a part of them: then they are taken only when they have every cue
