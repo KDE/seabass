@@ -11,6 +11,7 @@
 #include "domain/matching_policy.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "domain/track.hpp"
+#include "infrastructure/audio/mp3_lead_in_reader.hpp"
 
 namespace seabass::infrastructure::engine
 {
@@ -57,6 +58,24 @@ inline void shiftCuePositions(std::vector<domain::CuePoint> &cues, double shiftM
             cue.loopEndMs += shiftMs;
         }
     }
+}
+
+// `cues` as a Metadata Backup holds them, on rekordbox's timeline as its
+// readers have it for `track`'s file today. Cues the backup took in from
+// Engine carry the shift added then (`engineShiftMs`), which makes way for
+// the one the Engine reader would add now, read from the file's start; all
+// others are on that timeline already.
+inline std::vector<domain::CuePoint> backedUpCuesForRekordbox(std::vector<domain::CuePoint> cues,
+                                                              const std::optional<double> &engineShiftMs,
+                                                              const domain::Track &track)
+{
+    if (engineShiftMs) {
+        const double now = shiftsCueTimeline(track.filePath, track.streamingSource)
+            ? engineCueShiftMs(audio::readMp3LeadIn(track.filePath))
+            : 0.0;
+        shiftCuePositions(cues, now - *engineShiftMs);
+    }
+    return cues;
 }
 
 // What a write onto Engine left out because the lead-in shift put it at

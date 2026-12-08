@@ -61,6 +61,8 @@
 //     is, and so is one in the backup.
 // 27. Backed up with the cues, moved on, and backed up without them: the
 //     backup's cues keep their first places.
+// 28. A library the stick has no row of any more keeps its lines in the
+//     backup, unless the stick's record has lines of it.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1363,6 +1365,45 @@ void cueOriginsOfANewerSeabass()
           "26: it is as it was");
 }
 
+void cueOriginsOfALibraryGone()
+{
+    Case c("cue-origins-library-gone");
+    const MovedCues moved(c, "28");
+    c.backUp(false);
+    auto tracks = c.tracks;
+    for (auto &file : tracks) {
+        std::erase_if(file.catalogRows, [](const auto &row) { return row.format == Engine; });
+    }
+    local::MetadataStore store;
+    local::MetadataSource source;
+    source.stickRoot = c.root;
+    source.libraryId = "library-149";
+    source.wholeStick = tracks;
+    local::AnalysisBackupOptions options;
+    options.libraryId = "library-149";
+    application::NullProgressReporter quiet;
+    application::CancellationToken cancel;
+    const auto run = [&](const domain::CueOrigins &onStick) {
+        local::StickCueOriginsStore(c.root).keep(onStick);
+        return local::backUpAnalyses(store, tracks, store.rowIdsFor(tracks, source), c.root, options, quiet, cancel)
+            .cueOriginsKept;
+    };
+    const auto kept = [&] {
+        const auto blocks = store.cueOrigins(local::MetadataStore::stickKeyOf("library-149", c.root));
+        return blocks.empty() ? domain::CueOrigins{} : local::parseCueOriginsBlock(blocks.begin()->second).record;
+    };
+    domain::CueOrigins device = moved.record;
+    std::erase_if(device.cues, [](const auto &line) { return line.library == Engine; });
+    device.cues[0].lastBy = "cue-offset";
+    check(run(device) == 1 && moved.backIn(kept(), Engine) && moved.backIn(kept(), Rekordbox), "28: Engine's lines stay");
+    check(run(device) == 0, "28: and the next run changes nothing");
+    domain::CueOrigins own = moved.record;
+    std::erase_if(own.cues, [found = false](const auto &line) mutable {
+        return line.library == Engine && std::exchange(found, true);
+    });
+    check(run(own) == 1 && kept() == own, "28: the stick's own line of Engine counts");
+}
+
 void cueOriginsMovedSinceTheBackup()
 {
     Case c("cue-origins-moved-on");
@@ -1432,7 +1473,8 @@ int main(int argc, char **argv)
         olderBackupBesideAHealthySet, originOfTheCueStillThere, lost2exOneLibraryKnows, lostDatGetsTheCuesThereNow,
         engineCuesARoundingAway, lostDatBesideAnUnreadableExt, cueOriginsComeBack,
         cueOriginsOfAnotherStick, cueOriginsOfTheSticksOwn, cueOriginsOverADamagedOne,
-        cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup};
+        cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup,
+        cueOriginsOfALibraryGone};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

@@ -19,7 +19,6 @@
 #include <utility>
 
 #include "application/path_key.hpp"
-#include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
@@ -155,18 +154,11 @@ private:
 std::vector<domain::CuePoint> storedCuesFor(const domain::Track &stored, const domain::Track &track,
                                             const std::string &format, double rowShiftMs)
 {
-    std::vector<domain::CuePoint> cues = stored.cues;
-    const std::optional<double> &fromEngine = stored.storedEngineCueShiftMs;
-    double by = 0.0;
-    if (format == AnalysisLibraryEngine) {
-        by = -fromEngine.value_or(rowShiftMs);
-    } else if (fromEngine) {
-        const double reader = engine::shiftsCueTimeline(track.filePath, track.streamingSource)
-            ? engine::engineCueShiftMs(audio::readMp3LeadIn(track.filePath))
-            : 0.0;
-        by = reader - *fromEngine;
+    if (format != AnalysisLibraryEngine) {
+        return engine::backedUpCuesForRekordbox(stored.cues, stored.storedEngineCueShiftMs, track);
     }
-    engine::shiftCuePositions(cues, by);
+    std::vector<domain::CuePoint> cues = stored.cues;
+    engine::shiftCuePositions(cues, -stored.storedEngineCueShiftMs.value_or(rowShiftMs));
     return cues;
 }
 

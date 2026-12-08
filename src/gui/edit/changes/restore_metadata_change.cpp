@@ -19,7 +19,6 @@
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
-#include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -39,39 +38,21 @@ namespace
 
 constexpr const char *LogTag = "metadata-restore";
 
-// The proposal's cues on the target's timeline (#50). Cues the store took
-// in from Engine carry the shift the Engine reader had added then (0 for
-// ones stored before the store recorded it: Engine's own positions); the
-// Engine position is theirs minus that. `targetShiftMs` is what the
-// target is to get on top of that: 0 for Engine's own positions (put back
-// with writeEngineStoredCues()), or for a rekordbox catalog the shift its
-// reader adds for this file today, the distance between the two
-// timelines. Cues from any other catalog are on rekordbox's timeline
-// already and go as they are.
-std::vector<domain::CuePoint> cuesOnTargetTimeline(const domain::MetadataRestoreProposal &proposal,
-                                                   double targetShiftMs)
+// The proposal's cues at Engine's own positions (#50), put back with
+// writeEngineStoredCues(). Cues the store took in from Engine carry the
+// shift the Engine reader had added then (0 for ones stored before the
+// store recorded it); the Engine position is theirs minus that.
+std::vector<domain::CuePoint> cuesAsEngineStored(const domain::MetadataRestoreProposal &proposal)
 {
     std::vector<domain::CuePoint> cues = proposal.cues;
-    if (proposal.cuesEngineShiftMs) {
-        infrastructure::engine::shiftCuePositions(cues, targetShiftMs - *proposal.cuesEngineShiftMs);
-    }
+    infrastructure::engine::shiftCuePositions(cues, -proposal.cuesEngineShiftMs.value_or(0.0));
     return cues;
 }
 
-// The shift the Engine reader would add for the stick track's file, for
-// a target that is not Engine: read from the file's start, the way the
-// reader reads it when it has no cache.
-double readerShiftFor(const domain::Track &track)
-{
-    if (!infrastructure::engine::shiftsCueTimeline(track.filePath, track.streamingSource)) {
-        return 0.0;
-    }
-    return infrastructure::engine::engineCueShiftMs(infrastructure::audio::readMp3LeadIn(track.filePath));
-}
-
+// And for a rekordbox catalog.
 std::vector<domain::CuePoint> cuesForPioneer(const domain::MetadataRestoreProposal &proposal)
 {
-    return cuesOnTargetTimeline(proposal, proposal.cuesEngineShiftMs ? readerShiftFor(proposal.stickTrack) : 0.0);
+    return infrastructure::engine::backedUpCuesForRekordbox(proposal.cues, proposal.cuesEngineShiftMs, proposal.stickTrack);
 }
 
 // One format's writer for a whole save: the format's cue writer plus,
@@ -602,7 +583,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         // Otherwise on rekordbox's timeline: an Engine writer takes the
         // file's shift off (and the mark with it, when that is known).
         const bool asStored = engine && m_proposal.cuesEngineShiftMs;
-        std::vector<domain::CuePoint> cues = asStored ? cuesOnTargetTimeline(m_proposal, 0.0)
+        std::vector<domain::CuePoint> cues = asStored ? cuesAsEngineStored(m_proposal)
                                                    : engine ? m_proposal.cues
                                                             : cuesForPioneer(m_proposal);
         // The track's cues in the first second stay where they are.
