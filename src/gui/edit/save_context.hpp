@@ -30,6 +30,8 @@
 
 #include "application/ports/backup_store.hpp"
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/operation_log.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -360,7 +362,10 @@ public:
     // the declared files aside; protectForThisChange() does the same for a
     // file the change is about to write that it did not declare, once per
     // change, and does nothing outside one. Throws when a file cannot be
-    // copied, which fails the change before it has written anything.
+    // copied, which fails the change before it has written anything; and
+    // when a file copied earlier changed while a copy waited for another
+    // program (m_copied). What such a call copied is dropped, so that no
+    // rollback writes it over the other program's change.
     void beginChange(const std::vector<BackupTarget> &declared);
     void protectForThisChange(const std::string &file);
     // Writes to `liveFile` land in `writtenFile` for the rest of this save
@@ -642,6 +647,7 @@ private:
         ~EngineDbNotes();
     };
     EngineDbNotes m_engineDbNotes;
+    void noteEngineDbWrite(const std::string &file);
     // Declared before m_shared so it is destroyed after it: writers close
     // before the sessions whose scratch copies they may hold open.
     std::map<std::string, std::shared_ptr<void>> m_wholeSaveShared;
@@ -707,6 +713,22 @@ private:
     // the next open: its sidecars are renamed out of reach. True when it
     // was one of those.
     bool setAsideMixedSidecars(const std::string &dbPath, const std::set<std::string> &notPutBack);
+    void protectFiles(const std::vector<std::string> &files);
+    void protectFile(const std::string &file);
+    // The files copied (into the undo record, or aside for a rollback) that
+    // the save has not yet been cleared to write, as they were just before:
+    // after a wait for an open file every one must still be like that, or
+    // the copies show two states of the stick (#271).
+    struct Copied
+    {
+        std::string path;
+        infrastructure::StickDatabaseStamp::File before;
+    };
+    std::map<std::string, Copied> m_copied;  // normalizedPathKey
+    std::uint64_t m_waitsSeen = infrastructure::openFileWaits();
+    void noteBeforeCopying(const std::string &file);
+    // Throws when one of them changed. Looks only after a wait.
+    void stopIfCopiedFilesChanged();
     // A scratch copy (a redirectWrites() target) or one of its sidecars.
     bool isScratchCopy(const std::string &file) const;
     bool m_saveFailed = false;

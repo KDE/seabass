@@ -38,6 +38,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -401,6 +402,85 @@ int main(int argc, char **argv)
         ended([&] { return error().empty() && !fs::exists(song); }, "the player lets go, and the undo removes the file");
         infrastructure::letGoOfFile() = nullptr;
     }
+    // Held with no sharing: not to be read either.
+    const fs::path anlz = pioneer / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT";
+    {
+        std::atomic<bool> pdbHeld{false};
+        std::atomic<bool> anlzHeld{false};
+        std::atomic<bool> dbHeld{false};
+        const auto held = [&](const std::string &path) {
+            return (pdbHeld && path == pathToUtf8(pdb)) || (anlzHeld && path == pathToUtf8(anlz)) || (dbHeld && path == dbName);
+        };
+        infrastructure::fileIsOpenForTesting() = held;
+        infrastructure::fileIsUnreadableForTesting() = held;
+        const auto waitsFor = [&](const QString &file) {
+            return waitUntil([&] {
+                return session->writeNotice().contains("Nothing has been written yet") && session->writeNotice().contains(file);
+            });
+        };
+        const auto stopped = [&] { return error().find("changed by another program") != std::string::npos; };
+
+        // Every file the save will write, not the libraries alone, and an
+        // Undo of that save puts each one back.
+        write(db, "m.db before");
+        write(pdb, "export.pdb before");
+        write(anlz, "analysis before");
+        anlzHeld = true;
+        start(saved(db), saved(anlz));
+        check(waitsFor("ANLZ0000.DAT") && read(db) == "m.db before", "an analysis file is waited for before the save");
+        anlzHeld = false;
+        ended([&] { return error().empty() && read(db) == "after" && read(anlz) == "after"; }, "let go, the save carries on");
+        finished.clear();
+        session->undoLastSave();
+        ended([&] { return error().empty() && read(db) == "m.db before" && read(anlz) == "analysis before"
+                           && read(pdb) == "export.pdb before"; },
+              "its Undo puts back every byte");
+
+        // Changed to as many bytes as before.
+        for (const fs::path &file : {db, anlz}) {
+            std::atomic<bool> &holds = file == db ? dbHeld : anlzHeld;
+            write(file, "before");
+            holds = true;
+            start(saved(file));
+            check(waitsFor(pathToQString(file.filename())), "held again");
+            write(file, "theirs");
+            holds = false;
+            ended([&] { return stopped() && read(file) == "theirs"; }, "a change of the same size stops the save");
+        }
+
+        // export.pdb names the analysis files: held, the lookup misses them.
+        struct NamedByPdb : ScriptedChange
+        {
+            using ScriptedChange::ScriptedChange;
+            std::string analysis;
+            std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override
+            {
+                auto targets = ScriptedChange::filesToBackup(ctx);
+                if (!infrastructure::unreadableForTesting(targets[0].file)) {
+                    targets.push_back({analysis, "open-file-wait"});
+                }
+                return targets;
+            }
+        };
+        write(anlz, "before");
+        bool ran = false;
+        auto change = std::make_unique<NamedByPdb>("test:lookup", pathToUtf8(pdb), [&ran] {
+            ran = true;
+            return ChangeOutcome::success();
+        });
+        change->analysis = pathToUtf8(anlz);
+        pdbHeld = true;
+        anlzHeld = true;
+        start(std::move(change));
+        check(waitsFor("export.pdb"), "export.pdb held while the files are looked up");
+        pdbHeld = false;
+        check(waitsFor("ANLZ0000.DAT"), "let go, its analysis files are found and waited for");
+        write(anlz, "theirs");
+        anlzHeld = false;
+        ended([&] { return stopped() && !ran && read(anlz) == "theirs"; }, "and one changed meanwhile stops the save");
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+    }
 #if defined(_WIN32)
     // Every library file a save replaces, held by a handle that shares
     // nothing (the strictest other program): the save waits, carries on
@@ -409,7 +489,6 @@ int main(int argc, char **argv)
     // shares; exportLibrary.db and an analysis file are held at all only
     // here.
     {
-        const fs::path anlz = pioneer / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT";
         const fs::path files[] = {db, pioneer / "rekordbox" / "export.pdb", engine / "Database2" / "exportLibrary.db", anlz};
         for (const fs::path &file : files) {
             const std::string name = pathToUtf8(file);
@@ -421,20 +500,17 @@ int main(int argc, char **argv)
                                : ChangeOutcome::failure("not written: " + QString::fromStdString(infrastructure::lastReplaceNote()));
                 });
             };
-            for (const int mode : {0, 1, 2}) {  // let go, Cancel, changed by the other program
-                // An analysis file is stamped only when the change names it
-                // (analysisFiles): this stand-in does not.
-                if (mode == 2 && file == anlz) {
-                    continue;
-                }
+            // Let go, Cancel, changed by the other program, changed by it
+            // to as many bytes as before.
+            for (const int mode : {0, 1, 2, 3}) {
                 const bool cancel = mode == 1;
                 write(file, "before");
-                HANDLE held = ::CreateFileW(file.c_str(), mode == 2 ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, 0, nullptr,
+                HANDLE held = ::CreateFileW(file.c_str(), mode >= 2 ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, 0, nullptr,
                                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
                 check(held != INVALID_HANDLE_VALUE, label + ": held without sharing");
                 start(replaceFile());
                 check(waitUntil([&] { return session->writing() && session->writeNotice().contains(QString::fromStdString(label)); }),
-                      label + (mode == 1 ? " (cancel)" : mode == 2 ? " (changed)" : " (release)") + ": the save waits and names the file: "
+                      label + (mode == 1 ? " (cancel)" : mode >= 2 ? " (changed)" : " (release)") + ": the save waits and names the file: "
                           + session->writeNotice().toStdString() + " / " + error());
                 check(stillWaits(), label + ": and keeps waiting");
                 std::error_code sizeEc;
@@ -444,10 +520,10 @@ int main(int argc, char **argv)
                     check(waitUntil(done), label + ": Cancel ends the wait");
                     ::CloseHandle(held);
                     check(session->dirty() && read(file) == "before", label + ": Cancel leaves everything as it was: " + error());
-                } else if (mode == 2) {
+                } else if (mode >= 2) {
                     // The other program writes while Seabass waits: that
                     // still stops the save, and Seabass writes nothing.
-                    const std::string theirs = "written by the other program";
+                    const std::string theirs = mode == 2 ? "written by the other program" : "theirs";
                     DWORD wrote = 0;
                     ::WriteFile(held, theirs.data(), static_cast<DWORD>(theirs.size()), &wrote, nullptr);
                     ::FlushFileBuffers(held);
@@ -457,6 +533,9 @@ int main(int argc, char **argv)
                 } else {
                     ::CloseHandle(held);
                     ended([&] { return error().empty() && read(file) == "after"; }, label + ": let go, the save finishes");
+                    finished.clear();
+                    session->undoLastSave();
+                    ended([&] { return error().empty() && read(file) == "before"; }, label + ": and its Undo puts it back");
                 }
             }
         }

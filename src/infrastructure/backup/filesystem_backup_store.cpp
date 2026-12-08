@@ -113,18 +113,21 @@ std::string readWholeFile(const fs::path &path)
 // undo.
 std::string readForBackup(const fs::path &path)
 {
-    std::error_code ec;
-    const std::uintmax_t size = fs::file_size(path, ec);
     std::string contents;
-    bool read = false;
-    if (!ec) {
+    const bool read = infrastructure::readWhileOpen(pathToUtf8(path), [&] {
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(path, ec);
+        if (ec) {
+            return false;
+        }
         std::ifstream in(path, std::ios::binary);
         contents.resize(static_cast<std::size_t>(size));
         in.read(contents.data(), static_cast<std::streamsize>(size));
-        read = in.is_open() && !in.bad() && static_cast<std::uintmax_t>(in.gcount()) == size;
-    }
+        return in.is_open() && !in.bad() && static_cast<std::uintmax_t>(in.gcount()) == size;
+    });
     if (!read) {
-        throw std::runtime_error("could not read " + pathToUtf8(path) + " to back it up");
+        throw std::runtime_error("could not read " + pathToUtf8(path) + " to back it up"
+                                 + infrastructure::lastReplaceNote());
     }
     return contents;
 }

@@ -38,6 +38,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -347,6 +348,96 @@ int main()
                 return ChangeOutcome::failure("refused on purpose");
             })});
         check(result.rolledBack && !fs::exists(cover), "a rollback waits to remove a file: " + result.error.toStdString());
+    }
+    const auto writesBoth = [](const Stick &stick, bool &ran) {
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        for (const fs::path &file : {stick.db, stick.pdb}) {
+            changes.push_back(std::make_shared<ScriptedChange>(
+                QString::fromStdString(pathToUtf8(file.filename())), "engine", pathToUtf8(file), [file, &ran](SaveContext &) {
+                    ran = true;
+                    write(file, "after");
+                    return ChangeOutcome::success();
+                }));
+        }
+        return changes;
+    };
+    {
+        // Unreadable, and nobody has it open: an undo record with nothing
+        // in it would empty the file.
+        const Stick stick("unreadable");
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) { return path == pathToUtf8(stick.pdb); };
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        check(result.error.contains("could not read") && result.error.contains("export.pdb"),
+              "a file that cannot be read stops the save: " + result.error.toStdString());
+        check(!ran && stick.before(), "with nothing written");
+        infrastructure::backup::FilesystemBackupStore store(pathToUtf8(stick.root / "Seabass" / "backups"));
+        check(store.list().empty(), "and no undo record left");
+    }
+    // export.pdb held with no sharing while the files are copied, and m.db,
+    // copied already, written meanwhile by the other program.
+    const auto holdAndChange = [](const Stick &stick, std::atomic<int> &asked) {
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path != pathToUtf8(stick.pdb)) {
+                return false;
+            }
+            if (++asked == 2) {
+                write(stick.db, "theirs");
+            }
+            return asked < 4;
+        };
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            return path == pathToUtf8(stick.pdb) && asked < 4;
+        };
+    };
+    const auto letGo = [] {
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+    };
+    {
+        const Stick stick("changed_while_backed_up");
+        std::atomic<int> asked{0};
+        holdAndChange(stick, asked);
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        letGo();
+        check(result.error.contains("m.db was changed by another program"),
+              "changed while the undo copy waited, the save stops: " + result.error.toStdString());
+        check(!ran && read(stick.db) == "theirs" && read(stick.pdb) == "pdb before", "with nothing written");
+        infrastructure::backup::FilesystemBackupStore store(pathToUtf8(stick.root / "Seabass" / "backups"));
+        check(store.list().empty(), "and no undo record of two states");
+    }
+    {
+        const Stick stick("changed_while_set_aside");
+        std::atomic<int> asked{0};
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, pathToQString(stick.pioneer),
+                        pathToQString(stick.engine));
+        holdAndChange(stick, asked);
+        std::string error;
+        try {
+            ctx.beginChange({{pathToUtf8(stick.db), "test"}, {pathToUtf8(stick.pdb), "test"}});
+        } catch (const std::exception &e) {
+            error = e.what();
+        }
+        letGo();
+        check(error.find("m.db was changed by another program") != std::string::npos,
+              "changed while the rollback copy waited, the change stops: " + error);
+        ctx.rollBackChange();
+        ctx.rollBackSave();
+        check(read(stick.db) == "theirs" && read(stick.pdb) == "pdb before", "and going back leaves the other program's m.db");
+    }
+    {
+        // The same wait with nothing changed, and the save goes through.
+        const Stick stick("held_while_backed_up");
+        std::atomic<int> asked{2};
+        holdAndChange(stick, asked);
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        letGo();
+        check(result.error.isEmpty() && asked >= 4 && read(stick.db) == "after" && read(stick.pdb) == "after",
+              "held while it is copied, the save carries on: " + result.error.toStdString());
     }
     std::cout << (failures == 0 ? "all passed\n" : "FAILED\n");
     return failures == 0 ? 0 : 1;

@@ -125,9 +125,9 @@ public:
     // Nobody waits here while holding anything, so no two can wait for each
     // other: a thread that holds a read (or works for a ticket) already
     // gets the next one at once, and the reads of the task that writes are
-    // neither counted nor held up. A stick that went is not waited for: the
-    // read fails by itself. `mayWait` false, for the GUI thread: not
-    // counted, never held up.
+    // neither counted nor held up. When the writer's stick went, the read
+    // ends with OperationCancelled too: it would read on without a ticket.
+    // `mayWait` false, for the GUI thread: not counted, never held up.
     Ticket beginRead(const std::string &path, CancellationToken stop, const CancellationToken &cancel, bool mayWait);
 
     // An owner that goes away: none of its reruns is called after this

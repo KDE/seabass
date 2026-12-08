@@ -560,39 +560,32 @@ namespace
 
 // The rekordbox analysis files (under PIONEER/USBANLZ) the changes will
 // overwrite, as far as each can say before it runs (filesToBackup). A
-// change that cannot say, or fails to, adds none. The library databases
-// they will overwrite, of those there are now, go into `databases`.
+// change that cannot say, or fails to, adds none. Every file they will
+// overwrite, of those there are now, goes into `declared`.
 std::vector<std::string> analysisFilesWrittenBy(const std::vector<std::shared_ptr<PendingChange>> &changes,
                                                 SaveContext &ctx, const QString &rekordboxPath,
-                                                std::vector<std::string> &databases)
+                                                std::vector<std::string> &declared)
 {
     std::vector<std::string> files;
     const std::string analysisRoot =
         rekordboxPath.isEmpty() ? std::string() : pathToUtf8(pathFromUtf8(rekordboxPath.toStdString()) / "USBANLZ");
-    const auto sort = [&](const std::string &file) {
-        const std::filesystem::path extension = pathFromUtf8(file).extension();
-        if (extension == ".db" || extension == ".pdb") {
-            databases.push_back(file);
-            return false;
-        }
-        return !analysisRoot.empty() && application::pathIsAtOrUnder(file, analysisRoot);
-    };
     for (const auto &change : changes) {
         try {
             for (const BackupTarget &target : change->filesToBackup(ctx)) {
-                if (sort(target.file)) {
+                declared.push_back(target.file);
+                if (!analysisRoot.empty() && application::pathIsAtOrUnder(target.file, analysisRoot)) {
                     files.push_back(target.file);
                 }
             }
             for (const std::string &file : change->otherFilesReplaced()) {
-                sort(file);
+                declared.push_back(file);
             }
         } catch (const std::exception &) {
         }
     }
-    std::sort(databases.begin(), databases.end());
-    databases.erase(std::unique(databases.begin(), databases.end()), databases.end());
-    std::erase_if(databases, [](const std::string &file) {
+    std::sort(declared.begin(), declared.end());
+    declared.erase(std::unique(declared.begin(), declared.end()), declared.end());
+    std::erase_if(declared, [](const std::string &file) {
         std::error_code ec;
         return !std::filesystem::exists(pathFromUtf8(file), ec);
     });
@@ -995,19 +988,26 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // as their backups name them: a player writes memory cues into
             // those without touching export.pdb. The context is the one
             // the save then runs in, so the lookup is not made twice.
-            SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
+            std::optional<SaveContext> ctx;
             // What earlier saves measured of this stick in this port: the
             // routes FormatWriteSession picks are costed with it.
             const std::optional<StickWriteKey> writeKey = stickWriteKeyFor(speedRoot, speedLabel);
-            if (writeKey) {
-                ctx.setStickWriteCosts(loadStickWriteCosts(*writeKey));
-            }
-            ctx.spareBackupsOfThisClick(spare);
-            std::vector<std::string> databases;
-            const std::vector<std::string> analysisFiles = analysisFilesWrittenBy(changes, ctx, rekordboxPath, databases);
-            const infrastructure::StickCatalogStamps catalogsBefore = infrastructure::stampStickCatalogs(
+            const std::optional<SaveContext::StickWriteCosts> writeCosts =
+                writeKey ? std::optional(loadStickWriteCosts(*writeKey)) : std::nullopt;
+            const auto newContext = [&] {
+                ctx.emplace(cancel, *bridge, status, rekordboxPath, enginePath);
+                ctx->spareBackupsOfThisClick(spare);
+                if (writeCosts) {
+                    ctx->setStickWriteCosts(*writeCosts);
+                }
+            };
+            newContext();
+            std::vector<std::string> declared;
+            std::vector<std::string> analysisFiles = analysisFilesWrittenBy(changes, *ctx, rekordboxPath, declared);
+            infrastructure::StickCatalogStamps catalogsBefore = infrastructure::stampStickCatalogs(
                 rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
             bool waitedForFile = false;
+            bool lookUpAgain = false;
             QString goneFile;  // deleted while the save waited
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
@@ -1016,17 +1016,19 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 status("Waiting for " + (what.empty() ? QStringLiteral("Seabass") : QString::fromStdString(what))
                        + " to finish reading " + stickName + "...");
             };
-            wait.onStickGone = [status, StickName, waitedForStick, &waitedForFile, &goneFile] {
+            wait.onStickGone = [status, StickName, waitedForStick, &waitedForFile, &lookUpAgain, &goneFile] {
                 waitedForStick->store(true);
                 goneFile.clear();
                 waitedForFile = false;  // everything is checked once it is back
+                lookUpAgain = true;     // a lookup may have run as it went
                 status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");
             };
             wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
-            // Another program that has a library file open: waited for now,
-            // with nothing written, rather than halfway (#271).
-            wait.heldFile = [&databases, &waitedForFile, &goneFile] {
-                for (const std::string &file : databases) {
+            // Another program that has a file open the save will write:
+            // waited for now, with nothing written, rather than halfway
+            // (#271).
+            const auto heldOf = [&waitedForFile, &lookUpAgain, &goneFile](const std::vector<std::string> &files) {
+                for (const std::string &file : files) {
                     const std::filesystem::path path = pathFromUtf8(file);
                     std::error_code ec;
                     const bool missing = waitedForFile && !std::filesystem::exists(path, ec);
@@ -1038,12 +1040,35 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     }
                     // Missing with its folder: the stick is on its way
                     // out, and the registry about to hear of it.
-                    if (missing || infrastructure::fileIsHeldOpen(file)) {
+                    bool held = missing || infrastructure::fileIsHeldOpen(file);
+                    if (held && !missing && infrastructure::letGoOfFile()) {
+                        infrastructure::letGoOfFile()(file);
+                        held = infrastructure::fileIsHeldOpen(file);
+                    }
+                    if (held) {
                         waitedForFile = true;
+                        lookUpAgain = true;
                         return pathToUtf8(path.filename());
                     }
                 }
                 return std::string();
+            };
+            wait.heldFile = [&] {
+                std::string held = heldOf(declared);
+                while (held.empty() && goneFile.isEmpty() && std::exchange(lookUpAgain, false)) {
+                    // The lookup may have needed the very file that was
+                    // held (export.pdb names the analysis files): made
+                    // again, in a context that remembers nothing of the
+                    // first. What it adds is stamped and waited for too.
+                    newContext();
+                    declared.clear();
+                    std::vector<std::string> added = analysisFilesWrittenBy(changes, *ctx, rekordboxPath, declared);
+                    std::erase_if(added, [&](const std::string &file) { return catalogsBefore.contains(file); });
+                    catalogsBefore.merge(infrastructure::stampStickCatalogs({}, {}, added));
+                    analysisFiles.insert(analysisFiles.end(), added.begin(), added.end());
+                    held = heldOf(declared);
+                }
+                return held;
             };
             wait.onFileHeld = [notice, stickName, undoing](const std::string &file) {
                 notice(file.empty() ? QString()
@@ -1124,7 +1149,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 // it was. After the check above, so damage is named as
                 // damage.
                 const std::vector<std::string> changed = infrastructure::stickCatalogsChangedSince(
-                    catalogsBefore, rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
+                    catalogsBefore, rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles,
+                    reads.stickCameBack() ? infrastructure::Unread::Changed : infrastructure::Unread::BySizeAndTime);
                 if (!changed.empty()) {
                     QStringList names;
                     for (const std::string &name : changed) {
@@ -1187,14 +1213,14 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     }
                 });
             try {
-                result = runSaveLoop(changes, ctx);
+                result = runSaveLoop(changes, *ctx);
             } catch (const std::exception &e) {
                 // Nobody knows how far it got: the backups and the note
                 // stay, and with them the undo.
                 result = {};
                 result.error = QString::fromStdString(e.what());
-                result.unfinished = ctx.noteStands();
-                result.backups = ctx.takeBackups();
+                result.unfinished = ctx->noteStands();
+                result.backups = ctx->takeBackups();
             }
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the
@@ -1213,7 +1239,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // Only a save that landed: one that went back wrote its
             // rollback too, and that is not what the next save will do.
             if (writeKey && result.error.isEmpty() && !result.cancelled) {
-                recordStickWriteMeasurements(*writeKey, ctx.writeMeasurements());
+                recordStickWriteMeasurements(*writeKey, ctx->writeMeasurements());
             }
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());

@@ -25,6 +25,7 @@
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stale_leftovers.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
@@ -328,18 +329,27 @@ struct StickDatabaseStamp
         std::uintmax_t size = 0;
         std::filesystem::file_time_type modified{};
         std::string head;
-        // False when the file could not be opened to read its first bytes
-        // (another program holds it with no sharing, #271). What could not
-        // be read says nothing: such a stamp is compared by size and time
-        // alone, so a file that was held when the first stamp was taken is
-        // not "changed" once it is let go, and one that really changed
-        // still differs in its size or its time.
+        // False when `head` could not be read (another program holds the
+        // file with no sharing, #271). Such a stamp equals none, not even
+        // itself: two reads that fail the same way say nothing about
+        // whether the file changed.
         bool headRead = true;
 
         bool operator==(const File &other) const
         {
-            return present == other.present && size == other.size && modified == other.modified
-                   && ((!headRead || !other.headRead) || head == other.head);
+            return headRead && other.headRead && head == other.head && sameSizeAndTime(other);
+        }
+        // For a file that was held while it was stamped: what could not be
+        // read is left out, and its size and time decide.
+        bool sameAsFarAsRead(const File &other) const
+        {
+            return sameSizeAndTime(other) && (!headRead || !other.headRead || head == other.head);
+        }
+
+    private:
+        bool sameSizeAndTime(const File &other) const
+        {
+            return present == other.present && size == other.size && modified == other.modified;
         }
     };
     File db;
@@ -347,6 +357,10 @@ struct StickDatabaseStamp
     File journal;
 
     bool operator==(const StickDatabaseStamp &) const = default;
+    bool sameAsFarAsRead(const StickDatabaseStamp &other) const
+    {
+        return db.sameAsFarAsRead(other.db) && wal.sameAsFarAsRead(other.wal) && journal.sameAsFarAsRead(other.journal);
+    }
 
     static File fileStamp(const std::filesystem::path &file, std::size_t headBytes)
     {
@@ -358,10 +372,16 @@ struct StickDatabaseStamp
         out.present = true;
         out.size = std::filesystem::file_size(file, ec);
         out.modified = seabass::infrastructure::lastWriteTime(file, ec);
+        if (headBytes == 0) {
+            return out;
+        }
         std::ifstream in(file, std::ios::binary);
-        out.headRead = headBytes == 0 || in.is_open();
         std::string head(headBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(headBytes));
+        out.headRead = in.is_open() && !in.bad() && !unreadableForTesting(pathToUtf8(file));
+        if (!out.headRead) {
+            return out;
+        }
         head.resize(static_cast<std::size_t>(in.gcount()));
         out.head = std::move(head);
         return out;

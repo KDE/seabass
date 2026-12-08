@@ -10,6 +10,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/work_counters.hpp"
 
 #include <algorithm>
@@ -435,6 +436,7 @@ enum class Refused { No, FileOpen, FileChanged };
 thread_local bool mayWait = true;
 thread_local bool puttingBack = false;
 thread_local Refused refused = Refused::No;
+thread_local std::uint64_t waits = 0;
 
 }  // namespace
 
@@ -502,6 +504,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
             refused = Refused::No;
             return true;
         }
+        ++waits;
         const bool isOpen =
             std::any_of(files.begin(), files.end(), [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); });
         if (!isOpen && !wasOpen && !first) {
@@ -598,6 +601,21 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
     };
     askOwnPlayer();
     return tryWhileOpen({pathFromUtf8(path)}, attempt, true, askOwnPlayer);
+}
+
+bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt)
+{
+    const auto read = [&] { return !unreadableForTesting(path) && attempt(); };
+    if (read()) {
+        return true;
+    }
+    ++waits;
+    return retryWhileOpen(path, read);
+}
+
+std::uint64_t openFileWaits()
+{
+    return waits;
 }
 
 PuttingBack::PuttingBack() : m_outer(std::exchange(puttingBack, true)) {}

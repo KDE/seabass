@@ -54,9 +54,18 @@ bool mayWaitOnThisThread();
 // there, and for one this user may not open.
 bool fileIsHeldOpen(const std::string &path);
 
-// `attempt` (to move or remove `path`), again for ReplaceRetryFor while it
-// fails and somebody has the file open. Returns its last answer.
+// `attempt` (to move, remove or read `path`), again for ReplaceRetryFor
+// while it fails and somebody has the file open. Returns its last answer.
 bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt);
+
+// `attempt` (to read `path`) at once, and only when that fails through
+// retryWhileOpen(): most programs that have a file open let others read it.
+bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt);
+
+// How many tries have failed in the functions above and in the durable
+// writes, on this thread. Grown since it was last asked, time has passed in
+// which another program may have written the stick.
+std::uint64_t openFileWaits();
 
 // While one lives, a file found open on this thread is tried again past
 // ReplaceRetryFor (WhenOpen::Fail apart) for as long as `keepWaiting` says
@@ -92,9 +101,9 @@ private:
 };
 bool puttingBackOnThisThread();
 
-// Called by retryWhileOpen() with the file it is about to move or remove,
-// and again while that is open: Seabass's own player lets go of it. Must
-// not wait. Set before any thread writes.
+// Called by retryWhileOpen() with its file, and again while that is open,
+// and by a save that finds a file open before it starts: Seabass's own
+// player lets go of it. Must not wait. Set before any thread writes.
 std::function<void(const std::string &path)> &letGoOfFile();
 
 // After a write or an attempt above returned false on this thread: whether

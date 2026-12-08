@@ -487,6 +487,11 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
 
     std::vector<std::string> madeHere;
     const size_t backupsBefore = m_backups.size();
+    for (const auto *byLabelOf : {&plan.byLabel, &plan.absentByLabel}) {
+        for (const auto &[label, files] : *byLabelOf) {
+            std::for_each(files.begin(), files.end(), [this](const std::string &file) { noteBeforeCopying(file); });
+        }
+    }
     try {
         for (const std::string &label : labelOrder) {
             const std::vector<std::string> &files = byLabel[label];
@@ -534,6 +539,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
                 progress().tick(filesBefore);
             }
         }
+        stopIfCopiedFilesChanged();
     } catch (...) {
         int removedHere = 0;
         std::vector<std::string> stayedHere;
@@ -834,22 +840,23 @@ void SaveContext::discardBackupsTakenThisSave()
 
 bool SaveContext::backupOnce(const std::string &file, const std::string &label)
 {
-    // Before the dedup: a file backed up once for the whole save is still
-    // written again by every later change, and each of those needs its own
-    // copy to roll back to.
-    protectForThisChange(file);
-    // In the undo copy running alongside: that copy is the one for the
-    // whole save, registered at the join, before the stick is written.
-    if (!file.empty() && m_undoCopyPending.contains(application::normalizedPathKey(file))) {
-        return false;
-    }
-    joinUndoCopy();
     // See backupAllNow()'s own comment: keyed by normalizedPathKey(), not
     // the raw string, so a file already backed up under one spelling of
     // its path is recognised under another.
     if (file.empty() || m_backedUp.contains(application::normalizedPathKey(file))) {
+        // A file backed up once for the whole save is still written again
+        // by every later change, and each of those needs its own copy to
+        // roll back to.
+        protectForThisChange(file);
         return false;
     }
+    // In the undo copy running alongside: that copy is the one for the
+    // whole save, registered at the join, before the stick is written.
+    if (m_undoCopyPending.contains(application::normalizedPathKey(file))) {
+        protectForThisChange(file);
+        return false;
+    }
+    joinUndoCopy();
     // A SQLite database in WAL mode keeps committed pages in its -wal
     // until a checkpoint; a backup of the main file alone would restore
     // an older state than the one on the stick. Back the sidecar up
@@ -857,6 +864,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     for (const std::string &sidecar : walSidecarsOf(file)) {
         backupOnce(sidecar, label);
     }
+    noteBeforeCopying(file);
     auto existing = m_recordByLabel.find(label);
     application::BackupRecord record;
     // One deflated archive per save rather than a directory of loose
@@ -881,6 +889,8 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
     m_backedUp[application::normalizedPathKey(file)] = record.id;
+    // Last, as it also checks that the file is still the one backed up.
+    protectForThisChange(file);
     return true;
 }
 
@@ -1032,19 +1042,83 @@ void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
     m_changeNotEditSeconds = 0.0;
     m_engineEditNotEditBefore = 0.0;
     m_changeOneLibraryDirect = false;
+    std::vector<std::string> files;
     for (const BackupTarget &target : declared) {
-        protectForThisChange(target.file);
+        noteEngineDbWrite(target.file);
+        files.push_back(target.file);
+    }
+    protectFiles(files);
+}
+
+void SaveContext::noteEngineDbWrite(const std::string &file)
+{
+    if (infrastructure::isEngineDbPath(file) && !isScratchCopy(file)) {
+        m_engineDbNotes.paths.insert(file);
     }
 }
 
 void SaveContext::protectForThisChange(const std::string &file)
 {
-    if (infrastructure::isEngineDbPath(file) && !isScratchCopy(file)) {
-        m_engineDbNotes.paths.insert(file);
+    noteEngineDbWrite(file);
+    if (m_inChange) {
+        protectFiles({file});
     }
-    if (!m_inChange || file.empty()) {
+}
+
+void SaveContext::noteBeforeCopying(const std::string &file)
+{
+    const std::string key = application::normalizedPathKey(file);
+    // One this change may have written already is not compared.
+    if (!m_protected.contains(key) && !m_copied.contains(key)) {
+        m_copied.emplace(key, Copied{file, infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100)});
+    }
+}
+
+void SaveContext::stopIfCopiedFilesChanged()
+{
+    if (m_waitsSeen == infrastructure::openFileWaits()) {
         return;
     }
+    for (const auto &[key, copied] : m_copied) {
+        const fs::path path = pathFromUtf8(copied.path);
+        if (!infrastructure::StickDatabaseStamp::fileStamp(path, 100).sameAsFarAsRead(copied.before)) {
+            throw std::runtime_error(pathToUtf8(path.filename())
+                                     + " was changed by another program while Seabass waited for an open file. Open "
+                                       "the stick again to see what is on it now.");
+        }
+    }
+    m_waitsSeen = infrastructure::openFileWaits();
+}
+
+void SaveContext::protectFiles(const std::vector<std::string> &files)
+{
+    const std::size_t checkpointsBefore = m_checkpoints.size();
+    const std::size_t saveCheckpointsBefore = m_saveCheckpoints.size();
+    try {
+        for (const std::string &file : files) {
+            if (!file.empty()) {
+                protectFile(file);
+            }
+        }
+        stopIfCopiedFilesChanged();
+    } catch (...) {
+        // Nothing has been written to these since they were copied.
+        for (; m_checkpoints.size() > checkpointsBefore; m_checkpoints.pop_back()) {
+            m_protected.erase(application::normalizedPathKey(m_checkpoints.back().original));
+        }
+        for (; m_saveCheckpoints.size() > saveCheckpointsBefore; m_saveCheckpoints.pop_back()) {
+            m_saveProtected.erase(application::normalizedPathKey(m_saveCheckpoints.back().original));
+        }
+        throw;
+    }
+    // The save may write these from here on.
+    for (std::size_t i = checkpointsBefore; i < m_checkpoints.size(); ++i) {
+        m_copied.erase(application::normalizedPathKey(m_checkpoints[i].original));
+    }
+}
+
+void SaveContext::protectFile(const std::string &file)
+{
     const std::string target = writeTargetFor(file);
     // A SQLite database is its sidecars too. Absent ones are recorded as
     // absent, so one the change created is removed again.
@@ -1055,9 +1129,10 @@ void SaveContext::protectForThisChange(const std::string &file)
     }
     for (const std::string &member : members) {
         const std::string key = application::normalizedPathKey(member);
-        if (!m_protected.insert(key).second) {
+        if (m_protected.contains(key)) {
             continue;
         }
+        noteBeforeCopying(member);
         // The first time this save protects a file, the copy is the file
         // as it was before the save, and the save keeps it (rollBackSave()).
         // Not for a scratch copy: it is not on the stick, and a failed save
@@ -1119,13 +1194,15 @@ void SaveContext::protectForThisChange(const std::string &file)
             // read either: waited for like the databases, so that the save
             // names it and carries on by itself when it is let go (#271).
             std::error_code copyEc;
-            infrastructure::retryWhileOpen(member, [&] {
+            const bool copied = infrastructure::readWhileOpen(member, [&] {
                 copyEc.clear();
                 fs::copy_file(memberPath, copy, fs::copy_options::overwrite_existing, copyEc);
                 return !copyEc;
             });
-            if (copyEc) {
-                throw fs::filesystem_error("copy_file", memberPath, copy, copyEc);
+            if (!copied) {
+                throw std::runtime_error("could not copy " + member + " aside before writing it"
+                                         + (copyEc ? ": " + copyEc.message() : std::string())
+                                         + infrastructure::lastReplaceNote());
             }
         }
         if (firstInSave) {
@@ -1135,6 +1212,7 @@ void SaveContext::protectForThisChange(const std::string &file)
             m_saveProtected.insert(key);
             m_saveCheckpoints.push_back(checkpoint);
         }
+        m_protected.insert(key);
         m_checkpoints.push_back(std::move(checkpoint));
     }
 }

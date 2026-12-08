@@ -5,7 +5,6 @@
 #pragma once
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +17,7 @@
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 
 namespace seabass::infrastructure
 {
@@ -81,27 +81,20 @@ inline std::vector<std::filesystem::path> stickCatalogFiles(const std::string &r
 inline constexpr std::uintmax_t WholeFileStampBudget = 32u << 20;
 
 // A file stamped by its size, its time and, `hash`, the hash of all it
-// holds, for the analysis files. One that cannot be read whole is
-// stamped as unreadable, a stamp no other one equals: two reads that
-// fail the same way say nothing about whether the file changed.
+// holds, for the analysis files. One that cannot be opened or read whole
+// has a stamp no other one equals (File::headRead); what is to count as
+// changed then is the caller's to say (Unread).
 inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool hash)
 {
     StickDatabaseStamp stamp;
     stamp.db = StickDatabaseStamp::fileStamp(file, 0);
     if (stamp.db.present && hash) {
         std::ifstream in(file, std::ios::binary);
-        if (!in.is_open()) {
-            // Held by another program with no sharing: not read, so
-            // compared by its size and time (#271), not called changed.
-            stamp.db.headRead = false;
-            return stamp;
-        }
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (!in.bad() && bytes.size() == stamp.db.size) {
+        stamp.db.headRead = in.is_open() && !in.bad() && bytes.size() == stamp.db.size
+                            && !unreadableForTesting(pathToUtf8(file));
+        if (stamp.db.headRead) {
             stamp.db.head = hashing::toHex(hashing::Sha256::of(std::string_view(bytes)));
-        } else {
-            static std::atomic<std::uint64_t> unreadable{0};
-            stamp.db.head = "unreadable " + std::to_string(++unreadable);
         }
     }
     return stamp;
@@ -127,21 +120,29 @@ inline StickCatalogStamps stampStickCatalogs(const std::string &rekordboxPath, c
     return stamps;
 }
 
+// What a file counts as that could not be read for one of its two stamps.
+enum class Unread {
+    Changed,
+    // By its size and time: only for a stick that stayed in while the save
+    // waited for a program that held the file. Such a file cannot be read
+    // before the wait, and every save that waited would be refused (#271).
+    BySizeAndTime,
+};
+
 // What differs from `before`, for a message: the catalogs by file name,
 // in order, then the analysis files among `files` counted ("2 analysis
 // files"), as their names (ANLZ0000.EXT) are the same in every folder.
 inline std::vector<std::string> stickCatalogsChangedSince(const StickCatalogStamps &before,
                                                           const std::string &rekordboxPath,
                                                           const std::string &enginePath,
-                                                          const std::vector<std::string> &files = {})
+                                                          const std::vector<std::string> &files = {},
+                                                          Unread unread = Unread::Changed)
 {
     StickCatalogStamps now = stampStickCatalogs(rekordboxPath, enginePath);
-    // The files stamped the way they were before: hashed when they were.
-    const bool hashed = std::any_of(files.begin(), files.end(), [&](const std::string &file) {
-        const auto then = before.find(file);
-        return then != before.end() && !then->second.db.head.empty();
-    });
+    // Each file stamped the way it was before: hashed when it was.
     for (const std::string &file : files) {
+        const auto then = before.find(file);
+        const bool hashed = then != before.end() && !then->second.db.head.empty();
         now.emplace(file, stampWholeFile(pathFromUtf8(file), hashed));
     }
     // A database there before and gone now is stamped absent.
@@ -154,8 +155,8 @@ inline std::vector<std::string> stickCatalogsChangedSince(const StickCatalogStam
     std::size_t analysisFiles = 0;
     for (const auto &[path, stamp] : now) {
         const auto then = before.find(path);
-        const StickDatabaseStamp absent;
-        if (!(stamp == (then == before.end() ? absent : then->second))) {
+        const StickDatabaseStamp was = then == before.end() ? StickDatabaseStamp{} : then->second;
+        if (!(unread == Unread::BySizeAndTime ? stamp.sameAsFarAsRead(was) : stamp == was)) {
             if (std::find(files.begin(), files.end(), path) != files.end()) {
                 ++analysisFiles;
             } else {

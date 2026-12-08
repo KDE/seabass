@@ -19,6 +19,7 @@
 #endif
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -27,13 +28,17 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
+#include "infrastructure/stick_catalog_stamps.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
+using namespace seabass::infrastructure;
 using seabass::pathToUtf8;
 using seabass::infrastructure::DatabaseReadCopy;
 using seabass::infrastructure::isWalModeSqlite;
@@ -289,6 +294,52 @@ int main()
         removeStaleReadCopies();
         assert(left() == 2);
         std::cout << "case 4 (the sweep of stale copies survives a stuck one) OK\n";
+    }
+
+    // Case 5: a file that could not be read (#271). Its stamp equals none,
+    // the read cache neither serves nor keeps a copy on the strength of
+    // it, and only a caller that asks goes by its size and time.
+    {
+        const fs::path anlz = root / "ANLZ0000.DAT";
+        std::ofstream(anlz) << "before";
+        const std::vector<std::string> files{pathToUtf8(anlz)};
+        const fs::path relative = fs::path("Database2") / "m.db";
+        StickReadSnapshots &cache = StickReadSnapshots::instance();
+        const auto kept = cache.snapshotOf(db, relative);
+        assert(kept && cache.snapshotOf(db, relative, false) == kept);
+        const StickDatabaseStamp dbRead = StickDatabaseStamp::of(db);
+        const StickCatalogStamps anlzRead = stampStickCatalogs({}, {}, files);
+
+        fileIsUnreadableForTesting() = [](const std::string &) { return true; };
+        const StickDatabaseStamp dbHeld = StickDatabaseStamp::of(db);
+        const StickCatalogStamps anlzHeld = stampStickCatalogs({}, {}, files);
+        assert(!dbHeld.db.headRead && !(dbHeld == dbHeld) && !(dbHeld == dbRead) && !(dbRead == dbHeld));
+        assert(dbHeld.sameAsFarAsRead(dbRead) && dbRead.sameAsFarAsRead(dbHeld));
+        assert(cache.snapshotOf(db, relative, false) == nullptr && "a kept copy is not served");
+        cache.forget();
+        bool threw = false;
+        try {
+            cache.snapshotOf(db, relative);
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        assert(threw && "none is made");
+        fileIsUnreadableForTesting() = nullptr;
+        assert(cache.snapshotOf(db, relative, false) == nullptr && "and none was kept");
+
+        assert(dbRead == StickDatabaseStamp::of(db));
+        assert(stickCatalogsChangedSince(anlzRead, {}, {}, files).empty());
+        assert(stickCatalogsChangedSince(anlzHeld, {}, {}, files).size() == 1);
+        assert(stickCatalogsChangedSince(anlzHeld, {}, {}, files, Unread::BySizeAndTime).empty());
+        const auto time = fs::last_write_time(anlz);
+        std::ofstream(anlz) << "theirs";
+        fs::last_write_time(anlz, time + std::chrono::seconds(2));
+        assert(stickCatalogsChangedSince(anlzHeld, {}, {}, files, Unread::BySizeAndTime).size() == 1);
+        fs::last_write_time(anlz, time);
+        assert(stickCatalogsChangedSince(anlzRead, {}, {}, files, Unread::BySizeAndTime).size() == 1
+               && "what was read is still compared");
+        fs::remove(anlz);
+        std::cout << "case 5 (a file that could not be read is compared by size and time only when asked) OK\n";
     }
 
     fs::remove_all(root);
