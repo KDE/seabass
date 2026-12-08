@@ -2502,7 +2502,16 @@ std::optional<Track> onlyCliFileOnEngine(const Stick &stick)
     const std::string sql = "DELETE FROM Track WHERE id != " + row->sourceId + ";";
     const bool ok = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
     sqlite3_close(db);
-    return ok ? row : std::nullopt;
+    if (!ok || row->cues.empty()) {
+        return ok ? row : std::nullopt;
+    }
+    // rekordbox's pad 2 as well, so that only its memory cue is missing and
+    // the sync writes the row without a question: pad 1, in the first
+    // second on Engine and just after it on rekordbox, is one cue.
+    std::vector<CuePoint> cues = row->cues;
+    cues.push_back(hot(2, 2026.0 - 1105 * 1000.0 / 44100));  // less the file's lead-in
+    infrastructure::engine::LibdjinteropEngineCueWriter(stick.engine()).writeEngineStoredCues(row->sourceId, cues);
+    return engineRowOf(stick, CliFile);
 }
 
 int lastExit = -1;

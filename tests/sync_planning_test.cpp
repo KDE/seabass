@@ -1409,6 +1409,12 @@ int main()
             settled(written, e);
             // The two sides of the first second are one cue.
             settled(side("rekordbox", 122.0, {hot(1, 1010.0)}), side("engine", 122.0, {hot(1, 990.0)}));
+            // And that cue counts: with a pad 2 that Engine lacks, the DJ
+            // is asked, as for any track with hot cues on both sides.
+            const auto straddling = SyncPlanner::plan(
+                SyncMatch{side("rekordbox", 120.0, {hot(1, 1024.0), hot(2, 2026.0)}), side("engine", 120.0, {hot(1, 972.0)})},
+                now, now);
+            assert(straddling.needsChoice && straddling.reasonText == "Pad 2: rekordbox 0:02.026, Engine empty");
         }
         // A rekordbox loop on that pad goes beside Engine's early cue.
         {
