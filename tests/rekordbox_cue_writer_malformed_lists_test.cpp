@@ -331,10 +331,13 @@ int main(int argc, char **argv)
         }
     }
 
-    // The newer list (PCO2, #259): an entry without its PCP2 magic is not
-    // written back, and the readable one beside it keeps its name.
-    for (const std::size_t broken : {std::size_t{0}, std::size_t{1}}) {
-        std::cout << "a PCO2 hot list whose entry " << broken + 1 << " is not PCP2:\n";
+    // The newer list (PCO2, #259): an entry without its PCP2 magic, or
+    // whose comment is longer than the entry, is not written back, and the
+    // readable one beside it keeps its name.
+    for (const auto &[broken, longComment] :
+         {std::pair<std::size_t, bool>{0, false}, {1, false}, {0, true}, {1, true}}) {
+        std::cout << "a PCO2 hot list whose entry " << broken + 1
+                  << (longComment ? " has a comment longer than itself:\n" : " is not PCP2:\n");
         std::vector<domain::CuePoint> wanted;
         std::vector<RawHotCueEntry> entries;
         for (uint32_t pad : {1u, 2u}) {
@@ -354,7 +357,11 @@ int main(int argc, char **argv)
         for (std::size_t i = 0; i < broken; ++i) {
             at = list.find("PCP2", at + 4);
         }
-        list.replace(at, 4, std::string("\x00\x00\xff\xff", 4));
+        if (longComment) {
+            list[at + 42] = '\x01';  // len_comment, 256 more
+        } else {
+            list.replace(at, 4, std::string("\x00\x00\xff\xff", 4));
+        }
         AnlzFile ext = AnlzFile::fromBytes(extOriginal, "the .EXT");
         std::erase_if(ext.sections, [](const AnlzRawSection &section) {
             return section.rawBytes.compare(0, 4, "PCO2") == 0 && be32(section.rawBytes, 12) == CueListTypeHot;

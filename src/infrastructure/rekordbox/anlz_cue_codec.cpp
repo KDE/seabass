@@ -77,6 +77,15 @@ std::vector<RawHotCueEntry> entriesOf(const std::string &pco2SectionBytes, uint3
             }
             throw std::runtime_error("PCO2 cue entry does not start with PCP2");
         }
+        // Nor one whose comment runs past it: its name and colour are not
+        // where it says.
+        if (std::uint64_t{NoCommentEntrySize} + readU32BE(pco2SectionBytes, offset + 40) > lenEntry) {
+            if (readableOnly) {
+                offset += std::min<std::size_t>(lenEntry, pco2SectionBytes.size() - offset);
+                continue;
+            }
+            throw std::runtime_error("PCO2 cue entry is shorter than its comment");
+        }
         uint32_t hotCue = readU32BE(pco2SectionBytes, offset + 12);
         const unsigned char entryType = static_cast<unsigned char>(pco2SectionBytes[offset + 16]);
         uint32_t time = readU32BE(pco2SectionBytes, offset + 20);
