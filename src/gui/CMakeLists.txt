@@ -385,6 +385,8 @@ set(SEABASS_GUI_SOURCES
     style_color_scheme.cpp
     controls_style.hpp
     controls_style.cpp
+    linux_desktop.hpp
+    linux_desktop.cpp
     qt_workarounds.hpp
     qt_workarounds.cpp
     interface_font.hpp

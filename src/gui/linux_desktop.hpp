@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <QByteArray>
+#include <QList>
+
+#include <utility>
+
+namespace seabass::gui
+{
+
+// What a Linux desktop session says about itself, read from the
+// environment once so the choices below are pure.
+struct LinuxSession
+{
+    QByteArray currentDesktop;   // XDG_CURRENT_DESKTOP, "ubuntu:GNOME"
+    QByteArray kdeFullSession;   // KDE_FULL_SESSION, "true" under Plasma
+    bool insideAppImage = false;  // APPIMAGE, set by the AppImage runtime
+
+    static LinuxSession fromEnvironment();
+};
+
+// Plasma: "KDE" is one of XDG_CURRENT_DESKTOP's colon-separated names.
+// Only where that is unset does KDE_FULL_SESSION decide, the order Qt
+// itself asks in. GNOME, Xfce, Cinnamon, sway and a session that says
+// nothing are not Plasma.
+bool isPlasma(const LinuxSession &session);
+
+// The Qt Quick Controls style to ask for; empty leaves the choice to Qt.
+//
+// On Plasma nothing is asked for and Plasma's platform theme picks
+// org.kde.desktop. An AppImage cannot load that plugin, so there it is
+// asked for by name. Anywhere else SeabassStyle, as on macOS: Qt would
+// take Fusion, and org.kde.desktop without Plasma's settings paints with
+// Fusion too, which draws the text of an icon-only button over its icon.
+QByteArray linuxControlsStyle(const LinuxSession &session);
+
+// The style and platform theme variables as the session had them. Seabass
+// sets them for itself, and a program it starts inherits them: a browser
+// or file manager opened from it would look for SeabassStyle too. So main()
+// puts them back once Qt has read them, which is when Main.qml is loaded.
+class SessionStyleVariables
+{
+public:
+    SessionStyleVariables();
+    void restore() const;
+
+private:
+    QList<std::pair<const char *, QByteArray>> m_values;
+};
+
+}  // namespace seabass::gui

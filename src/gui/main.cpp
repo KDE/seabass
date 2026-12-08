@@ -28,6 +28,7 @@
 #include "gui/controls_style.hpp"
 #include "gui/cover_image_provider.hpp"
 #include "gui/interface_font.hpp"
+#include "gui/linux_desktop.hpp"
 #include "gui/metronome_arguments.hpp"
 #include "gui/seabass_settings.hpp"
 
@@ -85,7 +86,7 @@ bool exportMaterialPalette()
     qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#123a52");
     qputenv("QT_QUICK_CONTROLS_MATERIAL_THEME", useSystemTheme ? "System" : "Dark");
 
-    // Deliberately NOT setting QT_QUICK_CONTROLS_STYLE on Linux: tried
+    // Deliberately NOT setting QT_QUICK_CONTROLS_STYLE on Plasma: tried
     // forcing it to "Material" (plus a matching qtquickcontrols2.conf) to
     // fix a separate, narrower issue -- ProgressBar loading KDE's own
     // "org.kde.breeze" style and throwing harmless-but-noisy TypeErrors
@@ -132,6 +133,9 @@ int main(int argc, char **argv)
     // Qt Multimedia's own FFmpeg prints a stream dump per opened file;
     // silence its info level before any media player exists (#248).
     seabass::gui::quietQtMultimediaStreamDump();
+#ifdef Q_OS_LINUX
+    const seabass::gui::SessionStyleVariables sessionStyle;
+#endif
     const bool useSystemTheme = exportMaterialPalette();
     // A QApplication, although the whole interface is Qt Quick: the KDE
     // platform theme offers its own file dialog (Plasma's, a widgets
@@ -247,6 +251,10 @@ int main(int argc, char **argv)
     } else {
         engine->loadFromModule("SeabassGui", "Main");
     }
+#ifdef Q_OS_LINUX
+    // Not for the programs Seabass starts.
+    sessionStyle.restore();
+#endif
 
     int result = app.exec();
 
