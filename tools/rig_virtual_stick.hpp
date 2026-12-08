@@ -77,17 +77,20 @@ inline void addBE(std::string &bytes, std::uint32_t value, int size = 4)
 
 // A FLAC file of exactly `fileBytes` bytes (the size the libraries record,
 // or Analyse again leaves the track alone): a 10 ms click on every beat,
-// the first at `firstMs`, 16 bit stereo. Silence is CONSTANT subframes and
+// the first at `firstMs`, or at the moments `clicksMs` where there are
+// any, 16 bit stereo. Silence is CONSTANT subframes and
 // a click 4 bits a sample (12 wasted ones), so it is smaller than the
 // original and filled up with padding.
-inline void writeClickFlac(const fs::path &file, int rate, int seconds, double bpm, double firstMs, std::size_t fileBytes)
+inline void writeClickFlac(const fs::path &file, int rate, int seconds, double bpm, double firstMs, std::size_t fileBytes,
+                           const std::vector<double> &clicksMs = {})
 {
     constexpr std::uint32_t Block = 576;
     const std::uint32_t total = static_cast<std::uint32_t>(rate) * static_cast<std::uint32_t>(seconds);
     std::vector<std::int8_t> levels(total, 0);  // the sample over 4096
     const std::uint32_t clickLength = static_cast<std::uint32_t>(rate) / 100;
-    for (int beat = 0;; ++beat) {
-        const auto at = static_cast<std::uint32_t>(std::llround((firstMs / 1000.0 + beat * 60.0 / bpm) * rate));
+    for (std::size_t beat = 0; clicksMs.empty() || beat < clicksMs.size(); ++beat) {
+        const double ms = clicksMs.empty() ? firstMs + static_cast<double>(beat) * 60000.0 / bpm : clicksMs[beat];
+        const auto at = static_cast<std::uint32_t>(std::llround(ms / 1000.0 * rate));
         if (at + clickLength >= total) {
             break;
         }

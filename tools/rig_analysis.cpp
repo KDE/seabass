@@ -2,15 +2,15 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Release rig checks A1 to A4 (#245): the analysis features and the DJ's
+// Release rig checks A1 to A6 (#245): the analysis features and the DJ's
 // cues, end to end, on a virtual stick (rig_virtual_stick.hpp). No stick,
 // no person.
 //
-//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4
+//   rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6
 //
 // The stick is made in a scratch folder under TMPDIR and goes with the
 // process. tools/rig-analysis.sh runs them for the rig; ctest runs
-// them as rig_analysis_A1 to A4, labelled "integration".
+// them as rig_analysis_A1 to A6, labelled "integration".
 //
 // A1  Analyse again on two playlists, saved; then Restore original
 //     analysis, saved, cue points moved back. After the first: every cue
@@ -39,6 +39,16 @@
 //     points Seabass moved" puts them all back, saved. After the first:
 //     each on its beat with its name, colour and loop, in every library
 //     with a grid. After the second: everything as before, as in A1.
+// A5  Metadata Backup of two sticks with the same tracks in the same places
+//     and other beat grids (#149). One then loses whole sets of analysis
+//     files, single ones and an Engine analysis: Restore Metadata with "Beat
+//     grids and waveforms" and Select All brings its own back, with every
+//     byte of every cue, and leaves a grid that changed since. The other, asked for the
+//     first one's, gets them only for the track that lost its own.
+// A6  Grids as the players read them after Analyse again (#242): a steady
+//     track has one tempo; one played by hand does not jump from beat to
+//     beat, and starts at its usual tempo in Engine; a real change of tempo
+//     is followed.
 //
 // What is expected comes from the stick before the operation, or from the
 // audio this tool wrote, never from what Seabass wrote.
@@ -63,6 +73,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -72,6 +83,8 @@
 #include "gui/cue_origins_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/metadata_backup_controller.hpp"
+#include "gui/metadata_restore_controller.hpp"
 #include "gui/original_analysis_controller.hpp"
 #include "gui/process_end.hpp"
 #include "gui/qt_path.hpp"
@@ -158,7 +171,12 @@ std::map<std::string, std::string> rowsSaid(Reader &&reader)
         for (const auto &playlist : track.playlists) {
             said += ", in " + playlist.name + " at " + std::to_string(playlist.position);
         }
-        for (const domain::CuePoint &cue : track.cues) {
+        // By pad and place: the order in a list is not the DJ's.
+        std::vector<domain::CuePoint> cues = track.cues;
+        std::stable_sort(cues.begin(), cues.end(), [](const domain::CuePoint &a, const domain::CuePoint &b) {
+            return std::tuple(a.kind, a.hotCueNumber, a.positionMs) < std::tuple(b.kind, b.hotCueNumber, b.positionMs);
+        });
+        for (const domain::CuePoint &cue : cues) {
             said += (cue.kind == domain::CuePoint::Kind::Hot ? "; pad " + std::to_string(cue.hotCueNumber)
                                                              : std::string("; memory"))
                 + " " + text(cue.positionMs) + (cue.isLoop ? "-" + text(cue.loopEndMs) : "") + " \"" + cue.comment + "\" "
@@ -493,7 +511,8 @@ std::uint32_t enginePadNumber(const std::string &pad)
 // Engine's pads of one track: the same ones with the same names and
 // colours, each moved with the new grid, or where it was.
 constexpr double SamePlaceMs = 0.01;
-Problems samePads(const StickState &before, const StickState &after, const StickTrack &track, bool moved)
+Problems samePads(const StickState &before, const StickState &after, const StickTrack &track, bool moved,
+                  double samePlaceMs = SamePlaceMs)
 {
     Problems out;
     const auto &was = before.pads.at(track.name);
@@ -509,7 +528,7 @@ Problems samePads(const StickState &before, const StickState &after, const Stick
             out.push_back(track.name + " Engine " + pad + " was " + cue.said + ", is " + it->second.said);
         }
         const double wanted = moved ? movesBy(track, enginePadNumber(pad)) : 0.0;
-        const double within = wanted > 0.0 ? GridWithinMs : SamePlaceMs;
+        const double within = wanted > 0.0 ? GridWithinMs : samePlaceMs;
         const double by = ms(it->second.start - cue.start);
         const double endBy = cue.end > 0.0 ? ms(it->second.end - cue.end) : by;
         if (std::abs(by - wanted) > within || std::abs(endBy - wanted) > within) {
@@ -1112,6 +1131,332 @@ void alignAndPutBack(Check &check, const fs::path &fixture)
     check.is("nothing-left-to-put-back", origins.awayTrackCount() == 0);
 }
 
+// ---- A5 ----------------------------------------------------------------------------
+
+// `dat` with every beat of its grid `ms` later.
+std::string withGridLater(std::string dat, std::uint32_t ms)
+{
+    for (const rig::AnlzSection &section : rig::sectionsOf(dat)) {
+        if (section.tag == "PQTZ") {
+            for (std::size_t at = section.at + rig::getBE(dat, section.at + 4); at < section.at + section.size; at += 8) {
+                std::string time;
+                rig::addBE(time, rig::getBE(dat, at + 4) + ms);
+                dat.replace(at + 4, 4, time);
+            }
+        }
+    }
+    return dat;
+}
+
+// Every analysis file there with every byte outside its cue lists, and
+// every byte of every cue: cues written back may be in another order.
+// `besides` names a file whose cues are asked about elsewhere.
+Problems sameAnalysesAndCues(const StickState &before, const StickState &after, const std::string &besides = {})
+{
+    Problems out;
+    if (before.anlz.size() != after.anlz.size()) {
+        out.push_back(std::to_string(before.anlz.size()) + " analysis files before, " + std::to_string(after.anlz.size()) + " now");
+    }
+    for (const auto &[name, bytes] : before.anlz) {
+        const auto it = after.anlz.find(name);
+        if (it == after.anlz.end()) {
+            out.push_back(name + " is gone");
+            continue;
+        }
+        if (rig::withoutCueLists(bytes) != rig::withoutCueLists(it->second)) {
+            out.push_back(name + " has another grid or other waveforms");
+        }
+        const auto cuesOf = [](const std::string &file) {
+            std::multiset<std::string> cues;
+            for (const rig::CueEntry &cue : rig::cueEntries(file)) {
+                cues.insert(cue.list + " " + hex(cue.bytes));
+            }
+            return cues;
+        };
+        const auto was = cuesOf(bytes);
+        const auto is = cuesOf(it->second);
+        if (name != besides && was != is) {
+            out.push_back(name + " has other cues: " + std::to_string(was.size()) + " before, " + std::to_string(is.size()) + " now");
+        }
+    }
+    return out;
+}
+
+void backUpMetadata(const VirtualStick &stick, const QString &label)
+{
+    MetadataBackupController backup;
+    const QString pioneer = pathToQString(stick.pioneer());
+    need(backup.selectStick(pioneer, EditSessionRegistry::instance()->libraryIdForPath(pioneer), label), "Metadata Backup reads the stick");
+    need(waitUntil([&] { return !backup.busy(); }), "Metadata Backup's scan ends");
+    backup.stageAllForAdd();
+    backup.save();
+    need(waitUntil([&] { return !backup.busy() && backup.hasResult(); }), "the backup ends");
+    need(backup.errorMessage().isEmpty(), "Metadata Backup: " + backup.errorMessage().toStdString());
+    const QVariantMap run = backup.lastRun();
+    std::cout << "  " << label.toStdString() << ": " << run.value("analysesAdded").toInt() << " analyses backed up, "
+              << run.value("analysisFilesAdded").toInt() << " files" << std::endl;
+    need(run.value("analysesAdded").toInt() > 0 && run.value("analysisProblemCount").toInt() == 0 && backup.analysesToKeep() == 0,
+         "every analysis is backed up: " + run.value("analysisProblems").toStringList().join(QStringLiteral("; ")).toStdString()
+             + run.value("analysisError").toString().toStdString());
+}
+
+void lostAnalyses(Check &check, const fs::path &fixture)
+{
+    // The same tracks in the same places, with grids 17 ms apart. A folder
+    // goes by its name, as it has no filesystem of its own.
+    const VirtualStick one = rig::makeVirtualStick(fixture, testing::scratchRoot() / "ONE");
+    const VirtualStick two = rig::makeVirtualStick(fixture, testing::scratchRoot() / "TWO");
+    need(EditSessionRegistry::instance()->libraryIdForPath(pathToQString(one.pioneer()))
+             != EditSessionRegistry::instance()->libraryIdForPath(pathToQString(two.pioneer())),
+         "the two folders are two sticks to Seabass");
+    std::map<std::string, StickTrack> named;
+    for (const StickTrack &track : rig::stickTracks()) {
+        named.emplace(track.name, track);
+        rig::writeFile(two.anlz(track, "DAT"), withGridLater(rig::readFile(two.anlz(track, "DAT")), 17));
+        if (track.playerAnalysed) {
+            auto database = djinterop::engine::load_database(pathToUtf8(two.engine()));
+            const auto row = database.track_by_id(track.engineId);
+            auto markers = row->beatgrid();
+            for (auto &marker : markers) {
+                marker.sample_offset += 0.017 * track.rate;
+            }
+            row->set_beatgrid(markers);
+        }
+    }
+    const StickState before = stateOf(one);
+    const StickState beforeTwo = stateOf(two);
+    backUpMetadata(one, QStringLiteral("ONE"));
+    backUpMetadata(two, QStringLiteral("TWO"));
+    check.none("backup-leaves-the-sticks-alone", [&] {
+        Problems out = sameAnalysisFiles(before, stateOf(one));
+        add(out, sameAnalysisFiles(beforeTwo, stateOf(two)));
+        return out;
+    }());
+
+    // ONE loses whole sets, single files and an Engine analysis. B12 gets
+    // another grid, which Select All must leave alone.
+    const auto lose = [](const VirtualStick &stick, const StickTrack &track, const std::vector<const char *> &extensions) {
+        for (const char *extension : extensions) {
+            need(fs::remove(stick.anlz(track, extension)), track.name + " had its ." + extension);
+        }
+    };
+    lose(one, named.at("N1"), {"DAT", "EXT", "2EX"});
+    lose(one, named.at("B07"), {"DAT", "EXT", "2EX"});
+    lose(one, named.at("B08"), {"EXT"});
+    lose(one, named.at("N3"), {"DAT"});
+    need(testing::sqlExec(pathToUtf8(one.mdb()), "UPDATE PerformanceData SET trackData = NULL, overviewWaveFormData = NULL, "
+                                                 "beatData = NULL WHERE trackId = " + std::to_string(named.at("N1").engineId) + ";"),
+         "N1's Engine analysis goes");
+    const StickTrack &other = named.at("B12");
+    StickState expected = before;
+    std::string &otherDat = expected.anlz.at(other.anlz + "/ANLZ0000.DAT");
+    otherDat = withGridLater(otherDat, 9);
+    rig::writeFile(one.anlz(other, "DAT"), otherDat);
+
+    // Restore Metadata with "Beat grids and waveforms", every track ticked.
+    const auto restore = [](const VirtualStick &stick, const QString &from) {
+        App app(stick);
+        MetadataRestoreController page;
+        const auto idle = [&] { return !page.busy(); };
+        page.scan(app.pioneer);
+        need(waitUntil(idle) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
+        page.setAnalysesChosen(true);
+        need(waitUntil(idle) && page.analysesChosen(), "the beat grids are compared: " + page.errorMessage().toStdString());
+        if (!from.isEmpty()) {
+            const int index = static_cast<int>(page.analysisSticks().indexOf(from));
+            need(index > 0, from.toStdString() + " is in the picker: " + page.analysisSticks().join(QStringLiteral(", ")).toStdString());
+            page.setAnalysisStickIndex(index);
+            need(waitUntil(idle) && page.analysisStickIndex() == index, "the other stick's are compared");
+        }
+        page.stageAll();
+        std::cout << "  " << page.stagedCount() << " tracks ticked, " << page.analysesRefusedCount() << " refused "
+                  << page.analysesRefused().join(QStringLiteral("; ")).toStdString() << std::endl;
+        return app.session->pendingCount() > 0 && app.write(false).empty() && app.session->lastSkippedIds().isEmpty();
+    };
+    if (check.is("restore-saved", restore(one, {}))) {
+        const StickState after = stateOf(one);
+        // N3 lost its .DAT alone, with pads 1 to 3 and the memory cues as
+        // older players read them.
+        check.none("own-analyses-and-cues-back",
+                   sameAnalysesAndCues(expected, after, named.at("N3").anlz + "/ANLZ0000.DAT"));
+        check.none("a-lost-dat-comes-back-with-its-cues", sameCues(expected, after, named.at("N3")));
+        check.none("export-pdb-as-before", sameMap(before.deviceRows, after.deviceRows));
+        Problems oneLibrary = sameMap(before.oneLibraryRows, after.oneLibraryRows);
+        add(oneLibrary, sameRows(before.oneLibrary, after.oneLibrary, {"cue", "sqlite_sequence"}));
+        for (const StickTrack &track : rig::stickTracks()) {
+            add(oneLibrary, cueTableAsBefore(before, after, track));
+        }
+        check.none("onelibrary-as-before", oneLibrary);
+        Problems pads;
+        for (const StickTrack &track : rig::stickTracks()) {
+            // Written from the backup, which has rekordbox's whole ms.
+            add(pads, samePads(before, after, track, false, 1.0));
+        }
+        check.none("engine-cues-as-before", pads);
+        check.none("engine-as-before", sameRows(before.engineRows, after.engineRows));
+    }
+
+    // TWO, asked to take ONE's: its lost track gets them, the others keep
+    // the grids they have.
+    lose(two, named.at("B07"), {"DAT", "EXT", "2EX"});
+    StickState wanted = beforeTwo;
+    for (const char *extension : {"DAT", "EXT", "2EX"}) {
+        const std::string file = named.at("B07").anlz + "/ANLZ0000." + extension;
+        wanted.anlz.at(file) = before.anlz.at(file);
+    }
+    if (check.is("other-sticks-restore-saved", restore(two, QStringLiteral("ONE")))) {
+        const StickState after = stateOf(two);
+        check.none("other-sticks-analysis-only-where-lost", sameAnalysesAndCues(wanted, after));
+        check.none("second-engine-as-before", sameRows(beforeTwo.engineRows, after.engineRows));
+    }
+}
+
+// ---- A6 ----------------------------------------------------------------------------
+
+// The tempo of every beat as a player shows it, and where the beat is.
+struct ShownGrid
+{
+    std::vector<double> bpm;
+    std::vector<double> ms;
+};
+
+ShownGrid rekordboxGrid(const std::string &dat)
+{
+    ShownGrid grid;
+    for (const rig::AnlzSection &section : rig::sectionsOf(dat)) {
+        if (section.tag == "PQTZ") {
+            for (std::size_t at = section.at + rig::getBE(dat, section.at + 4); at < section.at + section.size; at += 8) {
+                grid.bpm.push_back(rig::getBE(dat, at + 2, 2) / 100.0);
+                grid.ms.push_back(rig::getBE(dat, at + 4));
+            }
+        }
+    }
+    return grid;
+}
+
+// Engine's markers, with every beat between two of them; its first beats
+// are before the track starts.
+ShownGrid engineGrid(const VirtualStick &stick, const StickTrack &track)
+{
+    ShownGrid grid;
+    auto database = djinterop::engine::load_database(pathToUtf8(stick.engine()));
+    const auto markers = database.track_by_id(track.engineId)->beatgrid();
+    for (std::size_t i = 1; i < markers.size(); ++i) {
+        const int beats = markers[i].index - markers[i - 1].index;
+        const double from = markers[i - 1].sample_offset * 1000.0 / track.rate;
+        const double length = (markers[i].sample_offset * 1000.0 / track.rate - from) / beats;
+        for (int beat = 0; beat < beats; ++beat) {
+            grid.bpm.push_back(60000.0 / length);
+            grid.ms.push_back(from + beat * length);
+        }
+    }
+    return grid;
+}
+
+double atShare(std::vector<double> values, double share)
+{
+    need(!values.empty(), "there is something to measure");
+    std::sort(values.begin(), values.end());
+    return values[static_cast<std::size_t>(share * static_cast<double>(values.size() - 1))];
+}
+
+void calmGrids(Check &check, const fs::path &fixture)
+{
+    const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "stick");
+    constexpr int Seconds = 180;
+    // Played by hand (B07): the tempo swings by 2 percent around 104, every
+    // hit up to 12 ms early or late. Two tempos (B12): 120, then 126.
+    std::map<std::string, std::vector<double>> clicks;
+    std::uint32_t random = 7;
+    for (double at = 400.0; at < Seconds * 1000.0 - 600.0;) {
+        random = random * 1664525u + 1013904223u;
+        clicks["B07"].push_back(at + 12.0 * ((random >> 16) / 32767.5 - 1.0));
+        at += 60000.0 / (104.0 * (1.0 + 0.02 * std::sin(2.0 * 3.14159265358979 * at / 23000.0)));
+    }
+    constexpr double StepMs = 90400.0;
+    for (double at = 400.0; at < Seconds * 1000.0 - 600.0; at += 60000.0 / (at < StepMs - 1.0 ? 120.0 : 126.0)) {
+        clicks["B12"].push_back(at);
+    }
+    for (const StickTrack &track : rig::stickTracks()) {
+        if (clicks.count(track.name)) {
+            rig::writeClickFlac(stick.root / pathFromUtf8(track.path), track.rate, Seconds, track.bpm, 0.0, track.fileBytes,
+                                clicks.at(track.name));
+        }
+    }
+    {
+        App app(stick);
+        const int analysed = app.analyseAgain(QStringLiteral("T73 Folder/T73 New")) + app.analyseAgain(QStringLiteral("T73 Order"));
+        check.is("analysed-again", analysed == static_cast<int>(rig::stickTracks().size()));
+        if (!check.is("saved", app.write(false).empty())) {
+            return;
+        }
+    }
+    Problems straight;
+    Problems calm;
+    Problems first;
+    Problems steps;
+    Problems on;
+    for (const StickTrack &track : rig::stickTracks()) {
+        for (const bool engine : {false, true}) {
+            const ShownGrid grid = engine ? engineGrid(stick, track) : rekordboxGrid(rig::readFile(stick.anlz(track, "DAT")));
+            const std::string name = track.name + (engine ? " in Engine: " : " in rekordbox: ");
+            need(grid.bpm.size() > 60, name + "a grid of over 60 beats");
+            std::vector<double> jumps;
+            for (std::size_t i = 1; i < grid.bpm.size(); ++i) {
+                jumps.push_back(std::abs(grid.bpm[i] - grid.bpm[i - 1]));
+            }
+            const double half = atShare(jumps, 0.5);
+            const double most = atShare(jumps, 0.95);
+            const double largest = atShare(jumps, 1.0);
+            std::cout << "  " << name << grid.bpm.size() << " beats, the first at " << text(grid.bpm.front())
+                      << " BPM; from beat to beat " << text(half) << " at half of them, up to " << text(most) << " at 95 of 100, "
+                      << text(largest) << " at most" << std::endl;
+            if (!clicks.count(track.name)) {
+                if (largest > 0.02 || std::abs(grid.bpm.front() - track.bpm) > 0.05) {
+                    straight.push_back(name + "a steady " + text(track.bpm) + " BPM starts at " + text(grid.bpm.front())
+                                       + " and jumps by " + text(largest));
+                }
+                continue;
+            }
+            const std::vector<double> &played = clicks.at(track.name);
+            std::size_t withBeat = 0;
+            for (const double click : played) {
+                withBeat += std::any_of(grid.ms.begin(), grid.ms.end(), [&](double ms) { return std::abs(ms - click) <= 25.0; });
+            }
+            if (withBeat * 100 < played.size() * 95) {
+                on.push_back(name + std::to_string(withBeat) + " of " + std::to_string(played.size()) + " clicks have a beat within 25 ms");
+            }
+            if (track.name == "B07") {
+                if (half > 0.05 || most > 5.0) {
+                    calm.push_back(name + "the tempo jumps by " + text(half) + " BPM at half the beats, " + text(most) + " at 95 of 100");
+                }
+                // A Denon player takes the track's tempo from here.
+                if (engine && std::abs(grid.bpm.front() - 104.0) > 1.0) {
+                    first.push_back(name + "starts at " + text(grid.bpm.front()) + " BPM, played at 104");
+                }
+                continue;
+            }
+            // A few beats about the step, and after the last clicks, may be
+            // at neither: as many as musicanalyze_test allows.
+            Problems neither;
+            for (std::size_t i = 0; i < grid.ms.size(); ++i) {
+                const double tempo = grid.ms[i] < StepMs ? 120.0 : 126.0;
+                if (std::abs(grid.bpm[i] - tempo) > 0.4) {
+                    neither.push_back(name + text(grid.bpm[i]) + " BPM at " + text(grid.ms[i]) + " ms, played at " + text(tempo));
+                }
+            }
+            if (neither.size() > 12) {
+                add(steps, neither);
+            }
+        }
+    }
+    check.none("steady-tracks-hold-one-tempo", straight);
+    check.none("no-tempo-jumps-from-beat-to-beat", calm);
+    check.none("engine-starts-at-the-tracks-tempo", first);
+    check.none("a-real-tempo-change-is-followed", steps);
+    check.none("beats-on-the-clicks", on);
+}
+
 int run(const std::string &id, const fs::path &fixture)
 {
     std::vector<std::string> names;
@@ -1144,6 +1489,16 @@ int run(const std::string &id, const fs::path &fixture)
                  "analysis-files-byte-for-byte", "export-pdb-as-before", "onelibrary-as-before", "engine-cues-as-before",
                  "engine-as-before", "nothing-left-to-put-back"};
         body = [&](Check &check) { alignAndPutBack(check, fixture); };
+    } else if (id == "A5") {
+        names = {"backup-leaves-the-sticks-alone", "restore-saved", "own-analyses-and-cues-back",
+                 "a-lost-dat-comes-back-with-its-cues", "export-pdb-as-before",
+                 "onelibrary-as-before", "engine-cues-as-before", "engine-as-before", "other-sticks-restore-saved",
+                 "other-sticks-analysis-only-where-lost", "second-engine-as-before"};
+        body = [&](Check &check) { lostAnalyses(check, fixture); };
+    } else if (id == "A6") {
+        names = {"analysed-again", "saved", "steady-tracks-hold-one-tempo", "no-tempo-jumps-from-beat-to-beat",
+                 "engine-starts-at-the-tracks-tempo", "a-real-tempo-change-is-followed", "beats-on-the-clicks"};
+        body = [&](Check &check) { calmGrids(check, fixture); };
     } else {
         std::cerr << "no check is called " << id << "\n";
         return 2;
@@ -1157,7 +1512,7 @@ int main(int argc, char **argv)
 {
     tests::assumeNothingElseRunning();
     if (argc != 3) {
-        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4\n";
+        std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6\n";
         return 2;
     }
     const std::string first = argv[1];

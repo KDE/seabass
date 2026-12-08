@@ -7030,6 +7030,14 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
         src/gui/cue_alignment_controller.cpp
         src/gui/cue_origins_controller.hpp
         src/gui/cue_origins_controller.cpp
+        src/gui/metadata_backup_controller.hpp
+        src/gui/metadata_backup_controller.cpp
+        src/gui/metadata_backup_proposal_model.hpp
+        src/gui/metadata_backup_proposal_model.cpp
+        src/gui/metadata_restore_controller.hpp
+        src/gui/metadata_restore_controller.cpp
+        src/gui/metadata_restore_proposal_model.hpp
+        src/gui/metadata_restore_proposal_model.cpp
         src/gui/stick_catalogs.cpp
         src/gui/damaged_audio_view.hpp
         src/gui/damaged_audio_view.cpp
@@ -7048,7 +7056,12 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
     if(TARGET seabass_audio_qt)
         target_link_libraries(rig_analysis PRIVATE seabass_audio_qt)
     endif()
-    foreach(_rig_analysis_check A1 A2 A3 A4)
+    set(_rig_analysis_checks A1 A2 A3 A4 A6)
+    # A5 needs two folders that are two sticks: Windows goes by the volume.
+    if(NOT WIN32)
+        list(APPEND _rig_analysis_checks A5)
+    endif()
+    foreach(_rig_analysis_check ${_rig_analysis_checks})
         add_test(NAME rig_analysis_${_rig_analysis_check} COMMAND rig_analysis
             ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_rig_analysis_check})
         set_tests_properties(rig_analysis_${_rig_analysis_check} PROPERTIES LABELS "integration"
