@@ -445,8 +445,11 @@ Page {
         onAboutToShow: importPlaylistNameField.text = root.trackImportController.suggestedPlaylistName(files)
         onOpened: Qt.callLater(() => {
             importPlaylistDialog.markFooterDefault(importPlaylistDialog.standardButton(Dialog.Ok));
-            importPlaylistNameField.forceActiveFocus();
-            importPlaylistNameField.selectAll();
+            // Not over a name already being typed (#237).
+            if (!importPlaylistDialog.bodyFocusPicked()) {
+                importPlaylistNameField.forceActiveFocus();
+                importPlaylistNameField.selectAll();
+            }
         })
         Component.onCompleted: standardButton(Dialog.Ok).enabled = Qt.binding(
             () => importPlaylistNameField.text.trim().length > 0)
@@ -1389,8 +1392,11 @@ Page {
         // marked as the default, because Return in the field is OK.
         onOpened: Qt.callLater(() => {
             renamePlaylistDialog.markFooterDefault(renamePlaylistDialog.standardButton(Dialog.Ok));
-            renamePlaylistNameField.forceActiveFocus();
-            renamePlaylistNameField.selectAll();
+            // Not over a name already being typed (#237).
+            if (!renamePlaylistDialog.bodyFocusPicked()) {
+                renamePlaylistNameField.forceActiveFocus();
+                renamePlaylistNameField.selectAll();
+            }
         })
         Component.onCompleted: standardButton(Dialog.Ok).enabled = Qt.binding(
             () => renamePlaylistNameField.text.trim().length > 0)

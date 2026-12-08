@@ -337,6 +337,33 @@ TestCase {
                 JSON.stringify([["import"].concat(testCase.stick, [testCase.crate, "Friday Set", true, -1])]));
     }
 
+    Component {
+        id: entranceComponent
+        EntranceAct {}
+    }
+
+    // A name typed while the dialog is still coming in is typed on, not
+    // selected and typed over (#237).
+    function test_aNameTypedDuringTheEntranceStays() {
+        const page = makePage(true);
+        const dialog = findChild(page, "importPlaylistDialog");
+        const field = findChild(page, "importPlaylistNameField");
+        dialog.enter = createTemporaryObject(entranceComponent, testCase, {dialog: dialog, act: () => {
+            mouseClick(field);
+            keyClick(Qt.Key_End);
+            keyClick("a");
+        }});
+        findChild(page, "playlistList").filesDroppedForNew(testCase.crate);
+        tryCompare(dialog, "opened", true);
+        compare(dialog.enter.actedWhileEntering, true);
+        wait(50);
+        keyClick("b");
+        compare(field.text, "Crateab");
+        compare(dialog.footerDefaultButton, dialog.standardButton(Dialog.Ok), "Return is still OK");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
     // More files for the playlist an import that waits will make: asked
     // of the controller as for that new playlist, which joins the two.
     function test_aDropOnTheImportsOwnNewPlaylistJoinsIt() {

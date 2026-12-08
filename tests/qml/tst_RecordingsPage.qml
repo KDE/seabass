@@ -732,6 +732,31 @@ TestCase {
         dialog.close();
     }
 
+    Component {
+        id: entranceComponent
+        EntranceAct {}
+    }
+
+    // A field clicked while the form is still coming in keeps the focus
+    // (#237).
+    function test_aFieldClickedDuringTheEntranceKeepsTheFocus() {
+        const page = makePage(addRecordings);
+        const dialog = findChild(page, "keepDialog");
+        const album = field(page, "keepAlbumField");
+        dialog.enter = createTemporaryObject(entranceComponent, testCase, {dialog: dialog, act: () => {
+            mouseClick(album);
+            keyClick(Qt.Key_End);
+            keyClick("a");
+        }});
+        openForm(page, 0);
+        compare(dialog.enter.actedWhileEntering, true);
+        wait(50);
+        keyClick("b");
+        compare(album.text, "Own Recordingsab", "typed on after what it was filled with");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
     function test_theFormByKeyboard() {
         const page = makePage(addRecordings);
         const dialog = openForm(page, 0);

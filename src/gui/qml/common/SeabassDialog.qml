@@ -137,6 +137,8 @@ Dialog {
         root.movedByHand = true;
     }
     onAboutToShow: {
+        root.focusSettled = false;
+        root.forgetLastFocus();
         root.movedByHand = false;
         root.resetFooterDefault();
         root.keyboardItem = null;
@@ -422,11 +424,20 @@ Dialog {
     // Whatever the dialog marked as its default, so Return does the
     // expected thing the instant it opens without anyone having to click
     // into the dialog first.
+    //
+    // It runs once the entrance has finished. Someone quick has clicked
+    // into a field, or is selecting text, by then: the focus stays there,
+    // or the letters they type next go to the button (#237).
+    property bool focusSettled: true
     function focusDefaultFooterButton() {
+        const picked = !root.focusSettled && root.bodyFocusPicked();
+        root.focusSettled = true;
         const list = root.footerButtons();
         for (let i = 0; i < list.length; ++i) {
             if (list[i].highlighted) {
-                list[i].forceActiveFocus();
+                if (!picked) {
+                    list[i].forceActiveFocus();
+                }
                 return;
             }
         }
@@ -446,8 +457,48 @@ Dialog {
             if (root.footerOwnDefault !== null && list.indexOf(root.footerOwnDefault) < 0) {
                 return;
             }
+            if (picked) {
+                root.markFooterDefault(list[list.length - 1], true);
+                return;
+            }
             root.selectFooterButton(list[list.length - 1]);
         }
+    }
+    // A popup opened again hands the focus back to what had it last. Not
+    // here, all the way up, as a field can sit in a focus scope of its own
+    // (a SpinBox): what has the focus during the entrance was put there
+    // since.
+    property Item lastFocusItem: null
+    // The outermost of them: the item itself can be gone by then (a row
+    // of a list filled anew), and the list around it still has its focus.
+    property Item lastFocusTop: null
+    function forgetLastFocus() {
+        const popupItem = root.contentItem.parent;
+        if (root.holdsInDialog(root.lastFocusItem)) {
+            for (let at = root.lastFocusItem; at && at !== popupItem; at = at.parent) {
+                at.focus = false;
+            }
+        }
+        if (root.lastFocusTop) {
+            root.lastFocusTop.focus = false;
+        }
+        root.lastFocusItem = null;
+        root.lastFocusTop = null;
+    }
+    // Whether the person has put the focus in the body since the dialog
+    // began to open. Text that was only clicked does not count.
+    function bodyFocusPicked() {
+        const item = contentRow.Window.activeFocusItem;
+        if (!item || !root.holdsInDialog(item)
+                || (root.isReadOnlyText(item) && !item.held && item.selectedText.length === 0)) {
+            return false;
+        }
+        for (let at = item; at; at = at.parent) {
+            if (at === contentRow) {
+                return true;
+            }
+        }
+        return false;
     }
     // A derived dialog that declares an onOpened (or an onAboutToShow) of
     // its own runs it as well as this one: a handler in the deriving file
@@ -555,6 +606,13 @@ Dialog {
             const item = contentRow.Window.activeFocusItem;
             if (!item || !root.holdsInDialog(item)) {
                 return;
+            }
+            root.lastFocusItem = item;
+            const popupItem = root.contentItem.parent;
+            for (let at = item; at && at !== popupItem; at = at.parent) {
+                if (at.focus) {
+                    root.lastFocusTop = at;
+                }
             }
             if (!root.isReadOnlyText(item)) {
                 // In the footer only a button is remembered: when a

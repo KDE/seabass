@@ -146,7 +146,10 @@ Item {
         // footer button: the form is what is being asked for.
         onOpened: Qt.callLater(() => {
             keepDialog.markFooterDefault(keepStartButton);
-            artistField.forceActiveFocus();
+            // Not away from a field already clicked into (#237).
+            if (!keepDialog.bodyFocusPicked()) {
+                artistField.forceActiveFocus();
+            }
         })
 
         footer: DialogButtonBox {

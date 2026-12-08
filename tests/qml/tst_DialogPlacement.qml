@@ -66,6 +66,9 @@ TestCase {
         verify(waitForPolish(window()));
         // The enter transition scales the frame; read it once that is over.
         tryVerify(() => Math.abs(frame(dialog).width - dialog.width) < 0.5, 5000, "the open has finished");
+        // So has the step `opened` queues, which gives a button the focus:
+        // under load it came after the case's first click (#237).
+        tryCompare(dialog, "focusSettled", true);
     }
 
     // A drag that starts on `item` at (x, y) and moves the pointer by
@@ -378,6 +381,146 @@ TestCase {
         compare(dialog.acceptedCount, 0, "Return in the field accepts nothing");
         compare(dialog.visible, true);
         compare(field.activeFocus, true);
+    }
+
+    // Someone quicker than the dialog's entrance (#237): what they typed
+    // stays, and the focus is not taken from the field or from text being
+    // selected. Text only clicked, or a field that had the focus the last
+    // time, does not keep it from the default button.
+    Component {
+        id: slowConfirmComponent
+        TypedConfirmDialog {
+            id: slowDialog
+            title: "Overwrite the drive"
+            confirmTarget: "abc"
+            warningText: "A warning in the body."
+            enter: EntranceAct { dialog: slowDialog }
+            SpinBox { objectName: "spin"; editable: true }
+        }
+    }
+    function test_aClickDuringTheEntranceKeepsTheFocus() {
+        const dialog = createTemporaryObject(slowConfirmComponent, corner);
+        const field = findChild(dialog, "confirmField");
+        const accept = findChild(dialog.footer, "acceptButton");
+        const cancel = footerButton(dialog, "Cancel");
+        const statement = findWhere(dialog.contentItem, (item) => item.text === "Type abc to confirm");
+        const openWith = (act) => {
+            dialog.enter.actedWhileEntering = false;
+            dialog.enter.act = act;
+            dialog.open();
+            tryCompare(dialog, "opened", true);
+            compare(dialog.enter.actedWhileEntering, true, "done while the dialog was coming in");
+            wait(50);
+        };
+        const close = () => {
+            dialog.close();
+            tryCompare(dialog, "visible", false);
+        };
+
+        openWith(() => {
+            mouseClick(field);
+            keyClick("a");
+            keyClick("b");
+        });
+        compare(field.text, "ab", "the letters typed during the entrance stay");
+        compare(field.activeFocus, true, "and the field keeps the focus");
+        keyClick("c");
+        compare(accept.enabled, true, "the typing goes on in the field");
+        compare(dialog.footerDefaultButton, cancel, "the default is Cancel all the same");
+        close();
+
+        openWith(() => {});
+        compare(field.text, "", "empty at the next opening");
+        compare(cancel.activeFocus, true, "the field's focus from the last time does not count");
+        close();
+
+        openWith(() => selectByDrag(statement));
+        verify(statement.selectedText.length > 0);
+        compare(statement.activeFocus, true, "selected text keeps the focus");
+        close();
+
+        openWith(() => {});
+        compare(cancel.activeFocus, true, "nor does a selection from the last time");
+        close();
+
+        openWith(() => mouseClick(statement, 4, statement.height / 2));
+        compare(cancel.activeFocus, true, "nor text that was only clicked");
+        close();
+
+        // Opened again, with the click on what had the focus the last time.
+        const spin = findChild(dialog, "spin");
+        for (const times of ["first", "second"]) {
+            openWith(() => {
+                mouseClick(field);
+                keyClick("a");
+            });
+            compare(field.activeFocus, true, "the field, the " + times + " time");
+            keyClick("b");
+            compare(field.text, "ab", "typed on, the " + times + " time");
+            keyClick(Qt.Key_Escape);
+            tryCompare(dialog, "visible", false);
+        }
+        openWith(() => mouseClick(statement, 4, statement.height / 2));
+        compare(cancel.activeFocus, true, "text only clicked, when the field had the focus the last time");
+        close();
+        for (const times of ["first", "second"]) {
+            openWith(() => selectByDrag(statement));
+            verify(statement.selectedText.length > 0, "still selected, the " + times + " time");
+            compare(statement.activeFocus, true, "selected text, the " + times + " time");
+            close();
+        }
+        for (const times of ["first", "second"]) {
+            openWith(() => mouseClick(spin.contentItem));
+            compare(spin.contentItem.activeFocus, true, "a spin box, the " + times + " time");
+            close();
+        }
+        openWith(() => {});
+        compare(cancel.activeFocus, true, "nor a spin box from the last time");
+        // A footer button that had it does not get it back before the
+        // default is picked: Return in the entrance presses nothing.
+        close();
+        let rejected = 0;
+        dialog.rejected.connect(() => { ++rejected; });
+        openWith(() => keyClick(Qt.Key_Return));
+        compare(rejected, 0, "Return during the entrance presses no button from the last time");
+        compare(cancel.activeFocus, true, "and the default has the focus after it");
+    }
+
+    // The row that had the focus the last time is gone, the list around it
+    // is not: the default button has the focus all the same (#237).
+    Component {
+        id: rowsDialogComponent
+        SeabassDialog {
+            property alias rows: rowsRepeater.model
+            title: "Rows"
+            standardButtons: Dialog.Cancel
+            ScrollView {
+                Column {
+                    Repeater {
+                        id: rowsRepeater
+                        model: ["one", "two"]
+                        delegate: Button {
+                            required property string modelData
+                            objectName: modelData
+                            text: modelData
+                        }
+                    }
+                }
+            }
+        }
+    }
+    function test_aRowGoneSinceLastTimeLeavesTheDefaultItsFocus() {
+        const dialog = createTemporaryObject(rowsDialogComponent, corner);
+        openSettled(dialog);
+        const row = findWhere(dialog.contentItem, (item) => item.objectName === "one");
+        row.forceActiveFocus();
+        compare(row.activeFocus, true);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        dialog.rows = ["three"];
+        tryVerify(() => findWhere(dialog.contentItem, (item) => item.objectName === "one") === null);
+        openSettled(dialog);
+        compare(footerButton(dialog, "Cancel").activeFocus, true, "the default button has the focus");
     }
 
     // With the typed name in and its button enabled, Return on selected

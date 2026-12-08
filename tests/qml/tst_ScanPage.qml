@@ -309,6 +309,36 @@ TestCase {
         cleanupExperimental();
     }
 
+    Component {
+        id: entranceComponent
+        EntranceAct {}
+    }
+
+    // A name typed while the dialog is still coming in is typed on, not
+    // selected and typed over (#237).
+    function test_aNameTypedDuringTheEntranceStays() {
+        const page = makeEditingPage();
+        const dialog = findChild(page, "renamePlaylistDialog");
+        const field = findChild(page, "renamePlaylistNameField");
+        dialog.enter = createTemporaryObject(entranceComponent, testCase, {dialog: dialog, act: () => {
+            mouseClick(field);
+            keyClick(Qt.Key_End);
+            keyClick("a");
+        }});
+        page.openPlaylistMenu("Crate/Peak", page);
+        tryCompare(findChild(page, "playlistMenu"), "opened", true);
+        findChild(page, "renamePlaylistItem").triggered();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.enter.actedWhileEntering, true);
+        wait(50);
+        keyClick("b");
+        compare(field.text, "Peakab");
+        compare(dialog.footerDefaultButton, dialog.standardButton(Dialog.Ok), "Return is still OK");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        cleanupExperimental();
+    }
+
     // A rename staged: the page's list takes the new name from the
     // controller (no rescan), and the renamed playlist's menu offers to
     // keep the old name.

@@ -207,10 +207,13 @@ Page {
             }
             Button { text: "Cancel"; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         }
-        onOpened: confirmField.text = ""
         // Before it shows, not once its entrance has finished: the box
-        // must never be seen, or pressed, still ticked from the last time.
-        onAboutToShow: fixedDriveCheck.checked = false
+        // must never be seen, or pressed, still ticked from the last time,
+        // and letters typed during the entrance stay.
+        onAboutToShow: {
+            fixedDriveCheck.checked = false;
+            confirmField.text = "";
+        }
         onAccepted: controller.format(root.selectedDisk.wholeDiskPath, root.selectedFilesystem, volumeLabelField.text)
 
         ColumnLayout {
