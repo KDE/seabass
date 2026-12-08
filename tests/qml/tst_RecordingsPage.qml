@@ -878,6 +878,40 @@ TestCase {
         keep.revision++;
     }
 
+    // With the panel open during a save, another recording can still be
+    // picked, in the default window and with the player bar under it.
+    function test_theOpenPanelLeavesTwoRecordings_data() {
+        return [{tag: "720", height: 720}, {tag: "620", height: 620}];
+    }
+    function test_theOpenPanelLeavesTwoRecordings(data) {
+        const page = makePage(addRecordings, busyKeep);
+        // Sizes at the 10 pt font, grown with a larger one.
+        page.width = Theme.scaled(1100);
+        page.height = Theme.scaled(data.height);
+        const strip = findChild(page, "keepProgress");
+        const space = findChild(page, "spaceBarFrame");
+        verify(waitForPolish(page.Window.window));
+        compare(page.height, Theme.scaled(data.height));
+        compare(space.visible, true, "the space bar, the panel closed");
+        strip.open();
+        verify(waitForPolish(page.Window.window));
+        const first = row(page, 0);
+        const recordings = first.ListView.view;
+        verify(recordings.height >= 2 * first.height, "two whole rows: " + recordings.height + " for rows of " + first.height);
+        const view = findChild(strip, "passiveProgressActivity");
+        const line = findChild(strip, "passiveProgressActivityLine");
+        verify(line.mapToItem(view, 0, line.height).y <= view.height + 1, "the file being written is in view");
+        wait(50);
+        compare(view.contentY, 0, "and the steps above it, whole");
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/recordings_keep_panel_" + data.height + ".png");
+        }
+        strip.minimise();
+        verify(waitForPolish(page.Window.window));
+        compare(space.visible, true, "and back");
+    }
+
     function test_theStripShowsTheJobAndTheQueue() {
         const page = makePage(addRecordings, busyKeep);
         const strip = findChild(page, "keepProgress");
@@ -898,8 +932,18 @@ TestCase {
         mouseClick(findChild(strip, "passiveProgressArea"), 10, 4);
         verify(strip.expanded, "a click opens the panel");
         verify(waitForPolish(page.Window.window));
+        fuzzyCompare(strip.height, Math.max(Theme.scaled(190), page.height * 0.29), 1, "a share of the page");
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/recordings_keep_panel.png");
+        }
         const steps = findAll(strip, "passiveProgressStep");
         compare(steps.map(s => s.text), ["Encoding", "Checking", "Tags and cover", "Saving"]);
+        const view = findChild(strip, "passiveProgressActivity");
+        for (const shown of steps.concat([findChild(strip, "passiveProgressActivityLine")])) {
+            verify(shown.mapToItem(view, 0, shown.height).y <= view.height + 1, "in view: " + shown.text);
+            verify(!shown.truncated, "whole: " + shown.text);
+        }
         const counts = findAll(strip, "passiveProgressStepCount").filter(c => c.visible);
         compare(counts.map(c => c.text), ["70%"], "the step in hand with its count");
         const lines = findAll(strip, "passiveProgressActivityLine").map(l => l.text);

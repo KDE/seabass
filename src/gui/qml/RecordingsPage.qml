@@ -321,11 +321,14 @@ Page {
         }
 
         // What deleting the ticked recordings buys, against the stick's
-        // real capacity: the same bar Clean Up Duplicates shows.
+        // real capacity: the same bar Clean Up Duplicates shows. On a low
+        // page it makes way for the open Save as FLAC panel: nothing is
+        // deleted during a save, and the list needs the room.
         Rectangle {
             objectName: "spaceBarFrame"
             Layout.fillWidth: true
             visible: list.count > 0 && spaceBar.known
+                && !(keepProgress.expanded && root.height < Theme.scaled(860))
             implicitHeight: spaceBar.implicitHeight + 2 * Theme.cardPadding
             color: Theme.surface
             border.color: Theme.borderSubtle
@@ -536,6 +539,9 @@ Page {
             id: keepProgress
             objectName: "keepProgress"
             Layout.fillWidth: true
+            // Open, it takes its room from the list above.
+            openHeight: Math.max(Theme.scaled(190), root.height * 0.29)
+            stepsInARow: true
             keepController: root.keepController
             stickRoot: root.stickRoot
         }

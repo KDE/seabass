@@ -68,6 +68,7 @@ PassiveProgress {
         return lines;
     }
 
+    hasDetail: false
     running: root.keep !== null && (root.keepWorking || root.finishedShown)
     done: root.finishedShown ? (root.keepNotKeptCount === 0 ? 1000 : 0)
         : root.runsHere ? Math.round((root.keep?.progress ?? 0) * 1000) : 0

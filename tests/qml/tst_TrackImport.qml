@@ -973,7 +973,8 @@ TestCase {
             tryCompare(strip, "visible", true);
             compare(strip.expanded, true, "run " + run + " starts as the panel");
             verify(waitForPolish(page.Window.window), "the panel is laid out");
-            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            fuzzyCompare(strip.height, Math.max(strip.openHeight, page.height * 0.4), 1, "one height");
+            verify(strip.height >= page.height / 3);
             verify(strip.width >= page.width / 3 - 1, "at least a third wide: " + strip.width);
             const sidebar = findChild(page, "playlistSidebar");
             verify(strip.width > sidebar.width, "it reaches over the tracks");
@@ -1004,7 +1005,8 @@ TestCase {
             mouseClick(findChild(strip, "passiveProgressArea"), 10, 4);
             compare(strip.expanded, true, "the strip opens to the panel");
             verify(waitForPolish(page.Window.window));
-            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            fuzzyCompare(strip.height, Math.max(strip.openHeight, page.height * 0.4), 1, "one height");
+            verify(strip.height >= page.height / 3);
             verify(strip.activeFocus);
             keyClick(Qt.Key_Escape);
             compare(strip.expanded, false, "Escape minimises too");
@@ -1014,6 +1016,135 @@ TestCase {
             fake.reanalysingPlaylist = "";
             tryCompare(strip, "visible", false);
         }
+    }
+
+    // Open, the panel keeps one size through a run, however many files are
+    // in hand and whatever it says of the last one; lines that do not fit
+    // scroll, by the keyboard too.
+    function test_theOpenPanelKeepsItsSize_data() {
+        return [{tag: "a small page", height: 620}, {tag: "a large page", height: 1000}];
+    }
+    function test_theOpenPanelKeepsItsSize(data) {
+        const page = makePage(true);
+        page.Window.window.width = Math.max(page.Window.window.width, 1200);
+        page.Window.window.height = Math.max(page.Window.window.height, data.height);
+        page.width = 1200;
+        page.height = data.height;
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        const view = findChild(strip, "passiveProgressActivity");
+        fake.progressStep = "stick";
+        fake.busy = true;
+        tryCompare(strip, "visible", true);
+        verify(waitForPolish(page.Window.window));
+        const size = strip.width + "x" + strip.height;
+        const room = view.y + "+" + view.height;
+        fake.progressStep = "analysis";
+        fake.progressTotal = 40;
+        for (const count of [0, 1, 2, 8, 16, 3]) {
+            const files = [];
+            for (let i = 0; i < count; ++i) {
+                files.push("track number " + i + ".wav");
+            }
+            fake.progressFiles = files;
+            fake.progressFile = count > 1 ? "the last one.wav" : "";
+            verify(waitForPolish(page.Window.window));
+            compare(strip.width + "x" + strip.height, size, count + " files in hand: the panel's size");
+            compare(view.y + "+" + view.height, room, count + " files in hand: the room for them");
+            const line = findChild(strip, "passiveProgressActivityLine");
+            verify(count === 0 || line.mapToItem(view, 0, line.height).y <= view.height,
+                   "every step and a line of what is in hand are in view: " + view.height);
+            compare(view.contentY, 0);
+            if (count === 16) {
+                compare(view.interactive, true, "more than fit: they scroll");
+                if (screenshotDir && screenshotDir.length > 0) {
+                    waitForRendering(page);
+                    grabImage(page).save(screenshotDir + "/browse_import_panel_many_" + data.height + ".png");
+                }
+                strip.forceActiveFocus();
+                for (let i = 0; i < 40; ++i) {
+                    keyClick(Qt.Key_Down);
+                }
+                const end = view.contentHeight - view.height;
+                fuzzyCompare(view.contentY, end, 1, "Down goes to the end, not past it");
+                keyClick(Qt.Key_Home);
+                compare(view.contentY, 0, "Home");
+                keyClick(Qt.Key_PageDown);
+                fuzzyCompare(view.contentY, Math.min(end, view.height), 1, "Page Down");
+                keyClick(Qt.Key_End);
+                fuzzyCompare(view.contentY, end, 1, "End");
+                mouseClick(view, 20, view.height / 2);
+                compare(strip.expanded, false, "a click on the lines closes the panel");
+                strip.open();
+                verify(waitForPolish(page.Window.window));
+                view.contentY = 0;
+            }
+        }
+        fake.busy = false;
+        tryCompare(strip, "visible", false);
+    }
+
+    function findAll(item, objectName) {
+        const found = [];
+        const seen = [];
+        const walk = function(node) {
+            if (seen.indexOf(node) >= 0) return;
+            seen.push(node);
+            if (node.objectName === objectName) found.push(node);
+            for (let i = 0; i < node.children.length; ++i) walk(node.children[i]);
+        };
+        walk(item);
+        return found;
+    }
+
+    // On a low page the open panel stays within the sidebar, under the
+    // playlists, its title and Cancel in reach.
+    function test_theOpenPanelOnALowPage() {
+        const page = makePage(true);
+        page.height = 540;
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        const sidebar = findChild(page, "playlistSidebar");
+        const playlists = findChild(page, "playlistList");
+        fake.progressStep = "stick";
+        fake.busy = true;
+        tryCompare(strip, "visible", true);
+        verify(waitForPolish(page.Window.window));
+        verify(strip.y >= Theme.scaled(100) - 1, "room for the playlists above it: " + strip.y);
+        fuzzyCompare(strip.y + strip.height, sidebar.availableHeight, 1, "down to the sidebar's end");
+        verify(playlists.mapToItem(sidebar, 0, playlists.height).y <= strip.y + 1, "no playlist over it");
+        const view = findChild(strip, "passiveProgressActivity");
+        const cancel = findChild(strip, "passiveProgressCancel");
+        verify(view.height > 0, "room for the steps: " + view.height);
+        verify(view.mapToItem(strip, 0, view.height).y <= cancel.y, "none of them under Cancel");
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/browse_import_panel_540.png");
+        }
+
+        // Lower still, the step in hand is kept in view, until the person
+        // scrolls.
+        strip.height = strip.height - view.height + 40;
+        verify(waitForPolish(page.Window.window));
+        const inView = index => {
+            const step = strip.steps[index].label;
+            const label = findAll(strip, "passiveProgressStep").find(l => l.text === step);
+            const y = label.mapToItem(view, 0, 0).y;
+            return y >= -1 && y + label.height <= view.height + 1;
+        };
+        fake.progressStep = "analysis";
+        tryVerify(() => inView(3), 2000, "the last step, in hand");
+        fake.progressStep = "stick";
+        tryVerify(() => inView(0), 2000, "the first, in hand again");
+        strip.forceActiveFocus();
+        keyClick(Qt.Key_End);
+        const left = view.contentY;
+        verify(left > 1);
+        fake.progressStep = "files";
+        wait(50);
+        compare(view.contentY, left, "left where the person scrolled it");
+        fake.busy = false;
+        tryCompare(strip, "visible", false);
     }
 
     // The result: counts only, the note about Save, and Take back; the

@@ -3237,17 +3237,23 @@ Page {
             // tracks beside it.
             z: importProgress.expanded || keepProgress.expanded ? 1 : 0
 
-            // Open, an import's or a save's panel is a third of the page
-            // high and at least a third of it wide, over the tracks: every
-            // run starts that way, hard to miss, and is minimised to the
-            // strip under the playlists by hand (#207).
+            // Open, an import's or a save's panel is at least a third of
+            // the page wide, over the tracks, and about 40% of it high:
+            // every run starts that way, hard to miss, and is minimised to
+            // the strip under the playlists by hand (#207) or by the other
+            // one opening. Its size is the window's doing only, never that
+            // of the lines in it, and it leaves the playlists some room.
             function panelWidth(expanded) {
                 return expanded ? Math.max(availableWidth, Math.min(Math.max(Theme.scaled(460), root.width / 3),
                                                                     root.width - 2 * Theme.pageMargin))
                                 : availableWidth;
             }
-            function panelHeight(item) {
-                return item.expanded ? Math.max(item.implicitHeight, root.height / 3) : item.implicitHeight;
+            function panelHeight(item, other) {
+                if (!item.expanded) {
+                    return item.implicitHeight;
+                }
+                const room = availableHeight - Theme.scaled(100) - (other.visible && !other.expanded ? other.implicitHeight : 0);
+                return Math.max(0, Math.min(room, Math.max(item.openHeight, root.height * 0.4)));
             }
 
             // Save as FLAC of this stick's recordings, as the Recordings
@@ -3261,7 +3267,12 @@ Page {
                 anchors.left: parent.left
                 anchors.bottom: importProgress.visible ? importProgress.top : parent.bottom
                 width: playlistSidebar.panelWidth(expanded)
-                height: playlistSidebar.panelHeight(keepProgress)
+                height: playlistSidebar.panelHeight(keepProgress, importProgress)
+                onExpandedChanged: {
+                    if (expanded && importProgress.expanded) {
+                        importProgress.minimise();
+                    }
+                }
                 opensOnStart: true
                 keepController: root.keepController
                 stickRoot: scanController.recordingsRoot
@@ -3277,7 +3288,12 @@ Page {
                 // Open, it has the width to show a file's name whole,
                 // however narrow the sidebar is.
                 width: playlistSidebar.panelWidth(expanded)
-                height: playlistSidebar.panelHeight(importProgress)
+                height: playlistSidebar.panelHeight(importProgress, keepProgress)
+                onExpandedChanged: {
+                    if (expanded && keepProgress.expanded) {
+                        keepProgress.minimise();
+                    }
+                }
                 opensOnStart: true
                 readonly property string step: root.trackImportController.progressStep ?? ""
                 // Analyse again reads the stick and analyses; it has no files
@@ -3361,6 +3377,8 @@ Page {
                 anchors.bottom: keepProgress.visible ? keepProgress.top
                     : importProgress.visible ? importProgress.top : parent.bottom
                 spacing: 0
+                // Never over the panel, however little room there is.
+                clip: true
 
                 // Narrows the playlists below by name, and nothing else: the
                 // track list keeps its own search (searchField).

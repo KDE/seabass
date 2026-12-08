@@ -962,7 +962,8 @@ TestCase {
             tryCompare(strip, "visible", true);
             compare(strip.expanded, true, "run " + run + " starts as the panel");
             verify(waitForPolish(page.Window.window));
-            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            fuzzyCompare(strip.height, Math.max(strip.openHeight, page.height * 0.4), 1, "one height");
+            verify(strip.height >= page.height / 3);
             verify(strip.width >= page.width / 3 - 1, "at least a third wide: " + strip.width);
             tryVerify(() => strip.activeFocus);
             const minimise = findChild(strip, "passiveProgressMinimise");
@@ -975,13 +976,49 @@ TestCase {
             mouseClick(findChild(strip, "passiveProgressArea"), 10, 4);
             compare(strip.expanded, true, "the strip opens to the panel");
             verify(waitForPolish(page.Window.window));
-            fuzzyCompare(strip.height, page.height / 3, page.height * 0.03);
+            fuzzyCompare(strip.height, Math.max(strip.openHeight, page.height * 0.4), 1, "one height");
+            verify(strip.height >= page.height / 3);
             keyClick(Qt.Key_Escape);
             compare(strip.expanded, false, "Escape minimises too");
             verify(tracks.activeFocus, "the keyboard back where it was");
             keep.busy = false;
             keep.revision++;
             tryCompare(strip, "visible", false);
+        }
+    }
+
+    // With an import running too, one panel is open at a time, under the
+    // playlists.
+    function test_oneOpenPanelAtATime() {
+        const keep = createTemporaryObject(fakeKeepComponent, testCase);
+        const page = makePage(makeStick(testCase.threeRecordings), true, "", keep);
+        compare(page.height, 660);
+        const scan = findChild(page, "scanController");
+        tryCompare(scan, "recordingCount", 3);
+        const save = findChild(page, "keepProgress");
+        const importing = findChild(page, "importProgress");
+        keep.busy = true;
+        keep.currentStickRoot = scan.recordingsRoot;
+        keep.currentRecording = "Session-0002.wav";
+        keep.progressStep = "encoding";
+        keep.revision++;
+        tryCompare(save, "expanded", true);
+        importing.running = true;
+        tryCompare(importing, "expanded", true);
+        for (const open of [importing, save, importing]) {
+            const closed = open === save ? importing : save;
+            open.open();
+            compare(closed.expanded, false, "the other one is the strip");
+            compare(open.expanded, true);
+            verify(waitForPolish(page.Window.window));
+            verify(save.y >= Theme.scaled(100) - 1, "room for the playlists above both: " + save.y);
+            fuzzyCompare(save.y + save.height, importing.y, 1, "one above the other");
+            verify(open.height > 2 * closed.height);
+            tryVerify(() => open.activeFocus);
+        }
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/browse_two_panels.png");
         }
     }
 

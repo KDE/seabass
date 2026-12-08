@@ -34,6 +34,9 @@ Rectangle {
     property real total: 0
     // A line under what is in hand, e.g. the file done last; "" for none.
     property string detail: ""
+    // Off for work that never has one: the open panel then keeps no room
+    // for it.
+    property bool hasDetail: true
     // What is in hand right now, a line each: "Analysing a.mp3".
     property var activity: []
     // A line of small print at the foot of the open panel; "" for none.
@@ -41,7 +44,16 @@ Rectangle {
     // The steps of the work, in order: [{label, state, count}], state
     // one of "done", "now", "later"; count ("3 of 20") may be missing.
     property var steps: []
+    // The steps beside each other, for a panel that is wide and low.
+    property bool stepsInARow: false
+    readonly property int stepNow: root.steps.findIndex(step => step.state === "now")
+    onStepNowChanged: Qt.callLater(activityView.followStep)
+    onExpandedChanged: Qt.callLater(activityView.followStep)
     property bool expanded: false
+    // How high the open panel is, whatever it says: the steps and the lines
+    // of what is in hand scroll in the room the rest leaves them. A page
+    // sets it by the room it has, never by what is in the panel.
+    property real openHeight: Theme.scaled(280)
     // Every run starts as the open panel, with the keyboard on it.
     property bool opensOnStart: false
     property bool cancellable: true
@@ -142,11 +154,21 @@ Rectangle {
         } else if (event.key === Qt.Key_Escape && root.expanded) {
             root.minimise();
             event.accepted = true;
+        } else if (root.expanded && activityView.interactive) {
+            const line = activityMetrics.height + Theme.tightSpacing;
+            const by = {[Qt.Key_Up]: -line, [Qt.Key_Down]: line,
+                        [Qt.Key_PageUp]: -activityView.height, [Qt.Key_PageDown]: activityView.height,
+                        [Qt.Key_Home]: -activityView.contentHeight, [Qt.Key_End]: activityView.contentHeight}[event.key];
+            if (by !== undefined) {
+                activityView.scrolledByHand = true;
+                activityView.scrollTo(activityView.contentY + by);
+                event.accepted = true;
+            }
         }
     }
 
     visible: root.running
-    implicitHeight: root.running ? column.implicitHeight + 2 * Theme.tightSpacing : 0
+    implicitHeight: !root.running ? 0 : root.expanded ? root.openHeight : column.implicitHeight + 2 * Theme.tightSpacing
     color: Theme.surface
     // Open, it may reach over what is beside it: an edge of its own.
     border.color: Theme.borderSubtle
@@ -192,8 +214,7 @@ Rectangle {
         onClicked: root.expanded ? root.minimise() : root.open()
     }
 
-    // Given more height than it asks for (a panel sized by its page), the
-    // lines of what is in hand take the room.
+    // Open, the lines of what is in hand take the room the others leave.
     ColumnLayout {
         id: column
         anchors.fill: parent
@@ -258,77 +279,141 @@ Rectangle {
             value: root.total > 0 ? Math.min(1, root.done / root.total) : 0
             indeterminate: root.total <= 0
         }
-        Repeater {
-            model: root.expanded ? root.steps : []
-            delegate: RowLayout {
-                id: stepRow
-                required property var modelData
-                Layout.fillWidth: true
-                spacing: Theme.tightSpacing
-                Label {
-                    text: stepRow.modelData.state === "done" ? "✓" : stepRow.modelData.state === "now" ? "▸" : "·"
-                    font.pointSize: Theme.fontSmall
-                    color: stepRow.modelData.state === "later" ? Theme.textMuted : Theme.accent
-                    Layout.preferredWidth: Theme.scaled(14)
-                    horizontalAlignment: Text.AlignHCenter
+        // The steps, and what is in hand by name: as many lines as there
+        // are, in the room there is. More than fit scroll.
+        Flickable {
+            id: activityView
+            objectName: "passiveProgressActivity"
+            function scrollTo(y) {
+                contentY = Math.max(0, Math.min(y, contentHeight - height));
+            }
+            // The step in hand is kept in view until the person scrolls.
+            property bool scrolledByHand: false
+            onMovementStarted: scrolledByHand = true
+            function followStep() {
+                // activityView is null while the page is torn down.
+                if (!activityView) {
+                    return;
                 }
-                Label {
-                    objectName: "passiveProgressStep"
-                    Layout.fillWidth: true
-                    text: stepRow.modelData.label
-                    elide: Text.ElideRight
-                    font.pointSize: Theme.fontSmall
-                    color: stepRow.modelData.state === "later" ? Theme.textMuted : Theme.text
+                if (!root.expanded) {
+                    scrolledByHand = false;
+                    contentY = 0;
+                    return;
                 }
-                Label {
-                    objectName: "passiveProgressStepCount"
-                    visible: text.length > 0
-                    text: stepRow.modelData.count ?? ""
-                    font.pointSize: Theme.fontSmall
-                    color: Theme.textMuted
+                const row = root.stepNow >= 0 ? stepRows.itemAt(root.stepNow) : null;
+                if (row !== null && height > 0 && !scrolledByHand) {
+                    // As little as shows it.
+                    scrollTo(row.mapToItem(activityLines, 0, row.height).y - height);
                 }
             }
-        }
-        Rectangle {
-            visible: root.expanded
-            Layout.fillWidth: true
-            Layout.topMargin: Theme.tightSpacing
-            implicitHeight: 1
-            color: Theme.borderSubtle
-        }
-        // What is in hand, by name. The room of two lines is kept while
-        // the panel is open, so it does not jump as files come and go.
-        ColumnLayout {
-            objectName: "passiveProgressActivity"
             visible: root.expanded
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: 2 * activityMetrics.height + Theme.tightSpacing
-            spacing: Theme.tightSpacing
-            Repeater {
-                model: root.expanded ? root.activity : []
-                delegate: Label {
-                    required property string modelData
-                    objectName: "passiveProgressActivityLine"
+            clip: true
+            contentWidth: width
+            contentHeight: activityLines.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+            function keepInRange() {
+                scrollTo(contentY);
+                Qt.callLater(activityView.followStep);
+            }
+            onContentHeightChanged: keepInRange()
+            onHeightChanged: keepInRange()
+            ScrollBar.vertical: ScrollBar {
+                id: activityBar
+                policy: activityView.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                onPressedChanged: activityView.scrolledByHand = true
+            }
+            ColumnLayout {
+                id: activityLines
+                width: activityView.width - (activityView.interactive ? activityBar.width + Theme.tightSpacing : 0)
+                spacing: Theme.tightSpacing
+                // A click on the lines closes the panel, as anywhere else on
+                // it; where they all fit it reaches the area underneath.
+                TapHandler {
+                    enabled: activityView.interactive
+                    onTapped: root.minimise()
+                }
+                GridLayout {
                     Layout.fillWidth: true
-                    text: modelData
-                    elide: Text.ElideMiddle
-                    font.pointSize: Theme.fontSmall
-                    color: Theme.text
+                    visible: root.steps.length > 0
+                    columns: root.stepsInARow ? Math.max(1, root.steps.length) : 1
+                    columnSpacing: Theme.rowSpacing
+                    rowSpacing: Theme.tightSpacing
+                    Repeater {
+                        id: stepRows
+                        model: root.expanded ? root.steps : []
+                        delegate: RowLayout {
+                            id: stepRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: Theme.tightSpacing
+                            Label {
+                                text: stepRow.modelData.state === "done" ? "✓" : stepRow.modelData.state === "now" ? "▸" : "·"
+                                font.pointSize: Theme.fontSmall
+                                color: stepRow.modelData.state === "later" ? Theme.textMuted : Theme.accent
+                                Layout.preferredWidth: Theme.scaled(14)
+                                // The marks come from different fonts, of different
+                                // heights: one height for the row all the same.
+                                Layout.preferredHeight: activityMetrics.height
+                                verticalAlignment: Text.AlignVCenter
+                                horizontalAlignment: Text.AlignHCenter
+                            }
+                            Label {
+                                objectName: "passiveProgressStep"
+                                Layout.fillWidth: true
+                                text: stepRow.modelData.label
+                                elide: Text.ElideRight
+                                font.pointSize: Theme.fontSmall
+                                color: stepRow.modelData.state === "later" ? Theme.textMuted : Theme.text
+                            }
+                            Label {
+                                objectName: "passiveProgressStepCount"
+                                visible: text.length > 0
+                                text: stepRow.modelData.count ?? ""
+                                font.pointSize: Theme.fontSmall
+                                color: Theme.textMuted
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    visible: root.expanded
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.tightSpacing
+                    implicitHeight: 1
+                    color: Theme.borderSubtle
+                }
+                Repeater {
+                    model: root.expanded ? root.activity : []
+                    delegate: Label {
+                        required property string modelData
+                        objectName: "passiveProgressActivityLine"
+                        Layout.fillWidth: true
+                        text: modelData
+                        elide: Text.ElideMiddle
+                        font.pointSize: Theme.fontSmall
+                        color: Theme.text
+                    }
                 }
             }
-            Item {
-                Layout.fillHeight: true
-            }
         }
-        Label {
-            objectName: "passiveProgressDetail"
-            visible: root.expanded && root.detail.length > 0
+        // Its line is kept while there is nothing to say, so nothing moves
+        // when there is.
+        Item {
+            visible: root.expanded && root.hasDetail
             Layout.fillWidth: true
-            text: root.detail
-            elide: Text.ElideMiddle
-            font.pointSize: Theme.fontSmall
-            color: Theme.textMuted
+            implicitHeight: activityMetrics.height
+            Label {
+                objectName: "passiveProgressDetail"
+                anchors.fill: parent
+                visible: root.expanded && root.detail.length > 0
+                text: root.detail
+                elide: Text.ElideMiddle
+                font.pointSize: Theme.fontSmall
+                color: Theme.textMuted
+            }
         }
         // The foot: the note, beside the room the Cancel button takes.
         RowLayout {
