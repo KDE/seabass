@@ -68,6 +68,9 @@ struct SaveLoopResult
     // it let the background reads go again; LibraryEditSession only does
     // it after the worker when this is false.
     bool catalogCacheFollowedUp = false;
+    // The save did not finish and may have left something on the stick,
+    // whose note offers the way back (SaveContext::noteStands()).
+    bool unfinished = false;
     std::vector<UndoableBackup> backups;
     // Bytes freed by releasing old automatic backups after this save,
     // which only happens when the stick was below its headroom. Worth

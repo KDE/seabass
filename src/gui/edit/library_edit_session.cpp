@@ -1160,7 +1160,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                         notice(QString(), false);
                     }
                 });
-            result = runSaveLoop(changes, ctx);
+            try {
+                result = runSaveLoop(changes, ctx);
+            } catch (const std::exception &e) {
+                // Nobody knows how far it got: the backups and the note
+                // stay, and with them the undo.
+                result = {};
+                result.error = QString::fromStdString(e.what());
+                result.unfinished = ctx.noteStands();
+                result.backups = ctx.takeBackups();
+            }
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the
             // cache already told (followUpCatalogCache()).
@@ -1276,7 +1285,10 @@ void LibraryEditSession::onSaveFinished()
     // a save in progress with it; one that did not leaves it, so a session
     // opened after the stick comes back can still offer the undo.
     const bool finished = result.error.isEmpty();
-    if (finished) {
+    // Cancelled before its first change: the stick, its note and the last
+    // save's undo are as they were.
+    const bool nothingRun = finished && result.cancelled && result.appliedIds.isEmpty();
+    if (finished && !nothingRun) {
         const std::string backupDir = stickBackupDir();
         if (!backupDir.empty()) {
             infrastructure::backup::clearSaveInProgress(backupDir);
@@ -1288,7 +1300,7 @@ void LibraryEditSession::onSaveFinished()
     const bool madeBackups = !result.backups.empty();
     if (undoRan && finished) {
         m_lastBackups.clear();
-    } else if (!undoRan && m_savingHalf == SaveHalf::Second && (finished || madeBackups)) {
+    } else if (!undoRan && !nothingRun && m_savingHalf == SaveHalf::Second && (finished || madeBackups)) {
         // The second half of one click, in, or failed with its own way
         // back failed too: Undo Last Save takes back the click, so the
         // first half's backups stay, the second's after them. The undo
@@ -1297,7 +1309,7 @@ void LibraryEditSession::onSaveFinished()
         // went back whole kept no backups and leaves the first half's.)
         m_lastBackups.insert(m_lastBackups.end(), std::make_move_iterator(result.backups.begin()),
                              std::make_move_iterator(result.backups.end()));
-    } else if (!undoRan && (finished || madeBackups)) {
+    } else if (!undoRan && !nothingRun && (finished || madeBackups)) {
         // A save refused before it made a backup changed nothing on the
         // stick and leaves the last save's backups -- an adopted
         // interrupted save's among them -- where they were. So does a
@@ -1306,18 +1318,13 @@ void LibraryEditSession::onSaveFinished()
         m_lastBackups = std::move(result.backups);
     }
     // An undo that itself failed keeps the backups it was restoring from,
-    // so it can be tried again. A save that failed with nothing applied
-    // (refused, or every change rolled back) is not an interrupted one.
-    // One whose rollback failed is: it is the only failed save that still
-    // has backups (runSaveLoop()), the stick holds part of it, and they are
-    // the way back, from this session or a later one.
-    if (!finished && result.appliedIds.isEmpty() && !madeBackups) {
-        const std::string backupDir = stickBackupDir();
-        if (!backupDir.empty() && !m_interruptedSave) {
-            infrastructure::backup::clearSaveInProgress(backupDir);
-        }
-    } else {
-        m_interruptedSave = !finished && !m_lastBackups.empty();
+    // so it can be tried again. A save that failed with nothing left on
+    // the stick (refused, or gone back whole) is not an interrupted one,
+    // and leaves an earlier one's as it was: SaveContext put its note back.
+    if (finished && !nothingRun) {
+        m_interruptedSave = false;
+    } else if (!finished && (madeBackups || result.unfinished)) {
+        m_interruptedSave = !m_lastBackups.empty();
     }
     emit canUndoChanged();
 

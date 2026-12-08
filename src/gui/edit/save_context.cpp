@@ -119,24 +119,54 @@ void SaveContext::noteSaveInProgress()
     // they are the older ones, and the session that takes the note up
     // restores the last named first, so the files come back as they were
     // before the click (LibraryEditSession::adoptInterruptedSave()).
-    std::vector<std::string> ids = m_spareOfThisClick;
+    // An undo, always alone, names the records it restores.
+    std::vector<std::string> ids = m_undoRecords.empty() ? m_spareOfThisClick : m_undoRecords;
     for (const UndoableBackup &backup : m_backups) {
         ids.push_back(backup.id.toStdString());
     }
-    const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
     if (ids.empty()) {
         // Every record this save made is gone again, and no earlier half
         // of the same click made any: nothing to undo from, and no note to
         // say otherwise.
-        infrastructure::backup::clearSaveInProgress(backupDir);
+        noteAsBeforeSave();
         return;
     }
+    const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
+    if (!m_noteBefore) {
+        m_noteBefore = infrastructure::backup::interruptedSaveRecords(backupDir);
+    }
+    m_noteStands = true;
     if (!infrastructure::backup::noteSaveInProgress(backupDir, ids)) {
         // The backup itself is there; only the way back after an
         // interruption is not. Said, not a reason to refuse the save.
         log().record("could not note the save in progress in " + backupDir
                      + "; if this save is interrupted, undo it from Manage Backups");
     }
+}
+
+void SaveContext::noteUndoInProgress(std::vector<std::string> recordIds)
+{
+    m_undoRecords = std::move(recordIds);
+    if (hasStick()) {
+        noteSaveInProgress();
+    }
+}
+
+void SaveContext::noteAsBeforeSave()
+{
+    m_undoRecords.clear();
+    m_noteStands = false;
+    if (!m_noteBefore) {
+        return;  // this save never wrote it
+    }
+    const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
+    if (m_noteBefore->empty()) {
+        infrastructure::backup::clearSaveInProgress(backupDir);
+    } else if (!infrastructure::backup::noteSaveInProgress(backupDir, *m_noteBefore)) {
+        log().record("could not note the earlier interrupted save in " + backupDir
+                     + " again; undo it from Manage Backups");
+    }
+    m_noteBefore.reset();
 }
 
 application::BackupStore &SaveContext::backupStore()

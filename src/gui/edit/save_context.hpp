@@ -116,6 +116,14 @@ public:
     // Rewrites the stick's note of the records this save has made; see
     // infrastructure/backup/interrupted_save.hpp.
     void noteSaveInProgress();
+    // Undo Last Save, before it writes: the records it restores go into
+    // that note, so an undo that never finishes is offered again.
+    void noteUndoInProgress(std::vector<std::string> recordIds);
+    // The save wrote nothing, or went back whole: the note is again what
+    // it was before, an earlier interrupted save's or none.
+    void noteAsBeforeSave();
+    // The note names this save: it may have left something on the stick.
+    bool noteStands() const { return m_noteStands; }
 
     application::OperationLog &log();
     application::BackupStore &backupStore();
@@ -704,6 +712,10 @@ private:
     // A scratch copy (a redirectWrites() target) or one of its sidecars.
     bool isScratchCopy(const std::string &file) const;
     bool m_saveFailed = false;
+    std::vector<std::string> m_undoRecords;
+    // The note's records when this save first wrote it.
+    std::optional<std::vector<std::string>> m_noteBefore;
+    bool m_noteStands = false;
     bool m_puttingBack = false;
     // The .seabass-stale files setAsideMixedSidecars() made in this save,
     // removed again once rollBackSave() has put everything back.

@@ -699,7 +699,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // on a stick too full to save to: a complete record, taking
             // the space the save had just been refused for.
             ctx.discardBackupsTakenThisSave();
+            ctx.noteAsBeforeSave();
         }
+    } else if (result.cancelled && result.appliedIds.isEmpty()) {
+        ctx.noteAsBeforeSave();  // nothing was written
     }
     // Only after the whole batch went through, and only if the stick is
     // actually tight. On a failure or a cancel the backups are the thing
@@ -720,6 +723,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     }
     ctx.progress().tick(total);
     ctx.progress().finish();
+    result.unfinished = !result.error.isEmpty() && ctx.noteStands();
     result.backups = ctx.takeBackups();
     return result;
 }

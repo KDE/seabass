@@ -25,14 +25,16 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <functional>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -263,6 +265,50 @@ public:
 
 private:
     std::function<void()> m_after;
+};
+
+// A change of one file, backed up first, that writes it and then fails.
+class FailingChange : public seabass::gui::PendingChange
+{
+public:
+    FailingChange(fs::path file, std::function<void()> write, bool fails = true)
+        : m_file(std::move(file)), m_write(std::move(write)), m_fails(fails)
+    {
+    }
+    QString id() const override { return QStringLiteral("test:fail"); }
+    QString description() const override { return QStringLiteral("a change that fails"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        return {{seabass::pathToUtf8(m_file), "failing-test"}};
+    }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        m_write();
+        return m_fails ? seabass::gui::ChangeOutcome::failure(QStringLiteral("refused on purpose"))
+                       : seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    fs::path m_file;
+    std::function<void()> m_write;
+    bool m_fails;
+};
+
+// Throws where the save loop does not expect it.
+class ThrowingChange : public seabass::gui::PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:throw"); }
+    QString description() const override { return QStringLiteral("a change that throws"); }
+    QString subject() const override { throw std::runtime_error("thrown on purpose"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::success();
+    }
 };
 
 std::unique_ptr<FileLibraryEditLockStore> lockStoreIn(const fs::path &dir,
@@ -1703,6 +1749,94 @@ int main(int argc, char **argv)
         fs::remove_all(stick, ec);
         std::cout << "case 28 (an interrupted second half: the note names both halves, a later session undoes the "
                      "click) OK\n";
+    }
+
+    // Case 29: after a save that failed, Seabass started again offers Undo
+    // Last Save only when the stick could not be put back (#271). A folder
+    // in the file's place keeps it from going back.
+    for (const bool goesBack : {true, false}) {
+        const fs::path stick = scratch / (goesBack ? "stick-back" : "stick-stuck");
+        const fs::path file = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "before";
+        {
+            EditSessionRegistry registry(lockStoreIn(locks));
+            LibraryEditSession *session = registry.openSession(QStringLiteral("lib-l"), QStringLiteral("L"), pioneer);
+            assert(session->stage(std::make_unique<FailingChange>(file, [&file, goesBack]() {
+                if (goesBack) {
+                    std::ofstream(file, std::ios::binary) << "after";
+                } else {
+                    fs::remove(file);
+                    fs::create_directories(file / "in the way");
+                }
+            })));
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            assert(finished.wait(20000));
+            const QVariantMap summary = finished.takeFirst().at(0).toMap();
+            std::cerr << "  the save reported: " << summary.value("error").toString().toStdString() << "\n";
+            assert(summary.value("error").toString().contains(QLatin1String("refused on purpose")));
+            assert(summary.value("rolledBack").toBool() == goesBack);
+            assert(session->canUndo() == !goesBack && session->interruptedSave() == !goesBack);
+        }
+        EditSessionRegistry next(lockStoreIn(locks));
+        LibraryEditSession *again = next.openSession(QStringLiteral("lib-l"), QStringLiteral("L"), pioneer);
+        assert(again->canUndo() == !goesBack && again->interruptedSave() == !goesBack);
+        if (!goesBack) {
+            fs::remove_all(file);
+            std::ofstream(file, std::ios::binary) << "half";
+            // A second save that fails and goes back whole leaves the
+            // first one's undo on offer, here and next time.
+            assert(again->stage(std::make_unique<FailingChange>(
+                file, [&file]() { std::ofstream(file, std::ios::binary) << "after"; })));
+            {
+                QSignalSpy finished(again, &LibraryEditSession::saveFinished);
+                again->save();
+                assert(finished.wait(20000));
+                assert(finished.takeFirst().at(0).toMap().value("rolledBack").toBool());
+            }
+            assert(again->canUndo() && again->interruptedSave());
+            again->discard();
+            EditSessionRegistry third(lockStoreIn(locks));
+            assert(third.openSession(QStringLiteral("lib-l"), QStringLiteral("L"), pioneer)->canUndo());
+            QSignalSpy undone(again, &LibraryEditSession::saveFinished);
+            again->undoLastSave();
+            assert(undone.wait(20000));
+            assert(undone.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+            assert(!again->canUndo() && !again->interruptedSave());
+        }
+        std::ifstream in(file, std::ios::binary);
+        assert(std::string(std::istreambuf_iterator<char>(in), {}) == "before");
+    }
+    std::cout << "case 29 (a save that could not go back is offered for undo next time, one that did is not) OK\n";
+
+    // Case 30: an exception out of the save loop, with a change written:
+    // the undo is offered, here and next time.
+    {
+        const fs::path stick = scratch / "stick-thrown";
+        const fs::path file = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "before";
+        EditSessionRegistry registry(lockStoreIn(locks));
+        LibraryEditSession *session = registry.openSession(QStringLiteral("lib-t"), QStringLiteral("T"), pioneer);
+        assert(session->stage(std::make_unique<FailingChange>(
+            file, [&file]() { std::ofstream(file, std::ios::binary) << "after"; }, false)));
+        assert(session->stage(std::make_unique<ThrowingChange>()));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(finished.wait(20000));
+        assert(finished.takeFirst().at(0).toMap().value("error").toString().contains(QLatin1String("thrown on purpose")));
+        assert(session->canUndo() && session->interruptedSave());
+        EditSessionRegistry next(lockStoreIn(locks));
+        assert(next.openSession(QStringLiteral("lib-t"), QStringLiteral("T"), pioneer)->canUndo());
+        session->discard();
+        session->undoLastSave();
+        assert(finished.wait(20000));
+        std::ifstream in(file, std::ios::binary);
+        assert(std::string(std::istreambuf_iterator<char>(in), {}) == "before");
+        std::cout << "case 30 (an exception out of the save loop keeps the undo) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

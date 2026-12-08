@@ -92,6 +92,15 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         }
     }
 
+    // Closed or pulled halfway, this undo is offered again (#271).
+    {
+        std::vector<std::string> ids;
+        for (const UndoableBackup &backup : m_backups) {
+            ids.push_back(backup.id.toStdString());
+        }
+        ctx.noteUndoInProgress(std::move(ids));
+    }
+
     int restored = 0;
     for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {
         infrastructure::backup::FilesystemBackupStore store(it->backupDir.toStdString());
@@ -99,7 +108,16 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         // that save) restores what it had recorded before it; said in the
         // stick's log, whichever way the restore goes.
         store.setArchiveRepairLog([&ctx](const std::string &note) { ctx.log().record("undo: " + note); });
-        if (!store.restore(it->id.toStdString())) {
+        const bool ok = store.restore(it->id.toStdString());
+        // The files this restore moved (#103) go back if a later restore
+        // of this undo fails, or the save does: an undo is all or nothing
+        // for moves as for files. Their notes are in the restore's own
+        // pre-restore record, so none is written here. After a restore
+        // that failed, the ones it could not move back itself.
+        for (const auto &moved : store.lastRestoreMoves()) {
+            ctx.noteMovedForRollback(moved.from, moved.to, moved.sizeBytes);
+        }
+        if (!ok) {
             // The pre-restore copies of the records that did go through
             // stay: the save loop rolls those files back next, and if that
             // fails too the copies are the only record of what was there.
@@ -116,13 +134,6 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                     .arg(it->id, QString::fromStdString(store.lastRestoreError()),
                          store.lastRestoreLeftFilesMoved() ? QString()
                                                            : QStringLiteral(" Nothing it had restored was kept.")));
-        }
-        // The files this restore moved (#103) go back if a later restore
-        // of this undo fails, or the save does: an undo is all or nothing
-        // for moves as for files. Their notes are in the restore's own
-        // pre-restore record, so none is written here.
-        for (const auto &moved : store.lastRestoreMoves()) {
-            ctx.noteMovedForRollback(moved.from, moved.to, moved.sizeBytes);
         }
         restored++;
     }

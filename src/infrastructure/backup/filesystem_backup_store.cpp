@@ -1505,6 +1505,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
                     return !backEc;
                 })) {
                 stuck.push_back(pathToUtf8((*it)->from) + " (" + backEc.message() + ")");
+                // For the caller's own rollback, which tries again.
+                m_lastRestoreMoves.push_back({pathToUtf8((*it)->to), pathToUtf8((*it)->from), (*it)->sizeBytes});
             }
         }
         if (!stuck.empty()) {
