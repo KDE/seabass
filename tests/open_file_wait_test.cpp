@@ -492,7 +492,7 @@ int main(int argc, char **argv)
         const fs::path files[] = {db, pioneer / "rekordbox" / "export.pdb", engine / "Database2" / "exportLibrary.db", anlz};
         for (const fs::path &file : files) {
             const std::string name = pathToUtf8(file);
-            const std::string label = file.filename().string();
+            const std::string label = pathToUtf8(file.filename());
             const auto replaceFile = [&] {
                 return std::make_unique<ScriptedChange>("test:no-share", name, [name] {
                     return infrastructure::writeFileDurablyAtomic(name, "after")
