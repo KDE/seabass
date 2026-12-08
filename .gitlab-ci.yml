@@ -1306,6 +1306,14 @@ linux:package:
     - cp ffmpeg-static/prefix/ffmpeg-COPYING.LGPLv2.1 "stage/$name/lib/ffmpeg-COPYING.LGPLv2.1.txt"
     - patchelf --set-rpath '$ORIGIN/../lib' "stage/$name/bin/seabass" "stage/$name/bin/seabass-cli"
     - patchelf --print-rpath "stage/$name/bin/seabass"
+    # The menu entry and the icon, laid out so that copying bin, lib and
+    # share into ~/.local installs them: a Wayland desktop shows a grey
+    # default icon for a window whose desktop file it cannot find.
+    - install -D -m 644 -t "stage/$name/share/applications" src/gui/org.kde.seabass.desktop
+    - |
+      for png in src/gui/linux/hicolor/*.png; do
+        install -D -m 644 "$png" "stage/$name/share/icons/hicolor/$(basename "$png" .png)/apps/org.kde.seabass.png"
+      done
     - |
       # The line ends below are \\ because this heredoc is unquoted (the
       # $ variables must expand), and a single backslash before a newline
@@ -1330,6 +1338,9 @@ linux:package:
              qml6-module-qtqml-workerscript qml6-module-qtmultimedia \\
              qml6-module-qtquick-shapes qml6-module-qtcore \\
              libsqlcipher2 libsqlite3-0 zlib1g
+
+      For a menu entry and the Seabass icon: cp -r bin lib share ~/.local/
+      and log in again.
 
       Another distribution's Qt can refuse to run it: openSUSE's says
       "version \`Qt_6_PRIVATE_API' not found". The AppImage brings its own.
