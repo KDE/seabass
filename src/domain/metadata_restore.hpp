@@ -182,22 +182,30 @@ struct MetadataRestoreProposal
     // The whole list a library gets, the one place it is made: `cues`, with
     // the DJ's answer on padsThatDiffer(), and every cue the library has now
     // that the backup has no cue for; for Engine the backup's `engineCues`
-    // where there is room. A restore never takes away a cue but for the
-    // backup's on that pad, or by that answer (#280, #282).
+    // where there is room. A restore never takes away, moves or shortens a
+    // cue but for the backup's on that pad, which cuesReplaced() tells of, or
+    // by that answer (#280, #282). From Engine only with rekordbox's same one.
     std::vector<CuePoint> cuesFor(const std::string &format, const std::string &sourceId = {}) const;
     // Whether the offer is for `row` and changes it.
     bool takesCues(const CatalogRowRef &row) const;
     // The cues `row` has, without strays, on the timeline of `cues`.
     std::vector<CuePoint> cuesNow(const CatalogRowRef &row) const;
+    // Whether DeviceLibrary or OneLibrary has `cue` now, at that very place.
+    bool rekordboxHas(const CuePoint &cue) const;
+    // The cues this takes away, in the library that loses the most; not
+    // those on a pad still in question.
+    std::vector<CuePoint> cuesReplaced() const;
 
     // A pad that Engine, on the stick or else in the backup, has elsewhere
     // than the backup's `cues`, where nothing says that rekordbox went along
-    // (#282). Seabass never picks: no cues are written until `answer`.
+    // (#282). Seabass never picks: no cues are written until `answer`. The
+    // two places are the choice: one goes to every library, and only
+    // `engine` leaves Engine for it.
     struct PadDifference
     {
-        CuePoint backup;
+        CuePoint rekordbox;  // what rekordbox has there now, else the backup's
         CuePoint engine;
-        bool fromRekordbox = false;  // `backup` is known to be rekordbox's
+        bool fromRekordbox = false;  // `rekordbox` is known to be rekordbox's
     };
     std::vector<PadDifference> padsThatDiffer() const;
     bool padsOpen() const;

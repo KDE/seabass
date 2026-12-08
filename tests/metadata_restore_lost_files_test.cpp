@@ -792,7 +792,9 @@ void originsAfterPuttingBack(bool datOnly)
     c.controller->stage(c.rowOf(lost));
     // Engine has pad 1 where it was first.
     check(!c.model->isMetadataStaged(c.indexOf(lost)), at + ": no cues without an answer (#282)");
-    c.controller->answerPads(c.rowOf(lost), false);
+    // rekordbox's is what it has now: only Engine's moves the cue there.
+    c.controller->answerPads(c.rowOf(lost), datOnly);
+    const double answer = datOnly ? first : first + 2000.0;
     check(c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)), at + ": both ticked");
     c.save();
     bool moved = false;
@@ -800,25 +802,25 @@ void originsAfterPuttingBack(bool datOnly)
     for (auto &track : tracksOf(c.root)) {
         for (auto &ref : track.catalogRows) {
             if (track.filePath == lost.file && ref.format == Rekordbox) {
-                moved = hotCue(ref.cues) != ref.cues.end() && std::abs(hotCue(ref.cues)->positionMs - first - 2000.0) < 2.0;
+                moved = hotCue(ref.cues) != ref.cues.end() && std::abs(hotCue(ref.cues)->positionMs - answer) < 2.0;
                 row = track;
             }
         }
     }
-    check(moved, at + ": the cue is where the backup has it");
+    check(moved, at + ": the cue is where the answer has it");
     row.format = Rekordbox;
     const auto record = local::StickCueOriginsStore(c.root).find(local::cueOriginsKeyOf(pathToUtf8(c.root / "PIONEER"), row));
     int fromTheDjs = 0;
     for (const auto &line : record.record.cues) {
         if (datOnly && line.library != Engine && std::abs(line.origin.positionMs - first - 5000.0) < 2.0
-            && std::abs(line.lastMs - first - 2000.0) < 2.0) {
+            && std::abs(line.lastMs - answer) < 2.0) {
             ++fromTheDjs;
             continue;
         }
         check(line.library == Engine, at + ": no line of a place the stick did not have: " + line.library + " "
                                           + std::to_string(line.origin.positionMs));
     }
-    check(fromTheDjs == (datOnly ? 1 : 0), at + ": one line, from the DJ's place to the backup's");
+    check(fromTheDjs == (datOnly ? 1 : 0), at + ": one line, from the DJ's place to the answer's");
 }
 
 void noOriginsFromFilesPutBack()

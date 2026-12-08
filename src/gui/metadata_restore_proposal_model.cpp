@@ -145,12 +145,12 @@ QString padsNote(const MetadataRestoreProposal &proposal)
     for (const auto &pad : proposal.padsThatDiffer()) {
         // As many decimals as it takes to tell the two apart.
         int decimals = 0;
-        while (decimals < 2 && cuePlaceText(pad.backup, decimals) == cuePlaceText(pad.engine, decimals)) {
+        while (decimals < 2 && cuePlaceText(pad.rekordbox, decimals) == cuePlaceText(pad.engine, decimals)) {
             ++decimals;
         }
         pads << QStringLiteral("Pad %1: %2 in %3, %4 in Engine.")
-                    .arg(pad.backup.hotCueNumber)
-                    .arg(cuePlaceText(pad.backup, decimals), pad.fromRekordbox ? QStringLiteral("rekordbox") : QStringLiteral("the backup"),
+                    .arg(pad.rekordbox.hotCueNumber)
+                    .arg(cuePlaceText(pad.rekordbox, decimals), pad.fromRekordbox ? QStringLiteral("rekordbox") : QStringLiteral("the backup"),
                          cuePlaceText(pad.engine, decimals));
     }
     return pads.join(QLatin1Char(' '));
@@ -205,15 +205,18 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     }
     const bool commentHasSomewhereToGo = !commentCatalogs.isEmpty();
 
+    const std::vector<domain::CuePoint> replaced = cuesGo ? proposal.cuesReplaced() : std::vector<domain::CuePoint>{};
     QStringList what;
     if (cuesGo) {
         const int count = proposal.cuesWritten();
         const QString cues = count == 1 ? QStringLiteral("1 cue") : QStringLiteral("%1 cues").arg(count);
-        if (proposal.cuesConflict && proposal.cuesOnlyTo.empty()) {
-            const int current = static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size());
-            what << QStringLiteral("%1, replacing the %2 the track has now").arg(cues).arg(current);
-        } else {
+        const int current = static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size());
+        if (replaced.empty()) {
             what << cues;
+        } else if (static_cast<int>(replaced.size()) >= current) {
+            what << QStringLiteral("%1, replacing the %2 the track has now").arg(cues).arg(replaced.size());
+        } else {
+            what << QStringLiteral("%1, replacing %2 of the %3 the track has now").arg(cues).arg(replaced.size()).arg(current);
         }
     }
     if (proposal.ratingOffered && proposal.rating) {
@@ -239,9 +242,13 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
                    .join(QLatin1Char(' '))
                    .trimmed();
     }
-    if (const int replaced = cuesGo ? proposal.startCuesReplaced() : 0; replaced > 0) {
-        text += replaced == 1 ? QStringLiteral(" One of them goes over a cue in the track's first second.")
-                              : QStringLiteral(" %1 of them go over cues in the track's first second.").arg(replaced);
+    if (const auto loops = std::count_if(replaced.begin(), replaced.end(), [](const domain::CuePoint &cue) { return cue.isLoop; }); loops > 0) {
+        text += loops == 1 ? QStringLiteral(" One of the cues replaced is a loop.")
+                           : QStringLiteral(" %1 of the cues replaced are loops.").arg(loops);
+    }
+    if (const int over = cuesGo ? proposal.startCuesReplaced() : 0; over > 0) {
+        text += over == 1 ? QStringLiteral(" One of them goes over a cue in the track's first second.")
+                              : QStringLiteral(" %1 of them go over cues in the track's first second.").arg(over);
     }
     if (cuesGo && proposal.replacesUnreadCues(withAnalysis)) {
         text += QStringLiteral(" One of its cue lists on the stick could not be read. Cues added to that one after the "
@@ -286,6 +293,7 @@ QHash<int, QByteArray> RestoreProposalListModel::roleNames() const
         {DurationTextRole, "durationText"},
         {CueCountRole, "cueCount"},
         {CuesAddedRole, "cuesAdded"},
+        {CuesReplacedRole, "cuesReplaced"},
         {CueSummaryRole, "cueSummary"},
         {FillsAGapRole, "fillsAGap"},
         {ConflictRole, "conflict"},
@@ -347,6 +355,8 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
         return proposal.cuesWritten();
     case CuesAddedRole:
         return proposal.cuesAdded();
+    case CuesReplacedRole:
+        return static_cast<int>(proposal.cuesReplaced().size());
     case FillsAGapRole:
         return proposal.cuesFillAGap;
     case ConflictRole:

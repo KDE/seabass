@@ -238,6 +238,9 @@ TestCase {
         verify(rekordbox.visible && engine.visible);
         verify(!rekordbox.highlighted && !engine.highlighted, "nothing is chosen beforehand");
         compare(engine.text, "Use Engine's");
+        const places = findChild(asked, "rowNote");
+        verify(places.visible && places.text.indexOf("in Engine") > 0, "the two places show without opening the row");
+        verify(!findChild(other, "rowNote").visible);
         mouseClick(engine);
         tryVerify(() => engine.highlighted && !rekordbox.highlighted);
         compare(page.controller.padQuestions, 0);

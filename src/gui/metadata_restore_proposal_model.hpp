@@ -42,6 +42,7 @@ public:
         DurationTextRole,
         CueCountRole,      // how many cues the write would leave on the track
         CuesAddedRole,     // how many of those are new
+        CuesReplacedRole,  // how many cues the track has now they replace
         CueSummaryRole,    // every offered cue on a line, for the badge's tooltip
         FillsAGapRole,     // the track has no cues at all today
         ConflictRole,      // the track has cues and they differ

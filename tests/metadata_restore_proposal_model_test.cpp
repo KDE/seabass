@@ -69,10 +69,19 @@ int main(int argc, char **argv)
     first.cuesOffered = true;
     first.cuesConflict = true;
     first.cues.resize(3);
-    first.stickTrack.cues.resize(2);
+    for (int pad = 1; pad <= 3; ++pad) {
+        first.cues[pad - 1].kind = seabass::domain::CuePoint::Kind::Hot;
+        first.cues[pad - 1].hotCueNumber = pad;
+        first.cues[pad - 1].positionMs = 60000.0;
+    }
+    first.cuesToleranceMs = 10.0;
+    first.storedAt = 2000;
+    first.stickModifiedAt = 1000;
+    first.stickTrack.cues = {first.cues[0], first.cues[1]};
     for (auto &cue : first.stickTrack.cues) {
         cue.positionMs = 30000.0;  // in the first second they would stay
     }
+    first.stickTrack.catalogRows[0].cues = first.stickTrack.catalogRows[1].cues = first.stickTrack.cues;
     first.ratingOffered = true;
     first.rating = 4;
     MetadataRestoreProposal copy = proposal("7", "Major Tom (copy).mp3", {"engine"});

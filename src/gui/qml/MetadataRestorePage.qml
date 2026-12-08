@@ -583,6 +583,7 @@ Page {
                 required property bool offersMetadata
                 required property bool tickable
                 required property string padsNote
+                required property int cuesReplaced
                 required property string padsFrom
                 required property string padsAnswer
 
@@ -640,19 +641,23 @@ Page {
                 // the track but what a restore would leave on it, and
                 // the two are different numbers whenever it replaces
                 // rather than fills.
-                cueBadgeLabel: proposalRow.conflict
-                    ? "replaces " + (proposalRow.cueCount - proposalRow.cuesAdded)
-                    : proposalRow.cuesAdded + (proposalRow.cuesAdded === 1 ? " cue" : " cues")
-                cueBadgeColor: proposalRow.conflict ? Theme.warnIcon : Theme.good
+                readonly property int cuesNew: proposalRow.cuesAdded > 0 ? proposalRow.cuesAdded : proposalRow.cueCount
+                cueBadgeLabel: proposalRow.cuesReplaced > 0
+                    ? "replaces " + proposalRow.cuesReplaced
+                    : proposalRow.cuesNew + (proposalRow.cuesNew === 1 ? " cue" : " cues")
+                cueBadgeColor: proposalRow.cuesReplaced > 0 ? Theme.warnIcon : Theme.good
                 // Only when the cues are actually on offer. A conflict
                 // the stored copy lost still reaches this list whenever
                 // the rating or comment is offered, and the row used to
                 // promise a cue replacement that was never going to
                 // happen -- with no badge beside it to contradict the
                 // claim, because an unoffered cue set has no count.
-                detailNote: [proposalRow.padsNote, proposalRow.cuesNote, proposalRow.analysisNote].filter(s => s.length > 0).join(" ")
+                rowNote: proposalRow.padsNote
+                detailNote: [proposalRow.cuesNote, proposalRow.analysisNote].filter(s => s.length > 0).join(" ")
                 readonly property string cuesNote: proposalRow.conflict && proposalRow.cuesOffered
-                    ? "This track has cues of its own. Restoring replaces them with the stored ones."
+                    ? (proposalRow.cuesReplaced > 0
+                        ? "This track has cues of its own. Restoring replaces " + proposalRow.cuesReplaced + " of them with the stored ones."
+                        : (proposalRow.padsNote.length > 0 ? "" : "The cues this track has now stay."))
                     : (proposalRow.conflict
                         ? "This track's own cues are staying: the stored ones did not beat them."
                         : (proposalRow.fillsAGap ? "This track has no cues on the stick at all." : ""))

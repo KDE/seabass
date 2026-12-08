@@ -107,6 +107,9 @@ Rectangle {
     // An extra line at the top of the detail, for whatever the page
     // needs to say about this particular row.
     property string detailNote: ""
+    // A line under the row that shows without opening it: what its buttons
+    // choose between.
+    property string rowNote: ""
     // What backing this row up would put in the store, in words. Empty
     // on a row that is not an offer (the store's own browse list).
     property string storesSummary: ""
@@ -435,6 +438,17 @@ Rectangle {
                 id: actionRow
                 spacing: Theme.tightSpacing
             }
+        }
+
+        Label {
+            objectName: "rowNote"
+            Layout.fillWidth: true
+            Layout.leftMargin: delegate.contentInset
+            visible: delegate.rowNote.length > 0
+            text: delegate.rowNote
+            color: Theme.textMuted
+            font.pointSize: Theme.fontSmall
+            wrapMode: Text.WordWrap
         }
 
         // ---- the expanded half -------------------------------------
