@@ -160,9 +160,21 @@ bool backupMatchesCopy(const std::map<std::string, std::string> &databaseFingerp
     return fingerprint && domain::matchFingerprints(*stored, *fingerprint) != domain::FingerprintMatch::Different;
 }
 
-bool backupIsCurrent(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
+// One that was cancelled and kept, or lacks files, was written last without
+// holding the newest library: never up to date, and never newer than a stick.
+bool isComplete(const StickBackupDescription &backup)
+{
+    return backup.status == infrastructure::stick_backup::BackupStatus::Complete;
+}
+
+bool holdsThisLibrary(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
 {
     return backupMatchesCopy(input.liveDatabaseFingerprints, input.restoredDatabases, input.liveFingerprint, backup);
+}
+
+bool backupIsCurrent(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
+{
+    return isComplete(backup) && holdsThisLibrary(input, backup);
 }
 
 // Two sticks hold the same copy when their database sets carry the same
@@ -329,7 +341,10 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
     if (backupIsCurrent(input, *candidate.backup)) {
         advice.state = StickBackupAdvice::State::Current;
         advice.detail = "Backup is up to date.";
-    } else if (newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix)) {
+    } else if (holdsThisLibrary(input, *candidate.backup)) {
+        advice.state = StickBackupAdvice::State::Outdated;
+        advice.detail = "The last backup of this library is not complete.";
+    } else if (isComplete(*candidate.backup) && newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix)) {
         advice.state = StickBackupAdvice::State::BehindBackup;
         advice.detail = "The backup holds a newer copy of this library than the stick.";
     } else {
