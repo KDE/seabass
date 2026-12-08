@@ -108,6 +108,27 @@ std::string readWholeFile(const fs::path &path)
     return ss.str();
 }
 
+// All of `path`, for a backup. Throws when it cannot be read to its end:
+// stored empty or cut short, it would be written over the good file by the
+// undo.
+std::string readForBackup(const fs::path &path)
+{
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(path, ec);
+    std::string contents;
+    bool read = false;
+    if (!ec) {
+        std::ifstream in(path, std::ios::binary);
+        contents.resize(static_cast<std::size_t>(size));
+        in.read(contents.data(), static_cast<std::streamsize>(size));
+        read = in.is_open() && !in.bad() && static_cast<std::uintmax_t>(in.gcount()) == size;
+    }
+    if (!read) {
+        throw std::runtime_error("could not read " + pathToUtf8(path) + " to back it up");
+    }
+    return contents;
+}
+
 // The manifest: a "MANIFEST-VERSION" line, an "ORIGIN" line, then one
 // "<entry name inside backup.zip>\t<original path>" line per file.
 //
@@ -693,7 +714,7 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             if (entryName.empty()) {
                 continue;
             }
-            const std::string contents = readWholeFile(source);
+            const std::string contents = readForBackup(source);
             std::int64_t mtime = 0;
             if (auto stamp = fs::last_write_time(source, ec); !ec) {
                 // fs::file_time_type's epoch is unspecified pre-C++20 and,
