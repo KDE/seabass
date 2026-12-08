@@ -555,6 +555,59 @@ void everySetIsOfOneRun()
     }
 }
 
+// A first backup too: an overlay restore would put a log without its database
+// beside the database the stick has.
+void firstBackupHasNoLogAlone()
+{
+    const std::string one = "PIONEER/rekordbox/exportLibrary.db";
+    for (const std::string log : {"-wal", "-journal"}) {
+        for (const std::string how : {"finished", "kept", "pulled"}) {
+            Fixture f;
+            writeFile(f.stick / one, std::string(4'000, 'o'));
+            writeFile(f.stick / (one + log), std::string(400, 'l'));
+            // A log that is alone on the stick as well is a file like any other.
+            writeFile(f.stick / ("Contents/alone.db" + log), "alone");
+            const Files now = filesIn(f.stick);
+            f.options.readLimitForTesting = [&one](const std::string &file) {
+                return file == one ? std::optional<std::uint64_t>(10) : std::nullopt;
+            };
+            CancellationToken cancel;
+            f.options.cancel = cancel;
+            f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
+            f.options.onProgress = [&](const BackupProgress &progress) {
+                if (progress.phase != BackupProgress::Phase::Database || !fs::exists(f.stick)) {
+                    return;
+                }
+                if (how == "kept") {
+                    cancel.cancel();
+                } else if (how == "pulled") {
+                    fs::rename(f.stick, f.root / "pulled");
+                }
+            };
+            BackupStickOutcome outcome = BackupStick::execute(f.options);
+            if (outcome.pending) {
+                outcome.pending->keep();
+                outcome.pending.reset();
+            }
+            if (how == "pulled") {
+                fs::rename(f.root / "pulled", f.stick);
+            }
+            const std::string what = "a first backup, " + how + ", exportLibrary.db not read: ";
+            const Files held = f.restored();
+            expect(held.count(one) == 0 && held.count(one + log) == 0, what + "its " + log + " is left out");
+            expect(held.count("Contents/a.mp3") == 1 && held.count("Contents/alone.db" + log) == 1
+                       && manifestOf(f.archive).status != BackupStatus::Complete
+                       && BackupStick::verify(f.archive, CancellationToken::none()).ok,
+                   what + "the rest is in it, and it verifies");
+            f.options.readLimitForTesting = {};
+            f.options.onProgress = {};
+            f.options.cancel = CancellationToken();
+            expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
+                   what + "the next run completes it");
+        }
+    }
+}
+
 void cloneSaysWhy()
 {
     for (const bool pulled : {true, false}) {
@@ -646,6 +699,7 @@ int main()
     oneFileNotRead();
     databaseAndItsLogStayTogether();
     everySetIsOfOneRun();
+    firstBackupHasNoLogAlone();
     cloneSaysWhy();
     writingFails();
     if (failures > 0) {

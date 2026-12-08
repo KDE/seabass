@@ -380,8 +380,8 @@ public:
             return false;
         }
         // Renamed in upper and lower case, or in how an accent is stored: the
-        // old name stays for now, and a restore to FAT cannot have both. Nor below such a folder, or
-        // below one that was a file.
+        // old name stays for now, and a restore to FAT cannot have both. Nor
+        // below such a folder, or below one that was a file.
         if (m_removed.count(normalizedPathKey(path)) != 0) {
             return false;
         }
@@ -727,6 +727,7 @@ struct PendingBackup::Impl
     bool keepOldLibrary(BackupStickOutcome &outcome)
     {
         if (!opened.manifest) {
+            leaveOutLogsAlone(outcome);
             return true;
         }
         if (keepFiles == 0) {
@@ -750,6 +751,26 @@ struct PendingBackup::Impl
         outcome.removed = 0;
         outcome.carried = opened.manifest->rows.size();
         return true;
+    }
+
+    // For a first backup: a log whose database was not read is left out.
+    // Restored onto a stick that has the database, it would be applied to it.
+    // An update keeps the two together anyway (keepOldCopies).
+    std::set<std::string> databasesOnStick;
+    void leaveOutLogsAlone(BackupStickOutcome &outcome)
+    {
+        std::set<std::string> have;
+        for (const ManifestRow &row : manifest.rows) {
+            have.insert(row.path);
+        }
+        std::set<std::string> forgotten;
+        std::erase_if(manifest.rows, [&](const ManifestRow &row) {
+            const std::optional<std::string> set = dbSetOf(row.path);
+            return row.kind == ManifestRow::Kind::File && set && have.count(*set) == 0 && databasesOnStick.count(*set) != 0
+                && forgotten.insert(row.path).second;
+        });
+        updater->forgetEntries(forgotten);
+        std::erase_if(outcome.salvaged, [&forgotten](const SalvagedFile &file) { return forgotten.count(file.path) != 0; });
     }
 
     void keepOldCopies(const RunPlan &plan, BackupStickOutcome &outcome, bool damagedStick)
@@ -1193,6 +1214,12 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         return outcome;
     }
 
+    for (const TreeEntry &entry : plan.walk.entries) {
+        if (!entry.isDirectory && dbSetOf(entry.relativePath) == entry.relativePath) {
+            impl->databasesOnStick.insert(entry.relativePath);
+        }
+    }
+
     // Carried entries and their manifest rows come straight from the
     // previous generation.
     std::vector<CentralEntry> carriedEntries;
@@ -1594,9 +1621,13 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // A run that finished, and could not read every changed file: those keep
     // the copy from the last backup. A database does with its log, by name, so
     // that the two are always of one run.
-    if (opened.manifest && !gone && !conflict) {
+    if (!opened.manifest || (!gone && !conflict)) {
         try {
-            impl->keepOldCopies(plan, outcome, options.sourceReadOnly);
+            if (opened.manifest) {
+                impl->keepOldCopies(plan, outcome, options.sourceReadOnly);
+            } else {
+                impl->leaveOutLogsAlone(outcome);
+            }
         } catch (const std::exception &e) {
             return impl->rollBack(e);
         }
