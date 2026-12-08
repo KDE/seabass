@@ -44,6 +44,8 @@ struct BackupProgress
 // Tests: stands in for each short sleep while a run waits to ask again
 // which stick is there. Unset in the app.
 extern std::function<void()> stickWaitForTesting;
+// For tests: called when a preview has opened the archive, before its journal.
+extern std::function<void()> archiveOpenedForTesting;
 
 struct BackupStickOptions
 {
