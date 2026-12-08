@@ -213,10 +213,14 @@ int main()
         exec(writer, "CREATE TABLE t(v); INSERT INTO t VALUES(zeroblob(90000)); PRAGMA cache_size=2; BEGIN;");
         exec(writer, "UPDATE t SET v = randomblob(90000);");
         for (const char *suffix : {"", "-journal"}) {
-            std::ifstream in(from.string() + suffix, std::ios::binary);
+            fs::path source = from;
+            source += suffix;
+            fs::path target = mid;
+            target += suffix;
+            std::ifstream in(source, std::ios::binary);
             const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
             assert(!bytes.empty());
-            const int fd = ::open((mid.string() + suffix).c_str(), O_WRONLY | O_CREAT | O_EXCL, 0444);
+            const int fd = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0444);
             assert(fd >= 0 && ::write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
             ::close(fd);
         }
@@ -224,7 +228,9 @@ int main()
         const auto read = seabass::infrastructure::StickDatabaseRead::file(mid);
         assert(read.copied());
         assert((fs::status(read.path()).permissions() & fs::perms::owner_write) != fs::perms::none);
-        assert(!fs::exists(read.path().string() + "-journal") && "rolled back in the copy");
+        fs::path journal = read.path();
+        journal += "-journal";
+        assert(!fs::exists(journal) && "rolled back in the copy");
         assert((fs::status(mid).permissions() & fs::perms::owner_write) == fs::perms::none && "the stick's own as it was");
         std::cout << "a read-only database left mid-write is read from a copy OK\n";
     }
