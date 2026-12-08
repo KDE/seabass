@@ -6,8 +6,21 @@
 // let go with the last of them -- and the real one: on Linux, listed by
 // systemd-inhibit while it is held; on Windows, granted by the system and,
 // from an elevated prompt, listed by powercfg /requests.
+//
+// Over SSH logind denies the inhibitor (polkit: not a local session). Only
+// that refusal, and only there, is said and passed over. With
+// SEABASS_SLEEP_INHIBITOR_STRICT=1 nothing is: the release rig sets it.
+// SEABASS_SLEEP_INHIBITOR_TEST_REFUSE=<D-Bus error name> stands in for
+// logind with a refusal, to see what the test makes of it.
 
 #include <QCoreApplication>
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusObjectPath>
+#include <QDBusReply>
+#include <QDBusVariant>
+#endif
 #include <QProcess>
 #include <QStandardPaths>
 #include <QString>
@@ -71,6 +84,60 @@ std::optional<QString> inhibitorList()
     }
     return QString::fromUtf8(list.readAllStandardOutput());
 }
+
+const QString AccessDenied = QStringLiteral("org.freedesktop.DBus.Error.AccessDenied");
+
+// Whether this process belongs to a remote logind session. One of no
+// session (a service of the user's) is local.
+bool overSsh()
+{
+    const bool sshEnvironment = qEnvironmentVariableIsSet("SSH_CONNECTION");
+    const QString login1 = QStringLiteral("org.freedesktop.login1");
+    QDBusConnection bus = QDBusConnection::systemBus();
+    QDBusMessage find = QDBusMessage::createMethodCall(login1, QStringLiteral("/org/freedesktop/login1"),
+                                                       login1 + QStringLiteral(".Manager"),
+                                                       QStringLiteral("GetSessionByPID"));
+    find << static_cast<uint>(QCoreApplication::applicationPid());
+    const QDBusReply<QDBusObjectPath> session = bus.call(find, QDBus::Block, 3000);
+    if (!session.isValid()) {
+        return session.error().name() != login1 + QStringLiteral(".NoSessionForPID") && sshEnvironment;
+    }
+    QDBusMessage get = QDBusMessage::createMethodCall(login1, session.value().path(),
+                                                      QStringLiteral("org.freedesktop.DBus.Properties"),
+                                                      QStringLiteral("Get"));
+    get << login1 + QStringLiteral(".Session") << QStringLiteral("Remote");
+    const QDBusReply<QDBusVariant> remote = bus.call(get, QDBus::Block, 3000);
+    return remote.isValid() ? remote.value().variant().toBool() : sshEnvironment;
+}
+
+// Whether a refusal with this warning is the one to pass over.
+bool passedOver(const QString &warning, bool ssh, bool strict)
+{
+    return ssh && !strict && warning.endsWith(QLatin1Char('(') + AccessDenied + QLatin1Char(')'));
+}
+
+// What the backend last warned of, printed as well.
+QString lastWarning;
+void keepWarning(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    lastWarning = message;
+    std::cerr << message.toStdString() << std::endl;
+}
+
+class RefusingLogind : public SleepInhibitor::Backend
+{
+public:
+    explicit RefusingLogind(QString error) : m_error(std::move(error)) {}
+    bool acquire(const QString &) override
+    {
+        qWarning("seabass: cannot keep the system awake: refused (%s)", qPrintable(m_error));
+        return false;
+    }
+    void release() override {}
+
+private:
+    QString m_error;
+};
 #endif
 
 }  // namespace
@@ -81,23 +148,45 @@ int main(int argc, char **argv)
 
 #ifdef Q_OS_LINUX
     // Case 1, before any fake replaces it: the real backend, where logind
-    // is there to ask. Skipped without one (containers, CI).
+    // is there to ask. Skipped without one (containers, CI), unless strict.
     {
+        const QString denied = QStringLiteral("seabass: cannot keep the system awake: Access denied (%1)").arg(AccessDenied);
+        assert(passedOver(denied, true, false));
+        assert(!passedOver(denied, false, false) && "a refusal in a local session fails");
+        assert(!passedOver(denied, true, true) && "strict: fails over SSH too");
+        assert(!passedOver(QStringLiteral("... (org.freedesktop.DBus.Error.NoReply)"), true, false)
+               && !passedOver(QString(), true, false) && "any other error fails");
+
+        const bool strict = qEnvironmentVariableIntValue("SEABASS_SLEEP_INHIBITOR_STRICT") != 0;
+        if (const QString error = qEnvironmentVariable("SEABASS_SLEEP_INHIBITOR_TEST_REFUSE"); !error.isEmpty()) {
+            SleepInhibitor::setBackendForTesting(std::make_unique<RefusingLogind>(error));
+        }
         const auto before = inhibitorList();
         const QString why = QStringLiteral("sleep_inhibitor_test %1").arg(QCoreApplication::applicationPid());
         if (!before) {
+            assert(!strict && "strict, and no logind to ask");
             std::cout << "case 1 skipped: no logind to ask (systemd-inhibit --list unavailable)\n";
         } else {
             assert(!before->contains(why));
+            bool granted = false;
             {
+                const QtMessageHandler handler = qInstallMessageHandler(keepWarning);
                 auto token = SleepInhibitor::hold(why);
-                assert(SleepInhibitor::granted() && "logind must grant the inhibitor");
+                qInstallMessageHandler(handler);
+                granted = SleepInhibitor::granted();
+                assert((granted || passedOver(lastWarning, overSsh(), strict)) && "logind must grant the inhibitor");
                 const auto during = inhibitorList();
-                assert(during && during->contains(why) && "logind must list the inhibitor while it is held");
+                assert(during && during->contains(why) == granted
+                       && "logind must list the inhibitor while it is held");
             }
             const auto after = inhibitorList();
             assert(after && !after->contains(why) && "and drop it once the last hold is gone");
-            std::cout << "case 1 (logind lists the inhibitor while held, and drops it after) OK\n";
+            if (granted) {
+                std::cout << "case 1 (logind lists the inhibitor while held, and drops it after) OK\n";
+            } else {
+                std::cout << "case 1 NOT CHECKED: over SSH logind denies the inhibitor; run this test in a local "
+                             "session to check it\n";
+            }
         }
     }
 #endif
