@@ -733,6 +733,14 @@ TestCase {
         compare(full.cardSubtitle, "Back up the whole stick into one file on this computer");
     }
 
+    function test_aBackupWithoutItsCatalogIsNotCalledALibrary() {
+        const advice = {"/media/MAIN": makeAdvice({state: "restore", backupPath: "/b/OLD.zip", backupLabel: "OLD",
+            backupLacksCatalog: true, detail: ""})};
+        const cards = makeCards(makeStick({hasRekordbox: false, hasEngine: false, rekordboxPath: "", enginePath: ""}),
+                                "backup", advice);
+        compare(card(cards, "Restore Backup").cardSubtitle, "Restore OLD's music onto this stick, without its whole library");
+    }
+
     function test_emptyStickRestoreFallsBackToDiskBackupWhenNoPeer() {
         const advice = {"/media/MAIN": makeAdvice({state: "restore", backupPath: "/b/OLD.zip", backupLabel: "OLD",
             detail: "The newest backup can be restored onto this empty stick."})};

@@ -431,6 +431,7 @@ void BackupAdvisorController::recomputeAdvice()
         map["backupPath"] = pathToQString(result.backupPath);
         map["backupLabel"] = QString::fromStdString(result.backupLabel);
         map["backupCreatedAt"] = isoTime(result.backupCreatedAtUnix);
+        map["backupLacksCatalog"] = result.backupLacksCatalog;
         map["trackOverlap"] = result.trackOverlap;
         map["cueOverlap"] = result.cueOverlap;
         map["detail"] = QString::fromStdString(result.detail);

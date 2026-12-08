@@ -3238,6 +3238,39 @@ public:
         }
         return seabass::gui::pathToQString(folder);
     }
+
+    // A folder with one first backup, cancelled before its export.pdb was
+    // read, and kept.
+    Q_INVOKABLE QString cutFirstBackupFolder()
+    {
+        namespace fs = std::filesystem;
+        using namespace seabass::application;
+        const fs::path root = seabass::testing::scratchRoot() / "seabass_cut_first_backup";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        fs::create_directories(root / "stick" / "Contents", ec);
+        fs::create_directories(root / "stick" / "PIONEER" / "rekordbox", ec);
+        std::ofstream(root / "stick" / "Contents" / "a.mp3") << "a";
+        std::ofstream(root / "stick" / "PIONEER" / "rekordbox" / "export.pdb") << "p";
+        BackupStickOptions options;
+        options.stickRoot = root / "stick";
+        options.archivePath = root / "backups" / "STICK.zip";
+        options.stickIdentifier = "uuid";
+        options.stickLabel = "STICK";
+        CancellationToken cancel;
+        options.cancel = cancel;
+        options.onProgress = [&cancel](const BackupProgress &progress) {
+            if (progress.filesDone == 1) {
+                cancel.cancel();
+            }
+        };
+        BackupStickOutcome outcome = BackupStick::execute(options);
+        if (!outcome.pending || outcome.pending->keep().status != BackupOutcomeStatus::KeptPartial) {
+            return {};
+        }
+        return seabass::gui::pathToQString(root / "backups");
+    }
+
     // Hands a RestoreStickBackupController the summary of a restore that
     // just finished, without running one: `kind` is "missingTracksOnly"
     // (everything written, the database check found rows whose file is

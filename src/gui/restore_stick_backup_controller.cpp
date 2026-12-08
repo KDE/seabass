@@ -241,6 +241,7 @@ void RestoreStickBackupController::refreshKnownBackups()
             map["bytes"] = static_cast<qlonglong>(d.archiveBytes);
             map["sourceReadOnly"] = d.sourceReadOnly;
             map["name"] = QString::fromStdString(d.userName);
+            map["lacksCatalog"] = d.lacksCatalog;
             backups.push_back(map);
         }
         return backups;

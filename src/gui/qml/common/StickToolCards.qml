@@ -693,7 +693,8 @@ Item {
                         ? "Put this stick's full backup back onto it, or another one"
                         : "Put a full stick backup from this computer onto this stick")
                     : (root.adviceState === "restore"
-                        ? "Restore " + root.advice.backupLabel + "'s library onto this stick"
+                        ? "Restore " + root.advice.backupLabel + (root.advice.backupLacksCatalog === true
+                            ? "'s music onto this stick, without its whole library" : "'s library onto this stick")
                         : (root.restoreHasSource
                             ? "No known stick backups yet. Browse for a backup file to restore"
                             : "No full stick backups on this computer yet"))

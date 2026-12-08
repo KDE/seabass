@@ -113,6 +113,7 @@ struct StickBackupAdvice
     std::filesystem::path backupPath;
     std::string backupLabel;
     std::int64_t backupCreatedAtUnix = 0;
+    bool backupLacksCatalog = false;  // StickBackupDescription::lacksCatalog
     double trackOverlap = -1.0;  // from the fingerprint comparison, -1 when none was possible
     double cueOverlap = -1.0;
     std::string detail;  // one sentence for the stick list

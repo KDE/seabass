@@ -212,15 +212,35 @@ Page {
         root.mountPreselectedDrive();
     }
 
+    // The date of the library in a backup: after an unfinished update that is
+    // older than the last attempt, or not known.
+    function libraryDate(backup) {
+        return root.friendlyTimestamp(backup.status === "update-unfinished" ? backup.libraryFrom : backup.createdAt);
+    }
+    function dateAndEntries(backup) {
+        const date = root.libraryDate(backup);
+        return (date.length > 0 ? date + " · " : "") + backup.entries + " entries";
+    }
+    readonly property string chosenArchiveText: {
+        const date = root.libraryDate(root.info);
+        return root.chosenFileName + (date.length > 0 ? "  ·  " + date : "");
+    }
+
     // The newest readable backup, so a stick can be restored right away
-    // without picking anything when nothing was preselected.
+    // without picking anything when nothing was preselected. One without its
+    // catalog only when there is no other, as in adviseStickBackup().
     function defaultArchivePath() {
-        for (var i = 0; i < root.knownBackups.length; ++i) {
-            if ((root.knownBackups[i].error || "").length === 0) {
-                return root.knownBackups[i].archivePath;
+        let withoutCatalog = "";
+        for (const backup of root.knownBackups) {
+            if ((backup.error || "").length > 0) {
+                continue;
             }
+            if (backup.lacksCatalog !== true) {
+                return backup.archivePath;
+            }
+            withoutCatalog = withoutCatalog || backup.archivePath;
         }
-        return "";
+        return withoutCatalog;
     }
 
     // The list arrives in the background after the page opened (and this
@@ -400,15 +420,7 @@ Page {
                                  : (root.selectedDisk !== null && root.selectedDisk.hasDjLibrary === true
                                     ? "This overwrites files on a drive that already holds a DJ library."
                                     : "This overwrites files on the drive.")
-        // An emergency copy leads the warning: what is about to be
-        // written came off a filesystem the kernel had already given up
-        // on, so "restore" here means "salvage", not "put it back".
-        warningText: (root.info.sourceReadOnly === true
-                ? "This is an EMERGENCY COPY, taken off a stick whose filesystem was already damaged. It holds "
-                  + "whatever could still be read off it: files may be missing, and files that are there may be "
-                  + "damaged in ways nothing has checked. Restore it only if there is nothing better left. "
-                : "")
-            + (root.preview.filesToWrite || 0) + " file(s) on " + confirmDialog.confirmTarget
+        warningText: (root.preview.filesToWrite || 0) + " file(s) on " + confirmDialog.confirmTarget
             + " will be written from the backup"
             + (root.exact ? " and " + (root.preview.extras || 0) + " file(s) or folder(s) not in the backup removed." : ".")
             + " Audio files on the drive are not backed up first."
@@ -437,6 +449,25 @@ Page {
             root.controller.restore(root.disks[index].mountPoint, root.exact);
         }
 
+        // About the backup, so on an empty drive too, where the dialog has
+        // no warning block. An emergency copy came off a filesystem the
+        // kernel had already given up on: "restore" here means "salvage",
+        // not "put it back".
+        SelectableText {
+            objectName: "confirmBackupWarning"
+            visible: text.length > 0
+            Layout.fillWidth: true
+            Layout.bottomMargin: 8
+            wrapMode: TextEdit.WordWrap
+            color: Theme.warnIcon
+            text: root.info.sourceReadOnly === true
+                ? "This is an EMERGENCY COPY, taken off a stick whose filesystem was already damaged. It holds "
+                  + "whatever could still be read off it: files may be missing, and files that are there may be "
+                  + "damaged in ways nothing has checked. Restore it only if there is nothing better left."
+                : root.archiveReady && root.statusLabel(root.info.status) === "INCOMPLETE"
+                ? "This backup is not complete, so some files may be missing."
+                : ""
+        }
         GridLayout {
             Layout.fillWidth: true
             columns: 2
@@ -445,7 +476,13 @@ Page {
             Label { text: "Drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
             Label { font.family: Theme.dataFamily; text: root.selectedDisk ? root.selectedDisk.mountPoint + "  ·  " + Theme.humanBytes(root.selectedDisk.capacityBytes) : "" }
             Label { text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label { Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.chosenFileName + "  ·  " + root.friendlyTimestamp(root.info.createdAt) }
+            Label {
+                objectName: "confirmArchiveLabel"
+                Layout.fillWidth: true
+                elide: Text.ElideMiddle
+                font.family: Theme.dataFamily
+                text: root.chosenArchiveText
+            }
             Label { text: "Mode"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
             Label { text: root.exact ? "Exact restore" : "Overlay (keeps other files)" }
         }
@@ -544,6 +581,7 @@ Page {
                                         color: Theme.text
                                     }
                                     Label {
+                                        objectName: "backupRadioDetails"
                                         Layout.fillWidth: true
                                         elide: Text.ElideMiddle
                                         color: Theme.textMuted
@@ -554,8 +592,7 @@ Page {
                                             : ((backupRadio.modelData.label || "").length > 0
                                                && backupRadio.modelData.label !== Theme.backupTitle(backupRadio.modelData.fileName)
                                                    ? "from " + backupRadio.modelData.label + " · " : "")
-                                              + root.friendlyTimestamp(backupRadio.modelData.createdAt)
-                                              + " · " + backupRadio.modelData.entries + " entries"
+                                              + root.dateAndEntries(backupRadio.modelData)
                                     }
                                 }
                                 // Read off a stick whose filesystem was
@@ -609,7 +646,7 @@ Page {
                                     font.family: Theme.dataFamily
                                     font.pointSize: Theme.fontTiny
                                     text: root.controller.archivePath + (root.archiveReady
-                                        ? " · " + root.friendlyTimestamp(root.info.createdAt) + " · " + root.info.entries + " entries" : "")
+                                        ? " · " + root.dateAndEntries(root.info) : "")
                                 }
                             }
                             StatusBadge {
@@ -760,7 +797,7 @@ Page {
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
                             font.family: Theme.dataFamily
-                            text: root.chosenFileName + "  ·  " + root.friendlyTimestamp(root.info.createdAt)
+                            text: root.chosenArchiveText
                         }
                         Label { text: "Restore"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Label {

@@ -280,6 +280,7 @@ void fillBackup(StickBackupAdvice &advice, const StickBackupDescription &backup)
     advice.backupPath = backup.archivePath;
     advice.backupLabel = backup.stickLabel;
     advice.backupCreatedAtUnix = backup.createdAtUnix;
+    advice.backupLacksCatalog = backup.lacksCatalog;
 }
 
 // The stick against the disk backups only: the original advice.
@@ -309,15 +310,20 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
         if (const StickBackupDescription *backup = firstByIdentifier(input, readable)) {
             fillBackup(advice, *backup);
             advice.matchedBy = StickBackupAdvice::MatchedBy::Identifier;
-            advice.detail = "This stick's own backup can be restored onto it.";
+            advice.detail = backup->lacksCatalog ? "This stick's own backup has its music, but not its whole library."
+                                                 : "This stick's own backup can be restored onto it.";
         } else if (const StickBackupDescription *byLabel = firstByLabel(input, readable)) {
             fillBackup(advice, *byLabel);
             advice.matchedBy = StickBackupAdvice::MatchedBy::Label;
-            advice.detail = "A backup with this stick's name can be restored onto it.";
+            advice.detail = byLabel->lacksCatalog
+                ? "The backup with this stick's name has its music, but not its whole library."
+                : "A backup with this stick's name can be restored onto it.";
         } else {
             fillBackup(advice, *readable.front());
             advice.matchedBy = StickBackupAdvice::MatchedBy::Newest;
-            advice.detail = "The newest backup can be restored onto this empty stick.";
+            advice.detail = readable.front()->lacksCatalog
+                ? "The newest backup has its stick's music, but not its whole library."
+                : "The newest backup can be restored onto this empty stick.";
         }
         return advice;
     }

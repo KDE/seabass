@@ -245,11 +245,19 @@ int main()
         assert(adviseStickBackup(input).backupPath == "/b/A.zip");
         input.backups[0].lacksCatalog = true;
         assert(adviseStickBackup(input).backupPath == "/b/B.zip");
-        // This stick's own is still better than another stick's.
+        // This stick's own is still better than another stick's, and it is said.
         input.stickIdentifier = "uuid-a";
         assert(adviseStickBackup(input).backupPath == "/b/A.zip");
+        assert(adviseStickBackup(input).detail == "This stick's own backup has its music, but not its whole library.");
+        assert(adviseStickBackup(input).backupLacksCatalog);
         input.backups = {input.backups[0]};
+        input.stickIdentifier = "uuid-fresh-after-format";
+        input.stickLabel = "STICKA";
         assert(adviseStickBackup(input).backupPath == "/b/A.zip");
+        assert(adviseStickBackup(input).detail == "The backup with this stick's name has its music, but not its whole library.");
+        input.stickLabel = "NEW";
+        assert(adviseStickBackup(input).backupPath == "/b/A.zip");
+        assert(adviseStickBackup(input).detail == "The newest backup has its stick's music, but not its whole library.");
     }
 
     // A stick labelled with a space was identified as "<label>-<size>" on

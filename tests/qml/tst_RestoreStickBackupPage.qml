@@ -778,6 +778,86 @@ TestCase {
         compare(page.controller.analyzeCalls[calls], "/media/STICK");
     }
 
+    // One that is merely not complete is still the newest.
+    function test_aBackupWithoutItsCatalogIsNotPickedFirst() {
+        const newest = {archivePath: "/home/u/Seabass Backups/NEW.zip", fileName: "NEW.zip", status: "partial-skipped"};
+        const noCatalog = makeBackup(Object.assign({lacksCatalog: true}, newest));
+        const page = makePage([makeDisk({})], {archivePath: "", knownBackups: [noCatalog, makeBackup({})]});
+        compare(page.controller.archivePath, "/home/u/Seabass Backups/WHALESHARK2.zip");
+        const incomplete = makePage([makeDisk({})], {archivePath: "", knownBackups: [makeBackup(newest), makeBackup({})]});
+        compare(incomplete.controller.archivePath, "/home/u/Seabass Backups/NEW.zip");
+        const only = makePage([makeDisk({})], {archivePath: "", knownBackups: [noCatalog]});
+        compare(only.controller.archivePath, "/home/u/Seabass Backups/NEW.zip", "better than none");
+    }
+
+    function infoWith(overrides) {
+        return {archiveInfo: Object.assign({error: "", label: "STICK", identifier: "uuid", status: "complete",
+                                            createdAt: "2026-12-08T21:14:00", entries: 1, bytes: 1, rejectedCount: 0}, overrides)};
+    }
+
+    // On every drive, an empty one too: the red block with the typed name is
+    // only there when something can be overwritten.
+    function test_theConfirmationSaysWhenTheBackupIsNotComplete_data() {
+        const rows = [];
+        for (const drive of [{name: "empty drive", disk: {}}, {name: "drive with a library", disk: {hasDjLibrary: true}}]) {
+            rows.push({tag: "complete, " + drive.name, disk: drive.disk, info: {}, said: ""});
+            rows.push({tag: "unfinished update, " + drive.name, disk: drive.disk, info: {status: "update-unfinished"}, said: ""});
+            rows.push({tag: "incomplete, " + drive.name, disk: drive.disk, info: {status: "partial-skipped"},
+                       said: "This backup is not complete, so some files may be missing."});
+            rows.push({tag: "emergency copy, " + drive.name, disk: drive.disk,
+                       info: {status: "partial-skipped", sourceReadOnly: true}, said: "This is an EMERGENCY COPY, "});
+        }
+        return rows;
+    }
+    function test_theConfirmationSaysWhenTheBackupIsNotComplete(data) {
+        const page = makePage([makeDisk(data.disk)], infoWith(data.info));
+        const dialog = findChild(page, "confirmDialog");
+        dialog.open();
+        tryVerify(function() { return dialog.opened; });
+        compare(findChild(page, "confirmField").visible, data.disk.hasDjLibrary === true);
+        const line = findChild(page, "confirmBackupWarning");
+        verify(line !== null, "the line is there");
+        compare(line.visible, data.said.length > 0);
+        if (data.said.length > 0) {
+            verify(line.height > 0);
+            compare(line.text.indexOf(data.said), 0, line.text);
+        }
+        verify(dialog.warningText.indexOf("not complete") < 0 && dialog.warningText.indexOf("EMERGENCY") < 0, "said once");
+        dialog.close();
+        tryVerify(function() { return !dialog.visible; });
+    }
+
+    // Read off a real backup by the real controller.
+    function test_aCutFirstBackupIsListedWithoutItsCatalog() {
+        const folder = controllerFixture.cutFirstBackupFolder();
+        verify(folder.length > 0, "could not make the backup");
+        const controller = createTemporaryObject(realControllerComponent, testCase);
+        controller.defaultBackupDirectory = folder;
+        tryVerify(function() { return !controller.listingBackups; }, 10000);
+        compare(controller.knownBackups.length, 1);
+        compare(controller.knownBackups[0].error, "");
+        compare(controller.knownBackups[0].lacksCatalog, true);
+    }
+
+    // The date is the library's, not that of the attempt.
+    function test_anUnfinishedUpdateShowsItsLibrarysDate() {
+        const page = makePage([makeDisk({})], infoWith({status: "update-unfinished", libraryFrom: "2026-11-30T20:00:00"}));
+        const date = page.friendlyTimestamp("2026-11-30T20:00:00");
+        for (const name of ["previewArchiveLabel", "confirmArchiveLabel"]) {
+            compare(findChild(page, name).text, "STICK.zip  ·  " + date, name);
+        }
+        const listed = makePage([makeDisk({})], {knownBackups: [
+            makeBackup({status: "update-unfinished", libraryFrom: "2026-11-30T20:00:00"}),
+            makeBackup({status: "update-unfinished", libraryFrom: "", archivePath: "/b/B.zip"}), makeBackup({})]});
+        const details = findChildren(listed, "backupRadioDetails").map((label) => label.text);
+        compare(details.join("|"), date + " · 1161 entries|1161 entries|" + page.friendlyTimestamp("2026-09-05T20:00:00")
+                + " · 1161 entries");
+        const unknown = makePage([makeDisk({})], infoWith({status: "update-unfinished", libraryFrom: ""}));
+        compare(findChild(unknown, "previewArchiveLabel").text, "STICK.zip");
+        const complete = makePage([makeDisk({})], infoWith({}));
+        compare(findChild(complete, "previewArchiveLabel").text, "STICK.zip  ·  " + page.friendlyTimestamp("2026-12-08T21:14:00"));
+    }
+
     // A file from outside the backup folder (chosen by hand, or handed
     // over by the per-stick page) is shown as its own selected row.
     function test_archiveOutsideTheFolderShowsAsCustomRow() {
