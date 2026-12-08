@@ -65,6 +65,10 @@ Page {
     }
     // A cue without a colour (black, or rekordbox's number for one) is an
     // empty swatch.
+    // A line about to go with its track's list.
+    readonly property var noLine: ({id: "", standing: "", library: "", cue: "", name: "", colour: "", hot: false,
+        firstMs: 0, nowMs: 0, offMs: 0, history: "", selected: false, sure: false, alsoName: "", alsoNameOn: false,
+        alsoColour: "", alsoColourOn: false, colourNow: "", colourFirst: ""})
     function swatch(colour) {
         return colour.charAt(0) === "#" && colour !== "#000000" ? colour : "transparent";
     }
@@ -348,33 +352,37 @@ Page {
                     // is now and who moved it. One moved on a player since
                     // is dimmed and cannot be chosen.
                     Repeater {
-                        model: trackRow.expanded ? trackRow.lines : []
+                        // By number, so a tick changes a line in place:
+                        // made anew, the box pressed loses the keyboard.
+                        model: trackRow.expanded ? trackRow.lines.length : 0
                         delegate: RowLayout {
                             id: cueLine
-                            required property var modelData
-                            readonly property bool away: modelData.standing === "away"
+                            required property int index
+                            readonly property var line: trackRow.lines[cueLine.index] ?? root.noLine
+                            readonly property bool away: cueLine.line.standing === "away"
                             readonly property bool canChange: cueLine.away && root.controller.stagedCount === 0
                                 && !root.controller.busy && !root.controller.writing
-                            objectName: "cueLine_" + modelData.id
+                            objectName: "cueLine_" + cueLine.line.id
                             Layout.fillWidth: true
                             spacing: Theme.rowSpacing
                             opacity: cueLine.away ? 1 : 0.5
 
                             SeabassCheckBox {
                                 objectName: "cueTick"
-                                enabled: cueLine.away && (cueLine.modelData.sure || cueLine.modelData.selected)
+                                // Unticked by the keyboard, it stays until that leaves.
+                                enabled: cueLine.away && (cueLine.line.sure || cueLine.line.selected || activeFocus)
                                     && root.controller.stagedCount === 0 && !root.controller.busy
                                     && !root.controller.writing
-                                checked: cueLine.modelData.selected
+                                checked: cueLine.line.selected
                                 ToolTip.visible: hovered
-                                ToolTip.text: cueLine.away && !cueLine.modelData.sure
+                                ToolTip.text: cueLine.away && !cueLine.line.sure
                                     ? "This cue point is where you put it. Choose its name or colour below."
                                     : cueLine.away ? "Choose this cue point to put it back."
                                     : "You moved this cue point on a player after Seabass did. That place is yours, "
                                       + "so it is not put back."
                                 onToggled: {
-                                    root.controller.setLineSelected(trackRow.index, cueLine.modelData.id, checked);
-                                    checked = Qt.binding(() => cueLine.modelData.selected);
+                                    root.controller.setLineSelected(trackRow.index, cueLine.line.id, checked);
+                                    checked = Qt.binding(() => cueLine.line.selected);
                                 }
                             }
                             // The cover's column, so the cues line up
@@ -387,8 +395,8 @@ Page {
                                 objectName: "cueColour"
                                 implicitWidth: Theme.scaled(10)
                                 implicitHeight: Theme.scaled(10)
-                                radius: cueLine.modelData.hot ? Theme.scaled(2) : Theme.scaled(5)
-                                color: cueLine.modelData.colour.length > 0 ? cueLine.modelData.colour : Theme.textMuted
+                                radius: cueLine.line.hot ? Theme.scaled(2) : Theme.scaled(5)
+                                color: cueLine.line.colour.length > 0 ? cueLine.line.colour : Theme.textMuted
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
@@ -398,11 +406,11 @@ Page {
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText  // a name may look like markup
-                                    text: cueLine.modelData.library + ", " + cueLine.modelData.cue
-                                        + (cueLine.modelData.name.length > 0 ? " \"" + cueLine.modelData.name + "\"" : "")
-                                        + ": first at " + root.formatMs(cueLine.modelData.firstMs)
-                                        + (cueLine.away ? ", now at " + root.formatMs(cueLine.modelData.nowMs) + " ("
-                                                          + root.offText(cueLine.modelData.offMs) + ")"
+                                    text: cueLine.line.library + ", " + cueLine.line.cue
+                                        + (cueLine.line.name.length > 0 ? " \"" + cueLine.line.name + "\"" : "")
+                                        + ": first at " + root.formatMs(cueLine.line.firstMs)
+                                        + (cueLine.away ? ", now at " + root.formatMs(cueLine.line.nowMs) + " ("
+                                                          + root.offText(cueLine.line.offMs) + ")"
                                                         : ", moved on a player since")
                                 }
                                 // The name or colour it has may be the
@@ -411,25 +419,25 @@ Page {
                                     objectName: "alsoName"
                                     Layout.fillWidth: true
                                     visible: text.length > 0
-                                    text: cueLine.modelData.alsoName
+                                    text: cueLine.line.alsoName
                                     enabled: cueLine.canChange
-                                    checked: cueLine.modelData.alsoNameOn
+                                    checked: cueLine.line.alsoNameOn
                                     onToggled: {
-                                        root.controller.setLineLook(trackRow.index, cueLine.modelData.id, "name", checked);
-                                        checked = Qt.binding(() => cueLine.modelData.alsoNameOn);
+                                        root.controller.setLineLook(trackRow.index, cueLine.line.id, "name", checked);
+                                        checked = Qt.binding(() => cueLine.line.alsoNameOn);
                                     }
                                 }
                                 RowLayout {
-                                    visible: cueLine.modelData.alsoColour.length > 0
+                                    visible: cueLine.line.alsoColour.length > 0
                                     spacing: Theme.tightSpacing
                                     SeabassCheckBox {
                                         objectName: "alsoColour"
-                                        text: cueLine.modelData.alsoColour
+                                        text: cueLine.line.alsoColour
                                         enabled: cueLine.canChange
-                                        checked: cueLine.modelData.alsoColourOn
+                                        checked: cueLine.line.alsoColourOn
                                         onToggled: {
-                                            root.controller.setLineLook(trackRow.index, cueLine.modelData.id, "colour", checked);
-                                            checked = Qt.binding(() => cueLine.modelData.alsoColourOn);
+                                            root.controller.setLineLook(trackRow.index, cueLine.line.id, "colour", checked);
+                                            checked = Qt.binding(() => cueLine.line.alsoColourOn);
                                         }
                                     }
                                     Rectangle {
@@ -437,7 +445,7 @@ Page {
                                         implicitWidth: Theme.scaled(14)
                                         implicitHeight: Theme.scaled(14)
                                         radius: Theme.scaled(2)
-                                        color: root.swatch(cueLine.modelData.colourNow)
+                                        color: root.swatch(cueLine.line.colourNow)
                                         border.color: Theme.textMuted
                                     }
                                     Label {
@@ -449,7 +457,7 @@ Page {
                                         implicitWidth: Theme.scaled(14)
                                         implicitHeight: Theme.scaled(14)
                                         radius: Theme.scaled(2)
-                                        color: root.swatch(cueLine.modelData.colourFirst)
+                                        color: root.swatch(cueLine.line.colourFirst)
                                         border.color: Theme.textMuted
                                     }
                                 }
@@ -457,7 +465,7 @@ Page {
                                     objectName: "cueHistory"
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
-                                    text: cueLine.modelData.history
+                                    text: cueLine.line.history
                                     color: Theme.textMuted
                                     font.pointSize: Theme.fontSmall
                                 }

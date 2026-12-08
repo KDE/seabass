@@ -322,6 +322,67 @@ TestCase {
         }
     }
 
+    // Space on a line's box keeps the keyboard there, not at the list.
+    function test_spaceKeepsThePlace() {
+        const s = alignedStick();
+        verify(stickFixture.sayCuesMovedBy(s.stick, "sync"));
+        tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "My drop", "#12AB34"), 30000);
+        stickFixture.forgetCatalogs(s.stick);
+        const o = openOn(s);
+        const at = rowWith(o.c, "Engine OS", "Pad 1");
+        const id = o.c.tracks.get(at).lines.find(one => one.library === "Engine OS").id;
+        const line = () => o.c.tracks.get(at).lines.find(one => one.id === id);
+        const row = findChild(o.page, "cueOriginsRow_" + at);
+        mouseClick(findChild(row, "expandButton"));
+        waitForPolish(testCase.Window.window);
+        const box = name => findChild(findChild(row, "cueLine_" + id), name);
+        for (const [name, key] of [["cueTick", "selected"], ["alsoName", "alsoNameOn"], ["alsoColour", "alsoColourOn"]]) {
+            for (const on of [true, false]) {
+                box(name).forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Space);
+                compare(line()[key], on, name);
+                waitForPolish(testCase.Window.window);
+                verify(box(name).activeFocus, name + " keeps the keyboard, " + on);
+                compare(box(name).checked, on, name + " shows it");
+            }
+        }
+    }
+
+    // A cue only whose name or colour differs: its tick, unticked, goes
+    // dead only once the keyboard has left it.
+    function test_aDeadTickKeepsThePlace() {
+        const s = alignedStick();
+        verify(stickFixture.sayCuesMovedBy(s.stick, "sync"));
+        const o = openOn(s);
+        o.c.selectAll(true);
+        o.c.stage();
+        saveAndWait(s.libraryId);
+        verify(stickFixture.sayCuesMovedBy(s.stick, "sync"));
+        tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "My drop", "#12AB34"), 30000);
+        stickFixture.forgetCatalogs(s.stick);
+        o.page.destroy();
+        const again = openOn(s);
+        const at = rowWith(again.c, "Engine OS", "Pad 1");
+        const id = again.c.tracks.get(at).lines.find(one => one.library === "Engine OS").id;
+        const line = () => again.c.tracks.get(at).lines.find(one => one.id === id);
+        verify(!line().sure, "the place is right already");
+        const row = findChild(again.page, "cueOriginsRow_" + at);
+        mouseClick(findChild(row, "expandButton"));
+        waitForPolish(testCase.Window.window);
+        const box = name => findChild(findChild(row, "cueLine_" + id), name);
+        verify(!box("cueTick").enabled);
+        again.c.setLineLook(at, id, "name", true);
+        waitForPolish(testCase.Window.window);
+        verify(box("cueTick").enabled && box("cueTick").checked);
+        box("cueTick").forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        verify(!line().selected && !line().alsoNameOn);
+        verify(box("cueTick").activeFocus, "it keeps the keyboard");
+        keyClick(Qt.Key_Tab);
+        verify(box("alsoName").activeFocus, "Tab goes on to the next box");
+        verify(!box("cueTick").enabled);
+    }
+
     // A cue the DJ moved on a player after Align did: not listed for the
     // whole stick (nothing of it can go back); for that track alone it is,
     // dimmed, and cannot be chosen.
