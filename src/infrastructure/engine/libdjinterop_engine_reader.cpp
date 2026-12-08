@@ -1194,12 +1194,30 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
     }
     djinterop::track_snapshot snap;
     bool cuesUnread = false;
-    try {
-        snap = row->snapshot();
-    } catch (const std::exception &e) {
-        failOnLock(e);
-        m_progress->warn("track id=" + trackSourceId + ": read field by field (" + e.what() + ")");
-        snap = snapshotFromGetters(*m_progress, *row, cuesUnread);
+    // As readTracks(): snapshot() never returns from some damaged blobs, so
+    // a row with one is read without them. Checked in the database read
+    // here; one still locked fails the read.
+    std::string guardError;
+    const std::optional<EngineBlobs> damaged = EngineBlobGuard(databaseRoot).damaged(id, &guardError);
+    if (!damaged) {
+        if (!engineBlobGuardFailureReadsUnchecked(guardError)) {
+            throw std::runtime_error("the track was not read: the Engine Library is being written right now ("
+                                     + guardError + "); try again once that has finished");
+        }
+        m_progress->warn("track id=" + trackSourceId + ": its blobs could not be checked before it was read ("
+                         + guardError + ")");
+    }
+    if (damaged.value_or(0) != 0) {
+        snap = snapshotFromGetters(*m_progress, *row, cuesUnread, *damaged);
+        m_progress->warn(damagedBlobWarning(id, snap.title, *damaged));
+    } else {
+        try {
+            snap = row->snapshot();
+        } catch (const std::exception &e) {
+            failOnLock(e);
+            m_progress->warn("track id=" + trackSourceId + ": read field by field (" + e.what() + ")");
+            snap = snapshotFromGetters(*m_progress, *row, cuesUnread);
+        }
     }
     domain::Track track;
     track.sourceId = trackSourceId;

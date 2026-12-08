@@ -58,7 +58,8 @@
 //     each cue on a beat moves in the library that has it, with its own
 //     name and colour, the others stay, and Restore original analysis
 //     brings them back. A cue moved, deleted or added in Engine after the
-//     review: no cue of that track moves.
+//     review: no cue of that track moves. Nor where Engine's cues cannot
+//     be read: the save ends, and their blobs stay byte for byte.
 //
 // What is expected comes from the stick before the operation, or from the
 // audio this tool wrote, never from what Seabass wrote.
@@ -100,6 +101,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/sync_controller.hpp"
 #include "gui/track_import_controller.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -233,6 +235,14 @@ StickState stateOf(const VirtualStick &stick)
             const auto row = database.track_by_id(track.engineId);
             need(row.has_value(), track.name + " has a row in m.db");
             auto &pads = state.pads[track.name];
+            // libdjinterop does not come back from some damaged blobs; a
+            // check that damages one compares its bytes.
+            std::string error;
+            const auto damaged = infrastructure::engine::EngineBlobGuard(pathToUtf8(copy.engine())).damaged(track.engineId, &error);
+            need(damaged.has_value(), track.name + "'s blobs can be checked: " + error);
+            if (*damaged != 0) {
+                continue;
+            }
             const auto hot = row->hot_cues();
             for (std::size_t i = 0; i < hot.size(); ++i) {
                 if (hot[i]) {
@@ -1661,6 +1671,84 @@ void cueOneLibraryLacks(Check &check, const fs::path &fixture)
     check.none("restore-brings-every-cue-back", cues);
 }
 
+// Engine's cues that cannot be read (#263), one track's quickCues and one's
+// loops cut in half: the save ends, and nothing is written over them.
+void damagedEngineCues(Check &check, const fs::path &fixture)
+{
+    const VirtualStick stick = rig::makeVirtualStick(fixture, testing::scratchRoot() / "damaged");
+    std::vector<StickTrack> damaged;
+    for (const StickTrack &track : rig::stickTracks()) {
+        if (track.playerAnalysed) {
+            damaged.push_back(track);
+        }
+    }
+    need(damaged.size() == 2, "two tracks a player analysed");
+    const std::string mdb = pathToUtf8(stick.mdb());
+    const char *const columns[] = {"quickCues", "loops"};
+    for (std::size_t i = 0; i < damaged.size(); ++i) {
+        const std::string column = columns[i];
+        need(testing::sqlExec(mdb, "UPDATE PerformanceData SET " + column + " = substr(" + column + ", 1, length(" + column
+                                       + ") / 2) WHERE trackId = " + std::to_string(damaged[i].engineId) + ";"),
+             column + " cut in half");
+    }
+    const auto blobs = [&](const StickTrack &track, const std::string &what) {
+        const auto rows = testing::sqlRows(mdb, "SELECT " + what + " FROM PerformanceData WHERE trackId = "
+                                                    + std::to_string(track.engineId) + ";");
+        need(rows.size() == 1, track.name + " has its row");
+        return rows.front();
+    };
+    const std::string cueBlobs = "hex(quickCues), hex(loops)";
+    const StickState before = stateOf(stick);
+    std::vector<std::vector<std::string>> cuesBefore;
+    std::vector<std::vector<std::string>> gridBefore;
+    for (const StickTrack &track : damaged) {
+        cuesBefore.push_back(blobs(track, cueBlobs));
+        gridBefore.push_back(blobs(track, "hex(beatData)"));
+    }
+
+    App app(stick);
+    app.analyseAgain(QStringLiteral("T73 Folder/T73 New"));
+    const bool saved = app.write(false).empty();
+    const std::string notes = app.session->lastSummary().value("notes").toString().toStdString();
+    std::cout << "  notes: " << notes << std::endl;
+    check.is("engine-cues-damaged:saved", saved);
+    check.is("engine-cues-damaged:the-save-says-so",
+             notes.find("The cue points of 2 tracks analysed again were left where they are") != std::string::npos);
+    const StickState after = stateOf(stick);
+    Problems cues;
+    Problems grids;
+    const auto compareBlobs = [&](Problems &out) {
+        for (std::size_t i = 0; i < damaged.size(); ++i) {
+            if (blobs(damaged[i], cueBlobs) != cuesBefore[i]) {
+                out.push_back(damaged[i].name + ": quickCues or loops were written");
+            }
+        }
+    };
+    compareBlobs(cues);
+    for (std::size_t i = 0; i < damaged.size(); ++i) {
+        add(cues, sameCues(before, after, damaged[i]));
+        if (rig::beatsOf(anlzOf(before, damaged[i], "DAT")) == rig::beatsOf(anlzOf(after, damaged[i], "DAT"))) {
+            grids.push_back(damaged[i].name + ": rekordbox's grid is the old one");
+        }
+        if (blobs(damaged[i], "hex(beatData)") == gridBefore[i]) {
+            grids.push_back(damaged[i].name + ": Engine's grid is the old one");
+        }
+    }
+    check.none("engine-cues-damaged:no-cue-moves", cues);
+    check.none("engine-cues-damaged:the-grids-are-written", grids);
+
+    const int restored = app.restoreOriginal(QStringLiteral("T73 Folder/T73 New"));
+    const bool back = restored == static_cast<int>(damaged.size()) && app.write(false).empty();
+    Problems last;
+    compareBlobs(last);
+    const StickState end = stateOf(stick);
+    for (const StickTrack &track : damaged) {
+        add(last, sameCues(before, end, track));
+    }
+    check.is("engine-cues-damaged:restore-saved", back);
+    check.none("engine-cues-damaged:restore-leaves-them", last);
+}
+
 int run(const std::string &id, const fs::path &fixture)
 {
     std::vector<std::string> names;
@@ -1711,8 +1799,14 @@ int run(const std::string &id, const fs::path &fixture)
         names = {"analysed-again", "review-names-what-only-engine-has", "saved", "cue-engine-lacks:the-others-follow",
                  "cues-only-engine-has:each-follows-its-own-beat", "moved-in-engine-since-the-review:nothing-moves",
                  "deleted-in-engine-since-the-review:nothing-moves", "added-in-engine-since-the-review:nothing-moves",
-                 "restore-staged", "restore-saved", "restore-brings-every-cue-back"};
-        body = [&](Check &check) { cueOneLibraryLacks(check, fixture); };
+                 "restore-staged", "restore-saved", "restore-brings-every-cue-back", "engine-cues-damaged:saved",
+                 "engine-cues-damaged:the-save-says-so", "engine-cues-damaged:no-cue-moves",
+                 "engine-cues-damaged:the-grids-are-written", "engine-cues-damaged:restore-saved",
+                 "engine-cues-damaged:restore-leaves-them"};
+        body = [&](Check &check) {
+            cueOneLibraryLacks(check, fixture);
+            damagedEngineCues(check, fixture);
+        };
     } else {
         std::cerr << "no check is called " << id << "\n";
         return 2;

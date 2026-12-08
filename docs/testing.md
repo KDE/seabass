@@ -1065,7 +1065,8 @@ The pieces run on their own too, each ending in `RIG RESULT: PASS` or
   A9 runs Analyse again where Engine lacks a cue of rekordbox's or has ones
   of its own: every cue on a beat follows in the library that has it, and
   Restore brings them back. A cue moved, deleted or added in Engine after
-  the review leaves that track's cues where they are.
+  the review leaves that track's cues where they are, and so do Engine's
+  cues that cannot be read: the save ends, and nothing is written over them.
   `rig_backups` has the full stick backups, judged by restoring them: FB10,
   two other sticks' backups under this stick's name, and a write-protected
   and a linked backup; FB11, the stick pulled or exchanged during an
