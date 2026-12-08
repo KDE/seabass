@@ -234,11 +234,18 @@ endif()
 # loaded at run time for exportLibrary.db (sqlcipher_dyn.hpp), so no
 # file is opened through two SQLite libraries in one process.
 if(MSVC OR APPLE)
+    # Apple's own libsqlite3 checkpoints a WAL with F_FULLFSYNC
+    # (DEFAULT_CKPTFULLFSYNC); the amalgamation does not unless told to.
+    # Only WAL checkpoints are affected, and only on Apple.
+    set(SEABASS_SQLITE_DEFINITIONS SQLITE_OMIT_LOAD_EXTENSION)
+    if(APPLE)
+        list(APPEND SEABASS_SQLITE_DEFINITIONS SQLITE_DEFAULT_CKPTFULLFSYNC=1)
+    endif()
     add_library(seabass_sqlite3_amalgamation STATIC
         third_party/libdjinterop/ext/sqlite-amalgamation/sqlite3.c)
     target_include_directories(seabass_sqlite3_amalgamation SYSTEM PUBLIC
         third_party/libdjinterop/ext/sqlite-amalgamation)
-    target_compile_definitions(seabass_sqlite3_amalgamation PUBLIC SQLITE_OMIT_LOAD_EXTENSION)
+    target_compile_definitions(seabass_sqlite3_amalgamation PUBLIC ${SEABASS_SQLITE_DEFINITIONS})
     add_library(SQLite::SQLite3 ALIAS seabass_sqlite3_amalgamation)
 else()
     find_package(SQLite3 REQUIRED)
@@ -960,13 +967,13 @@ if(MSVC OR APPLE)
     # it. The definitions in seabass_core, one copy, as before.
     target_include_directories(seabass_core PUBLIC
         third_party/libdjinterop/ext/sqlite-amalgamation)
-    target_compile_definitions(seabass_core PUBLIC SQLITE_OMIT_LOAD_EXTENSION)
+    target_compile_definitions(seabass_core PUBLIC ${SEABASS_SQLITE_DEFINITIONS})
 
     target_sources(seabass_core_testing PRIVATE
         third_party/libdjinterop/ext/sqlite-amalgamation/sqlite3.c)
     target_include_directories(seabass_core_testing PRIVATE
         third_party/libdjinterop/ext/sqlite-amalgamation)
-    target_compile_definitions(seabass_core_testing PRIVATE SQLITE_OMIT_LOAD_EXTENSION)
+    target_compile_definitions(seabass_core_testing PRIVATE ${SEABASS_SQLITE_DEFINITIONS})
 else()
     # No copy of our own here, MinGW included: tests that #include
     # <sqlite3.h> also link SQLite::SQLite3, and a second copy collides
