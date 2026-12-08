@@ -159,8 +159,8 @@ if(MSVC OR APPLE)
     # vcpkg dllimport reason explained at SQLite::SQLite3 below, and on
     # macOS, where the system SQLite is Apple's own build (see the APPLE
     # note at SQLite::SQLite3 below). Everywhere else, MSYS2 included, it
-    # uses the same system SQLite3 as the rest of the build: a second copy of every sqlite3_* symbol in one executable
-    # makes the link order-dependent, and some targets then fail with
+    # uses the same system SQLite3 as the rest of the build: a second
+    # copy of every sqlite3_* symbol in one executable makes the link order-dependent, and some targets then fail with
     # "multiple definition of `sqlite3_finalize'".
     set(SYSTEM_SQLITE OFF CACHE BOOL "" FORCE)
     # And every target here and below reads that amalgamation's sqlite3.h,
@@ -208,7 +208,9 @@ add_subdirectory(third_party/libdjinterop)
 # pinned third_party/libdjinterop submodule.
 #
 # macOS takes the same path, for a different reason. Apple ships its
-# own build of SQLite in /usr/lib (ENABLE_LOCKING_STYLE), and in it a
+# own modified build of SQLite in /usr/lib (the amalgamation also
+# defaults ENABLE_LOCKING_STYLE to 1 on Apple, so that flag is not the
+# difference; Apple's other changes are), and in it a
 # connection opened SQLITE_OPEN_READONLY that holds a read transaction
 # makes a read-write connection in the same process fail at once with
 # SQLITE_IOERR_LOCK ("disk I/O error") instead of waiting for the lock
@@ -805,7 +807,7 @@ target_include_directories(seabass_core_testing PUBLIC src)
 target_link_libraries(seabass_core_testing PUBLIC rekordbox_format DjInterop ZLIB::ZLIB storageprobe seabass_mp3_lead_in)
 
 # COMPILE_LANGUAGE:CXX-gated: this target also compiles sqlite3.c (below,
-# MSVC only) as a plain C file, and both of these are C++-only. The
+# MSVC and macOS) as a plain C file, and both of these are C++-only. The
 # forced include in particular does not merely not-apply to a C file --
 # msvc_assert_no_dialog.hpp pulls in <yvals_core.h>, and cl.exe's C
 # frontend refuses that STL header outright ("STL1003: Unexpected

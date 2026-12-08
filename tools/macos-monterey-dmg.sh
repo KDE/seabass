@@ -37,8 +37,9 @@
 #     uses), as libsqlcipher.0.dylib, which Seabass dlopen()s from the
 #     bundle's Frameworks;
 #   - TagLib, static.
-# zlib and SQLite are the system's: both are in every macOS since long
-# before 12.
+# zlib is the system's: it is in every macOS since long before 12.
+# SQLite is not: the build compiles its own (the amalgamation under
+# third_party/libdjinterop/ext), and links nothing from /usr/lib/libsqlite3.
 set -u
 set -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
