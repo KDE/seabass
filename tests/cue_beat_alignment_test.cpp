@@ -12,6 +12,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <random>
 
 #include "domain/cue_beat_alignment.hpp"
 
@@ -203,6 +204,83 @@ int main()
         assert(near(at20[4].positionMs, 5100.0) && near(at20[4].loopEndMs, 6058.0));
         std::cout << "case 2d (a loop's length changes by under an eighth of a beat, or the loop keeps it; the list "
                      "follows) OK\n";
+    }
+
+    // 2e. Only one end of the loop within the tolerance. A start that
+    //     stays: its end does not move by an eighth of a beat or more
+    //     alone. A start that moves: an end within the tolerance before
+    //     that move or after it goes onto its beat, and nothing is listed
+    //     by the next measurement.
+    {
+        std::vector<double> grid;
+        for (int i = 0; i < 64; ++i) {
+            grid.push_back(315.0 * i + 282.1);
+        }
+        // Start 134.9 ms late, end 124.8 ms late, at 130 ms: a beat of
+        // 315 ms, an eighth of it 39.
+        const std::vector<CuePoint> wide = {cue(grid[27] + 134.9, grid[31] + 124.8)};
+        const CueBeatAlignment a = measureCuesAgainstBeats(wide, grid);
+        const CuePoint stays = cuesAlignedToBeats(wide, a, 130.0)[0];
+        std::cout << "  135 and 125 ms late at 130: " << stays.positionMs << " to " << stays.loopEndMs << "\n" << std::flush;
+        assert(near(stays.positionMs, wide[0].positionMs) && near(stays.loopEndMs, wide[0].loopEndMs));
+        assert(offBeatWithin(a, 130.0).empty() && "and the list says so");
+        const CuePoint both = cuesAlignedToBeats(wide, a, 135.0)[0];
+        assert(near(both.positionMs, grid[27]) && near(both.loopEndMs, grid[31]) && offBeatWithin(a, 135.0).size() == 2);
+
+        // Start 11.2 late and end 22.5 late at the default 20 ms; start 10
+        // early and end 15 late; start 10 early and end 25 late, which is
+        // 35 off after the move and keeps the length.
+        const std::vector<CuePoint> cues = {cue(1111.2, 3122.5), cue(5090.0, 7115.0), cue(9090.0, 11125.0)};
+        const CueBeatAlignment before = measureCuesAgainstBeats(cues, beats);
+        const std::vector<CuePoint> aligned = cuesAlignedToBeats(cues, before, 20.0);
+        const std::vector<CuePoint> expected = {cue(1100.0, 3100.0), cue(5100.0, 7100.0), cue(9100.0, 11135.0)};
+        for (std::size_t i = 0; i < cues.size(); ++i) {
+            std::cout << "  loop " << aligned[i].positionMs << " to " << aligned[i].loopEndMs << "\n" << std::flush;
+            assert(near(aligned[i].positionMs, expected[i].positionMs) && near(aligned[i].loopEndMs, expected[i].loopEndMs));
+        }
+        assert(offBeatWithin(before, 20.0).size() == 4 && "three starts and the end 15 off; no point past the tolerance");
+        assert(offBeatWithin(measureCuesAgainstBeats(aligned, beats), 20.0).empty() && "nothing listed again");
+        std::cout << "case 2e (one end of a loop within the tolerance) OK\n";
+    }
+
+    // 2f. Random loops on steady and uneven grids, any length and the
+    //     usual ones, at four tolerances: the list is empty after aligning,
+    //     only listed tracks change, no length changes by an eighth of a
+    //     beat or more, loops of half a beat and less keep theirs exactly.
+    {
+        std::mt19937 random(257);
+        const auto between = [&](double low, double high) { return low + (high - low) * (random() / 4294967296.0); };
+        int moved = 0;
+        for (int round = 0; round < 100000; ++round) {
+            const double beat = 60000.0 / between(70.0, 190.0);
+            const double uneven = round % 2 == 0 ? 0.0 : beat * 0.04;
+            std::vector<double> grid = {between(1.0, beat)};
+            while (grid.size() < 24) {
+                grid.push_back(grid.back() + beat + between(-uneven, uneven));
+            }
+            const double lengths[] = {1.0 / 32, 1.0 / 16, 1.0 / 8, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0};
+            const std::size_t which = random() % 14;
+            const double length = which < 11 ? lengths[which] * beat : between(1.0, 9.0 * beat);
+            const double off = round % 3 == 0 ? between(-30.0, 30.0) : between(-0.5, 0.5) * beat;
+            const double start = std::max(0.5, grid[random() % 12] + off);
+            const double endOff = which < 5 || random() % 4 == 0 ? 0.0 : between(-40.0, 40.0);
+            const std::vector<CuePoint> cues = {cue(start, start + std::max(1.0, length + endOff))};
+            const CueBeatAlignment a = measureCuesAgainstBeats(cues, grid);
+            for (const double tolerance : {20.0, 60.0, 130.0, 250.0}) {
+                const CuePoint now = cuesAlignedToBeats(cues, a, tolerance)[0];
+                const double was = cues[0].loopEndMs - cues[0].positionMs;
+                const double change = std::abs(now.loopEndMs - now.positionMs - was);
+                const bool changed = now.positionMs != cues[0].positionMs || now.loopEndMs != cues[0].loopEndMs;
+                assert(now.loopEndMs > now.positionMs && "never closed up or turned round");
+                assert(change < a.points[0].beatLengthMs / 8.0 + 1e-6);
+                assert((which >= 5 || change < 1e-6) && "half a beat and less keeps its length");
+                assert(changed == !offBeatWithin(a, tolerance).empty() && "listed is what changes");
+                assert(offBeatWithin(measureCuesAgainstBeats({now}, grid), tolerance).empty() && "nothing listed again");
+                moved += changed ? 1 : 0;
+            }
+        }
+        assert(moved > 100000);
+        std::cout << "case 2f (random loops: " << moved << " aligned, none listed again) OK\n";
     }
 
     // 3. Every cue 26 ms late, as against a grid that is itself shifted:

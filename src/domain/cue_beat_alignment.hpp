@@ -61,24 +61,29 @@ struct CueBeatAlignment
 
 // `beatsMs` in order, on the cues' own timeline. A cue before the first
 // beat or after the last is measured against that beat. A loop's end is
-// measured only where the loop can take each end's own beat without its
-// length changing by an eighth of a beat or more; a loop put between the
-// beats (three quarters of a beat, one shorter than a beat) keeps its
-// length, and its end is neither listed nor moved on its own (#257).
+// measured against the beat it comes to with the loop's start on the
+// start's own beat, and only where that is under an eighth of a beat away;
+// a loop put between the beats (three quarters of a beat, one shorter than
+// a beat) keeps its length, and its end is neither listed nor moved on its
+// own (#257).
 CueBeatAlignment measureCuesAgainstBeats(const std::vector<CuePoint> &cues, const std::vector<double> &beatsMs);
 
 // The points more than CueOnBeatWithinMs and at most `toleranceMs` from
 // their beat: the ones a page lists, and aligning moves. One further off
 // than the tolerance was put there on purpose (an off-beat cue, a vocal),
 // and is left alone. So is one whose beat is the very start of the track:
-// Engine reads a main cue at 0 as none.
+// Engine reads a main cue at 0 as none. And so is a loop's end whose start
+// stays, an eighth of a beat or more from its beat: moved alone, it would
+// change the loop's length by that much.
 std::vector<CueBeatDistance> offBeatWithin(const CueBeatAlignment &alignment, double toleranceMs);
 
-// `cues` with every such point moved onto its beat. A loop's end that was
-// measured goes onto its beat (exactly, when it was a hair off and the
-// start moves); one that was not, or is further off than the tolerance,
-// keeps the loop's length and moves by the start's amount. Positions never
-// below 0; a loop is never closed up.
+// `cues` with every such point moved onto its beat. When a loop's start
+// moves, its measured end goes onto its beat too if it is within the
+// tolerance before that move or after it (exactly, when it was a hair
+// off); any other end keeps the loop's length and moves by the start's
+// amount. So a loop's length changes by under an eighth of a beat or not
+// at all, and the aligned cues measured again list nothing at the same
+// tolerance. Positions never below 0; a loop is never closed up.
 std::vector<CuePoint> cuesAlignedToBeats(std::vector<CuePoint> cues, const CueBeatAlignment &alignment, double toleranceMs);
 
 }  // namespace seabass::domain
