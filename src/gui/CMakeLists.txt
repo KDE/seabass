@@ -572,6 +572,10 @@ qt_add_qml_module(seabass
         ${SEABASS_GUI_SOURCES}
 )
 
+if(SEABASS_QML_BYTECODE_ONLY)
+    set_target_properties(seabass_style seabass PROPERTIES QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode")
+endif()
+
 # TrackRing's and ArtworkImage's fragment shaders, compiled to .qsb at
 # build time. Optional: without Qt's shader tools there is no shader in
 # the binary, TrackRing reports itself unavailable and its caller shows

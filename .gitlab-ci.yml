@@ -1266,7 +1266,8 @@ linux:package:
     - |
       cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DSEABASS_LIBDJINTEROP_TESTS=OFF -DSEABASS_TESTS=OFF \
-        -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON 2>&1 | tee configure.log
+        -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON \
+        -DSEABASS_QML_BYTECODE_ONLY=ON 2>&1 | tee configure.log
     - |
       grep -q "Analysis decoder: FFmpeg's libraries" configure.log || { echo "the build did not find FFmpeg"; exit 1; }
       grep -q "$PWD/ffmpeg-static/prefix" build-rel/CMakeCache.txt || { echo "the build did not find the FFmpeg built here"; exit 1; }
@@ -1306,6 +1307,12 @@ linux:package:
     - cp ffmpeg-static/prefix/ffmpeg-COPYING.LGPLv2.1 "stage/$name/lib/ffmpeg-COPYING.LGPLv2.1.txt"
     - patchelf --set-rpath '$ORIGIN/../lib' "stage/$name/bin/seabass" "stage/$name/bin/seabass-cli"
     - patchelf --print-rpath "stage/$name/bin/seabass"
+    # It runs with any Qt from 6.10 on, so nothing private to this one.
+    - |
+      if nm -D "stage/$name/bin/seabass" | grep PRIVATE_API; then
+        echo "bin/seabass needs symbols private to the Qt it was built with"
+        exit 1
+      fi
     # The menu entry and the icon, laid out so that copying bin, lib and
     # share into ~/.local installs them: a Wayland desktop shows a grey
     # default icon for a window whose desktop file it cannot find.
@@ -1322,8 +1329,8 @@ linux:package:
       Seabass $SEABASS_VERSION ($SEABASS_CHANNEL), Linux x86_64.
 
       Run bin/seabass. This package carries Seabass only: it uses the Qt 6
-      your distribution ships (with QtQuick, QtMultimedia and QtSvg), plus
-      sqlite3, zlib and SQLCipher 4. TagLib 2 is in lib/
+      your distribution ships (6.10 or newer, with QtQuick, QtMultimedia and
+      QtSvg), plus sqlite3, zlib and SQLCipher 4. TagLib 2 is in lib/
       (its licence beside it), for distributions that have none. The
       decoder Seabass analyses tracks with is FFmpeg $ffmpeg_version_in_package, audio
       only, built into the programs (LGPL, its licence in lib/). It was
@@ -1342,8 +1349,8 @@ linux:package:
       For a menu entry and the Seabass icon: cp -r bin lib share ~/.local/
       and log in again.
 
-      Another distribution's Qt can refuse to run it: openSUSE's says
-      "version \`Qt_6_PRIVATE_API' not found". The AppImage brings its own.
+      On openSUSE Tumbleweed with Plasma, only SQLCipher is missing:
+      sudo zypper install libsqlcipher0
 
       Without SQLCipher it still starts and reads export.pdb and Engine
       libraries, but cannot open rekordbox's OneLibrary (exportLibrary.db).
