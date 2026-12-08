@@ -441,7 +441,7 @@ Rectangle {
         }
 
         Label {
-            objectName: "rowNote"
+            objectName: "choiceNote"
             Layout.fillWidth: true
             Layout.leftMargin: delegate.contentInset
             visible: delegate.rowNote.length > 0
