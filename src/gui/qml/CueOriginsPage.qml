@@ -397,6 +397,7 @@ Page {
                                     objectName: "cueWhere"
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
+                                    textFormat: Text.PlainText  // a name may look like markup
                                     text: cueLine.modelData.library + ", " + cueLine.modelData.cue
                                         + (cueLine.modelData.name.length > 0 ? " \"" + cueLine.modelData.name + "\"" : "")
                                         + ": first at " + root.formatMs(cueLine.modelData.firstMs)

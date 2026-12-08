@@ -299,7 +299,7 @@ CueOrigins joined(CueOrigins record)
 
 // Who gave a cue the name or colour it has now, where that is not the
 // line's. The DJ's stays; what Seabass lost goes back; where nothing says,
-// a page leaves it to the person (CueOriginLineState::replacesName).
+// a page leaves it to the person (CueOriginLineState::offersName).
 enum class LookIs { TheDjs, LostBySeabass, Unknown };
 
 // Whether the paths that wrote the line's cue leave its name and colour as

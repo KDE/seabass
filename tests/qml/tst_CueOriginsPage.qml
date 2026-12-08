@@ -278,7 +278,7 @@ TestCase {
             const s = alignedStick();
             verify(stickFixture.sayCuesMovedBy(s.stick, "sync"));
             // Align's page may still be reading Engine's database.
-            tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "My drop", "#12AB34"), 30000);
+            tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "<i>My</i> drop", "#12AB34"), 30000);
             stickFixture.forgetCatalogs(s.stick);
             const o = openOn(s);
             compare(o.c.awayCount, 3);
@@ -288,7 +288,7 @@ TestCase {
             const at = rowWith(o.c, "Engine OS", "Pad 1");
             const id = o.c.tracks.get(at).lines.find(one => one.library === "Engine OS").id;
             const line = () => o.c.tracks.get(at).lines.find(one => one.id === id);
-            compare(line().name, "My drop");
+            compare(line().name, "<i>My</i> drop");
             o.c.setTrackSelected(at, true);
             verify(line().selected && !line().alsoNameOn && !line().alsoColourOn, "the track's box takes the place");
             const row = findChild(o.page, "cueOriginsRow_" + at);
@@ -298,8 +298,10 @@ TestCase {
             const nameBox = findChild(shown(), "alsoName");
             const firstName = s.before.e107[0].comment;
             compare(nameBox.text, firstName.length > 0 ? "Also put back the name \"" + firstName + "\""
-                                                       : "Also take away the name \"My drop\"");
+                                                       : "Also take away the name \"<i>My</i> drop\"");
             verify(nameBox.visible && !nameBox.checked);
+            const where = findChild(shown(), "cueWhere");
+            compare(where.textFormat, Text.PlainText, "a name is never markup");
             verify(findChild(shown(), "alsoColour").visible && !findChild(shown(), "alsoColour").checked);
             compare(String(findChild(shown(), "colourNow").color), "#12ab34");
             if (also) {
@@ -314,7 +316,7 @@ TestCase {
             saveAndWait(s.libraryId);
             const back = stickFixture.cuesOnStick(s.stick, "engine", "107")[0];
             compare(Math.round(back.positionMs), Math.round(s.before.e107[0].positionMs), "the place");
-            compare(back.comment, also ? firstName : "My drop");
+            compare(back.comment, also ? firstName : "<i>My</i> drop");
             compare(back.color, also ? s.before.e107[0].color : "#12AB34");
             o.page.destroy();
         }
