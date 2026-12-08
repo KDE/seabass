@@ -284,6 +284,27 @@ int main()
         std::cout << "case 10 (a description is stored, listed and replaced) OK\n";
     }
 
+    // Something that is there and cannot be read (a folder here; a file
+    // another program holds, or a bad sector) is refused. It was stored as
+    // 0 bytes, and the undo wrote those over the file.
+    {
+        Stick s(root / "unreadable-source");
+        const fs::path unreadable = s.root / "PIONEER" / "USBANLZ" / "ANLZ0000.DAT";
+        fs::create_directories(unreadable);
+        const size_t recordsBefore = entriesIn(s.backups);
+        const std::string refusal = thrownBy([&] { s.store.backup({pathToUtf8(s.file), pathToUtf8(unreadable)}, "add-cue"); });
+        assert(contains(refusal, "could not read ") && contains(refusal, "ANLZ0000.DAT"));
+        assert(entriesIn(s.backups) == recordsBefore && "and leaves no record behind");
+
+        const auto manifestBefore = readFile(s.manifest);
+        const std::string refusedToAdd = thrownBy([&] { s.store.addToArchive(s.record.id, {pathToUtf8(unreadable)}); });
+        assert(contains(refusedToAdd, "could not read ") && contains(refusedToAdd, "ANLZ0000.DAT"));
+        assert(readFile(s.manifest) == manifestBefore);
+        assert(s.store.restore(s.record.id) && "the record still restores");
+        assert(readFile(s.file) == "what was backed up");
+        std::cout << "case 14 (a source that cannot be read is refused, not stored empty) OK\n";
+    }
+
     // Writes the filesystem refuses. POSIX only, and not as root: root
     // writes into a 0500 directory anyway, so the case would pass
     // without the refusal ever happening.
