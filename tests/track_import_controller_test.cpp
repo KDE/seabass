@@ -18,7 +18,8 @@
 // 3. 16 with 16l to 16t: the rest of the cue cases;
 // 4. case 30: a FLAC with damaged audio, imported and analysed again;
 //    case 31: tracks that go on without a beat grid, named, analysed
-//    again before the save and counted by it.
+//    again before the save and counted by it; case 32: Analyse again and
+//    a track's old grid.
 // Case 16's opening (16a, 16b) runs in parts 2 and 3, as both build on it.
 //
 // The audio is made here: PCM WAV files of silence with one differing
@@ -4536,7 +4537,7 @@ int main(int argc, char **argv)
         // then fails or not. Returns what was said.
         enum class Save { None, Writing, Done, WentBack };
         const auto meetSave = [&](const std::function<bool()> &start, Save save, bool readFails) {
-            resultsBefore = results.count();
+            const auto pendingBefore = session->pendingChanges();
             std::atomic<bool> reading{false};
             std::atomic<bool> goOn{false};
             LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
@@ -4570,7 +4571,13 @@ int main(int argc, char **argv)
             const QString said = controller.errorMessage();
             std::cerr << "  save " << static_cast<int>(save) << (readFails ? ", read failed: " : ", read: ")
                       << said.toStdString() << std::endl;
-            assert(results.count() == resultsBefore && "nothing was staged");
+            // Whatever kind of run it was: each change that waits is one
+            // that waited before, or the save's own.
+            for (const auto &change : session->pendingChanges()) {
+                assert((change->id() == QLatin1String("addcue:test-hold")
+                        || std::find(pendingBefore.begin(), pendingBefore.end(), change) != pendingBefore.end())
+                       && "nothing was staged");
+            }
             release->store(true);
             if (save != Save::None) {
                 assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
@@ -4672,6 +4679,160 @@ int main(int argc, char **argv)
                            "computer after it was analysed.")));
         assert(!replacedSummary.value("notes").toString().contains(QLatin1String("The import named")));
         std::cout << "case 31g (a file replaced after its analysis: counted apart in the save) OK\n";
+    }
+
+    // 32. Analyse again and the grid a track has now, which its cues are
+    //     carried from. On a stick with only an Engine library: the grid is
+    //     read before the analysis, so an m.db locked while the audio is
+    //     analysed costs the cues nothing (32a); a grid that cannot be read
+    //     leaves a track with cues out, named, and not one without (32b).
+    //     The same for a rekordbox .DAT (32c).
+    if (runs(4)) {
+        const std::vector<double> aMinor{110.0, 130.81, 164.81, 220.0, 261.63, 329.63};
+        const fs::path dir = computer / "Old grids";
+        const QString unreadable = QStringLiteral("the beat grid its cue points were set on could not be read");
+        const auto saveOf = [&](LibraryEditSession *on) {
+            QSignalSpy done(on, &LibraryEditSession::saveFinished);
+            on->save();
+            assert(waitFor(on, &LibraryEditSession::saveFinished, [&] { return !done.isEmpty(); }));
+            assert(on->lastSummary().value("error").toString().isEmpty() && on->pendingCount() == 0);
+        };
+        const auto rowOf = [](const std::vector<domain::Track> &rows, const std::string &name) {
+            for (const domain::Track &track : rows) {
+                if (pathToUtf8(pathFromUtf8(track.filePath).filename()) == name) {
+                    return track;
+                }
+            }
+            assert(false && "the track is in the library");
+            return domain::Track{};
+        };
+        const auto leftOf = [](const TrackImportController &of) {
+            QStringList lines;
+            for (const QVariant &line : of.lastReanalysis().value("leftAloneTracks").toList()) {
+                lines << line.toMap().value("name").toString() + QStringLiteral(": ") + line.toMap().value("why").toString();
+            }
+            lines.sort();
+            return lines;
+        };
+        const auto stageHotCue = [&](LibraryEditSession *on, const QString &path, const domain::Track &row, double ms) {
+            assert(on->stage(std::make_unique<AddCueChange>(QStringLiteral("engine"), path, QString::fromStdString(row.sourceId),
+                                                            ms, QStringLiteral("hot"), 1, QStringLiteral("#00FF00"), QString(),
+                                                            false, 0.0, QStringLiteral("o"))));
+        };
+        {
+            const testing::EngineChangeStick alone = testing::makeEngineChangeStick(fixture, "track_import_controller_engine_only");
+            fs::remove_all(alone.pioneer);
+            LibraryEditSession *aloneSession = registry->sessionFor(registry->libraryIdForPath(alone.enginePath()));
+            assert(aloneSession && aloneSession != session);
+            TrackImportController grids;
+            grids.setExperimentalEnabled(true);
+            // While set, the analysis waits before it reads the audio.
+            auto hold = std::make_shared<std::atomic<bool>>(false);
+            auto held = std::make_shared<std::atomic<bool>>(false);
+            grids.setAnalyserForTesting([hold, held](const std::string &file, const application::CancellationToken &cancel,
+                                                     std::string *whyNot) {
+                held->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                while (hold->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return analyseForImport(file, cancel, {}, whyNot);
+            });
+            writeBeatChordWav(dir / "o cued.wav", 30, 120.0, aMinor);
+            writeBeatChordWav(dir / "o plain.wav", 31, 120.0, aMinor);
+            assert(grids.importFiles(QString(), alone.enginePath(),
+                                     QVariantList{pathToQString(dir / "o cued.wav"), pathToQString(dir / "o plain.wav")},
+                                     QStringLiteral("Old Grids"), true));
+            assert(waitFor(&grids, &TrackImportController::busyChanged, [&] { return !grids.busy(); }));
+            std::cerr << "  import: " << grids.errorMessage().toStdString() << std::endl;
+            assert(grids.stagedCount() == 2);
+            saveOf(aloneSession);
+            const auto rows = [&]() { return infrastructure::engine::LibdjinteropEngineReader(alone.engineUtf8()).readAll(); };
+            const domain::Track cued = rowOf(rows(), "o cued.wav");
+            const domain::Track plain = rowOf(rows(), "o plain.wav");
+            const auto grid = infrastructure::engine::readBeatGrid(alone.engineUtf8(), cued.sourceId);
+            assert(grid.size() > 20);
+            stageHotCue(aloneSession, alone.enginePath(), cued, grid[8].timeMs);
+            saveOf(aloneSession);
+            // The same music 40 ms later.
+            writeBeatChordWav(pathFromUtf8(cued.filePath), 30, 120.0, aMinor, 0.29);
+            writeBeatChordWav(pathFromUtf8(plain.filePath), 31, 120.0, aMinor, 0.29);
+
+            held->store(false);
+            hold->store(true);
+            assert(grids.analyseAgain(QString(), alone.enginePath(), QStringLiteral("Old Grids")));
+            assert(waitFor(&grids, &TrackImportController::progressChanged, [&] { return held->load(); }));
+            sqlite3 *writer = nullptr;
+            assert(sqlite3_open_v2(alone.db.c_str(), &writer, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+            assert(sqlite3_exec(writer, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK);
+            hold->store(false);
+            assert(waitFor(&grids, &TrackImportController::busyChanged, [&] { return !grids.busy(); }));
+            sqlite3_exec(writer, "ROLLBACK", nullptr, nullptr, nullptr);
+            sqlite3_close(writer);
+            std::cerr << "  m.db locked during the analysis: " << grids.lastReanalysis().value("analysed").toInt()
+                      << " analysed, " << grids.lastReanalysis().value("cuesToMove").toInt() << " cues to move, left: "
+                      << leftOf(grids).join(QStringLiteral(" | ")).toStdString() << std::endl;
+            assert(grids.lastReanalysis().value("analysed").toInt() == 2 && leftOf(grids).isEmpty());
+            assert(grids.lastReanalysis().value("cuesToMove").toInt() == 1 && "the old grid was read before the analysis");
+            grids.dropReanalysis(QStringLiteral("Old Grids"));
+            std::cout << "case 32a (m.db locked while the audio is analysed: the cues still have their old grid) OK\n";
+
+            assert(testing::sqlExec(alone.db, "UPDATE PerformanceData SET beatData = x'0000100078DA0102' WHERE trackId IN ("
+                                                  + cued.sourceId + ", " + plain.sourceId + ")"));
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(alone.root));
+            assert(grids.analyseAgain(QString(), alone.enginePath(), QStringLiteral("Old Grids")));
+            assert(waitFor(&grids, &TrackImportController::busyChanged, [&] { return !grids.busy(); }));
+            std::cerr << "  beatData damaged: " << grids.lastReanalysis().value("analysed").toInt() << " analysed, left: "
+                      << leftOf(grids).join(QStringLiteral(" | ")).toStdString() << std::endl;
+            assert(leftOf(grids) == QStringList{QStringLiteral("o cued.wav: ") + unreadable});
+            assert(grids.lastReanalysis().value("analysed").toInt() == 1 && "one without cues has none to leave behind");
+            grids.dropReanalysis(QStringLiteral("Old Grids"));
+            std::cout << "case 32b (Engine's grid damaged: the track with a cue left out and named, the one without "
+                         "analysed) OK\n";
+        }
+        {
+            writeBeatChordWav(dir / "o dat.wav", 32, 120.0, aMinor);
+            assert(session->pendingCount() == 0);
+            assert(offer(QVariantList{pathToQString(dir / "o dat.wav")}, QStringLiteral("Old Dat"), true));
+            saveOf(session);
+            const domain::Track row =
+                rowOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(), "o dat.wav");
+            const domain::Track engineRow =
+                rowOf(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll(), "o dat.wav");
+            const auto grid = infrastructure::engine::readBeatGrid(stick.engineUtf8(), engineRow.sourceId);
+            assert(grid.size() > 20);
+            // A cue only Engine holds: rekordbox's own count as none.
+            stageHotCue(session, engine, engineRow, grid[8].timeMs);
+            saveOf(session);
+            writeBeatChordWav(pathFromUtf8(row.filePath), 32, 120.0, aMinor, 0.29);
+            const fs::path dat = stick.root / pathFromUtf8(row.analysisFile.substr(1));
+            std::ifstream in(dat, std::ios::binary);
+            const std::string was{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            in.close();
+            const std::size_t pqtz = was.find("PQTZ");
+            assert(pqtz != std::string::npos);
+            std::string tooMany = was;  // more beats than the section holds
+            tooMany.replace(pqtz + 20, 4, "\x7f\xff\xff\xff");
+            std::string none = was;  // a grid of no beats: read, and empty
+            none.replace(pqtz + 20, 4, std::string(4, '\0'));
+            for (const auto &[what, bytes, left] : {std::tuple{"a beat count beyond its section", tooMany, true},
+                                                    std::tuple{"not an analysis file", std::string("not one"), true},
+                                                    std::tuple{"no beats", none, false}, std::tuple{"as it was", was, false}}) {
+                std::ofstream(dat, std::ios::binary | std::ios::trunc) << bytes;
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+                assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Old Dat")));
+                assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+                std::cerr << "  .DAT, " << what << ": " << controller.lastReanalysis().value("analysed").toInt()
+                          << " analysed, left: " << leftOf(controller).join(QStringLiteral(" | ")).toStdString() << " "
+                          << controller.errorMessage().toStdString() << std::endl;
+                assert(controller.lastReanalysis().value("analysed").toInt() == (left ? 0 : 1));
+                assert(leftOf(controller)
+                       == (left ? QStringList{QStringLiteral("o dat.wav: ") + unreadable} : QStringList{}));
+                controller.dropReanalysis(QStringLiteral("Old Dat"));
+            }
+            assert(session->pendingCount() == 0);
+            std::cout << "case 32c (a .DAT whose grid cannot be read: left out and named; one with no beats is not) OK\n";
+        }
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";
