@@ -472,10 +472,11 @@ Frame {
                 }
 
                 // A track whose data is damaged in the backup still plays,
-                // with this warning where a refusal would show (#226).
+                // with this warning where a refusal would show (#226). Not
+                // while a player error is shown: the refusal says more.
                 Label {
                     objectName: "damagedWarningLabel"
-                    visible: face.damagedInBackup
+                    visible: face.damagedInBackup && face.errorMessage.length === 0
                     text: "This track is damaged in the backup. It may skip or stop early."
                     color: Theme.warnText
                     elide: Text.ElideRight

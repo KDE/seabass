@@ -354,6 +354,11 @@ QMediaPlayer *PlaybackController::player()
         if (status == QMediaPlayer::InvalidMedia || status == QMediaPlayer::LoadedMedia) {
             markDurationKnown();
         }
+        // Nothing playable in the loaded file: a damaged extract is
+        // refused then, not only warned about.
+        if (status == QMediaPlayer::InvalidMedia) {
+            refuseDamagedExtractIfUnplayable();
+        }
     });
     connect(m_player, &QMediaPlayer::positionChanged, this, &PlaybackController::positionChanged);
     connect(m_player, &QMediaPlayer::playbackStateChanged, this, &PlaybackController::playingChanged);
@@ -403,9 +408,24 @@ QMediaPlayer *PlaybackController::player()
 #endif
     connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
         setPlayWhenExtracted(false);
-        setErrorMessage(message);
+        if (!refuseDamagedExtractIfUnplayable()) {
+            setErrorMessage(message);
+        }
     });
     return m_player;
+}
+
+bool PlaybackController::refuseDamagedExtractIfUnplayable()
+{
+    // A damaged extract the player finds nothing playable in (length 0,
+    // only zero bytes, for example) is refused with the message the track
+    // had before a damaged entry was played, instead of only warned about.
+    if (!m_damagedInBackup || !m_player || m_player->duration() > 0) {
+        return false;
+    }
+    setDamagedInBackup(false);
+    setErrorMessage(QString::fromStdString(infrastructure::local::browsedBackupAudioUnreadableMessage()));
+    return true;
 }
 
 qint64 PlaybackController::duration() const
@@ -940,6 +960,10 @@ void PlaybackController::requestDetailWaveform()
     // unique one: reopening the popup on the same track does not decode
     // the audio again (#226).
     const QString cachePath = engine ? m_currentFilePath : QString();
+    // Whether the loaded track's extract came out damaged: a decode of a
+    // damaged extract is shown but not kept, so a good load of the same
+    // track decodes again (#226).
+    const bool damagedExtract = engine && m_damagedInBackup;
     // What this session made of the file before, checked by the worker.
     const std::shared_ptr<const AudioDetailEntry> known = engine ? audioDetailFor(cachePath) : nullptr;
     // The overview load() kept (Engine 2.x and 3.x), for when the audio
@@ -956,7 +980,7 @@ void PlaybackController::requestDetailWaveform()
     }
     m_detailRequest.startOnSticks(
         QString::number(serial), sticks,
-        [path, sourceId, engine, index, audioPath, cachePath, known, overview](application::CancellationToken cancel) {
+        [path, sourceId, engine, index, audioPath, cachePath, known, overview, damagedExtract](application::CancellationToken cancel) {
             DetailRead read;
             if (cancel.cancelled()) {
                 return read;
@@ -1014,7 +1038,10 @@ void PlaybackController::requestDetailWaveform()
                     fromAudio = !entry->failed;
                     read.columns = entry->columns;
                     read.msPerColumn = entry->msPerColumn;
-                    read.decoded = std::move(entry);
+                    read.audioDecoded = true;
+                    if (!damagedExtract) {
+                        read.decoded = std::move(entry);
+                    }
                 }
             }
 #else
@@ -1034,8 +1061,10 @@ void PlaybackController::requestDetailWaveform()
             return cancel.cancelled() ? DetailRead{} : read;
         },
         {[this, serial](DetailRead &&read) {
-             if (read.decoded) {
+             if (read.audioDecoded) {
                  ++m_audioDetailDecodes;
+             }
+             if (read.decoded) {
                  keepAudioDetail(std::move(read.decoded));
              }
              setDetailWaveform(read.columns, read.msPerColumn, read.look, serial);

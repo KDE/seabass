@@ -94,24 +94,33 @@ struct BrowsedBackupExtractFlight
 };
 
 // What extractBrowsedBackupFile() made: the extract's file, and whether
-// the entry's data failed the archive's CRC check while still unpacking,
-// to its full length or as far as it went with at least some bytes. Such
-// an extract is played with a warning, not refused (#226): a damaged
-// entry is not a missing one.
+// the entry's data is damaged -- a wrong CRC, a wrong length or a broken
+// compressed stream -- while still unpacking, to its full length or as
+// far as it went with at least some bytes. Such an extract is played with
+// a warning, not refused (#226): a damaged entry is not a missing one. An
+// archive that cannot be read at all is not damage and refuses the track.
 struct BrowsedBackupExtract
 {
     std::filesystem::path file;
     bool damaged = false;
 };
 
+// The message a track whose audio cannot be read out of the backup at all
+// is refused with (a missing entry, an archive that will not open or read,
+// nothing that unpacked): shared with PlaybackController, so a damaged
+// extract the player finds nothing playable in is refused with the same
+// words.
+std::string browsedBackupAudioUnreadableMessage();
+
 // The entry extracted to a fresh file in the app's extracts folder
 // (paths::localExtractsDir(), on disk where the system temp directory is
-// RAM on Linux): streamed in chunks to a partial name, checked against the
-// archive's CRC and renamed. The caller owns the file and removes it when
-// done with it -- a damaged one like any other, and it is never written
-// anywhere else. Throws OperationCancelled when `cancel` fires, and
-// otherwise std::runtime_error with a text for the user (no free space, an
-// entry with nothing readable at all); nothing is left behind then.
+// RAM on Linux): streamed in chunks to a partial name, never past the
+// length the entry claims, checked against the archive's CRC and renamed.
+// The caller owns the file and removes it when done with it -- a damaged
+// one like any other, and it is never written anywhere else. Throws
+// OperationCancelled when `cancel` fires, and otherwise std::runtime_error
+// with a text for the user (no free space, an entry with nothing readable
+// at all, an archive that cannot be read); nothing is left behind then.
 // `flight` carries the paths to the canceller for the window after the
 // last look at the token.
 BrowsedBackupExtract extractBrowsedBackupFile(

@@ -523,8 +523,12 @@ private:
         // domain::waveformLookName() of the detail's look.
         QString look;
         // Set where the worker decoded the audio file (or tried to):
-        // what to keep in m_audioDetails, success or failure.
+        // what to keep in m_audioDetails, success or failure. Not set for
+        // a decode of a damaged extract: the track extracts whole when it
+        // is loaded again, and that decode must happen again (#226).
         std::shared_ptr<const AudioDetailEntry> decoded;
+        // Whether the worker decoded the audio file at all, kept or not.
+        bool audioDecoded = false;
     };
     AsyncRequest<DetailRead> m_detailRequest{this, nullptr};
     // The loaded track's audio file, for an Engine track's detail.
@@ -550,6 +554,11 @@ private:
     // when another track is loaded.
     bool m_damagedInBackup = false;
     void setDamagedInBackup(bool damaged);
+    // Refuses the loaded track when its extract was damaged and the player
+    // finds nothing playable in it (no length, only zero bytes): the
+    // message it had before a damaged entry was played, not a warning.
+    // Returns whether it refused.
+    bool refuseDamagedExtractIfUnplayable();
     // The files the running archive extract owns, shared with its worker
     // (infrastructure::local::BrowsedBackupExtractFlight):
     // dropExtractedAudioFile() removes whatever a cancel leaves

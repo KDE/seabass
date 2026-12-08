@@ -338,6 +338,11 @@ TestCase {
         verify(label.text.indexOf("\u2014") < 0, "no em-dash in the warning text: " + label.text);
         controller.damagedInBackup = true;
         tryCompare(label, "visible", true);
+        // No warning while a player error is shown: the refusal says more.
+        controller.errorMessage = "audio file not found";
+        tryCompare(label, "visible", false);
+        controller.errorMessage = "";
+        tryCompare(label, "visible", true);
         controller.damagedInBackup = false;
         tryCompare(label, "visible", false);
     }
