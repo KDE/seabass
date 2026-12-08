@@ -309,6 +309,13 @@ void runCase(const char *name, Case run)
 
 }  // namespace
 
+// The reader joins the library root and an entry with "/", and the test's
+// cache / entry has the platform's separator: the same path.
+bool sameFile(const std::string &read, const fs::path &expected)
+{
+    return fs::path(seabass::pathFromUtf8(read)).lexically_normal() == expected.lexically_normal();
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -436,8 +443,8 @@ int main(int argc, char **argv)
         rbArtworkPath = track.artworkPath;
         rbTitle = track.title;
         rbArtist = track.artist;
-        assert(rbFilePath == seabass::pathToUtf8(cache / rbAudioEntry));
-        assert(rbArtworkPath == seabass::pathToUtf8(cache / rbArtworkEntry));
+        assert(sameFile(rbFilePath, cache / rbAudioEntry));
+        assert(sameFile(rbArtworkPath, cache / rbArtworkEntry));
         std::cout << "case 2 (libraries read from the cache, paths under it) OK\n";
     }
     std::string enFilePath;
@@ -451,7 +458,7 @@ int main(int argc, char **argv)
                 break;
             }
         }
-        assert(enFilePath == seabass::pathToUtf8(cache / enAudioEntry));
+        assert(sameFile(enFilePath, cache / enAudioEntry));
     }
 
     // Cover art: the row's size and the detail pane's own size, both out of
