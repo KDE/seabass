@@ -566,9 +566,10 @@ void LibraryEditSession::onSaveFinished()
             infrastructure::backup::clearSaveInProgress(backupDir);
         }
     }
+    const bool madeBackups = !result.backups.empty();  // asked again after they are moved away
     if (undoRan && finished) {
         m_lastBackups.clear();
-    } else if (!undoRan && (finished || !result.backups.empty())) {
+    } else if (!undoRan && (finished || madeBackups)) {
         // A save refused before it made a backup changed nothing on the
         // stick and leaves the last save's backups -- an adopted
         // interrupted save's among them -- where they were.
@@ -577,7 +578,7 @@ void LibraryEditSession::onSaveFinished()
     // An undo that itself failed keeps the backups it was restoring from,
     // so it can be tried again. A save that failed with nothing applied
     // (refused, or every change rolled back) is not an interrupted one.
-    if (!finished && result.appliedIds.isEmpty() && result.backups.empty()) {
+    if (!finished && result.appliedIds.isEmpty() && !madeBackups) {
         const std::string backupDir = stickBackupDir();
         if (!backupDir.empty() && !m_interruptedSave) {
             infrastructure::backup::clearSaveInProgress(backupDir);
