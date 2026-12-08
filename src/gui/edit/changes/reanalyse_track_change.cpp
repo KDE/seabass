@@ -723,6 +723,10 @@ namespace
 // main cue at 0:00, a loop with nothing left) stays as it was.
 domain::CuePoint asEngineHolds(const domain::CuePoint &was, domain::CuePoint now, double writeShiftMs)
 {
+    const bool mainCue = now.kind == domain::CuePoint::Kind::Memory && !now.isLoop;
+    if (mainCue && now.positionMs < writeShiftMs + application::CueMoveMinimumMs) {
+        return was;
+    }
     if (sameCueSet({was}, {now})) {
         return now;
     }
@@ -731,8 +735,7 @@ domain::CuePoint asEngineHolds(const domain::CuePoint &was, domain::CuePoint now
         now.loopEndMs = std::max(writeShiftMs, now.loopEndMs);
         return now.loopEndMs - now.positionMs < application::CueMoveMinimumMs ? was : now;
     }
-    const bool mainCue = now.kind == domain::CuePoint::Kind::Memory;
-    return mainCue && now.positionMs < writeShiftMs + application::CueMoveMinimumMs ? was : now;
+    return now;
 }
 
 }  // namespace
