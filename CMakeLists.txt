@@ -154,11 +154,12 @@ else()
     set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(CMAKE_DISABLE_FIND_PACKAGE_Boost ON)
 endif()
-if(MSVC)
+if(MSVC OR APPLE)
     # DjInterop keeps its private bundled amalgamation under MSVC, for the
-    # vcpkg dllimport reason explained at SQLite::SQLite3 below. Everywhere
-    # else, MSYS2 included, it uses the same system SQLite3 as the rest of
-    # the build: a second copy of every sqlite3_* symbol in one executable
+    # vcpkg dllimport reason explained at SQLite::SQLite3 below, and on
+    # macOS, where the system SQLite is Apple's own build (see the APPLE
+    # note at SQLite::SQLite3 below). Everywhere else, MSYS2 included, it
+    # uses the same system SQLite3 as the rest of the build: a second copy of every sqlite3_* symbol in one executable
     # makes the link order-dependent, and some targets then fail with
     # "multiple definition of `sqlite3_finalize'".
     set(SYSTEM_SQLITE OFF CACHE BOOL "" FORCE)
@@ -205,7 +206,25 @@ add_subdirectory(third_party/libdjinterop)
 # our own aliased as SQLite::SQLite3, sidesteps vcpkg's sqlite3 (and
 # its conflicting header) for every consumer without touching the
 # pinned third_party/libdjinterop submodule.
-if(MSVC)
+#
+# macOS takes the same path, for a different reason. Apple ships its
+# own build of SQLite in /usr/lib (ENABLE_LOCKING_STYLE), and in it a
+# connection opened SQLITE_OPEN_READONLY that holds a read transaction
+# makes a read-write connection in the same process fail at once with
+# SQLITE_IOERR_LOCK ("disk I/O error") instead of waiting for the lock
+# and getting SQLITE_BUSY. Every page of Seabass reads a stick's m.db
+# read-only, and a save writes it: on Apple's build the save failed
+# whenever a read was under way (engine_write_waits_test showed it,
+# and a plain two-connection C program against /usr/lib/libsqlite3
+# reproduces it; the same program against a stock SQLite waits and
+# gets BUSY). Apple's build also spills no page before its own
+# cache_spill default of 20000, which is only a difference, not a
+# fault. The amalgamation is stock SQLite, compiled as C into the
+# build, so the .dmg carries the SQLite that was tested and links
+# nothing from /usr/lib/libsqlite3. SQLCipher is never linked, only
+# loaded at run time for exportLibrary.db (sqlcipher_dyn.hpp), so no
+# file is opened through two SQLite libraries in one process.
+if(MSVC OR APPLE)
     add_library(seabass_sqlite3_amalgamation STATIC
         third_party/libdjinterop/ext/sqlite-amalgamation/sqlite3.c)
     target_include_directories(seabass_sqlite3_amalgamation SYSTEM PUBLIC
@@ -796,7 +815,7 @@ if(NOT SEABASS_TESTS)
     set_target_properties(seabass_core_testing PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
 
-if(MSVC)
+if(MSVC OR APPLE)
     # See the SYSTEM_SQLITE note above - same bundled amalgamation
     # libdjinterop uses privately, compiled straight into seabass_core
     # instead of going through find_package(SQLite3). seabass_core_testing
