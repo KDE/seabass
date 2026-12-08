@@ -17,7 +17,9 @@
 #include <set>
 
 #include "application/path_key.hpp"
+#include "gui/stick_events.hpp"
 #include "application/phased_progress.hpp"
+#include "application/prefetch_registry.hpp"
 #include "application/track_file_presence.hpp"
 #include "application/use_cases/find_unreferenced_files.hpp"
 #include "application/use_cases/unreferenced_tracks.hpp"
@@ -1081,6 +1083,13 @@ LibraryConsistencyController::LibraryConsistencyController(QObject *parent) : QO
             });
     connect(&m_deleteLookupWatcher, &QFutureWatcher<PlaylistWhereabouts>::finished, this,
             &LibraryConsistencyController::onDeleteLookupFinished);
+    connect(&StickEvents::instance(), &StickEvents::stickGone, this, [this](const QString &mountPoint) {
+        const std::string root = mountPoint.toStdString();
+        if (application::pathIsAtOrUnder(m_rekordboxPath.toStdString(), root)
+            || application::pathIsAtOrUnder(m_enginePath.toStdString(), root)) {
+            endStickReads();
+        }
+    });
     // Where this computer keeps full stick backups: read once, the same
     // way and from the same key AppSettingsController writes it, so a
     // cover lost from the stick can be looked for in them.
@@ -1115,6 +1124,7 @@ LibraryConsistencyController::~LibraryConsistencyController()
     // The scan is m_scan's: cancelled and let go. The repair is a write,
     // and is waited for.
     m_pendingScanFormats.clear();
+    endStickReads();
     awaitQuietly(m_repairWatcher);
     awaitQuietly(m_importStateWatcher);
     awaitQuietly(m_deleteLookupWatcher);
@@ -1136,6 +1146,12 @@ QStringList LibraryConsistencyController::playlistTitlesForTesting(const QString
         }
     }
     return out;
+}
+
+void LibraryConsistencyController::endStickReads()
+{
+    m_stickReads.cancel();
+    m_stickReads = application::CancellationToken();
 }
 
 int LibraryConsistencyController::runningScanTasksForTesting()
@@ -1260,6 +1276,9 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     // Every leg of this chain reads at the depth it was asked for, even if
     // the page changes it before the last leg starts.
     m_chainDepth = m_scanDepth;
+    if (rekordboxPath != m_rekordboxPath || enginePath != m_enginePath) {
+        endStickReads();
+    }
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
     m_currentPlaylistName = playlistName;
@@ -1322,7 +1341,9 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     emit importStateChanged();
     if (m_chainDepth == Full) {
         m_importStateWatcher.setFuture(
-            QtConcurrent::run([engine = m_enginePath.toStdString(), rekordbox = m_rekordboxPath.toStdString()]() {
+            QtConcurrent::run([engine = m_enginePath.toStdString(), rekordbox = m_rekordboxPath.toStdString(),
+                               cancel = m_stickReads]() {
+                const application::ReadingFor reading(cancel, "Library Health");
                 return infrastructure::engine::readRekordboxImportState(engine, rekordbox);
             }));
     }
@@ -2675,7 +2696,8 @@ void LibraryConsistencyController::deletePlaylistEverywhere(const QString &playl
     m_deletingPlaylist = playlist;
     emit playlistsChanged();
     m_deleteLookupWatcher.setFuture(
-        QtConcurrent::run([rekordboxPath = m_rekordboxPath, enginePath = m_enginePath, name]() {
+        QtConcurrent::run([rekordboxPath = m_rekordboxPath, enginePath = m_enginePath, name, cancel = m_stickReads]() {
+            const application::ReadingFor reading(cancel, "Library Health");
             return playlistWhereabouts(rekordboxPath, enginePath, name);
         }));
 }

@@ -18,7 +18,14 @@
 #include <QTemporaryDir>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <thread>
 #include "application/path_key.hpp"
+#include "application/prefetch_registry.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "application/sync_analysis_policy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -3913,6 +3920,71 @@ public:
             samples << sample;
         }
         return samples;
+    }
+
+    // Library Health scans the stick while a save writes it, where the two
+    // wait for each other (#271: Windows; switched on here). {waiting}
+    // reads wait for the save; {afterChange} of them still do once the
+    // page has gone to another stick; leaving the page during such a wait
+    // takes {leaveMs}. The save writes until all that is done, or 10 s.
+    Q_INVOKABLE QVariantMap leaveHealthDuringASave(const QString &stickRoot)
+    {
+        using seabass::application::CancellationToken;
+        using seabass::application::PrefetchRegistry;
+        std::atomic<int> waiting{0};
+        std::atomic<bool> writing{false};
+        std::atomic<bool> over{false};
+        const bool before = PrefetchRegistry::readsHoldUpWrites();
+        PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
+        // As main.cpp sets it.
+        seabass::infrastructure::stickReadHold() = [&waiting](const std::string &database) {
+            struct Counted
+            {
+                std::atomic<int> &count;
+                explicit Counted(std::atomic<int> &c) : count(c) { ++count; }
+                ~Counted() { --count; }
+            } counted(waiting);
+            return std::make_shared<PrefetchRegistry::Ticket>(PrefetchRegistry::instance().beginRead(
+                database, CancellationToken(), CancellationToken(), QThread::currentThread() != qApp->thread()));
+        };
+        std::thread save([&] {
+            const auto scope = PrefetchRegistry::instance().beginWrite(stickRoot.toStdString());
+            writing = true;
+            for (int i = 0; i < 1000 && !over; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+        const auto until = [](int ms, const std::function<bool()> &there) {
+            QElapsedTimer clock;
+            clock.start();
+            while (!there() && clock.elapsed() < ms) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+                QThread::msleep(2);
+            }
+        };
+        until(5000, [&] { return writing.load(); });
+        const QString rekordbox = stickRoot + QStringLiteral("/PIONEER");
+        const QString engine = stickRoot + QStringLiteral("/Engine Library");
+        auto controller = std::make_unique<seabass::gui::LibraryConsistencyController>();
+        QVariantMap result;
+        controller->scan(rekordbox, engine);
+        until(3000, [&] { return waiting > 0; });
+        result[QStringLiteral("waiting")] = waiting.load();
+        controller->scan(QString(), QString());
+        until(2000, [&] { return waiting == 0; });
+        result[QStringLiteral("afterChange")] = waiting.load();
+        controller->scan(rekordbox, engine);
+        until(3000, [&] { return waiting > 0; });
+        QElapsedTimer clock;
+        clock.start();
+        controller.reset();
+        result[QStringLiteral("leaveMs")] = clock.elapsed();
+        over = true;
+        save.join();
+        until(20000, [&] { return waiting == 0 && seabass::gui::LibraryConsistencyController::runningScanTasksForTesting() == 0; });
+        seabass::infrastructure::stickReadHold() = nullptr;
+        PrefetchRegistry::setReadsHoldUpWritesForTesting(before);
+        return result;
     }
 
     // How long opening this stick's OneLibrary takes to its first row:

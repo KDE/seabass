@@ -936,6 +936,11 @@ private:
     void cancelPendingDelete(const QString &playlist);
     QString m_deletingPlaylist;
     QFutureWatcher<PlaylistWhereabouts> m_deleteLookupWatcher;
+    // For the two reads that are not m_scan's, this one and the import
+    // state: ends their wait for a save (#271) once this page or its stick
+    // goes.
+    application::CancellationToken m_stickReads;
+    void endStickReads();
     void onDeleteLookupFinished();
     std::vector<infrastructure::engine::DanglingPlaylistEntries> m_danglingPlaylistEntries;
     std::vector<infrastructure::engine::UnresolvedPlaylistEntries> m_unresolvedPlaylistEntries;

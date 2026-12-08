@@ -114,6 +114,18 @@ TestCase {
         }
     }
 
+    // Where a page's reads wait for a save (#271, Windows), leaving the
+    // page or opening another stick ends that wait: the destructor waited
+    // for them on the GUI thread, Cancel button included.
+    function test_leavingDuringASaveDoesNotWaitForTheSave() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const sample = controllerFixture.leaveHealthDuringASave(stick);
+        verify(sample.waiting > 0, "a read waits for the save: " + JSON.stringify(sample));
+        compare(sample.afterChange, 0, "another stick ends the wait: " + JSON.stringify(sample));
+        verify(sample.leaveMs < 1500, "leaving does not wait for the save: " + JSON.stringify(sample));
+    }
+
     // The plan of the scan's one bar (#58) opens each catalog to count
     // it, OneLibrary through its uninterruptible key derivation. It
     // counted each twice and never looked at the token, so a stop early

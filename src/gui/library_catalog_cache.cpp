@@ -913,6 +913,13 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
         std::uint64_t analysisState = 0;
         std::chrono::steady_clock::time_point analysisTakenAt;
         std::exception_ptr error;
+        // What the pass opens is under its token too (#271). A pull takes
+        // its ticket away; when the stick is back, its next read must not
+        // wait for a save that may be waiting for this pass.
+        const application::ReadingFor *page = application::ReadingFor::current();
+        const application::ReadingFor reading(
+            page != nullptr ? application::CancellationToken::either(cancel, page->cancel()) : cancel,
+            page != nullptr ? page->what() : std::string());
         try {
             cancel.throwIfCancelled();
             // Before the cue pass reads them, so a file rewritten while it
@@ -939,6 +946,11 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
             }
         } catch (...) {
             error = std::current_exception();
+        }
+        if (application::PrefetchRegistry::readsHoldUpWrites() && reading.cancel().cancelled()) {
+            // A reader may have taken a read that was refused for a
+            // database that cannot be read, or gone on without it.
+            error = std::make_exception_ptr(application::OperationCancelled());
         }
 
         lock.lock();
