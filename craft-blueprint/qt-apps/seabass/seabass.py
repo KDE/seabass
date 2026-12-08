@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import os
+from pathlib import Path
 
 import info
+import utils
 from CraftCore import CraftCore
 
 # Craft moved its platform, compiler and architecture tests off
@@ -64,8 +66,8 @@ class subinfo(info.infoclass):
         if _platform().isLinux:
             # The AppImage cannot use the system's Plasma integration, so it
             # carries KDE's desktop style itself -- the look the app has on a
-            # Plasma desktop. The app selects it when APPIMAGE is set (see
-            # src/gui/controls_style.cpp). Same set NeoChat, Tokodon and
+            # Plasma desktop. The app selects it there when APPIMAGE is set
+            # (see src/gui/linux_desktop.hpp). Same set NeoChat, Tokodon and
             # Marknote bundle.
             self.runtimeDependencies["kde/frameworks/tier3/qqc2-desktop-style"] = None
             self.runtimeDependencies["kde/plasma/breeze"] = None
@@ -108,6 +110,26 @@ class Package(CMakePackageBase):
             channel = tag.split("/")[1]
         if channel in ("alpha", "beta", "stable"):
             self.subinfo.options.configure.args += [f"-DSEABASS_RELEASE_CHANNEL={channel}"]
+
+    def preArchive(self):
+        # libOpenGL.so.0, which every Qt library here is linked to. linuxdeploy
+        # leaves it out on purpose, as something every desktop has, but
+        # Ubuntu 26.04's desktop does not install it and the AppImage did not
+        # start there.
+        # Not a copy of this machine's: libOpenGL only works with the
+        # libGLdispatch of its own version, and that one stays the system's.
+        # With AlmaLinux's copy Qt could not read the OpenGL version. So an
+        # empty library of that name, which brings in the system's libGL.so.1:
+        # the same functions are in there. -nostdlib: it needs no glibc.
+        # An AppImage without it is not made at all.
+        if _platform().isLinux:
+            target = Path(self.archiveDir()) / "lib/libOpenGL.so.0"
+            utils.createDir(target.parent)
+            return utils.system(
+                ["gcc", "-shared", "-nostdlib", "-x", "c", "/dev/null", "-Wl,-soname,libOpenGL.so.0"]
+                + ["-Wl,--no-as-needed", "-l:libGL.so.1", "-o", str(target)]
+            )
+        return True
 
     def createPackage(self):
         # Keep the two real entry points; drop whatever else CMake put

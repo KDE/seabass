@@ -17,11 +17,13 @@
 # cannot find it through ldd, and a developer's machine usually has a
 # libsqlcipher of its own. There the AppImage would load the host's copy and
 # pass with nothing bundled at all, then fail on a DJ's laptop at the first
-# rekordbox stick. The image is ubuntu:26.04 plus the four libraries every
-# desktop has and an AppImage leaves to the host on purpose (linuxdeploy's
-# excludelist: the GL dispatch libraries and X11). Without them the CLI
-# stops at libGLX before it gets anywhere near SQLCipher, which proves
-# nothing. It has no Qt, no SQLite and no SQLCipher, and this checks that.
+# rekordbox stick. The image is ubuntu:26.04 plus what its desktop installs
+# and an AppImage leaves to the host on purpose (linuxdeploy's excludelist:
+# libGL, libGLX, libEGL and X11; all in ubuntu-26.04.1-desktop-amd64.manifest),
+# and Xvfb. libOpenGL.so.0 is on that excludelist too and NOT on that desktop,
+# so it must not be in the image: it was, and 1.0.2 passed here and started on
+# no Ubuntu 26.04. The image has no Qt, no SQLite and no SQLCipher, and this
+# checks that.
 #
 # Three checks, and the third is what makes the first two mean anything:
 #   1. seabass-cli digest reads the fixture's encrypted exportLibrary.db and
@@ -34,8 +36,9 @@
 # `scan --rekordbox` is no use for any of this: it reads export.pdb and
 # never loads SQLCipher, so it passes with or without it.
 #
-# And one about starting at all: an AppImage on the old runtime needs
-# libfuse2, which Ubuntu 24.04 and later do not install.
+# And two about starting at all: the app opens a window and its OpenGL is the
+# system's, and the AppImage is not on the old runtime, which needs libfuse2:
+# Ubuntu 24.04 and later do not install that.
 
 set -euo pipefail
 
@@ -45,7 +48,7 @@ root="$(cd "$here/.." && pwd)"
 appimage="${1:?the .AppImage to check}"
 [ -f "$appimage" ] || { echo "no such file: $appimage" >&2; exit 2; }
 appimage="$(cd "$(dirname "$appimage")" && pwd)/$(basename "$appimage")"
-image="${SEABASS_VERIFY_IMAGE:-seabass-appimage-host:26.04}"
+image="${SEABASS_VERIFY_IMAGE:-seabass-appimage-host:26.04-3}"
 fixture="$root/tests/fixtures/anonymized_library"
 # What seabass-cli digest says about that fixture's OneLibrary: the value
 # progressive_catalog_read_test pins for the same committed file, whose
@@ -58,12 +61,16 @@ fixture="$root/tests/fixtures/anonymized_library"
 expected="${SEABASS_EXPECTED_ONELIBRARY_DIGEST:-5b50a751bc47bdf0fe971bd577b31aa2175c65183955a2529515e3f465f059c4}"
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
-    [ "$image" = "seabass-appimage-host:26.04" ] || { echo "no image $image" >&2; exit 2; }
+    [ "$image" = "seabass-appimage-host:26.04-3" ] || { echo "no image $image" >&2; exit 2; }
     docker build -q -t "$image" - >/dev/null <<'DOCKER'
 FROM ubuntu:26.04
-RUN apt-get update && apt-get install -y --no-install-recommends libglx0 libopengl0 libegl1 libx11-6 \
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglx0 libegl1 libx11-6 xvfb \
     && rm -rf /var/lib/apt/lists/*
 DOCKER
+fi
+if docker run --rm "$image" sh -c 'ldconfig -p | grep -q libOpenGL'; then
+    echo "$image has a libOpenGL of its own, which Ubuntu 26.04's desktop does not" >&2
+    exit 2
 fi
 # The whole point of the container: no SQLCipher of its own to fall back to.
 if docker run --rm "$image" sh -c 'ldconfig -p | grep -q -i -E "sqlcipher|sqlite"'; then
@@ -96,6 +103,34 @@ if [ -z "$bundled" ]; then
     bad "no libsqlcipher.so* anywhere in the AppImage"
 else
     say "  bundled: $(printf '%s ' $bundled)"
+fi
+
+say "== every library the app and its window plugins need is there"
+for f in bin/seabass bin/seabass-cli plugins/platforms/libqwayland.so plugins/platforms/libqxcb.so \
+         plugins/platformthemes/libqxdgdesktopportal.so plugins/multimedia/libffmpegmediaplugin.so; do
+    libs="$(in_box ldd "squashfs-root/usr/$f" 2>&1)" || { bad "ldd cannot read $f: $libs"; continue; }
+    missing="$(printf '%s\n' "$libs" | awk '/not found/ && !seen[$1]++ { printf "%s ", $1 }')"
+    [ -z "$missing" ] || bad "$f needs ${missing}and neither the AppImage nor the desktop has it"
+done
+
+say "== the app draws, with the system's OpenGL"
+# A libOpenGL that does not fit the system's libGLdispatch still starts and
+# draws, but answers nothing: Qt then takes OpenGL 2.0 and the basic loop.
+in_box env HOME=/work/home XDG_RUNTIME_DIR=/work/run LANG=C.UTF-8 QT_QPA_PLATFORM=xcb QSG_INFO=1 sh -c '
+    mkdir -p -m 700 "$HOME" "$XDG_RUNTIME_DIR"
+    Xvfb :5 -screen 0 1200x800x24 -nolisten tcp >/work/xvfb.log 2>&1 &
+    for i in $(seq 50); do [ -S /tmp/.X11-unix/X5 ] && break; sleep .2; done
+    DISPLAY=:5 ./squashfs-root/AppRun >/work/app.log 2>&1 &
+    for i in $(seq 120); do grep -q "OpenGL VENDOR" /work/app.log && break; kill -0 $! 2>/dev/null || break; sleep .5; done
+    sleep 1' || true
+version="$(sed -n 's/.*OpenGL VENDOR:.* VERSION: *//p' "$work/app.log" | head -1)"
+if grep -q 'Unrecognized OpenGL version' "$work/app.log"; then
+    bad "Qt cannot read the OpenGL version: the AppImage's libOpenGL does not fit the system's"
+elif [ -z "$version" ]; then
+    bad "no window with OpenGL:"
+    cat "$work/xvfb.log" "$work/app.log" | tail -n 5 | sed 's/^/      /'
+else
+    say "  OpenGL $version, $(grep -m1 -o '[a-z]* render loop' "$work/app.log" || echo 'render loop unknown')"
 fi
 
 say "== 1. the encrypted OneLibrary, read by what the AppImage carries"
