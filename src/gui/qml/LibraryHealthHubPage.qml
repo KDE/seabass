@@ -147,6 +147,12 @@ Page {
                 cueOrigins.scan(root.rekordboxPath, root.enginePath);
             }
         }
+        // Another Seabass instance has this stick locked, so the repair was
+        // not started: the same lock dialog as every other direct write,
+        // and "Remove Lock" re-runs the refused repair.
+        function onLockRefused(holder, libraryId) {
+            lockedDialog.openFor(libraryId, holder);
+        }
         // Both outcomes get said, in the same place, in so many words.
         // Someone who just watched a stick disappear and come back is in
         // no state to work out from a green line whether it worked.
@@ -205,6 +211,17 @@ Page {
         objectName: "repairOutcomeDialog"
         showReject: false
         acceptText: "OK"
+    }
+
+    // Another instance is editing this stick, so the repair was refused
+    // (#250); "Remove Lock" re-runs the refused repair.
+    LockedLibraryDialog {
+        id: lockedDialog
+        objectName: "lockedDialog"
+        onRemoveLockRequested: {
+            EditSessionRegistry.removeLock(lockedDialog.libraryId);
+            healthController.retryLockedAction();
+        }
     }
 
     // --- what each check found, as a sentence -------------------------

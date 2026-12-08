@@ -137,6 +137,98 @@ TestCase {
     }
 
     SignalSpy {
+        id: lockRefusedSpy
+        signalName: "lockRefused"
+    }
+
+    // The stick this pageComponent is pointed at, as the registry names
+    // it: the repair takes its hold on that id.
+    readonly property string pageLibraryId: EditSessionRegistry.libraryIdForPath("/nonexistent/TESTSTICK")
+
+    // Check and Repair takes the stick's edit lock like every other direct
+    // write (#250): while another task of this window holds the stick, no
+    // repair starts. Without the hold the repair would run beside it.
+    function test_aRepairDoesNotStartWhileAnotherTaskHoldsTheStick() {
+        var page = createTemporaryObject(pageComponent, testCase);
+        var controller = page.consistencyController;
+        tryCompare(controller, "busy", false);
+        verify(pageLibraryId.length > 0, "the page's stick has a library id");
+        verify(EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK"),
+               "the other task takes the stick");
+        repairFinishedSpy.clear();
+        repairFinishedSpy.target = controller;
+        controller.repairStickFilesystem();
+        compare(controller.repairingFilesystem, false,
+                "the repair does not start beside another task's hold");
+        compare(repairFinishedSpy.count, 0, "and never reports an outcome");
+        EditSessionRegistry.leaveDirectWrite(pageLibraryId);
+        // Once the other task is done, the same press goes ahead.
+        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
+        controller.repairStickFilesystem();
+        compare(controller.repairingFilesystem, true);
+        controllerFixture.finishFilesystemRepair();
+        tryCompare(controller, "repairingFilesystem", false);
+        controllerFixture.restoreFilesystemRepair();
+    }
+
+    // The other direction of the same lock: while the repair runs, no
+    // other direct write starts on the stick, and the hold is gone once
+    // the repair has finished (also when the stick stayed unmounted or
+    // came back under another path: the hold is keyed by the library id).
+    function test_noOtherDirectWriteStartsDuringARepairAndTheHoldGoesWithIt() {
+        var page = createTemporaryObject(pageComponent, testCase);
+        var controller = page.consistencyController;
+        tryCompare(controller, "busy", false);
+        verify(pageLibraryId.length > 0, "the page's stick has a library id");
+        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
+        controller.repairStickFilesystem();
+        compare(controller.repairingFilesystem, true, "the repair starts with the stick free");
+        compare(EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK"), false,
+                "another direct write is refused while the repair runs");
+        controllerFixture.finishFilesystemRepair();
+        tryCompare(controller, "repairingFilesystem", false);
+        verify(EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK"),
+               "and may start once the repair has finished");
+        EditSessionRegistry.leaveDirectWrite(pageLibraryId);
+        controllerFixture.restoreFilesystemRepair();
+    }
+
+    // Another Seabass instance has the stick locked: the repair is not
+    // started, the page shows the same lock dialog as every other direct
+    // write, naming the holder, and "Remove Lock" re-runs the repair.
+    function test_aStickLockedByAnotherSeabassShowsTheLockDialogAndRemoveLockRetries() {
+        var page = createTemporaryObject(pageComponent, testCase);
+        var controller = page.consistencyController;
+        tryCompare(controller, "busy", false);
+        verify(pageLibraryId.length > 0, "the page's stick has a library id");
+        controllerFixture.holdLibraryAsAnotherInstance(pageLibraryId);
+        lockRefusedSpy.clear();
+        lockRefusedSpy.target = controller;
+        repairFinishedSpy.clear();
+        repairFinishedSpy.target = controller;
+        controller.repairStickFilesystem();
+        compare(controller.repairingFilesystem, false, "no repair starts beside another instance's lock");
+        compare(repairFinishedSpy.count, 0, "and none is reported");
+        tryCompare(lockRefusedSpy, "count", 1);
+        const holder = lockRefusedSpy.signalArguments[0][0];
+        compare(lockRefusedSpy.signalArguments[0][1], pageLibraryId);
+        verify(holder && holder.hostname !== undefined && holder.hostname.length > 0,
+               "the refusal names the holder, got: " + JSON.stringify(holder));
+        const dialog = findChild(page, "lockedDialog");
+        verify(dialog !== null, "the page has the lock dialog");
+        tryCompare(dialog, "opened", true);
+        // Remove Lock drops the cookie and re-runs the refused repair,
+        // which now starts.
+        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
+        findChild(dialog, "removeLockButton").clicked();
+        tryCompare(controller, "repairingFilesystem", true);  // Remove Lock re-runs the repair
+        controllerFixture.finishFilesystemRepair();
+        tryCompare(controller, "repairingFilesystem", false);
+        controllerFixture.releaseOtherInstanceHold();
+        controllerFixture.restoreFilesystemRepair();
+    }
+
+    SignalSpy {
         id: detailSpy
         signalName: "detailRequested"
     }

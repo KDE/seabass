@@ -58,6 +58,7 @@
 #include "gui/seabass_settings.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -3008,14 +3009,40 @@ class ControllerFixture : public QObject
     int m_stickCounter = 0;
     // Set to let the held repair stand-in end.
     std::shared_ptr<std::atomic<bool>> m_repairMayFinish;
+    // A second registry over the same lock folder, standing in for another
+    // Seabass instance holding a library (holdLibraryAsAnotherInstance).
+    std::unique_ptr<seabass::gui::EditSessionRegistry> m_otherInstance;
+    QString m_otherInstanceLibrary;
 
 public:
     using QObject::QObject;
     ~ControllerFixture() override
     {
+        releaseOtherInstanceHold();
         finishFilesystemRepair();
         seabass::gui::LibraryConsistencyController::setFilesystemRepairForTesting({});
         seabass::gui::FormatUsbController::setFormatTaskForTesting({});
+    }
+
+    // Another Seabass (a second registry on the same lock folder) takes the
+    // library's cookie, so a direct write of it in this process is refused
+    // as locked by another instance.
+    Q_INVOKABLE void holdLibraryAsAnotherInstance(const QString &libraryId)
+    {
+        releaseOtherInstanceHold();
+        using seabass::infrastructure::local::FileLibraryEditLockStore;
+        m_otherInstance = std::make_unique<seabass::gui::EditSessionRegistry>(
+            std::make_unique<FileLibraryEditLockStore>(FileLibraryEditLockStore::defaultDirectory()));
+        m_otherInstanceLibrary = libraryId;
+        m_otherInstance->enterDirectWrite(libraryId, QStringLiteral("TESTSTICK"));
+    }
+    Q_INVOKABLE void releaseOtherInstanceHold()
+    {
+        if (m_otherInstance) {
+            m_otherInstance->leaveDirectWrite(m_otherInstanceLibrary);
+            m_otherInstance.reset();
+            m_otherInstanceLibrary.clear();
+        }
     }
 
     // The next filesystem repair succeeds once finishFilesystemRepair() is

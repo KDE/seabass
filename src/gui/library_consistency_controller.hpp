@@ -21,6 +21,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/async_request.hpp"
+#include "gui/edit/direct_write_hold.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "domain/playlist_sync.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -687,6 +688,8 @@ public:
     // behind polkit on Linux, an elevated Repair-Volume behind UAC on
     // Windows, diskutil on macOS. Seabass itself never elevates.
     Q_INVOKABLE void repairStickFilesystem();
+    // Re-runs the repair a lock refusal stopped, after "Remove Lock".
+    Q_INVOKABLE void retryLockedAction();
     // Replaces infrastructure::media::repairFilesystem() for tests, since
     // the real one unmounts and repairs a drive. An empty function puts
     // the real one back. Not thread-safe against a repair in flight: set
@@ -803,6 +806,10 @@ signals:
     // already having a bad day -- the page says it in a dialog, once, and
     // needs an edge to do that on.
     void filesystemRepairFinished(bool repaired, bool declined, const QString &message);
+    // Another Seabass instance has this stick locked, so the repair was
+    // not started; the page shows the same lock dialog as every other
+    // direct write. "Remove Lock" re-runs the repair (retryLockedAction).
+    void lockRefused(const QVariantMap &holder, const QString &libraryId);
     void canUndoChanged();
 
 private:
@@ -872,6 +879,13 @@ private:
     bool m_repairingFilesystem = false;
     QString m_filesystemMessage;
     QFutureWatcher<infrastructure::media::FilesystemRepairResult> m_repairWatcher;
+    // The edit lock the filesystem repair holds for its whole run (#250):
+    // the check unmounts and repairs the whole drive, so nothing else may
+    // use the stick meanwhile. Keyed by the library id, not the mount
+    // path, so it survives the stick coming back under another path; its
+    // cookie lives in local app data, never on the stick, so the unmount
+    // is not held up by it and nothing of it stays behind on the stick.
+    DirectWriteHold m_filesystemRepairHold;
     // The cover-art changes this page has staged, by change id.
     std::set<QString> m_stagedArtwork;
     infrastructure::engine::SampleRateAudit m_sampleRates;

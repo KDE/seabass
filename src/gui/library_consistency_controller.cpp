@@ -2025,6 +2025,26 @@ void LibraryConsistencyController::repairStickFilesystem()
     if (stickRoot.empty()) {
         return;
     }
+    // The one direct write that went without the hold (#250): the check
+    // unmounts the stick and repairs the whole drive, so it must not run
+    // beside a save, a recording being kept as FLAC, or another Seabass
+    // having the stick open. Same exclusive hold, and the same refusal
+    // dialog, as every other direct write. The hold is taken on the
+    // library id, not the mount path, so it still names the stick when it
+    // comes back under another path, and its cookie lives in local app
+    // data, never on the stick, so it neither keeps the stick from being
+    // unmounted nor stays behind on it.
+    const QString libraryId =
+        EditSessionRegistry::instance()->libraryIdForPath(pathToQString(pathFromUtf8(stickRoot)));
+    if (auto refusal = m_filesystemRepairHold.acquire({libraryId}, QString(), [this] { repairStickFilesystem(); },
+                                                      {}, {}, DirectWriteHold::Kind::Exclusive)) {
+        if (refusal->showsLockedDialog()) {
+            emit lockRefused(refusal->holder, m_filesystemRepairHold.refusedLibraryId());
+        }
+        // A refusal beside another task of this window has already been
+        // said by the registry's directWriteRefused (Main.qml shows it).
+        return;
+    }
     setErrorMessage({});
     setStatusMessage({});
     m_repairingFilesystem = true;
@@ -2038,8 +2058,18 @@ void LibraryConsistencyController::repairStickFilesystem()
     }));
 }
 
+void LibraryConsistencyController::retryLockedAction()
+{
+    m_filesystemRepairHold.retryLockedAction();
+}
+
 void LibraryConsistencyController::onFilesystemRepairFinished()
 {
+    // The repair is over, however it went: finished, failed or declined,
+    // and whether the stick came back, stayed away or under another path.
+    // The hold goes now, and not when the page does: it is keyed by the
+    // library id, so the unmount did not end it.
+    m_filesystemRepairHold.release();
     // The message goes somewhere. takeResult() without it swallows the
     // exception and hands back a default result -- repaired false,
     // declined false, message empty -- so a repair that THREW came out
