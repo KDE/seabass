@@ -430,6 +430,7 @@ std::error_code injectedDirectorySyncFailure(const std::string &filePath)
 }
 
 thread_local const WaitForOpenFiles *waitForOpenFiles = nullptr;
+thread_local OpenFileWaitWatcher *waitWatcher = nullptr;
 
 enum class Refused { No, FileOpen, FileChanged };
 
@@ -462,6 +463,33 @@ struct OpenFilesWait
 namespace
 {
 
+// One wait as the thread's OpenFileWaitWatcher sees it, if there is one.
+struct WatchedWait
+{
+    OpenFileWaitWatcher *watcher = nullptr;
+    bool done = false;
+
+    void begin(const std::vector<fs::path> &files)
+    {
+        if (watcher || !waitWatcher) {
+            return;
+        }
+        std::vector<std::string> names;
+        for (const fs::path &file : files) {
+            names.push_back(pathToUtf8(file));
+        }
+        waitWatcher->begins(names);
+        watcher = waitWatcher;
+    }
+    bool changed(bool seen) { return (watcher && watcher->changed(seen)) || seen; }
+    ~WatchedWait()
+    {
+        if (watcher) {
+            watcher->ends(done);
+        }
+    }
+};
+
 // What tells whether the file was written while a replace waited.
 struct FileLook
 {
@@ -486,6 +514,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
 {
     refused = Refused::No;
     OpenFilesWait longer;
+    WatchedWait watched;
     // A test's open file is refused here: elsewhere than on Windows the
     // attempt would work.
     const auto openForTesting = [&files] {
@@ -496,15 +525,17 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
     auto pause = std::chrono::milliseconds(10);
     bool wasOpen = false;
     for (bool first = true;; first = false) {
-        if (!first && stillFine && !stillFine()) {
+        if (!first && watched.changed(stillFine && !stillFine())) {
             refused = Refused::FileChanged;
             return false;
         }
         if (!openForTesting() && attempt()) {
             refused = Refused::No;
+            watched.done = true;
             return true;
         }
         ++waits;
+        watched.begin(files);
         const bool isOpen =
             std::any_of(files.begin(), files.end(), [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); });
         if (!isOpen && !wasOpen && !first) {
@@ -540,7 +571,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             return !ec;
         },
         whenOpen != WhenOpen::Fail,
-        [&] { return whenOpen == WhenOpen::WaitAndReplace || FileLook::at(target) == before; });
+        [&] { return FileLook::at(target) == before; });
 }
 
 }  // namespace
@@ -559,6 +590,13 @@ WaitForOpenFiles::WaitForOpenFiles(std::function<bool(const std::string &path)> 
 WaitForOpenFiles::~WaitForOpenFiles()
 {
     waitForOpenFiles = m_outer;
+}
+
+OpenFileWaitWatcher::OpenFileWaitWatcher() : m_outer(std::exchange(waitWatcher, this)) {}
+
+OpenFileWaitWatcher::~OpenFileWaitWatcher()
+{
+    waitWatcher = m_outer;
 }
 
 void neverWaitOnThisThread()

@@ -184,6 +184,7 @@ std::vector<bool> changesACancelLetsLand(const QStringList &landedKeys,
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx)
 {
     SaveLoopResult result;
+    SaveContext::WaitWatch watch(ctx);
     // Awake from the first backup to the last finish hook: a suspend halfway
     // through a save leaves the stick half-written. See SleepInhibitor.
     qCInfo(lcSave) << "loop: start," << changes.size() << "change(s)";
@@ -599,7 +600,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // would have kept was kept, so the save reads as the failure it is
         // and not as a cancel (the pages decide on `cancelled` first).
         result.cancelled = false;
-        if (changeUndoError && rollbackError) {
+        if (changeUndoError && rollbackError && ctx.onlyLeftToOthers().isEmpty()) {
             result.error += QStringLiteral(", and putting back what it had already written failed (%1)")
                                 .arg(*changeUndoError);
         }
@@ -694,9 +695,18 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // The one case a failed save leaves something written: the
             // backup records are the way back, so they stay, and the note
             // on the stick keeps Undo Last Save on offer.
-            result.error += QStringLiteral("; putting the stick back as it was before this save failed (%1), so "
-                                           "Undo Last Save restores this save's backup")
-                                .arg(*rollbackError);
+            if (const QString left = ctx.onlyLeftToOthers(); !left.isEmpty()) {
+                result.error += QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left "
+                                               "that as it is now. The other library files are back as they were "
+                                               "before this save, so the libraries on the stick may not match each "
+                                               "other. Undo Last Save restores this save's backup, which can replace "
+                                               "what the other program wrote")
+                                    .arg(left);
+            } else {
+                result.error += QStringLiteral("; putting the stick back as it was before this save failed (%1), so "
+                                               "Undo Last Save restores this save's backup")
+                                    .arg(*rollbackError);
+            }
         } else {
             // Everything went back, so the records this save took are
             // copies of a stick that never changed. Round 5 found one left

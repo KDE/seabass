@@ -1294,7 +1294,123 @@ void SaveContext::endChange(bool done)
     m_protected.clear();
     m_checkpointDir.reset();
     m_movesThisChange.clear();
+    m_restored.clear();
     m_inChange = false;
+}
+
+namespace
+{
+
+// The database a sidecar belongs to; any other path as it is.
+std::string databaseOf(const std::string &path)
+{
+    for (const std::string_view suffix : {"-wal", "-journal"}) {
+        if (path.ends_with(suffix)) {
+            return path.substr(0, path.size() - suffix.size());
+        }
+    }
+    return path;
+}
+
+infrastructure::StickDatabaseStamp::File stampOf(const std::string &path, bool head)
+{
+    const auto stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(path), head ? 100 : 0);
+    // An empty log is none: a program that only reads may leave one.
+    return stamp.size == 0 && databaseOf(path) != path ? infrastructure::StickDatabaseStamp::File{} : stamp;
+}
+
+}  // namespace
+
+void SaveContext::WaitWatch::stamp(bool analysisFiles)
+{
+    for (const Checkpoint &checkpoint : m_ctx.m_saveCheckpoints) {
+        const std::string &path = checkpoint.original;
+        const bool own = m_files.contains(application::normalizedPathKey(path));
+        const bool analysis = !own && infrastructure::isAnalysisFilePath(path);
+        if (analysis == analysisFiles) {
+            m_stamps.push_back({path, own, m_sets.contains(application::normalizedPathKey(databaseOf(path))),
+                                stampOf(path, !analysis)});
+        }
+    }
+}
+
+bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &which)
+{
+    bool any = false;
+    for (const Stamp &stamp : m_stamps) {
+        const bool head = stamp.own || !infrastructure::isAnalysisFilePath(stamp.path);
+        if (which(stamp) && !stampOf(stamp.path, head).sameAsFarAsRead(stamp.before)) {
+            m_ctx.m_changedByOthers.insert(application::normalizedPathKey(stamp.path));
+            any = true;
+        }
+    }
+    return any;
+}
+
+void SaveContext::WaitWatch::begins(const std::vector<std::string> &files)
+{
+    m_files.clear();
+    m_sets.clear();
+    m_stamps.clear();
+    for (const std::string &file : files) {
+        m_files.insert(application::normalizedPathKey(file));
+        m_sets.insert(application::normalizedPathKey(databaseOf(file)));
+    }
+    m_began = std::chrono::steady_clock::now();
+    m_allStamped = false;
+    stamp(false);
+}
+
+bool SaveContext::WaitWatch::changed(bool seen)
+{
+    if (seen) {
+        m_ctx.m_changedByOthers.insert(m_files.begin(), m_files.end());
+    }
+    // The other analysis files, of which a save may have thousands, only
+    // in a wait that lasts.
+    if (!m_allStamped && std::chrono::steady_clock::now() - m_began >= std::chrono::milliseconds(100)) {
+        m_allStamped = true;
+        stamp(true);
+    }
+    return compare([](const Stamp &stamp) { return stamp.ownSet; });
+}
+
+void SaveContext::WaitWatch::ends(bool done)
+{
+    compare([done](const Stamp &stamp) { return !done || !stamp.own; });
+}
+
+bool SaveContext::changedByOthers(const std::string &path) const
+{
+    const std::string database = databaseOf(path);
+    return m_changedByOthers.contains(application::normalizedPathKey(database))
+           || m_changedByOthers.contains(application::normalizedPathKey(database + "-wal"))
+           || m_changedByOthers.contains(application::normalizedPathKey(database + "-journal"));
+}
+
+QString SaveContext::leftToOthers() const
+{
+    QStringList names;
+    for (const auto &[key, name] : m_leftToOthers) {
+        if (names.size() == 3) {
+            names << QStringLiteral("%1 more").arg(m_leftToOthers.size() - 3);
+            break;
+        }
+        names << QString::fromStdString(name);
+    }
+    const QString last = names.isEmpty() ? QString() : names.takeLast();
+    return names.isEmpty() ? last : names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
+}
+
+std::optional<QString> SaveContext::withLeftToOthers(const std::optional<QString> &error) const
+{
+    if (m_leftToOthers.empty()) {
+        return error;
+    }
+    const QString left =
+        QStringLiteral("another program changed %1 while Seabass waited, so Seabass left that as it is now")
+            .arg(leftToOthers());
+    return error ? *error + QStringLiteral("; ") + left : left;
 }
 
 std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &checkpoints,
@@ -1302,6 +1418,11 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
 {
     const infrastructure::PuttingBack now;
     std::optional<QString> firstError;
+    const auto leave = [&](const std::string &file) {
+        const std::string database = databaseOf(file);
+        notPutBack.insert(application::normalizedPathKey(file));
+        m_leftToOthers[application::normalizedPathKey(database)] = pathToUtf8(pathFromUtf8(database).filename());
+    };
     // Where cues were first goes back after the cues: a stick pulled in
     // between still says it for every cue that is moved yet (#241).
     std::vector<const Checkpoint *> order;
@@ -1353,7 +1474,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                     throw std::runtime_error("could not tell whether " + it->original
                                              + " is still there: " + ec.message());
                 }
-                if (stillThere) {
+                if (stillThere && changedByOthers(it->original)) {
+                    leave(it->original);
+                } else if (stillThere) {
                     std::string failure;
                     if (!infrastructure::retryWhileOpen(it->original, [&] {
                             return infrastructure::removeEntry(pathFromUtf8(it->original), failure);
@@ -1370,12 +1493,22 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             if (fs::exists(pathFromUtf8(it->original), ec) && sameBytes(it->copy, it->original)) {
                 continue;
             }
-            if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original, infrastructure::WhenOpen::WaitAndReplace)) {
+            if (changedByOthers(it->original)) {
+                leave(it->original);
+                continue;
+            }
+            if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original)) {
                 throw std::runtime_error("could not put back " + it->original
                                          + infrastructure::lastReplaceNote());
             }
+            m_restored.insert(application::normalizedPathKey(it->original));
             ++putBackCount;
         } catch (const std::exception &e) {
+            // Changed in the wait of this very put-back.
+            if (changedByOthers(it->original)) {
+                leave(it->original);
+                continue;
+            }
             notPutBack.insert(application::normalizedPathKey(it->original));
             if (!firstError) {
                 firstError = QString::fromStdString(e.what());
@@ -1389,7 +1522,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             && checkpoint.original.compare(checkpoint.original.size() - suffix.size(), suffix.size(), suffix) == 0) {
             std::error_code ec;
             const std::string base = checkpoint.original.substr(0, checkpoint.original.size() - suffix.size());
-            fs::remove(pathFromUtf8(base + "-shm"), ec);
+            if (!changedByOthers(base)) {
+                fs::remove(pathFromUtf8(base + "-shm"), ec);
+            }
         }
     }
 
@@ -1398,7 +1533,8 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
 
 bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::set<std::string> &notPutBack)
 {
-    const bool mixed = notPutBack.contains(application::normalizedPathKey(dbPath))
+    const bool othersChangedIt = changedByOthers(dbPath);
+    const bool mixed = othersChangedIt || notPutBack.contains(application::normalizedPathKey(dbPath))
                        || notPutBack.contains(application::normalizedPathKey(dbPath + "-wal"))
                        || notPutBack.contains(application::normalizedPathKey(dbPath + "-journal"));
     if (!mixed) {
@@ -1413,9 +1549,15 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
     // treats a restore's stale sidecars but keeping the bytes: this
     // path is already a failure, and nothing here should destroy
     // what someone may still want back.
+    // Of a set another program changed, only a log this rollback gave
+    // content back to before it knew: the rest is as that program has it.
     std::vector<std::string> moved;
     for (const char *suffix : {"-wal", "-shm", "-journal"}) {
         const fs::path side = pathFromUtf8(dbPath + suffix);
+        const std::string key = application::normalizedPathKey(dbPath + suffix);
+        if (othersChangedIt && (!m_restored.contains(key) || m_changedByOthers.contains(key))) {
+            continue;
+        }
         std::error_code ec;
         if (!fs::exists(side, ec) || ec) {
             continue;
@@ -1464,6 +1606,8 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
     // has its .db from one generation beside sidecars from another.
     std::set<std::string> notPutBack;
     int putBackCount = 0;
+    m_leftToOthers.clear();
+    m_restored.clear();
     std::optional<QString> firstError = putBack(m_checkpoints, notPutBack, putBackCount);
     // And the files this change moved (#103), back where they were. The
     // save's own list forgets them too: moved back, they are not the
@@ -1476,6 +1620,8 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
             firstError = moveError;
         }
     }
+
+    firstError = withLeftToOthers(firstError);
 
     // Then the logs themselves. Keyed on the databases this save WROTE, not
     // on the files the failing change protected: a save whose OneLibrary
@@ -1552,6 +1698,7 @@ std::optional<QString> SaveContext::rollBackSave()
 
     std::set<std::string> notPutBack;
     int putBackCount = 0;
+    m_leftToOthers.clear();
     std::optional<QString> firstError = putBack(m_saveCheckpoints, notPutBack, putBackCount);
     // And every file a change of this save moved (#103), back where it
     // was, after the catalogs so that nothing names a file mid-move.
@@ -1561,6 +1708,9 @@ std::optional<QString> SaveContext::rollBackSave()
             firstError = moveError;
         }
     }
+
+    m_onlyLeftToOthers = firstError ? QString() : leftToOthers();
+    firstError = withLeftToOthers(firstError);
 
     // No log is folded here, unlike after a change: each database went back
     // together with its sidecars, as they were before the save, and folding
@@ -1633,6 +1783,8 @@ std::vector<QString> SaveContext::runAfterCommitHooks(const AfterCommit &after)
         return warnings;
     }
     m_afterCommitRan = true;
+    // Written by now: only what is copied from here on is compared.
+    m_copied.clear();
     for (auto &hook : m_afterCommitHooks) {
         try {
             hook(after);

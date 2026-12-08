@@ -36,8 +36,6 @@ enum class WhenOpen {
     // Try again, and stop when the file was changed meanwhile: the new
     // content was made from what it held before.
     Wait,
-    // Try again, and replace it whatever it holds by then: a rollback.
-    WaitAndReplace,
     // Fail at once: a cache, which is not worth holding anything up for.
     Fail,
 };
@@ -84,6 +82,28 @@ private:
     std::function<bool(const std::string &path)> m_keepWaiting;
     std::function<void()> m_over;
     const WaitForOpenFiles *m_outer;
+};
+
+// Watches this thread's waits for an open file while it lives: what
+// another program changes meanwhile is not to be written over or removed.
+// A wait is what follows a first try that failed, whatever the reason.
+class OpenFileWaitWatcher
+{
+public:
+    OpenFileWaitWatcher();
+    virtual ~OpenFileWaitWatcher();
+    OpenFileWaitWatcher(const OpenFileWaitWatcher &) = delete;
+    OpenFileWaitWatcher &operator=(const OpenFileWaitWatcher &) = delete;
+
+    virtual void begins(const std::vector<std::string> &files) = 0;
+    // Before every further try; true, and it is not made. `seen`: the
+    // replace itself has seen that its target changed.
+    virtual bool changed(bool seen) = 0;
+    // `done`: the last try worked, so `files` are Seabass's work now.
+    virtual void ends(bool done) = 0;
+
+private:
+    OpenFileWaitWatcher *m_outer;
 };
 
 // While one lives, what this thread replaces, moves or removes puts the

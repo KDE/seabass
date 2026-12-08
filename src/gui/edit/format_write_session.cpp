@@ -113,7 +113,13 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
         m_scratchDb.emplace(scratchDir);
         const fs::path scratchFile = scratchDir / m_scratchSubdir / m_scratchFilename;
         fs::create_directories(scratchFile.parent_path());
-        fs::copy_file(pathFromUtf8(m_dbFile), scratchFile);
+        std::error_code copyEc;
+        if (!infrastructure::readWhileOpen(m_dbFile, [&] {
+                return fs::copy_file(pathFromUtf8(m_dbFile), scratchFile, fs::copy_options::overwrite_existing, copyEc);
+            })) {
+            throw std::runtime_error("could not copy " + m_dbFile + infrastructure::lastReplaceNote()
+                                     + (copyEc ? ": " + copyEc.message() : std::string()));
+        }
         std::error_code timeEc;
         const auto writtenAt = fs::last_write_time(pathFromUtf8(m_dbFile), timeEc);
         if (!timeEc) {

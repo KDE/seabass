@@ -409,7 +409,45 @@ public:
     // No write-ahead log is folded afterwards: a database and its sidecars
     // go back together, as they were. Returns the first file that could not
     // be put back; the save's backup records are then the way back.
+    //
+    // Neither this nor rollBackChange() writes over or removes a file
+    // another program changed while the save waited for an open file
+    // (#271): it stays as it is, is named in what they return, and the
+    // rest goes back. A database and its sidecars count as one file.
     std::optional<QString> rollBackSave();
+    // After a rollBackSave() that returned something: the files it left to
+    // another program, when they are all that did not go back.
+    QString onlyLeftToOthers() const { return m_onlyLeftToOthers; }
+
+    // Sees what other programs change during the waits of this save; the
+    // save loop has one from start to end.
+    class WaitWatch : public infrastructure::OpenFileWaitWatcher
+    {
+    public:
+        explicit WaitWatch(SaveContext &ctx) : m_ctx(ctx) {}
+        void begins(const std::vector<std::string> &files) override;
+        bool changed(bool seen) override;
+        void ends(bool done) override;
+
+    private:
+        struct Stamp
+        {
+            std::string path;
+            bool own = false;     // a file the wait is for
+            bool ownSet = false;  // or of the same database
+            infrastructure::StickDatabaseStamp::File before;
+        };
+        void stamp(bool analysisFiles);
+        // Notes the ones that changed; true when there was one.
+        bool compare(const std::function<bool(const Stamp &)> &which);
+
+        SaveContext &m_ctx;
+        std::set<std::string> m_files;  // normalizedPathKey
+        std::set<std::string> m_sets;
+        std::vector<Stamp> m_stamps;
+        std::chrono::steady_clock::time_point m_began;
+        bool m_allStamped = false;
+    };
 
     // A database this save wrote through a connection that keeps a
     // write-ahead log, and how to fold it. Registered by whoever opens the
@@ -732,6 +770,17 @@ private:
     // A scratch copy (a redirectWrites() target) or one of its sidecars.
     bool isScratchCopy(const std::string &file) const;
     bool m_saveFailed = false;
+    std::set<std::string> m_changedByOthers;  // normalizedPathKey, this save
+    bool changedByOthers(const std::string &path) const;
+    // What the rollback leaves to another program: key -> name.
+    std::map<std::string, std::string> m_leftToOthers;
+    QString leftToOthers() const;
+    // `error`, with the files left to another program, if any.
+    std::optional<QString> withLeftToOthers(const std::optional<QString> &error) const;
+    QString m_onlyLeftToOthers;
+    // The files given their content back since the last change ended, by
+    // its rollback or by the save's after it: normalizedPathKey.
+    std::set<std::string> m_restored;
     std::vector<std::string> m_undoRecords;
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;

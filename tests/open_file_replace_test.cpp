@@ -41,6 +41,13 @@
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "scratch_path.hpp"
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 using namespace seabass;
 using namespace seabass::gui;
 using namespace std::chrono_literals;
@@ -112,6 +119,64 @@ private:
     std::thread m_close;
 };
 
+// Another program that shares `held` with nobody for `time`, and writes
+// "theirs" into `changes` after 300 ms, when there is one. On Windows it
+// really has the file, and writes it through its own handle.
+class HeldAndChanged
+{
+public:
+    HeldAndChanged(const fs::path &held, const fs::path &changes, std::chrono::milliseconds time = 800ms)
+    {
+#if defined(_WIN32)
+        m_handle = CreateFileW(held.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(m_handle != INVALID_HANDLE_VALUE, "the other program has " + pathToUtf8(held.filename()));
+#else
+        const auto isHeld = [this, name = pathToUtf8(held)](const std::string &path) { return m_open && path == name; };
+        infrastructure::fileIsOpenForTesting() = isHeld;
+        infrastructure::fileIsUnreadableForTesting() = isHeld;
+#endif
+        m_thread = std::thread([this, held, changes, time] {
+            std::this_thread::sleep_for(300ms);
+            if (changes == held) {
+                writeHeld(held);
+            } else if (!changes.empty()) {
+                write(changes, "theirs");
+            }
+            for (auto left = time - 300ms; left > 0ms && !m_stop; left -= 20ms) {
+                std::this_thread::sleep_for(20ms);
+            }
+            close();
+        });
+    }
+    ~HeldAndChanged()
+    {
+        m_stop = true;
+        m_thread.join();
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+    }
+
+private:
+#if defined(_WIN32)
+    void writeHeld(const fs::path &)
+    {
+        DWORD written = 0;
+        SetFilePointer(m_handle, 0, nullptr, FILE_BEGIN);
+        WriteFile(m_handle, "theirs", 6, &written, nullptr);
+        SetEndOfFile(m_handle);
+        FlushFileBuffers(m_handle);
+    }
+    void close() { CloseHandle(m_handle); }
+    HANDLE m_handle = INVALID_HANDLE_VALUE;
+#else
+    void writeHeld(const fs::path &held) { write(held, "theirs"); }
+    void close() { m_open = false; }
+#endif
+    std::atomic<bool> m_open{true};
+    std::atomic<bool> m_stop{false};
+    std::thread m_thread;
+};
+
 class ScriptedChange : public PendingChange
 {
 public:
@@ -166,7 +231,7 @@ struct Stick
 };
 
 // rekordbox written in place, and Engine through a scratch copy swapped in.
-SaveLoopResult largeSave(const Stick &stick)
+SaveLoopResult largeSave(const Stick &stick, const std::function<void()> &beforeCommit = {})
 {
     return stick.save({
         std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &) {
@@ -180,6 +245,9 @@ SaveLoopResult largeSave(const Stick &stick)
             check(session.usesScratch(), "the large save writes a scratch copy");
             write(pathFromUtf8(session.writeRoot()) / "Database2" / "m.db", "db after");
             session.noteItemApplied();
+            if (beforeCommit) {
+                beforeCommit();
+            }
             return ChangeOutcome::success();
         }),
     });
@@ -320,11 +388,6 @@ int main()
         check(!infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "ours") && read(stick.db) == "theirs"
                   && infrastructure::lastReplaceNote().find("changed it") != std::string::npos,
               "a file changed meanwhile is not replaced" + infrastructure::lastReplaceNote());
-        asked = 0;
-        write(stick.db, stick.dbBefore);
-        check(infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "ours", infrastructure::WhenOpen::WaitAndReplace)
-                  && read(stick.db) == "ours",
-              "a rollback replaces it all the same");
         infrastructure::fileIsOpenForTesting() = nullptr;
     }
     {
@@ -438,6 +501,175 @@ int main()
         letGo();
         check(result.error.isEmpty() && asked >= 4 && read(stick.db) == "after" && read(stick.pdb) == "after",
               "held while it is copied, the save carries on: " + result.error.toStdString());
+    }
+    // Going back never takes another program's work with it: a file it
+    // changed while the save waited stays, is named, and the undo records
+    // stay for who wants the state before the save.
+    const auto recordsOn = [](const Stick &stick) {
+        return infrastructure::backup::FilesystemBackupStore(pathToUtf8(stick.root / "Seabass" / "backups")).list().size();
+    };
+    const auto leftToThem = [&](const Stick &stick, const SaveLoopResult &result, const std::string &name, const std::string &what) {
+        const QString error = result.error;
+        check(!result.rolledBack && error.contains("another program changed " + QString::fromStdString(name) + " while Seabass waited")
+                  && error.contains("The other library files are back") && error.contains("Undo Last Save"),
+              what + ", it is named: " + error.toStdString());
+        check(read(stick.pdb) == "pdb before", "and export.pdb is back");
+        check(recordsOn(stick) > 0, "and the undo records stay");
+    };
+    const auto undoPutsBack = [](const Stick &stick, const SaveLoopResult &result) {
+        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups)});
+        check(undone.error.isEmpty() && stick.before(), "and Undo puts both libraries back: " + undone.error.toStdString());
+    };
+    const auto writes = [](const fs::path &file, const std::string &bytes) {
+        return infrastructure::writeFileDurablyAtomic(pathToUtf8(file), bytes)
+                   ? ChangeOutcome::success()
+                   : ChangeOutcome::failure("not written" + QString::fromStdString(infrastructure::lastReplaceNote()));
+    };
+    const auto change = [](const fs::path &file, std::function<ChangeOutcome(SaveContext &)> run) {
+        return std::make_shared<ScriptedChange>(pathToQString(file.filename()), "engine", pathToUtf8(file), std::move(run));
+    };
+    // In the wait of the change's own write; let go, and given up on.
+    for (const auto time : {800ms, 60000ms}) {
+        const Stick stick("theirs_in_the_write");
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = stick.save({
+            change(stick.pdb, [&](SaveContext &) { return writes(stick.pdb, "pdb after"); }),
+            change(stick.db, [&](SaveContext &) {
+                other = std::make_unique<HeldAndChanged>(stick.db, stick.db, time);
+                return writes(stick.db, "db after");
+            }),
+        });
+        other.reset();
+        check(read(stick.db) == "theirs", "changed in the wait of a write, m.db stays theirs");
+        leftToThem(stick, result, "m.db", time == 800ms ? "let go" : "never let go");
+        undoPutsBack(stick, result);
+    }
+    {
+        // In the wait of the rollback.
+        const Stick stick("theirs_in_the_rollback");
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = stick.save({
+            change(stick.db, [&](SaveContext &) { return writes(stick.db, "db after"); }),
+            change(stick.pdb, [&](SaveContext &) {
+                (void)writes(stick.pdb, "pdb after");
+                other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        other.reset();
+        check(read(stick.db) == "theirs", "changed in the wait of the rollback, m.db stays theirs");
+        leftToThem(stick, result, "m.db", "in the rollback");
+        undoPutsBack(stick, result);
+    }
+    {
+        // A file the save created, to be removed again.
+        const Stick stick("theirs_created");
+        const fs::path cover = stick.pioneer / "cover.jpg";
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = stick.save({change(stick.pdb, [&](SaveContext &ctx) {
+            ctx.protectForThisChange(pathToUtf8(cover));
+            write(cover, "a cover");
+            (void)writes(stick.pdb, "pdb after");
+            other = std::make_unique<HeldAndChanged>(cover, cover);
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        other.reset();
+        check(fs::exists(cover) && read(cover) == "theirs", "a created file changed meanwhile is not removed");
+        leftToThem(stick, result, "cover.jpg", "a created file");
+    }
+    {
+        // Written by the save already, and changed while it waits for
+        // another file, which it then gets.
+        const Stick stick("theirs_beside");
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = stick.save({
+            change(stick.db, [&](SaveContext &) { return writes(stick.db, "db after"); }),
+            change(stick.pdb, [&](SaveContext &) {
+                other = std::make_unique<HeldAndChanged>(stick.pdb, stick.db);
+                check(writes(stick.pdb, "pdb after").ok, "export.pdb is written after the wait");
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        other.reset();
+        check(read(stick.db) == "theirs", "changed while the save waited for export.pdb, m.db stays theirs");
+        leftToThem(stick, result, "m.db", "beside the wait");
+    }
+    {
+        // Seabass's own writes before, in and after a wait are no change
+        // by another program.
+        const Stick stick("ours");
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = stick.save({
+            change(stick.db, [&](SaveContext &) { return writes(stick.db, "db after"); }),
+            change(stick.pdb, [&](SaveContext &ctx) {
+                ctx.protectForThisChange(pathToUtf8(stick.db));
+                (void)writes(stick.db, "db again");
+                other = std::make_unique<HeldAndChanged>(stick.pdb, fs::path());
+                check(writes(stick.pdb, "pdb after").ok, "export.pdb is written after the wait");
+                other.reset();
+                (void)writes(stick.db, "db at last");
+                other = std::make_unique<HeldAndChanged>(stick.db, fs::path());
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        other.reset();
+        check(result.rolledBack && stick.before(), "Seabass's own writes go back whole: " + result.error.toStdString());
+        check(!result.error.contains("another program") && recordsOn(stick) == 0, "with nobody blamed and no record left");
+    }
+    {
+        // The commit of a large save.
+        const Stick stick("theirs_large");
+        SaveLoopResult result;
+        {
+            std::unique_ptr<HeldAndChanged> other;
+            result = largeSave(stick, [&] { other = std::make_unique<HeldAndChanged>(stick.db, stick.db); });
+        }
+        check(read(stick.db) == "theirs", "changed before the commit of a large save, m.db stays theirs");
+        leftToThem(stick, result, "m.db", "a large save");
+    }
+    // m.db with a log beside it: never one program's database beside the
+    // other's log.
+    for (const bool inRollback : {false, true}) {
+        const Stick stick("theirs_with_a_log");
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        const fs::path shm = pathFromUtf8(pathToUtf8(stick.db) + "-shm");
+        write(wal, "wal before");
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            (void)writes(wal, "wal after");
+            write(shm, "shm");
+            if (inRollback) {
+                (void)writes(stick.db, "db after");
+                other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+                return ChangeOutcome::failure("refused on purpose");
+            }
+            other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+            return writes(stick.db, "db after");
+        })});
+        other.reset();
+        leftToThem(stick, result, "m.db", inRollback ? "a log, in the rollback" : "a log, in the write");
+        check(read(stick.db) == "theirs", "m.db stays theirs");
+        if (inRollback) {
+            check(!fs::exists(wal), "the log put back before that is not left beside it");
+        } else {
+            check(read(wal) == "wal after" && read(shm) == "shm", "with the log it had at the time");
+        }
+    }
+    // The copy a large save works on, held at that moment.
+    for (const bool changed : {false, true}) {
+        const Stick stick("copy_held");
+        std::unique_ptr<HeldAndChanged> other;
+        std::uint64_t waited = infrastructure::openFileWaits();
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &ctx) {
+            other = std::make_unique<HeldAndChanged>(stick.db, changed ? stick.db : fs::path());
+            FormatWriteSession session("engine", pathToUtf8(stick.engine), 1000, "test", ctx);
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        waited = infrastructure::openFileWaits() - waited;
+        other.reset();
+        check(waited > 0 && result.error.contains("refused on purpose") != changed,
+              "a held m.db is waited for before it is copied: " + result.error.toStdString());
+        check(read(stick.db) == (changed ? "theirs" : stick.dbBefore), "and m.db is as the other program left it");
     }
     std::cout << (failures == 0 ? "all passed\n" : "FAILED\n");
     return failures == 0 ? 0 : 1;
