@@ -10,7 +10,6 @@
 #include <random>
 #include <string>
 
-#include "domain/junk_cue.hpp"
 #include "domain/matching_policy.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track_matching.hpp"
@@ -1545,6 +1544,45 @@ int main()
         std::cout << "case (a cue in the first second stays on the side a sync writes) OK\n";
     }
 
+    // A memory cue where one of the hot cues is, and an earlier one, which
+    // is Engine's cue point: one sync, then nothing is offered (#265).
+    {
+        MatchingPolicy::reset();
+        const auto loopAt = [&](int pad, double ms) {
+            CuePoint loop = pad > 0 ? hot(pad, ms) : memory(ms);
+            loop.isLoop = true;
+            loop.loopEndMs = ms + 4000.0;
+            return loop;
+        };
+        const auto nothingToSync = [&](const Track &r, const Track &e) {
+            for (const auto &match : {SyncMatch{r, e}, SyncMatch{e, r}}) {
+                const auto plan = SyncPlanner::plan(match, now, now);
+                if (plan.needsChoice || plan.direction != SyncPlan::Direction::None) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const Track r = side("rekordbox", 120.0, {hot(1, 10000.0), memory(5000.0), memory(10000.0)});
+        Track e = side("engine", 120.0, {hot(1, 10000.0)});
+        const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToB && plan.cuesToApply.size() == 3);
+        e.cues = plan.cuesToApply;
+        assert(nothingToSync(r, e));
+        // Engine's cue point where rekordbox has nothing.
+        assert(nothingToSync(side("rekordbox", 120.0, {hot(3, 20000.0), memory(20000.0)}),
+                             side("engine", 120.0, {hot(3, 20000.0), memory(5000.0)})));
+        // A loop is never Engine's cue point.
+        assert(nothingToSync(side("rekordbox", 120.0, {loopAt(2, 20000.0), loopAt(0, 20000.0)}),
+                             side("engine", 120.0, {loopAt(2, 20000.0)})));
+        // No cue point on Engine yet: it still gets one.
+        const auto first = SyncPlanner::plan(SyncMatch{side("rekordbox", 120.0, {hot(1, 10000.0), memory(10000.0)}),
+                                                       side("engine", 120.0, {hot(1, 10000.0)})},
+                                             now, now);
+        assert(first.direction == SyncPlan::Direction::ToB && first.cuesToApply.size() == 2);
+        std::cout << "case (a memory cue at a hot cue's place is not offered again, #265) OK\n";
+    }
+
     // Random tracks with cues in the first second. A write nobody was asked
     // about takes no cue off the track and moves none to another pad, and
     // every track is done after a few syncs, whichever way a choice goes.
@@ -1554,11 +1592,7 @@ int main()
         const auto below = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
         const auto settles = [&](const auto &self, const Track &r, const Track &e, int syncs) -> bool {
             const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
-            // With no early cue left it is another matter: a memory cue at a
-            // hot cue's place is then offered again after every sync where
-            // Engine's cue point is elsewhere.
-            const bool noneEarly = startCuesOf(r.cues).empty() && startCuesOf(e.cues).empty();
-            if (noneEarly || (!plan.needsChoice && plan.direction == SyncPlan::Direction::None)) {
+            if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
                 return true;
             }
             if (syncs == 0) {

@@ -599,24 +599,23 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
     // cue point is no difference: it is not a memory cue (see above), so
     // with no memory cue on X's side only a pad of Engine's would be one.
     // And a hot cue at the place is all Engine can hold of it where Engine
-    // keeps another cue point, or for a loop. (Only looked at with cues in the first
-    // second about: without, such a track is offered again after each save,
-    // as it always was.)
+    // keeps another cue point, or for a loop: without this, such a track
+    // was offered again after every sync (#265). Where Engine has no cue
+    // point yet, it gets one.
     const bool keepsCuePoint = mainE || !cuesOfKind(startCuesE, CuePoint::Kind::Memory).empty();
-    const bool startCues = !startCuesE.empty() || !startCuesOf((aIsEngine ? original.trackB : original.trackA).cues).empty();
     // One pad may hold several memory cues that are close together.
     std::vector<CuePoint> memoryPads;
     for (const CuePoint &cue : cuesOfKind(e.cues, CuePoint::Kind::Hot)) {
         const bool hotCue = std::any_of(seen.hotCues.begin(), seen.hotCues.end(), [&](const CuePoint &hot) {
             return hot.hotCueNumber == cue.hotCueNumber && hot.isLoop == cue.isLoop;
         });
-        if (startCues && !hotCue) {
+        if (!hotCue) {
             memoryPads.push_back(cue);
         }
     }
     const auto heldByEngine = [&](const CuePoint &cue) {
         return allWithin({cue}, seen.memoryCues, toleranceMs) || allWithin({cue}, memoryPads, toleranceMs)
-            || (startCues && (keepsCuePoint || cue.isLoop) && allWithin({cue}, seen.hotCues, std::min(toleranceMs, tolerance.ms)));
+            || ((keepsCuePoint || cue.isLoop) && allWithin({cue}, seen.hotCues, std::min(toleranceMs, tolerance.ms)));
     };
     const bool memoryAgrees = memoryXHeld.empty() ? withoutCuePoint(seen.memoryCues).empty()
                                                   : std::all_of(memoryXHeld.begin(), memoryXHeld.end(), heldByEngine);
