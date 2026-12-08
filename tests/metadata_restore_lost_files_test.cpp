@@ -47,6 +47,8 @@
 //     too, and no line in the cue origins record.
 // 20. Cues written to Engine: one only a rounding away from the backup's
 //     whole milliseconds stays where it is.
+// 21. A .DAT lost beside an .EXT whose cue list cannot be read comes back
+//     all the same.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1021,6 +1023,31 @@ void engineCuesARoundingAway()
     }
 }
 
+void lostDatBesideAnUnreadableExt()
+{
+    Case c("unreadable-ext");
+    c.backUp(false);
+    const Picked lost = c.picked[0];
+    std::string ext = readFile(lost.part("EXT"));
+    const std::size_t entry = ext.find("PCP2");
+    if (entry == std::string::npos) {
+        check(false, "21: the .EXT has a cue");
+        return;
+    }
+    ext.replace(entry, 4, "XXXX");
+    writeFile(lost.part("EXT"), ext);
+    const std::string grid = sectionBytes(lost.dat, Pqtz);
+    lost.lose({"DAT"});
+    c.scan();
+    c.choose();
+    check(c.kindOf(lost) == Kind::FillsAGap, "21: the lost .DAT is offered: " + c.refusals());
+    c.controller->stageAnalysis(c.rowOf(lost));
+    const QVariantMap summary = c.save();
+    check(summary.value(QStringLiteral("skipped")).toInt() == 0 && !grid.empty() && sectionBytes(lost.dat, Pqtz) == grid,
+          "21: and is back: " + summary.value(QStringLiteral("notes")).toString().toStdString());
+    check(readFile(lost.part("EXT")).find("XXXX", entry) == entry, "21: the .EXT's cue list is left as it was");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1046,7 +1073,7 @@ int main(int argc, char **argv)
         copiesThatCannotBeTold, twoBackupsOfOneSet, refusedStaging,
         noOriginsFromFilesPutBack, gridTickedAfterTheRating, cuesBehindAReplace, whatTheRowSays,
         olderBackupBesideAHealthySet, originOfTheCueStillThere, lost2exOneLibraryKnows, lostDatGetsTheCuesThereNow,
-        engineCuesARoundingAway};
+        engineCuesARoundingAway, lostDatBesideAnUnreadableExt};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {
