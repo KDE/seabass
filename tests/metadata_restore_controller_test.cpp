@@ -138,12 +138,20 @@ std::vector<domain::Track> tracksOf(const fs::path &root)
     return application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
 }
 
+// One spelling for a path, whichever way it was put together: on Windows
+// root / "PIONEER/USBANLZ/..." keeps its forward slashes, and the files
+// found by listing the folder have backslashes.
+std::string keyOf(const fs::path &file)
+{
+    return pathToUtf8(file.lexically_normal());
+}
+
 std::map<std::string, std::string> analysisFiles(const fs::path &root)
 {
     std::map<std::string, std::string> files;
     for (const auto &entry : fs::recursive_directory_iterator(root / "PIONEER" / "USBANLZ")) {
         if (entry.is_regular_file()) {
-            files[pathToUtf8(entry.path())] = readFile(entry.path());
+            files[keyOf(entry.path())] = readFile(entry.path());
         }
     }
     return files;
@@ -326,17 +334,23 @@ int main(int argc, char **argv)
     const auto after = analysisFiles(root);
     for (const char *extension : {".DAT", ".EXT", ".2EX"}) {
         fs::path file = gap.dat;
-        const std::string name = pathToUtf8(file.replace_extension(extension));
+        const std::string name = keyOf(file.replace_extension(extension));
         check(after.count(name) == backedUp.count(name), "5: the lost file is back: " + name);
     }
-    const auto gridAt = [](const std::map<std::string, std::string> &files, const Picked &track) {
-        const auto at = files.find(pathToUtf8(track.dat));
-        return at == files.end() ? std::string() : gridOf(at->second);
+    check(backedUp.count(keyOf(gap.dat)) == 1 && after.count(keyOf(gap.dat)) == 1,
+          "5: the lost .DAT is found, in the backup and back on the stick: " + keyOf(gap.dat));
+    // A grid that is not found is a failure of its own, never "" == "".
+    const auto gridAt = [](const std::map<std::string, std::string> &files, const Picked &track, const char *which) {
+        const auto at = files.find(keyOf(track.dat));
+        const std::string grid = at == files.end() ? std::string() : gridOf(at->second);
+        check(!grid.empty(), std::string("5: a grid is found ") + which + ": " + keyOf(track.dat));
+        return grid;
     };
-    check(!gridAt(after, gap).empty() && gridAt(after, gap) == gridAt(backedUp, gap), "5: with its grid");
-    check(gridAt(after, conflict) == gridAt(backedUp, conflict) && gridAt(after, conflict) != gridAt(before, conflict),
+    check(gridAt(after, gap, "after") == gridAt(backedUp, gap, "in the backup"), "5: with its grid");
+    check(gridAt(after, conflict, "after") == gridAt(backedUp, conflict, "in the backup")
+              && gridAt(after, conflict, "after") != gridAt(before, conflict, "before"),
           "5: the ticked grid is the backup's");
-    check(gridAt(after, refused) == gridAt(before, refused), "5: the refused one keeps the stick's");
+    check(gridAt(after, refused, "after") == gridAt(before, refused, "before"), "5: the refused one keeps the stick's");
     const auto cuesOf = [](const std::vector<domain::Track> &list, const std::string &file) {
         for (const auto &track : list) {
             for (const auto &one : track.catalogRows) {
