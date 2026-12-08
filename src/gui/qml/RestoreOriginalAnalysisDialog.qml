@@ -142,6 +142,7 @@ SeabassDialog {
             objectName: "restoreCuesAllOff"
             text: qsTr("Move none")
             onClicked: dialog.controller.setMoveCuesBackForAll(false)
+            Keys.onTabPressed: (event) => event.accepted = cueTrackList.focusNextBox(-1, 1)
         }
     }
 
@@ -162,7 +163,8 @@ SeabassDialog {
         // made so far, and those past the visible ones come later, so a
         // quick Tab left the list from its last visible box. Rows whose
         // box cannot be used are passed over; at either end the focus
-        // leaves the list as usual (false).
+        // leaves the list. From -1 or count it comes in at the first or
+        // the last box. False: nowhere to go, Qt's Tab takes it.
         function focusNextBox(from, step) {
             for (let i = from + step; i >= 0 && i < count; i += step) {
                 if ((dialog.tracks[i]?.cannotMove ?? "").length > 0) {
@@ -174,6 +176,23 @@ SeabassDialog {
                     box.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
                     return true;
                 }
+            }
+            return leaveList(itemAtIndex(from)?.tickBox ?? null, step);
+        }
+        // Qt's own order of the rows is the order they were made in, so its
+        // Tab from the last box could lead back to an earlier one, for ever.
+        function leaveList(box, step) {
+            let item = box ? box.nextItemInFocusChain(step > 0) : null;
+            while (item && item !== box) {
+                let at = item;
+                while (at && at !== cueTrackList) {
+                    at = at.parent;
+                }
+                if (!at) {
+                    item.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+                    return true;
+                }
+                item = item.nextItemInFocusChain(step > 0);
             }
             return false;
         }
@@ -239,6 +258,7 @@ SeabassDialog {
         Button {
             objectName: "restoreTakeBackButton"
             visible: dialog.staged > 0
+            Keys.onBacktabPressed: (event) => event.accepted = cueTrackList.focusNextBox(cueTrackList.count, -1)
             text: qsTr("Take back")
             DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
             onClicked: {
@@ -248,6 +268,9 @@ SeabassDialog {
         }
         Button {
             objectName: "restoreOkButton"
+            // The first button shown when there is nothing to take back.
+            Keys.onBacktabPressed: (event) => event.accepted = dialog.staged === 0
+                && cueTrackList.focusNextBox(cueTrackList.count, -1)
             text: qsTr("OK")
             highlighted: true
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole

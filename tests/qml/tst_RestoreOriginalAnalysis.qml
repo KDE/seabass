@@ -576,7 +576,7 @@ TestCase {
         const fake = createTemporaryObject(fakeControllerComponent, testCase, {followsChoices: true});
         const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
         const dialog = host.dialog;
-        const stuck = [8, 9, 29];
+        const stuck = [0, 8, 9, 29];
         const rows = [];
         for (let i = 0; i < 30; ++i) {
             rows.push({changeId: "restore:" + i, subject: "Track " + i, moves: 1, largestMoveMs: 4, moveCues: true,
@@ -604,28 +604,41 @@ TestCase {
             }
         }
 
-        list.positionViewAtBeginning();
-        box(0).forceActiveFocus(Qt.TabFocusReason);
-        for (let n = 1; n < usable.length; ++n) {
+        // In from the button above, at the first usable box.
+        tryVerify(() => box(0) !== null, 2000, "the first row is made");
+        const above = findChild(dialog, "restoreCuesAllOff");
+        above.forceActiveFocus(Qt.TabFocusReason);
+        for (let n = 0; n < usable.length; ++n) {
             keyClick(Qt.Key_Tab);
             const i = usable[n];
             verify(box(i) !== null && box(i).activeFocus, "Tab goes to box " + i + ", not " + focused());
             verify(inView(i), "box " + i + " is in view");
         }
         keyClick(Qt.Key_Tab);
-        verify(focused() === null || focused().objectName !== "restoreCueSwitch",
-               "Tab after the last usable box leaves the list: " + focused());
+        const below = findChild(dialog.footer, "restoreTakeBackButton");
+        compare(focused(), below, "Tab after the last usable box leaves the list");
 
-        box(usable[usable.length - 1]).forceActiveFocus(Qt.TabFocusReason);
-        for (let n = usable.length - 2; n >= 0; --n) {
+        // And back, in at the last usable box, wherever the list is.
+        list.positionViewAtBeginning();
+        for (let n = usable.length - 1; n >= 0; --n) {
             keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
             const i = usable[n];
             verify(box(i) !== null && box(i).activeFocus, "Shift+Tab goes to box " + i + ", not " + focused());
             verify(inView(i), "box " + i + " is in view");
         }
         keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
-        verify(focused() === null || focused().objectName !== "restoreCueSwitch",
-               "Shift+Tab before the first box leaves the list: " + focused());
+        compare(focused(), above, "Shift+Tab before the first usable box leaves the list");
+
+        // In at the first one from the end of the list too.
+        list.positionViewAtEnd();
+        keyClick(Qt.Key_Tab);
+        verify(box(usable[0]) !== null && box(usable[0]).activeFocus, "Tab comes in at the first, not " + focused());
+
+        // With nothing to take back, OK is the button below the list.
+        fake.lastRestore = {playlist: "Warm Up", staged: 0, alreadyStaged: 30, tracks: 30, leftAlone: [], cueTracks: 30};
+        findChild(dialog.footer, "restoreOkButton").forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+        verify(box(28) !== null && box(28).activeFocus, "Shift+Tab from OK goes to box 28, not " + focused());
     }
 
     function test_dialogNothingStaged() {
