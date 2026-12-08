@@ -102,6 +102,7 @@ Bundled components keep their own licences:
 |---|---|---|
 | libdjinterop | `third_party/libdjinterop/` | LGPL-3.0-or-later |
 | Kaitai Struct C++ runtime | `third_party/kaitai_struct_cpp_stl_runtime/` | MIT |
+| SQLite (macOS and Windows builds; Linux uses the system library) | `third_party/libdjinterop/ext/sqlite-amalgamation/` | Public domain |
 | zlib (Windows builds only; Linux uses the system library) | `third_party/zlib/` | Zlib |
 | rekordbox format specs from [crate-digger](https://github.com/Deep-Symmetry/crate-digger), and the parser generated from them | `specs/`, `src/infrastructure/rekordbox/generated/` | EPL-2.0 OR MPL-2.0 OR LGPL-3.0-only (used under LGPL-3.0-only) |
 | Breeze icons | `src/gui/qml/icons/breeze/` | LGPL-3.0-or-later |
