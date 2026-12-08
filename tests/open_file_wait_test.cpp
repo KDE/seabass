@@ -422,6 +422,11 @@ int main(int argc, char **argv)
                 });
             };
             for (const int mode : {0, 1, 2}) {  // let go, Cancel, changed by the other program
+                // An analysis file is stamped only when the change names it
+                // (analysisFiles): this stand-in does not.
+                if (mode == 2 && file == anlz) {
+                    continue;
+                }
                 const bool cancel = mode == 1;
                 write(file, "before");
                 HANDLE held = ::CreateFileW(file.c_str(), mode == 2 ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, 0, nullptr,
