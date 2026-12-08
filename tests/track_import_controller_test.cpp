@@ -4828,10 +4828,63 @@ int main(int argc, char **argv)
                 assert(controller.lastReanalysis().value("analysed").toInt() == (left ? 0 : 1));
                 assert(leftOf(controller)
                        == (left ? QStringList{QStringLiteral("o dat.wav: ") + unreadable} : QStringList{}));
+                if (std::string(what) == "no beats") {
+                    // A .DAT that is read and empty has no grid for the cue
+                    // to sit on: Engine's is the one it was set on, and the
+                    // cue goes to the new grid with it.
+                    assert(controller.lastReanalysis().value("cuesToMove").toInt() == 1);
+                    controller.setMoveCuesForAll(true);
+                    saveOf(session);
+                    const domain::Track moved =
+                        rowOf(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll(), "o dat.wav");
+                    double hotAt = -1.0;
+                    for (const auto &cue : moved.cues) {
+                        if (cue.kind == domain::CuePoint::Kind::Hot && !cue.isLoop) {
+                            hotAt = cue.positionMs;
+                        }
+                    }
+                    std::cerr << "  .DAT, no beats: the hot cue was at " << grid[8].timeMs << ", is at " << hotAt << std::endl;
+                    assert(std::abs(hotAt - (grid[8].timeMs + 40.0)) < 4.0);
+                }
                 controller.dropReanalysis(QStringLiteral("Old Dat"));
             }
             assert(session->pendingCount() == 0);
-            std::cout << "case 32c (a .DAT whose grid cannot be read: left out and named; one with no beats is not) OK\n";
+            std::cout << "case 32c (a .DAT whose grid cannot be read: left out and named; one with no beats is not, and "
+                         "its cue goes to the new grid from Engine's) OK\n";
+        }
+        {
+            // 32d. The .EXT gone: the .DAT's own cues are not read, so a
+            //      damaged grid there may be one cues sit on. Left out and
+            //      named, though no cue is listed for the track; with a
+            //      readable grid it is analysed.
+            writeBeatChordWav(dir / "o ext.wav", 33, 120.0, aMinor);
+            assert(session->pendingCount() == 0);
+            assert(offer(QVariantList{pathToQString(dir / "o ext.wav")}, QStringLiteral("Old Ext"), true));
+            saveOf(session);
+            const domain::Track row =
+                rowOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(), "o ext.wav");
+            const fs::path dat = stick.root / pathFromUtf8(row.analysisFile.substr(1));
+            const fs::path ext = fs::path(dat).replace_extension("EXT");
+            assert(fs::is_regular_file(ext));
+            fs::remove(ext);
+            std::ifstream datIn(dat, std::ios::binary);
+            const std::string datBytes{std::istreambuf_iterator<char>(datIn), std::istreambuf_iterator<char>()};
+            datIn.close();
+            for (const bool gridReadable : {true, false}) {
+                std::ofstream(dat, std::ios::binary | std::ios::trunc) << (gridReadable ? datBytes : std::string("not one"));
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+                assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Old Ext")));
+                assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+                std::cerr << "  .EXT gone, .DAT " << (gridReadable ? "readable" : "damaged") << ": "
+                          << controller.lastReanalysis().value("analysed").toInt() << " analysed, left: "
+                          << leftOf(controller).join(QStringLiteral(" | ")).toStdString() << std::endl;
+                assert(controller.lastReanalysis().value("analysed").toInt() == (gridReadable ? 1 : 0));
+                assert(leftOf(controller)
+                       == (gridReadable ? QStringList{} : QStringList{QStringLiteral("o ext.wav: ") + unreadable}));
+                controller.dropReanalysis(QStringLiteral("Old Ext"));
+            }
+            assert(session->pendingCount() == 0);
+            std::cout << "case 32d (the .EXT gone and the .DAT's grid damaged: left out and named) OK\n";
         }
     }
 

@@ -71,6 +71,9 @@ struct OldGrid
     // Engine's own timeline: the file's offset is still to be added.
     bool fromEngine = false;
     bool unreadable = false;
+    // Unreadable because Engine's library was locked, which a second
+    // try may get past; not because the grid is damaged.
+    bool busy = false;
 };
 
 // The grid a .DAT holds.
@@ -94,8 +97,11 @@ OldGrid oldGridOfDat(const fs::path &dat)
     return grid;
 }
 
-// The old grids of `files`, in their order: the .DAT's where a rekordbox
-// library names one that is there, else Engine's, its library opened once.
+// The old grids of `files`, in their order: the first .DAT that a rekordbox
+// library names, that is there and holds beats, else Engine's, its library
+// opened once. A .DAT that is read and empty gives the next one, then
+// Engine, its turn: cues may sit on Engine's grid. One that cannot be read,
+// or looked for, settles it as unreadable.
 std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, const fs::path &root,
                                 const QString &enginePath, const application::CancellationToken &cancel)
 {
@@ -103,17 +109,28 @@ std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, 
     std::vector<std::string> engineIds;
     for (std::size_t i = 0; i < files.size(); ++i) {
         cancel.throwIfCancelled();
-        bool hasDat = false;
+        bool settled = false;
         for (const auto &analysisFile : files[i]->analysisFiles) {
             const fs::path dat = root / pathFromUtf8(analysisFile.datPath.substr(1));
             std::error_code ec;
-            if (fs::is_regular_file(dat, ec)) {
-                grids[i] = oldGridOfDat(dat);
-                hasDat = true;
+            const bool there = fs::is_regular_file(infrastructure::longPathSafe(dat), ec);
+            if (ec) {
+                // Not told whether it is there: not the same as not there.
+                grids[i].unreadable = true;
+                settled = true;
+                break;
+            }
+            if (!there) {
+                continue;
+            }
+            OldGrid read = oldGridOfDat(infrastructure::longPathSafe(dat));
+            if (read.unreadable || !read.beats.empty()) {
+                grids[i] = std::move(read);
+                settled = true;
                 break;
             }
         }
-        if (!hasDat && !files[i]->engineId.empty() && !enginePath.isEmpty()) {
+        if (!settled && !files[i]->engineId.empty() && !enginePath.isEmpty()) {
             grids[i].fromEngine = true;
             engineIds.push_back(files[i]->engineId);
         }
@@ -140,6 +157,9 @@ std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, 
             }
         } else {
             grids[i].unreadable = noneRead || unreadableIds.count(files[i]->engineId) > 0;
+            // A lock names the tracks it stopped and says why; damage
+            // names a track and says nothing of the library.
+            grids[i].busy = grids[i].unreadable && !error.empty() && !unreadable.empty();
         }
     }
     return grids;
@@ -240,7 +260,9 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 continue;
             }
             file->second.cuesDamaged = file->second.cuesDamaged || row.cuesDamaged;
-            file->second.hasCues = file->second.hasCues || row.cuesDamaged || !row.cues.empty();
+            // Cues that could not be read (a damaged list, or the .EXT gone)
+            // may be there: the track is treated as having some.
+            file->second.hasCues = file->second.hasCues || row.cuesDamaged || row.cueFileMissing || !row.cues.empty();
             if (std::string(library) == "engine") {
                 file->second.inEngine = true;
                 file->second.engineRows.push_back({row.sourceId, row.cues, row.engineCueWriteShiftMs});
@@ -358,7 +380,10 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         for (std::size_t i = 0; i < analysing.size(); ++i) {
             if (oldGrids[i].unreadable && analysing[i]->hasCues) {
                 prepared.leftAlone.push_back(
-                    {analysing[i]->filePath, "the beat grid its cue points were set on could not be read"});
+                    {analysing[i]->filePath,
+                     oldGrids[i].busy ? "Engine's library was busy, so the beat grid its cue points were set on could not "
+                                        "be read. Try again in a moment"
+                                      : "the beat grid its cue points were set on could not be read"});
                 continue;
             }
             if (kept != i) {
