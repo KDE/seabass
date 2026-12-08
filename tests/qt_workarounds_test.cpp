@@ -12,6 +12,7 @@
 // affected and that the switch is thrown exactly then, before any engine
 // exists, and never over a value somebody set themselves.
 
+#include <QLoggingCategory>
 #include <QVersionNumber>
 #include <QtGlobal>
 
@@ -79,6 +80,25 @@ int main()
     check(!seabass::gui::keepJsCollectorInOneStep(), "a value already set is left alone");
     check(qgetenv("QV4_GC_TIMELIMIT") == "5", "and keeps its value");
     qunsetenv("QV4_GC_TIMELIMIT");
+
+    // Qt Multimedia's FFmpeg prints a stream dump per opened file at info
+    // level on its own category; the workaround turns that one level off
+    // (#248) and never over a user's own QT_LOGGING_RULES.
+    qunsetenv("QT_LOGGING_RULES");
+    check(seabass::gui::quietQtMultimediaStreamDump(), "sets the rule when QT_LOGGING_RULES is unset");
+    // A category reads the filter rules when it is made, so make these
+    // after the call. (A category made before setFilterRules is updated
+    // too, but each name has its own category object, so a fresh name
+    // always starts unaffected here.)
+    const QLoggingCategory ffmpegCat("qt.multimedia.ffmpeg.mediadataholder");
+    check(!ffmpegCat.isInfoEnabled(), "the FFmpeg media data holder's info level is off");
+    check(ffmpegCat.isWarningEnabled(), "its warnings stay on");
+    const QLoggingCategory otherCat("seabass.something");
+    check(otherCat.isInfoEnabled(), "an unrelated category keeps its info level");
+
+    qputenv("QT_LOGGING_RULES", "x.debug=true");
+    check(!seabass::gui::quietQtMultimediaStreamDump(), "a set QT_LOGGING_RULES is left alone");
+    qunsetenv("QT_LOGGING_RULES");
 
     if (failures == 0) {
         std::cout << "qt_workarounds_test: all checks passed\n";

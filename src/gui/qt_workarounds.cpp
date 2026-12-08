@@ -6,6 +6,7 @@
 
 #include <QByteArray>
 #include <QLatin1StringView>
+#include <QLoggingCategory>
 #include <QtGlobal>
 
 namespace seabass::gui
@@ -45,6 +46,17 @@ bool keepJsCollectorInOneStep()
         return false;
     }
     qputenv("QV4_GC_TIMELIMIT", QByteArrayLiteral("0"));
+    return true;
+}
+
+bool quietQtMultimediaStreamDump()
+{
+    // A user's or a hunt's own rules win over ours.
+    if (qEnvironmentVariableIsSet("QT_LOGGING_RULES")) {
+        return false;
+    }
+    QLoggingCategory::setFilterRules(
+        QStringLiteral("qt.multimedia.ffmpeg.mediadataholder.info=false"));
     return true;
 }
 

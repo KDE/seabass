@@ -25,4 +25,15 @@ bool jsCollectorFreesLiveObjects(const QVersionNumber &qt);
 // Returns whether it set anything.
 bool keepJsCollectorInOneStep();
 
+// Qt Multimedia's FFmpeg plugin prints a stream dump ("Input #0, mp3,
+// from ...") for every file it opens at info level, on the category
+// qt.multimedia.ffmpeg.mediadataholder; where that is not the FFmpeg we
+// link, our own log callback never sees it (#196). Silences only the
+// info level of that one category, so its warnings and errors stay
+// visible, and leaves QT_LOGGING_RULES alone when it is already set, so
+// a hunt or a user can still choose their own rules. Must run before
+// the first QMediaPlayer exists: the rule is read when a category is
+// made. Returns whether it set the rule.
+bool quietQtMultimediaStreamDump();
+
 }  // namespace seabass::gui

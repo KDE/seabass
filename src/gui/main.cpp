@@ -129,6 +129,9 @@ int main(int argc, char **argv)
     // Before anything that could make a QML engine: the collector reads
     // its settings when it is created (gui/qt_workarounds.hpp).
     seabass::gui::keepJsCollectorInOneStep();
+    // Qt Multimedia's own FFmpeg prints a stream dump per opened file;
+    // silence its info level before any media player exists (#248).
+    seabass::gui::quietQtMultimediaStreamDump();
     const bool useSystemTheme = exportMaterialPalette();
     // A QApplication, although the whole interface is Qt Quick: the KDE
     // platform theme offers its own file dialog (Plasma's, a widgets
