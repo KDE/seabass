@@ -3728,6 +3728,92 @@ int main()
         std::cout << "declined cue item suppressed, then resurfacing OK\n";
     }
 
+    // Engine's cue in the first second stays when rekordbox's change goes
+    // to Engine, and a memory cue gets another pad (as in Sync Cue Points).
+    {
+        World w = cuePair({hot(1, 173), hot(2, 20000)}, {hot(1, 173), hot(2, 20000)});
+        const auto base = baselineOf(w);
+        w.rekordbox[0].cues.push_back(hot(5, 50000));
+        w.rekordbox[0].cues.push_back(mem(30000));
+        const auto p = plan(w, base);
+        assert(p.conflicts.empty() && p.cuesToRekordbox.empty() && p.cuesToEngine.size() == 1);
+        const auto &cues = p.cuesToEngine[0].plan.cuesToApply;
+        const auto at = [&](int pad) {
+            return std::find_if(cues.begin(), cues.end(), [&](const CuePoint &c) { return c.hotCueNumber == pad; });
+        };
+        assert(at(1) != cues.end() && at(1)->positionMs == 173 && "Engine's pad 1 stays");
+        assert(at(3) != cues.end() && at(3)->positionMs == 30000 && at(5) != cues.end());
+        World after = w;
+        apply(after, p);
+        assert(plan(after, baselineOf(after)).empty());
+
+        // rekordbox set a real cue on that pad. Recorded with the early
+        // one: rekordbox changed it. Not recorded: the DJ is asked.
+        World moved = cuePair({hot(1, 173), hot(2, 20000)}, {hot(1, 173), hot(2, 20000)});
+        const auto early = baselineOf(moved);
+        moved.rekordbox[0].cues[0].positionMs = 40000;
+        const auto change = plan(moved, early);
+        assert(change.conflicts.empty() && change.cuesToEngine.size() == 1);
+        assert(change.cuesToEngine[0].header.reasonText == "rekordbox set pad 1 to 0:40.000 (was 0:00.173)" + Since);
+        const auto ask = plan(moved, baselineOf(cuePair({hot(2, 20000)}, {})));
+        assert(ask.cuesToEngine.empty() && ask.conflicts.size() == 1);
+        assert(ask.conflicts[0].header.reason == EngineUpdateReason::BothChanged);
+
+        // A rekordbox memory cue within half a beat of Engine's early pad,
+        // where rekordbox has a real cue: the pad is not that memory cue,
+        // and not empty.
+        const auto padOne = [](const EngineUpdateProposal &proposal) {
+            assert(proposal.cuesToEngine.size() == 1);
+            for (const CuePoint &cue : proposal.cuesToEngine[0].plan.cuesToApply) {
+                if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == 1) {
+                    return cue.positionMs;
+                }
+            }
+            return -1.0;
+        };
+        {
+            // Recorded as rekordbox has it: Engine's own, whatever else goes over.
+            std::vector<CuePoint> pads;
+            for (int pad = 2; pad <= 7; ++pad) {
+                pads.push_back(hot(pad, 29000 + pad * 1000));
+            }
+            std::vector<CuePoint> recorded = pads;
+            recorded.push_back(hot(1, 30000));
+            recorded.push_back(mem(1100));
+            std::vector<CuePoint> engine = pads;
+            engine.push_back(hot(1, 900));
+            engine.push_back(mem(50000));
+            World full = cuePair(recorded, engine);
+            const auto record = baselineOf(full);
+            full.rekordbox[0].cues.push_back(hot(8, 37000));
+            const auto proposal = plan(full, record);
+            assert(proposal.conflicts.empty() && padOne(proposal) == 900);
+        }
+        {
+            World added = cuePair({hot(1, 30000), mem(1005)}, {hot(1, 950)});
+            const auto record = baselineOf(added);
+            added.rekordbox[0].cues.push_back(hot(2, 60000));
+            const auto proposal = plan(added, record);
+            assert(proposal.conflicts.empty() && padOne(proposal) == 950);
+        }
+        {
+            // Recorded with the early cue: rekordbox's change, not a question.
+            World set = cuePair({hot(1, 900), mem(1100)}, {hot(1, 900), mem(1100)});
+            const auto record = baselineOf(set);
+            set.rekordbox[0].cues[0].positionMs = 30000;
+            const auto proposal = plan(set, record);
+            assert(proposal.conflicts.empty() && padOne(proposal) == 30000);
+        }
+        {
+            // Pad 1 is asked about; the row for pad 2 leaves it alone.
+            World open = cuePair({hot(1, 30000), hot(2, 60000), mem(1100)}, {hot(1, 900)});
+            const auto proposal = plan(open, baselineOf(cuePair({hot(1, 70000), mem(1100)}, {})));
+            assert(proposal.conflicts.size() == 1 && padOne(proposal) == 900);
+            assert(!proposal.conflicts[0].header.reasonText.contains("empty"));
+        }
+        std::cout << "Engine's cue in the first second stays OK\n";
+    }
+
     // rekordbox's export put a cue at 0:00 on pad 3, where Engine holds
     // its cue at 1:07.751 (2026-10-10). Whoever the baseline says wrote
     // pad 3, it is export noise: one checked write onto rekordbox with
