@@ -6,6 +6,11 @@
 
 #include <QtGlobal>
 
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#endif
+
 namespace seabass::gui
 {
 
@@ -29,6 +34,61 @@ QByteArray linuxControlsStyle(const LinuxSession &session)
         return "SeabassStyle";
     }
     return session.insideAppImage ? QByteArray("org.kde.desktop") : QByteArray();
+}
+
+QByteArray appImagePlatformTheme(const LinuxSession &session, const QByteArray &current, bool portalHasFileChooser)
+{
+    const bool usersOwn = !current.isEmpty() && current != "gtk2";
+    if (!session.insideAppImage || usersOwn || !portalHasFileChooser) {
+        return current;
+    }
+    return "xdgdesktopportal";
+}
+
+#ifdef Q_OS_LINUX
+namespace
+{
+
+// Asks for the FileChooser interface, not just for the portal: a portal
+// with no backend for it (sway with only the wlroots one) runs and cannot
+// open a dialog. Two seconds at most, for a portal that hangs on start.
+bool portalHasFileChooser()
+{
+    const QString name = QStringLiteral("seabass-portal-check");
+    bool answered = false;
+    {
+        // A connection of its own: the shared session bus must not be
+        // opened before the application exists.
+        QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+        if (bus.isConnected()) {
+            QDBusMessage get = QDBusMessage::createMethodCall(
+                QStringLiteral("org.freedesktop.portal.Desktop"), QStringLiteral("/org/freedesktop/portal/desktop"),
+                QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+            get << QStringLiteral("org.freedesktop.portal.FileChooser") << QStringLiteral("version");
+            answered = bus.call(get, QDBus::Block, 2000).type() == QDBusMessage::ReplyMessage;
+        }
+    }
+    QDBusConnection::disconnectFromBus(name);
+    return answered;
+}
+
+}  // namespace
+#endif
+
+void applyAppImagePlatformTheme()
+{
+#ifdef Q_OS_LINUX
+    const LinuxSession session = LinuxSession::fromEnvironment();
+    const QByteArray current = qgetenv("QT_QPA_PLATFORMTHEME");
+    // The portal is asked only where its answer can change anything.
+    if (appImagePlatformTheme(session, current, true) == current) {
+        return;
+    }
+    const QByteArray theme = appImagePlatformTheme(session, current, portalHasFileChooser());
+    if (theme != current) {
+        qputenv("QT_QPA_PLATFORMTHEME", theme);
+    }
+#endif
 }
 
 SessionStyleVariables::SessionStyleVariables()

@@ -137,6 +137,8 @@ int main(int argc, char **argv)
     const seabass::gui::SessionStyleVariables sessionStyle;
 #endif
     const bool useSystemTheme = exportMaterialPalette();
+    // An AppImage's file dialogs: the desktop's own, through the portal.
+    seabass::gui::applyAppImagePlatformTheme();
     // A QApplication, although the whole interface is Qt Quick: the KDE
     // platform theme offers its own file dialog (Plasma's, a widgets
     // dialog) only to an application with widgets, and QtQuick.Dialogs

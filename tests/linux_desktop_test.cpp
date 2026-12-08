@@ -48,6 +48,16 @@ int main()
         check(linuxControlsStyle({name, {}, true}) == "SeabassStyle", name);
     }
 
+    // The platform theme: only an AppImage, only with a portal that can
+    // open a file dialog, never over the user's own.
+    const LinuxSession gnome{"ubuntu:GNOME", {}, true};
+    check(appImagePlatformTheme(gnome, "gtk2", true) == "xdgdesktopportal", "linuxdeploy's gtk2 is replaced");
+    check(appImagePlatformTheme({"sway", {}, true}, {}, true) == "xdgdesktopportal", "and so is nothing at all");
+    check(appImagePlatformTheme(gnome, "gtk2", false) == "gtk2", "not without a portal");
+    check(appImagePlatformTheme(gnome, "qt6ct", true) == "qt6ct", "not a theme the user named");
+    check(appImagePlatformTheme({"KDE", "true", true}, {}, true) == "xdgdesktopportal", "on Plasma too");
+    check(appImagePlatformTheme({"ubuntu:GNOME", {}, false}, {}, true).isEmpty(), "not outside an AppImage");
+
     // What a program started from Seabass finds: the session's own.
     qputenv("QT_QPA_PLATFORMTHEME", "gtk2");
     qunsetenv("QT_QUICK_CONTROLS_STYLE");
