@@ -349,7 +349,7 @@ Page {
             }
         }
 
-        ListView {
+        TabListView {
             id: list
             objectName: "recordingsList"
             Layout.fillWidth: true
@@ -367,6 +367,11 @@ Page {
                 hoverEnabled: false
                 leftPadding: 0
                 rightPadding: 0
+                // The row's boxes, for TabListView's Tab and Shift+Tab
+                // (the buttons some rows do not show are passed over).
+                // The row's boxes, for TabListView's Tab and Shift+Tab (the
+                // row itself is NoFocus, so not a tab stop of its own).
+                readonly property var tabBoxes: [includeBox, showKeptButton, playButton, keepButton]
 
                 required property int index
                 required property string path
@@ -433,6 +438,9 @@ Page {
                 contentItem: RowLayout {
                     spacing: Theme.rowSpacing
                     SeabassCheckBox {
+                        id: includeBox
+                        Keys.onTabPressed: (event) => event.accepted = list.focusNextBox(row.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = list.focusNextBox(row.index, -1)
                         objectName: "includeBox"
                         checked: row.included
                         enabled: !root.controller.busy
@@ -465,6 +473,9 @@ Page {
                         }
                     }
                     Button {
+                        id: showKeptButton
+                        Keys.onTabPressed: (event) => event.accepted = list.focusNextBox(row.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = list.focusNextBox(row.index, -1)
                         objectName: "showKeptButton"
                         visible: saveState.keptState === "kept"
                         text: qsTr("Show in Folder")
@@ -481,6 +492,9 @@ Page {
                     }
                     // The play button the Library Health rows have.
                     Button {
+                        id: playButton
+                        Keys.onTabPressed: (event) => event.accepted = list.focusNextBox(row.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = list.focusNextBox(row.index, -1)
                         objectName: "playButton"
                         text: "Play"
                         icon.source: Theme.iconUrl("media-playback-start")
@@ -491,6 +505,9 @@ Page {
                         onClicked: root.playRecording(row)
                     }
                     Button {
+                        id: keepButton
+                        Keys.onTabPressed: (event) => event.accepted = list.focusNextBox(row.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = list.focusNextBox(row.index, -1)
                         objectName: "keepButton"
                         visible: root.keepEnabled && keepForm.offers(row.path, row.holdsNoAudio)
                         text: qsTr("Save as FLAC...")

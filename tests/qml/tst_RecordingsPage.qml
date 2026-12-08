@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "TabWalk.js" as TabWalk
 import "Breadcrumb.js" as Breadcrumb
 
 // Clean Up Recordings: the page, with a QtObject standing in for
@@ -1563,5 +1564,31 @@ TestCase {
         compare(findChild(findChild(page, "keepProgress"), "passiveProgressSummary").text,
                 "Saved Milkshaken.wav as DJ Kelp - Late Set.flac, and a second file was left in "
                 + "/home/dj/Music/Own Recordings");
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused control fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const page = makePage((controller) => {
+            for (let i = 0; i < 60; ++i) {
+                controller.recordings.append({path: "/media/u/TESTSTICK/Sessions/Session-" + i + ".wav",
+                                              fileName: "Session-" + i + ".wav", folderName: "Sessions",
+                                              source: "engine", sizeBytes: 1000000 + i,
+                                              modified: new Date(2026, 4, 7, 20, 6), durationSeconds: 60,
+                                              included: true, unfinished: false, heldSeconds: -1,
+                                              declaredSeconds: -1, declaredUnusable: false,
+                                              missingBytes: -1, holdsNoAudio: false});
+            }
+            controller.recount();
+        }, null, false);
+        const list = findChild(page, "recordingsList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "includeBox"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "playButton"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
     }
 }

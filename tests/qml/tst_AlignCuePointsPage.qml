@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "TabWalk.js" as TabWalk
 
 // Maintain's Align Cue Points page with its real controller, on a scratch
 // copy of the cue-offsets stick (tests/fixtures/cue-offsets: seven click
@@ -736,5 +737,60 @@ TestCase {
         compare(findChild(page, "saveOverlay").label, "Align");
         tryVerify(() => !page.controller.busy, 30000);
         compare(page.controller.tracks.count, 0);
+    }
+
+    // Only what the page reads, for a long list of rows to tab through.
+    Component {
+        id: fakeControllerComponent
+        QtObject {
+            property bool busy: false
+            property bool writing: false
+            property bool checked: true
+            property int stagedCount: 0
+            property int toleranceMs: 20
+            property int maximumToleranceMs: 500
+            property int cuePointCount: 60
+            property int tickableCount: 60
+            property int tickedCount: 0
+            property int tracksMeasured: 60
+            property string errorMessage: ""
+            property int scanCurrent: 0
+            property int scanTotal: 0
+            property string scanLabel: ""
+            property var tracks: ListModel {}
+            function scan(a, b) {}
+            function cancelScan() {}
+            function setTicked(i, t) {}
+            function tickAll(t) {}
+            function stage() {}
+            function unstage() {}
+        }
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused tick fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.append({key: "engine:" + i, format: "engine", title: "Track " + i, artist: "An artist",
+                                offCount: 1, largestOffMs: 3, detail: "Pad 1 3 ms late", sameOffset: false,
+                                libraryOffset: false, ticked: false, staged: false});
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "alignList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "rowTick"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "rowTick"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
     }
 }

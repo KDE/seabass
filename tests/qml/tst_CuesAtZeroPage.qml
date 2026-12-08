@@ -6,6 +6,7 @@ import QtQuick
 import QtTest
 import SeabassGui
 import "Breadcrumb.js" as Breadcrumb
+import "TabWalk.js" as TabWalk
 
 // Library Health's "Cues at 0:00" page, driven by a stand-in controller:
 // every row says why it is here and points at its own cue, and what is
@@ -417,6 +418,32 @@ TestCase {
             verify(value === 0 || value === 1188, "no row highlights a cue no row is about: " + value);
         }
 
+        page.destroy();
+        wait(0);
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused button fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            controller.junkCues.append({track: {title: "Track " + i, artist: "An artist",
+                                                filePath: "/nowhere/" + i + ".mp3", durationMs: 300000,
+                                                cues: [], side: "engine", sourceId: String(i), artworkPath: ""},
+                                        staged: false, format: "engine", positionMs: 0,
+                                        reason: "at the very start of the track"});
+        }
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "junkCueList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "cardActionButton"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "ignoreButton"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
         page.destroy();
         wait(0);
     }

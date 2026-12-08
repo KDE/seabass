@@ -30,8 +30,12 @@ Page {
     }
 
     CleanupController {
-        id: cleanupController
+        id: ownCleanupController
     }
+    // Lets a test hand the page a controller it has prepared.
+    property QtObject controllerForTesting: null
+    readonly property QtObject cleanupController: root.controllerForTesting !== null
+        ? root.controllerForTesting : ownCleanupController
 
     // loadPendingDeletionsOnly(), not scan() -- this page only ever shows
     // the pending-deletions list, so there's no reason to pay for a full
@@ -217,7 +221,7 @@ Page {
             }
         }
 
-        ListView {
+        TabListView {
             id: pendingListView
             objectName: "pendingListView"
             // Not draggable when everything already fits.
@@ -234,6 +238,9 @@ Page {
                 id: pendingDelegate
                 width: ListView.view.width
                 hoverEnabled: false
+                // The row's box, for TabListView's Tab and Shift+Tab (the
+                // row itself is NoFocus, so not a tab stop of its own).
+                readonly property var tabBoxes: [includeBox]
 
                 required property int index
                 required property string title
@@ -246,6 +253,10 @@ Page {
                 contentItem: RowLayout {
                     spacing: 8
                     SeabassCheckBox {
+                        id: includeBox
+                        objectName: "includeTick"
+                        Keys.onTabPressed: (event) => event.accepted = pendingListView.focusNextBox(pendingDelegate.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = pendingListView.focusNextBox(pendingDelegate.index, -1)
                         checked: pendingDelegate.included
                         onToggled: cleanupController.setPendingDeletionIncluded(pendingDelegate.index, checked)
                         ToolTip.visible: hovered

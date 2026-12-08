@@ -76,9 +76,13 @@ Page {
     }
 
     DuplicatesController {
-        id: duplicatesController
+        id: ownDuplicatesController
         objectName: "duplicatesController"
     }
+    // Lets a test hand the page a controller it has prepared.
+    property QtObject controllerForTesting: null
+    readonly property QtObject duplicatesController: root.controllerForTesting !== null
+        ? root.controllerForTesting : ownDuplicatesController
 
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {
@@ -418,10 +422,11 @@ Page {
             Layout.bottomMargin: 4
         }
 
-        ListView {
+        TabListView {
             // Room to scroll the last row clear of the Save overlay (bottom right).
             bottomMargin: 80
             id: plansListView
+            objectName: "plansList"
             // Not draggable when everything already fits.
             interactive: contentHeight > height
             Layout.fillWidth: true
@@ -457,6 +462,10 @@ Page {
                 required property string alignmentNote
 
                 property bool expanded: false
+                // The row's boxes, for TabListView's Tab and Shift+Tab (the
+                // Copy Cues button shows only where it can act, and is
+                // passed over where it is hidden).
+                readonly property var tabBoxes: [copyCuesButton]
 
                 Column {
                     id: groupBody
@@ -522,6 +531,10 @@ Page {
                                 }
                                 Item { Layout.fillWidth: true }
                                 Button {
+                                    id: copyCuesButton
+                                    objectName: "copyCuesButton"
+                                    Keys.onTabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, 1)
+                                    Keys.onBacktabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, -1)
                                     text: delegateRoot.staged ? "Unstage" : "Copy Cues"
                                     visible: delegateRoot.actionable || delegateRoot.staged
                                     enabled: !duplicatesController.busy && !duplicatesController.writing

@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "TabWalk.js" as TabWalk
 import "Breadcrumb.js" as Breadcrumb
 
 // Clean Up Stray Cues: the floating save button says what this page's
@@ -169,6 +170,12 @@ TestCase {
             signal scanCancelled()
             function scan(a, b, c) {}
             function cancelScan() {}
+            function removeJunkCue(i) {}
+            function removeAllJunkCues() {}
+            function unstageJunkCue(i) {}
+            function ignoreJunkCue(i) {}
+            function ignoreAllJunkCues() {}
+            function undoLastOperation() {}
         }
     }
 
@@ -744,5 +751,32 @@ TestCase {
         compare(backdrop.gridStyle, "lines");
         compare(backdrop.rulerHeight, 0, "no lane");
         realPlayback.pause();
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused control fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.junkCues.append({format: "engine", title: "Track " + i, artist: "An artist",
+                                  track: {title: "Track " + i, artist: "An artist", filePath: "/nowhere/" + i + ".mp3",
+                                          durationMs: 300000, cues: [], sourceId: String(i), artworkPath: "",
+                                          key: "", bpm: 120},
+                                  staged: false, reason: "at the very start of the track", positionMs: 0,
+                                  cueLabel: "Memory cue", firstOfTrack: true});
+        }
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "junkCueListView");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "rowStageCheck"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "rowIgnoreButton"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
     }
 }

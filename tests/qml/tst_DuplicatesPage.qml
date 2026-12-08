@@ -5,6 +5,7 @@
 import QtQuick
 import QtTest
 import SeabassGui
+import "TabWalk.js" as TabWalk
 
 // Match Duplicate Cues' header, at the widths a real window actually gets.
 //
@@ -416,5 +417,64 @@ TestCase {
         const page = makePage(row.pageWidth);
         wait(100);
         grabImage(page).save(screenshotDir + "/DuplicatesPage-" + row.pageWidth + ".png");
+    }
+
+    // Only what the page reads, for a long list of groups to tab through.
+    Component {
+        id: fakeControllerComponent
+        QtObject {
+            property bool busy: false
+            property bool writing: false
+            property bool canUndo: false
+            property bool scanCancellable: false
+            property int scanCurrent: 0
+            property int scanTotal: 0
+            property string scanLabel: ""
+            property int stagedCount: 0
+            property string totalWastedBytesHuman: "0 B"
+            property string audioComparisonNote: ""
+            property string errorMessage: ""
+            property string statusMessage: ""
+            property var plans: ListModel {}
+            signal scanCancelled()
+            function hasOneLibrary(path) { return false; }
+            function scan(format, path) {}
+            function cancelScan() {}
+            function applyOne(i) {}
+            function applyAllUnambiguous() {}
+            function unstage(i) {}
+            function copyFromTrack(g, s) {}
+            function undoLastOperation() {}
+        }
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused button fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.plans.append({kind: "unambiguous", filename: "Track " + i + ".mp3",
+                               description: "Two copies of Track " + i, actionable: true,
+                               tracks: [{title: "Track " + i, artist: "An artist", side: "engine",
+                                         sourceId: String(i), filePath: "/nowhere/" + i + ".mp3",
+                                         artworkPath: "", cues: [], canGiveCues: true, playlists: []}],
+                               wastedBytesDescription: "1 MB", staged: false, stagedDescription: "",
+                               alignmentNote: ""});
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake, width: 960, height: 660,
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "copyCuesButton"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "copyCuesButton"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
     }
 }

@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "TabWalk.js" as TabWalk
 import "Breadcrumb.js" as Breadcrumb
 import "WheelStep.js" as WheelStep
 
@@ -705,4 +706,74 @@ TestCase {
         verify(dialog === null || !dialog.visible, "no summary to close over a save that landed whole");
     }
 
+
+    // Only what the page reads, for a long list of groups to tab through.
+    Component {
+        id: fakeControllerComponent
+        QtObject {
+            property bool busy: false
+            property bool writing: false
+            property bool canUndo: false
+            property bool scanCancellable: false
+            property int scanCurrent: 0
+            property int scanTotal: 0
+            property int includedCount: 0
+            property int includedVisibleCount: 0
+            property int stagedCount: 0
+            property int unreferencedFiles: 0
+            property string includedWastedBytes: "0 B"
+            property string totalWastedBytes: "0 B"
+            property string totalWastedBytesHuman: "0 B"
+            property string stickFreeBytes: "1 GB"
+            property string stickTotalBytes: "58 GB"
+            property string audioComparisonNote: ""
+            property string errorMessage: ""
+            property string statusMessage: ""
+            property var playlistNames: []
+            property var plans: ListModel {}
+            signal scanCancelled()
+            function hasOneLibrary(path) { return false; }
+            function scan(format, path, playlist, text) {}
+            function cancelScan() {}
+            function search(text) {}
+            function setIncluded(i, s) {}
+            function setAllIncluded(s) {}
+            function apply() {}
+            function unstage(i) {}
+            function unstageAll() {}
+            function undoLastOperation() {}
+        }
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused tick fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            const copy = {title: "Track " + i, artist: "An artist", side: "engine", bitrate: 320,
+                          durationMs: 300000, sizeHuman: "1 MB", artworkPath: "", filePath: "/nowhere/" + i + ".mp3",
+                          cues: [], sourceId: String(i), playlists: [], shownPath: "/nowhere/" + i + ".mp3",
+                          removedReason: ""}
+            fake.plans.append({survivor: copy, toRemove: [Object.assign({}, copy, {filePath: "/nowhere/b" + i + ".mp3"})],
+                               differs: false, hasUnpreservableDataAtRisk: false, unreferencedCount: 0,
+                               unreferencedHeldBackCount: 0, wastedBytesHuman: "1 MB", newCueCount: 0,
+                               included: false, staged: false, stagedDescription: "", survivorReason: "",
+                               hasCuesOnUnalignedCopy: false, cuesLeftOut: 0, mixedFormats: false,
+                               mixedFormatsNote: "", alignmentNote: ""});
+        }
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "groupIncluded"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "groupIncluded"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
+    }
 }

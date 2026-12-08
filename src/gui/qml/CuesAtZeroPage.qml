@@ -93,7 +93,7 @@ HealthCheckPage {
 
     // Room to scroll the last row clear of the Save overlay (bottom right),
     // and the one BigScrollBar every other list in this app has.
-    ListView {
+    TabListView {
         id: junkCueListView
         objectName: "junkCueList"
         bottomMargin: root.saveClearance
@@ -117,6 +117,8 @@ HealthCheckPage {
             id: junkDelegate
             width: ListView.view.width
             spacing: 4
+            // The row's boxes, for TabListView's Tab and Shift+Tab.
+            readonly property var tabBoxes: [waveCard.actionButton, waveCard.playButton, ignoreButton]
 
             required property int index
             required property var track
@@ -140,6 +142,8 @@ HealthCheckPage {
             }
 
             TrackWaveformCard {
+                id: waveCard
+                tabRoute: (step) => junkCueListView.focusNextBox(junkDelegate.index, step)
                 Layout.fillWidth: true
                 track: junkDelegate.track
                 formatLabelText: root.formatLabel(junkDelegate.track.side)
@@ -174,6 +178,10 @@ HealthCheckPage {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 Button {
+                    id: ignoreButton
+                    objectName: "ignoreButton"
+                    Keys.onTabPressed: (event) => event.accepted = junkCueListView.focusNextBox(junkDelegate.index, 1)
+                    Keys.onBacktabPressed: (event) => event.accepted = junkCueListView.focusNextBox(junkDelegate.index, -1)
                     text: "Ignore"
                     enabled: !consistencyController?.busy
                     ToolTip.visible: hovered

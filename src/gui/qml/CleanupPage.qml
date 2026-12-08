@@ -34,9 +34,13 @@ Page {
     readonly property bool hasOneLibrary: root.hasRekordbox && cleanupController.hasOneLibrary(root.rekordboxPath)
 
     CleanupController {
-        id: cleanupController
+        id: ownCleanupController
         objectName: "cleanupController"
     }
+    // Lets a test hand the page a controller it has prepared.
+    property QtObject controllerForTesting: null
+    readonly property QtObject cleanupController: root.controllerForTesting !== null
+        ? root.controllerForTesting : ownCleanupController
 
     // Escape backs out of staging, the way Escape backs out of anything
     // else not yet committed. Only unstages -- it never leaves the page
@@ -632,7 +636,7 @@ Page {
             Layout.fillWidth: true
         }
 
-        ListView {
+        TabListView {
             // Room to scroll the last row clear of the Save overlay (bottom right).
             bottomMargin: 80
             id: plansListView
@@ -681,6 +685,10 @@ Page {
                 required property string alignmentNote
 
                 property bool expanded: false
+                // The row's boxes, for TabListView's Tab and Shift+Tab (the
+                // Unstage button shows only on a staged row, and is passed
+                // over where it is hidden).
+                readonly property var tabBoxes: [groupIncluded, unstageButton]
 
                 Column {
                     id: groupBody
@@ -716,7 +724,10 @@ Page {
                             RowLayout {
                                 Layout.fillWidth: true
                                 SeabassCheckBox {
+                                    id: groupIncluded
                                     objectName: "groupIncluded"
+                                    Keys.onTabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, 1)
+                                    Keys.onBacktabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, -1)
                                     checked: delegateRoot.included
                                     enabled: !delegateRoot.staged
                                     onToggled: cleanupController.setIncluded(delegateRoot.index, checked)
@@ -731,7 +742,10 @@ Page {
                                     tooltipText: delegateRoot.stagedDescription + "\n\nNot on the stick yet: press Save."
                                 }
                                 ToolButton {
+                                    id: unstageButton
                                     visible: delegateRoot.staged
+                                    Keys.onTabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, 1)
+                                    Keys.onBacktabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, -1)
                                     text: "Unstage"
                                     enabled: !cleanupController.writing
                                     onClicked: cleanupController.unstage(delegateRoot.index)

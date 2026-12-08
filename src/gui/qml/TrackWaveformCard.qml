@@ -47,6 +47,14 @@ Card {
     property string actionButtonTooltip: ""
     property bool actionButtonEnabled: true
     signal actionTriggered()
+    // The two buttons, for a row's keyboard order (TabListView's tabBoxes).
+    readonly property alias actionButton: actionBtn
+    readonly property alias playButton: playBtn
+    // A row that routes Tab through its list (a TabListView) sets this:
+    // called with 1 for Tab and -1 for Shift+Tab, returns whether the key
+    // was taken. Key events do not reach a parent item, so the buttons
+    // themselves have to hand them on.
+    property var tabRoute: null
 
     property string hintText: ""
 
@@ -128,15 +136,22 @@ Card {
                 }
             }
             Button {
+                id: actionBtn
+                objectName: "cardActionButton"
                 text: root.actionButtonText
                 visible: root.actionButtonText.length > 0
                 enabled: root.actionButtonEnabled
                 ToolTip.visible: root.actionButtonTooltip.length > 0 && hovered
                 ToolTip.text: root.actionButtonTooltip
+                Keys.onTabPressed: (event) => event.accepted = root.tabRoute !== null && root.tabRoute(1)
+                Keys.onBacktabPressed: (event) => event.accepted = root.tabRoute !== null && root.tabRoute(-1)
                 onClicked: root.actionTriggered()
             }
             Button {
+                id: playBtn
                 text: "Play"
+                Keys.onTabPressed: (event) => event.accepted = root.tabRoute !== null && root.tabRoute(1)
+                Keys.onBacktabPressed: (event) => event.accepted = root.tabRoute !== null && root.tabRoute(-1)
                 icon.source: Theme.iconUrl("media-playback-start")
                 icon.color: enabled ? Theme.text : Theme.textMuted
                 enabled: root.track.filePath.length > 0 && root.playbackController !== null

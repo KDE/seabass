@@ -146,7 +146,11 @@ SeabassDialog {
         }
     }
 
-    ListView {
+    // Tab and Shift+Tab go from box to box through the whole list, made
+    // row by row and scrolled into view as they come (TabListView); a
+    // track whose cue points cannot go back has its switch disabled, so
+    // it is passed over.
+    TabListView {
         id: cueTrackList
         objectName: "restoreCueTracks"
         // The bar's room, where there is one to show.
@@ -158,44 +162,7 @@ SeabassDialog {
         interactive: contentHeight > height
         spacing: Theme.rowSpacing
         ScrollBar.vertical: BigScrollBar {}
-        // Tab and Shift+Tab from box to box. The next row is made here
-        // when it is not there yet: Qt's own Tab goes only to the rows
-        // made so far, and those past the visible ones come later, so a
-        // quick Tab left the list from its last visible box. Rows whose
-        // box cannot be used are passed over; at either end the focus
-        // leaves the list. From -1 or count it comes in at the first or
-        // the last box. False: nowhere to go, Qt's Tab takes it.
-        function focusNextBox(from, step) {
-            for (let i = from + step; i >= 0 && i < count; i += step) {
-                if ((dialog.tracks[i]?.cannotMove ?? "").length > 0) {
-                    continue;
-                }
-                positionViewAtIndex(i, ListView.Contain);
-                const box = itemAtIndex(i)?.tickBox ?? null;
-                if (box && box.visible && box.enabled) {
-                    box.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
-                    return true;
-                }
-            }
-            return leaveList(itemAtIndex(from)?.tickBox ?? null, step);
-        }
-        // Qt's own order of the rows is the order they were made in, so its
-        // Tab from the last box could lead back to an earlier one, for ever.
-        function leaveList(box, step) {
-            let item = box ? box.nextItemInFocusChain(step > 0) : null;
-            while (item && item !== box) {
-                let at = item;
-                while (at && at !== cueTrackList) {
-                    at = at.parent;
-                }
-                if (!at) {
-                    item.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
-                    return true;
-                }
-                item = item.nextItemInFocusChain(step > 0);
-            }
-            return false;
-        }
+        boxOfRow: (index) => cueTrackList.itemAtIndex(index)?.tickBox ?? null
         // The number of tracks, not the list: every choice makes a new
         // list, which would rebuild the rows, send the view back to the
         // top and take the keyboard off the box just ticked.

@@ -71,6 +71,11 @@ Rectangle {
     // The pointer is on the patch: its tooltip shows, not the cover's.
     readonly property bool badgeHovered: badge.hovered
     readonly property alias playKey: key
+    // A row that routes Tab through its list (a TabListView) sets this:
+    // called with 1 for Tab and -1 for Shift+Tab, returns whether the key
+    // was taken. Key events do not reach a parent item, so the play key
+    // itself has to hand them on.
+    property var tabRoute: null
     readonly property alias damagedBadge: badge
     // The key's glyph: Theme's size, in the middle, unless the patch is
     // on: then it keeps to the room above the patch, with a pixel between,
@@ -126,6 +131,8 @@ Rectangle {
         id: key
         objectName: "rowPlayButton"
         anchors.fill: parent
+        Keys.onTabPressed: (event) => event.accepted = cover.tabRoute !== null && cover.tabRoute(1)
+        Keys.onBacktabPressed: (event) => event.accepted = cover.tabRoute !== null && cover.tabRoute(-1)
         // Every side, not `padding`: a style that sets a side itself
         // (FluentWinUI3 does) wins over it, and moved this off the line.
         leftPadding: 0

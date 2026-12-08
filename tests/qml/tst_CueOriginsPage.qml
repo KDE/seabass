@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "TabWalk.js" as TabWalk
 
 // Cue Points Seabass Moved (#192) with its real controller, on a scratch
 // copy of the cue-offsets stick (tests/fixtures/cue-offsets) whose cue
@@ -477,5 +478,66 @@ TestCase {
         card.actionRequested();
         compare(asked.count, 1);
         compare(asked.signalArguments[0][0], "cueorigins");
+    }
+
+    // Only what the page reads, for a long list of rows to tab through.
+    Component {
+        id: fakeControllerComponent
+        QtObject {
+            property bool busy: false
+            property bool writing: false
+            property bool checked: true
+            property int stagedCount: 0
+            property int awayCount: 60
+            property int selectableCount: 60
+            property int selectedCount: 0
+            property int unreadableRecords: 0
+            property string playlistName: ""
+            property var playlistNames: []
+            property var playlistTrackCounts: ({})
+            property string errorMessage: ""
+            property int scanCurrent: 0
+            property int scanTotal: 0
+            property string scanLabel: ""
+            property var tracks: ListModel {}
+            signal scanCancelled()
+            function scan(a, b) {}
+            function cancelScan() {}
+            function setTrackSelected(i, s) {}
+            function setLineSelected(i, l, s) {}
+            function setLineLook(i, l, look) {}
+            function selectAll(s) {}
+            function stage() {}
+            function unstage() {}
+        }
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused control fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.append({key: "engine:" + i, title: "Track " + i, artist: "An artist",
+                                artworkPath: "", format: "engine", libraryPath: "/nonexistent",
+                                sourceId: String(i), filePath: "/nowhere/" + i + ".mp3", cues: [],
+                                lines: [], awayCount: 1, selectedCount: 0, sureCount: 1, sureSelectedCount: 0,
+                                staged: false});
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "cueOriginsList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "trackTick"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "expandButton"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
     }
 }

@@ -205,7 +205,7 @@ Page {
             text: root.controller.errorMessage
         }
 
-        ListView {
+        TabListView {
             id: cueList
             objectName: "cueOriginsList"
             Layout.fillWidth: true
@@ -239,6 +239,9 @@ Page {
                 // One track's details open with its lines; the whole
                 // stick's list opens with the tracks.
                 property bool expanded: root.onlyFilePath.length > 0
+                // The row's boxes, for TabListView's Tab and Shift+Tab (the
+                // cue lines of an opened row are reached inside the row).
+                readonly property var tabBoxes: [trackTick, trackCover.playKey, expandButton]
                 objectName: "cueOriginsRow_" + index
                 width: ListView.view ? ListView.view.width : 0
                 height: trackColumn.implicitHeight + 2 * Theme.tightSpacing
@@ -281,6 +284,8 @@ Page {
                         SeabassCheckBox {
                             id: trackTick
                             objectName: "trackTick"
+                            Keys.onTabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, 1)
+                            Keys.onBacktabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, -1)
                             enabled: trackRow.sureCount > 0 && root.controller.stagedCount === 0 && !root.controller.busy
                                 && !root.controller.writing
                             checked: trackRow.allChosen
@@ -300,6 +305,7 @@ Page {
                         PlayableCover {
                             id: trackCover
                             objectName: "rowCover"
+                            tabRoute: (step) => cueList.focusNextBox(trackRow.index, step)
                             Layout.preferredWidth: Theme.iconSizeNormal
                             Layout.preferredHeight: Theme.iconSizeNormal
                             source: trackRow.artworkPath
@@ -340,7 +346,10 @@ Page {
                             badgeColor: trackRow.staged ? Theme.good : Theme.textMuted
                         }
                         IconToolButton {
+                            id: expandButton
                             objectName: "expandButton"
+                            Keys.onTabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, 1)
+                            Keys.onBacktabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, -1)
                             iconName: trackRow.expanded ? "arrow-down" : "arrow-right"
                             ToolTip.visible: hovered
                             ToolTip.text: trackRow.expanded ? "Hide the cue points" : "Show the cue points"

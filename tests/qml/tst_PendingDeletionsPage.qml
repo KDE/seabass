@@ -5,6 +5,7 @@
 import QtQuick
 import QtTest
 import SeabassGui
+import "TabWalk.js" as TabWalk
 
 // Free Up Space' old backups, on a real stick copy with real
 // records: the page lists the automatic backups nothing in Seabass can
@@ -134,5 +135,64 @@ TestCase {
         verify(!findChild(page, "pruneBackupsButton").enabled);
         compare(findChild(page, "staleBackupCountLabel").text,
                 "0 backup(s) from earlier saves are no longer needed");
+    }
+
+    // Only what the page reads, for a long list of rows to tab through.
+    Component {
+        id: fakeControllerComponent
+        QtObject {
+            property bool busy: false
+            property bool writing: false
+            property bool writeCancellable: false
+            property bool listingStaleBackups: false
+            property bool pruningBackups: false
+            property int scanCurrent: 0
+            property int scanTotal: 0
+            property int pendingDeletionsIncludedCount: 0
+            property int staleBackupCount: 0
+            property string includedPendingBytesHuman: "0 B"
+            property string totalPendingBytesHuman: "0 B"
+            property string staleBackupBytesHuman: "0 B"
+            property string errorMessage: ""
+            property string statusMessage: ""
+            property var pendingDeletions: ListModel {}
+            property var staleBackups: ListModel {}
+            signal lockRefused(var holder)
+            signal pendingDeletionsWriteFinished(var summary)
+            signal staleBackupsPruneFinished(var summary)
+            function loadPendingDeletionsOnly(format, path) {}
+            function setPendingDeletionIncluded(i, s) {}
+            function setAllPendingDeletionIncluded(s) {}
+            function deleteSelectedPendingFiles() {}
+            function pruneStaleBackups() {}
+            function cancelWrite() {}
+        }
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused tick fully in view, and at either end
+    // the focus leaves the list (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.pendingDeletions.append({title: "Track " + i, artist: "An artist",
+                                          filePath: "/nowhere/" + i + ".mp3", sizeHuman: "1 MB",
+                                          included: false, format: "engine"});
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "pendingListView");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const rowAt = (i) => list.itemAtIndex(i);
+        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "includeTick"), 60);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "includeTick"), 60);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
     }
 }

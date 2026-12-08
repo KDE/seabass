@@ -181,7 +181,7 @@ Page {
             text: root.controller.errorMessage
         }
 
-        ListView {
+        TabListView {
             id: alignList
             objectName: "alignList"
             Layout.fillWidth: true
@@ -213,6 +213,8 @@ Page {
                 radius: Theme.cornerRadius
                 color: rowHover.hovered ? Theme.rowHover : Theme.surface
                 HoverHandler { id: rowHover }
+                // The row's one box, for TabListView's Tab and Shift+Tab.
+                readonly property var tabBoxes: [rowTickBox]
 
                 RowLayout {
                     id: rowLayout
@@ -224,7 +226,10 @@ Page {
                     spacing: Theme.rowSpacing
 
                     SeabassCheckBox {
+                        id: rowTickBox
                         objectName: "rowTick"
+                        Keys.onTabPressed: (event) => event.accepted = alignList.focusNextBox(alignRow.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = alignList.focusNextBox(alignRow.index, -1)
                         enabled: !alignRow.sameOffset && root.controller.stagedCount === 0 && !root.controller.busy
                             && !root.controller.writing
                         checked: alignRow.ticked

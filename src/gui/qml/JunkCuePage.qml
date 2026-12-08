@@ -397,7 +397,7 @@ Page {
             }
         }
 
-        ListView {
+        TabListView {
             // Room to scroll the last row clear of the Save overlay (bottom right).
             bottomMargin: 80
             id: junkCueListView
@@ -453,6 +453,11 @@ Page {
                     && root.playbackController.currentLibraryPath === root.pathForFormat(junkDelegate.format)
                 readonly property string streamingSource: junkDelegate.track.streamingSource || ""
 
+                // The row's boxes, for TabListView's Tab and Shift+Tab
+                // (the cover's play key and the tick are hidden on a
+                // continuation row, and passed over there).
+                readonly property var tabBoxes: [rowStageCheck, rowCover.playKey, rowIgnoreButton]
+
                 color: junkDelegate.index % 2 === 0 ? Theme.rowEven : Theme.rowOdd
                 radius: Theme.cornerRadius
                 border.color: junkDelegate.isPlaying ? Theme.accent : "transparent"
@@ -499,7 +504,10 @@ Page {
                     // session, the lock gone) falls back to what the
                     // model says.
                     SeabassCheckBox {
+                        id: rowStageCheck
                         objectName: "rowStageCheck"
+                        Keys.onTabPressed: (event) => event.accepted = junkCueListView.focusNextBox(junkDelegate.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = junkCueListView.focusNextBox(junkDelegate.index, -1)
                         // Hidden, not gone: the column stays, so the
                         // continuation row lines up under the first.
                         opacity: junkDelegate.firstOfTrack ? 1 : 0
@@ -524,7 +532,9 @@ Page {
                     // Browse shows it: on the whole row it covered the art
                     // of every row the pointer crossed.
                     PlayableCover {
+                        id: rowCover
                         objectName: "rowCell_artwork"
+                        tabRoute: (step) => junkCueListView.focusNextBox(junkDelegate.index, step)
                         Layout.preferredWidth: Theme.iconSizeNormal
                         Layout.preferredHeight: Theme.iconSizeNormal
                         visible: junkDelegate.firstOfTrack
@@ -677,7 +687,10 @@ Page {
                         tooltipText: "Not on the stick yet: press Clean Up."
                     }
                     Button {
+                        id: rowIgnoreButton
                         objectName: "rowIgnoreButton"
+                        Keys.onTabPressed: (event) => event.accepted = junkCueListView.focusNextBox(junkDelegate.index, 1)
+                        Keys.onBacktabPressed: (event) => event.accepted = junkCueListView.focusNextBox(junkDelegate.index, -1)
                         text: "Ignore"
                         enabled: !consistencyController.busy
                         onClicked: consistencyController.ignoreJunkCue(junkDelegate.index)
