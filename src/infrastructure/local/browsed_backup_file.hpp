@@ -93,15 +93,28 @@ struct BrowsedBackupExtractFlight
     std::set<std::filesystem::path> files;
 };
 
+// What extractBrowsedBackupFile() made: the extract's file, and whether
+// the entry's data failed the archive's CRC check while still unpacking,
+// to its full length or as far as it went with at least some bytes. Such
+// an extract is played with a warning, not refused (#226): a damaged
+// entry is not a missing one.
+struct BrowsedBackupExtract
+{
+    std::filesystem::path file;
+    bool damaged = false;
+};
+
 // The entry extracted to a fresh file in the app's extracts folder
 // (paths::localExtractsDir(), on disk where the system temp directory is
 // RAM on Linux): streamed in chunks to a partial name, checked against the
 // archive's CRC and renamed. The caller owns the file and removes it when
-// done with it. Throws OperationCancelled when `cancel` fires, and
-// otherwise std::runtime_error with a text for the user (no free space, a
-// damaged entry); nothing is left behind then. `flight` carries the paths
-// to the canceller for the window after the last look at the token.
-std::filesystem::path extractBrowsedBackupFile(
+// done with it -- a damaged one like any other, and it is never written
+// anywhere else. Throws OperationCancelled when `cancel` fires, and
+// otherwise std::runtime_error with a text for the user (no free space, an
+// entry with nothing readable at all); nothing is left behind then.
+// `flight` carries the paths to the canceller for the window after the
+// last look at the token.
+BrowsedBackupExtract extractBrowsedBackupFile(
     const BrowsedBackupEntry &entry,
     const application::CancellationToken &cancel = application::CancellationToken::none(),
     const std::shared_ptr<BrowsedBackupExtractFlight> &flight = nullptr);

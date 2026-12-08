@@ -363,6 +363,7 @@ Frame {
             property real durationMs: root.controller.duration
             property real positionMs: root.controller.position
             property string errorMessage: root.controller.errorMessage || ""
+            property bool damagedInBackup: root.controller.damagedInBackup === true
             // The catalog the track was loaded from, which decides how
             // its waveform is drawn.
             property string format: root.controller.currentFormat || ""
@@ -382,6 +383,7 @@ Frame {
                 face.durationMs = face.durationMs;
                 face.positionMs = face.positionMs;
                 face.errorMessage = face.errorMessage;
+                face.damagedInBackup = face.damagedInBackup;
                 face.format = face.format;
                 face.beats = face.beats;
             }
@@ -465,6 +467,17 @@ Frame {
                     visible: face.errorMessage.length > 0
                     text: face.errorMessage
                     color: Theme.danger
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+
+                // A track whose data is damaged in the backup still plays,
+                // with this warning where a refusal would show (#226).
+                Label {
+                    objectName: "damagedWarningLabel"
+                    visible: face.damagedInBackup
+                    text: "This track is damaged in the backup. It may skip or stop early."
+                    color: Theme.warnText
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }

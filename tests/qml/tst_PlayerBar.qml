@@ -142,6 +142,7 @@ TestCase {
             property int trackSerial: 1
             property bool extractingAudio: false
             property bool playWhenExtracted: false
+            property bool damagedInBackup: false
             property var calls: []
             function beatTicksAt(durationMs, widthPx) { return []; }
             function togglePlay() { playing = !playing; }
@@ -318,6 +319,26 @@ TestCase {
         waitForRendering(bar);
         compare(bar.implicitHeight, height, "the bar keeps its height");
         controller.extractingAudio = false;
+        tryCompare(label, "visible", false);
+    }
+
+    // A track whose data is damaged in the backup still plays, with this
+    // warning where a refusal would show (#226). The text carries no
+    // em-dash and no "--".
+    function test_theBarShowsTheDamagedWarning() {
+        const controller = createTemporaryObject(liveController, testCase, {damagedInBackup: false});
+        const bar = createTemporaryObject(barComponent, testCase, {controller: controller});
+        verify(bar !== null);
+        waitForRendering(bar);
+        const label = findChild(bar, "damagedWarningLabel");
+        verify(label !== null, "the player bar must have a damaged warning label");
+        compare(label.visible, false, "no warning while the track is intact");
+        compare(label.text, "This track is damaged in the backup. It may skip or stop early.");
+        verify(label.text.indexOf("--") < 0, "no \"--\" in the warning text: " + label.text);
+        verify(label.text.indexOf("\u2014") < 0, "no em-dash in the warning text: " + label.text);
+        controller.damagedInBackup = true;
+        tryCompare(label, "visible", true);
+        controller.damagedInBackup = false;
         tryCompare(label, "visible", false);
     }
 

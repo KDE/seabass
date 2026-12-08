@@ -91,7 +91,8 @@ std::string readWholeFile(const fs::path &path)
 // entries -- the audio files and the artwork file the catalogs name --
 // stored uncompressed as a full backup stores a stick's files.
 void writeBackupOf(const fs::path &archivePath, const fs::path &fixtureRoot,
-                   const std::vector<std::pair<std::string, std::string>> &extraEntries)
+                   const std::vector<std::pair<std::string, std::string>> &extraEntries,
+                   const std::vector<std::pair<std::string, std::string>> &deflatedEntries = {})
 {
     PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadWrite);
     Zip64Writer writer(file, {});
@@ -115,6 +116,11 @@ void writeBackupOf(const fs::path &archivePath, const fs::path &fixtureRoot,
         sink.write(zip::bytesOf(std::string_view(bytes)));
         sink.finish();
     }
+    for (const auto &[entryName, bytes] : deflatedEntries) {
+        Zip64Writer::EntrySink sink = writer.beginFile(entryName, 1, Compression::Deflate);
+        sink.write(zip::bytesOf(std::string_view(bytes)));
+        sink.finish();
+    }
 
     BackupManifest manifest;
     manifest.stickIdentifier = "uuid-browse-test";
@@ -122,6 +128,54 @@ void writeBackupOf(const fs::path &archivePath, const fs::path &fixtureRoot,
     manifest.status = BackupStatus::Complete;
     manifest.createdAtUnix = 1'757'000'000;
     writer.finish(manifest.serialize(), std::string(ManifestEntryName), 1);
+}
+
+// The offset of one entry's central directory record in the archive, by
+// walking the records from the central directory's start (46-byte header,
+// then name, extra and comment).
+std::uint64_t centralEntryOffsetOf(const fs::path &archivePath, const std::string &name)
+{
+    std::uint64_t at = 0;
+    {
+        const PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+        const Zip64Reader reader = Zip64Reader::open(file);
+        at = reader.layout().centralDirectoryOffset;
+        for (std::size_t n = 0; n < reader.entries().size(); ++n) {
+            std::ifstream in(archivePath, std::ios::binary);
+            std::vector<char> header(zip::CentralDirectoryEntrySize);
+            in.seekg(static_cast<std::streamoff>(at));
+            in.read(header.data(), static_cast<std::streamsize>(header.size()));
+            const std::uint16_t nameLength = zip::readU16(zip::bytesOf(std::string_view(header.data(), header.size())), 28);
+            const std::uint16_t extraLength = zip::readU16(zip::bytesOf(std::string_view(header.data(), header.size())), 30);
+            const std::uint16_t commentLength = zip::readU16(zip::bytesOf(std::string_view(header.data(), header.size())), 32);
+            std::string entryName(nameLength, '\0');
+            in.seekg(static_cast<std::streamoff>(at + zip::CentralDirectoryEntrySize));
+            in.read(entryName.data(), static_cast<std::streamsize>(nameLength));
+            if (entryName == name) {
+                return at;
+            }
+            at += zip::CentralDirectoryEntrySize + nameLength + extraLength + commentLength;
+        }
+    }
+    assert(false && "entry not in the archive");
+    return at;
+}
+
+// Rewrites the 32-bit compressed-size field of one entry's central
+// directory record (offset 20 in the 46-byte header; these test archives
+// are far below the 4 GB mark, so the real size sits there, not in the
+// zip64 extra field). The archive is the test's own, and damage is what
+// is being made here: a smaller value leaves the deflate stream cut
+// short ("ended early" while unpacking, after the bytes before it).
+void patchCentralCompressedSize(const fs::path &archivePath, const std::string &name, std::uint32_t value)
+{
+    const std::uint64_t at = centralEntryOffsetOf(archivePath, name) + 20;
+    std::fstream file(archivePath, std::ios::binary | std::ios::in | std::ios::out);
+    file.seekp(static_cast<std::streamoff>(at));
+    for (int i = 0; i < 4; ++i) {
+        file.put(static_cast<char>((value >> (8 * i)) & 0xff));
+    }
+    assert(file.good());
 }
 
 // A valid PCM WAV of several minutes, big enough that its extract from
@@ -607,7 +661,9 @@ int main(int argc, char **argv)
         const auto entry = seabass::infrastructure::local::browsedBackupEntryFor(cache / "Contents/big-mix.wav");
         assert(entry);
         assert(entry->size == bigBytes.size());
-        const auto out = seabass::infrastructure::local::extractBrowsedBackupFile(*entry);
+        const auto extracted = seabass::infrastructure::local::extractBrowsedBackupFile(*entry);
+        assert(!extracted.damaged);
+        const fs::path out = extracted.file;
         assert(out.parent_path() == seabass::infrastructure::paths::localExtractsDir());
         assert(fs::file_size(out) == bigBytes.size());
         assert(readWholeFile(out) == bigBytes);
@@ -1222,22 +1278,31 @@ int main(int argc, char **argv)
         }
     });
 
-    // Entries whose local header is overwritten, and one with a changed
-    // byte in its audio: "not available", nothing thrown at the caller.
+    // Entries whose local header is overwritten ("not available"), one
+    // with a changed byte in its audio (unpacks whole, CRC fails: played
+    // with a warning), one whose deflated data is cut short in the central
+    // directory (unpacks as far as it goes: played with a warning), and
+    // one cut to almost nothing (nothing readable: refused).
     const fs::path damagedArchive = scratch / "damaged.zip";
     writeBackupOf(damagedArchive, fixtureRoot,
                   {{"Contents/header.mp3", leadAudioBytes},
                    {"Contents/cover.jpg", makeImageBytes()},
-                   {"Contents/bytes.mp3", leadAudioBytes}});
+                   {"Contents/bytes.mp3", leadAudioBytes}},
+                  {{"Contents/truncated.mp3", leadAudioBytes},
+                   {"Contents/unreadable.mp3", leadAudioBytes}});
     {
         std::map<std::string, std::uint64_t> at;
+        std::uint64_t truncatedCompressed = 0;
         {
             const PosixArchiveFile file(damagedArchive, PosixArchiveFile::OpenMode::ReadOnly);
             const Zip64Reader reader = Zip64Reader::open(file);
             for (const char *name : {"Contents/header.mp3", "Contents/cover.jpg"}) {
                 at[name] = reader.entries()[*reader.findEntry(name)].localHeaderOffset;
             }
-            at["bytes"] = reader.dataOffset(*reader.findEntry("Contents/bytes.mp3")) + leadAudioBytes.size() / 2;
+            // The last byte of the audio, not the middle of it: a changed
+            // byte there cannot keep the decoder from playing the track.
+            at["bytes"] = reader.dataOffset(*reader.findEntry("Contents/bytes.mp3")) + leadAudioBytes.size() - 1;
+            truncatedCompressed = reader.entries()[*reader.findEntry("Contents/truncated.mp3")].compressedSize;
         }
         std::fstream file(damagedArchive, std::ios::binary | std::ios::in | std::ios::out);
         for (const auto &[name, offset] : at) {
@@ -1246,6 +1311,13 @@ int main(int argc, char **argv)
             file.seekp(static_cast<std::streamoff>(offset));
             file.put(static_cast<char>(~was));
         }
+        file.close();
+        // The truncated entry: the central directory claims 60% of its
+        // deflated data, so unpacking stops there, after the bytes before.
+        patchCentralCompressedSize(damagedArchive, "Contents/truncated.mp3",
+                                   static_cast<std::uint32_t>(truncatedCompressed * 3 / 5));
+        // The unreadable one: two bytes of deflate unpack to nothing at all.
+        patchCentralCompressedSize(damagedArchive, "Contents/unreadable.mp3", 2);
     }
     const fs::path damaged = browseCache / "damaged";
     assert(OpenStickBackup::execute(damagedArchive, damaged).error.empty());
@@ -1277,9 +1349,76 @@ int main(int argc, char **argv)
         std::cout << "  \"" << player.errorMessage().toStdString() << "\"\n";
         return player.errorMessage();
     };
-    runCase("case 28 (damaged audio bytes are not played)", [&] {
+    // An entry with a changed byte unpacks to its full length but fails
+    // the CRC check: it plays, with a warning, and the extract is removed
+    // like any other (#226 follow-up). The next good track carries no
+    // warning, and the same damaged track played again warns again.
+    runCase("case 28 (an entry with changed bytes plays, with a warning)", [&] {
+        const QString file = damagedPath("Contents/bytes.mp3");
         const std::size_t before = extractsInExtractsDir();
-        assert(extractError(damagedPath("Contents/bytes.mp3")).contains(QStringLiteral("damaged")));
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("damaged"), file, QStringLiteral("damaged"),
+                    QString(), QString(), QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(player.errorMessage().isEmpty());
+        assert(player.damagedInBackup());
+        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(player.playing());
+        // The extract is the entry's full length: unpacked whole, only the
+        // CRC failed. It stays while the track is loaded.
+        assert(extractsInExtractsDir() == before + 1);
+        assert(fs::file_size(extractFiles().back()) == leadAudioBytes.size());
+        // The next good track: no warning.
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("good"),
+                    QString::fromStdString(rbFilePath), QStringLiteral("good"), QString(), QString(), QVariantList{});
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(player.errorMessage().isEmpty());
+        assert(!player.damagedInBackup());
+        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        // The same damaged track again: the warning comes again.
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("damaged"), file, QStringLiteral("damaged"),
+                    QString(), QString(), QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(player.damagedInBackup());
+        assert(player.errorMessage().isEmpty());
+        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        // Stopped: the warning goes, and the damaged extract with it.
+        player.stop();
+        assert(!player.damagedInBackup());
+        assert(extractsInExtractsDir() == before);
+    });
+    // An entry whose deflated data is cut short unpacks as far as it goes,
+    // with at least some audio: it plays, with the same warning.
+    runCase("case 28b (a truncated entry plays as far as it goes, with a warning)", [&] {
+        const QString file = damagedPath("Contents/truncated.mp3");
+        const std::size_t before = extractsInExtractsDir();
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("truncated"), file,
+                    QStringLiteral("truncated"), QString(), QString(), QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(player.errorMessage().isEmpty());
+        assert(player.damagedInBackup());
+        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        // The extract holds what unpacked: some audio, not all of it.
+        assert(extractsInExtractsDir() == before + 1);
+        const std::uintmax_t extractSize = fs::file_size(extractFiles().back());
+        assert(extractSize > 0 && extractSize < leadAudioBytes.size());
+        player.stop();
+        assert(!player.damagedInBackup());
+        assert(extractsInExtractsDir() == before);
+    });
+    // An entry that unpacks to nothing at all is refused, with the message
+    // it has now and no warning.
+    runCase("case 28c (an entry with nothing readable is refused, no warning)", [&] {
+        const std::size_t before = extractsInExtractsDir();
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("unreadable"),
+                    damagedPath("Contents/unreadable.mp3"), QStringLiteral("unreadable"), QString(), QString(),
+                    QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(player.errorMessage().contains(QStringLiteral("damaged")));
+        assert(!player.damagedInBackup());
+        assert(!player.playing());
         assert(extractsInExtractsDir() == before);
     });
     runCase("case 29 (no room for the extract, and no folder for it: the message says so)", [&] {

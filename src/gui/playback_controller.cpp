@@ -237,14 +237,17 @@ void PlaybackController::startAudioExtract(const infrastructure::local::BrowsedB
         },
         // Every change of track cancels this request first
         // (dropExtractedAudioFile()), so an answer is the loaded track's.
-        {[this, flight](std::filesystem::path &&extract) {
+        {[this, flight](infrastructure::local::BrowsedBackupExtract &&extract) {
              // The file is this track's now: the flight no longer owns it.
              {
                  std::lock_guard<std::mutex> lock(flight->mutex);
-                 flight->files.erase(extract);
+                 flight->files.erase(extract.file);
              }
-             m_playableFilePath = QString::fromStdString(pathToUtf8(extract));
-             m_extractedAudioFile = std::move(extract);
+             // Damaged in the backup but unpacked: it plays, and the bar
+             // warns while this track is loaded (#226).
+             setDamagedInBackup(extract.damaged);
+             m_playableFilePath = QString::fromStdString(pathToUtf8(extract.file));
+             m_extractedAudioFile = std::move(extract.file);
              // A play() pressed while the extract was still running is
              // not lost: the extract lands, and it starts. A pause()
              // pressed meanwhile is not lost either: it lands paused.
@@ -278,6 +281,14 @@ void PlaybackController::setPlayWhenExtracted(bool play)
     if (m_playWhenExtracted != play) {
         m_playWhenExtracted = play;
         emit playWhenExtractedChanged();
+    }
+}
+
+void PlaybackController::setDamagedInBackup(bool damaged)
+{
+    if (m_damagedInBackup != damaged) {
+        m_damagedInBackup = damaged;
+        emit damagedInBackupChanged();
     }
 }
 
@@ -450,6 +461,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
         m_player->stop();
     }
     setErrorMessage({});
+    setDamagedInBackup(false);
     // The queue belongs to one library; a track from another ends it.
     if (m_queue && (format != m_queueFormat || libraryPath != m_queueLibraryPath)) {
         dropQueue();
@@ -637,6 +649,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
         m_player->stop();
     }
     setErrorMessage({});
+    setDamagedInBackup(false);
     dropQueue();
     m_advanceWhenLibraryFree = false;
     m_analysisPending = false;
@@ -1424,6 +1437,7 @@ void PlaybackController::stop()
     m_hasTrack = false;
     m_analysisPending = false;
     setPlayWhenExtracted(false);
+    setDamagedInBackup(false);
     m_currentFormat.clear();
     m_currentSourceId.clear();
     m_currentFilePath.clear();

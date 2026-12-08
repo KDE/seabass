@@ -38,6 +38,7 @@ class PlayerStartGuard;
 namespace seabass::infrastructure::local
 {
 struct BrowsedBackupEntry;
+struct BrowsedBackupExtract;
 struct BrowsedBackupExtractFlight;
 }
 
@@ -173,6 +174,10 @@ class PlaybackController : public QObject
     // True while that extract is to play, until it does: a play key
     // shows Pause then, which is what a press on it does.
     Q_PROPERTY(bool playWhenExtracted READ playWhenExtracted NOTIFY playWhenExtractedChanged)
+    // True while the loaded track's audio came out of a browsed backup's
+    // archive damaged (its data failed the archive's CRC check, but
+    // unpacked): the track plays, with a warning in the player bar (#226).
+    Q_PROPERTY(bool damagedInBackup READ damagedInBackup NOTIFY damagedInBackupChanged)
 
 public:
     explicit PlaybackController(QObject *parent = nullptr);
@@ -217,6 +222,7 @@ public:
     QVariantMap detailWaveform() const;
     bool extractingAudio() const { return m_extractRequest.busy(); }
     bool playWhenExtracted() const { return m_playWhenExtracted; }
+    bool damagedInBackup() const { return m_damagedInBackup; }
     // Linear gain, 0.0 (silent) to 1.0 (unattenuated) -- matches
     // QAudioOutput::volume()'s own scale directly, no remapping.
     qreal volume() const { return m_volume; }
@@ -407,6 +413,7 @@ signals:
     void durationSerialChanged();
     void extractingAudioChanged();
     void playWhenExtractedChanged();
+    void damagedInBackupChanged();
 
 private:
     void setErrorMessage(const QString &message);
@@ -538,6 +545,11 @@ private:
     // the track plays when it lands. Cleared once it plays.
     bool m_playWhenExtracted = false;
     void setPlayWhenExtracted(bool play);
+    // The loaded track's extract failed the archive's CRC check but
+    // unpacked: it plays, and the player bar warns about it (#226). Goes
+    // when another track is loaded.
+    bool m_damagedInBackup = false;
+    void setDamagedInBackup(bool damaged);
     // The files the running archive extract owns, shared with its worker
     // (infrastructure::local::BrowsedBackupExtractFlight):
     // dropExtractedAudioFile() removes whatever a cancel leaves
@@ -547,7 +559,7 @@ private:
     // a big WAV or AIFF costs seconds to pull out of the archive, and
     // load() must not freeze on it. The result is dropped when the track
     // has changed by the time it lands.
-    AsyncRequest<std::filesystem::path> m_extractRequest{this, [this] { emit extractingAudioChanged(); }};
+    AsyncRequest<infrastructure::local::BrowsedBackupExtract> m_extractRequest{this, [this] { emit extractingAudioChanged(); }};
     void startAudioExtract(const infrastructure::local::BrowsedBackupEntry &entry, bool startPlaying);
     void audioExtractFailed(const QString &message);
     // Sets the player's source to `playablePath` and starts or pauses it:

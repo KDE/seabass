@@ -228,8 +228,9 @@ std::optional<std::string> readBrowsedBackupFileRange(const BrowsedBackupEntry &
     return bytes;
 }
 
-fs::path extractBrowsedBackupFile(const BrowsedBackupEntry &entry, const application::CancellationToken &cancel,
-                                  const std::shared_ptr<BrowsedBackupExtractFlight> &flight)
+BrowsedBackupExtract extractBrowsedBackupFile(const BrowsedBackupEntry &entry,
+                                              const application::CancellationToken &cancel,
+                                              const std::shared_ptr<BrowsedBackupExtractFlight> &flight)
 {
     const std::string unreadable = "this track's audio is damaged in the backup, or the backup cannot be read";
     std::shared_ptr<const rekordbox::SharedArchiveReader> shared;
@@ -276,9 +277,14 @@ fs::path extractBrowsedBackupFile(const BrowsedBackupEntry &entry, const applica
         flight->files.insert(files.partial);
     }
 
+    bool damaged = false;
     {
         std::ofstream stream(files.partial, std::ios::binary | std::ios::trunc);
         uLong crc = crc32(0, nullptr, 0);
+        std::uint64_t written = 0;
+        // Set when the archive's own data ran out or broke mid-entry: what
+        // unpacked before that is kept (below), what did not is not.
+        bool unpackStopped = false;
         try {
             shared->reader->readEntry(*index, [&](std::span<const std::byte> piece) {
                 cancel.throwIfCancelled();
@@ -288,6 +294,7 @@ fs::path extractBrowsedBackupFile(const BrowsedBackupEntry &entry, const applica
                 if (!stream) {
                     throw std::runtime_error(unwritable);
                 }
+                written += piece.size();
                 if (extractHeld.load()) {
                     // The partial's first chunk is on disk before parking.
                     stream.flush();
@@ -295,16 +302,25 @@ fs::path extractBrowsedBackupFile(const BrowsedBackupEntry &entry, const applica
                 }
             });
         } catch (const stick_backup::ArchiveFormatError &) {
-            throw std::runtime_error(unreadable);
+            unpackStopped = true;
         } catch (const stick_backup::ArchiveIoError &) {
-            throw std::runtime_error(unreadable);
+            unpackStopped = true;
         }
         stream.close();
         if (!stream) {
+            // The disk filled at the last flush: refused, not warned about.
             throw std::runtime_error(unwritable);
         }
-        if (crc != shared->reader->entries()[*index].crc32) {
-            throw std::runtime_error(unreadable);
+        // The archive's CRC over what unpacked. Nothing readable at all is
+        // the unreadable case, refused; the full length, or as far as it
+        // went with at least some bytes, is kept and played with a warning
+        // (#226): a damaged entry is not a missing one.
+        const bool intact = !unpackStopped && crc == shared->reader->entries()[*index].crc32;
+        if (!intact) {
+            if (written == 0) {
+                throw std::runtime_error(unreadable);
+            }
+            damaged = true;
         }
     }
     fs::rename(files.partial, files.out, ec);
@@ -324,7 +340,7 @@ fs::path extractBrowsedBackupFile(const BrowsedBackupEntry &entry, const applica
         throw application::OperationCancelled();
     }
     files.keep = true;
-    return files.out;
+    return {files.out, damaged};
 }
 
 void holdExtractsMidStreamForTesting(bool hold)
