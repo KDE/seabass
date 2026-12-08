@@ -208,6 +208,34 @@ bool hasComment(const RawHotCueEntry &entry, const std::string &utf8)
     return raw.compare(NoCommentEntrySize, length, anlzCommentBytes(utf8)) == 0;
 }
 
+namespace
+{
+
+// Whether a stored loop that becomes `newLengthMs` long is still the
+// length in beats its bytes say (loop_numerator and loop_denominator, at
+// 36 and 38). One millisecond is both ends rounded. Beyond that, under a
+// sixteenth of one of its beats: an end set by hand and put on its beat.
+// Of a loop shorter than a beat, a sixteenth of the loop, as a few
+// milliseconds are a lot of a 1/32. Measured on the longer of the two
+// lengths, so that a loop put back is judged as it was when it moved.
+bool sameLengthInBeats(const RawHotCueEntry &entry, std::int64_t newLengthMs)
+{
+    const std::int64_t lengthMs = static_cast<std::int64_t>(entry.loopEndMs) - entry.timeMs;
+    const std::int64_t change = newLengthMs > lengthMs ? newLengthMs - lengthMs : lengthMs - newLengthMs;
+    if (change <= 1) {
+        return true;
+    }
+    const double numerator = readU16BE(entry.rawBytes, 36);
+    const double denominator = readU16BE(entry.rawBytes, 38);
+    if (numerator == 0.0 || denominator == 0.0) {
+        return false;
+    }
+    const double length = static_cast<double>(std::max(lengthMs, newLengthMs));
+    return static_cast<double>(change) < std::min(length, length * denominator / numerator) / 16.0;
+}
+
+}  // namespace
+
 RawHotCueEntry movedTo(RawHotCueEntry entry, uint32_t timeMs, uint32_t loopEndMs)
 {
     const auto put = [&entry](std::size_t at, uint32_t value) {
@@ -215,15 +243,12 @@ RawHotCueEntry movedTo(RawHotCueEntry entry, uint32_t timeMs, uint32_t loopEndMs
             entry.rawBytes[at + static_cast<std::size_t>(i)] = static_cast<char>((value >> (24 - 8 * i)) & 0xff);
         }
     };
-    // A loop whose length changes is no longer the length in beats its
-    // bytes say (loop_numerator and loop_denominator, at 36 and 38): they
+    // A loop that is no longer the length in beats its bytes say has them
     // go to 0, as on an entry encoded fresh, rather than say three
     // quarters of a beat over a loop that is now a whole one.
-    // One millisecond is both ends rounded, not another length.
     const bool moves = entry.timeMs != timeMs || (entry.isLoop && entry.loopEndMs != loopEndMs);
-    const std::int64_t longer = (static_cast<std::int64_t>(loopEndMs) - timeMs)
-        - (static_cast<std::int64_t>(entry.loopEndMs) - entry.timeMs);
-    const bool lengthChanged = entry.isLoop && (longer > 1 || longer < -1);
+    const bool lengthChanged = entry.isLoop && entry.rawBytes.size() >= NoCommentEntrySize
+        && !sameLengthInBeats(entry, static_cast<std::int64_t>(loopEndMs) - timeMs);
     entry.timeMs = timeMs;
     if (entry.isLoop) {
         entry.loopEndMs = loopEndMs;

@@ -405,6 +405,32 @@ int main()
         const RawHotCueEntry longer = movedTo(loop, 61'000, 61'500);
         assert(longer.rawBytes[37] == 0 && longer.rawBytes[39] == 0 && "another length: no length in beats claimed");
         assert(longer.loopEndMs == 61'500 && longer.rawBytes.find(comment) != std::string::npos);
+
+        // A few ms more or less are still that many beats, where a beat is
+        // long and the loop is not short (#256).
+        const auto beatsAfter = [&](uint32_t from, uint32_t to, char over, char under, uint32_t newFrom, uint32_t newTo) {
+            RawHotCueEntry entry = loop;
+            entry.timeMs = from;
+            entry.loopEndMs = to;
+            entry.rawBytes[37] = over;
+            entry.rawBytes[39] = under;
+            const RawHotCueEntry there = movedTo(entry, newFrom, newTo);
+            assert(there.timeMs == newFrom && there.loopEndMs == newTo);
+            return std::to_string(int{there.rawBytes[37]}) + "/" + std::to_string(int{there.rawBytes[39]});
+        };
+        assert(beatsAfter(7'993, 10'000, 4, 1, 8'000, 10'000) == "4/1" && "aligned, four beats still");
+        assert(beatsAfter(8'000, 10'000, 4, 1, 7'993, 10'000) == "4/1" && "and put back");
+        assert(beatsAfter(8'000, 10'000, 4, 1, 8'000, 10'030) == "4/1" && "under a sixteenth of a beat (31 ms)");
+        assert(beatsAfter(8'000, 10'000, 4, 1, 8'000, 10'032) == "0/0" && "over it");
+        assert(beatsAfter(8'000, 10'000, 4, 1, 8'000, 9'968) == "0/0" && "shorter by as much");
+        assert(beatsAfter(8'000, 10'060, 4, 1, 8'000, 10'028) == "4/1" && "near the limit, shorter");
+        assert(beatsAfter(8'000, 10'028, 4, 1, 8'000, 10'060) == "4/1" && "and back: the same limit");
+        assert(beatsAfter(8'000, 8'375, 3, 4, 8'000, 8'500) == "0/0" && "three quarters made a whole beat");
+        assert(beatsAfter(8'000, 8'031, 1, 16, 8'000, 8'034) == "0/0" && "3 ms are a lot of a sixteenth");
+        assert(beatsAfter(8'000, 8'016, 1, 32, 8'000, 8'019) == "0/0" && "and of a thirty-second");
+        assert(beatsAfter(8'000, 8'016, 1, 32, 8'006, 8'023) == "1/32" && "1 ms is both ends rounded");
+        assert(beatsAfter(7'993, 10'000, 0, 0, 8'000, 10'000) == "0/0" && "none to keep");
+        assert(beatsAfter(7'993, 10'000, 4, 0, 8'000, 10'000) == "0/0" && "no number of beats");
         std::cout << "case 13 (a cue comment with non-ASCII in it survives a rewrite, and a move) OK\n";
     }
 
