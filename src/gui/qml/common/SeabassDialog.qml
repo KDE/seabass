@@ -304,8 +304,11 @@ Dialog {
     }
     onOpened: Qt.callLater(root.focusDefaultFooterButton)
 
-    RowLayout {
-        width: parent.width
+    // The content item itself, not a child of the style's own: in
+    // org.kde.desktop that one is a plain Item, and the dialog kept the
+    // height of the text it was made with. What came later ran under the
+    // buttons and out of the frame (tst_DialogLayout).
+    contentItem: RowLayout {
         spacing: 14
 
         Rectangle {
