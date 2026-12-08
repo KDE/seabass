@@ -244,6 +244,16 @@ int main()
         // Rolled back: the journal is gone, or SQLite has finished with it
         // (truncated, or its header zeroed) and it is no longer hot.
         assert(!seabass::infrastructure::hasPendingJournal(read.path()) && "rolled back in the copy");
+        // And what it reads is what was committed, none of the pages the
+        // update left in the stick's file.
+        sqlite3 *copy = nullptr;
+        sqlite3_stmt *asBefore = nullptr;
+        assert(sqlite3_open_v2(read.path().c_str(), &copy, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        assert(sqlite3_prepare_v2(copy, "SELECT count(*) FROM t WHERE v = zeroblob(90000)", -1, &asBefore, nullptr)
+               == SQLITE_OK);
+        assert(sqlite3_step(asBefore) == SQLITE_ROW && sqlite3_column_int(asBefore, 0) == 20 && "nothing half written");
+        sqlite3_finalize(asBefore);
+        sqlite3_close(copy);
         assert((fs::status(mid).permissions() & fs::perms::owner_write) == fs::perms::none && "the stick's own as it was");
         std::cout << "a read-only database left mid-write is read from a copy OK\n";
     }
