@@ -203,6 +203,31 @@ TestCase {
         tryCompare(dialog, "visible", false);
     }
 
+    // A click on the text hands the keyboard back to the field under the
+    // fold, and the text clicked on stays where it is.
+    function test_aClickOnTheTextDoesNotScroll() {
+        const dialog = createTemporaryObject(lowFieldComponent, testCase);
+        dialog.detailText = sentences(60);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        const label = findChild(dialog, "messageDetailLabel");
+        settle(label);
+        const scroller = findChild(dialog, "seabassDialogScroller");
+        const field = findChild(dialog, "field");
+        field.forceActiveFocus();
+        tryVerify(() => scroller.contentY > 0, 2000, "scrolled to the field");
+        scroller.contentY = 0;
+        mouseClick(label, 20, 20);
+        tryCompare(field, "activeFocus", true, 2000, "the field has the keyboard again");
+        // The scroll is a call put off; this one runs after it.
+        let settled = false;
+        Qt.callLater(() => { settled = true; });
+        tryVerify(() => settled);
+        compare(scroller.contentY, 0, "and the text has not moved");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
     // A relayout of the button box, as a button joining it, its alignment
     // changing or it being shown again would cause.
     function relayout(box) {

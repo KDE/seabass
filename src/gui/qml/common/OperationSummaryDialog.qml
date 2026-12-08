@@ -202,7 +202,8 @@ SeabassDialog {
             objectName: "detailLabel"
             visible: text.length > 0
             color: dialog.error.length > 0 ? Theme.danger : Theme.textMuted
-            text: [dialog.skippedSentence,
+            // The notes under what is said of the whole save, one to a line.
+            text: [[dialog.skippedSentence,
                    dialog.rolledBack ? "The save stopped because: " + dialog.error
                        + (/[.!?]$/.test(dialog.error) ? "" : ".")
                        + " Your changes are still staged, so you can save again once that is fixed."
@@ -212,8 +213,8 @@ SeabassDialog {
                    : dialog.warning.length > 0 ? dialog.warning
                    : dialog.detail.length > 0 ? dialog.detail
                    : dialog.cancelled ? "Stopped at your request. Everything up to here is complete; the rest was not touched."
-                   : "",
-                   dialog.notes, dialog.info].filter(part => part.length > 0).join(" ")
+                   : ""].filter(part => part.length > 0).join(" "),
+                   dialog.notes, dialog.info].filter(part => part.length > 0).join("\n")
         }
     }
 }

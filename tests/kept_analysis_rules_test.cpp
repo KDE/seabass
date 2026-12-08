@@ -1399,11 +1399,10 @@ int main(int argc, char **argv)
                         && ledger().at(keyOf("u two.wav")).rekordboxGrid.empty(),
                     "13: the ledger knows Engine keeps Seabass's grid, rekordbox's libraries their own");
             require(summary.value("notes").toString().contains(QStringLiteral(
-                        "On one restored track, only rekordbox's libraries have the original analysis back. Engine "
-                        "keeps its grid: no analysis of the player's was kept. In rekordbox's libraries, the cue "
-                        "points Analyse again moved went back with the grid on one restored track, except any changed "
-                        "since. In Engine, the cue points Analyse again moved stay on Engine's grid on one restored "
-                        "track.")),
+                        "1 track: original analysis back in rekordbox's libraries. Engine keeps its grid, because no player "
+                        "analysis was kept.\n"
+                        "1 track: cue points in rekordbox's libraries moved back with the grid, except any you changed "
+                        "since.\n1 track: cue points in Engine still match Engine's grid.")),
                     "13: the summary says which library went back, which stayed, and where the cue points are: "
                         + summary.value("notes").toString().toStdString());
             require(!fs::exists(keptFile(keyOf("u two.wav"))), "13: rekordbox's kept original has done its work");
@@ -1895,18 +1894,17 @@ int main(int argc, char **argv)
         const QVariantMap summary = savedClean("19: the restore");
         invalidate();
         const QString expected = QStringLiteral(
-            "On one restored track, only rekordbox's libraries have the original analysis back. Engine keeps its "
-            "grid: the player's analysis that Copy Beat Grids kept goes back on the Beat Grids & Waveforms page, with "
-            "Restore Engine's Analysis. On one restored track, the cue points Analyse again moved in Engine will not "
-            "move back with Restore Engine's Analysis. In rekordbox's libraries, the cue points Analyse again moved "
-            "went back with the grid on one restored track, except any changed since. In Engine, the cue points "
-            "Analyse again moved stay on Engine's grid on one restored track.");
+            "1 track: original analysis back in rekordbox's libraries. Engine keeps its grid. The player's analysis "
+            "that Copy Beat Grids kept goes back on the Beat Grids & Waveforms page, with Restore Engine's Analysis.\n"
+            "1 track: cue points in Engine will not move back with Restore Engine's Analysis.\n"
+            "1 track: cue points in rekordbox's libraries moved back with the grid, except any you changed since.\n"
+            "1 track: cue points in Engine still match Engine's grid.");
         require(summary.value("notes").toString().contains(expected),
                 "19: the summary says which library went back, which stayed, where the cue points are, and that "
                 "Engine's do not follow Restore Engine's Analysis: "
                     + summary.value("notes").toString().toStdString());
         require(logText().substr(logBefore).find("e two") != std::string::npos
-                    && logText().substr(logBefore).find("for the summary: " + expected.toStdString())
+                    && logText().substr(logBefore).find("for the summary: " + QString(expected).replace(QLatin1Char('\n'), QLatin1Char(' ')).toStdString())
                            != std::string::npos,
                 "19: the log names the track with its words");
         require(gridOf("e two.wav") != seabassGrid["e two.wav"], "19: rekordbox's grid went back");
@@ -2022,19 +2020,18 @@ int main(int argc, char **argv)
             require(std::abs(engineHotCue("u eight.wav", 1) - eightEngine1) < 1.0,
                     "25: u eight: Engine's edited cue stays where the DJ put it");
             require(notes.contains(QStringLiteral(
-                        "On 3 restored tracks, only rekordbox's libraries have the original analysis back. Engine "
-                        "keeps its grid: no analysis of the player's was kept. In rekordbox's libraries, the cue "
-                        "points Analyse again moved were all changed since on 3 restored tracks, so none went back.")),
+                        "3 tracks: original analysis back in rekordbox's libraries. Engine keeps its grid, because no player "
+                        "analysis was kept.\n"
+                        "3 tracks: the cue points in rekordbox's libraries had changed since, so they were left alone.")),
                     "25: what the three tracks share, said once: " + notes.toStdString());
-            require(notes.contains(QStringLiteral("In Engine, the cue points Analyse again moved stay on Engine's "
-                                                  "grid on 2 restored tracks.")),
+            require(notes.contains(QStringLiteral("\n2 tracks: cue points in Engine still match Engine's grid.")),
                     "25: the two tracks whose Engine cues stayed on Engine's grid: " + notes.toStdString());
-            require(notes.contains(QStringLiteral("In Engine, the cue points Analyse again moved were all changed "
-                                                  "since on one restored track, so none went back.")),
+            require(notes.contains(QStringLiteral("\n1 track: the cue points in Engine had changed since, so they "
+                                                  "were left alone.")),
                     "25: the track whose Engine cues the DJ edited too: " + notes.toStdString());
-            require(!notes.contains(QStringLiteral("went back with the grid")),
+            require(!notes.contains(QStringLiteral("moved back with the grid")),
                     "25: no note says a cue point went back: " + notes.toStdString());
-            require(notes.count(QStringLiteral("restored track")) == 4, "25: four facts, each once: "
+            require(notes.count(QLatin1Char('\n')) == 3, "25: four facts, each once and on a line of its own: "
                                                                             + notes.toStdString());
         }
         // (b)
@@ -2126,10 +2123,10 @@ int main(int argc, char **argv)
                 require(!fs::exists(keptFile(keyOf(name))), "25: v one: the kept original has done its work");
                 const QString notes = summary.value("notes").toString();
                 require(notes.contains(QStringLiteral(
-                            "On one restored track, only rekordbox's libraries have the original analysis back. "
-                            "Engine keeps its grid: no analysis of the player's was kept. In rekordbox's libraries, "
-                            "the cue points Analyse again moved were not moved back on one restored track: they no "
-                            "longer sit on the restored grid.")),
+                            "1 track: original analysis back in rekordbox's libraries. Engine keeps its grid, because no player "
+                            "analysis was kept.\n"
+                            "1 track: cue points in rekordbox's libraries stayed where they are, so they no longer match "
+                            "the restored grid.")),
                         "25: v one: the summary says the cue points no longer sit on the restored grid: "
                             + notes.toStdString());
             }
@@ -2161,11 +2158,10 @@ int main(int argc, char **argv)
             invalidate();
             require(notes
                         == QStringLiteral(
-                            "On 2 restored tracks, only rekordbox's libraries have the original analysis back. Engine "
-                            "keeps its grid: no analysis of the player's was kept. In rekordbox's libraries, the cue "
-                            "points Analyse again moved went back with the grid on one restored track, except any "
-                            "changed since. In Engine, the cue points Analyse again moved stay on Engine's grid on "
-                            "one restored track."),
+                            "2 tracks: original analysis back in rekordbox's libraries. Engine keeps its grid, because no player "
+                            "analysis was kept.\n"
+                            "1 track: cue points in rekordbox's libraries moved back with the grid, except any you "
+                            "changed since.\n1 track: cue points in Engine still match Engine's grid."),
                     "25: what both tracks came to is said once: " + notes.toStdString());
         }
         std::cout << "case 25 (the summary says what the save did to the cue points, each fact once; a track "

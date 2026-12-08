@@ -242,7 +242,13 @@ Page {
                     anchors.right: parent.right
                     width: parent.width - trackColumn.x - trackTick.width
                     height: trackColumn.y + trackLine.height + Theme.tightSpacing / 2
-                    onClicked: trackRow.expanded = !trackRow.expanded
+                    onClicked: (mouse) => {
+                        // The cover's play button lets a click through
+                        // where the track has no file to play.
+                        if (!trackCover.contains(mapToItem(trackCover, mouse.x, mouse.y))) {
+                            trackRow.expanded = !trackRow.expanded;
+                        }
+                    }
                 }
 
                 ColumnLayout {
@@ -279,6 +285,7 @@ Page {
                         // The cover plays the track (#133), the key shown
                         // while the pointer is on the cover.
                         PlayableCover {
+                            id: trackCover
                             objectName: "rowCover"
                             Layout.preferredWidth: Theme.iconSizeNormal
                             Layout.preferredHeight: Theme.iconSizeNormal

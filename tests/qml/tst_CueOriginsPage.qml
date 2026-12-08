@@ -196,6 +196,8 @@ TestCase {
             compare(row.expanded, false, spot.what + " closes it");
             waitForPolish(testCase.Window.window);
         }
+        mouseClick(findChild(row, "rowCover"));
+        compare(row.expanded, false, "a click on the cover, with nothing to play, does not open it");
         button.forceActiveFocus(Qt.TabFocusReason);
         keyClick(Qt.Key_Space);
         compare(row.expanded, true, "Space on the arrow");

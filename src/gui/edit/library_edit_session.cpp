@@ -909,7 +909,8 @@ void LibraryEditSession::onSaveFinished()
         {"warning", result.warning},
         // What a part of the save did that the count above cannot say
         // (SaveContext::addSummaryNote): beside it, never instead of it.
-        {"notes", result.notes.join(QLatin1Char(' '))},
+        // One to a line.
+        {"notes", result.notes.join(QLatin1Char('\n'))},
         // Informational (SaveContext::addSummaryInfo): never a reason to
         // open the summary. The dialog says the sentences when it opens
         // anyway; a page's toast adds the clauses to its count.

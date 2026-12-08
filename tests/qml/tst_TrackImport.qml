@@ -1404,6 +1404,48 @@ TestCase {
         review.close();
     }
 
+    // Many tracks in the app's default height and in a low window: one
+    // thing scrolls, the list, or the whole dialog where the list would
+    // have no room left.
+    function test_theCueReviewHasOneScrollArea_data() {
+        return [{tag: "720", height: 720}, {tag: "600", height: 600}, {tag: "420", height: 420}];
+    }
+    function test_theCueReviewHasOneScrollArea(row) {
+        const page = makePage(true);
+        const win = testCase.Window.window;
+        const was = win.height;
+        win.height = row.height;
+        page.height = row.height;
+        const review = findChild(page, "cueReviewDialog");
+        tryVerify(() => review.parent && review.parent.height === row.height, 5000, "the window is " + row.height);
+        const strip = {spanMs: 2000, columns: [{low: 0.5, mid: 0.2, high: 0.1}], oldBeats: [200, 700],
+                       newBeats: [240, 740], oldCueMs: 700, newCueMs: 740};
+        const tracks = [];
+        for (let t = 0; t < 12; ++t) {
+            tracks.push({id: "track" + t, title: "Track " + t, gridShiftMs: 40, oldBpm: 120, newBpm: 120,
+                         moveCues: false, largestMoveMs: 40, offBeat: 0,
+                         rows: [{label: "Hot cue 1", name: "", color: "", isLoop: false, oldText: "0:01.000",
+                                 newText: "0:01.040", diffMs: 40, strip: strip}]});
+        }
+        page.trackImportController.cueReview = tracks;
+        review.open();
+        tryCompare(review, "opened", true);
+        waitForPolish(win);
+        const outer = findChild(review, "seabassDialogScroller");
+        const inner = findChild(page, "cueReviewScroll");
+        const list = inner.contentItem;
+        const numbers = () => "dialog " + outer.contentHeight + " in " + outer.height + ", list "
+            + list.contentHeight + " in " + list.height;
+        tryVerify(() => outer.interactive !== (list.contentHeight > list.height + 1), 2000, numbers());
+        if (row.height >= 720) {
+            compare(outer.interactive, false, "the list scrolls, not the dialog: " + numbers());
+        }
+        review.close();
+        tryCompare(review, "visible", false);
+        win.height = was;
+        tryVerify(() => review.parent.height === was || !review.parent);
+    }
+
     // The threshold: the result says apart what follows on its own and
     // what waits for a choice; the review asks first, then holds the
     // tracks under the threshold in a section closed until opened, their

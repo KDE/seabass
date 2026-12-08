@@ -1109,7 +1109,7 @@ TestCase {
         const summary = saveAndWait(session);
         compare(summary.error, "", JSON.stringify(summary));
         compare(summary.notes, "\"Mixed\" was not deleted in rekordbox and OneLibrary: there it is a folder, not a "
-                + "playlist, and it stays with everything in it. \"Mixed R\" was not renamed in rekordbox and "
+                + "playlist, and it stays with everything in it.\n\"Mixed R\" was not renamed in rekordbox and "
                 + "OneLibrary: there it is a folder, not a playlist, and it keeps its name.",
                 "the save's summary says what the edits left alone, as the staging did");
         for (const library of ["rekordbox", "onelibrary"]) {
@@ -1204,7 +1204,7 @@ TestCase {
         const summary = saveAndWait(session);
         compare(summary.error, "", JSON.stringify(summary));
         compare(summary.notes, "\"Mixed\" was not deleted in rekordbox: there it is a folder, not a playlist, and "
-                + "it stays with everything in it. \"Mixed R\" was not renamed in rekordbox: there it is a folder, "
+                + "it stays with everything in it.\n\"Mixed R\" was not renamed in rekordbox: there it is a folder, "
                 + "not a playlist, and it keeps its name.");
         verify(stickFixture.playlistsIn(stick, "engine").indexOf("Moved") >= 0, "Engine's renamed");
         browse.discardLeftOverEdits(pioneer, engine);

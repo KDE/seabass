@@ -458,18 +458,24 @@ Dialog {
     // scrolls. Bound here for every dialog: the desktop style gives a
     // dialog a content item of its own and keeps the content height from
     // when the dialog was made, so a text set later ran over the buttons.
-    contentHeight: {
+    contentHeight: root.bodyRoom > 0 ? Math.min(contentRow.implicitHeight, root.bodyRoom) : contentRow.implicitHeight
+
+    // How tall the body can be in this window before it scrolls, and how
+    // much of that the message above the dialog's own content takes: for
+    // a list that is to have what is left.
+    readonly property real bodyRoom: {
         const margin = Math.max(root.margins, Theme.tightSpacing);
         const around = root.topPadding + root.bottomPadding + 2 * root.spacing
             + (root.header ? root.header.implicitHeight : 0) + (root.footer ? root.footer.implicitHeight : 0);
-        const room = (root.parent ? root.parent.height : 0) - 2 * margin - around;
-        return room > 0 ? Math.min(contentRow.implicitHeight, room) : contentRow.implicitHeight;
+        return Math.floor((root.parent ? root.parent.height : 0) - 2 * margin - around);
     }
+    readonly property real extraContentTop: extraColumn.y
 
     // The keyboard on a control under the fold brings it into view. Not
     // for a click: the control would move away under the pointer.
     function scrollToItem(item) {
-        if (!item || !scroller.interactive || item.focusReason === Qt.MouseFocusReason) {
+        if (!item || !scroller.interactive || item.focusReason === undefined
+                || item.focusReason === Qt.MouseFocusReason) {
             return;
         }
         for (let up = item; up !== contentRow; up = up.parent) {
@@ -582,7 +588,8 @@ Dialog {
         }
         const item = root.keyboardItem;
         if (item && item.visible && item.enabled !== false && root.holdsInDialog(item)) {
-            item.forceActiveFocus();
+            // As by the mouse: the click must not scroll the body.
+            item.forceActiveFocus(Qt.MouseFocusReason);
             return;
         }
         // The item that had the keyboard cannot take it (a footer
@@ -592,7 +599,7 @@ Dialog {
         // nothing.
         const fallback = root.footerDefaultButton;
         if (fallback && root.footerButtons().indexOf(fallback) >= 0) {
-            fallback.forceActiveFocus();
+            fallback.forceActiveFocus(Qt.MouseFocusReason);
         }
     }
     function handleTextKey(event) {

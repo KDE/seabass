@@ -1063,9 +1063,15 @@ Page {
             }
         }
         ScrollView {
+            id: cueReviewScroll
             objectName: "cueReviewScroll"
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(cueReviewColumn.implicitHeight, root.height * 0.55)
+            // What the window has left under the buttons above it, so the
+            // dialog has no scroll bar of its own. Where that is too little
+            // to read a track in, all of it, and the dialog scrolls instead.
+            readonly property real roomLeft: cueReviewDialog.bodyRoom - cueReviewDialog.extraContentTop - y
+            Layout.preferredHeight: roomLeft >= Theme.scaled(120) ? Math.min(cueReviewColumn.implicitHeight, roomLeft)
+                                                                 : cueReviewColumn.implicitHeight
             clip: true
             contentWidth: availableWidth
             ColumnLayout {
