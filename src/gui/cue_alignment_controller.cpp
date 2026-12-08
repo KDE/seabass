@@ -188,7 +188,13 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
                 }
             }
             progress.start("Reading Engine OS beat grids", 0);
-            engineGrids = infrastructure::engine::readBeatGrids(engineRoot, ids, [&cancel] { return cancel.cancelled(); });
+            // A library that is locked is not one without grids.
+            std::string error;
+            engineGrids = infrastructure::engine::readBeatGrids(
+                engineRoot, ids, [&cancel] { return cancel.cancelled(); }, &error);
+            if (!error.empty()) {
+                throw std::runtime_error(error);
+            }
             progress.finish();
         }
         progress.start("Measuring " + libraryName(format) + " cue points", tracks.size());

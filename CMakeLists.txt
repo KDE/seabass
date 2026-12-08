@@ -4930,6 +4930,19 @@ if(TARGET seabass_edit)
     target_link_libraries(async_request_test PRIVATE seabass_gui_stick_events_testing seabass_core Qt6::Core Qt6::Concurrent)
     add_test(NAME async_request_test COMMAND async_request_test)
 
+    # Measuring the cue points against an m.db that stays locked is an
+    # error, not a library without Engine tracks.
+    add_executable(cue_alignment_locked_test
+        tests/cue_alignment_locked_test.cpp
+        src/gui/cue_alignment_controller.cpp
+    )
+    target_include_directories(cue_alignment_locked_test PRIVATE src tests)
+    target_link_libraries(cue_alignment_locked_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Concurrent Qt6::Qml SQLite::SQLite3)
+    add_test(NAME cue_alignment_locked_test COMMAND cue_alignment_locked_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(cue_alignment_locked_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # Matching's listen pass on a scratch stick, its grids and measures
     # made up: only when asked, counted, written as it goes, kept on a
     # cancel, found again by the next scan.
