@@ -1103,6 +1103,11 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
 
         std::vector<domain::DuplicateCleanupPlan> plans;
         for (const auto &group : groups) {
+            // Removing a copy whose cues could not be read would lose them.
+            if (std::any_of(group.tracks.begin(), group.tracks.end(),
+                            [](const domain::Track &t) { return t.cuesDamaged; })) {
+                continue;
+            }
             auto plan = domain::DuplicateCleanupPlanner::plan(group);
             if (plan.toRemove.empty()) {
                 continue;
@@ -1200,6 +1205,10 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
         }
         if (!trackA->streamingSource.empty() || !trackB->streamingSource.empty()) {
             result.errorMessage = "A streaming track (no local file) can't be merged.";
+            return result;
+        }
+        if (trackA->cuesDamaged || trackB->cuesDamaged) {
+            result.errorMessage = "The cues of one of these tracks could not be read, so they were left as they are.";
             return result;
         }
 

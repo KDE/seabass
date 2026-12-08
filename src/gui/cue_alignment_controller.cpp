@@ -209,7 +209,8 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
             if (format == "rekordbox" && !analysisKey.empty()) {
                 rekordboxAnalysisFiles.insert(analysisKey);
             }
-            if (track.cues.empty()) {
+            // Cues it cannot all see are not rewritten (#263).
+            if (track.cues.empty() || track.cuesDamaged) {
                 continue;
             }
             if (format == "onelibrary" && rekordboxAnalysisFiles.count(analysisKey) > 0) {

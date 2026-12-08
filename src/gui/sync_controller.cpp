@@ -686,6 +686,9 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                                  std::chrono::system_clock::time_point mtimeA,
                                  std::chrono::system_clock::time_point mtimeB) {
             for (auto &plan : application::SyncLibraries().execute(tracksA, tracksB, mtimeA, mtimeB, progress)) {
+                if (plan.match.trackA.cuesDamaged || plan.match.trackB.cuesDamaged) {
+                    continue;  // not "no cues": left alone (#263)
+                }
                 if (mayHoldCueOffsets(plan.match)) {
                     offsetCandidates.push_back(plan.match);
                 }
@@ -708,6 +711,9 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
             // see planEngineWithOneLibrary().
             for (auto &plan : application::planEngineWithOneLibrary(engineTracks, oneLibraryTracks, rekordboxTracks,
                                                                     engineMtime, oneLibraryMtime, progress)) {
+                if (plan.match.trackA.cuesDamaged || plan.match.trackB.cuesDamaged) {
+                    continue;  // not "no cues": left alone (#263)
+                }
                 if (mayHoldCueOffsets(plan.match)) {
                     offsetCandidates.push_back(plan.match);
                 }

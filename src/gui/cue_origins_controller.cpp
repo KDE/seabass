@@ -214,7 +214,7 @@ std::shared_ptr<const CueOriginsScan> scanCueOrigins(const QString &rekordboxPat
             if (format == "rekordbox" && !analysisKey.empty()) {
                 rekordboxAnalysisFiles.insert(analysisKey);
             }
-            if (row.cues.empty() || row.cueRateUnverified) {
+            if (row.cues.empty() || row.cuesDamaged || row.cueRateUnverified) {
                 continue;
             }
             if (format == "onelibrary" && rekordboxAnalysisFiles.count(analysisKey) > 0) {

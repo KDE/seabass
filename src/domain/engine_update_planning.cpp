@@ -2614,6 +2614,9 @@ private:
             if (!e || duplicateKeys.count(key) || addedKeys.count(key)) {
                 continue;
             }
+            if (r->cuesDamaged || e->cuesDamaged) {
+                continue;  // not "no cues": left alone (#263)
+            }
             const BaselineTrack *b = base ? base->findTrack(key) : nullptr;
             if (b) {
                 planTrackCues(key, *r, *e, *b);

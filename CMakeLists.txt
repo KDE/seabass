@@ -3644,26 +3644,18 @@ endif()
 seabass_cli_test(cli_sync_one_catalog EXIT 1 ARGS sync --engine ${_cli_engine}
     EXPECT "sync needs at least two catalogs, found: no rekordbox, engine, no onelibrary")
 
-# A OneLibrary write that fails on the second of two tracks (#160): the
-# first track stays written, the failed one is left alone with the reason,
-# the loop goes on and the summary says what was and was not written, and
-# the command exits 0 as the other left-alone cases do. On a fresh copy of
-# the fixture, sync plans cues to OneLibrary for efd3b8.mp3 (its row's
-# analysis file is fine) and 70abd2.mp3; DAMAGE overwrites the latter's
-# analysis file (rekordbox/USBANLZ/P022/00023806/ANLZ0000.EXT under the
-# copy) with bytes no ANLZ reader can use, so reading the row gives it no
-# cues (a second plan appears) and writing them fails. The fixture itself
-# is never touched: the catalogs it is pointed at are the copy's, and the
-# fixture's own files are hashed as UNCHANGED.
-set(_cli_sync_fail "${CMAKE_BINARY_DIR}/test-fixture-copies/cli_sync_onelibrary_write_failure")
-seabass_cli_test(cli_sync_onelibrary_write_failure EXIT 0
-    COPY_FROM ${_cli_fixture} COPY_TO ${_cli_sync_fail}
+# A track whose cues cannot be read is left alone, and named (#263): DAMAGE
+# overwrites the analysis file of 70abd2.mp3 in a fresh copy of the fixture
+# with bytes no ANLZ reader can use. It used to look like a track without
+# cues and get Engine's planned for it. The others are written as usual.
+set(_cli_sync_unread "${CMAKE_BINARY_DIR}/test-fixture-copies/cli_sync_unread_cues")
+seabass_cli_test(cli_sync_unread_cues EXIT 0
+    COPY_FROM ${_cli_fixture} COPY_TO ${_cli_sync_unread}
     DAMAGE "rekordbox/USBANLZ/P022/00023806/ANLZ0000.EXT"
-    ARGS sync --auto --rekordbox ${_cli_sync_fail}/rekordbox --engine ${_cli_sync_fail}/engine
-    EXPECT "Would copy cues to OneLibrary for 2 track\\(s\\):\\n  \"efd3b8\\.mp3\": 1 hot\\n  \"70abd2\\.mp3\": 6 hot\\n"
-           "warning: could not write cues to OneLibrary for \"70abd2\\.mp3\":"
+    ARGS sync --auto --rekordbox ${_cli_sync_unread}/rekordbox --engine ${_cli_sync_unread}/engine
+    EXPECT "Would copy cues to OneLibrary for 1 track\\(s\\):\\n  \"efd3b8\\.mp3\": 1 hot\\n"
+           "left alone, its cues could not be read: 70abd2 Track"
            "\\nsync summary\\n  synced 30 track\\(s\\) to Engine: copied 118 cue\\(s\\) total\\n  synced 8 track\\(s\\) to rekordbox: copied 18 cue\\(s\\) total\\n  synced 1 track\\(s\\) to OneLibrary: copied 1 cue\\(s\\) total\\n"
-           "warning:   left 1 track\\(s\\) unwritten to OneLibrary"
     FORBID "error:")
 
 # Sync after Rekordbox Export's proposal, read-only, over a fresh copy of

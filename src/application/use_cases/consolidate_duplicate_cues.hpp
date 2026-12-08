@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <vector>
 
@@ -40,6 +41,14 @@ public:
         const std::function<void(std::vector<domain::DuplicateGroup> &)> &lineUp = {})
     {
         std::vector<domain::DuplicateGroup> groups = domain::DuplicateTrackFinder::find(tracks, probe);
+        // A copy whose cues could not be read is not one without cues: its
+        // group is left alone (#263).
+        groups.erase(std::remove_if(groups.begin(), groups.end(),
+                                    [](const domain::DuplicateGroup &group) {
+                                        return std::any_of(group.tracks.begin(), group.tracks.end(),
+                                                           [](const domain::Track &t) { return t.cuesDamaged; });
+                                    }),
+                     groups.end());
         if (lineUp) {
             lineUp(groups);
         }

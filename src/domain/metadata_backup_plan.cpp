@@ -179,7 +179,10 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesFillAGap = storedCues.empty() && !stickCues.empty();
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
-        proposal.cuesOffered = takeIncomingCues(stickCues, storedCues, stickModifiedAt, storedAt, toleranceMs);
+        // Not over a backup while a library of the stick has cues that could
+        // not be read (#263): the rest may be as many, and others.
+        proposal.cuesOffered = (!stick.cuesDamaged || storedCues.empty())
+            && takeIncomingCues(stickCues, storedCues, stickModifiedAt, storedAt, toleranceMs);
         // The store's own decision on correcting the cue timing: it leaves
         // strays out of both sides for this comparison too. (Its merge
         // rule above, takeIncomingCues and the conflict, still compares

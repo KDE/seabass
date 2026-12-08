@@ -626,5 +626,21 @@ int main()
         std::cout << "case misread (stored cue timing an earlier build misread is offered for correction) OK\n";
     }
 
+    // #263: one library's cues could not be read. What the others have
+    // does not go over the backup, but does fill a gap in it.
+    {
+        Track stored = storedTrack("Unread");
+        stored.cues = {hotCue(1, 5000.0)};
+        Track stick = stickTrack("Unread");
+        stick.cues = {hotCue(1, 9000.0), hotCue(2, 12000.0)};
+        assert(planMetadataBackup({stick}, {stored}, StickWrittenRecently).proposals.front().cuesOffered);
+        stick.cuesDamaged = true;
+        const auto unread = planMetadataBackup({stick}, {stored}, StickWrittenRecently);
+        assert(unread.proposals.empty() || !unread.proposals.front().cuesOffered);
+        stored.cues.clear();
+        assert(planMetadataBackup({stick}, {stored}, StickWrittenRecently).proposals.front().cuesOffered);
+        std::cout << "case unread (cues beside unread ones do not go over the backup) OK\n";
+    }
+
     return 0;
 }

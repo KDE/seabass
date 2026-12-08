@@ -357,6 +357,17 @@ int main()
         std::cout << "case 15 (no catalog supplied anything: falls back, does not claim a collapse) OK\n";
     }
 
+    // #263: cues one catalog could not read are the file's, whichever
+    // catalog that is.
+    for (const bool first : {true, false}) {
+        Track rb = row("rekordbox", "rb1", "/stick/Contents/b.mp3", "Sorry", 200.0, 256);
+        Track en = row("engine", "en1", "/stick/Contents/b.mp3", "Sorry", 200.0, 256);
+        (first ? rb : en).cuesDamaged = true;
+        const auto files = collapseCatalogRows({rb, en});
+        assert(files.size() == 1 && files[0].cuesDamaged);
+    }
+    std::cout << "case 19 (unread cues in either catalog mark the file) OK\n";
+
     std::cout << "all collapse_catalog_rows_test cases passed\n";
     // #105: OneLibrary's reader reads ratings and comments now. Clean Up
     // must not release a group it held because of that: here the

@@ -51,12 +51,18 @@ public:
     using std::runtime_error::runtime_error;
 };
 //
+// `cuesDamaged` is set when cues the files hold may be missing from the
+// result: a legacy list could not be read, and the modern ones do not
+// hold as many. It is set as well before AnalysisFileUnreadable is thrown.
+// Without it such a legacy list throws too: the caller has no way to tell.
+//
 // With `cueLists`, also compares the two generations of cue list in the
 // bytes just read, the way the cue list audit does
 // (compareCueSections), and says what it found there: no file read twice.
 std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource &source,
                                                                  const std::string &analyzePath,
-                                                                 domain::Track::CueListsCheck *cueLists = nullptr);
+                                                                 domain::Track::CueListsCheck *cueLists = nullptr,
+                                                                 bool *cuesDamaged = nullptr);
 
 // The .EXT's mtime in Unix seconds: the one file that moves when this
 // track's cues change and for no other track. nullopt when it cannot be

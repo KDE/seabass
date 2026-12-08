@@ -144,20 +144,24 @@ void collectPlaylistMemberships(const djinterop::playlist &pl, const std::string
 // statement and its own try/catch: a field that cannot be read is left
 // unset and named in a warning, and the rest of the track reads as usual.
 // A getter that would decode one of the `damaged` blobs is not called at
-// all (the caller has named them).
+// all (the caller has named them). `cuesUnread` is set when the cues or
+// loops are among what was not read.
 djinterop::track_snapshot snapshotFromGetters(application::ProgressReporter &progress, const djinterop::track &tr,
-                                              EngineBlobs damaged = 0)
+                                              bool &cuesUnread, EngineBlobs damaged = 0)
 {
     djinterop::track_snapshot snap;
     const int64_t id = tr.id();
     const auto field = [&](const char *name, auto &&read) {
         try {
             read();
+            return true;
         } catch (const std::exception &e) {
             failOnLock(e);
             progress.warn("track id=" + std::to_string(id) + ": " + name + " unreadable (" + e.what() + ")");
+            return false;
         }
     };
+    cuesUnread = (damaged & (engine_blobs_for::quickCues | engine_blobs_for::loops)) != 0;
     field("title", [&] { snap.title = tr.title(); });
     field("artist", [&] { snap.artist = tr.artist(); });
     field("album", [&] { snap.album = tr.album(); });
@@ -173,11 +177,11 @@ djinterop::track_snapshot snapshotFromGetters(application::ProgressReporter &pro
         field("sample_rate", [&] { snap.sample_rate = tr.sample_rate(); });
     }
     if ((damaged & engine_blobs_for::quickCues) == 0) {
-        field("hot_cues", [&] { snap.hot_cues = tr.hot_cues(); });
-        field("main_cue", [&] { snap.main_cue = tr.main_cue(); });
+        cuesUnread = !field("hot_cues", [&] { snap.hot_cues = tr.hot_cues(); }) || cuesUnread;
+        cuesUnread = !field("main_cue", [&] { snap.main_cue = tr.main_cue(); }) || cuesUnread;
     }
     if ((damaged & engine_blobs_for::loops) == 0) {
-        field("loops", [&] { snap.loops = tr.loops(); });
+        cuesUnread = !field("loops", [&] { snap.loops = tr.loops(); }) || cuesUnread;
     }
     return snap;
 }
@@ -1189,15 +1193,17 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
         return std::nullopt;
     }
     djinterop::track_snapshot snap;
+    bool cuesUnread = false;
     try {
         snap = row->snapshot();
     } catch (const std::exception &e) {
         failOnLock(e);
         m_progress->warn("track id=" + trackSourceId + ": read field by field (" + e.what() + ")");
-        snap = snapshotFromGetters(*m_progress, *row);
+        snap = snapshotFromGetters(*m_progress, *row, cuesUnread);
     }
     domain::Track track;
     track.sourceId = trackSourceId;
+    track.cuesDamaged = cuesUnread;
     track.format = "engine";
     track.title = snap.title.value_or("");
     track.bpm = snap.bpm.value_or(0.0);
@@ -1326,12 +1332,13 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
         // 53,000 such stats and 0.6 s of a warm read. snapshot() reads
         // the row once and hands every field back.
         djinterop::track_snapshot snap;
+        bool cuesUnread = false;
         const auto damaged = damagedRows.find(id);
         if (damaged != damagedRows.end()) {
             // snapshot() decodes every blob, and on some damaged ones never
             // returns. The row is read field by field without them: what is
             // not in a damaged blob (title, path, key, ...) reads as ever.
-            snap = snapshotFromGetters(*m_progress, tr, damaged->second);
+            snap = snapshotFromGetters(*m_progress, tr, cuesUnread, damaged->second);
             m_progress->warn(damagedBlobWarning(id, snap.title, damaged->second));
         } else {
             try {
@@ -1345,11 +1352,12 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
                 // instead, the way this reader always did, each on its own
                 // so one bad field costs only itself.
                 m_progress->warn("track id=" + std::to_string(id) + ": read field by field (" + e.what() + ")");
-                snap = snapshotFromGetters(*m_progress, tr);
+                snap = snapshotFromGetters(*m_progress, tr, cuesUnread);
             }
         }
         domain::Track track;
         track.sourceId = std::to_string(id);
+        track.cuesDamaged = cuesUnread;
         track.format = "engine";
         track.title = snap.title.value_or("");
         track.artist = snap.artist.value_or("");

@@ -192,6 +192,14 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     if (!track) {
         return ChangeOutcome::failure("This track no longer exists in the library. Rescan and try again.");
     }
+    // Written as the track's whole set, the new cue would replace the ones
+    // that could not be read. Engine's writer skips such a row itself.
+    if (track->cuesDamaged && m_format != "engine") {
+        ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: its cue points could not be read.")
+                               .arg(QString::fromStdString(track->title)));
+        ctx.log().record("add-cue: left " + m_format.toStdString() + " track id=" + id + " alone: its cues could not be read");
+        return ChangeOutcome::leaveAlone();
+    }
 
     domain::CuePoint newCue;
     newCue.kind = m_kind == "hot" ? domain::CuePoint::Kind::Hot : domain::CuePoint::Kind::Memory;

@@ -4,6 +4,7 @@
 
 #include "domain/library_consistency.hpp"
 
+#include <algorithm>
 #include <set>
 
 #include "domain/duplicate_cue_consolidation.hpp"
@@ -81,7 +82,10 @@ std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std:
         const bool cuesWouldCross = cuePlan.kind == ConsolidationPlan::Kind::Unaligned && brokenAddsCues;
         issue.brokenGroup = std::move(brokenInGroup);
         issue.survivor = survivor;
-        if (cuePlan.kind == ConsolidationPlan::Kind::Conflict || cuesWouldCross) {
+        // Cues that could not be read may be ones the survivor lacks.
+        const bool cuesUnknown = std::any_of(group.tracks.begin(), group.tracks.end(),
+                                             [](const Track &t) { return t.cuesDamaged; });
+        if (cuePlan.kind == ConsolidationPlan::Kind::Conflict || cuesWouldCross || cuesUnknown) {
             issue.kind = LibraryConsistencyIssue::Kind::Conflict;
             issue.cuesCannotBeLinedUp = cuesWouldCross;
         } else {

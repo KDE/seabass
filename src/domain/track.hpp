@@ -188,6 +188,11 @@ struct Track
     // malformed), which is counted, never passed as agreeing.
     enum class CueListsCheck { NotChecked, Examined, Disagree, Unreadable };
     CueListsCheck cueLists = CueListsCheck::NotChecked;
+    // The catalog holds cues for this track that could not be read (a
+    // damaged cue list or blob): `cues` is empty or short for that reason,
+    // not because the track has none. Nothing may be written over them, or
+    // the row removed, on the strength of `cues` (#263).
+    bool cuesDamaged = false;
     // Non-empty (e.g. "TIDAL") if this track is a streaming-service link
     // rather than a local file, Engine only, set via a raw-SQL read of
     // Track.streamingSource (libdjinterop's public API doesn't expose

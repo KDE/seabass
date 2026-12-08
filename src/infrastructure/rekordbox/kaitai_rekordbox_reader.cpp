@@ -21,6 +21,7 @@
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
+#include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/cue_list_check.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -31,6 +32,9 @@ namespace seabass::infrastructure::rekordbox
 
 using Pdb = rekordbox_pdb_t;
 using Anlz = rekordbox_anlz_t;
+
+constexpr uint32_t PcobFourcc = 0x50434f42;  // "PCOB"
+constexpr uint32_t Pco2Fourcc = 0x50434f32;  // "PCO2"
 namespace domain = seabass::domain;
 
 std::string rekordboxCueColor(bool hasRgb, unsigned char r, unsigned char g, unsigned char b, int colorId)
@@ -166,6 +170,66 @@ void appendLegacyCues(Anlz &anlz, std::vector<domain::CuePoint> &cues)
     }
 }
 
+// Whether the file says it is longer than it is: cut off between two
+// sections it parses as a whole one, without the lists that came after.
+bool cutShort(const std::string &anlzBytes)
+{
+    return anlzBytes.size() >= 12 && readU32BE(anlzBytes, 8) > anlzBytes.size();
+}
+
+// The generated parser uses a PCO2 entry's comment length without having
+// read it when the entry says it is shorter than 44 bytes, so it took or
+// refused such a file by what was in memory before (#263). Every entry is
+// checked here first; throws for one that is not whole.
+void refuseDamagedCueEntries(const std::string &anlzBytes)
+{
+    if (cutShort(anlzBytes)) {
+        throw std::runtime_error("the analysis file is shorter than its header says");
+    }
+    for (const AnlzRawSection &section : cueSectionsOfBytes(anlzBytes, "the analysis file")) {
+        if (section.fourcc == Pco2Fourcc && section.rawBytes.size() >= 20) {
+            AnlzCueCodec::decodeHotCues(section.rawBytes, readU32BE(section.rawBytes, 12));
+        }
+    }
+}
+
+// Whether `cues` has at least as many cues of each kind as the .DAT's
+// lists, for a .DAT that could not be read: then they are the same cues in
+// the modern list. Counted by what a list says and by its size, whichever
+// is more, as either can be the damaged part.
+bool holdsEveryLegacyCue(const std::vector<domain::CuePoint> &cues, const std::string &datBytes)
+{
+    constexpr std::size_t HeaderSize = 24;
+    constexpr std::size_t EntrySize = 56;
+    if (cutShort(datBytes)) {
+        return false;
+    }
+    try {
+        for (const AnlzRawSection &section : cueSectionsOfBytes(datBytes, "the .DAT")) {
+            if (section.fourcc != PcobFourcc) {
+                continue;
+            }
+            if (section.rawBytes.size() < HeaderSize) {
+                return false;
+            }
+            const bool memory = readU32BE(section.rawBytes, 12) == CueListTypeMemory;
+            const std::size_t listed = std::max<std::size_t>(readU16BE(section.rawBytes, 18),
+                                                             (section.rawBytes.size() - HeaderSize) / EntrySize);
+            // The .DAT's hot cues are pads 1 to 3.
+            const auto held = std::count_if(cues.begin(), cues.end(), [memory](const domain::CuePoint &cue) {
+                return memory ? cue.kind == domain::CuePoint::Kind::Memory
+                              : cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber <= 3;
+            });
+            if (static_cast<std::size_t>(held) < listed) {
+                return false;
+            }
+        }
+    } catch (const std::exception &) {
+        return false;
+    }
+    return true;
+}
+
 // Takes the file's bytes rather than its path: where they came from is
 // the AnlzByteSource's business (a real PIONEER folder, or an entry in a
 // stick backup being browsed). Kaitai parses from any std::istream, so
@@ -176,12 +240,16 @@ void appendLegacyCues(Anlz &anlz, std::vector<domain::CuePoint> &cues)
 // cues at all; a caller reading cues to write them back later must pass
 // it, or the legacy slots 1-3 are invisible and the next save deletes
 // them.
-std::vector<domain::CuePoint> readCues(const std::string &anlzBytes, const std::string &datBytes = {})
+//
+// `legacyUnread` is set when a legacy list could not be read and the
+// result may lack cues it holds.
+std::vector<domain::CuePoint> readCues(const std::string &anlzBytes, const std::string &datBytes, bool &legacyUnread)
 {
     std::vector<domain::CuePoint> cues;
     if (anlzBytes.empty()) {
         return cues;
     }
+    refuseDamagedCueEntries(anlzBytes);
     std::istringstream ifs(anlzBytes, std::ios::binary);
     kaitai::kstream ks(&ifs);
     Anlz anlz(&ks);
@@ -234,11 +302,15 @@ std::vector<domain::CuePoint> readCues(const std::string &anlzBytes, const std::
     }
     if (!datBytes.empty()) {
         try {
+            if (cutShort(datBytes)) {
+                throw std::runtime_error("the .DAT is shorter than its header says");
+            }
             std::istringstream datStream(datBytes, std::ios::binary);
             kaitai::kstream datKs(&datStream);
             Anlz dat(&datKs);
             appendLegacyCues(dat, cues);
         } catch (const std::exception &e) {
+            legacyUnread = !holdsEveryLegacyCue(cues, datBytes);
             std::cerr << "warning: a legacy cue list could not be read, the modern list stands alone: " << e.what()
                       << "\n";
         }
@@ -284,7 +356,8 @@ std::string playlistPath(uint32_t id, const std::unordered_map<uint32_t, Playlis
 
 std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource &source,
                                                                  const std::string &analyzePath,
-                                                                 domain::Track::CueListsCheck *cueLists)
+                                                                 domain::Track::CueListsCheck *cueLists,
+                                                                 bool *cuesDamaged)
 {
     using CueListsCheck = domain::Track::CueListsCheck;
     auto bytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/true));
@@ -326,8 +399,18 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
         }
     }
     try {
-        return readCues(*bytes, datBytes ? *datBytes : std::string());
+        bool legacyUnread = false;
+        auto cues = readCues(*bytes, datBytes ? *datBytes : std::string(), legacyUnread);
+        if (cuesDamaged) {
+            *cuesDamaged = legacyUnread;
+        } else if (legacyUnread) {
+            throw std::runtime_error("a legacy cue list could not be read");
+        }
+        return cues;
     } catch (const std::exception &e) {
+        if (cuesDamaged) {
+            *cuesDamaged = true;
+        }
         throw AnalysisFileUnreadable(e.what());
     }
 }
@@ -780,7 +863,7 @@ void KaitaiRekordboxReader::readAnalysis(std::vector<domain::Track> &tracks, app
             // names it. It used to abort the read of every other track in
             // the library.
             try {
-                if (auto cues = readAnalysisFileCues(*m_anlzSource, analyzePath, &track.cueLists)) {
+                if (auto cues = readAnalysisFileCues(*m_anlzSource, analyzePath, &track.cueLists, &track.cuesDamaged)) {
                     track.cues = std::move(*cues);
                 }
             } catch (const AnalysisFileUnreadable &e) {

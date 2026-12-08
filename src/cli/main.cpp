@@ -1786,6 +1786,19 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             plans.push_back(std::move(plan));
         }
     }
+    // Cues that could not be read are not "no cues": such a track is left
+    // alone (#263). After matching, so its twin is not paired with another.
+    plans.erase(std::remove_if(plans.begin(), plans.end(),
+                               [](const SyncPlan &plan) {
+                                   for (const auto *track : {&plan.match.trackA, &plan.match.trackB}) {
+                                       if (track->cuesDamaged) {
+                                           Console::info("  left alone, its cues could not be read: " + track->title);
+                                           return true;
+                                       }
+                                   }
+                                   return false;
+                               }),
+                plans.end());
     // Plans the planner could not settle are the DJ's choice, made in the
     // app; this has no way to ask. The same function the app uses takes them
     // out -- one choice per file -- and holds back every other plan naming a

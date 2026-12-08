@@ -58,6 +58,8 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
         into.lastPlayedAt = from.lastPlayedAt;
     }
     into.cues = domain::LocalRestorePlanner::mergeCues(into.cues, from.cues);
+    // One row's unread cues are the file's: removing it loses them (#263).
+    into.cuesDamaged = into.cuesDamaged || from.cuesDamaged;
 
     // Playlist membership is the union by name, first position kept.
     // A file is in a playlist if any format says so: the formats are

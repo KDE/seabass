@@ -811,7 +811,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
         // as every other consistency action in this class (see Track::
         // streamingSource's own doc comment).
         for (auto &issue : domain::JunkCueFinder::find(tracks)) {
-            if (issue.track.streamingSource.empty()) {
+            if (issue.track.streamingSource.empty() && !issue.track.cuesDamaged) {
                 result.junkCues.push_back(std::move(issue));
             }
         }
@@ -827,7 +827,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
         // removableClusterCues() leaves out any the rule above already
         // offered, so the same cue cannot be staged from two rows.
         for (const auto &cluster : domain::ClusteredCueFinder::find(tracks)) {
-            if (!cluster.track.streamingSource.empty()) {
+            if (!cluster.track.streamingSource.empty() || cluster.track.cuesDamaged) {
                 continue;
             }
             const std::string reason = "one of " + std::to_string(cluster.cluster.size())
