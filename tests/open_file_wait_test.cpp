@@ -26,6 +26,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include "application/prefetch_registry.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -397,6 +401,50 @@ int main(int argc, char **argv)
         ended([&] { return error().empty() && !fs::exists(song); }, "the player lets go, and the undo removes the file");
         infrastructure::letGoOfFile() = nullptr;
     }
+#if defined(_WIN32)
+    // Every library file a save replaces, held by a handle that shares
+    // nothing (the strictest other program): the save waits, carries on
+    // when the file is let go, and leaves everything as it was when it is
+    // cancelled. m.db and export.pdb above are held by a reader that
+    // shares; exportLibrary.db and an analysis file are held at all only
+    // here.
+    {
+        const fs::path anlz = pioneer / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT";
+        const fs::path files[] = {db, pioneer / "rekordbox" / "export.pdb", engine / "Database2" / "exportLibrary.db", anlz};
+        for (const fs::path &file : files) {
+            const std::string name = pathToUtf8(file);
+            const std::string label = file.filename().string();
+            const auto replaceFile = [&] {
+                return std::make_unique<ScriptedChange>("test:no-share", name, [name] {
+                    return infrastructure::writeFileDurablyAtomic(name, "after")
+                               ? ChangeOutcome::success()
+                               : ChangeOutcome::failure("not written: " + QString::fromStdString(infrastructure::lastReplaceNote()));
+                });
+            };
+            for (const bool cancel : {false, true}) {
+                write(file, "before");
+                HANDLE held = ::CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                check(held != INVALID_HANDLE_VALUE, label + ": held without sharing");
+                start(replaceFile());
+                check(waitUntil([&] { return session->writing() && session->writeNotice().contains(QString::fromStdString(label)); }),
+                      label + (cancel ? " (cancel)" : " (release)") + ": the save waits and names the file: "
+                          + session->writeNotice().toStdString() + " / " + error());
+                check(stillWaits(), label + ": and keeps waiting");
+                std::error_code sizeEc;
+                check(fs::file_size(file, sizeEc) == 6 && !sizeEc, label + ": nothing written while it is held (still the 6 bytes of before)");
+                if (cancel) {
+                    session->cancelWrite();
+                    check(waitUntil(done), label + ": Cancel ends the wait");
+                    ::CloseHandle(held);
+                    check(session->dirty() && read(file) == "before", label + ": Cancel leaves everything as it was: " + error());
+                } else {
+                    ::CloseHandle(held);
+                    ended([&] { return error().empty() && read(file) == "after"; }, label + ": let go, the save finishes");
+                }
+            }
+        }
+    }
+#endif
     std::cout << (failures == 0 ? "all passed\n" : "FAILED\n");
     return failures == 0 ? 0 : 1;
 }
