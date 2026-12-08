@@ -73,6 +73,11 @@ constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
 // the catalog was read, and kept: what the stick list says about it.
 void cancelledAndKeptIsNotNewer()
 {
+    int failed = 0;
+    const auto check = [&failed](bool ok, const char *what) {
+        std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+        failed += ok ? 0 : 1;
+    };
     namespace fs = std::filesystem;
     using seabass::infrastructure::stick_backup::BackupStatus;
     const fs::path root = seabass::testing::scratchRoot() / "advise-stick-backup";
@@ -124,11 +129,39 @@ void cancelledAndKeptIsNotNewer()
 
     input.backups = {RestoreStickBackup::describe(options.archivePath)};
     assert(input.backups[0].status != BackupStatus::Complete);
+    // The library changed after the first backup, and this one came a minute later.
+    input.catalogModifiedAtUnix = static_cast<std::int64_t>(std::time(nullptr));
+    input.backups[0].createdAtUnix += 60;
     StickBackupAdvice advice = adviseStickBackup(input);
     std::cout << "cancelled and kept: " << toString(advice.state) << ", update from " << toString(advice.updateSource.kind)
               << ": " << advice.detail << std::endl;
     assert(advice.updateSource.kind == Kind::None && "the stick has the newest library: never updated from this backup");
     assert(advice.state == StickBackupAdvice::State::Outdated);
+    check(advice.detail == "The last backup of this library is not complete.", "right after it, the text is about the backup");
+
+    // Another stick with a newer copy, changed before that Keep as well: the
+    // warning about this stick's own changes stays.
+    input.peers = {makePeer("/media/peer", "PEER", makeLibrary(330, 1), "db-peer", input.catalogModifiedAtUnix + 30, GiB)};
+    advice = adviseStickBackup(input);
+    assert(advice.updateSource.kind == Kind::Stick);
+    check(advice.diverged, "both sticks changed, then Keep: warned");
+    input.liveFingerprint = fingerprintLibrary(makeLibrary(300, 1));
+    advice = adviseStickBackup(input);
+    assert(advice.updateSource.kind == Kind::Stick);
+    check(!advice.diverged, "only the other stick changed: no warning");
+    input.peers.clear();
+
+    // A complete backup that matches as well is the one to go by.
+    StickBackupDescription complete = input.backups[0];
+    complete.archivePath = "/b/complete.zip";
+    complete.status = BackupStatus::Complete;
+    complete.createdAtUnix = 1000;
+    input.backups.push_back(complete);
+    advice = adviseStickBackup(input);
+    check(advice.backupPath == "/b/complete.zip" && advice.state == StickBackupAdvice::State::Current,
+          "incomplete beside complete: the complete one");
+    input.backups.pop_back();
+    assert(failed == 0);
 
     // Nor is it up to date when the stick's library is the one it recorded.
     input.liveFingerprint = fingerprintLibrary(makeLibrary(300, 1));

@@ -37,6 +37,13 @@ bool newerThan(std::int64_t a, std::int64_t b)
     return a > 0 && b > 0 && a > b + MtimeToleranceSeconds;
 }
 
+// One that was cancelled and kept, or lacks files, was written last without
+// holding the newest library: never up to date, and never newer than a stick.
+bool isComplete(const StickBackupDescription &backup)
+{
+    return backup.status == infrastructure::stick_backup::BackupStatus::Complete;
+}
+
 struct Candidate
 {
     const StickBackupDescription *backup = nullptr;
@@ -71,7 +78,9 @@ Candidate bestByFingerprint(const StickBackupAdviceInput &input, const std::vect
                             || (similarity.verdict == FingerprintSimilarity::Verdict::Same
                                 && best.similarity.verdict != FingerprintSimilarity::Verdict::Same)
                             || (similarity.verdict == best.similarity.verdict
-                                && similarity.trackOverlap > best.similarity.trackOverlap);
+                                && (similarity.trackOverlap > best.similarity.trackOverlap
+                                    || (similarity.trackOverlap == best.similarity.trackOverlap && isComplete(*backup)
+                                        && !isComplete(*best.backup))));
         if (better) {
             best = {backup, StickBackupAdvice::MatchedBy::Fingerprint, similarity};
         }
@@ -158,13 +167,6 @@ bool backupMatchesCopy(const std::map<std::string, std::string> &databaseFingerp
     // playlists are the best answer there is, and "outdated" for every
     // rekordbox stick until its cue pass lands would be the wrong one.
     return fingerprint && domain::matchFingerprints(*stored, *fingerprint) != domain::FingerprintMatch::Different;
-}
-
-// One that was cancelled and kept, or lacks files, was written last without
-// holding the newest library: never up to date, and never newer than a stick.
-bool isComplete(const StickBackupDescription &backup)
-{
-    return backup.status == infrastructure::stick_backup::BackupStatus::Complete;
 }
 
 bool holdsThisLibrary(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
@@ -341,7 +343,9 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
     if (backupIsCurrent(input, *candidate.backup)) {
         advice.state = StickBackupAdvice::State::Current;
         advice.detail = "Backup is up to date.";
-    } else if (holdsThisLibrary(input, *candidate.backup)) {
+    } else if (!isComplete(*candidate.backup)
+               && (holdsThisLibrary(input, *candidate.backup)
+                   || newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix))) {
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = "The last backup of this library is not complete.";
     } else if (isComplete(*candidate.backup) && newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix)) {
@@ -405,12 +409,14 @@ void adviseUpdate(const StickBackupAdviceInput &input, const StickBackupDescript
     if (newestPeer != nullptr && (!diskIsNewer || newestPeer->catalogModifiedAtUnix >= matched->createdAtUnix)) {
         advice.updateSource = peerSource(*newestPeer, fitsOn(capacityBytes, newestPeer->usedBytes));
         // Diverged: the disk backup is the common ancestor, and both
-        // copies moved away from it.
-        if (matched != nullptr && !backupIsCurrent(input, *matched)
+        // copies moved away from it. The date of one that is not complete
+        // says nothing about the library in it, so there the content decides.
+        if (matched != nullptr && !holdsThisLibrary(input, *matched)
             && !backupMatchesCopy(newestPeer->databaseFingerprints, newestPeer->restoredDatabases,
                                   newestPeer->fingerprint, *matched)
-            && newerThan(input.catalogModifiedAtUnix, matched->createdAtUnix)
-            && newerThan(newestPeer->catalogModifiedAtUnix, matched->createdAtUnix)) {
+            && (!isComplete(*matched)
+                || (newerThan(input.catalogModifiedAtUnix, matched->createdAtUnix)
+                    && newerThan(newestPeer->catalogModifiedAtUnix, matched->createdAtUnix)))) {
             advice.diverged = true;
         }
         advice.updateSource.detail =
