@@ -38,6 +38,9 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_NAME "Seabass"
         MACOSX_BUNDLE_GUI_IDENTIFIER "org.kde.seabass"
         MACOSX_BUNDLE_ICON_FILE "app_icon.icns"
+        # Without these two Qt writes only major.minor, "1.0" for a 1.0.5.
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_COPYRIGHT "© 2026 Sebastian Kügler")
 endif()
 
