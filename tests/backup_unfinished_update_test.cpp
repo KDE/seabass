@@ -243,11 +243,121 @@ void cancelAndKeep()
     expect(most == 3, "cancelled late and kept: all new music and its analysis is in it");
 }
 
+// The stick is pulled, or Engine DJ or rekordbox starts, at every point of
+// the run. The stick then drops out of every following run too.
+void pulledOrDjSoftware(bool pulled)
+{
+    int most = 0;
+    for (int at = 1;; ++at) {
+        Fixture f;
+        f.backUp();
+        const Files old = filesIn(f.stick);
+        const std::string before = readFile(f.archive);
+        f.change();
+        const Files now = filesIn(f.stick);
+        int reports = 0;
+        bool stopped = false;
+        f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
+        f.options.onProgress = [&](const BackupProgress &progress) {
+            const bool reading = progress.phase == BackupProgress::Phase::Reading || progress.phase == BackupProgress::Phase::Database;
+            if (reading && ++reports == at) {
+                stopped = true;
+                if (pulled) {
+                    fs::rename(f.stick, f.root / "pulled");
+                }
+            }
+        };
+        if (!pulled) {
+            f.options.probeInterval = std::chrono::milliseconds(0);
+            f.options.conflictingProcessProbe = [&stopped] { return stopped; };
+        }
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        if (!stopped) {
+            break;
+        }
+        const std::string what = std::string(pulled ? "pulled" : "DJ software") + " at report " + std::to_string(at) + ": ";
+        if (outcome.status == BackupOutcomeStatus::Complete) {
+            expect(!pulled && f.restored() == now, what + "after the last file, so it is complete");
+            continue;
+        }
+        const int added = oldLibraryAndNewFiles(f.restored(), old, now);
+        most = std::max(most, added);
+        expect(added >= 0, what + "the old library is whole in it");
+        expect(added == 0 ? readFile(f.archive) == before : manifestOf(f.archive).status != BackupStatus::Complete,
+               what + (added == 0 ? "with nothing new, the backup is as it was" : "not recorded as complete"));
+        expect(outcome.status
+                   == (!pulled         ? BackupOutcomeStatus::ConflictAborted
+                           : added > 0 ? BackupOutcomeStatus::KeptPartial
+                                       : BackupOutcomeStatus::Failed),
+               what + "said");
+        expect(BackupStick::verify(f.archive, CancellationToken::none()).ok, what + "it verifies");
+        if (pulled) {
+            fs::rename(f.root / "pulled", f.stick);
+        }
+        f.options.onProgress = {};
+        f.options.conflictingProcessProbe = {};
+        expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
+               what + "the next run completes it");
+    }
+    expect(most == 3, std::string(pulled ? "pulled" : "DJ software") + " late: all new music and its analysis is in it");
+}
+
+// A stick that lasts for two new files per run.
+void keepsDroppingOut()
+{
+    Fixture f;
+    f.backUp();
+    const Files old = filesIn(f.stick);
+    f.change();
+    for (int i = 0; i < 6; ++i) {
+        writeFile(f.stick / "Contents" / ("more" + std::to_string(i) + ".mp3"), std::string(1'000, char('0' + i)));
+    }
+    const Files now = filesIn(f.stick);
+    f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
+    std::size_t before = old.size();
+    for (int run = 1; run <= 4; ++run) {
+        f.options.onProgress = [&f](const BackupProgress &progress) {
+            if (progress.phase == BackupProgress::Phase::Reading && progress.filesDone == 2 && fs::exists(f.stick)) {
+                fs::rename(f.stick, f.root / "pulled");
+            }
+        };
+        BackupStick::execute(f.options);
+        fs::rename(f.root / "pulled", f.stick);
+        const std::size_t held = f.restored().size();
+        expect(held == before + 2, "keeps dropping out, run " + std::to_string(run) + ": two files further");
+        before = held;
+    }
+    f.options.onProgress = {};
+    expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
+           "keeps dropping out: complete once it holds");
+}
+
+// Another stick with the same name in its place: whose files were read last
+// is not known.
+void exchangedForAnother()
+{
+    Fixture f;
+    f.backUp();
+    f.change();
+    const std::string before = readFile(f.archive);
+    bool exchanged = false;
+    f.options.stickStillThere = [&exchanged] { return !exchanged; };
+    f.options.anotherStickThere = [&exchanged] { return exchanged; };
+    f.options.onProgress = [&exchanged](const BackupProgress &progress) { exchanged = progress.filesDone == 5 || exchanged; };
+    expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Failed && readFile(f.archive) == before,
+           "another stick in its place: the backup is as it was");
+}
+
 }  // namespace
 
 int main()
 {
+    stickWaitForTesting = [] {};
     cancelAndKeep();
+    pulledOrDjSoftware(true);
+    pulledOrDjSoftware(false);
+    keepsDroppingOut();
+    exchangedForAnother();
     if (failures > 0) {
         return 1;
     }

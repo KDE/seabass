@@ -61,6 +61,9 @@ struct BackupStickOptions
     // pulled stick can go on listing folders for a moment, and FAT leaves
     // out what it can no longer read without an error. Unset: not asked.
     std::function<bool()> stickStillThere;
+    // With that answer "no": whether another stick is certainly there, not
+    // one that is gone or cannot be identified. Unset: never.
+    std::function<bool()> anotherStickThere;
     // For an archive whose file name does not say it is this stick's: one
     // found by its identifier, or "<label> (2).zip" and on. It is another
     // stick's unless it has stickIdentifier, not the legacy one or none.

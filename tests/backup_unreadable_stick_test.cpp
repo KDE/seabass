@@ -132,6 +132,8 @@ void failAt(WalkStep step, const std::string &path)
     };
 }
 
+constexpr const char *KeptNewMusic = "The stick could not be read to the end. New music that was copied is kept, and the "
+                                     "library in this backup is as it was.";
 const std::string NotRead = "The stick could not be read, so the backup was not changed.";
 
 void theStickIsGone()
@@ -312,7 +314,8 @@ void theStickGoesDuringTheReading()
                     } else {
                         const BackupStickOutcome outcome = BackupStick::execute(f.options);
                         status = outcome.status;
-                        expect(first || outcome.message == NotRead, what + "said");
+                        expect(first || (status == BackupOutcomeStatus::KeptPartial ? outcome.message == KeptNewMusic : outcome.message == NotRead),
+                               what + "said");
                     }
                     assert(asked >= pulledAt);
                     if (first) {
@@ -326,7 +329,11 @@ void theStickGoesDuringTheReading()
                     restore.targetRoot = f.root / "restored";
                     fs::create_directories(restore.targetRoot);
                     const RestoreSummary restored = RestoreStickBackup::execute(restore);
-                    expect(status == BackupOutcomeStatus::Failed && readFile(f.archive) == before, what + "the backup is as it was");
+                    // A new file that was finished joins it (#252).
+                    expect(status == BackupOutcomeStatus::KeptPartial
+                               ? manifestOf(f.archive).status == BackupStatus::PartialSkipped
+                               : status == BackupOutcomeStatus::Failed && readFile(f.archive) == before,
+                           what + "the backup is as it was, or has a new file and is not complete");
                     expect(restored.status == RestoreSummary::Status::Restored
                                && readFile(restore.targetRoot / pdb) == std::string(4'096, 'p')
                                && fs::exists(restore.targetRoot / "Engine Library" / "Database2" / "m.db"),
@@ -359,7 +366,9 @@ void theIdentifierIsAskedAgain()
             const BackupStickOutcome outcome = BackupStick::execute(f.options);
             const bool enough = failures <= 3;
             expect(enough ? outcome.status == BackupOutcomeStatus::Complete && waits == failures * 20
-                          : outcome.message == NotRead && readFile(f.archive) == before && waits == 60,
+                          : (afterReading ? outcome.message == KeptNewMusic
+                                          : outcome.message == NotRead && readFile(f.archive) == before)
+                                && waits == 60,
                    what + ", " + std::to_string(failures) + " times: " + (enough ? "complete" : "refused"));
         }
         Fixture f;

@@ -428,6 +428,10 @@ void CloneStickController::start(bool exact)
         options.backup.stickStillThere = [sourceRoot, sourceLabel, identifier = sourceHardware.stickIdentifier] {
             return readSourceStick(sourceRoot, sourceLabel).stickIdentifier == identifier;
         };
+        options.backup.anotherStickThere = [sourceRoot, sourceLabel, identifier = sourceHardware.stickIdentifier] {
+            const auto there = readSourceStick(sourceRoot, sourceLabel);
+            return !there.identifierIsFallback && there.stickIdentifier != identifier;
+        };
         // Handed over rather than read now, and read fresh when it is:
         // see BackupStickOptions::readLibraryFingerprint. A clone writes
         // the same manifest header a backup does and has the same way of

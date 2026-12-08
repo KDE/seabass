@@ -201,6 +201,7 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
     const std::string fallback = fallbackIdentifier(stickLabel, info.totalBytes);
     if (info.stickIdentifier.empty()) {
         info.stickIdentifier = fallback;
+        info.identifierIsFallback = true;
     }
     // Before the mount field was unescaped, this lookup missed and the
     // stick was known by the fallback.
@@ -264,6 +265,7 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
         info.stickIdentifier = text;
     } else {
         info.stickIdentifier = fallbackIdentifier(stickLabel, info.totalBytes);
+        info.identifierIsFallback = true;
     }
     return info;
 }
@@ -334,6 +336,7 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
         info.stickIdentifier = volumeUuid;
     } else {
         info.stickIdentifier = fallbackIdentifier(stickLabel, info.totalBytes);
+        info.identifierIsFallback = true;
         if (!volumeUuid.empty()) {
             info.legacyStickIdentifier = volumeUuid;
         }
@@ -347,6 +350,7 @@ StickHardwareInfo readStickHardwareInfo(const std::string & /*mountPoint*/, cons
 {
     StickHardwareInfo info;
     info.stickIdentifier = fallbackIdentifier(stickLabel, 0);
+    info.identifierIsFallback = true;
     return info;
 }
 

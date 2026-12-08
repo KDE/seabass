@@ -1391,29 +1391,49 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "Engine DJ or rekordbox started during the backup; what was copied is kept, the database was not read";
     }
 
-    // A stick that went while it was read: the files it no longer gave are
-    // missing from this run, their old copies with them. A backup that was
-    // there stays as it was. A first one keeps what was copied, as a
-    // cancelled one does, and is never complete.
-    if (!stickStillThere(options)) {
-        if (!impl->firstBackup) {
-            try {
+    // A stick that went while it was read, or DJ software that started: the
+    // run did not finish, so an update leaves the old library as it was and
+    // adds only new music. A first backup keeps what was copied, as a
+    // cancelled one does, and is never complete. With another stick in its
+    // place, or nothing new, a backup that was there is not touched.
+    const bool gone = !stickStillThere(options);
+    if (opened.manifest && (gone || conflict)) {
+        const bool exchanged = gone && options.anotherStickThere && options.anotherStickThere();
+        bool kept = false;
+        try {
+            kept = !exchanged && !(gone && options.cancel.cancelled()) && impl->keepOldLibrary(outcome);
+            if (!kept) {
                 updater.abort();
-            } catch (const std::exception &) {
-                // The journal stays, and the next open rolls back.
             }
-            BackupStickOutcome gone;
-            gone.message = StickNotRead;
-            if (options.cancel.cancelled()) {
-                gone.status = BackupOutcomeStatus::Cancelled;
-                gone.message = "Cancelled. The backup was not changed.";
-            }
-            return gone;
+        } catch (const std::exception &) {
+            // The journal stays, and the next open rolls back.
+            kept = false;
         }
+        if (!kept) {
+            BackupStickOutcome unchanged;
+            unchanged.message = gone ? StickNotRead
+                                     : "Engine DJ or rekordbox started during the backup, so the backup was not changed.";
+            unchanged.status = gone ? BackupOutcomeStatus::Failed : BackupOutcomeStatus::ConflictAborted;
+            if (gone && options.cancel.cancelled()) {
+                unchanged.status = BackupOutcomeStatus::Cancelled;
+                unchanged.message = "Cancelled. The backup was not changed.";
+            }
+            return unchanged;
+        }
+        std::erase_if(outcome.salvaged, [&manifest](const SalvagedFile &file) {
+            return std::none_of(manifest.rows.begin(), manifest.rows.end(),
+                                [&file](const ManifestRow &row) { return row.path == file.path; });
+        });
+        outcome.message = "Engine DJ or rekordbox started during the backup. New music that was copied is kept, and the "
+                          "library in this backup is as it was.";
+    }
+    if (gone) {
         status = BackupStatus::PartialSkipped;
         outcome.status = BackupOutcomeStatus::KeptPartial;
-        outcome.message = "The stick could not be read to the end. What was copied is kept, and the next backup continues "
-                          "from here.";
+        outcome.message = opened.manifest
+            ? "The stick could not be read to the end. New music that was copied is kept, and the library in this backup is "
+              "as it was."
+            : "The stick could not be read to the end. What was copied is kept, and the next backup continues from here.";
     }
 
     // A file that could not be read, or changed while it was, is not in

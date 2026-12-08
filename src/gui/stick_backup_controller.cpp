@@ -658,6 +658,10 @@ void StickBackupController::backUp()
         options.stickStillThere = [stickRoot, label = options.stickLabel, identifier = info.stickIdentifier] {
             return readStick(stickRoot, label).stickIdentifier == identifier;
         };
+        options.anotherStickThere = [stickRoot, label = options.stickLabel, identifier = info.stickIdentifier] {
+            const auto there = readStick(stickRoot, label);
+            return !there.identifierIsFallback && there.stickIdentifier != identifier;
+        };
         // The library's content identity goes into the manifest header so
         // the stick list can later tell "this backup is of that library"
         // regardless of which stick (or format) it ends up on. Read-only,

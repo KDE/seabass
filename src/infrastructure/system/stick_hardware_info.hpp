@@ -40,6 +40,7 @@ struct StickHardwareInfo
     // Falls back to stickLabel + total capacity when no UUID is
     // available -- never empty.
     std::string stickIdentifier;
+    bool identifierIsFallback = false;  // that fallback: no UUID, so it says little about which stick this is
     // The identifier an earlier build gave this stick: on Linux the label +
     // capacity one, where the /proc/mounts lookup missed a mount point
     // holding a space (or tab, newline, backslash) or given with a trailing
