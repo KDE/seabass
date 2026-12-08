@@ -49,8 +49,17 @@ function(snapshot out)
     set(${out} "${lines}" PARENT_SCOPE)
 endfunction()
 
+# With a terminal for its input the scan asks whether to copy the cues it
+# found. Here it gets none, which is a no: a console inherited from whatever
+# started the tests kept it waiting for ever.
+if(CMAKE_HOST_WIN32)
+    set(null_device "NUL")
+else()
+    set(null_device "/dev/null")
+endif()
 function(scan out)
     execute_process(COMMAND "${CLI}" scan --verbose --engine "${SCRATCH}/Engine Library"
+                    INPUT_FILE "${null_device}"
                     RESULT_VARIABLE rc OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "scan exited ${rc}:\n${stdout}\n${stderr}")
