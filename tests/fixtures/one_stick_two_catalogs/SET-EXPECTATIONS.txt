@@ -22,6 +22,11 @@
 # Merge Cues stay at 6 without them: their +1 is the backup entry alone.
 # Changed 2026-12-07 again for #192: Clean Up declares the survivor's cue
 # origins file in its backups as the others do: its +1 is that entry.
+# Changed 2026-12-08 for #262, deliberately: sync 6 -> 4. Sync moved
+# Engine's hot cue on pad 1 away from the first second on two of the three
+# tracks (a2f37: 0:00.080 to 1:01.000, ab36e6: 0:00.173 to 0:45.000) and
+# recorded where each had been, a cue origins file per track. Those cues
+# stay now, the memory cues go to free pads, and there is nothing to record.
 engine.cues 123
 engine.opensPerBatch 1
 engine.tracks 103
@@ -41,7 +46,7 @@ matrix.repair.pdbParses 1
 matrix.strayCue.durableWritesPerSave 13
 matrix.strayCue.encryptedOpensPerSave 2
 matrix.strayCue.pdbParsesPerSave 1
-matrix.sync.durableWritesPerSave 6
+matrix.sync.durableWritesPerSave 4
 matrix.sync.engineOpens 1
 onelibrary.tracks 100
 rekordbox.cues 131
