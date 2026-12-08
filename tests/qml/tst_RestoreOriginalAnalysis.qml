@@ -568,6 +568,66 @@ TestCase {
         tryVerify(() => list.atYBeginning, 2000, "at the top again");
     }
 
+    // Tab and Shift+Tab go from box to box at once, the rows not made yet
+    // included, past the boxes that cannot be used, and leave the list only
+    // at either end. Qt's own Tab knew only the rows made so far: offscreen
+    // a quick Tab from the last box in sight left the list.
+    function test_dialogTabWalksTheBoxes() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase, {followsChoices: true});
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        const stuck = [8, 9, 29];
+        const rows = [];
+        for (let i = 0; i < 30; ++i) {
+            rows.push({changeId: "restore:" + i, subject: "Track " + i, moves: 1, largestMoveMs: 4, moveCues: true,
+                       cannotMove: stuck.indexOf(i) >= 0 ? "the two libraries hold different cue points" : ""});
+        }
+        fake.lastRestore = {playlist: "Warm Up", staged: 30, tracks: 30, leftAlone: [], cueTracks: 30};
+        fake.cueReview = rows;
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        const list = findChild(dialog, "restoreCueTracks");
+        tryVerify(() => list.count === 30 && list.contentHeight > list.height + 1, 2000, "a long list");
+        const box = index => {
+            const row = list.itemAtIndex(index);
+            return row ? findChild(row, "restoreCueSwitch") : null;
+        };
+        const focused = () => list.Window.window.activeFocusItem;
+        const inView = index => {
+            const y = box(index).mapToItem(list, 0, 0).y;
+            return y >= -1 && y + box(index).height <= list.height + 1;
+        };
+        const usable = [];
+        for (let i = 0; i < 30; ++i) {
+            if (stuck.indexOf(i) < 0) {
+                usable.push(i);
+            }
+        }
+
+        list.positionViewAtBeginning();
+        box(0).forceActiveFocus(Qt.TabFocusReason);
+        for (let n = 1; n < usable.length; ++n) {
+            keyClick(Qt.Key_Tab);
+            const i = usable[n];
+            verify(box(i) !== null && box(i).activeFocus, "Tab goes to box " + i + ", not " + focused());
+            verify(inView(i), "box " + i + " is in view");
+        }
+        keyClick(Qt.Key_Tab);
+        verify(focused() === null || focused().objectName !== "restoreCueSwitch",
+               "Tab after the last usable box leaves the list: " + focused());
+
+        box(usable[usable.length - 1]).forceActiveFocus(Qt.TabFocusReason);
+        for (let n = usable.length - 2; n >= 0; --n) {
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+            const i = usable[n];
+            verify(box(i) !== null && box(i).activeFocus, "Shift+Tab goes to box " + i + ", not " + focused());
+            verify(inView(i), "box " + i + " is in view");
+        }
+        keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+        verify(focused() === null || focused().objectName !== "restoreCueSwitch",
+               "Shift+Tab before the first box leaves the list: " + focused());
+    }
+
     function test_dialogNothingStaged() {
         const fake = createTemporaryObject(fakeControllerComponent, testCase);
         const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});

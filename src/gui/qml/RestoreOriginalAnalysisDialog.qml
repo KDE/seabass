@@ -157,6 +157,26 @@ SeabassDialog {
         interactive: contentHeight > height
         spacing: Theme.rowSpacing
         ScrollBar.vertical: BigScrollBar {}
+        // Tab and Shift+Tab from box to box. The next row is made here
+        // when it is not there yet: Qt's own Tab goes only to the rows
+        // made so far, and those past the visible ones come later, so a
+        // quick Tab left the list from its last visible box. Rows whose
+        // box cannot be used are passed over; at either end the focus
+        // leaves the list as usual (false).
+        function focusNextBox(from, step) {
+            for (let i = from + step; i >= 0 && i < count; i += step) {
+                if ((dialog.tracks[i]?.cannotMove ?? "").length > 0) {
+                    continue;
+                }
+                positionViewAtIndex(i, ListView.Contain);
+                const box = itemAtIndex(i)?.tickBox ?? null;
+                if (box && box.visible && box.enabled) {
+                    box.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+                    return true;
+                }
+            }
+            return false;
+        }
         // The number of tracks, not the list: every choice makes a new
         // list, which would rebuild the rows, send the view back to the
         // top and take the keyboard off the box just ticked.
@@ -167,6 +187,7 @@ SeabassDialog {
             readonly property var modelData: dialog.tracks[index]
                 ?? ({changeId: "", subject: "", moves: 0, largestMoveMs: 0, moveCues: false})
             readonly property string cannotMove: modelData.cannotMove ?? ""
+            readonly property Item tickBox: moveBox
             width: ListView.view.width
             spacing: 0
             RowLayout {
@@ -174,10 +195,13 @@ SeabassDialog {
                 Layout.rightMargin: cueTrackList.interactive ? cueTrackList.scrollBarGutter : 0
                 spacing: Theme.rowSpacing
                 SeabassCheckBox {
+                    id: moveBox
                     objectName: "restoreCueSwitch"
                     enabled: track.cannotMove.length === 0
                     checked: track.modelData.moveCues
                     onToggled: dialog.controller.setMoveCuesBack(track.modelData.changeId, checked)
+                    Keys.onTabPressed: (event) => event.accepted = cueTrackList.focusNextBox(track.index, 1)
+                    Keys.onBacktabPressed: (event) => event.accepted = cueTrackList.focusNextBox(track.index, -1)
                     onActiveFocusChanged: {
                         // Not while opening, which hands the focus back to the
                         // box that had it last.
