@@ -4489,6 +4489,10 @@ if(TARGET seabass_edit)
         src/gui/metadata_restore_proposal_model.hpp
         src/gui/metadata_restore_proposal_model.cpp
         src/gui/stick_catalogs.cpp
+        src/gui/metadata_backup_controller.hpp
+        src/gui/metadata_backup_controller.cpp
+        src/gui/metadata_backup_proposal_model.hpp
+        src/gui/metadata_backup_proposal_model.cpp
         tests/metadata_restore_controller_test.cpp
     )
     target_include_directories(metadata_restore_controller_test PRIVATE src tests)

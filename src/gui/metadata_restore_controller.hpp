@@ -93,6 +93,8 @@ class MetadataRestoreController : public QObject
     Q_PROPERTY(int storedTrackCount READ storedTrackCount NOTIFY analysisChanged)
     Q_PROPERTY(int conflictCount READ conflictCount NOTIFY analysisChanged)
     Q_PROPERTY(int conflictsLeftAlone READ conflictsLeftAlone NOTIFY analysisChanged)
+    // Tracks in scope whose cues wait for answerPads().
+    Q_PROPERTY(int padQuestions READ padQuestions NOTIFY analysisChanged)
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY analysisChanged)
     // What a save will actually write: one change per catalog that
     // lists the file, so this is >= stagedCount whenever a stick
@@ -166,6 +168,7 @@ public:
     int storedTrackCount() const { return m_storedTrackCount; }
     int conflictCount() const { return m_conflictCount; }
     int conflictsLeftAlone() const { return m_conflictsLeftAlone; }
+    int padQuestions() const { return m_padQuestions; }
     int stagedCount() const { return m_model.stagedCount(); }
     int stagedChangeCount() const { return m_model.stagedChangeCount(); }
     int commentsRekordboxCannotTake() const { return m_commentsRekordboxCannotTake; }
@@ -205,6 +208,9 @@ public:
     // this page: no second selection, no per-row button doing the same
     // thing. The floating Save, labelled Restore, writes what is staged.
     Q_INVOKABLE void stage(int row);
+    // Whose place the pads get that rekordbox and Engine have in different
+    // ones, and ticks the row; the same answer again takes it back.
+    Q_INVOKABLE void answerPads(int row, bool engine);
     Q_INVOKABLE void unstage(int row);
     // The beat grid and waveforms of a row that has both halves to offer;
     // on a row with nothing else, its own tick is theirs.
@@ -311,6 +317,7 @@ private:
     int m_storedTrackCount = 0;
     int m_conflictCount = 0;
     int m_conflictsLeftAlone = 0;
+    int m_padQuestions = 0;
     int m_commentsRekordboxCannotTake = 0;
     QVariantList m_sourceSticks;
     int m_sourceProposalCount = 0;

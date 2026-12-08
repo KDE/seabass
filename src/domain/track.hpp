@@ -238,6 +238,8 @@ struct Track
     double bpm = 0.0;
     std::string key;  // human-readable, e.g. "Fm" or "F#m", empty if unknown
     std::vector<CuePoint> cues;
+    // In a backup: what Engine alone has (domain::splitCues, #280, #282).
+    std::vector<CuePoint> engineCues;
     // True for an Engine row whose catalog records no sample rate (the
     // player has not analysed it): its cues are stored as sample offsets,
     // so their times are at the reader's 44.1 kHz guess, or at the rate

@@ -19,6 +19,9 @@
 // reads back: that OneLibrary stores a rating in stars (0 to 5) and not
 // on Engine's 0-to-100 scale, and that the comment column is djComment.
 
+#include <iterator>
+#include <fstream>
+#include <cstdlib>
 #include <QString>
 
 #include <cassert>
@@ -710,7 +713,13 @@ int main()
         proposal.cues = {CuePoint{CuePoint::Kind::Hot, 1, 5000.0, "#FF0000", "old"},
                          CuePoint{CuePoint::Kind::Hot, 2, 9000.0, "#FF0000", "name taken off since"},
                          CuePoint{CuePoint::Kind::Hot, 3, 20000.0, "#FF0000", "lost"}};
+        proposal.engineCues = {CuePoint{CuePoint::Kind::Hot, 4, 30000.0, "", ""}};  // not for OneLibrary (#280)
+        proposal.stickTrack.title = "Counted";
         applyChange(fixture, proposal);
+        // The save log counts what was written, not what the backup has.
+        std::ifstream in(fixture.scratch / "Seabass" / "seabass.log", std::ios::binary);
+        const std::string log{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        assert(log.find("wrote 3 cue(s) onto onelibrary track id=1 (\"Counted\")") != std::string::npos);
         SqlCipherLibrary lib;
         const std::string path = OneLibraryCueWriter::dbPathFor(pathToUtf8(fixture.pioneerRoot));
         SqlCipherDb db(lib, path, /*readOnly=*/true);

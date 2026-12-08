@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <cmath>
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include <sqlite3.h>
 
 #include "domain/metadata_backup_plan.hpp"
+#include "domain/metadata_restore.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/local/metadata_store.hpp"
@@ -29,6 +31,7 @@
 
 using seabass::application::CancellationToken;
 using seabass::application::NullProgressReporter;
+using seabass::domain::CatalogRowRef;
 using seabass::domain::CuePoint;
 using seabass::domain::PlaylistMembership;
 using seabass::domain::Track;
@@ -1806,6 +1809,117 @@ int main()
             assert(!stored.storedEngineCueShiftMs.has_value());
         }
         std::cout << "case 35 (cues an earlier build misread on a marked Engine row are put right) OK\n";
+    }
+
+    // ---- case 36: cues that are Engine's alone (#280) -----------------
+    {
+        const fs::path marksDb = root / "marks" / "metadata.db";
+        const auto rows = [](const std::vector<CuePoint> &rekordbox, const std::vector<CuePoint> &engine) {
+            CatalogRowRef one{"rekordbox", "1"};
+            one.cues = rekordbox;
+            CatalogRowRef two{"engine", "2"};
+            two.cues = engine;
+            return std::vector<CatalogRowRef>{one, two};
+        };
+        // rekordbox: pad 1, pad 2 on the memory cue at 60 s, two memory
+        // cues. Engine: a pad for the other memory cue, a pad of the
+        // player's, a main cue of its own.
+        Track track = sampleTrack(stick, "Contents/Kalte Nacht/Marken.mp3", "Marken");
+        const std::vector<CuePoint> rekordbox = {hotCue(1, 32000.0), hotCue(2, 60000.0), memoryCue(60000.0), memoryCue(90000.0)};
+        const std::vector<CuePoint> engine = {hotCue(1, 32000.0), hotCue(2, 60000.0), hotCue(3, 90000.0), hotCue(4, 120000.0),
+                                              memoryCue(150000.0)};
+        track.cues = {hotCue(1, 32000.0), hotCue(2, 60000.0), hotCue(3, 90000.0), hotCue(4, 120000.0),
+                      memoryCue(60000.0), memoryCue(90000.0), memoryCue(150000.0)};
+        track.catalogRows = rows(rekordbox, engine);
+        const auto with = [](std::vector<CuePoint> cues, const CuePoint &more) {
+            cues.push_back(more);
+            return cues;
+        };
+        const auto enginesOwn = [&] {
+            MetadataStore metadata(marksDb);
+            std::string out;
+            const auto kept = metadata.readAll();
+            for (const CuePoint &cue : kept.at(0).engineCues) {
+                out += std::to_string(std::lround(cue.positionMs / 1000.0)) + (cue.kind == CuePoint::Kind::Hot ? "h " : "m ");
+            }
+            return out;
+        };
+        const auto backUp = [&](const Track &now, bool ticked) {
+            MetadataStore metadata(marksDb);
+            auto source = sourceFor(stick);
+            source.wholeStick = {now};
+            return store(metadata, ticked ? std::vector<Track>{now} : std::vector<Track>{}, source);
+        };
+        const auto sql = [&](const char *statement) {
+            sqlite3 *raw = nullptr;
+            assert(sqlite3_open(pathToUtf8(marksDb).c_str(), &raw) == SQLITE_OK);
+            assert(sqlite3_exec(raw, statement, nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(raw);
+        };
+        backUp(track, true);
+        assert(enginesOwn() == "90h 150m ");
+
+        // rekordbox lost its pads, then everything: what is known stays.
+        Track less = track;
+        less.catalogRows = rows({memoryCue(60000.0), memoryCue(90000.0)}, engine);
+        backUp(less, true);
+        assert(enginesOwn() == "90h 150m " && "pad 2 was rekordbox's too");
+        less.catalogRows = rows({}, engine);
+        backUp(less, true);
+        assert(enginesOwn() == "90h 150m ");
+
+        // A restore then: rekordbox gets its own and the player's pad.
+        Track bare = track;
+        bare.cues = {memoryCue(60000.0), memoryCue(90000.0)};
+        bare.catalogRows = rows(bare.cues, {});
+        {
+            MetadataStore metadata(marksDb);
+            const auto plan = seabass::domain::planMetadataRestore({bare}, metadata.readAll(), 1);
+            assert(plan.size() == 1 && plan.front().cuesOffered);
+            const auto &proposal = plan.front();
+            assert(proposal.cuesFor("rekordbox").size() == 5);
+            const auto forEngine = proposal.cuesFor("engine");
+            assert(forEngine.size() == 5 && "four pads and Engine's own main cue");
+            // Only rekordbox on the stick: Engine's are not missing.
+            Track alone = track;
+            alone.cues = rekordbox;
+            alone.cues.push_back(hotCue(4, 120000.0));
+            alone.catalogRows = {CatalogRowRef{"rekordbox", "1"}};
+            alone.catalogRows.front().cues = alone.cues;
+            assert(seabass::domain::planMetadataRestore({alone}, metadata.readAll(), 1).empty());
+        }
+
+        // Another stick, rekordbox alone, has pad 3 as its own: one more
+        // cue for rekordbox, and no longer Engine's alone.
+        Track theirs = track;
+        theirs.cues = with(with(rekordbox, hotCue(4, 120000.0)), hotCue(3, 90000.0));
+        theirs.catalogRows = {CatalogRowRef{"rekordbox", "1"}};
+        theirs.catalogRows.front().cues = theirs.cues;
+        backUp(theirs, true);
+        assert(enginesOwn() == "150m ");
+
+        // A database of 1.0 has no such table and every cue in one list.
+        // Those stay there: rekordbox may have had them and lost them.
+        sql("INSERT INTO cues SELECT * FROM engine_cues WHERE kind = 'memory'; DROP TABLE engine_cues");
+        assert(enginesOwn().empty());
+        backUp(track, true);
+        assert(enginesOwn().empty());
+        less.catalogRows = rows({memoryCue(60000.0), memoryCue(90000.0)}, engine);
+        backUp(less, true);
+        assert(enginesOwn().empty() && "pad 2 stays rekordbox's to get back");
+        // Nor a pad that was stored and is now at a memory cue.
+        less.cues[1].positionMs = 90000.0;
+        less.cues[2].positionMs = 60000.0;
+        std::vector<CuePoint> swapped = engine;
+        swapped[1].positionMs = 90000.0;
+        swapped[2].positionMs = 60000.0;
+        less.catalogRows = rows({memoryCue(60000.0), memoryCue(90000.0)}, swapped);
+        backUp(less, true);
+        assert(enginesOwn().empty());
+        for (const auto &entry : fs::directory_iterator(marksDb.parent_path())) {
+            assert(pathToUtf8(entry.path().filename()).find("superseded") == std::string::npos);
+        }
+        std::cout << "case 36 (cues that are Engine's alone) OK\n";
     }
 
     return 0;

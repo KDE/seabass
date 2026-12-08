@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "domain/metadata_merge.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
@@ -157,7 +158,7 @@ std::vector<domain::CuePoint> storedCuesFor(const domain::Track &stored, const d
     if (format != AnalysisLibraryEngine) {
         return engine::backedUpCuesForRekordbox(stored.cues, stored.storedEngineCueShiftMs, track);
     }
-    std::vector<domain::CuePoint> cues = stored.cues;
+    std::vector<domain::CuePoint> cues = domain::withEngineCues(stored.cues, stored.engineCues);
     engine::shiftCuePositions(cues, -stored.storedEngineCueShiftMs.value_or(rowShiftMs));
     return cues;
 }

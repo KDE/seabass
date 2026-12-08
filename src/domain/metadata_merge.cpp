@@ -87,6 +87,103 @@ bool everyCueIn(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &
     });
 }
 
+namespace
+{
+
+bool anyRowHas(const std::vector<CatalogRowRef> &rows, bool engine, const CuePoint &cue, CuePoint::Kind kind, double toleranceMs)
+{
+    return std::any_of(rows.begin(), rows.end(), [&](const CatalogRowRef &row) {
+        return (row.format == "engine") == engine
+            && std::any_of(row.cues.begin(), row.cues.end(), [&](const CuePoint &other) {
+                   return other.kind == kind && sameCuePlace(other, cue, toleranceMs);
+               });
+    });
+}
+
+}  // namespace
+
+CueSplit splitCues(const Track &track, const std::vector<CuePoint> &storedCues, const std::vector<CuePoint> &storedEngine)
+{
+    const auto &rows = track.catalogRows;
+    const double toleranceMs = cueToleranceMsFor(track.bpm, track.bpm);
+    // A library that shows no cues at all may have lost them.
+    bool rekordboxRead = false;
+    bool unreadable = false;
+    for (const CatalogRowRef &row : rows) {
+        if (row.format != "engine") {
+            rekordboxRead = rekordboxRead || !row.cues.empty();
+            unreadable = unreadable || row.cuesDamaged;
+        }
+    }
+    const auto enginesAlone = [&](const CuePoint &cue) {
+        if (anyRowHas(rows, false, cue, cue.kind, toleranceMs) || everyCueIn({cue}, storedCues, toleranceMs)
+            || !anyRowHas(rows, true, cue, cue.kind, toleranceMs)) {
+            return false;
+        }
+        if (everyCueIn({cue}, storedEngine, toleranceMs)) {
+            return true;
+        }
+        if (!rekordboxRead || unreadable) {
+            return false;
+        }
+        // A pad the backup has elsewhere, or here under another number, may
+        // be rekordbox's, moved since. A copy is at its memory cue; a pad
+        // half a beat off is a player's.
+        return cue.kind != CuePoint::Kind::Hot
+            || (std::none_of(storedCues.begin(), storedCues.end(),
+                             [&](const CuePoint &other) {
+                                 return other.kind == cue.kind
+                                     && (other.hotCueNumber == cue.hotCueNumber || sameCuePlace(other, cue, toleranceMs));
+                             })
+                && anyRowHas(rows, false, cue, CuePoint::Kind::Memory, std::min(toleranceMs, CueFallbackToleranceMs)));
+    };
+    CueSplit split;
+    for (const CuePoint &cue : withoutJunkCues(track.cues)) {
+        (enginesAlone(cue) ? split.engine : split.cues).push_back(cue);
+    }
+    for (const CatalogRowRef &row : rows) {
+        if (row.format != "engine") {
+            continue;
+        }
+        for (const CuePoint &cue : row.cues) {
+            const bool padTaken = cue.kind == CuePoint::Kind::Hot
+                && std::any_of(split.cues.begin(), split.cues.end(), [&](const CuePoint &other) {
+                       return other.kind == cue.kind && other.hotCueNumber == cue.hotCueNumber;
+                   });
+            if (padTaken && !everyCueIn({cue}, split.cues, toleranceMs) && !everyCueIn({cue}, split.engine, toleranceMs)) {
+                split.engine.push_back(cue);
+            }
+        }
+    }
+    return split;
+}
+
+bool backupTakesEngineCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
+                           std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs)
+{
+    return !track.cuesDamaged
+        && std::none_of(track.catalogRows.begin(), track.catalogRows.end(), [](const CatalogRowRef &row) { return row.cuesDamaged; })
+        && takeIncomingCues(incoming, stored, incomingModifiedAt, storedModifiedAt, toleranceMs);
+}
+
+std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vector<CuePoint> &engineCues)
+{
+    if (std::any_of(engineCues.begin(), engineCues.end(), [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Memory; })) {
+        std::erase_if(cues, [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Memory; });
+    }
+    const std::size_t shared = cues.size();
+    for (const CuePoint &cue : engineCues) {
+        // Engine keeps a cue and a loop of one number apart.
+        if (cue.kind == CuePoint::Kind::Memory
+            || std::none_of(cues.begin(), cues.begin() + static_cast<std::ptrdiff_t>(shared), [&](const CuePoint &other) {
+                   return other.kind == cue.kind && other.hotCueNumber == cue.hotCueNumber && other.isLoop == cue.isLoop;
+               })) {
+            cues.push_back(cue);
+        }
+    }
+    return cues;
+}
+
 bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
                      std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs)
 {

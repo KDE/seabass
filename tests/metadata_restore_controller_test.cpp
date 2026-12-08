@@ -48,14 +48,19 @@
 #include "fixture_copy.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/metadata_backup_controller.hpp"
 #include "gui/metadata_restore_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -155,6 +160,155 @@ std::map<std::string, std::string> analysisFiles(const fs::path &root)
         }
     }
     return files;
+}
+
+// 8. A pad from the DJ's hands through Metadata Backup and Restore (#280,
+//    #282), each step through the controllers.
+void padsThroughTheApp(const fs::path &fixture, const fs::path &scratch, gui::EditSessionRegistry &registry)
+{
+    // Not the home all tests share under ctest: a backup another run left
+    // there has its own pads.
+    testing::detail::setPathEnv("SEABASS_HOME", scratch / "pads-home");
+    const fs::path root = scratch / "pads-stick";
+    fs::copy(fixture, root, fs::copy_options::recursive);
+    const QString libraryPath = gui::pathToQString(root / "PIONEER");
+    const QString libraryId = registry.libraryIdForPath(libraryPath);
+
+    // A track in rekordbox and Engine.
+    domain::Track track;
+    std::string rekordboxSet;
+    std::string engineId;
+    for (const auto &one : tracksOf(root)) {
+        rekordboxSet.clear();
+        engineId.clear();
+        for (const auto &row : one.catalogRows) {
+            if (row.format == "rekordbox" && !row.cues.empty()) {
+                rekordboxSet = row.analysisFile;
+            } else if (row.format == "engine") {
+                engineId = row.sourceId;
+            }
+        }
+        if (!rekordboxSet.empty() && !engineId.empty()) {
+            track = one;
+            break;
+        }
+    }
+    check(!track.filePath.empty(), "8: a track with cues in rekordbox and Engine");
+    if (track.filePath.empty()) {
+        return;
+    }
+    const auto cue = [](int pad, double ms) {
+        domain::CuePoint one;
+        one.kind = pad ? domain::CuePoint::Kind::Hot : domain::CuePoint::Kind::Memory;
+        one.hotCueNumber = pad;
+        one.positionMs = ms;
+        return one;
+    };
+    // What the DJ does on a player or in rekordbox.
+    const auto set = [&](const std::vector<domain::CuePoint> &rekordbox, const std::vector<domain::CuePoint> &engine) {
+        infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(root / "PIONEER")).writeCuesToAnalysisFile(rekordboxSet, rekordbox);
+        infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(root / "Engine Library")).writeHotCues(engineId, engine);
+        infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(root / "PIONEER")).writeCuesForPath(track.filePath, rekordbox);
+        // In life it happens elsewhere, with the stick out.
+        gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(root));
+    };
+    const auto padAt = [&](int pad, const std::string &format) {
+        for (const auto &one : tracksOf(root)) {
+            for (const auto &row : one.catalogRows) {
+                for (const auto &has : row.cues) {
+                    if (one.filePath == track.filePath && row.format == format && has.kind == domain::CuePoint::Kind::Hot
+                        && has.hotCueNumber == pad) {
+                        return std::lround(has.positionMs / 1000.0);
+                    }
+                }
+            }
+        }
+        return -1L;
+    };
+    // Backs up what the page offers, as Save does; the cues it offered for
+    // the track.
+    const auto backUp = [&] {
+        gui::MetadataBackupController backup;
+        backup.selectStick(libraryPath, libraryId, QStringLiteral("PADS"));
+        waitFor([&] { return backup.hasScanned() && !backup.busy(); }, "8: the backup's scan");
+        bool offered = false;
+        for (const auto &proposal : backup.proposals()->proposals()) {
+            offered = offered || (proposal.stickTrack.filePath == track.filePath && proposal.cuesOffered);
+        }
+        backup.stageAllForAdd();
+        if (backup.dirty()) {
+            bool completed = false;
+            QObject::connect(&backup, &gui::MetadataBackupController::saveCompleted, [&] { completed = true; });
+            backup.save();
+            waitFor([&] { return completed && !backup.busy(); }, "8: the backup");
+        }
+        return offered;
+    };
+    gui::MetadataRestoreController restore;
+    auto *session = registry.sessionFor(libraryId);
+    session->setLibraryPaths(libraryPath, gui::pathToQString(root / "Engine Library"));
+    bool finished = false;
+    QString error;
+    QObject::connect(session, &gui::LibraryEditSession::saveFinished, [&](const QVariantMap &summary) {
+        finished = true;
+        error = summary.value(QStringLiteral("error")).toString();
+    });
+    const auto scan = [&] {
+        restore.scan(libraryPath);
+        waitFor([&] { return !restore.busy(); }, "8: the restore's scan");
+        const auto &proposals = restore.proposals()->proposals();
+        for (std::size_t i = 0; i < proposals.size(); ++i) {
+            if (proposals[i].stickTrack.filePath == track.filePath) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const auto save = [&] {
+        finished = false;
+        session->save();
+        waitFor([&] { return finished && !restore.busy(); }, "8: the restore's save");
+        check(error.isEmpty(), "8: saved: " + error.toStdString());
+    };
+
+    // Pad 3 is Engine's copy of rekordbox's memory cue.
+    set({cue(1, 10'000), cue(0, 30'000)}, {cue(1, 10'000), cue(3, 30'000)});
+    backUp();
+    // Then the DJ sets it in rekordbox too: the file's cues together are the
+    // same as before, and the backup still takes it.
+    set({cue(1, 10'000), cue(3, 30'000), cue(0, 30'000)}, {cue(1, 10'000), cue(3, 30'000)});
+    check(backUp(), "8: the pad is offered to the backup now that it is rekordbox's");
+    set({cue(1, 10'000), cue(0, 30'000)}, {cue(1, 10'000)});
+    check(scan() >= 0, "8: the lost pad is offered");
+    restore.stageAll();
+    save();
+    check(padAt(3, "rekordbox") == 30 && padAt(3, "engine") == 30, "8: pad 3 is back in rekordbox ("
+              + std::to_string(padAt(3, "rekordbox")) + " s) and Engine (" + std::to_string(padAt(3, "engine")) + " s)");
+
+    // rekordbox loses it, and Engine has it elsewhere: the DJ is asked.
+    for (const bool engine : {false, true}) {
+        const std::string which = engine ? "8, Engine's: " : "8, rekordbox's: ";
+        set({cue(1, 10'000)}, {cue(1, 10'000), cue(3, 45'000)});
+        const int row = scan();
+        // The fixture has questions of its own: four files of one song with
+        // different cues share a row of the backup.
+        const int questions = restore.padQuestions();
+        check(row >= 0 && restore.proposals()->proposals()[static_cast<std::size_t>(std::max(0, row))].padsOpen(),
+              which + "a question");
+        if (row < 0) {
+            return;
+        }
+        restore.stageAll();
+        check(!restore.proposals()->isMetadataStaged(row), which + "Select All does not answer it");
+        restore.answerPads(row, !engine);
+        restore.answerPads(row, engine);
+        check(restore.proposals()->isMetadataStaged(row) && restore.padQuestions() == questions - 1, which + "answered and ticked");
+        save();
+        const long at = engine ? 45 : 30;
+        check(padAt(3, "rekordbox") == at && padAt(3, "engine") == at && padAt(1, "rekordbox") == 10,
+              which + "both have it there: rekordbox " + std::to_string(padAt(3, "rekordbox")) + " s, Engine "
+                  + std::to_string(padAt(3, "engine")) + " s");
+    }
 }
 
 }  // namespace
@@ -403,6 +557,9 @@ int main(int argc, char **argv)
           "7: the lost stick's grid is offered, not ticked");
     check(model->proposals()[static_cast<std::size_t>(std::max(0, indexOf(conflict)))].analysis.otherStick == "LOST",
           "7: and says whose it is");
+
+    // 8.
+    padsThroughTheApp(pathFromUtf8(argv[1]), scratch, *registry);
 
     registry->discardAll();
     if (failures) {

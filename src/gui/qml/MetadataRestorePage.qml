@@ -371,6 +371,11 @@ Page {
                                  : " tracks have cues of their own that the stored copy did not beat; they are")
                              + " left alone.";
                     }
+                    if (controller.padQuestions > 0) {
+                        line += (controller.padQuestions === 1 ? " 1 track has" : " " + controller.padQuestions + " tracks have")
+                             + " pads in different places in rekordbox and Engine: choose one below."
+                             + " No cues are written where you leave it open.";
+                    }
                     return line;
                 }
             }
@@ -577,6 +582,9 @@ Page {
                 required property string analysisNote
                 required property bool offersMetadata
                 required property bool tickable
+                required property string padsNote
+                required property string padsFrom
+                required property string padsAnswer
 
                 readonly property bool analysisOffered: analysisOffer === "gap" || analysisOffer === "replaces"
                 readonly property string analysisLabel: analysisOffer === "replaces" ? "Replace beat grid" : "Beat grid"
@@ -642,7 +650,7 @@ Page {
                 // promise a cue replacement that was never going to
                 // happen -- with no badge beside it to contradict the
                 // claim, because an unoffered cue set has no count.
-                detailNote: [proposalRow.cuesNote, proposalRow.analysisNote].filter(s => s.length > 0).join(" ")
+                detailNote: [proposalRow.padsNote, proposalRow.cuesNote, proposalRow.analysisNote].filter(s => s.length > 0).join(" ")
                 readonly property string cuesNote: proposalRow.conflict && proposalRow.cuesOffered
                     ? "This track has cues of its own. Restoring replaces them with the stored ones."
                     : (proposalRow.conflict
@@ -658,9 +666,31 @@ Page {
                 // (or rating's, or comment's); on a row with nothing else the
                 // row's tick is the beat grid's, and a badge says so.
                 actionItems: [
+                    // Pads in two places: one button per side, the chosen
+                    // one highlighted; pressed again, it is open again.
+                    Button {
+                        objectName: "backupPadsButton"
+                        visible: proposalRow.padsNote.length > 0
+                        text: "Use " + proposalRow.padsFrom + "'s"
+                        highlighted: proposalRow.padsAnswer === "backup"
+                        enabled: !editHost.writing
+                        ToolTip.visible: hovered
+                        ToolTip.text: proposalRow.padsNote
+                        onClicked: controller.answerPads(proposalRow.index, false)
+                    },
+                    Button {
+                        objectName: "enginePadsButton"
+                        visible: proposalRow.padsNote.length > 0
+                        text: "Use Engine's"
+                        highlighted: proposalRow.padsAnswer === "engine"
+                        enabled: !editHost.writing
+                        ToolTip.visible: hovered
+                        ToolTip.text: proposalRow.padsNote
+                        onClicked: controller.answerPads(proposalRow.index, true)
+                    },
                     StatusBadge {
                         objectName: "noCueFileBadge"
-                        visible: !proposalRow.tickable
+                        visible: !proposalRow.tickable && proposalRow.padsNote.length === 0
                         label: "No analysis file"
                         badgeColor: Theme.warnIcon
                         tooltipText: proposalRow.restoreSummary

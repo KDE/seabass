@@ -4054,7 +4054,11 @@ public:
     // called, and one labelled NO NAME, which two are.
     Q_INVOKABLE bool fillWithUnstampedRows(QObject *controller) { return fillWith(controller, false, false, true); }
 
-    bool fillWith(QObject *controller, bool unnamedStick, bool conflictsLeftAlone, bool unstampedRows = false)
+    // fill(), with the first track's pad 1 elsewhere in Engine.
+    Q_INVOKABLE bool fillWithAPadQuestion(QObject *controller) { return fillWith(controller, false, false, false, true); }
+
+    bool fillWith(QObject *controller, bool unnamedStick, bool conflictsLeftAlone, bool unstampedRows = false,
+                  bool padQuestion = false)
     {
         auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
         if (restore == nullptr) {
@@ -4117,6 +4121,13 @@ public:
                 p.ratingOffered = true;
                 p.rating = 4;
             }
+        }
+        if (padQuestion) {
+            CatalogRowRef engine;
+            engine.format = "engine";
+            engine.sourceId = "900";
+            result.proposals[0].stickTrack.catalogRows.push_back(engine);
+            result.proposals[0].engineCues = {hot(1, 90, "")};
         }
         if (unnamedStick) {
             result.proposals.push_back(proposal("Nameless", "Nobody", 300, "", "", {"Warm Up"},

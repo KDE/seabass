@@ -74,6 +74,12 @@ public:
         // Its tick can be ticked: not where its cues have no analysis file to
         // go into, or only one that a replace brings and the DJ has not
         // ticked, and there is nothing else.
+        // Pads rekordbox and Engine have in different places, one sentence
+        // each; whose the backup's places are; and the DJ's answer ("",
+        // "backup" or "engine").
+        PadsNoteRole,
+        PadsFromRole,
+        PadsAnswerRole,
         TickableRole,
     };
 
@@ -93,6 +99,7 @@ public:
     // left to clear for the first: about every second row stayed ticked on
     // a stick with its files duplicated.
     void setStagedChanges(int index, QStringList changeIds);
+    void setPadAnswer(int index, domain::MetadataRestoreProposal::PadAnswer answer);
     QStringList stagedChanges(int index) const;
     bool isStaged(int index) const;
     // The two halves of it, each with a tick of its own: the cues, rating

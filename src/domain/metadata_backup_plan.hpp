@@ -95,6 +95,10 @@ struct MetadataBackupProposal
     // and leaves every label and colour; it is not an authored change, so
     // only when the cues are not offered otherwise.
     bool cueTimingCorrected = false;
+    // Engine has cues of its own that the backup has not (splitCues).
+    bool engineCuesOffered = false;
+    // How many of stickTrack.cues are for Engine alone.
+    int engineCueCount = 0;
 
     // A track the store would keep as it is: every field either matches
     // or lost to the stored copy. Kept out of the list the page shows,
@@ -104,7 +108,7 @@ struct MetadataBackupProposal
     bool offersAnything() const
     {
         return isNew || cuesOffered || ratingOffered || commentOffered || playCountOffered || playlistsOffered
-            || artworkOffered || identityRefresh || cueTimingCorrected;
+            || artworkOffered || identityRefresh || cueTimingCorrected || engineCuesOffered;
     }
 
     // How many cues storing would add, for a sentence a person reads.

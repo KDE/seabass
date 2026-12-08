@@ -69,6 +69,31 @@ bool takeIncomingCues(const std::vector<CuePoint> &incoming, const std::vector<C
 // Whether each of `cues` has one of its own in `in`: kind, pad and place.
 bool everyCueIn(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &in, double toleranceMs);
 
+// A file's cues, strays left out, as a backup keeps them: `cues` go to every
+// library, `engine` to Engine alone.
+struct CueSplit
+{
+    std::vector<CuePoint> cues;
+    std::vector<CuePoint> engine;
+};
+
+// What rekordbox or the backup's `storedCues` have is in `cues`, and so is
+// every cue nothing is known about: unsure never costs rekordbox a pad. For
+// Engine alone are those `storedEngine` has already, and, where rekordbox's
+// cues could be read, a memory cue (Engine's main cue, which Sync does not
+// take to rekordbox either) and a new pad at one of rekordbox's memory cues
+// (Engine's copy of it). So is an Engine pad that rekordbox has elsewhere
+// (#282), which the file's own list (Track::cues) does not show.
+CueSplit splitCues(const Track &track, const std::vector<CuePoint> &storedCues, const std::vector<CuePoint> &storedEngine);
+
+// Whether a backup takes `incoming`, the stick's cues for Engine alone.
+bool backupTakesEngineCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
+                           std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs);
+
+// What Engine gets of a backup: `cues`, with `engineCues` on the pads they
+// leave free, and its own main cue, where known, for the memory cues.
+std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vector<CuePoint> &engineCues);
+
 // takeIncomingCues() for a backup of a stick track, `incoming` its cues.
 // Where one of its libraries has cues that could not be read (#263) they
 // may be a part of them: then they are taken only when they have every cue

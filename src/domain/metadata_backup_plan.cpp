@@ -97,7 +97,7 @@ int MetadataBackupProposal::cuesAdded() const
     // Only the cues a backup would take: the strays are not stored, so
     // counting them here would promise the store something it will not
     // be given.
-    const int after = static_cast<int>(withoutJunkCues(stickTrack.cues).size());
+    const int after = static_cast<int>(withoutJunkCues(stickTrack.cues).size()) - (isNew ? 0 : engineCueCount);
     // A new track is measured against nothing, so every cue on it is
     // added. An existing one is measured against what the store already
     // holds. Never negative: when the stick's set is the smaller one the
@@ -174,8 +174,10 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         // Stray cues take no part, the same as on the way back out: what
         // the store would take of this track is what decides whether
         // there is anything to offer, and the store does not take those.
-        const std::vector<CuePoint> stickCues = withoutJunkCues(stick.cues);
         const std::vector<CuePoint> storedCues = withoutJunkCues(stored->cues);
+        const CueSplit split = splitCues(stick, storedCues, stored->engineCues);
+        const std::vector<CuePoint> &stickCues = split.cues;
+        proposal.engineCueCount = static_cast<int>(withoutJunkCues(stick.cues).size() - stickCues.size());
         // Half a beat when both copies know the tempo, else the fallback;
         // a loop only ever equals a loop (domain::sameCuePlace).
         const double toleranceMs = cueToleranceMsFor(stick.bpm, stored->bpm);
@@ -184,6 +186,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
         proposal.cuesOffered =
             backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, storedAt, toleranceMs);
+        proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt, storedAt, toleranceMs);
         if (stick.cuesDamaged && !proposal.cuesOffered) {
             (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
         }
@@ -288,7 +291,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         const Track &copy = p.stickTrack;
         return std::any_of(rows->second.begin(), rows->second.end(), [&](const Track *row) {
             const bool holdsIt =
-                cueSetsEqual(row->cues, copy.cues, cueToleranceMsFor(row->bpm, copy.bpm)) && row->rating == copy.rating && row->comment == copy.comment;
+                cueSetsEqual(row->cues, splitCues(copy, row->cues, row->engineCues).cues, cueToleranceMsFor(row->bpm, copy.bpm)) && row->rating == copy.rating && row->comment == copy.comment;
             return holdsIt && (!copy.cues.empty() || row->durationSeconds <= 0.0);
         });
     };
@@ -303,7 +306,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         const std::string recording = recordingOf(proposal);
         if (!recording.empty()) {
             const bool addsCues =
-                proposal.cuesOffered && static_cast<int>(proposal.stickTrack.cues.size()) > proposal.storedCueCount;
+                proposal.cuesOffered && static_cast<int>(proposal.stickTrack.cues.size()) - proposal.engineCueCount > proposal.storedCueCount;
             if (!proposal.storedId.empty() && currentStoredIds.contains(proposal.storedId) && !addsCues) {
                 plan.otherCopies++;
                 continue;

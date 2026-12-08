@@ -182,7 +182,8 @@ public:
     // rows.
     std::vector<StoredTrack> browse(const std::string &search, int limit, int offset);
     int trackCount(const std::string &search = "");
-    std::vector<domain::CuePoint> cuesFor(std::int64_t trackId);
+    std::vector<domain::CuePoint> cuesFor(std::int64_t trackId, const std::string &table = "cues");
+    std::vector<domain::CuePoint> engineCuesFor(std::int64_t trackId, const std::vector<domain::CuePoint> &cues, double bpm);
     std::vector<domain::PlaylistMembership> playlistsFor(std::int64_t trackId);
 
     // Which stick each stored row was last seen on, by row id.
@@ -516,7 +517,7 @@ private:
                                            const std::map<std::string, int> &countByMatchKey,
                                            const std::map<std::string, int> &countByFallbackKey);
     // The row's whole cue list replaced by `cues`.
-    void replaceCues(std::int64_t trackId, const std::vector<domain::CuePoint> &cues);
+    void replaceCues(std::int64_t trackId, const std::vector<domain::CuePoint> &cues, const std::string &table = "cues");
     void openAndMigrate();
 
     std::filesystem::path m_databasePath;

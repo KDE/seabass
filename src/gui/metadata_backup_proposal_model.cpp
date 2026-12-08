@@ -45,6 +45,9 @@ QString changeSummaryOf(const MetadataBackupProposal &proposal)
             parts << QStringLiteral("replaces %1").arg(proposal.storedCueCount);
         }
     }
+    if (proposal.engineCuesOffered) {
+        parts << QStringLiteral("Engine's own cues");
+    }
     if (proposal.ratingOffered) {
         parts << QStringLiteral("rating");
     }
@@ -118,9 +121,12 @@ QHash<int, QByteArray> BackupProposalListModel::roleNames() const
 QString storesSummaryOf(const MetadataBackupProposal &proposal)
 {
     QStringList parts;
-    const int cues = static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size());
+    const int cues = static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size()) - (proposal.isNew ? 0 : proposal.engineCueCount);
     if (proposal.cuesOffered && cues > 0) {
         parts << (cues == 1 ? QStringLiteral("1 cue") : QStringLiteral("%1 cues").arg(cues));
+    }
+    if (proposal.engineCuesOffered) {
+        parts << QStringLiteral("the cues only Engine has");
     }
     if (proposal.ratingOffered) {
         parts << QStringLiteral("rating");

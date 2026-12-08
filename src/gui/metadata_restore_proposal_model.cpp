@@ -122,6 +122,23 @@ QString cueFileNote(const MetadataRestoreProposal &proposal, bool analysesCompar
                             : notThere + QStringLiteral(" Backed-up beat grids and waveforms may bring it back.");
 }
 
+// "Pad 3: 0:10 in rekordbox, 0:40 in Engine.", for each pad in question.
+QString padsNote(const MetadataRestoreProposal &proposal)
+{
+    if (!proposal.cuesOffered) {
+        return {};
+    }
+    QStringList pads;
+    for (const auto &pad : proposal.padsThatDiffer()) {
+        pads << QStringLiteral("Pad %1: %2 in %3, %4 in Engine.")
+                    .arg(pad.backup.hotCueNumber)
+                    .arg(metadataDurationText(pad.backup.positionMs / 1000.0),
+                         pad.fromRekordbox ? QStringLiteral("rekordbox") : QStringLiteral("the backup"),
+                         metadataDurationText(pad.engine.positionMs / 1000.0));
+    }
+    return pads.join(QLatin1Char(' '));
+}
+
 QString analysisOfferName(const domain::RestoreAnalysisOffer &offer)
 {
     using Kind = domain::RestoreAnalysisOffer::Kind;
@@ -173,7 +190,7 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
 
     QStringList what;
     if (cuesGo) {
-        const int count = static_cast<int>(proposal.cues.size());
+        const int count = proposal.cuesWritten();
         const QString cues = count == 1 ? QStringLiteral("1 cue") : QStringLiteral("%1 cues").arg(count);
         if (proposal.cuesConflict && proposal.cuesOnlyTo.empty()) {
             const int current = static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size());
@@ -194,11 +211,16 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     QString text;
     if (what.isEmpty() && proposal.analysis.offered()) {
         text = analysisNote(proposal.analysis);
-    } else if (what.isEmpty()) {
+    } else if (what.isEmpty() && !proposal.padsOpen()) {
         text = QStringLiteral("Restoring writes nothing to this track.");
-    } else {
+    } else if (!what.isEmpty()) {
         text = QStringLiteral("Restoring writes the stored %1 to this track on the stick").arg(spokenList(what));
         text += catalogs.isEmpty() ? QStringLiteral(".") : QStringLiteral(", in %1.").arg(spokenList(catalogs));
+    }
+    if (proposal.padsOpen()) {
+        text = QStringList{text, padsNote(proposal), QStringLiteral("The cues go back once you choose one.")}
+                   .join(QLatin1Char(' '))
+                   .trimmed();
     }
     if (const int replaced = cuesGo ? proposal.startCuesReplaced() : 0; replaced > 0) {
         text += replaced == 1 ? QStringLiteral(" One of them goes over a cue in the track's first second.")
@@ -267,6 +289,9 @@ QHash<int, QByteArray> RestoreProposalListModel::roleNames() const
         {AnalysisNoteRole, "analysisNote"},
         {OffersMetadataRole, "offersMetadata"},
         {TickableRole, "tickable"},
+        {PadsNoteRole, "padsNote"},
+        {PadsFromRole, "padsFrom"},
+        {PadsAnswerRole, "padsAnswer"},
     };
 }
 
@@ -293,7 +318,7 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
     case DurationTextRole:
         return metadataDurationText(proposal.stickTrack.durationSeconds);
     case CueSummaryRole:
-        return metadataCueSummary(proposal.cues);
+        return metadataCueSummary(proposal.cuesShown());
     case StoredFromRole:
         return QString::fromStdString(proposal.storedFrom);
     case ArtworkUrlRole:
@@ -302,7 +327,7 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
         // -- the stick's copy is exactly what is missing.
         return toLocalFileUrl(proposal.artworkPath);
     case CueCountRole:
-        return static_cast<int>(proposal.cues.size());
+        return proposal.cuesWritten();
     case CuesAddedRole:
         return proposal.cuesAdded();
     case FillsAGapRole:
@@ -339,8 +364,20 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
     case TickableRole:
         return proposal.ticksMetadata() ? proposal.metadataCanBeTicked(isAnalysisStaged(source))
                                         : proposal.analysis.offered();
+    case PadsNoteRole:
+        return padsNote(proposal);
+    case PadsFromRole: {
+        const auto pads = proposal.padsThatDiffer();
+        return std::all_of(pads.begin(), pads.end(), [](const auto &pad) { return pad.fromRekordbox; })
+            ? QStringLiteral("rekordbox")
+            : QStringLiteral("the backup");
+    }
+    case PadsAnswerRole:
+        return proposal.answer == MetadataRestoreProposal::PadAnswer::Open     ? QString()
+            : proposal.answer == MetadataRestoreProposal::PadAnswer::Rekordbox ? QStringLiteral("backup")
+                                                                               : QStringLiteral("engine");
     case CuesRole:
-        return metadataCueList(proposal.cuesOffered ? proposal.cues : proposal.stickTrack.cues);
+        return metadataCueList(proposal.cuesOffered ? proposal.cuesShown() : proposal.stickTrack.cues);
     case DurationMsRole:
         return proposal.stickTrack.durationSeconds * 1000.0;
     case PlaylistNamesRole: {
@@ -594,6 +631,8 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
                 proposal.cuesOnlyTo = offer.cuesOnlyTo;
                 proposal.cues = offer.cues;
                 proposal.cuesEngineShiftMs = offer.cuesEngineShiftMs;
+                proposal.engineCues = offer.engineCues;
+                proposal.answer = offer.answer;
                 proposal.cuesOffered = true;
                 proposal.cuesOfferedWithAnalysis = offer.cuesOfferedWithAnalysis;
             }
@@ -623,6 +662,15 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
     removeAll(std::move(empty));
 }
 
+void RestoreProposalListModel::setPadAnswer(int index, MetadataRestoreProposal::PadAnswer answer)
+{
+    m_proposals[static_cast<std::size_t>(index)].answer = answer;
+    const int row = rowOfSourceIndex(index);
+    if (row >= 0) {
+        emit dataChanged(this->index(row), this->index(row));
+    }
+}
+
 void RestoreProposalListModel::landed(int index, bool metadata, bool analysis)
 {
     if (index < 0 || index >= static_cast<int>(m_proposals.size())) {
@@ -630,12 +678,15 @@ void RestoreProposalListModel::landed(int index, bool metadata, bool analysis)
     }
     MetadataRestoreProposal &proposal = m_proposals[static_cast<std::size_t>(index)];
     if (metadata) {
-        if (proposal.cuesOffered) {
-            proposal.stickTrack.cues = proposal.cues;
+        // Cues that still wait for an answer were not written.
+        if (!proposal.padsOpen()) {
+            if (proposal.cuesOffered) {
+                proposal.stickTrack.cues = proposal.cuesShown();
+            }
+            proposal.cues.clear();
+            proposal.cuesOnlyTo.clear();
+            proposal.cuesOffered = proposal.cuesOfferedWithAnalysis = proposal.cuesConflict = proposal.cuesFillAGap = false;
         }
-        proposal.cues.clear();
-        proposal.cuesOnlyTo.clear();
-        proposal.cuesOffered = proposal.cuesOfferedWithAnalysis = proposal.cuesConflict = proposal.cuesFillAGap = false;
         proposal.ratingOffered = proposal.commentOffered = false;
     }
     if (analysis) {

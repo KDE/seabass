@@ -219,6 +219,35 @@ TestCase {
         compare(picker.currentIndex, 0);
     }
 
+    // Pads that are elsewhere in Engine wait for an answer (#282): one
+    // button per side, on that row alone.
+    function test_padsInTwoPlacesAreAsked() {
+        const page = make();
+        tryVerify(() => !page.controller.busy, 5000);
+        verify(metadataRestoreFixture.fillWithAPadQuestion(page.controller));
+        waitForRendering(page);
+        const line = findChild(page, "matchSummary");
+        verify(line.text.indexOf("1 track has pads in different places in rekordbox and Engine") >= 0, line.text);
+        const list = findChild(page, "proposalList");
+        const asked = list.itemAtIndex(0);
+        const other = list.itemAtIndex(1);
+        verify(asked !== null && other !== null);
+        verify(!findChild(other, "backupPadsButton").visible, "no question, no buttons");
+        const rekordbox = findChild(asked, "backupPadsButton");
+        const engine = findChild(asked, "enginePadsButton");
+        verify(rekordbox.visible && engine.visible);
+        verify(!rekordbox.highlighted && !engine.highlighted, "nothing is chosen beforehand");
+        compare(engine.text, "Use Engine's");
+        mouseClick(engine);
+        tryVerify(() => engine.highlighted && !rekordbox.highlighted);
+        compare(page.controller.padQuestions, 0);
+        mouseClick(rekordbox);
+        tryVerify(() => rekordbox.highlighted && !engine.highlighted);
+        mouseClick(rekordbox);
+        tryVerify(() => !rekordbox.highlighted && !engine.highlighted, 5000, "pressed again, it is open again");
+        compare(page.controller.padQuestions, 1);
+    }
+
     // The line under the pickers counts the stick and the store whole, and
     // the tracks left alone within the pickers' selection, which is what a
     // restore covers. Once a picker narrows, it says so: "1 track is left

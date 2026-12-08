@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/restore_metadata_change.hpp"
 
+#include <utility>
 #include <map>
 #include <filesystem>
 #include <memory>
@@ -45,7 +46,7 @@ constexpr const char *LogTag = "metadata-restore";
 // The cues for an Engine row, on rekordbox's timeline.
 std::vector<domain::CuePoint> cuesForEngine(const domain::MetadataRestoreProposal &proposal, const std::string &sourceId)
 {
-    return domain::withNamesAndColoursNow(proposal.cues, proposal.cuesNowOn("engine", sourceId), proposal.cuesToleranceMs);
+    return domain::withNamesAndColoursNow(proposal.cuesFor("engine"), proposal.cuesNowOn("engine", sourceId), proposal.cuesToleranceMs);
 }
 
 // The proposal's cues at Engine's own positions (#50), put back with
@@ -63,13 +64,29 @@ std::vector<domain::CuePoint> cuesAsEngineStored(const domain::MetadataRestorePr
 std::vector<domain::CuePoint> cuesForPioneer(const domain::MetadataRestoreProposal &proposal, const std::string &format,
                                              const std::string &sourceId)
 {
-    auto cues = infrastructure::engine::backedUpCuesForRekordbox(proposal.cues, proposal.cuesEngineShiftMs, proposal.stickTrack);
+    auto cues = infrastructure::engine::backedUpCuesForRekordbox(proposal.cuesFor("rekordbox"), proposal.cuesEngineShiftMs, proposal.stickTrack);
     for (domain::CuePoint &cue : cues) {
         if (infrastructure::engine::isEngineDefaultLabel(cue)) {
             cue.comment.clear();
         }
     }
     return domain::withNamesAndColoursNow(std::move(cues), proposal.cuesNowOn(format, sourceId), proposal.cuesToleranceMs);
+}
+
+// How many of `cues` an Engine row has after the write: pads 1 to 8 and one
+// main cue, less what its lead-in left no place for.
+std::size_t cuesEngineTook(const std::vector<domain::CuePoint> &cues, int memoryDropped, int loopsDropped)
+{
+    std::set<std::pair<int, bool>> pads;
+    int memory = 0;
+    for (const domain::CuePoint &cue : cues) {
+        if (cue.kind == domain::CuePoint::Kind::Memory) {
+            memory += domain::engineCanHoldMemoryCue(cue) ? 1 : 0;
+        } else if (cue.hotCueNumber >= 1 && cue.hotCueNumber <= 8) {
+            pads.emplace(cue.hotCueNumber, cue.isLoop);
+        }
+    }
+    return pads.size() - static_cast<std::size_t>(loopsDropped) + (memory > memoryDropped ? 1 : 0);
 }
 
 // One format's writer for a whole save: the format's cue writer plus,
@@ -444,7 +461,7 @@ QString RestoreMetadataChange::description() const
     const QString title = QString::fromStdString(m_proposal.stickTrack.title.empty()
                                                       ? m_proposal.stickTrack.filename
                                                       : m_proposal.stickTrack.title);
-    const int cues = static_cast<int>(m_proposal.cues.size());
+    const int cues = static_cast<int>(m_proposal.cuesFor(m_format.toStdString()).size());
     // A proposal can be staged for its rating or its comment alone --
     // the cues may conflict and be skipped, or there may be none stored.
     // Saying "Put 0 stored cue(s) back" would describe a write this
@@ -668,6 +685,8 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
             sayOriginsNotRecorded(ctx, LogTag, row, e);
             return ChangeOutcome::skip();
         }
+        const int droppedBefore[] = {engine ? engine->memoryCuesDroppedByLeadInShift() : 0,
+                                     engine ? engine->loopsDroppedByLeadInShift() : 0};
         if (asStored) {
             engine->writeEngineStoredCues(sourceId, cues);
         } else {
@@ -681,8 +700,11 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         // restored. rekordbox cues are exempt only because they live in
         // ANLZ files the session does not manage.
         wroteIntoWriteRoot = m_format != "rekordbox";
-        ctx.log().record(std::string(LogTag) + ": wrote " + std::to_string(m_proposal.cues.size()) +
-                         " stored cue(s) onto " + m_format.toStdString() + " track id=" + sourceId + " (\"" +
+        const std::size_t written = engine
+            ? cuesEngineTook(cues, engine->memoryCuesDroppedByLeadInShift() - droppedBefore[0],
+                             engine->loopsDroppedByLeadInShift() - droppedBefore[1])
+            : infrastructure::rekordbox::writableCues(cues).size();
+        ctx.log().record(std::string(LogTag) + ": wrote " + std::to_string(written) + " cue(s) onto " + m_format.toStdString() + " track id=" + sourceId + " (\"" +
                          track.title + "\")");
 
         if (writer.mirror && !track.filePath.empty()) {

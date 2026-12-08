@@ -422,6 +422,7 @@ void MetadataRestoreController::refreshScope()
     // the restore: a warning about comments that cannot go back is about
     // this restore, and a track outside the scope is not in it.
     m_conflictsLeftAlone = 0;
+    m_padQuestions = 0;
     m_commentsRekordboxCannotTake = 0;
     for (const auto &proposal : proposals) {
         if (!domain::proposalInRestoreScope(proposal, scope)) {
@@ -429,6 +430,9 @@ void MetadataRestoreController::refreshScope()
         }
         if (proposal.cuesConflict && !proposal.cuesOffered) {
             m_conflictsLeftAlone++;
+        }
+        if (proposal.padsOpen()) {
+            m_padQuestions++;
         }
         // A comment can only be written where a format can grow one, and
         // export.pdb cannot (tests/pdb_rating_write_test.cpp). A track
@@ -812,6 +816,29 @@ void MetadataRestoreController::unstage(int row)
     }
     const bool metadata = m_model.proposals()[static_cast<std::size_t>(index)].ticksMetadata();
     stageAs({{index, false, metadata && m_model.isAnalysisStaged(index)}}, 1);
+}
+
+void MetadataRestoreController::answerPads(int row, bool engine)
+{
+    const int index = m_model.sourceIndexOfRow(row);
+    if (index < 0 || writing()) {
+        return;
+    }
+    // Off first: what is staged was made with the answer before.
+    stageAs({{index, false, m_model.isAnalysisStaged(index)}}, 1);
+    if (m_model.isMetadataStaged(index)) {
+        return;
+    }
+    using Answer = MetadataRestoreProposal::PadAnswer;
+    const Answer answer = engine ? Answer::Engine : Answer::Rekordbox;
+    // The chosen side again takes the answer back.
+    const bool same = m_model.proposals()[static_cast<std::size_t>(index)].answer == answer;
+    m_model.setPadAnswer(index, same ? Answer::Open : answer);
+    if (!same) {
+        stage(row);
+    }
+    refreshScope();
+    emit analysisChanged();
 }
 
 void MetadataRestoreController::stageAnalysis(int row)

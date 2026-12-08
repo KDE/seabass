@@ -115,6 +115,12 @@ struct MetadataRestoreProposal
     // Seabass replaces a track's whole set, so anything less silently
     // drops what is already there.
     std::vector<CuePoint> cues;
+    // Track::engineCues of the backup.
+    std::vector<CuePoint> engineCues;
+    enum class PadAnswer { Open, Rekordbox, Engine };
+    PadAnswer answer = PadAnswer::Open;
+    std::int64_t storedAt = 0;
+    std::int64_t stickModifiedAt = 0;
     bool cuesOffered = false;
     // The stored side's Track::storedEngineCueShiftMs, with `cues`: they
     // came from Engine and carry this shift (0: Engine's own positions).
@@ -173,6 +179,27 @@ struct MetadataRestoreProposal
     // Whether the cues can be written to `row`; `withAnalysis`: with the
     // beat grid and waveforms restored in the same save.
     bool cuesGoTo(const CatalogRowRef &row, bool withAnalysis) const;
+    // What a library gets: rekordbox's two `cues`, Engine `cues` with its
+    // own (withEngineCues), both with the DJ's answer on padsThatDiffer().
+    std::vector<CuePoint> cuesFor(const std::string &format) const;
+
+    // A pad that Engine, on the stick or else in the backup, has elsewhere
+    // than the backup's `cues`, where nothing says that rekordbox went along
+    // (#282). Seabass never picks: no cues are written until `answer`.
+    struct PadDifference
+    {
+        CuePoint backup;
+        CuePoint engine;
+        bool fromRekordbox = false;  // `backup` is known to be rekordbox's
+    };
+    std::vector<PadDifference> padsThatDiffer() const;
+    bool padsOpen() const;
+    // Whether the backup's cues win over those rekordbox's libraries have
+    // themselves; Engine's do not count for them (#280).
+    bool rekordboxTakesCues() const;
+    // The longest list any library gets, and its length.
+    std::vector<CuePoint> cuesShown() const;
+    int cuesWritten() const { return static_cast<int>(cuesShown().size()); }
     bool metadataGoes(bool withAnalysis) const;
     // Whether ticking the row's cues, rating and comment does anything with
     // the beat grid ticked or not (`analysisTicked`). Cues may bring along

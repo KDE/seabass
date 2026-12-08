@@ -790,6 +790,9 @@ void originsAfterPuttingBack(bool datOnly)
     c.scan();
     c.choose();
     c.controller->stage(c.rowOf(lost));
+    // Engine has pad 1 where it was first.
+    check(!c.model->isMetadataStaged(c.indexOf(lost)), at + ": no cues without an answer (#282)");
+    c.controller->answerPads(c.rowOf(lost), false);
     check(c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)), at + ": both ticked");
     c.save();
     bool moved = false;

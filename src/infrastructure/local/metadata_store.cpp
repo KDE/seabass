@@ -681,6 +681,22 @@ void MetadataStore::openAndMigrate()
             loop_end_ms REAL NOT NULL DEFAULT 0
         );
     )sql");
+    // Track::engineCues, with no version of its own: 1.0 moves a database of
+    // a newer version aside, and the DJ's backup with it. It leaves this
+    // table alone.
+    exec(m_db, R"sql(
+        CREATE TABLE IF NOT EXISTS engine_cues (
+            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            hot_number INTEGER NOT NULL DEFAULT 0,
+            position_ms REAL NOT NULL,
+            color TEXT NOT NULL DEFAULT '',
+            comment TEXT NOT NULL DEFAULT '',
+            is_loop INTEGER NOT NULL DEFAULT 0,
+            loop_end_ms REAL NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS engine_cues_track ON engine_cues(track_id);
+    )sql");
     exec(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS playlists (
             track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -1129,8 +1145,10 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         }
 
         std::vector<CuePoint> storedCues;
+        std::vector<CuePoint> storedEngineCues;
         if (exists) {
             storedCues = cuesFor(id);
+            storedEngineCues = engineCuesFor(id, storedCues, storedBpm);
         }
 
         // A memory cue sitting at 0:00 is a stray press, not authored
@@ -1142,8 +1160,9 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // which may still hold strays an older build took in: the merge
         // rule compares it as it is; the cue timing correction below
         // leaves them out.
-        const std::vector<CuePoint> incomingCues = domain::withoutJunkCues(track.cues);
-        summary.cuesAtStartLeftOut += static_cast<int>(track.cues.size() - incomingCues.size());
+        const domain::CueSplit split = domain::splitCues(track, storedCues, storedEngineCues);
+        const std::vector<CuePoint> &incomingCues = split.cues;
+        summary.cuesAtStartLeftOut += static_cast<int>(track.cues.size() - domain::withoutJunkCues(track.cues).size());
 
         // The shared merge rule, per authored field group: a blank is
         // filled, more cues wins, otherwise the later edit wins. The
@@ -1158,6 +1177,8 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         const double cueToleranceMs = domain::cueToleranceMsFor(track.bpm, storedBpm);
         const bool writeCues = domain::backupTakesCues(track, incomingCues, storedCues,
                                                        source.catalogModifiedAt, storedModifiedAt, cueToleranceMs);
+        const bool writeEngineCues = domain::backupTakesEngineCues(track, split.engine, storedEngineCues,
+                                                                   source.catalogModifiedAt, storedModifiedAt, cueToleranceMs);
         const bool writeRating =
             domain::takeIncomingRating(track.rating, storedRating, source.catalogModifiedAt, storedModifiedAt);
         const bool writeComment =
@@ -1359,7 +1380,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             // a cover arriving from a stick must not date the row's cues
             // to today. Neither is anything in the UPDATE above, which
             // is what the software wrote rather than what a person did.
-            if (writeRating || writeComment || writePlayCount || writeCues) {
+            if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues) {
                 Stmt set(m_db, "UPDATE tracks SET authored_at = ? WHERE id = ?");
                 set.bind(1, authoredNow);
                 set.bindInt64(2, id);
@@ -1382,6 +1403,10 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             shift.run();
             replaceCues(id, incomingCues);
             summary.cuesStored += static_cast<int>(incomingCues.size());
+        }
+
+        if (writeEngineCues) {
+            replaceCues(id, split.engine, "engine_cues");
         }
 
         if (retimedCues) {
@@ -1442,15 +1467,15 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
 
 // ---- reading --------------------------------------------------------
 
-void MetadataStore::replaceCues(std::int64_t trackId, const std::vector<CuePoint> &cues)
+void MetadataStore::replaceCues(std::int64_t trackId, const std::vector<CuePoint> &cues, const std::string &table)
 {
-    Stmt clear(m_db, "DELETE FROM cues WHERE track_id = ?");
+    Stmt clear(m_db, ("DELETE FROM " + table + " WHERE track_id = ?").c_str());
     clear.bindInt64(1, trackId);
     clear.run();
-    Stmt insert(m_db, R"sql(
-        INSERT INTO cues (track_id, kind, hot_number, position_ms, color, comment, is_loop, loop_end_ms)
-        VALUES (?,?,?,?,?,?,?,?)
-    )sql");
+    Stmt insert(m_db, ("INSERT INTO " + table
+                       + " (track_id, kind, hot_number, position_ms, color, comment, is_loop, loop_end_ms) "
+                         "VALUES (?,?,?,?,?,?,?,?)")
+                          .c_str());
     for (const auto &cue : cues) {
         insert.reset();
         insert.bindInt64(1, trackId);
@@ -1465,12 +1490,13 @@ void MetadataStore::replaceCues(std::int64_t trackId, const std::vector<CuePoint
     }
 }
 
-std::vector<CuePoint> MetadataStore::cuesFor(std::int64_t trackId)
+std::vector<CuePoint> MetadataStore::cuesFor(std::int64_t trackId, const std::string &table)
 {
     std::vector<CuePoint> cues;
     Stmt stmt(m_db,
-              "SELECT kind, hot_number, position_ms, color, comment, is_loop, loop_end_ms "
-              "FROM cues WHERE track_id = ? ORDER BY position_ms");
+              ("SELECT kind, hot_number, position_ms, color, comment, is_loop, loop_end_ms FROM " + table
+               + " WHERE track_id = ? ORDER BY position_ms")
+                  .c_str());
     stmt.bindInt64(1, trackId);
     while (stmt.step()) {
         CuePoint cue;
@@ -1484,6 +1510,16 @@ std::vector<CuePoint> MetadataStore::cuesFor(std::int64_t trackId)
         cues.push_back(std::move(cue));
     }
     return cues;
+}
+
+std::vector<CuePoint> MetadataStore::engineCuesFor(std::int64_t trackId, const std::vector<CuePoint> &cues, double bpm)
+{
+    // What has since come into `cues` is no longer Engine's alone.
+    std::vector<CuePoint> own = cuesFor(trackId, "engine_cues");
+    std::erase_if(own, [&](const CuePoint &cue) {
+        return domain::everyCueIn({cue}, cues, domain::cueToleranceMsFor(bpm, bpm));
+    });
+    return own;
 }
 
 std::vector<PlaylistMembership> MetadataStore::playlistsFor(std::int64_t trackId)
@@ -3022,6 +3058,7 @@ std::vector<Track> MetadataStore::readAll()
     }
     for (auto &track : tracks) {
         track.cues = cuesFor(std::stoll(track.sourceId));
+        track.engineCues = engineCuesFor(std::stoll(track.sourceId), track.cues, track.bpm);
     }
 
     // Playlist membership, in one query rather than one per track.

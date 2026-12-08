@@ -2363,7 +2363,74 @@ void setRekordboxCues(const VirtualStick &stick, const StickTrack &track, const 
     }
 }
 
-void restoreEverything(const VirtualStick &stick)
+// One of Engine's cues, loops or main cue: what it is (kind, pad, label,
+// colour) and where, unrounded.
+struct EngineCue
+{
+    std::string what;
+    double fromMs = 0.0;
+    double toMs = 0.0;
+
+    std::string text() const
+    {
+        return what + " " + std::to_string(std::lround(fromMs)) + "-" + std::to_string(std::lround(toMs)) + " ms";
+    }
+};
+
+// Engine's cues, loops and main cue of a track.
+std::vector<EngineCue> engineCues(const VirtualStick &stick, const StickTrack &track)
+{
+    const auto row = djinterop::engine::load_database(pathToUtf8(stick.engine())).track_by_id(track.engineId);
+    std::vector<EngineCue> out;
+    const auto add = [&](const std::string &kind, std::size_t pad, const std::string &label, double from, double to,
+                         const djinterop::pad_color &colour) {
+        out.push_back({kind + " " + std::to_string(pad + 1) + " \"" + label + "\", " + std::to_string(colour.r) + "/"
+                           + std::to_string(colour.g) + "/" + std::to_string(colour.b),
+                       from / 44.1, to / 44.1});
+    };
+    const auto cues = row->hot_cues();
+    const auto loops = row->loops();
+    for (std::size_t pad = 0; pad < cues.size(); ++pad) {
+        if (cues[pad]) {
+            add("pad", pad, cues[pad]->label, cues[pad]->sample_offset, 0, cues[pad]->color);
+        }
+    }
+    for (std::size_t pad = 0; pad < loops.size(); ++pad) {
+        if (loops[pad]) {
+            add("loop", pad, loops[pad]->label, loops[pad]->start_sample_offset, loops[pad]->end_sample_offset, loops[pad]->color);
+        }
+    }
+    out.push_back({"main cue", row->main_cue().value_or(0.0) / 44.1, 0.0});
+    return out;
+}
+
+// The one place the rig allows a difference. A cue that rekordbox has too
+// comes back at rekordbox's position, which it keeps in whole milliseconds,
+// not at Engine's sample position. rekordbox cuts the rest off, so that is
+// up to just under 1 ms. Everything else stays exact.
+constexpr double EngineCueSlackMs = 1.0;
+
+bool sameEngineCue(const EngineCue &a, const EngineCue &b)
+{
+    return a.what == b.what && std::abs(a.fromMs - b.fromMs) <= EngineCueSlackMs && std::abs(a.toMs - b.toMs) <= EngineCueSlackMs;
+}
+
+// What `have` lacks of `wanted`, one for one: each cue there is used once.
+std::vector<std::string> engineCuesMissing(const std::vector<EngineCue> &wanted, std::vector<EngineCue> have)
+{
+    std::vector<std::string> out;
+    for (const EngineCue &cue : wanted) {
+        const auto it = std::find_if(have.begin(), have.end(), [&](const EngineCue &other) { return sameEngineCue(cue, other); });
+        if (it == have.end()) {
+            out.push_back(cue.text());
+        } else {
+            have.erase(it);
+        }
+    }
+    return out;
+}
+
+void restoreEverything(const VirtualStick &stick, bool offers = true)
 {
     App app(stick);
     MetadataRestoreController page;
@@ -2373,13 +2440,19 @@ void restoreEverything(const VirtualStick &stick)
     for (const auto &proposal : page.proposals()->proposals()) {
         std::cout << "  " << proposal.stickTrack.title << ": " << restoreSummaryFor(proposal, 1, false).toStdString() << std::endl;
     }
-    need(page.stagedCount() > 0, "something is offered");
+    need(!offers || page.stagedCount() > 0, "something is offered");
+    if (page.stagedCount() == 0) {
+        return;
+    }
     const std::string said = app.write(false);
     need(said.empty(), "the save: " + said);
 }
 
 // rekordbox loses B07's cues and all but two of B08's. The DJ names and
-// colours one anew, and takes the colour off the other. Engine has a pad only a player set, on B07.
+// colours one anew, and takes the colour off the other. Engine has a pad
+// only a player set, on B07, a main cue of its own there, and Sync's pads
+// for rekordbox's memory cues. On B08 the DJ has one of those pads in
+// rekordbox too.
 void metadataComesBack(Check &check, const fs::path &fixture)
 {
     const StickTrack lost = orderTracks().at(0);
@@ -2393,6 +2466,25 @@ void metadataComesBack(Check &check, const fs::path &fixture)
         need(!cues.at(PlayersPad - 1) && !row->loops().at(PlayersPad - 1), "pad 7 is free in Engine");
         cues.at(PlayersPad - 1) = djinterop::hot_cue{"Cue 7", 661500.0, djinterop::pad_color{1, 2, 3, 255}};
         row->set_hot_cues(cues);
+        row->set_main_cue(882000.0);
+    }
+    const std::vector<EngineCue> engineBefore = engineCues(stick, lost);
+    {
+        auto cues = rig::djCues(rig::beatsOf(rig::readFile(stick.anlz(typed, "DAT"))));
+        const auto memory = std::find_if(cues.begin(), cues.end(), [](const rig::DjCue &cue) { return cue.pad == 0 && cue.endMs == 0; });
+        need(memory != cues.end(), "B08 has a memory cue");
+        rig::DjCue onPad = *memory;
+        const auto pads = djinterop::engine::load_database(pathToUtf8(stick.engine())).track_by_id(typed.engineId)->hot_cues();
+        for (std::size_t pad = 0; pad < pads.size(); ++pad) {
+            if (pads[pad] && std::abs(pads[pad]->sample_offset * 1000.0 / typed.rate - memory->ms) < 60.0) {
+                onPad.pad = static_cast<std::uint32_t>(pad + 1);
+            }
+        }
+        need(onPad.pad != 0, "Sync put the memory cue on a pad in Engine");
+        onPad.colourId = 0;
+        cues.push_back(onPad);
+        setRekordboxCues(stick, typed, cues);
+        std::cout << "  B08 has its memory cue on pad " << onPad.pad << " in rekordbox too" << std::endl;
     }
     lookAgain(stick, 0);
     const std::map<std::string, std::vector<rig::CueEntry>> before{{lost.name, modernCues(stick, lost)},
@@ -2441,6 +2533,90 @@ void metadataComesBack(Check &check, const fs::path &fixture)
     const auto now = modernCues(stick, lost);
     const auto players = std::find_if(now.begin(), now.end(), [](const rig::CueEntry &cue) { return cue.pad == PlayersPad; });
     check.is("no-name-the-player-made-up", players != now.end() && rig::getBE(players->bytes, 40) == 0);
+
+    // Each cue on its pad: nothing of Engine's alone but the player's pad,
+    // and nothing of rekordbox's missing.
+    Problems others;
+    for (const StickTrack &track : {lost, typed}) {
+        std::multiset<std::string> was;
+        std::multiset<std::string> is;
+        for (const rig::CueEntry &cue : before.at(track.name)) {
+            was.insert(padOf(cue) + " at " + placeOf(cue));
+        }
+        for (const rig::CueEntry &cue : modernCues(stick, track)) {
+            if (track.name != lost.name || cue.pad != PlayersPad) {
+                is.insert(padOf(cue) + " at " + placeOf(cue));
+            }
+        }
+        for (const std::string &cue : is) {
+            if (!was.count(cue)) {
+                others.push_back(track.name + " has " + cue + " in rekordbox, which it never had there");
+            }
+        }
+        for (const std::string &cue : was) {
+            if (!is.count(cue)) {
+                others.push_back(track.name + " lost " + cue);
+            }
+        }
+    }
+    check.none("only-rekordboxs-own-cues", others);
+
+    const auto engineLosesItsCues = [&] {
+        auto database = djinterop::engine::load_database(pathToUtf8(stick.engine()));
+        auto row = database.track_by_id(lost.engineId);
+        row->set_hot_cues(std::vector<std::optional<djinterop::hot_cue>>(8));
+        row->set_loops(std::vector<std::optional<djinterop::loop>>(8));
+        row->set_main_cue(std::nullopt);
+    };
+    engineLosesItsCues();
+    lookAgain(stick, 0);
+    restoreEverything(stick);
+    const std::vector<EngineCue> engineNow = engineCues(stick, lost);
+    Problems engine;
+    for (const std::string &cue : engineCuesMissing(engineBefore, engineNow)) {
+        engine.push_back("Engine had " + cue);
+    }
+    for (const std::string &cue : engineCuesMissing(engineNow, engineBefore)) {
+        engine.push_back("Engine has " + cue);
+    }
+    check.none("engines-cues-back", engine);
+
+    // A second backup and restore, of the stick as it is and after both
+    // libraries lost B07's cues: to the byte in rekordbox, to the sample
+    // in Engine.
+    const auto everyCue = [&] {
+        std::set<std::string> out;
+        for (const StickTrack &track : {lost, typed}) {
+            for (const rig::CueEntry &cue : modernCues(stick, track)) {
+                out.insert(track.name + " " + padOf(cue) + " at " + placeOf(cue) + ", " + wordsOf(cue));
+            }
+            for (const EngineCue &cue : engineCues(stick, track)) {
+                out.insert(track.name + " Engine " + cue.what + " " + std::to_string(cue.fromMs) + "-" + std::to_string(cue.toMs));
+            }
+        }
+        return out;
+    };
+    const std::set<std::string> first = everyCue();
+    Problems second;
+    const auto compare = [&](const std::string &when) {
+        const std::set<std::string> is = everyCue();
+        std::set_difference(first.begin(), first.end(), is.begin(), is.end(), std::back_inserter(second));
+        for (const std::string &cue : is) {
+            if (!first.count(cue)) {
+                second.push_back(when + ": new is " + cue);
+            }
+        }
+    };
+    lookAgain(stick, 0);
+    backUpMetadata(stick, QStringLiteral("ONE"));
+    restoreEverything(stick, false);
+    compare("as it is");
+    setRekordboxCues(stick, lost, {});
+    engineLosesItsCues();
+    lookAgain(stick, 0);
+    restoreEverything(stick);
+    compare("after a loss");
+    check.none("second-time-changes-nothing", second);
 }
 
 // Two copies of one track. Clean Up brings the cues of the removed one to
@@ -2578,7 +2754,8 @@ int run(const std::string &id, const fs::path &fixture)
             damagedEngineCues(check, fixture);
         };
     } else if (id == "A10") {
-        names = {"names-and-colours-back", "a-name-typed-since-stays", "no-name-the-player-made-up",
+        names = {"names-and-colours-back", "a-name-typed-since-stays", "no-name-the-player-made-up", "only-rekordboxs-own-cues",
+                 "engines-cues-back", "second-time-changes-nothing",
                  "cleanup-keeps-names", "duplicate-copies-keep-names"};
         body = [&](Check &check) {
             metadataComesBack(check, fixture);

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/metadata_merge.hpp"
 #include "domain/metadata_restore.hpp"
 
 using seabass::domain::CuePoint;
@@ -759,6 +760,150 @@ int main()
         stick.catalogRows[2].cues = {hotCue(7, 15000.0)};
         assert(!planned({hotCue(7, 15000.0)}).cuesOffered);
         std::cout << "case gone (a library that lost its cue file costs no newer cue elsewhere) OK\n";
+    }
+
+    // ---- case unmarked: a backup of 1.0 costs rekordbox no pad (#280) ------
+    //
+    // It does not say which cues are Engine's alone. Pads 1 and 2 are on
+    // memory cues, as Engine's copies of them would be.
+    {
+        const auto memoryCue = [](double ms) {
+            CuePoint cue;
+            cue.kind = CuePoint::Kind::Memory;
+            cue.positionMs = ms;
+            return cue;
+        };
+        const std::vector<CuePoint> memory = {memoryCue(60000.0), memoryCue(90000.0)};
+        const std::vector<CuePoint> pads = {hotCue(1, 60000.0), hotCue(2, 90000.0), hotCue(3, 120000.0)};
+        const auto with = [](std::vector<CuePoint> cues, const std::vector<CuePoint> &more) {
+            cues.insert(cues.end(), more.begin(), more.end());
+            return cues;
+        };
+        Track stored = storedTrack("Unmarked");
+        stored.cues = with(memory, pads);
+        // The pads a restore gives rekordbox; -1: no offer.
+        const auto padsBack = [&](const std::vector<CuePoint> &rekordbox, const std::optional<std::vector<CuePoint>> &engine) {
+            Track stick = stickTrack("Unmarked");
+            stick.cues = with(rekordbox, engine.value_or(std::vector<CuePoint>{}));
+            stick.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "42"}};
+            stick.catalogRows[0].cues = rekordbox;
+            if (engine) {
+                stick.catalogRows.push_back(seabass::domain::CatalogRowRef{"engine", "7"});
+                stick.catalogRows[1].cues = *engine;
+            }
+            const auto offered = planMetadataRestore({stick}, {stored}, StickWrittenLongAgo);
+            if (offered.size() != 1 || !offered[0].cuesOffered) {
+                return -1;
+            }
+            const auto cues = offered[0].cuesFor("rekordbox");
+            return static_cast<int>(std::count_if(cues.begin(), cues.end(),
+                                                  [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Hot; }));
+        };
+        const std::vector<int> back = {padsBack(with(memory, {pads[0], pads[2]}), std::nullopt), padsBack(memory, std::nullopt),
+                                       padsBack(memory, std::vector<CuePoint>{}), padsBack(memory, std::vector<CuePoint>{pads[1]})};
+        for (const int count : back) {
+            std::cout << "  pads back: " << count << "\n";
+        }
+        std::cout.flush();
+        assert((back == std::vector<int>{3, 3, 3, 3})
+               && "rekordbox alone lost pad 2; all pads; beside an empty Engine; Engine kept pad 2");
+        // A mark from elsewhere takes no pad that rekordbox has here.
+        stored.engineCues = {stored.cues[3]};
+        stored.cues.erase(stored.cues.begin() + 3);
+        assert(padsBack(with(memory, {pads[0], pads[1]}), std::nullopt) == 3);
+        std::cout << "case unmarked (a backup of 1.0 costs rekordbox no pad) OK\n";
+    }
+
+    // ---- case own: rekordbox's newer pad is not for Engine's lost ones (#280)
+    {
+        CuePoint memory;
+        memory.kind = CuePoint::Kind::Memory;
+        memory.positionMs = 60000.0;
+        CuePoint mainCue = memory;
+        mainCue.positionMs = 150000.0;
+        const CuePoint copy = hotCue(2, 60000.0);
+        const auto onStick = [&](const std::vector<CuePoint> &rekordbox, const std::vector<CuePoint> &engine) {
+            Track stick = stickTrack("Own");
+            stick.cues = rekordbox;
+            for (const CuePoint &cue : engine) {
+                if (!seabass::domain::everyCueIn({cue}, rekordbox, 10.0)
+                    && std::none_of(rekordbox.begin(), rekordbox.end(), [&](const CuePoint &other) {
+                           return cue.kind == CuePoint::Kind::Hot && other.kind == cue.kind && other.hotCueNumber == cue.hotCueNumber;
+                       })) {
+                    stick.cues.push_back(cue);
+                }
+            }
+            stick.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "42"}, seabass::domain::CatalogRowRef{"engine", "7"}};
+            stick.catalogRows[0].cues = rekordbox;
+            stick.catalogRows[1].cues = engine;
+            return stick;
+        };
+        // The backup as Metadata Backup makes it of a stick.
+        const auto backupOf = [&](const Track &stick) {
+            Track stored = storedTrack("Own");
+            const auto split = seabass::domain::splitCues(stick, {}, {});
+            stored.cues = split.cues;
+            stored.engineCues = split.engine;
+            return stored;
+        };
+        const auto writes = [](const MetadataRestoreProposal &proposal, std::size_t row) {
+            return proposal.cuesOffered && proposal.cuesGoTo(proposal.stickTrack.catalogRows[row], false);
+        };
+        const Track stored = backupOf(onStick({hotCue(1, 20000.0), memory}, {hotCue(1, 20000.0), copy, mainCue}));
+        for (const std::int64_t written : {StickWrittenLongAgo, StickWrittenRecently}) {
+            const Track now = onStick({hotCue(1, 20000.0), memory, hotCue(5, 80000.0)}, {});
+            for (const auto &proposal : planMetadataRestore({now}, {stored}, written)) {
+                std::cout << "  rekordbox written: " << writes(proposal, 0) << std::endl;
+                assert(!writes(proposal, 0) && "pad 5 would be gone");
+            }
+        }
+        std::cout << "case own (rekordbox's newer pad stays) OK\n";
+
+        // ---- case asks: rekordbox and Engine differ on a pad (#282) ------
+        using Answer = MetadataRestoreProposal::PadAnswer;
+        const auto padAt = [](const std::vector<CuePoint> &cues, int pad) {
+            for (const CuePoint &cue : cues) {
+                if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad) {
+                    return cue.positionMs;
+                }
+            }
+            return -1.0;
+        };
+        const auto asks = [&](const Track &stick, const Track &backup, const char *what) {
+            auto plan = planMetadataRestore({stick}, {backup}, StickWrittenLongAgo);
+            std::cout << "  " << what << std::endl;
+            assert(plan.size() == 1 && plan[0].cuesOffered && plan[0].padsOpen() && plan[0].padsThatDiffer().size() == 1);
+            for (std::size_t row = 0; row < stick.catalogRows.size(); ++row) {
+                assert(!writes(plan[0], row) && "nothing without an answer");
+            }
+            assert(!plan[0].metadataGoes(false));
+            return plan[0];
+        };
+        // The backup knows both places; the stick lost rekordbox's cues, or
+        // Engine's, or both.
+        const std::vector<CuePoint> rekordbox = {hotCue(1, 20000.0), hotCue(3, 60000.0), memory};
+        const std::vector<CuePoint> engine = {hotCue(1, 20000.0), hotCue(3, 90000.0)};
+        const Track both = backupOf(onStick(rekordbox, engine));
+        assert(both.engineCues.size() == 1 && padAt(both.cues, 3) == 60000.0);
+        for (const Track &stick : {onStick({}, engine), onStick({hotCue(1, 20000.0), memory}, {}), onStick({}, {})}) {
+            auto proposal = asks(stick, both, "both places known");
+            proposal.answer = Answer::Rekordbox;
+            assert(writes(proposal, 0) && padAt(proposal.cuesFor("rekordbox"), 3) == 60000.0
+                   && padAt(proposal.cuesFor("engine"), 3) == 60000.0);
+            proposal.answer = Answer::Engine;
+            assert(writes(proposal, 0) && padAt(proposal.cuesFor("rekordbox"), 3) == 90000.0
+                   && padAt(proposal.cuesFor("engine"), 3) == 90000.0);
+            assert(padAt(proposal.cuesFor("rekordbox"), 1) == 20000.0 && "the other pads as they were");
+        }
+        // Engine moved its pad after the backup, or an older backup.
+        asks(onStick({hotCue(1, 20000.0), memory}, engine), backupOf(onStick(rekordbox, rekordbox)), "moved since");
+        // The same place everywhere: no question.
+        {
+            const auto plan = planMetadataRestore({onStick({memory}, {hotCue(3, 60000.0)})},
+                                                  {backupOf(onStick(rekordbox, rekordbox))}, StickWrittenLongAgo);
+            assert(plan.size() == 1 && !plan[0].padsOpen() && writes(plan[0], 0));
+        }
+        std::cout << "case asks (pads that differ wait for an answer) OK\n";
     }
 
     // ---- case looks: a cue still there keeps its name and colour (#281) ---
