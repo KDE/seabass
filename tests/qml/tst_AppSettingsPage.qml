@@ -749,8 +749,8 @@ TestCase {
     Component { id: homeComponent; Item {} }
     Component { id: spyComponent; SignalSpy {} }
 
-    function pushed() {
-        const stack = createTemporaryObject(stackComponent, testCase);
+    function pushed(parent = testCase) {
+        const stack = createTemporaryObject(stackComponent, parent);
         stack.push(homeComponent);
         const page = stack.push(pageComponent);
         tryCompare(stack, "busy", false);
@@ -973,23 +973,41 @@ TestCase {
         settings.exactMatchSeconds = 2;
     }
 
-    // And it is asked about: on Escape, and for the header's buttons.
+    // And it is asked about: on Escape, and for the header's buttons. In an
+    // ApplicationWindow, as in the app: in a plain window, which the other
+    // cases have, Qt 6.8 does not give the field its focus back when the
+    // dialog closes.
+    Component {
+        id: appWindowComponent
+        ApplicationWindow {
+            readonly property alias keys: windowKeys
+            width: 900
+            height: 700
+            visible: true
+            // Keys go to the window of the item this is in.
+            Item { TestEvent { id: windowKeys } }
+        }
+    }
     function test_leaving_asks_about_a_number_being_typed_data() {
         return [{tag: "Escape"}, {tag: "header button"}];
     }
     function test_leaving_asks_about_a_number_being_typed(data) {
         settings.compareAudioSeconds = 10;
         settings.exactMatchSeconds = 2;
-        const s = pushed();
+        const win = createTemporaryObject(appWindowComponent, null);
+        win.requestActivate();
+        tryCompare(win, "active", true);
+        const s = pushed(win.contentItem);
         show(s.page, "cuesAndGrids");
         const field = findChild(s.page, "exactMatchSpin").contentItem;
         field.forceActiveFocus();
         field.selectAll();
-        keyClick(Qt.Key_4);
-        const typingIn = testCase.Window.window.activeFocusItem;
+        win.keys.keyClick(Qt.Key_4, Qt.NoModifier, -1);
+        const typingIn = win.activeFocusItem;
+        compare(typingIn, field);
         let left = 0;
         if (data.tag === "Escape") {
-            keyClick(Qt.Key_Escape);
+            win.keys.keyClick(Qt.Key_Escape, Qt.NoModifier, -1);
         } else {
             s.page.leaveTo(() => { left += 1; });
         }
@@ -999,12 +1017,15 @@ TestCase {
         compare(left, 0, "not left before the answer");
         dialog.close();
         tryCompare(dialog, "visible", false);
-        compare(testCase.Window.window.activeFocusItem, typingIn, "staying, the field has the focus again");
+        compare(win.activeFocusItem, typingIn, "staying, the field has the focus again");
         s.page.leaveTo(() => { left += 1; });
         tryCompare(dialog, "opened", true);
         findChild(dialog, "discardButton").clicked();
         tryVerify(() => left === 1);
         compare(settings.exactMatchSeconds, 2, "Reset undoes the typed number");
+        win.close();
+        testCase.Window.window.requestActivate();
+        tryCompare(testCase.Window.window, "active", true);
     }
 
     function test_analysis_comes_and_goes_with_experimental_features() {
