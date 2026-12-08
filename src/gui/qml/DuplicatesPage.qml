@@ -571,7 +571,7 @@ Page {
                                 actionButtonText: delegateRoot.kind === "conflict" ? "Use These" : ""
                                 actionButtonTooltip: delegateRoot.kind === "conflict"
                                     ? "Stage copying this copy's cue points onto the other copies; Save writes it" : ""
-                                actionButtonEnabled: modelData.cues.length > 0 && !duplicatesController.busy
+                                actionButtonEnabled: modelData.canGiveCues && !duplicatesController.busy
                                     && !duplicatesController.writing
                                 onActionTriggered: duplicatesController.copyFromTrack(delegateRoot.index, modelData.sourceId)
                                 playbackController: root.playbackController

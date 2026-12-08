@@ -34,6 +34,7 @@
 #include "gui/cover_image_provider.hpp"
 #include "gui/interface_font.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "../fixture_copy.hpp"
 #include "../scratch_path.hpp"
@@ -154,6 +155,22 @@ public:
     // The "Engine Library" path to point a page at, or empty on failure
     // (which the test then fails on, rather than skipping).
     Q_INVOKABLE QString libraryCopy(const QString &fromLibrary) { return copy(fromLibrary, false); }
+    // The one cue of an Engine track: a hot cue on pad 1.
+    Q_INVOKABLE bool setOnlyHotCue(const QString &library, int trackId, double positionMs)
+    {
+        try {
+            seabass::domain::CuePoint cue;
+            cue.kind = seabass::domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 1;
+            cue.positionMs = positionMs;
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter(seabass::pathToUtf8(seabass::gui::pathFromQString(library)))
+                .writeHotCues(std::to_string(trackId), {cue});
+            return true;
+        } catch (const std::exception &e) {
+            qWarning("setOnlyHotCue: %s", e.what());
+            return false;
+        }
+    }
     Q_INVOKABLE QString libraryWithMissingImages(const QString &fromLibrary) { return copy(fromLibrary, true); }
 
     // The same, and then `emptyRows` of the art rows emptied outright, so
