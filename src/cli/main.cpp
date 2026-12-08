@@ -1088,7 +1088,7 @@ std::string describeEngineUpdateEdit(const seabass::domain::EngineUpdateEdit &ed
         {
             const bool toEngine = e.plan.direction == SyncPlan::Direction::ToB;
             return std::string("cues onto ") + (toEngine ? catalogDisplayName("engine") : "rekordbox") + " for "
-                + trackLine(e.plan.match.trackA, root) + ": " + describeCues(e.plan.cuesToApply);
+                + trackLine(e.plan.match.trackA, root) + ": " + describeCues(seabass::domain::copiedCuesOf(e.plan));
         }
     };
     return std::visit(Describe{stickRoot}, edit);
@@ -1530,7 +1530,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         Console::info("Would copy cues to Engine for " + std::to_string(toEngine.size()) + " track(s):");
         for (const auto *plan : toEngine) {
             bool conflict = plan->kind == SyncPlan::Kind::Conflict;
-            Console::info("  \"" + targetOf(*plan)->filename + "\": " + describeCues(plan->cuesToApply) +
+            Console::info("  \"" + targetOf(*plan)->filename + "\": " + describeCues(seabass::domain::copiedCuesOf(*plan)) +
                            (conflict ? "  [differing cues merged; nothing overwritten]" : ""));
         }
     }
@@ -1540,7 +1540,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         Console::info("Would copy cues to rekordbox for " + std::to_string(toRekordbox.size()) + " track(s):");
         for (const auto *plan : toRekordbox) {
             bool conflict = plan->kind == SyncPlan::Kind::Conflict;
-            Console::info("  \"" + targetOf(*plan)->filename + "\": " + describeCues(plan->cuesToApply) +
+            Console::info("  \"" + targetOf(*plan)->filename + "\": " + describeCues(seabass::domain::copiedCuesOf(*plan)) +
                            (conflict ? "  [differing cues merged; nothing overwritten]" : ""));
         }
         Console::warn("rekordbox writing is the least-proven part of Seabass: verify the result in rekordbox");
@@ -1552,7 +1552,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         Console::info("Would copy cues to OneLibrary for " + std::to_string(toOneLibrary.size()) + " track(s):");
         for (const auto *plan : toOneLibrary) {
             bool conflict = plan->kind == SyncPlan::Kind::Conflict;
-            Console::info("  \"" + targetOf(*plan)->filename + "\": " + describeCues(plan->cuesToApply) +
+            Console::info("  \"" + targetOf(*plan)->filename + "\": " + describeCues(seabass::domain::copiedCuesOf(*plan)) +
                            (conflict ? "  [differing cues merged; nothing overwritten]" : ""));
         }
     }
@@ -1664,8 +1664,8 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
             for (const auto *plan : toEngine) {
                 writer.writeHotCues(targetOf(*plan)->sourceId, plan->cuesToApply);
-                engineCuesCopied += plan->cuesToApply.size();
-                engineLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) +
+                engineCuesCopied += seabass::domain::copiedCuesOf(*plan).size();
+                engineLogOpt->record("sync: copied cues (" + describeCues(seabass::domain::copiedCuesOf(*plan)) +
                                   ") from rekordbox track \"" + plan->match.trackA.title +
                                   "\" (id=" + plan->match.trackA.sourceId +
                                   ") to engine track id=" + plan->match.trackB.sourceId);
@@ -1691,8 +1691,8 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 const auto &source =
                     plan->direction == SyncPlan::Direction::ToB ? plan->match.trackA : plan->match.trackB;
                 writer.writeHotCues(target->sourceId, plan->cuesToApply);
-                rekordboxCuesCopied += plan->cuesToApply.size();
-                rekordboxLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) + ") from "
+                rekordboxCuesCopied += seabass::domain::copiedCuesOf(*plan).size();
+                rekordboxLogOpt->record("sync: copied cues (" + describeCues(seabass::domain::copiedCuesOf(*plan)) + ") from "
                                         + source.format + " track \"" + source.title + "\" (id="
                                         + source.sourceId + ") to rekordbox track id=" + target->sourceId);
 
@@ -1728,8 +1728,8 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                     continue;  // OneLibrary resolves a row by path; without one there is nothing to write
                 }
                 writer.writeCuesForPath(target->filePath, plan->cuesToApply);
-                oneLibraryCuesCopied += plan->cuesToApply.size();
-                rekordboxLogOpt->record("sync: copied cues (" + describeCues(plan->cuesToApply) + ") from "
+                oneLibraryCuesCopied += seabass::domain::copiedCuesOf(*plan).size();
+                rekordboxLogOpt->record("sync: copied cues (" + describeCues(seabass::domain::copiedCuesOf(*plan)) + ") from "
                                         + source.format + " track \"" + source.title + "\" (id="
                                         + source.sourceId + ") to onelibrary track \"" + target->filename + "\"");
             }

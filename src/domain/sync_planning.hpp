@@ -130,6 +130,11 @@ struct SyncPlan
     std::vector<CuePoint> cuesLeftOut;
 };
 
+// cuesToApply without the target's own cues in the first second, which
+// only stay (domain::withStartCuesOf): what a row, a summary and the log
+// say is copied.
+std::vector<CuePoint> copiedCuesOf(const SyncPlan &plan);
+
 // "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine has
 // at 1:07.751; Engine's goes back", or empty for none. Both cue planners
 // say the case in these words.
@@ -196,8 +201,9 @@ public:
 //
 // Two kinds of cue never make a pair inconsistent. A cue the preference
 // "Ignore cues at 0:00" ignores (domain::isJunkCue) is left out of every
-// comparison and every write, so it neither travels nor survives the
-// other side's cues being written over its track. And a memory cue no
+// comparison and never copied, and stays where it is when the other
+// side's cues are written onto its track. Only where that write has a real
+// cue for its pad is it compared after all, and the DJ asked. And a memory cue no
 // Engine pad is free for, or that Engine cannot hold as its main cue
 // (domain::engineCanHoldMemoryCue), is never something Engine lacks.
 // Either way a sync comes back clean after one save; before this, a

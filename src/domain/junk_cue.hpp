@@ -79,6 +79,22 @@ bool isJunkCue(const CuePoint &cue);
 // put back exactly what Library Health had just taken off.
 std::vector<CuePoint> withoutJunkCues(const std::vector<CuePoint> &cues);
 
+// The junk at a place in the track: cues in the first second, which the
+// preference leaves out. A "no cue set" sentinel before the start is not
+// among them. Left out of a comparison is not off the track: a sync keeps
+// the ones the track it writes has.
+std::vector<CuePoint> startCuesOf(const std::vector<CuePoint> &cues);
+
+// `written`, the cues a sync puts on a track, with that track's own start
+// cues (`target`, as scanned) in it. One `compared` holds was part of the
+// comparison, which decided about it. One on a pad `written` has a hot
+// cue or loop on is not kept, and goes into `replaced`; a loop leaves it
+// where the track holds both on one pad, as Engine does. Engine has one
+// cue point (`engine`): a start cue there stays, for any in `written`.
+std::vector<CuePoint> withStartCuesOf(const std::vector<CuePoint> &target, const std::vector<CuePoint> &compared,
+                                      std::vector<CuePoint> written, bool engine,
+                                      std::vector<CuePoint> *replaced = nullptr);
+
 // rekordbox's export puts a hot cue at 0:00 on almost every track
 // (Sebastian, 2026-10-10: "Yet again, I saw rekordbox putting a 0:00 cue
 // on almost every track"). Where Engine holds a real cue on that pad, the

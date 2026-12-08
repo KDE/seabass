@@ -4,7 +4,10 @@
 
 #include "domain/engine_cue_translation.hpp"
 
+#include "domain/junk_cue.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 
@@ -34,10 +37,14 @@ bool padIsValid(int pad)
 }  // namespace
 
 EngineCueTranslation translateCuesForEngine(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &existing,
-                                            double toleranceMs, double shiftMs)
+                                            double toleranceMs, double shiftMs, const std::vector<int> &takenPads)
 {
     EngineCueTranslation result;
     bool padTaken[EngineHotCuePads + 1] = {};
+    // Taken for a cue; Engine keeps a pad's loop beside its cue.
+    const auto freeFor = [&](const CuePoint &cue, int pad) {
+        return !padTaken[pad] && (cue.isLoop || std::find(takenPads.begin(), takenPads.end(), pad) == takenPads.end());
+    };
 
     // Hot cues and hot loops keep their pads.
     for (const CuePoint &cue : cues) {
@@ -69,31 +76,13 @@ EngineCueTranslation translateCuesForEngine(const std::vector<CuePoint> &cues, c
         }
     }
 
-    for (const CuePoint &cue : memory) {
-        // Already on a pad: one of the hot cues sits here.
-        const bool onAPad = std::any_of(result.cues.begin(), result.cues.end(), [&](const CuePoint &hot) {
+    // Already on a pad: one of the hot cues sits here.
+    const auto onAPad = [&](const CuePoint &cue) {
+        return std::any_of(result.cues.begin(), result.cues.end(), [&](const CuePoint &hot) {
             return isHot(hot) && samePlace(hot, cue, toleranceMs);
         });
-        if (onAPad) {
-            continue;
-        }
-        int pad = 0;
-        // The pad Engine already holds this cue on, when it is still free.
-        for (const CuePoint &had : existing) {
-            if (isHot(had) && padIsValid(had.hotCueNumber) && !padTaken[had.hotCueNumber] && samePlace(had, cue, toleranceMs)) {
-                pad = had.hotCueNumber;
-                break;
-            }
-        }
-        for (int candidate = 1; pad == 0 && candidate <= EngineHotCuePads; ++candidate) {
-            if (!padTaken[candidate]) {
-                pad = candidate;
-            }
-        }
-        if (pad == 0) {
-            result.leftOut.push_back(cue);
-            continue;
-        }
+    };
+    const auto putOn = [&](const CuePoint &cue, int pad) {
         padTaken[pad] = true;
         CuePoint translated = cue;
         translated.kind = CuePoint::Kind::Hot;
@@ -102,6 +91,74 @@ EngineCueTranslation translateCuesForEngine(const std::vector<CuePoint> &cues, c
             translated.color.clear();
         }
         result.cues.push_back(translated);
+    };
+    const auto hotCues = static_cast<int>(result.cues.size());
+    // With pads taken, the free ones are not the ones the import would
+    // give, and a new cue must not get the pad of one Engine holds: those
+    // keep theirs first, each pad its nearest cue.
+    if (!takenPads.empty()) {
+        const auto ownHotCues = std::to_array(padTaken);  // Engine's cue and loop on one pad both stay
+        for (const CuePoint &had : existing) {
+            if (!isHot(had) || !padIsValid(had.hotCueNumber) || ownHotCues[had.hotCueNumber]
+                || (!had.isLoop && std::find(takenPads.begin(), takenPads.end(), had.hotCueNumber) != takenPads.end())) {
+                continue;
+            }
+            const CuePoint *nearest = nullptr;
+            for (const CuePoint &cue : memory) {
+                if (samePlace(had, cue, toleranceMs) && !onAPad(cue)
+                    && (!nearest || std::abs(cue.positionMs - had.positionMs) < std::abs(nearest->positionMs - had.positionMs))) {
+                    nearest = &cue;
+                }
+            }
+            if (nearest) {
+                putOn(*nearest, had.hotCueNumber);
+            }
+        }
+    }
+
+    // Cues and loops the import has no pad for stay off here too, though a
+    // loop's place beside a taken pad may be free: a track that was in sync
+    // stays so.
+    int importPads = EngineHotCuePads;
+    for (int pad = 1; pad <= EngineHotCuePads; ++pad) {
+        importPads -= std::any_of(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+            return isHot(cue) && cue.hotCueNumber == pad;
+        });
+    }
+    const auto held = static_cast<int>(std::count_if(result.cues.begin(), result.cues.end(), isHot));
+    int wantPads = 0;
+
+    for (const CuePoint &cue : memory) {
+        const bool heldItself = std::any_of(result.cues.begin() + hotCues, result.cues.begin() + held, [&](const CuePoint &hot) {
+            return hot.isLoop == cue.isLoop && hot.positionMs == cue.positionMs;
+        });
+        wantPads += heldItself ? 1 : 0;
+        if (onAPad(cue)) {
+            continue;
+        }
+        if (++wantPads > importPads && !takenPads.empty()) {
+            result.leftOut.push_back(cue);
+            continue;
+        }
+        int pad = 0;
+        // The pad Engine already holds this cue on, when it is still free.
+        for (const CuePoint &had : existing) {
+            if (isHot(had) && padIsValid(had.hotCueNumber) && freeFor(cue, had.hotCueNumber)
+                && samePlace(had, cue, toleranceMs)) {
+                pad = had.hotCueNumber;
+                break;
+            }
+        }
+        for (int candidate = 1; pad == 0 && candidate <= EngineHotCuePads; ++candidate) {
+            if (freeFor(cue, candidate)) {
+                pad = candidate;
+            }
+        }
+        if (pad == 0) {
+            result.leftOut.push_back(cue);
+            continue;
+        }
+        putOn(cue, pad);
     }
 
     // The main cue: Engine's own if it has one, else the earliest memory
@@ -128,8 +185,77 @@ EngineCueTranslation translateCuesForEngine(const std::vector<CuePoint> &cues, c
     return result;
 }
 
+namespace
+{
+
+// Whether Engine's pads at `cues`' memory cues are the ones a sync that
+// left `takenPads` alone put them on. Cues Engine held kept their pads and
+// new ones got the lowest free, so of n memory cues each has one pad, among
+// the first n free ones, in any order. The track as a whole, or not.
+bool onTranslationsPads(const std::vector<CuePoint> &engineCues, const std::vector<CuePoint> &cues, double toleranceMs,
+                        const std::vector<int> &takenPads)
+{
+    const auto ownHotCue = [&](const CuePoint &cue, bool onItsPad) {
+        return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &own) {
+            return isHot(own) && (!onItsPad || own.hotCueNumber == cue.hotCueNumber) && samePlace(own, cue, toleranceMs);
+        });
+    };
+    std::vector<const CuePoint *> memory;
+    for (const CuePoint &cue : cues) {
+        const bool listed = std::any_of(memory.begin(), memory.end(), [&](const CuePoint *have) {
+            return samePlace(*have, cue, toleranceMs);
+        });
+        if (!isHot(cue) && !listed && !ownHotCue(cue, false)) {
+            memory.push_back(&cue);
+        }
+    }
+    const auto count = static_cast<int>(memory.size());
+    for (const CuePoint &cue : engineCues) {
+        if (!isHot(cue) || ownHotCue(cue, true)) {
+            continue;
+        }
+        const auto isFree = [&](int pad) {
+            const bool hotCue = std::any_of(cues.begin(), cues.end(), [&](const CuePoint &own) {
+                return isHot(own) && own.hotCueNumber == pad;
+            });
+            return !hotCue && (cue.isLoop || std::find(takenPads.begin(), takenPads.end(), pad) == takenPads.end());
+        };
+        int rank = 1;
+        for (int pad = 1; pad < cue.hotCueNumber; ++pad) {
+            rank += isFree(pad) ? 1 : 0;
+        }
+        const bool amongTheFirst = isFree(cue.hotCueNumber) && rank <= count;
+        const bool atAMemoryCue = std::any_of(cues.begin(), cues.end(), [&](const CuePoint &own) {
+            return !isHot(own) && samePlace(own, cue, toleranceMs);
+        });
+        if (!atAMemoryCue) {
+            // A hot cue of Engine's own on one of their pads: no sync left
+            // the track like this.
+            if (amongTheFirst) {
+                return false;
+            }
+            continue;
+        }
+        auto nearest = memory.end();
+        for (auto it = memory.begin(); it != memory.end(); ++it) {
+            if (samePlace(**it, cue, toleranceMs)
+                && (nearest == memory.end()
+                    || std::abs((*it)->positionMs - cue.positionMs) < std::abs((*nearest)->positionMs - cue.positionMs))) {
+                nearest = it;
+            }
+        }
+        if (nearest == memory.end() || !amongTheFirst) {
+            return false;
+        }
+        memory.erase(nearest);
+    }
+    return true;
+}
+
+}  // namespace
+
 CuesFromEngine cuesFromEngine(const std::vector<CuePoint> &engineCues, const std::vector<CuePoint> &cues,
-                              double toleranceMs)
+                              double toleranceMs, const std::vector<int> &takenPads)
 {
     CuesFromEngine result;
     // The pads Engine DJ's own import gives the memory cues: free pads in
@@ -155,7 +281,9 @@ CuesFromEngine cuesFromEngine(const std::vector<CuePoint> &engineCues, const std
         const bool isOwnHotCue = std::any_of(cues.begin(), cues.end(), [&](const CuePoint &own) {
             return isHot(own) && own.hotCueNumber == cue.hotCueNumber && samePlace(own, cue, toleranceMs);
         });
-        if (isOwnHotCue) {
+        // One in the first second is only here to be compared with the
+        // other side's hot cue on its pad (SyncPlanner::plan).
+        if (isOwnHotCue || isJunkCue(cue)) {
             result.hotCues.push_back(cue);
             continue;
         }
@@ -191,6 +319,9 @@ CuesFromEngine cuesFromEngine(const std::vector<CuePoint> &engineCues, const std
         if (cue.isLoop && std::abs(cue.loopEndMs - translationOf->loopEndMs) >= toleranceMs) {
             result.loopEnds.push_back({cue, *translationOf});
         }
+    }
+    if (!result.uncertain.empty() && !takenPads.empty() && onTranslationsPads(engineCues, cues, toleranceMs, takenPads)) {
+        result.uncertain.clear();
     }
     return result;
 }

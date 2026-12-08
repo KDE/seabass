@@ -107,7 +107,7 @@ QString SyncPlanChange::id() const
 QString SyncPlanChange::description() const
 {
     return QStringLiteral("Copy %1 from %2 \"%3\" to %4")
-        .arg(describeCues(m_plan.cuesToApply), formatLabel(source().format), QString::fromStdString(source().title),
+        .arg(describeCues(domain::copiedCuesOf(m_plan)), formatLabel(source().format), QString::fromStdString(source().title),
              formatLabel(target().format));
 }
 
@@ -242,7 +242,7 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         writer.oneLibrary->writeCuesForPath(tgt.filePath, m_plan.cuesToApply);
     }
     writer.session.noteItemApplied();
-    ctx.log().record("sync: copied cues (" + describeCues(m_plan.cuesToApply).toStdString() + ") from " + src.format
+    ctx.log().record("sync: copied cues (" + describeCues(domain::copiedCuesOf(m_plan)).toStdString() + ") from " + src.format
                      + " track \"" + src.title + "\" (id=" + src.sourceId + ") to " + targetFormat + " track id="
                      + tgt.sourceId);
     return ChangeOutcome::success();
