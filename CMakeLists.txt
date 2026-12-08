@@ -2958,6 +2958,19 @@ if(TARGET seabass_edit)
             ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
     endif()
 
+    # Which controls style and platform theme a Linux desktop gets, and the
+    # font sizes: pure choices, so checked on every platform.
+    add_executable(linux_desktop_test
+        src/gui/linux_desktop.cpp
+        tests/linux_desktop_test.cpp
+    )
+    target_include_directories(linux_desktop_test PRIVATE src)
+    target_link_libraries(linux_desktop_test PRIVATE Qt6::Core)
+    if(TARGET Qt6::DBus)
+        target_link_libraries(linux_desktop_test PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME linux_desktop_test COMMAND linux_desktop_test)
+
     # The Windows controls' colour scheme: the choice is pure and checked
     # on every platform; the styleHints() call only exists on Windows.
     add_executable(style_color_scheme_test

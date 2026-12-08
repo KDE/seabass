@@ -26,8 +26,8 @@ namespace seabass::gui
 // (Material was tried there and accepted the overrides too, but it
 // hardcodes its own type scale -- 16pt controls beside 14pt labels
 // against a 13pt system font -- which no other platform sees.)
-// Linux keeps its KDE-driven auto-selection, except inside an AppImage,
-// which cannot load Plasma's plugins and so asks for org.kde.desktop itself.
+// Linux keeps its KDE-driven auto-selection on Plasma and takes SeabassStyle
+// on every other desktop: see linuxControlsStyle() in gui/linux_desktop.hpp.
 //
 // An explicit QT_QUICK_CONTROLS_STYLE always wins, so a developer, and
 // ctest, can still pin a style deliberately.
@@ -43,9 +43,8 @@ void applyDefaultControlsStyle();
 // under `styleName`, the resolved Qt Quick Controls style, and nothing of
 // the app's reaches that palette unless the app puts it there.
 //
-// Basic and Fusion: the styles a Linux desktop other than Plasma gives
-// this app (Fusion when nothing is asked for, Basic where a style is
-// pinned). Their palette is Basic's fixed light one or the platform's,
+// Basic and Fusion: the styles Qt gives this app where nothing better is
+// asked for. Their palette is Basic's fixed light one or the platform's,
 // which is Qt's light one anywhere but Plasma, whatever Theme paints.
 // Not KDE's style (its ink is KDE's colour scheme, which
 // applyAppColorScheme() makes Kelp), not Material (Material.theme, set

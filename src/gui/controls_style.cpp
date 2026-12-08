@@ -4,6 +4,8 @@
 
 #include "gui/controls_style.hpp"
 
+#include "gui/linux_desktop.hpp"
+
 // QByteArray explicitly, not transitively: qputenv() takes a
 // QByteArrayView for its value, and nothing in <QtGlobal> provides the
 // conversion from a string literal. This compiled in main.cpp only
@@ -29,8 +31,7 @@ void applyDefaultControlsStyle()
     qputenv("QT_QUICK_CONTROLS_STYLE", "FluentWinUI3");
 #elif defined(Q_OS_MACOS)
     // Basic, whose controls take the app's own font and the palette
-    // ThemePalette gives them -- the same deal a Linux desktop that is
-    // not Plasma gets, and the reason styleInksFromPalette() lists it.
+    // ThemePalette gives them, the reason styleInksFromPalette() lists it.
     //
     // Material was here first, because the native macOS style refuses
     // this app's background and contentItem overrides. Material accepts
@@ -55,16 +56,12 @@ void applyDefaultControlsStyle()
     qputenv("QT_QUICK_CONTROLS_STYLE", "SeabassStyle");
     qputenv("QT_QUICK_CONTROLS_FALLBACK_STYLE", "Basic");
 #elif defined(Q_OS_LINUX)
-    // Inside an AppImage, KDE's desktop style, as on a Plasma desktop.
-    // Installed normally, the app gets org.kde.desktop from Plasma's
-    // platform theme and nothing needs setting. An AppImage carries its own
-    // Qt, which cannot load the system's Plasma plugins, so the same app
-    // would otherwise come up in Qt's plain Basic style -- on Plasma
-    // included. The AppImage bundles qqc2-desktop-style and Breeze (see
-    // craft-blueprint/qt-apps/seabass/seabass.py) and asks for them here.
-    // APPIMAGE is set by the AppImage runtime to the image's own path.
-    if (!qEnvironmentVariableIsEmpty("APPIMAGE")) {
-        qputenv("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop");
+    const QByteArray style = linuxControlsStyle(LinuxSession::fromEnvironment());
+    if (!style.isEmpty()) {
+        qputenv("QT_QUICK_CONTROLS_STYLE", style);
+    }
+    if (style == "SeabassStyle") {
+        qputenv("QT_QUICK_CONTROLS_FALLBACK_STYLE", "Basic");
     }
 #endif
 }

@@ -21,6 +21,7 @@
 #include "gui/controls_style.hpp"
 #include "gui/cover_image_provider.hpp"
 #include "gui/interface_font.hpp"
+#include "gui/linux_desktop.hpp"
 #include "gui/seabass_settings.hpp"
 
 namespace
@@ -82,7 +83,7 @@ bool exportMaterialPalette()
     qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#123a52");
     qputenv("QT_QUICK_CONTROLS_MATERIAL_THEME", useSystemTheme ? "System" : "Dark");
 
-    // Deliberately NOT setting QT_QUICK_CONTROLS_STYLE on Linux: tried
+    // Deliberately NOT setting QT_QUICK_CONTROLS_STYLE on Plasma: tried
     // forcing it to "Material" (plus a matching qtquickcontrols2.conf) to
     // fix a separate, narrower issue -- ProgressBar loading KDE's own
     // "org.kde.breeze" style and throwing harmless-but-noisy TypeErrors
@@ -128,6 +129,9 @@ int main(int argc, char **argv)
     // Before anything that could make a QML engine: the collector reads
     // its settings when it is created (gui/qt_workarounds.hpp).
     seabass::gui::keepJsCollectorInOneStep();
+#ifdef Q_OS_LINUX
+    const seabass::gui::SessionStyleVariables sessionStyle;
+#endif
     const bool useSystemTheme = exportMaterialPalette();
     QGuiApplication app(argc, argv);
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/SeabassGui/qml/icons/seabass_icon.png")));
@@ -217,6 +221,10 @@ int main(int argc, char **argv)
     // Cover art through the cache on the computer: ArtworkImage.qml.
     seabass::gui::registerCoverImageProvider(engine.get());
     engine->loadFromModule("SeabassGui", "Main");
+#ifdef Q_OS_LINUX
+    // Not for the programs Seabass starts.
+    sessionStyle.restore();
+#endif
 
     int result = app.exec();
 

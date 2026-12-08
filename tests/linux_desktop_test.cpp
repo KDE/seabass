@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Which Qt Quick Controls style and which platform theme Seabass asks for
+// on a Linux desktop.
+
+#include <QByteArray>
+
+#include <cstdlib>
+#include <iostream>
+
+#include "gui/linux_desktop.hpp"
+
+using namespace seabass::gui;
+
+namespace
+{
+
+void check(bool ok, const char *what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << "\n";
+        std::exit(1);
+    }
+}
+
+}  // namespace
+
+int main()
+{
+    // Plasma, as it and others announce themselves.
+    for (const char *name : {"KDE", "kde", "neon:KDE", "KDE:wayland"}) {
+        check(isPlasma({name, {}, false}), name);
+    }
+    for (const char *name : {"GNOME", "ubuntu:GNOME", "XFCE", "X-Cinnamon", "sway", "Hyprland", "NOTKDE"}) {
+        check(!isPlasma({name, {}, false}), name);
+    }
+    check(!isPlasma({{}, {}, false}), "a session that says nothing is not Plasma");
+    check(isPlasma({{}, "true", false}), "KDE_FULL_SESSION decides where XDG_CURRENT_DESKTOP is unset");
+    check(!isPlasma({"GNOME", "true", false}), "and only there");
+
+    // The style: on Plasma exactly what it was, elsewhere SeabassStyle.
+    check(linuxControlsStyle({"KDE", "true", false}).isEmpty(), "Plasma picks its own style");
+    check(linuxControlsStyle({"KDE", "true", true}) == "org.kde.desktop", "an AppImage on Plasma asks for it by name");
+    for (const char *name : {"ubuntu:GNOME", "XFCE", "X-Cinnamon", "sway", ""}) {
+        check(linuxControlsStyle({name, {}, false}) == "SeabassStyle", name);
+        check(linuxControlsStyle({name, {}, true}) == "SeabassStyle", name);
+    }
+
+    // What a program started from Seabass finds: the session's own.
+    qputenv("QT_QPA_PLATFORMTHEME", "gtk2");
+    qunsetenv("QT_QUICK_CONTROLS_STYLE");
+    const SessionStyleVariables session;
+    qputenv("QT_QPA_PLATFORMTHEME", "xdgdesktopportal");
+    qputenv("QT_QUICK_CONTROLS_STYLE", "SeabassStyle");
+    session.restore();
+    check(qgetenv("QT_QPA_PLATFORMTHEME") == "gtk2", "a variable that was set is put back");
+    check(!qEnvironmentVariableIsSet("QT_QUICK_CONTROLS_STYLE"), "one that was not is unset again");
+
+    std::cout << "linux_desktop_test: all passed\n";
+    return 0;
+}
