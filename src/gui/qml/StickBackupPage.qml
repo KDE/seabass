@@ -197,10 +197,11 @@ Page {
         severity: SeabassDialog.Question
         closePolicy: Popup.NoAutoClose
         title: "Backup stopped"
-        headline: "The files copied so far are complete. Keep them, and the next backup continues from "
-            + "here, or discard them"
-            + (root.hasBackup ? ", which leaves the previous backup exactly as it was."
-                              : " and remove the partial backup file.")
+        headline: root.hasBackup
+            ? "Keep the new music that was copied, and the next backup continues from here, or discard it. "
+              + "The library in your backup stays as it was either way."
+            : "The files copied so far are complete. Keep them, and the next backup continues from here, "
+              + "or discard them and remove the partial backup file."
         detailText: "Nothing on the stick is affected either way."
         // Said out loud, because nothing else here gets it right.
         // SeabassDialog marks the LAST button when a dialog names no

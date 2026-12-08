@@ -84,6 +84,17 @@ public:
     // see Zip64Writer::forgetLastEntries.
     void forgetLastEntries(std::size_t count);
 
+    // Goes back to an earlier point of this update: what was appended since
+    // is cut off again, and `carried` are entries of the archive as it was
+    // before the update that stay listed after all.
+    struct Mark
+    {
+        std::size_t newEntries = 0;
+        std::uint64_t length = 0;
+    };
+    Mark mark() const { return {m_writer.newEntryCount(), m_archive.size()}; }
+    void returnTo(const Mark &mark, const std::vector<CentralEntry> &carried);
+
     // Throws ArchiveFormatError if the freshly written archive does not
     // read back correctly; the journal is then left in place on purpose,
     // so the next open rolls the update back.
@@ -93,7 +104,7 @@ public:
     std::uint64_t preLength() const { return m_record.preLength; }
     const std::vector<CentralEntry> &entries() const { return m_writer.entries(); }
     std::size_t carriedEntryCount() const { return m_carriedCount; }
-    std::size_t newEntryCount() const { return m_writer.entries().size() - m_carriedCount; }
+    std::size_t newEntryCount() const { return m_writer.newEntryCount(); }
     bool begun() const { return m_state == State::Begun; }
 
 private:

@@ -987,11 +987,12 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
             emit actionFeedback(m_errorMessage, true);
             break;
         }
-        setStatusMessage(QStringLiteral("Kept what was copied so far; the next backup continues from here."));
+        setStatusMessage(QStringLiteral("Kept. The next backup continues from here."));
         emit actionFeedback(m_statusMessage, false);
         break;
     case BackupOutcomeStatus::Discarded:
-        setStatusMessage(QStringLiteral("Discarded the interrupted backup."));
+        setStatusMessage(outcome.message.empty() ? QStringLiteral("Discarded the interrupted backup.")
+                                                 : QString::fromStdString(outcome.message));
         emit actionFeedback(m_statusMessage, false);
         break;
     case BackupOutcomeStatus::ConflictAborted:

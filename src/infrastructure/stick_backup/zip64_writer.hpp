@@ -159,6 +159,10 @@ public:
     // exists. Never reaches into carried entries.
     void forgetLastEntries(std::size_t count);
 
+    // More entries that are already in the file, listed like the ones the
+    // writer was given at the start.
+    void carryAlso(const std::vector<CentralEntry> &entries);
+
     // Carried entries followed by every entry added so far (excluding an
     // entry whose sink is still open).
     const std::vector<CentralEntry> &entries() const { return m_entries; }

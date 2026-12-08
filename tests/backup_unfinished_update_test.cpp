@@ -1,0 +1,256 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// An update of a stick backup that does not finish, stopped at every point
+// where it reports progress, so before, in and after every file (#252). The
+// library the backup had is whole in it every time, and only new music and
+// its analysis join it.
+
+#include <sqlite3.h>
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <string>
+
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/compact_stick_backup.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::application;
+using namespace seabass::infrastructure::stick_backup;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failures = 0;
+
+// Every case runs, so a failure says which ones.
+void expect(bool ok, const std::string &what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+    failures += ok ? 0 : 1;
+}
+
+void writeFile(const fs::path &path, const std::string &content)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << content;
+}
+
+std::string readFile(const fs::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void runSql(const fs::path &path, const char *sql)
+{
+    fs::create_directories(path.parent_path());
+    sqlite3 *db = nullptr;
+    int rc = sqlite3_open(seabass::pathToUtf8(path).c_str(), &db);
+    assert(rc == SQLITE_OK);
+    rc = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+    assert(rc == SQLITE_OK);
+    sqlite3_close(db);
+}
+
+BackupManifest manifestOf(const fs::path &archivePath)
+{
+    PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+    const auto reader = Zip64Reader::tryOpen(file);
+    assert(reader);
+    const auto manifest = BackupManifest::parse(reader->readEntryToString(*reader->findEntry(ManifestEntryName)));
+    assert(manifest);
+    return *manifest;
+}
+
+using Files = std::map<std::string, std::string>;
+
+Files filesIn(const fs::path &root)
+{
+    Files files;
+    for (const fs::directory_entry &entry : fs::recursive_directory_iterator(root)) {
+        if (entry.is_regular_file()) {
+            files[seabass::pathToGenericUtf8(fs::relative(entry.path(), root))] = readFile(entry.path());
+        }
+    }
+    return files;
+}
+
+const char *const Anlz = "PIONEER/USBANLZ/P001/0001/";
+const char *const NewAnlz = "PIONEER/USBANLZ/P002/0002/";
+
+struct Fixture
+{
+    fs::path root = seabass::testing::scratchRoot() / "backup-unfinished-update";
+    fs::path stick = root / "stick";
+    fs::path archive = root / "backups" / "STICK.zip";
+    BackupStickOptions options;
+
+    Fixture()
+    {
+        fs::remove_all(root);
+        writeFile(stick / "Contents" / "a.mp3", std::string(9'000, 'a'));
+        writeFile(stick / "Contents" / "gone.mp3", std::string(8'000, 'g'));
+        writeFile(stick / "Contents" / "Name.mp3", std::string(7'000, 'n'));
+        writeFile(stick / "Contents" / "was a folder" / "x.mp3", "x");
+        writeFile(stick / "Contents" / "was a file", "y");
+        writeFile(stick / Anlz / "ANLZ0000.DAT", std::string(600, 'd'));
+        writeFile(stick / Anlz / "ANLZ0000.EXT", std::string(700, 'e'));
+        writeFile(stick / "PIONEER" / "rekordbox" / "export.pdb", std::string(4'096, 'p'));
+        runSql(stick / "Engine Library" / "Database2" / "m.db", "CREATE TABLE T(x); INSERT INTO T VALUES(1);");
+        options.stickRoot = stick;
+        options.archivePath = archive;
+        options.stickIdentifier = "uuid-STICK";
+        options.stickLabel = "STICK";
+        options.chunkSize = 2'000;
+    }
+    ~Fixture()
+    {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    void backUp() { assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete); }
+    // A day of rekordbox and Engine DJ: new, retagged and deleted music,
+    // and both libraries changed.
+    void change()
+    {
+        writeFile(stick / "Contents" / "a.mp3", std::string(9'500, 'A'));
+        fs::remove(stick / "Contents" / "gone.mp3");
+        fs::rename(stick / "Contents" / "Name.mp3", stick / "Contents" / "between");
+        fs::rename(stick / "Contents" / "between", stick / "Contents" / "name.mp3");
+        fs::remove_all(stick / "Contents" / "was a folder");
+        writeFile(stick / "Contents" / "was a folder", "a file now");
+        fs::remove(stick / "Contents" / "was a file");
+        writeFile(stick / "Contents" / "was a file" / "z.mp3", "z");
+        writeFile(stick / "Contents" / "new1.mp3", std::string(5'000, '1'));
+        writeFile(stick / "music" / "new2.mp3", std::string(5'000, '2'));
+        writeFile(stick / Anlz / "ANLZ0000.DAT", std::string(610, 'D'));
+        writeFile(stick / Anlz / "ANLZ0000.EXT", std::string(710, 'E'));
+        writeFile(stick / Anlz / "ANLZ0000.2EX", std::string(810, '2'));
+        writeFile(stick / NewAnlz / "ANLZ0000.DAT", std::string(620, 'n'));
+        writeFile(stick / "PIONEER" / "rekordbox" / "export.pdb", std::string(8'192, 'P'));
+        writeFile(stick / "PIONEER" / "rekordbox" / "exportExt.pdb", std::string(4'096, 'X'));
+        runSql(stick / "Engine Library" / "Database2" / "m.db",
+               "CREATE TABLE U(x); INSERT INTO U VALUES(zeroblob(9000));");
+    }
+    Files restored() const
+    {
+        const fs::path target = root / "restored";
+        fs::remove_all(target);
+        fs::create_directories(target);
+        RestoreOptions restore;
+        restore.archivePath = archive;
+        restore.targetRoot = target;
+        const RestoreSummary summary = RestoreStickBackup::execute(restore);
+        return summary.status == RestoreSummary::Status::Restored ? filesIn(target) : Files{};
+    }
+};
+
+bool isNew(const std::string &path)
+{
+    return path == "Contents/new1.mp3" || path == "music/new2.mp3" || path == std::string(NewAnlz) + "ANLZ0000.DAT";
+}
+
+// The old library, every byte of it, and nothing beside it but new music and
+// its analysis. How many of those, or -1.
+int oldLibraryAndNewFiles(const Files &restored, const Files &old, const Files &now)
+{
+    int added = 0;
+    for (const auto &[path, content] : old) {
+        const auto it = restored.find(path);
+        if (it == restored.end() || it->second != content) {
+            return -1;
+        }
+    }
+    for (const auto &[path, content] : restored) {
+        if (old.count(path) != 0) {
+            continue;
+        }
+        if (!isNew(path) || now.at(path) != content) {
+            return -1;
+        }
+        ++added;
+    }
+    return added;
+}
+
+void cancelAndKeep()
+{
+    bool finished = false;
+    int most = 0;
+    for (int at = 1; !finished; ++at) {
+        Fixture f;
+        f.backUp();
+        const Files old = filesIn(f.stick);
+        const std::string before = readFile(f.archive);
+        f.change();
+        const Files now = filesIn(f.stick);
+        int reports = 0;
+        CancellationToken cancel;
+        f.options.cancel = cancel;
+        f.options.onProgress = [&](const BackupProgress &progress) {
+            if (progress.phase != BackupProgress::Phase::Scanning && ++reports == at) {
+                cancel.cancel();
+            }
+        };
+        BackupStickOutcome outcome = BackupStick::execute(f.options);
+        if (!outcome.pending) {
+            assert(outcome.status == BackupOutcomeStatus::Complete);
+            finished = true;
+            expect(f.restored() == now, "not cancelled any more: the backup is the stick");
+            break;
+        }
+        const BackupStickOutcome kept = outcome.pending->keep();
+        outcome.pending.reset();
+        const std::string what = "cancelled at report " + std::to_string(at) + " and kept: ";
+        const int added = oldLibraryAndNewFiles(f.restored(), old, now);
+        most = std::max(most, added);
+        expect(added >= 0, what + "the old library is whole in it");
+        if (added == 0) {
+            expect(kept.status == BackupOutcomeStatus::Discarded && readFile(f.archive) == before,
+                   what + "with nothing new, the backup is as it was");
+        } else {
+            expect(kept.status == BackupOutcomeStatus::KeptPartial && manifestOf(f.archive).status != BackupStatus::Complete,
+                   what + "not recorded as complete");
+        }
+        expect(BackupStick::verify(f.archive, CancellationToken::none()).ok, what + "it verifies");
+        CompactStickBackupOptions compact;
+        compact.archivePath = f.archive;
+        const CompactionOutcome compacted = CompactStickBackup::execute(compact);
+        expect((compacted.status == CompactionOutcome::Status::Compacted
+                || compacted.status == CompactionOutcome::Status::NothingToReclaim)
+                   && oldLibraryAndNewFiles(f.restored(), old, now) == added,
+               what + "Compact keeps it all");
+        // The next run, not stopped.
+        f.options.cancel = CancellationToken();
+        f.options.onProgress = {};
+        const BackupStickOutcome next = BackupStick::execute(f.options);
+        expect(next.status == BackupOutcomeStatus::Complete && manifestOf(f.archive).status == BackupStatus::Complete
+                   && f.restored() == now,
+               what + "the next run completes it");
+    }
+    expect(most == 3, "cancelled late and kept: all new music and its analysis is in it");
+}
+
+}  // namespace
+
+int main()
+{
+    cancelAndKeep();
+    if (failures > 0) {
+        return 1;
+    }
+    std::cout << "backup_unfinished_update_test: ok\n";
+    return 0;
+}

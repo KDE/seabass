@@ -115,7 +115,7 @@ struct Fixture
     {
         BackupStickOptions run = options();
         run.onProgress = [cancel = run.cancel](const BackupProgress &progress) mutable {
-            if (progress.phase == BackupProgress::Phase::Reading && progress.bytesDone > 250'000) {
+            if (progress.phase == BackupProgress::Phase::Reading && progress.bytesDone > 350'000) {
                 cancel.cancel();
             }
         };

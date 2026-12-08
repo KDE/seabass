@@ -226,7 +226,14 @@ struct OpenedArchive
                     archiveOpenedForTesting();
                 }
                 const fs::path journalPath = BackupStick::journalPathFor(options.archivePath);
-                if (fs::exists(journalPath, ec) && !Zip64Reader::tryOpen(*archive)) {
+                const auto opensFromItsEnd = [this] {
+                    try {
+                        return Zip64Reader::tryOpen(*archive).has_value();
+                    } catch (const ArchiveIoError &) {
+                        return false;  // Keep or Discard made it shorter since
+                    }
+                };
+                if (fs::exists(journalPath, ec) && !opensFromItsEnd()) {
                     const JournalState state = journal::read(PosixArchiveFile(journalPath, PosixArchiveFile::OpenMode::ReadOnly));
                     unfinished = state.kind == JournalState::Kind::Valid;
                     if (unfinished && !options.archiveHeldByCaller && isLocked(journal::lockPathFor(options.archivePath))) {
@@ -312,7 +319,12 @@ struct RunPlan
 {
     TreeWalk walk;
     DiffResult diff;
-    std::vector<const TreeEntry *> filesToRead;      // added + changed, minus DB-set members, sorted
+    // Added + changed, minus DB-set members. First the new files that can
+    // join the library as the backup has it without changing it, then the
+    // rest, the catalogs last.
+    std::vector<const TreeEntry *> filesToRead;
+    std::size_t independentFiles = 0;  // how many of filesToRead come first
+    std::vector<const TreeEntry *> independentDirectories;  // added, the same way
     std::vector<const TreeEntry *> directoriesToAdd;
     std::vector<const TreeEntry *> carried;          // unchanged, including carried DB sets
     std::vector<std::string> dbSetsToCapture;        // main-file relative paths
@@ -324,6 +336,67 @@ struct RunPlan
     bool cancelled = false;
     // The stick, or what its backup would be compared with, is not known.
     bool stickNotRead = false;
+};
+
+// Two names FAT may take for one get the same key. So may others, which
+// only moves them to the end of a run.
+std::string sameNameKey(std::string_view path)
+{
+    std::string key;
+    for (const char c : path) {
+        if (static_cast<unsigned char>(c) < 0x80) {
+            key.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+        }
+    }
+    return key;
+}
+
+// New on the stick, and no part of the library the backup already has: music,
+// and the analysis of new tracks. Kept from an update that did not finish
+// (PendingBackup::Impl::keepOldLibrary), where everything else waits for a
+// run that does.
+class IndependentFiles
+{
+public:
+    explicit IndependentFiles(const DiffResult &diff, const OpenedArchive &opened) : m_opened(opened)
+    {
+        for (const std::string &path : diff.removed) {
+            m_removed.insert(sameNameKey(path));
+        }
+        for (const TreeEntry *entry : diff.added) {
+            m_added.insert(entry->relativePath);
+        }
+    }
+    bool operator()(const TreeEntry &entry) const
+    {
+        const std::string &path = entry.relativePath;
+        if (m_added.count(path) == 0 || path.starts_with("PIONEER/rekordbox/") || path.starts_with("Seabass/")
+            || engine::dbSetMainFile(seabass::pathFromUtf8(path).filename())) {
+            return false;
+        }
+        // Renamed in upper and lower case only: the old name stays for now,
+        // and a restore to FAT cannot have both. Nor below such a folder, or
+        // below one that was a file.
+        if (m_removed.count(sameNameKey(path)) != 0) {
+            return false;
+        }
+        for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {
+            const std::string parent = path.substr(0, slash);
+            const auto old = m_opened.rowsByPath.find(parent);
+            if (m_removed.count(sameNameKey(parent)) != 0
+                || (old != m_opened.rowsByPath.end() && old->second->kind == ManifestRow::Kind::File)) {
+                return false;
+            }
+        }
+        // The files of one track's analysis belong together.
+        const std::string folder = path.substr(0, path.rfind('/') == std::string::npos ? 0 : path.rfind('/'));
+        return !path.starts_with("PIONEER/USBANLZ/") || m_opened.rowsByPath.count(folder) == 0;
+    }
+
+private:
+    const OpenedArchive &m_opened;
+    std::set<std::string> m_removed;
+    std::set<std::string> m_added;
 };
 
 RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
@@ -486,8 +559,25 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         }
     }
     auto byPath = [](const TreeEntry *a, const TreeEntry *b) { return a->relativePath < b->relativePath; };
-    std::sort(plan.filesToRead.begin(), plan.filesToRead.end(), byPath);
+    const IndependentFiles independent(plan.diff, opened);
+    std::map<const TreeEntry *, int> rank;
+    for (const TreeEntry *file : plan.filesToRead) {
+        rank[file] = independent(*file)                                ? 0
+            : file->relativePath.starts_with("PIONEER/rekordbox/")     ? 3
+            : file->relativePath.starts_with("PIONEER/USBANLZ/")       ? 2
+                                                                       : 1;
+        plan.independentFiles += rank[file] == 0 ? 1 : 0;
+    }
+    std::sort(plan.filesToRead.begin(), plan.filesToRead.end(), [&rank, &byPath](const TreeEntry *a, const TreeEntry *b) {
+        const int rankA = rank.at(a);
+        const int rankB = rank.at(b);
+        return rankA != rankB ? rankA < rankB : byPath(a, b);
+    });
     std::sort(plan.directoriesToAdd.begin(), plan.directoriesToAdd.end(), byPath);
+    const auto rest = std::stable_partition(plan.directoriesToAdd.begin(), plan.directoriesToAdd.end(),
+                                            [&independent](const TreeEntry *dir) { return independent(*dir); });
+    plan.independentDirectories.assign(plan.directoriesToAdd.begin(), rest);
+    plan.directoriesToAdd.erase(plan.directoriesToAdd.begin(), rest);
 
     for (const TreeEntry *entry : plan.filesToRead) {
         plan.bytesToRead += entry->size;
@@ -592,6 +682,45 @@ struct PendingBackup::Impl
     bool firstBackup = false;
     bool decided = false;
 
+    // Where the update stood after the last new file that can join the old
+    // library without changing it.
+    ArchiveUpdater::Mark keepMark;
+    std::size_t keepRows = 0;
+    std::size_t keepFiles = 0;
+    std::size_t keepAdded = 0;  // folders included
+
+    // For an update that did not finish: every file the backup had stays as
+    // it was, and only those new ones are added. A changed file waits for a
+    // run that does finish, so export.pdb always fits its analysis files.
+    // False when there is nothing new to keep. A first backup keeps all it has.
+    bool keepOldLibrary(BackupStickOutcome &outcome)
+    {
+        if (!opened.manifest) {
+            return true;
+        }
+        if (keepFiles == 0) {
+            return false;
+        }
+        manifest.rows.resize(keepRows);
+        std::set<std::string> have;
+        for (const ManifestRow &row : manifest.rows) {
+            have.insert(row.path);
+        }
+        std::vector<CentralEntry> old;
+        for (const ManifestRow &row : opened.manifest->rows) {
+            if (have.count(row.path) == 0) {
+                old.push_back(*opened.entriesByName.at(row.kind == ManifestRow::Kind::Directory ? row.path + "/" : row.path));
+                manifest.rows.push_back(row);
+            }
+        }
+        updater->returnTo(keepMark, old);
+        outcome.added = keepAdded;
+        outcome.changed = 0;
+        outcome.removed = 0;
+        outcome.carried = opened.manifest->rows.size();
+        return true;
+    }
+
     // For a first backup that came to nothing. Removed while the lock is
     // still held, so nothing can open the archive between its removal and
     // the release -- and then the lock file too, which would otherwise sit
@@ -634,11 +763,19 @@ BackupStickOutcome PendingBackup::keep()
     m_impl->decided = true;
     m_impl->manifest.status = BackupStatus::PartialCancelled;
     m_impl->manifest.createdAtUnix = nowUnix();
-    // `outcome`, not m_impl->partial: partial was moved from and cleared
-    // four lines up, so logging it would record a generation of all
-    // zeroes for a run that copied real files.
-    recordGeneration(m_impl->manifest, outcome);
     try {
+        if (!m_impl->keepOldLibrary(outcome)) {
+            m_impl->updater->abort();
+            m_impl->lock.reset();
+            outcome.status = BackupOutcomeStatus::Discarded;
+            outcome.message = "No new file was finished yet, so the backup is as it was.";
+            outcome.archiveBytes = m_impl->opened.archive->size();
+            return outcome;
+        }
+        // `outcome`, not m_impl->partial: partial was moved from and cleared
+        // above, so logging it would record a generation of all zeroes for a
+        // run that copied real files.
+        recordGeneration(m_impl->manifest, outcome);
         m_impl->updater->commit(m_impl->manifest);
     } catch (const std::exception &e) {
         // Written, or explicitly left for recovery -- either way this
@@ -916,7 +1053,8 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
 
     const bool previousComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
     if (opened.existedBefore && previousComplete && plan.filesToRead.empty() && plan.directoriesToAdd.empty()
-        && plan.dbSetsToCapture.empty() && plan.diff.removed.empty() && plan.keptUnseen.empty()) {
+        && plan.independentDirectories.empty() && plan.dbSetsToCapture.empty() && plan.diff.removed.empty()
+        && plan.keptUnseen.empty()) {
         outcome.status = BackupOutcomeStatus::NothingToDo;
         outcome.archiveBytes = opened.archive->size();
         outcome.deadBytes = deadSpace(*opened.reader).deadBytes;
@@ -1037,13 +1175,23 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     report(BackupProgress::Phase::Reading);
     reporter.start("Reading stick", plan.filesToRead.size());
 
-    for (const TreeEntry *dir : plan.directoriesToAdd) {
-        updater.appendDirectory(dir->relativePath, dir->mtimeUnix);
-        manifest.rows.push_back(rowForEntry(*dir, nullptr));
-    }
+    const auto appendDirectories = [&](const std::vector<const TreeEntry *> &directories) {
+        for (const TreeEntry *dir : directories) {
+            updater.appendDirectory(dir->relativePath, dir->mtimeUnix);
+            manifest.rows.push_back(rowForEntry(*dir, nullptr));
+        }
+    };
+    appendDirectories(plan.independentDirectories);
 
     std::size_t filesDone = 0;
-    for (const TreeEntry *file : plan.filesToRead) {
+    for (std::size_t index = 0; index <= plan.filesToRead.size(); ++index) {
+        if (index == plan.independentFiles) {
+            appendDirectories(plan.directoriesToAdd);
+        }
+        if (index == plan.filesToRead.size()) {
+            break;
+        }
+        const TreeEntry *file = plan.filesToRead[index];
         if (options.cancel.cancelled()) {
             return makePending(outcome);
         }
@@ -1135,6 +1283,11 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             outcome.warnings.push_back(file->relativePath + ": could not be read in full, left for the next run");
         } else {
             manifest.rows.push_back(rowForEntry(*file, &*appended));
+        }
+        if (index < plan.independentFiles && !manifest.rows.empty() && manifest.rows.back().path == file->relativePath) {
+            impl->keepMark = updater.mark();
+            impl->keepRows = manifest.rows.size();
+            impl->keepAdded = plan.independentDirectories.size() + ++impl->keepFiles;
         }
         progress.bytesDone = bytesBefore + appended->entry.size;
         progress.filesDone = ++filesDone;

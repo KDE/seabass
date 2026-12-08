@@ -96,6 +96,21 @@ void ArchiveUpdater::forgetLastEntries(std::size_t count)
     m_writer.forgetLastEntries(count);
 }
 
+void ArchiveUpdater::returnTo(const Mark &mark, const std::vector<CentralEntry> &carried)
+{
+    requireBegun();
+    if (mark.length < m_record.preLength || mark.length > m_archive.size()) {
+        throw std::logic_error("ArchiveUpdater::returnTo(): not a point of this update");
+    }
+    m_writer.forgetLastEntries(m_writer.newEntryCount() - mark.newEntries);
+    if (m_archive.size() > mark.length) {
+        m_archive.truncate(mark.length);
+        m_archive.barrier();
+    }
+    m_writer.carryAlso(carried);
+    m_carriedCount += carried.size();
+}
+
 ArchiveUpdater::CommitResult ArchiveUpdater::commit(const BackupManifest &manifest)
 {
     requireBegun();

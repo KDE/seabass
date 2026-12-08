@@ -305,6 +305,13 @@ CentralEntry Zip64Writer::addFileFromMemory(std::string name, std::int64_t mtime
     return entry;
 }
 
+void Zip64Writer::carryAlso(const std::vector<CentralEntry> &entries)
+{
+    requireNoOpenSink();
+    m_entries.insert(m_entries.begin() + static_cast<std::ptrdiff_t>(m_carriedCount), entries.begin(), entries.end());
+    m_carriedCount += entries.size();
+}
+
 void Zip64Writer::forgetLastEntries(std::size_t count)
 {
     requireNoOpenSink();

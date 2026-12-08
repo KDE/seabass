@@ -6351,6 +6351,12 @@ target_link_libraries(backup_unreadable_stick_test PRIVATE seabass_core SQLite::
 target_include_directories(backup_unreadable_stick_test PRIVATE src)
 add_test(NAME backup_unreadable_stick_test COMMAND backup_unreadable_stick_test)
 
+# An update that does not finish leaves the old library whole (#252).
+add_executable(backup_unfinished_update_test tests/backup_unfinished_update_test.cpp)
+target_link_libraries(backup_unfinished_update_test PRIVATE seabass_core SQLite::SQLite3)
+target_include_directories(backup_unfinished_update_test PRIVATE src)
+add_test(NAME backup_unfinished_update_test COMMAND backup_unfinished_update_test)
+
 add_executable(backup_archive_concurrent_reader_test tests/backup_archive_concurrent_reader_test.cpp)
 target_link_libraries(backup_archive_concurrent_reader_test PRIVATE seabass_core_testing)
 target_include_directories(backup_archive_concurrent_reader_test PRIVATE src)
