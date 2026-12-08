@@ -154,9 +154,12 @@ int main(int argc, char **argv)
     // otherwise falls back to its own non-native one (#222).
     QApplication app(argc, argv);
     seabass::infrastructure::neverWaitOnThisThread();
+#if defined(Q_OS_WIN)
+    // Elsewhere a file that plays can be moved and removed, and plays on.
     seabass::infrastructure::letGoOfFile() = [](const std::string &path) {
         seabass::gui::StickEvents::instance().announceFileGoing(QString::fromStdString(path));
     };
+#endif
     // A save waits for the reads of a stick's databases, and they for it.
     seabass::infrastructure::stickReadHold() = [](const std::string &database) {
         using seabass::application::CancellationToken;

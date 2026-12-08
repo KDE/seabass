@@ -1032,7 +1032,7 @@ bool FilesystemBackupStore::restoreFromArchive(const OpenedArchive &opened,
                 std::string sidecarFailure;
                 if (!retryWhileOpen(pathToUtf8(side), [&] { return infrastructure::removeEntry(side, sidecarFailure); })) {
                     *failure = "restored " + pathToUtf8(target) + ", but " + pathToUtf8(side.filename())
-                               + " beside it could not be removed, and its contents would be replayed over the "
+                               + " beside it could not be removed" + lastReplaceNote() + ", and its contents would be replayed over the "
                                  "restored file: " + sidecarFailure;
                     return false;
                 }

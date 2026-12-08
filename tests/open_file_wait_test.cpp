@@ -241,6 +241,15 @@ int main(int argc, char **argv)
     other.open();
     start(replace());
     check(noticeSays("Nothing has been written yet"), "open again");
+    other.close();
+    fs::remove(db);
+    ended([&] { return error().find("m.db is no longer on USB Stick E") != std::string::npos && !fs::exists(db); },
+          "deleted meanwhile, it is said to be gone");
+
+    write(db, "before");
+    other.open();
+    start(replace());
+    check(noticeSays("Nothing has been written yet"), "open again");
     PrefetchRegistry::instance().stickGone(pathToUtf8(stick));
     check(waitUntil([&] { return session->writeNotice().isEmpty() && session->writeLabel().contains("was removed"); }),
           "a pulled stick ends that wait");

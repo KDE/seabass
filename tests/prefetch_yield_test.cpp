@@ -53,6 +53,10 @@
 #include "application/prefetch_registry.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "gui/edit/carry_on_check.hpp"
+#include "gui/edit/save_context.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/engine/engine_import_state.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -148,6 +152,7 @@ struct Stand
     Reader next = Reader::Quick;
     bool letGo = false;
     std::atomic<bool> sawCancel{false};
+    std::function<void()> readsOn;  // a Stubborn read, once let go
 
     void setNext(Reader reader)
     {
@@ -182,6 +187,10 @@ struct Stand
         } else if (reader == Reader::Stubborn) {
             std::unique_lock<std::mutex> lock(mutex);
             cv.wait(lock, [this] { return letGo; });
+            lock.unlock();
+            if (readsOn) {
+                readsOn();
+            }
         }
         if (cancel.cancelled()) {
             sawCancel = true;
@@ -229,6 +238,18 @@ private:
     std::function<void()> m_before;
     QString m_id;
     std::vector<std::string> m_writes;
+};
+
+// Cancelled once the undo copy is made and before the first change.
+class CancelledChange : public ReplaceChange
+{
+public:
+    using ReplaceChange::ReplaceChange;
+    void beforeSave(seabass::gui::SaveContext &ctx) override
+    {
+        seabass::application::CancellationToken token = ctx.cancel();
+        token.cancel();
+    }
 };
 
 bool waitForLabel(LibraryEditSession *session, const QString &part, int ms = 20000)
@@ -1087,7 +1108,86 @@ int main(int argc, char **argv)
         session->discard();
         std::cout << "case 21 (Cancel ends the wait for a page's read) OK\n";
     }
+
+    // Case 22: the stick of a save that waits for a page's read is pulled
+    // and plugged back. The read, no longer known to the save, opens its
+    // next file while the save wants the same tracks: neither may wait for
+    // the other.
+    if (wanted("22")) {
+        fresh(Reader::Stubborn);
+        stand.readsOn = [&] {
+            stand.events.add("page reads on");
+            // What stickReadHold() does before a read opens a database.
+            const auto hold =
+                PrefetchRegistry::instance().beginRead(catalog, CancellationToken(), CancellationToken(), true);
+        };
+        std::thread page = openPage("Sync", "rekordbox", CancellationToken());
+        assert(stand.events.waitFor("open rekordbox"));
+        assert(session->stage(std::make_unique<ReplaceChange>(stand.events, [&] {
+            stand.release();
+            stand.events.waitFor("page reads on");
+            std::this_thread::sleep_for(300ms);
+            cache.tracksFor("rekordbox", catalog, seabass::application::NullProgressReporter::instance());
+        })));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(waitForLabel(session, QStringLiteral("Waiting for Sync")));
+        pull();
+        assert(waitForLabel(session, Removed));
+        plugBack(QStringLiteral("hardware"));
+        if (finished.count() == 0) {
+            finished.wait(30000);
+        }
+        assert(finished.count() == 1 && "the save and the page's read wait for each other");
+        assert(finished.takeFirst().at(0).toMap().value("written").toInt() == 1);
+        assert(stand.events.waitFor("Sync read"));
+        page.join();
+        stand.readsOn = nullptr;
+        registry.acknowledgeStickReturned();
+        std::cout << "case 22 (a read that lost its ticket to a pull and a save do not wait for each other) OK\n";
+    }
     LibraryCatalogCache::setInstanceForTesting(nullptr);
+
+    // Case 23: Cancel during the undo copy, with Engine's import record
+    // behind export.pdb. Nothing is written, so nothing needs an undo, and
+    // the undo copy is gone again.
+    if (wanted("23")) {
+        namespace engine = seabass::infrastructure::engine;
+        const std::string library = seabass::pathToUtf8(stick / "Engine Library");
+        const fs::path db = stick / "Engine Library" / "Database2" / "m.db";
+        const auto bytes = [&db] {
+            std::ifstream in(db, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const auto records = [&] {
+            return seabass::infrastructure::backup::FilesystemBackupStore(
+                       seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick)))
+                .list()
+                .size();
+        };
+        const auto state = engine::readRekordboxImportState(library, catalog);
+        std::string error;
+        assert(state.librarySequence > 0
+               && engine::markRekordboxLibraryImported(library, state.librarySequence - 1, &error));
+        const std::string before = bytes();
+        const size_t recordsBefore = records();
+        const bool undoBefore = session->canUndo();
+        session->discard();
+        assert(session->stage(std::make_unique<CancelledChange>(stand.events, std::function<void()>(),
+                                                                QStringLiteral("test:cancelled"),
+                                                                std::vector<std::string>{seabass::pathToUtf8(db)})));
+        const QVariantMap summary = saveAndWait(session);
+        assert(summary.value("cancelled").toBool() && summary.value("written").toInt() == 0);
+        const bool untouched = bytes() == before;
+        const size_t recordsAfter = records();
+        std::cerr << "  m.db " << (untouched ? "untouched" : "WRITTEN") << ", backup records " << recordsBefore
+                  << " before, " << recordsAfter << " after\n";
+        assert(untouched && "a save cancelled before its first change writes nothing");
+        assert(recordsAfter == recordsBefore && "and leaves no backup record");
+        assert(session->canUndo() == undoBefore && session->pendingCount() == 1);
+        session->discard();
+        std::cout << "case 23 (a save cancelled during the undo copy leaves the stick as it was) OK\n";
+    }
 
     registry.closeSession(QStringLiteral("lib-229"));
 

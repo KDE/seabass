@@ -573,7 +573,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     if (!ctx.saveFailed()) {
         (void)land(std::nullopt);
     }
-    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, importLevelWanted);
+    // Nor after a cancel before the first change: that save writes nothing,
+    // this step included, and leaves nothing to undo.
+    const bool nothingRun = result.cancelled && result.appliedIds.isEmpty();
+    const bool levelImport = importLevelWanted && !nothingRun;
+    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, levelImport);
 
     // ok means "the whole batch went through". A cancel hands the hooks
     // false, so a scratch copy commits what completed; a failed save
@@ -613,7 +617,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // the same removals twice.
         result.warning = *finish.warning;
     }
-    if (importLevelWanted && importWarning.isEmpty() && !ctx.saveFailed()) {
+    if (levelImport && importWarning.isEmpty() && !ctx.saveFailed()) {
         importWarning = settleImportLevel(ctx);
     }
 
@@ -701,8 +705,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.discardBackupsTakenThisSave();
             ctx.noteAsBeforeSave();
         }
-    } else if (result.cancelled && result.appliedIds.isEmpty()) {
-        ctx.noteAsBeforeSave();  // nothing was written
+    } else if (nothingRun) {
+        // Nothing was written: its undo copy is of no use to anybody.
+        ctx.discardBackupsTakenThisSave();
+        ctx.noteAsBeforeSave();
     }
     // Only after the whole batch went through, and only if the stick is
     // actually tight. On a failure or a cancel the backups are the thing

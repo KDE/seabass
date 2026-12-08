@@ -1832,6 +1832,19 @@ int main(int argc, char **argv)
         EditSessionRegistry next(lockStoreIn(locks));
         assert(next.openSession(QStringLiteral("lib-t"), QStringLiteral("T"), pioneer)->canUndo());
         session->discard();
+        // Refused while another task writes the stick: still offered, and
+        // not left behind as a change to save.
+        {
+            assert(registry.tryEnterDirectWrite(QStringLiteral("lib-t"), QStringLiteral("T")));
+            session->undoLastSave();
+            std::cerr << "  refused with: "
+                      << (finished.isEmpty() ? "(no answer)"
+                                             : finished.first().at(0).toMap().value("error").toString().toStdString())
+                      << ", pending " << session->pendingCount() << "\n";
+            assert(finished.count() == 1 && !finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+            assert(session->pendingCount() == 0 && !session->dirty() && session->canUndo());
+            registry.leaveDirectWrite(QStringLiteral("lib-t"));
+        }
         session->undoLastSave();
         assert(finished.wait(20000));
         std::ifstream in(file, std::ios::binary);

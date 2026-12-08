@@ -782,7 +782,7 @@ void LibraryEditSession::save()
     if (m_writing || m_changes.empty()) {
         return;
     }
-    if (m_rekordboxPath.isEmpty() && m_enginePath.isEmpty()) {
+    const auto refuse = [this, undoing](const QString &error) {
         // Same shape as the summary a real save produces: units, and the
         // change's own verb. Without the verb OperationSummaryDialog
         // falls back to "written", which is the wording this file's
@@ -792,22 +792,29 @@ void LibraryEditSession::save()
                          {"unit", m_changes.front()->unit()},
                          {"verb", m_changes.front()->verb()},
                          {"owner", m_changes.front()->owner()},
-                         {"undo", m_changes.front()->id() == QLatin1String("undo:last-save")},
+                         {"undo", undoing},
                          {"cancelled", false},
-                         {"error", QStringLiteral("no library path is known for this session")}};
+                         {"error", error}};
+        if (undoing) {
+            // Offered again by its button, as one that failed is: no edit
+            // left to save or discard.
+            m_changes.clear();
+            clearOwnerIfClean();
+            emit pendingChanged();
+            emit stateChanged();
+            m_registry->sessionStateChanged();
+        }
         emit saveFinished(m_lastSummary);
+        if (undoing) {
+            releaseLockIfUnneeded();
+        }
+    };
+    if (m_rekordboxPath.isEmpty() && m_enginePath.isEmpty()) {
+        refuse(QStringLiteral("no library path is known for this session"));
         return;
     }
     if (const QString refusal = saveRefusal(m_changes); !refusal.isEmpty()) {
-        m_lastSummary = {{"written", 0},
-                         {"total", pendingUnits()},
-                         {"unit", m_changes.front()->unit()},
-                         {"verb", m_changes.front()->verb()},
-                         {"owner", m_changes.front()->owner()},
-                         {"undo", m_changes.front()->id() == QLatin1String("undo:last-save")},
-                         {"cancelled", false},
-                         {"error", refusal}};
-        emit saveFinished(m_lastSummary);
+        refuse(refusal);
         return;
     }
 
@@ -1001,6 +1008,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             const infrastructure::StickCatalogStamps catalogsBefore = infrastructure::stampStickCatalogs(
                 rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
             bool waitedForFile = false;
+            QString goneFile;  // deleted while the save waited
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
@@ -1008,23 +1016,31 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 status("Waiting for " + (what.empty() ? QStringLiteral("Seabass") : QString::fromStdString(what))
                        + " to finish reading " + stickName + "...");
             };
-            wait.onStickGone = [status, StickName, waitedForStick, &waitedForFile] {
+            wait.onStickGone = [status, StickName, waitedForStick, &waitedForFile, &goneFile] {
                 waitedForStick->store(true);
+                goneFile.clear();
                 waitedForFile = false;  // everything is checked once it is back
                 status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");
             };
             wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
             // Another program that has a library file open: waited for now,
             // with nothing written, rather than halfway (#271).
-            wait.heldFile = [&databases, &waitedForFile] {
+            wait.heldFile = [&databases, &waitedForFile, &goneFile] {
                 for (const std::string &file : databases) {
+                    const std::filesystem::path path = pathFromUtf8(file);
                     std::error_code ec;
-                    // One that is not there any more: the stick is on its
-                    // way out, and the registry about to hear of it.
-                    if (infrastructure::fileIsHeldOpen(file)
-                        || (waitedForFile && !std::filesystem::exists(pathFromUtf8(file), ec))) {
+                    const bool missing = waitedForFile && !std::filesystem::exists(path, ec);
+                    std::error_code folderEc;
+                    if (missing && !ec && std::filesystem::is_directory(path.parent_path(), folderEc)) {
+                        // Deleted: its folder is still there.
+                        goneFile = pathToQString(path.filename());
+                        return std::string();
+                    }
+                    // Missing with its folder: the stick is on its way
+                    // out, and the registry about to hear of it.
+                    if (missing || infrastructure::fileIsHeldOpen(file)) {
                         waitedForFile = true;
-                        return pathToUtf8(pathFromUtf8(file).filename());
+                        return pathToUtf8(path.filename());
                     }
                 }
                 return std::string();
@@ -1095,6 +1111,12 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                      "backup.";
                     return result;
                 }
+            }
+            if (!goneFile.isEmpty()) {
+                result.error = goneFile + " is no longer on " + stickName
+                               + ": another program removed it while Seabass waited. Seabass wrote nothing. Open the "
+                                 "stick again to see what is on it now.";
+                return result;
             }
             if (reads.stickCameBack() || waitedForFile) {
                 // Sound, but written elsewhere while it was away (another
@@ -1309,7 +1331,7 @@ void LibraryEditSession::onSaveFinished()
     const bool madeBackups = !result.backups.empty();
     if (undoRan && finished) {
         m_lastBackups.clear();
-    } else if (!undoRan && !nothingRun && m_savingHalf == SaveHalf::Second && (finished || madeBackups)) {
+    } else if (!undoRan && !m_savingUndo && !nothingRun && m_savingHalf == SaveHalf::Second && (finished || madeBackups)) {
         // The second half of one click, in, or failed with its own way
         // back failed too: Undo Last Save takes back the click, so the
         // first half's backups stay, the second's after them. The undo
@@ -1318,7 +1340,7 @@ void LibraryEditSession::onSaveFinished()
         // went back whole kept no backups and leaves the first half's.)
         m_lastBackups.insert(m_lastBackups.end(), std::make_move_iterator(result.backups.begin()),
                              std::make_move_iterator(result.backups.end()));
-    } else if (!undoRan && !nothingRun && (finished || madeBackups)) {
+    } else if (!undoRan && !m_savingUndo && !nothingRun && (finished || madeBackups)) {
         // A save refused before it made a backup changed nothing on the
         // stick and leaves the last save's backups -- an adopted
         // interrupted save's among them -- where they were. So does a
