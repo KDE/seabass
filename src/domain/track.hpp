@@ -132,6 +132,8 @@ struct CatalogRowRef
     // carries only the first row's. Filled by collapseCatalogRows().
     std::string analysisFile;
     double bpm = 0.0;
+    // Track::cueTimelineShiftMs of this row, which its cues carry.
+    double cueTimelineShiftMs = 0.0;
 };
 
 // A track as read from either a rekordbox USB export or an Engine Library,

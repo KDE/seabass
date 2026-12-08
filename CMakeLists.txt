@@ -5310,7 +5310,7 @@ if(TARGET seabass_edit)
     if(NOT WIN32)
         target_link_libraries(cue_origins_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case first-wins dj-look player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary
+    foreach(_case first-wins dj-look backed-up-lines kept-lines player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary
         read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
         put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
         repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip

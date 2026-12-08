@@ -532,12 +532,29 @@ has the detailed waveforms is good as it is where the .DAT, the tempo and
 the audio size are the same, so nothing is kept again; on, the tracks
 kept without them are there to keep.
 
-**Cue origins (#192), not built yet.** A technical choice, not one of the
-answers on the ticket: each track's #192 block goes into the store
-unchanged, as a content-addressed part like the others, named by a small
-table of its own, the newest only, and goes back only where the stick has
-no record for that track. It waits for #239, which may change the cue
-origins code.
+**Cue origins (#192).** A technical choice, not one of the answers on the
+ticket: a run keeps each stored track's record block in a small table of
+its own (`cue_origins`: the row, the stick, the record's key), the newest
+only, with the older one's lines the new one lacks while their cues are
+still where those lines left them, on the stick or in the backup, or while
+a line of the new one starts where they ended: the stick lost its record in
+between (`domain::withLinesKept()`). A restore joins such lines, so the cue
+has its first place again. In the row and not a part file: a block is a few
+hundred bytes. One gone from the stick stays in the backup; a damaged one is
+named and not kept; a newer Seabass's is named once, and its block in the
+backup is never replaced. A new or changed record alone is something to
+keep, counted apart.
+
+It goes back with the track's cues or its analysis files, for each cue the
+stick's record says nothing of (all of them where it is gone or damaged):
+this stick's, else the newest of any stick for a file at the same place,
+and that only for cues the restore writes to a new place. Of it, the places
+of the lines whose last place is where a cue is or goes
+(`domain::withBackedUpLines()`); a cue the DJ placed since keeps its own
+line. Names and colours are the cue's own, the line's only
+where it has none. On the stick before the cues, also before analysis
+files with cues in them (#241). A stick that lost only its records, with
+nothing else to restore, is offered nothing.
 
 **Choices, each a constant in `analysis_backup.hpp` so it can turn**
 (the design answers are on the ticket, 6 and 7 December 2026; that times

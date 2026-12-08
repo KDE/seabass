@@ -195,6 +195,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
                 store, stickTracks, store.rowIdsFor(stickTracks, source), source.stickRoot, analysisOptions, quiet,
                 cancel);
             result.analysesToKeep = count.tracksToKeep;
+            result.cueOriginsToKeep = count.cueOriginsKept;
             result.backsUpAnalyses = !store.analysisTablesFromNewerBuild();
             result.detailedWaveformBytes = static_cast<qint64>(count.detailedBytesOnStick);
             result.analysisBytes = static_cast<qint64>(store.analysisBytesOnDisk());
@@ -564,6 +565,11 @@ QStringList MetadataBackupController::pendingDescriptions() const
     if (analysesToKeep() > 0) {
         lines << QStringLiteral("Keep the beat grids and waveforms of %1 stored track(s)").arg(analysesToKeep());
     }
+    if (cueOriginsToKeep() > 0) {
+        lines << (cueOriginsToKeep() == 1
+                      ? QStringLiteral("Keep where the cue points of 1 track were first")
+                      : QStringLiteral("Keep where the cue points of %1 tracks were first").arg(cueOriginsToKeep()));
+    }
     lines << m_browseModel.stagedDescriptions();
     return lines;
 }
@@ -679,6 +685,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_playlistTrackCounts.clear();
     m_proposalModel.clear();
     m_analysesToKeep = 0;
+    m_cueOriginsToKeep = 0;
     m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
@@ -740,6 +747,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_playlistTrackCounts.clear();
     m_proposalModel.clear();
     m_analysesToKeep = 0;
+    m_cueOriginsToKeep = 0;
     m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
@@ -798,8 +806,10 @@ void MetadataBackupController::setDetailedWaveforms(bool on)
                     return;
                 }
                 // Unstaged by hand, they stay so.
-                m_analysesStaged = count.tracksToKeep > 0 && (m_analysesStaged || m_analysesToKeep == 0);
+                const bool unstaged = !m_analysesStaged && m_analysesToKeep + m_cueOriginsToKeep > 0;
                 m_analysesToKeep = count.tracksToKeep;
+                m_cueOriginsToKeep = count.cueOriginsKept;
+                m_analysesStaged = !unstaged && m_analysesToKeep + m_cueOriginsToKeep > 0;
                 emit selectionChanged();
             },
             [this](const QString &message) {
@@ -865,7 +875,8 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_proposalModel.setProposals(result.plan.proposals);
     m_proposalModel.setFilter(m_search, m_playlist);
     m_analysesToKeep = result.analysesToKeep;
-    m_analysesStaged = m_analysesToKeep > 0;
+    m_cueOriginsToKeep = result.cueOriginsToKeep;
+    m_analysesStaged = m_analysesToKeep + m_cueOriginsToKeep > 0;
     m_backsUpAnalyses = result.backsUpAnalyses;
     m_detailedWaveformBytes = result.detailedWaveformBytes;
     m_analysisBytes = result.analysisBytes;
@@ -894,7 +905,7 @@ void MetadataBackupController::toggleStagedForAdd(int row)
 void MetadataBackupController::stageAllForAdd()
 {
     m_proposalModel.stageAll();
-    m_analysesStaged = m_analysesToKeep > 0;
+    m_analysesStaged = m_analysesToKeep + m_cueOriginsToKeep > 0;
     emit selectionChanged();
 }
 
@@ -968,7 +979,7 @@ void MetadataBackupController::beginSave()
     emit resultChanged();
 
     const std::vector<domain::Track> tracks = m_proposalModel.stagedTracks();
-    if (tracks.empty() && analysesToKeep() == 0) {
+    if (tracks.empty() && analysesToKeep() + cueOriginsToKeep() == 0) {
         // Deletions only. No stick to read and nothing to write, so this
         // is a database delete and does not need a thread or a bar.
         if (applyStagedDeletions()) {
@@ -988,7 +999,7 @@ void MetadataBackupController::beginSave()
     m_saveWatcher.setFuture(QtConcurrent::run(
         [keepAwake, tracks, wholeStick = m_stickTracks, libraryPath = m_sourceLibraryPath,
          libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = stickAnalysisOptions(),
-         wholeStickAnalyses = analysesToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
+         wholeStickAnalyses = analysesToKeep() + cueOriginsToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
             if (gate) {
                 gate();
@@ -1035,6 +1046,7 @@ void MetadataBackupController::onSaveFinished()
         {"cancelled", summary.cancelled},
         {"analysesRead", result.analyses.analysesRead},
         {"analysisTracksKept", result.analyses.tracksToKeep},
+        {"cueOriginsKept", result.analyses.cueOriginsKept},
         {"analysesAdded", result.analyses.analysesAdded},
         {"analysesUnchanged", result.analyses.analysesUnchanged},
         {"analysisFilesAdded", result.analyses.filesAdded},

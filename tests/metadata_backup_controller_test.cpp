@@ -56,6 +56,9 @@
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/local/cue_origins_record.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -308,6 +311,39 @@ int main(int argc, char **argv)
         run.scan();
         check(controller.analysesToKeep() == 0 && !controller.dirty(),
               "3: read again, nothing left (" + std::to_string(controller.analysesToKeep()) + ")");
+
+        // 3b. Where Seabass's moved cue points were first (#192), new on
+        //     the stick and nothing else: counted and named apart.
+        {
+            const std::string pioneer = pathToUtf8(root / "PIONEER");
+            domain::CueOrigins record;
+            for (const domain::Track &track : infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+                if (!track.analysisFile.empty() && local::anlzSetFile(root / "PIONEER", track.analysisFile, "DAT") == dat) {
+                    record.pathKey = local::cueOriginsKeyOf(pioneer, track);
+                }
+            }
+            check(!record.pathKey.empty(), "3b: the stored track's key");
+            record.stickPath = "/" + record.pathKey;
+            domain::CueOrigin line;
+            line.library = "engine";
+            line.origin.kind = domain::CuePoint::Kind::Hot;
+            line.origin.hotCueNumber = 1;
+            line.origin.positionMs = 1000.0;
+            line.lastMs = 1030.0;
+            line.movedBy = line.lastBy = "align-cues";
+            line.firstUnix = line.lastUnix = 100;
+            record.cues.push_back(line);
+            local::StickCueOriginsStore(root).keep(record);
+            run.scan();
+            check(controller.analysesToKeep() == 0 && controller.property("cueOriginsToKeep").toInt() == 1
+                      && controller.dirty()
+                      && controller.pendingDescriptions().contains(QStringLiteral("Keep where the cue points of 1 track were first")),
+                  "3b: one record to keep: " + controller.pendingDescriptions().join(QStringLiteral("; ")).toStdString());
+            run.save();
+            check(controller.lastRun().value(QStringLiteral("cueOriginsKept")).toInt() == 1, "3b: kept");
+            run.scan();
+            check(controller.property("cueOriginsToKeep").toInt() == 0 && !controller.dirty(), "3b: and nothing left");
+        }
 
         // 4. A .DAT that cannot be read, and another grid changed: the
         //    Save keeps the grid and names the .DAT it could not read.

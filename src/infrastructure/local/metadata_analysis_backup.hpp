@@ -79,6 +79,9 @@ struct AnalysisBackupSummary
     // An analysis that changed on the stick while it was read (a save
     // writing it then): not kept this run, read again on the next.
     int changedWhileRead = 0;
+    // Tracks whose cue origins record (#192) was kept, new or changed;
+    // counting only, those there are to keep. Apart from tracksToKeep.
+    int cueOriginsKept = 0;
     // The stick's Engine library is Engine 1.x: nothing of it is kept, and
     // the page says so once, not a track at a time.
     bool engine1xNotKept = false;

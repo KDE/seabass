@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/cue_origins.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 
@@ -85,6 +86,11 @@ public:
 
     static QString idFor(const std::string &stickPath);
 
+    // The track's cue origins from the same backup: files put back may
+    // bring cues Seabass had moved, and the record of where they were
+    // first goes on the stick before them (#241), where it has none.
+    void setBackedUpCueOrigins(std::optional<domain::BackedUpCueOrigins> origins) { m_cueOrigins = std::move(origins); }
+
     QString id() const override;
     // The track, as RestoreMetadataChange says it: a cancel lets its cues
     // and its analysis both land, or neither.
@@ -112,6 +118,7 @@ private:
     QString m_title;
     int m_itemCountHint = 1;
     bool m_cuesAlsoRestored = false;
+    std::optional<domain::BackedUpCueOrigins> m_cueOrigins;
 };
 
 }  // namespace seabass::gui

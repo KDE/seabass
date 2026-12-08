@@ -253,8 +253,11 @@ CueOriginsFileContent parseCueOriginsFile(const std::string &text)
         return whole("not a Seabass record of cue origins");
     }
     if (headerFields[1] != std::to_string(CueOriginsFormatVersion)) {
-        return whole("format version " + std::string(headerFields[1]) + ", this Seabass reads "
-                     + std::to_string(CueOriginsFormatVersion));
+        const std::string version(headerFields[1]);
+        whole("format version " + version + ", this Seabass reads " + std::to_string(CueOriginsFormatVersion));
+        out.newerFormat = !version.empty() && version.size() < 9
+            && version.find_first_not_of("0123456789") == std::string::npos && std::stoi(version) > CueOriginsFormatVersion;
+        return out;
     }
     // Where each block starts: a line beginning "record<TAB>".
     std::vector<std::size_t> starts;
@@ -314,6 +317,11 @@ CueOriginsLookup lookupCueOrigins(const CueOriginsFileContent &file, const std::
         out.error = "holds " + std::to_string(found) + " records of the track";
     }
     return out;
+}
+
+CueOriginsLookup parseCueOriginsBlock(const std::string &raw)
+{
+    return parseCueOrigins(serializeCueOriginsFile({}) + raw);
 }
 
 CueOriginsLookup parseCueOrigins(const std::string &text)

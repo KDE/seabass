@@ -91,10 +91,16 @@ std::optional<BackupTarget> cueOriginsBackupTarget(const std::string &catalogPat
 // logged and passed over, never thrown for. Otherwise throws, so the change writes
 // no cue, when the row has no key, the record cannot be written or read
 // (an I/O error, a folder in its place) or is damaged with the switch off.
+//
+// `backedUp`, the track's record from a Metadata Backup, gives its lines
+// for the cues no line of the stick's record left where they are, all of
+// them where that is gone or damaged (domain::withBackedUpLines()). Where only those would be written and
+// cannot be, that is logged and passed over.
 void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     const std::string &library, const std::vector<domain::CuePoint> &before,
                     const std::vector<domain::CuePoint> &after, const std::string &movedBy,
-                    domain::CueOriginLines lines = domain::CueOriginLines::StartNew);
+                    domain::CueOriginLines lines = domain::CueOriginLines::StartNew,
+                    const domain::BackedUpCueOrigins *backedUp = nullptr);
 
 // The cues a catalog row holds on the stick now, on its library's own
 // timeline, for a record: an Engine row's as Engine stores them, through
@@ -132,7 +138,8 @@ enum class CueListTimeline {
 void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     std::vector<domain::CuePoint> after, const std::string &movedBy,
                     infrastructure::engine::LibdjinteropEngineCueWriter *engine = nullptr,
-                    CueListTimeline timeline = CueListTimeline::Rekordbox);
+                    CueListTimeline timeline = CueListTimeline::Rekordbox,
+                    const domain::BackedUpCueOrigins *backedUp = nullptr);
 
 // The summary note and the log line of a change that leaves a track alone
 // because recordCueWrite() threw: "\"<title>\" was left alone: where its

@@ -23,6 +23,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/local/cue_origins_record.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -104,6 +105,29 @@ void noteNotPutBack(SaveContext &ctx, const QString &id, const QString &track, c
         }
     });
 }
+
+// The stick's analysis files as they will be with `files` written.
+class PlannedAnlzFiles : public infrastructure::rekordbox::FilesystemAnlzSource
+{
+public:
+    PlannedAnlzFiles(const std::string &pioneer, const std::vector<infrastructure::local::AnlzFileToWrite> &files)
+        : FilesystemAnlzSource(pioneer), m_pioneer(pathFromUtf8(pioneer)), m_files(files)
+    {
+    }
+    std::optional<std::string> read(const std::string &relativePath) override
+    {
+        for (const auto &file : m_files) {
+            if (file.path == m_pioneer / pathFromUtf8(relativePath)) {
+                return file.bytes;
+            }
+        }
+        return FilesystemAnlzSource::read(relativePath);
+    }
+
+private:
+    std::filesystem::path m_pioneer;
+    const std::vector<infrastructure::local::AnlzFileToWrite> &m_files;
+};
 
 }  // namespace
 
@@ -249,6 +273,13 @@ std::vector<BackupTarget> RestoreBackedUpAnalysisChange::filesToBackup(SaveConte
     }
     if (auto ledger = analysisLedgerBackupTarget(stickRoot, Label)) {
         targets.push_back(*ledger);
+    }
+    if (anlz && m_cueOrigins) {
+        domain::Track row;
+        row.filePath = m_audioFile;
+        if (auto origins = cueOriginsBackupTarget(pioneer, row, Label)) {
+            targets.push_back(*origins);
+        }
     }
     return targets;
 }
@@ -489,6 +520,30 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                 } catch (const rekordbox::AnalysisFileUnreadable &) {
                     // The cue write reads the file itself, and leaves the
                     // track alone where it cannot.
+                }
+            }
+            for (const auto &[setKey, a] : bySet) {
+                const auto was = cuesBefore.find(a->analyzePath);
+                if (!m_cueOrigins || was == cuesBefore.end()) {
+                    continue;
+                }
+                try {
+                    PlannedAnlzFiles planned(pioneer, files);
+                    const bool device = std::any_of(analyses.begin(), analyses.end(), [&, key = setKey](const Analysis &one) {
+                        return one.analysis.library == local::AnalysisLibraryRekordbox
+                               && application::normalizedPathKey(one.analyzePath) == key;
+                    });
+                    domain::Track row;
+                    row.format = device ? "rekordbox" : "onelibrary";
+                    row.filePath = m_audioFile;
+                    row.title = m_title.toStdString();
+                    row.analysisFile = a->analyzePath;
+                    recordCueMoves(ctx, pioneer, row, local::cueOriginsLibraryOf(row.format, row.analysisFile), was->second,
+                                   rekordbox::readAnalysisFileCues(planned, a->analyzePath)
+                                       .value_or(std::vector<domain::CuePoint>{}),
+                                   "restore-metadata", domain::CueOriginLines::ContinueOnly, &*m_cueOrigins);
+                } catch (const rekordbox::AnalysisFileUnreadable &) {
+                    // No cue in it to record.
                 }
             }
             std::string error;

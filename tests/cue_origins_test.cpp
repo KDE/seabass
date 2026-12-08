@@ -399,6 +399,151 @@ void djLook()
     }
 }
 
+// A backup's record (#149) where the stick has none: which lines come back
+// with a cue write. Only the places are the line's: a cue's name and colour
+// are the ones it has.
+void backedUpLines()
+{
+    const CueOrigins none{"key", "/Contents/a.mp3", {}};
+    const std::vector<CuePoint> old{hot(1, 1000.0, "#FF0000", "Old"), memory(2000.0, "Intro")};
+    std::vector<CuePoint> dj = old;
+    dj[0].color = "#00FF00";
+    dj[0].comment = "New";
+    dj[1].comment = "Break";
+    const auto renamed = [](std::vector<CuePoint> cues) {
+        cues[0].comment = "Later";
+        cues[0].color = "#0000FF";
+        return cues;
+    };
+    for (const std::string library : {"engine", "rekordbox:a"}) {
+        for (const std::string by : {"sync", "align-cues"}) {
+            const std::string at = library + ", " + by + ": ";
+            const CueOrigins kept = domain::withCueMoves(none, library, old, movedBy(old, 30.0), by, 100);
+            const auto restoring = [&](const CueOrigins &from, const std::vector<CuePoint> &before,
+                                       const std::vector<CuePoint> &after) {
+                return domain::withBackedUpLines(none, {from, false}, library, before, after, "restore-metadata", 200);
+            };
+            // Nothing in doubt, the places go back, and a name and colour
+            // given after the restore stay as well.
+            const auto putsBack = [&](const CueOrigins &record, double off, const std::string &what) {
+                for (const auto &look : {dj, renamed(dj)}) {
+                    const auto back = domain::restoredCues(record, library, movedBy(look, off));
+                    check(exactly(back.cues, look), at + what + ": " + describe(back.cues) + " against " + describe(look));
+                    for (const auto &state : domain::cueOriginStandings(record, library, movedBy(look, off))) {
+                        check(!state.offersName && !state.offersColour, at + what + ": nothing of the DJ's replaced");
+                    }
+                }
+            };
+            CueOrigins now = restoring(kept, {}, movedBy(dj, 30.0));
+            check(now.cues.size() == 2, at + "a line a cue: " + describe(now));
+            putsBack(now, 30.0, "gone, and back at 1030");
+            now = restoring(kept, movedBy(dj, 30.0), movedBy(dj, 30.0));
+            check(now.cues.size() == 2, at + "a line a cue still there: " + describe(now));
+            putsBack(now, 30.0, "still at 1030");
+            now = restoring(kept, movedBy(dj, 30.0), movedBy(dj, 1000.0));
+            check(now.cues.size() == 2, at + "a line a cue moved on: " + describe(now));
+            putsBack(now, 1000.0, "restored to 2000");
+
+            // Another stick's lines: only for a cue written to a new place.
+            const auto fromAnother = [&](const std::vector<CuePoint> &before, const std::vector<CuePoint> &after) {
+                return domain::withBackedUpLines(none, {kept, true}, library, before, after, "restore-metadata", 200,
+                                                 domain::CueOriginLines::ContinueOnly);
+            };
+            check(fromAnother(movedBy(dj, 30.0), movedBy(dj, 30.0)).cues.empty()
+                      && fromAnother(movedBy(dj, 30.0), movedBy(dj, 1000.0)).cues.empty(),
+                  at + "another stick's lines are not for cues this one has");
+            check(fromAnother({}, movedBy(dj, 30.0)).cues.size() == 2
+                      && fromAnother(movedBy(dj, 70.0), movedBy(dj, 30.0)).cues.size() == 2,
+                  at + "but for those written");
+
+            const CueOrigins home = domain::withCueMoves(kept, library, movedBy(old, 30.0), old, "put-back", 150);
+            check(restoring(home, {}, dj).cues.empty() && restoring(home, dj, dj).cues.empty(),
+                  at + "moved and put back: no line");
+            check(restoring(kept, {}, dj).cues.empty(), at + "at the DJ's places: no line");
+
+            const std::vector<CuePoint> played{hot(1, 5000.0, "#00FF00", "New"), movedBy(dj, 30.0)[1]};
+            now = restoring(kept, played, movedBy(dj, 30.0));
+            const auto back = domain::restoredCues(now, library, movedBy(dj, 30.0)).cues;
+            check(now.cues.size() == 2 && near(back[0].positionMs, 5000.0) && near(back[1].positionMs, 2000.0),
+                  at + "a cue the DJ placed since keeps that place: " + describe(back));
+
+            // Written without its name: the stick's cue's, else the line's.
+            std::vector<CuePoint> bare{hot(1, 1030.0)};
+            now = restoring(kept, {}, bare);
+            check(now.cues.size() == 1 && now.cues[0].origin.comment == "Old" && now.cues[0].origin.color == "#FF0000",
+                  at + "written without a name: the line has its own");
+            if (library != "engine") {
+                bare[0].bareSeabassEntry = true;
+                check(exactly(domain::restoredCues(now, library, bare).cues, {old[0]}), at + "and gives it back");
+            }
+            now = restoring(kept, {movedBy(dj, 30.0)[0]}, bare);
+            check(now.cues.size() == 1 && now.cues[0].origin.comment == "New" && now.cues[0].origin.color == "#00FF00",
+                  at + "in place of a named one: that name");
+
+            const std::string other = library == "engine" ? "rekordbox:a" : "engine";
+            const CueOrigins both = domain::withCueMoves(kept, other, old, movedBy(old, 30.0), by, 100);
+            now = restoring(both, {}, movedBy(dj, 30.0));
+            check(std::none_of(now.cues.begin(), now.cues.end(), [&](const auto &line) { return line.library == other; }),
+                  at + "the other library's lines wait until it is written");
+        }
+    }
+}
+
+// What a later backup keeps of the lines it has: never less than the first
+// place of a cue the backup or the stick holds.
+void keptLines()
+{
+    const std::string library = "engine";
+    const CueOrigins none{"key", "/Contents/a.mp3", {}};
+    const auto at = [](double ms) { return std::vector<CuePoint>{hot(1, ms, "#FF0000", "Drop")}; };
+    const auto moving = [&](const CueOrigins &record, double from, double to) {
+        return domain::withCueMoves(record, library, at(from), at(to), "align-cues", 100);
+    };
+    // Where a cue restored at `ms` onto a stick without it goes back to.
+    const auto firstOf = [&](const CueOrigins &kept, double ms) {
+        const CueOrigins now = domain::withBackedUpLines(none, {kept, false}, library, {}, at(ms), "restore-metadata", 200);
+        return domain::restoredCues(now, library, at(ms)).cues.front().positionMs;
+    };
+    const auto is = [&](const CueOrigins &kept, double ms, double first, const std::string &what) {
+        check(near(firstOf(kept, ms), first), what + ": " + std::to_string(firstOf(kept, ms)) + " from " + describe(kept));
+    };
+    const CueOrigins kept = moving(none, 1000.0, 1030.0);
+
+    // Backed up with the cue at 1030; moved on, and backed up without it.
+    const CueOrigins on = moving(kept, 1030.0, 1070.0);
+    CueOrigins merged = domain::withLinesKept(on, kept, library, at(1070.0), at(1030.0));
+    is(merged, 1030.0, 1000.0, "the stored cue keeps its first place");
+    is(merged, 1070.0, 1000.0, "and so does the stick's");
+    check(domain::withLinesKept(on, merged, library, at(1070.0), at(1030.0)) == merged, "the next run changes nothing");
+    check(domain::withLinesKept(on, merged, library, at(1070.0), at(1070.0)) == on, "stored where the stick has it: one line");
+
+    // Cues and record lost, then another cue moved.
+    const CueOrigins other = domain::withCueMoves(none, library, {hot(2, 5000.0)}, {hot(2, 5030.0)}, "align-cues", 100);
+    merged = domain::withLinesKept(other, kept, library, {hot(2, 5030.0)}, {hot(1, 1030.0), hot(2, 5000.0)});
+    is(merged, 1030.0, 1000.0, "a cue gone from the stick keeps its first place");
+    check(merged.cues.size() == 2, "and the other's line is there: " + describe(merged));
+
+    // The record lost, the cue moved again, and again; then lost once more.
+    CueOrigins anew = moving(none, 1030.0, 1070.0);
+    merged = domain::withLinesKept(anew, kept, library, at(1070.0), at(1070.0));
+    is(merged, 1070.0, 1000.0, "a line started where a kept one ended has its first place");
+    check(domain::withLinesKept(anew, merged, library, at(1070.0), at(1070.0)) == merged, "joined: the next run changes nothing");
+    anew = moving(anew, 1070.0, 1110.0);
+    merged = domain::withLinesKept(anew, merged, library, at(1110.0), at(1110.0));
+    is(merged, 1110.0, 1000.0, "moved on after that");
+    anew = moving(none, 1110.0, 1150.0);
+    merged = domain::withLinesKept(anew, merged, library, at(1150.0), at(1150.0));
+    is(merged, 1150.0, 1000.0, "the record lost a second time");
+    is(domain::withLinesKept(moving(none, 1030.0, 1000.0), kept, library, at(1000.0), at(1000.0)), 1000.0, 1000.0,
+       "moved onto its first place, it is there");
+
+    // The record was never lost: the DJ set the cue where Seabass had once
+    // left it, and that is its first place.
+    const CueOrigins own = moving(on, 1030.0, 1110.0);
+    is(domain::withLinesKept(own, kept, library, at(1110.0), at(1110.0)), 1110.0, 1030.0, "the DJ's own place there stays");
+    is(domain::withLinesKept(own, kept, library, at(1110.0), at(1030.0)), 1110.0, 1030.0, "also while the backup has the cue there");
+}
+
 // ---- the file ---------------------------------------------------------------
 
 std::string readAll(const fs::path &file)
@@ -3141,6 +3286,10 @@ int main(int argc, char **argv)
         alignEngine();
     } else if (which == "continue-only") {
         continueOnly();
+    } else if (which == "kept-lines") {
+        keptLines();
+    } else if (which == "backed-up-lines") {
+        backedUpLines();
     } else if (which == "dj-look") {
         djLook();
     } else if (which == "align-onelibrary") {

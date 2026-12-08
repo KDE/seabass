@@ -116,6 +116,39 @@ struct CueOriginLook
     bool colour = false;
 };
 
+// A track's record as a Metadata Backup kept it (#149).
+struct BackedUpCueOrigins
+{
+    CueOrigins record;
+    // Kept from another stick, for a file at the same place.
+    bool ofAnotherStick = false;
+};
+
+// withCueMoves() for a track whose record the stick lost and a Metadata
+// Backup kept (`backedUp`, #149), one library's lines at a time: a line
+// that left a cue of `before` where it is goes on from there, and a cue of
+// `after` no other line left where it goes gets the line that did. So a cue
+// put back where Seabass had moved it has the DJ's first place with it, and
+// one the DJ placed since keeps its own.
+//
+// Only the places are the line's. Its name and colour become those of the
+// cue written, else of the cue on the stick, where either has any: the DJ
+// may have changed them since the line was. `movedBy` is then its last
+// path. A line whose cue is back at its first place is left out, and
+// another stick's line where this stick has the cue at that place already.
+CueOrigins withBackedUpLines(const CueOrigins &record, const BackedUpCueOrigins &backedUp, const std::string &library,
+                             const std::vector<CuePoint> &before, const std::vector<CuePoint> &after,
+                             const std::string &movedBy, std::int64_t nowUnix,
+                             CueOriginLines lines = CueOriginLines::StartNew);
+
+// The record a backup keeps in place of `kept`, for one library: the
+// stick's, after the lines of `kept` it lacks whose cues are where they left
+// them, on the stick (`now`) or in the backup (`stored`, on the library's
+// timeline); and after those that ended where one of its lines starts, the
+// stick having lost its record in between. withBackedUpLines() joins these.
+CueOrigins withLinesKept(const CueOrigins &record, const CueOrigins &kept, const std::string &library,
+                         const std::vector<CuePoint> &now, const std::vector<CuePoint> &stored);
+
 // What putting a library's cues back where the DJ set them gives.
 struct CueOriginsRestore
 {

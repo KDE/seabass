@@ -271,6 +271,8 @@ private:
     std::vector<std::unique_ptr<PendingChange>> changesFor(const Wanted &wanted, int itemCountHint) const;
     void clearAnalysisOffers();
     void compareAnalyses();
+    // MetadataStore::stickKeyOf() of the stick on the page.
+    std::string thisStick() const;
     void setProgress(int current, int total);
     void setCurrentPhase(const QString &phase);
     void setErrorMessage(const QString &message);

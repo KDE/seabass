@@ -112,14 +112,16 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         auto [it, inserted] = byPath.emplace(key, files.size());
         if (inserted) {
             files.push_back(row);
-            files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm});
+            files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
+                                             row.cueTimelineShiftMs});
             continue;
         }
         domain::Track &existing = files[it->second];
         // Its own cues travel with it: Track::cues below becomes the
         // union, and a per-catalog write needs the difference between
         // the two.
-        existing.catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm});
+        existing.catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
+                                             row.cueTimelineShiftMs});
         fillGapsFrom(existing, row);
     }
 

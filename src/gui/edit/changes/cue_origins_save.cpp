@@ -258,10 +258,10 @@ std::optional<BackupTarget> cueOriginsBackupTarget(const std::string &catalogPat
 void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     const std::string &library, const std::vector<domain::CuePoint> &before,
                     const std::vector<domain::CuePoint> &after, const std::string &movedBy,
-                    domain::CueOriginLines lines)
+                    domain::CueOriginLines lines, const domain::BackedUpCueOrigins *backedUp)
 {
     using Status = CueOriginsLookup::Status;
-    const bool passOver = lines == domain::CueOriginLines::ContinueOnly;
+    bool passOver = lines == domain::CueOriginLines::ContinueOnly;
     const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(catalogPath);
     const std::string key = cueOriginsKeyOf(catalogPath, row);
     try {
@@ -340,7 +340,9 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
                 if (found.status == Status::Found) {
                     staged.record = found.record;
                 } else if (found.status == Status::Damaged) {
-                    if (passOver || !CueOriginsDamagedMovedAside) {
+                    // Passed over, unless a backup may have its lines. A
+                    // newer Seabass's is not damaged.
+                    if ((passOver && (!backedUp || file.content.newerFormat)) || !CueOriginsDamagedMovedAside) {
                         throw std::runtime_error(staged.file + " cannot be read: " + found.error);
                     }
                     staged.aside = true;
@@ -349,7 +351,11 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
                 }
             }
         }
-        const domain::CueOrigins updated = domain::withCueMoves(staged.record, library, before, after, movedBy, now, lines);
+        domain::CueOrigins updated = domain::withCueMoves(staged.record, library, before, after, movedBy, now, lines);
+        if (backedUp) {
+            passOver = passOver || updated == staged.record;
+            updated = domain::withBackedUpLines(staged.record, *backedUp, library, before, after, movedBy, now, lines);
+        }
         if (updated == staged.record) {
             return;  // nothing moves (a damaged record is then left as it is)
         }
@@ -509,7 +515,8 @@ void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std
 
 void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     std::vector<domain::CuePoint> after, const std::string &movedBy,
-                    infrastructure::engine::LibdjinteropEngineCueWriter *engine, CueListTimeline timeline)
+                    infrastructure::engine::LibdjinteropEngineCueWriter *engine, CueListTimeline timeline,
+                    const domain::BackedUpCueOrigins *backedUp)
 {
     std::vector<domain::CuePoint> before = cuesForRecord(ctx, catalogPath, row, engine);
     // A row handed over without its analysis file (another catalog's row
@@ -537,7 +544,8 @@ void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const doma
         }
         after = onEngineTimeline(std::move(after), engine->cueTimelineShiftMs(row.sourceId));
     }
-    recordCueMoves(ctx, catalogPath, named, cueOriginsLibraryOf(named.format, named.analysisFile), before, after, movedBy);
+    recordCueMoves(ctx, catalogPath, named, cueOriginsLibraryOf(named.format, named.analysisFile), before, after, movedBy,
+                   domain::CueOriginLines::StartNew, backedUp);
 }
 
 void sayOriginsNotRecorded(SaveContext &ctx, const std::string &label, const domain::Track &row, const std::exception &e)

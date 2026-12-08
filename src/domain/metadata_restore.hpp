@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "domain/cue_origins.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::domain
@@ -124,6 +125,10 @@ struct MetadataRestoreProposal
     // the store has some. Unambiguous, and what a re-export leaves
     // behind.
     bool cuesFillAGap = false;
+    // Where the DJ first put the cues Seabass moved, as the backup has it
+    // for this file (#149); goes back with the cues the stick's own
+    // record says nothing of. Filled by the caller.
+    std::optional<BackedUpCueOrigins> cueOrigins;
 
     std::optional<int> rating;
     bool ratingOffered = false;

@@ -157,6 +157,8 @@ struct MetadataBackupScanResult
     // does not hold as the stick has them (#149): a Save keeps them, even
     // with nothing else staged.
     int analysesToKeep = 0;
+    // And those whose cue origins record (#192) is new or changed.
+    int cueOriginsToKeep = 0;
     // Whether the analyses are backed up at all, and what they cost
     // (the properties of the same names).
     bool backsUpAnalyses = false;
@@ -265,6 +267,8 @@ class MetadataBackupController : public QObject
     // Stored tracks whose beat grids and waveforms a Save would keep (#149),
     // staged by every scan; part of pendingCount while staged.
     Q_PROPERTY(int analysesToKeep READ analysesToKeep NOTIFY selectionChanged)
+    // The same for where their cue points were first (#192), staged with them.
+    Q_PROPERTY(int cueOriginsToKeep READ cueOriginsToKeep NOTIFY selectionChanged)
     // The switch for rekordbox's detailed waveforms (the .EXT and .2EX),
     // a setting, on by default; read with its cost: what they take on the
     // stick, and what beat grids and waveforms take in the backup now.
@@ -333,6 +337,7 @@ public:
     QString selectedPlaylist() const { return m_playlist; }
 
     int analysesToKeep() const { return m_analysesStaged ? m_analysesToKeep : 0; }
+    int cueOriginsToKeep() const { return m_analysesStaged ? m_cueOriginsToKeep : 0; }
     bool detailedWaveformsOffered() const { return m_hasScanned && !m_browsingStore && m_backsUpAnalyses; }
     bool detailedWaveforms() const;
     // Refused while busy. Counts again what there is to keep; the ticks
@@ -340,7 +345,10 @@ public:
     void setDetailedWaveforms(bool on);
     qint64 detailedWaveformBytes() const { return m_detailedWaveformBytes; }
     qint64 analysisBytes() const { return m_analysisBytes; }
-    int pendingCount() const { return stagedAddCount() + stagedForDeletionCount() + analysesToKeep(); }
+    int pendingCount() const
+    {
+        return stagedAddCount() + stagedForDeletionCount() + analysesToKeep() + cueOriginsToKeep();
+    }
     bool dirty() const { return pendingCount() > 0; }
     QString state() const;
     QStringList pendingDescriptions() const;
@@ -511,6 +519,7 @@ private:
     // rest of the staging. Unstaged, a Save keeps the analyses of the
     // tracks it stores only.
     int m_analysesToKeep = 0;
+    int m_cueOriginsToKeep = 0;
     bool m_analysesStaged = false;
     bool m_backsUpAnalyses = false;
     // The settings, for the stick shown.

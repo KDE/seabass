@@ -4,9 +4,11 @@
 
 #include "infrastructure/local/metadata_analysis_backup.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <map>
@@ -17,11 +19,15 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/local/cue_origins_record.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -144,6 +150,107 @@ private:
     bool m_complete = false;
 };
 
+// `stored`'s cues where Restore Metadata would write them for `row`, on the
+// row's library's own timeline (RestoreMetadataChange).
+std::vector<domain::CuePoint> storedCuesFor(const domain::Track &stored, const domain::Track &track,
+                                            const std::string &format, double rowShiftMs)
+{
+    std::vector<domain::CuePoint> cues = stored.cues;
+    const std::optional<double> &fromEngine = stored.storedEngineCueShiftMs;
+    double by = 0.0;
+    if (format == AnalysisLibraryEngine) {
+        by = -fromEngine.value_or(rowShiftMs);
+    } else if (fromEngine) {
+        const double reader = engine::shiftsCueTimeline(track.filePath, track.streamingSource)
+            ? engine::engineCueShiftMs(audio::readMp3LeadIn(track.filePath))
+            : 0.0;
+        by = reader - *fromEngine;
+    }
+    engine::shiftCuePositions(cues, by);
+    return cues;
+}
+
+// The stick's block, with the lines of the kept one the backup still needs
+// (domain::withLinesKept()). `stored` is the track as the backup has it.
+std::string blockWithLinesKept(const std::string &block, const std::string &kept,
+                               const std::vector<domain::CatalogRowRef> &rows, const domain::Track &track,
+                               const std::function<const domain::Track *()> &storedTrack)
+{
+    const CueOriginsLookup stick = parseCueOriginsBlock(block);
+    const CueOriginsLookup last = parseCueOriginsBlock(kept);
+    if (block == kept || stick.status != CueOriginsLookup::Status::Found || last.status != CueOriginsLookup::Status::Found) {
+        return block;
+    }
+    const domain::Track *stored = storedTrack();
+    domain::CueOrigins record = stick.record;
+    std::set<std::string> libraries;
+    for (const domain::CatalogRowRef &row : rows) {
+        const bool folded = !track.catalogRows.empty();
+        std::vector<domain::CuePoint> cues = folded ? row.cues : track.cues;
+        const double shift = folded ? row.cueTimelineShiftMs : track.cueTimelineShiftMs;
+        engine::shiftCuePositions(cues, -shift);
+        const std::string library = cueOriginsLibraryOf(row.format, row.analysisFile);
+        libraries.insert(library);
+        record = domain::withLinesKept(record, last.record, library, cues,
+                                       stored ? storedCuesFor(*stored, track, row.format, shift)
+                                              : std::vector<domain::CuePoint>{});
+    }
+    // A library the stick has no row of now: nothing says its lines are over.
+    std::vector<domain::CueOrigin> gone;
+    for (const domain::CueOrigin &line : last.record.cues) {
+        if (libraries.count(line.library) == 0
+            && std::none_of(record.cues.begin(), record.cues.end(),
+                            [&](const domain::CueOrigin &known) { return known.library == line.library; })) {
+            gone.push_back(line);
+        }
+    }
+    record.cues.insert(record.cues.begin(), gone.begin(), gone.end());
+    return record == stick.record ? block : serializeCueOrigins(record);
+}
+
+// The cue origins records on the stick, each file read once.
+class StickOrigins
+{
+public:
+    explicit StickOrigins(const fs::path &stickRoot) : m_stickRoot(stickRoot), m_store(stickRoot) {}
+    // The block of `key` as the stick has it; nullptr where it has none or
+    // it cannot be read (*error says so, once a file).
+    const std::string *blockOf(const std::string &key, std::string *error)
+    {
+        const fs::path path = cueOriginsFile(m_stickRoot, key);
+        auto it = m_files.find(path);
+        if (it == m_files.end()) {
+            it = m_files.emplace(path, std::map<std::string, std::string>{}).first;
+            const StickCueOriginsStore::File file = m_store.load(path);
+            if (file.status != CueOriginsLookup::Status::None && file.status != CueOriginsLookup::Status::Found) {
+                *error = file.error;
+            }
+            for (const CueOriginsBlock &block : file.content.blocks) {
+                if (lookupCueOrigins(file.content, block.key).status == CueOriginsLookup::Status::Found) {
+                    it->second[block.key] = block.raw;
+                } else {
+                    *error = pathToUtf8(path) + ": " + (block.error.empty() ? "a record is damaged" : block.error);
+                }
+            }
+            if (file.content.newerFormat) {
+                m_newer = true;
+            } else if (file.content.damagedWhole) {
+                *error = pathToUtf8(path) + ": " + file.content.error;
+            }
+        }
+        const auto block = it->second.find(key);
+        return block == it->second.end() ? nullptr : &block->second;
+    }
+    // Whether a file read was a newer Seabass's.
+    bool newerSeen() const { return m_newer; }
+
+private:
+    bool m_newer = false;
+    fs::path m_stickRoot;
+    StickCueOriginsStore m_store;
+    std::map<fs::path, std::map<std::string, std::string>> m_files;
+};
+
 }  // namespace
 
 AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<domain::Track> &tracks,
@@ -180,6 +287,23 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                             : std::map<MetadataStore::AnalysisKey, MetadataStore::NewestAnalysis>{};
 
     const auto note = [&](const std::string &what) { summary.problems.push_back(what); };
+    StickOrigins stickOrigins(stickRoot);
+    const MetadataStore::CueOriginsBlocks originsKept = store.cueOrigins(stick);
+    const auto originsNewer = store.newerCueOrigins(stick);
+    MetadataStore::CueOriginsBlocks originsToKeep;
+    // The backup's tracks by row, read for the first record that differs.
+    std::optional<std::map<std::int64_t, domain::Track>> storedTracks;
+    const auto storedTrack = [&](std::int64_t rowId) -> const domain::Track * {
+        if (!storedTracks) {
+            storedTracks.emplace();
+            for (domain::Track &one : store.readAll()) {
+                const std::int64_t id = std::stoll(one.sourceId);
+                storedTracks->emplace(id, std::move(one));
+            }
+        }
+        const auto found = storedTracks->find(rowId);
+        return found == storedTracks->end() ? nullptr : &found->second;
+    };
     std::optional<MetadataStore::AnalysisRun> run;
     if (!options.countOnly) {
         run.emplace(store);
@@ -233,6 +357,22 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
         // analysis is the track's in that library.
         std::set<std::string> done;
         bool toKeep = false;
+        if (const std::string key = cueOriginsKeyOf(pathToUtf8(pioneer), track); !key.empty()) {
+            std::string error;
+            const std::string *block = stickOrigins.blockOf(key, &error);
+            if (!error.empty()) {
+                note("where Seabass's moved cue points were first: " + error);
+            }
+            const auto last = originsKept.find({rowId, key});
+            if (block && originsNewer.count({rowId, key}) == 0) {
+                const std::string now =
+                    last == originsKept.end() ? *block : blockWithLinesKept(*block, last->second, rows, track,
+                                                                               [&] { return storedTrack(rowId); });
+                if (last == originsKept.end() || last->second != now) {
+                    originsToKeep[{rowId, key}] = now;
+                }
+            }
+        }
         // export.pdb's and OneLibrary's rows mostly name the same files:
         // read once, kept for each.
         std::map<std::string, BackedUpAnalysis> readHere;
@@ -426,6 +566,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
         }
         summary.tracksToKeep += toKeep ? 1 : 0;
     }
+    summary.cueOriginsKept = static_cast<int>(originsToKeep.size());
     if (!run) {
         return summary;
     }
@@ -437,6 +578,10 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     summary.recordsLeftOut = intake.recordsLeftOut;
     for (const std::string &line : intake.leftOut) {
         note(line + ": not kept this run");
+    }
+    store.keepCueOrigins(stick, originsToKeep);
+    if (stickOrigins.newerSeen() && store.firstNewerCueOriginsOn(stick)) {
+        note("a newer Seabass noted where moved cue points were first on this stick: those notes are not backed up here");
     }
     summary.partsSwept = store.sweepAnalysisParts();
     return summary;

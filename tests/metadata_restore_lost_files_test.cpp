@@ -49,6 +49,18 @@
 //     whole milliseconds stays where it is.
 // 21. A .DAT lost beside an .EXT whose cue list cannot be read comes back
 //     all the same.
+// 22. The cue origins record goes into the backup, and comes back with the
+//     cues where the stick lost it: on the stick before any file with a cue
+//     in it, its lines as they were, names and colours too.
+// 23. One only another stick's backup has does as well.
+// 24. A line the stick's record has stays as it is; the cues it has none
+//     for get the backup's.
+// 25. A damaged record is set aside for the backup's, also where only the
+//     analysis files are restored.
+// 26. A newer Seabass's record on the stick is named once and left as it
+//     is, and so is one in the backup.
+// 27. Backed up with the cues, moved on, and backed up without them: the
+//     backup's cues keep their first places.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1048,6 +1060,351 @@ void lostDatBesideAnUnreadableExt()
     check(readFile(lost.part("EXT")).find("XXXX", entry) == entry, "21: the .EXT's cue list is left as it was");
 }
 
+// The track's cues where Seabass moved them to, 30 ms on, in rekordbox's
+// files, in Engine and in the backup, and the record that says so.
+struct MovedCues
+{
+    Case &c;
+    Picked track;
+    std::string key;
+    std::string stickPath;
+    std::string analyzePath;
+    domain::CueOrigins record;
+
+    MovedCues(Case &one, const std::string &at) : c(one), track(one.picked[0])
+    {
+        const std::string pioneer = pathToUtf8(c.root / "PIONEER");
+        std::vector<domain::CuePoint> cues;
+        for (const auto &file : c.tracks) {
+            for (const auto &row : file.catalogRows) {
+                if (file.filePath == track.file && row.format == Rekordbox) {
+                    analyzePath = row.analysisFile;
+                    cues = row.cues;
+                    key = local::cueOriginsKeyOf(pioneer, file);
+                }
+            }
+        }
+        stickPath = "/" + pathToGenericUtf8(pathFromUtf8(track.file).lexically_relative(c.root));
+        check(!cues.empty() && !key.empty(), at + ": the track has cues");
+        auto first = cues;
+        first[0].comment = "Drop";
+        first[0].color = "#FF0000";
+        const auto shifted = [](std::vector<domain::CuePoint> list, double by) {
+            for (auto &cue : list) {
+                cue.positionMs += by;
+                cue.loopEndMs += cue.isLoop ? by : 0.0;
+            }
+            return list;
+        };
+        const auto moved = shifted(cues, 30.0);
+        record = domain::withCueMoves({key, stickPath, {}}, local::cueOriginsLibraryOf(Rekordbox, analyzePath), first,
+                                      moved, "align-cues", 100);
+        for (const char *extension : {"DAT", "EXT"}) {
+            writeFile(track.part(extension), readFile(track.part(extension)));
+        }
+        infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(analyzePath, moved);
+        infrastructure::engine::LibdjinteropEngineCueWriter engine(pathToUtf8(c.root / "Engine Library"));
+        const double shift = engine.cueTimelineShiftMs(track.engineId);
+        engine.writeHotCues(track.engineId, moved);
+        record = domain::withCueMoves(record, Engine, shifted(first, -shift), shifted(moved, -shift), "align-cues", 100);
+        local::StickCueOriginsStore(c.root).keep(record);
+        c.tracks = tracksOf(c.root);
+    }
+    void loseRecords() const { fs::remove_all(local::cueOriginsFile(c.root, key).parent_path()); }
+    // The backup's records as kept from the stick the page shows, whose id
+    // is not the "library-149" the backups here are made with; and back.
+    void keptFromThisStick(bool yes) const
+    {
+        const std::string id = gui::EditSessionRegistry::instance()
+                                   ->libraryIdForPath(gui::pathToQString(c.root / "PIONEER")).toStdString();
+        const std::string stick = yes ? local::MetadataStore::stickKeyOf(id, c.root) : "library-149";
+        check(sqlExec(local::MetadataStore::defaultDatabasePath(), "UPDATE cue_origins SET stick = '" + stick + "'"),
+              "the records are " + stick + "'s");
+    }
+    // The lost files, the beat grid and the cues, restored.
+    void restore(const std::string &at, bool cues = true) const
+    {
+        c.scan();
+        c.choose();
+        if (cues) {
+            c.controller->stage(c.rowOf(track));
+        }
+        c.controller->stageAnalysis(c.rowOf(track));
+        check(c.model->isMetadataStaged(c.indexOf(track)) == cues && c.model->isAnalysisStaged(c.indexOf(track)),
+              at + ": ticked");
+        c.save();
+    }
+    // Whether `now` has the places of every line of `format`, and the cues
+    // on the stick go back to them with the names and colours they have.
+    bool backIn(const domain::CueOrigins &now, const std::string &format) const
+    {
+        const std::string library = local::cueOriginsLibraryOf(format, analyzePath);
+        int lines = 0;
+        for (const auto &was : record.cues) {
+            if (was.library != library) {
+                continue;
+            }
+            ++lines;
+            if (std::none_of(now.cues.begin(), now.cues.end(), [&](const auto &line) {
+                    return line.library == library && line.origin.kind == was.origin.kind
+                           && line.origin.hotCueNumber == was.origin.hotCueNumber
+                           && std::abs(line.origin.positionMs - was.origin.positionMs) < 1.0
+                           && std::abs(line.lastMs - was.lastMs) < 1.0;
+                })) {
+                return false;
+            }
+        }
+        for (const auto &file : tracksOf(c.root)) {
+            for (const auto &row : file.catalogRows) {
+                if (file.filePath != track.file || row.format != format || format == Engine) {
+                    continue;
+                }
+                const auto back = domain::restoredCues(now, library, row.cues);
+                for (std::size_t i = 0; i < row.cues.size(); ++i) {
+                    if (back.cues[i].comment != row.cues[i].comment || back.cues[i].color != row.cues[i].color) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return lines > 0;
+    }
+};
+
+void cueOriginsComeBack()
+{
+    Case c("cue-origins");
+    const MovedCues moved(c, "22");
+    c.backUp(false);
+    {
+        local::MetadataStore store;
+        const std::string stick = local::MetadataStore::stickKeyOf("library-149", c.root);
+        check(store.cueOrigins(stick).size() == 1, "22: the record is in the backup");
+        {
+            const auto own = store.cueOrigins(stick);
+            store.keepCueOrigins("another", {{own.begin()->first, own.begin()->second + "x"}});
+            check(store.cueOrigins(stick, true) == own, "22: this stick's goes before another's kept later");
+            check(store.cueOrigins("a third", true).begin()->second == own.begin()->second + "x", "22: else the newest");
+            check(sqlExec(local::MetadataStore::defaultDatabasePath(), "DELETE FROM cue_origins WHERE stick = 'another'"),
+                  "22: and away again");
+        }
+        // A change of it alone is something to keep, once.
+        auto again = moved.record;
+        again.cues[0].lastUnix = 200;
+        local::StickCueOriginsStore(c.root).keep(again);
+        local::MetadataSource source;
+        source.stickRoot = c.root;
+        source.libraryId = "library-149";
+        source.wholeStick = c.tracks;
+        local::AnalysisBackupOptions options;
+        options.libraryId = "library-149";
+        application::NullProgressReporter quiet;
+        application::CancellationToken cancel;
+        const auto run = [&](bool countOnly) {
+            options.countOnly = countOnly;
+            return local::backUpAnalyses(store, c.tracks, store.rowIdsFor(c.tracks, source), c.root, options, quiet, cancel);
+        };
+        const auto counted = run(true);
+        check(counted.cueOriginsKept == 1 && counted.tracksToKeep == 0, "22: a changed record is counted, apart");
+        check(run(false).cueOriginsKept == 1 && run(true).cueOriginsKept == 0, "22: kept, and then no more");
+        local::StickCueOriginsStore(c.root).keep(moved.record);
+        run(false);
+        const fs::path file = local::cueOriginsFile(c.root, moved.key);
+        std::string damaged = readFile(file);
+        damaged[damaged.size() / 2] ^= 1;
+        writeFile(file, damaged);
+        const auto broken = run(false);
+        check(broken.cueOriginsKept == 0 && !broken.problems.empty() && store.cueOrigins(stick).size() == 1,
+              "22: a damaged one is named, and the kept one stays");
+        moved.loseRecords();
+        check(run(false).cueOriginsKept == 0 && store.cueOrigins(stick).size() == 1, "22: one gone from the stick stays");
+    }
+    moved.track.lose({"DAT", "EXT", "2EX"});
+    bool first = false;
+    int writes = 0;
+    local::setCueOriginsAfterWriteHookForTesting([&](const std::string &) {
+        first = first || (writes++ == 0 && !fs::exists(moved.track.part("EXT")) && !fs::exists(moved.track.dat));
+    });
+    moved.restore("22");
+    local::setCueOriginsAfterWriteHookForTesting({});
+    check(first, "22: the record is on the stick before the files with the cues");
+    const auto now = local::StickCueOriginsStore(c.root).find(moved.key);
+    check(now.status == local::CueOriginsLookup::Status::Found
+              && moved.backIn(now.record, Rekordbox),
+          "22: the lines are back (" + std::to_string(now.record.cues.size()) + ")");
+    {
+        // Engine's lines wait: its cues were not written. A run with the
+        // stick's shorter record keeps them, its cues being where they say.
+        local::MetadataStore store;
+        local::MetadataSource source;
+        source.stickRoot = c.root;
+        source.libraryId = "library-149";
+        source.wholeStick = tracksOf(c.root);
+        local::AnalysisBackupOptions options;
+        options.libraryId = "library-149";
+        application::NullProgressReporter quiet;
+        application::CancellationToken cancel;
+        for (const char *round : {"first", "second"}) {
+            const auto kept = local::backUpAnalyses(store, source.wholeStick, store.rowIdsFor(source.wholeStick, source),
+                                                    c.root, options, quiet, cancel);
+            check(kept.cueOriginsKept == (round == std::string("first") ? 1 : 0), std::string("22: kept on the ") + round);
+            const auto blocks = store.cueOrigins(local::MetadataStore::stickKeyOf("library-149", c.root));
+            const auto record = blocks.empty() ? domain::CueOrigins{} : local::parseCueOriginsBlock(blocks.begin()->second).record;
+            check(moved.backIn(record, Rekordbox) && moved.backIn(record, Engine),
+                  std::string("22: every line in the backup, ") + round + " run");
+        }
+    }
+    check(c.session->canUndo(), "22: the save can be undone");
+    c.session->undoLastSave();
+    waitFor([&] { return !c.session->writing() && !fs::exists(moved.track.dat); }, "22: the undo");
+    check(local::StickCueOriginsStore(c.root).find(moved.key).status == local::CueOriginsLookup::Status::None,
+          "22: Undo Last Save takes the record away again");
+}
+
+void cueOriginsOfAnotherStick()
+{
+    Case c("cue-origins-other");
+    const MovedCues moved(c, "23");
+    c.backUp(false);
+    check(sqlExec(local::MetadataStore::defaultDatabasePath(), "UPDATE cue_origins SET stick = 'another'"), "23: another stick's");
+    moved.loseRecords();
+    moved.track.lose({"DAT", "EXT", "2EX"});
+    moved.restore("23");
+    const auto now = local::StickCueOriginsStore(c.root).find(moved.key);
+    check(moved.backIn(now.record, Rekordbox), "23: the lines are there");
+}
+
+void cueOriginsOfTheSticksOwn()
+{
+    Case c("cue-origins-own");
+    const MovedCues moved(c, "24");
+    c.backUp(false);
+    domain::CueOrigins own = moved.record;
+    own.cues.resize(1);
+    own.cues[0].origin.positionMs += 7.0;
+    local::StickCueOriginsStore(c.root).keep(own);
+    moved.track.lose({"DAT", "EXT", "2EX"});
+    moved.restore("24");
+    const auto now = local::StickCueOriginsStore(c.root).find(moved.key).record;
+    const std::string library = local::cueOriginsLibraryOf(Rekordbox, moved.analyzePath);
+    const auto linesOf = [&](const domain::CueOrigins &record) {
+        return std::count_if(record.cues.begin(), record.cues.end(), [&](const auto &line) { return line.library == library; });
+    };
+    check(std::count(now.cues.begin(), now.cues.end(), own.cues[0]) == 1, "24: the stick's line is as it was");
+    check(linesOf(moved.record) > 1 && linesOf(now) == linesOf(moved.record), "24: the other cues have the backup's ("
+                                                                                  + std::to_string(linesOf(now)) + ")");
+}
+
+void cueOriginsOverADamagedOne()
+{
+    for (const bool cues : {true, false}) {
+        const std::string at = cues ? "25" : "25, files only";
+        Case c(cues ? "cue-origins-damaged" : "cue-origins-damaged-files");
+        const MovedCues moved(c, at);
+        c.backUp(false);
+        const fs::path file = local::cueOriginsFile(c.root, moved.key);
+        std::string damaged = readFile(file);
+        damaged[damaged.size() / 2] ^= 1;
+        writeFile(file, damaged);
+        moved.keptFromThisStick(true);
+        // Files alone come back without cues: the .EXT still has them.
+        moved.track.lose({"DAT"});
+        if (cues) {
+            moved.track.lose({"EXT", "2EX"});
+        }
+        moved.restore(at, cues);
+        check(moved.backIn(local::StickCueOriginsStore(c.root).find(moved.key).record, Rekordbox), at + ": the lines are there");
+    }
+}
+
+void cueOriginsOfANewerSeabass()
+{
+    Case c("cue-origins-newer");
+    const MovedCues moved(c, "26");
+    c.backUp(false);
+    const fs::path file = local::cueOriginsFile(c.root, moved.key);
+    std::string newer = readFile(file);
+    newer.replace(newer.find("\t1\n"), 3, "\t2\n");
+    const std::string ours = readFile(file);
+    writeFile(file, newer);
+    const auto run = [&] {
+        local::MetadataStore store;
+        local::MetadataSource source;
+        source.stickRoot = c.root;
+        source.libraryId = "library-149";
+        source.wholeStick = c.tracks;
+        local::AnalysisBackupOptions options;
+        options.libraryId = "library-149";
+        application::NullProgressReporter quiet;
+        application::CancellationToken cancel;
+        return local::backUpAnalyses(store, c.tracks, store.rowIdsFor(c.tracks, source), c.root, options, quiet, cancel);
+    };
+    const auto named = [](const local::AnalysisBackupSummary &summary) {
+        return std::count_if(summary.problems.begin(), summary.problems.end(),
+                             [](const std::string &line) { return line.find("newer Seabass") != std::string::npos; });
+    };
+    const auto first = run();
+    check(named(first) == 1 && first.problems.size() == 1, "26: named on the first run ("
+                                                               + std::to_string(first.problems.size()) + ")");
+    check(run().problems.empty(), "26: and not again");
+    moved.track.lose({"DAT"});
+    moved.keptFromThisStick(true);
+    moved.restore("26", false);
+    moved.keptFromThisStick(false);
+    check(readFile(file) == newer, "26: files restored, the newer record is as it was");
+
+    writeFile(file, ours);
+    check(sqlExec(local::MetadataStore::defaultDatabasePath(), "UPDATE cue_origins SET format = 2, block = 'newer'"),
+          "26: a newer block in the backup");
+    check(run().cueOriginsKept == 0, "26: nothing to keep over it");
+    check(sqlExec(local::MetadataStore::defaultDatabasePath(),
+                  "CREATE TABLE seen26 (n INTEGER CHECK (n = 1)); "
+                  "INSERT INTO seen26 SELECT COUNT(*) FROM cue_origins WHERE format = 2 AND block = 'newer'"),
+          "26: it is as it was");
+}
+
+void cueOriginsMovedSinceTheBackup()
+{
+    Case c("cue-origins-moved-on");
+    const MovedCues moved(c, "27");
+    c.backUp(false);
+    domain::CueOrigins on = moved.record;
+    for (auto &line : on.cues) {
+        line.lastMs += 40.0;
+        line.lastEndMs += line.origin.isLoop ? 40.0 : 0.0;
+    }
+    local::StickCueOriginsStore(c.root).keep(on);
+    auto tracks = c.tracks;
+    for (auto &file : tracks) {
+        for (auto &row : file.catalogRows) {
+            for (auto &cue : row.cues) {
+                cue.positionMs += 40.0;
+                cue.loopEndMs += cue.isLoop ? 40.0 : 0.0;
+            }
+        }
+    }
+    local::MetadataStore store;
+    local::MetadataSource source;
+    source.stickRoot = c.root;
+    source.libraryId = "library-149";
+    source.wholeStick = tracks;
+    local::AnalysisBackupOptions options;
+    options.libraryId = "library-149";
+    application::NullProgressReporter quiet;
+    application::CancellationToken cancel;
+    const auto run = [&] {
+        return local::backUpAnalyses(store, tracks, store.rowIdsFor(tracks, source), c.root, options, quiet, cancel);
+    };
+    check(run().cueOriginsKept == 1 && run().cueOriginsKept == 0, "27: kept once");
+    const auto blocks = store.cueOrigins(local::MetadataStore::stickKeyOf("library-149", c.root));
+    const auto kept = blocks.empty() ? domain::CueOrigins{} : local::parseCueOriginsBlock(blocks.begin()->second).record;
+    check(moved.backIn(kept, Rekordbox) && moved.backIn(kept, Engine), "27: the stored cues' lines, in both libraries");
+    moved.loseRecords();
+    moved.track.lose({"DAT", "EXT", "2EX"});
+    moved.restore("27");
+    check(moved.backIn(local::StickCueOriginsStore(c.root).find(moved.key).record, Rekordbox), "27: restored with them");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1073,7 +1430,9 @@ int main(int argc, char **argv)
         copiesThatCannotBeTold, twoBackupsOfOneSet, refusedStaging,
         noOriginsFromFilesPutBack, gridTickedAfterTheRating, cuesBehindAReplace, whatTheRowSays,
         olderBackupBesideAHealthySet, originOfTheCueStillThere, lost2exOneLibraryKnows, lostDatGetsTheCuesThereNow,
-        engineCuesARoundingAway, lostDatBesideAnUnreadableExt};
+        engineCuesARoundingAway, lostDatBesideAnUnreadableExt, cueOriginsComeBack,
+        cueOriginsOfAnotherStick, cueOriginsOfTheSticksOwn, cueOriginsOverADamagedOne,
+        cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

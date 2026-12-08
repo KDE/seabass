@@ -38,6 +38,7 @@
 #include "infrastructure/compression/zlib_compressor.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -116,6 +117,21 @@ constexpr const char *AnalysisPartsTable = R"sql(
         file_bytes INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (analysis_id, name)
     );
+        )sql";
+
+// A block is a few hundred bytes, so it is in its row, not a part file.
+// format is the block's (CueOriginsFormatVersion).
+constexpr const char *CueOriginsTable = R"sql(
+    CREATE TABLE IF NOT EXISTS cue_origins (
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        stick TEXT NOT NULL,
+        path_key TEXT NOT NULL,
+        format INTEGER NOT NULL,
+        block TEXT NOT NULL,
+        kept_order INTEGER NOT NULL,
+        PRIMARY KEY (track_id, stick, path_key)
+    );
+    CREATE TABLE IF NOT EXISTS cue_origins_newer_named (stick TEXT PRIMARY KEY);
         )sql";
 
 // Whether `table` has `column`, so a migration adds it only once: a
@@ -750,6 +766,7 @@ void MetadataStore::openAndMigrate()
         // in one of version 1) and stick_label that stick's name then.
         exec(m_db, AnalysesTable);
         exec(m_db, AnalysisPartsTable);
+        exec(m_db, CueOriginsTable);
         exec(m_db, "CREATE INDEX IF NOT EXISTS analyses_by_track ON analyses(track_id, library, seen_order);");
         exec(m_db, "CREATE INDEX IF NOT EXISTS analysis_parts_by_sha ON analysis_parts(sha);");
     }
@@ -2763,6 +2780,74 @@ std::vector<MetadataStore::AnalysisStick> MetadataStore::analysisSticks()
         sticks.push_back({all.columnText(0), all.columnText(1), all.columnText(2)});
     }
     return sticks;
+}
+
+void MetadataStore::keepCueOrigins(const std::string &stick, const CueOriginsBlocks &blocks)
+{
+    if (m_analysisTablesNewer || blocks.empty()) {
+        return;
+    }
+    WriteTransaction transaction(m_db);
+    // A row taken out of the store since takes no record.
+    Stmt keep(m_db, "INSERT INTO cue_origins (track_id, stick, path_key, format, block, kept_order) "
+                    "SELECT id, ?, ?, ?, ?, (SELECT COALESCE(MAX(kept_order), 0) + 1 FROM cue_origins) FROM tracks "
+                    "WHERE id = ? ON CONFLICT (track_id, stick, path_key) DO UPDATE SET format = excluded.format, "
+                    "block = excluded.block, kept_order = excluded.kept_order WHERE format <= excluded.format");
+    for (const auto &[key, block] : blocks) {
+        keep.reset();
+        keep.bind(1, stick);
+        keep.bind(2, key.second);
+        keep.bind(3, CueOriginsFormatVersion);
+        keep.bind(4, block);
+        keep.bindInt64(5, key.first);
+        keep.run();
+    }
+    transaction.commit();
+}
+
+MetadataStore::CueOriginsBlocks MetadataStore::cueOrigins(const std::string &stick, bool others)
+{
+    CueOriginsBlocks blocks;
+    if (m_analysisTablesNewer) {
+        return blocks;
+    }
+    // This stick's first, then the newest: the first of a key counts.
+    Stmt all(m_db, "SELECT track_id, path_key, block FROM cue_origins WHERE format = ? AND (stick = ? OR ?) "
+                   "ORDER BY stick = ? DESC, kept_order DESC");
+    all.bind(1, CueOriginsFormatVersion);
+    all.bind(2, stick);
+    all.bind(3, others ? 1 : 0);
+    all.bind(4, stick);
+    while (all.step()) {
+        blocks.emplace(CueOriginsKey{all.columnInt64(0), all.columnText(1)}, all.columnText(2));
+    }
+    return blocks;
+}
+
+std::set<MetadataStore::CueOriginsKey> MetadataStore::newerCueOrigins(const std::string &stick)
+{
+    std::set<CueOriginsKey> keys;
+    if (m_analysisTablesNewer) {
+        return keys;
+    }
+    Stmt newer(m_db, "SELECT track_id, path_key FROM cue_origins WHERE format > ? AND stick = ?");
+    newer.bind(1, CueOriginsFormatVersion);
+    newer.bind(2, stick);
+    while (newer.step()) {
+        keys.emplace(newer.columnInt64(0), newer.columnText(1));
+    }
+    return keys;
+}
+
+bool MetadataStore::firstNewerCueOriginsOn(const std::string &stick)
+{
+    if (m_analysisTablesNewer) {
+        return false;
+    }
+    Stmt name(m_db, "INSERT OR IGNORE INTO cue_origins_newer_named (stick) VALUES (?)");
+    name.bind(1, stick);
+    name.run();
+    return sqlite3_changes(m_db) > 0;
 }
 
 std::string MetadataStore::stickFileOf(const std::string &filePath, const fs::path &stickRoot)

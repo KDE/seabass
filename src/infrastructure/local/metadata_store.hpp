@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -437,6 +438,23 @@ public:
         std::string lastSeen;  // ISO 8601, UTC
     };
     std::vector<AnalysisStick> analysisSticks();
+    // The cue origins records (#192) kept beside the analyses: a track's
+    // block as its stick has it (cue_origins_file.hpp), with what
+    // domain::withLinesKept() keeps of the one before, the newest only, by
+    // the row, the stick (stickKeyOf()) and the record's own key. A record
+    // gone from the stick stays here.
+    using CueOriginsKey = std::pair<std::int64_t, std::string>;
+    using CueOriginsBlocks = std::map<CueOriginsKey, std::string>;
+    void keepCueOrigins(const std::string &stick, const CueOriginsBlocks &blocks);
+    // The blocks kept from `stick`; with `others`, where it has none of a
+    // key, the one kept last from any stick.
+    CueOriginsBlocks cueOrigins(const std::string &stick, bool others = false);
+    // The keys of `stick` whose block a newer Seabass kept: never replaced.
+    std::set<CueOriginsKey> newerCueOrigins(const std::string &stick);
+    // Whether this is the first time `stick` is found to have records of a
+    // newer Seabass: a run names them once.
+    bool firstNewerCueOriginsOn(const std::string &stick);
+
     // A track's audio file as the analyses name it: its place under
     // `stickRoot`, "Contents/...", or its file name where it is not under it.
     static std::string stickFileOf(const std::string &filePath, const std::filesystem::path &stickRoot);

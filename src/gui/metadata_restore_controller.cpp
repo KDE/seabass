@@ -27,6 +27,8 @@
 #include "gui/metadata_row_text.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/local/cue_origins_record.hpp"
 #include "infrastructure/local/metadata_analysis_restore.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 
@@ -74,6 +76,26 @@ void sayWhereFrom(MetadataRestoreProposal &proposal, const Sources &sources)
     }
 }
 
+// Where the DJ first put the cues Seabass moved, as the backup has it.
+// `own` are those kept from the stick on the page.
+void addCueOrigins(MetadataRestoreProposal &proposal, const MetadataStore::CueOriginsBlocks &blocks,
+                   const MetadataStore::CueOriginsBlocks &own, const QString &libraryPath)
+{
+    try {
+        const auto found = blocks.find({std::stoll(proposal.storedId),
+                                        infrastructure::local::cueOriginsKeyOf(libraryPath.toStdString(), proposal.stickTrack)});
+        if (found == blocks.end()) {
+            return;
+        }
+        auto lookup = infrastructure::local::parseCueOriginsBlock(found->second);
+        if (lookup.status == infrastructure::local::CueOriginsLookup::Status::Found) {
+            proposal.cueOrigins = domain::BackedUpCueOrigins{std::move(lookup.record), own.count(found->first) == 0};
+        }
+    } catch (const std::exception &) {
+        // No stored row to ask about.
+    }
+}
+
 // The stick against the backup's beat grids and waveforms (#149): every
 // matched track, the ones with nothing else to restore too. On a
 // background thread, like the scan.
@@ -100,6 +122,9 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         infrastructure::local::AnalysisRestorePlanner planner(store, stickTracks,
                                                               pathFromQString(libraryPath).parent_path(), from);
         result.sticks = store.analysisSticks();
+        const auto cueOrigins = store.cueOrigins(from.only ? *from.only : from.stick, !from.only);
+        const auto ownCueOrigins = from.only && *from.only != from.stick ? MetadataStore::CueOriginsBlocks{}
+                                                                        : store.cueOrigins(from.stick);
         progress.start("Comparing beat grids and waveforms", matched.size());
         for (std::size_t i = 0; i < matched.size(); ++i) {
             if (cancel.cancelled()) {
@@ -117,6 +142,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
             proposal.analysis = planner.offerFor(proposal.stickTrack, rowId);
             if (proposal.analysis.kind != domain::RestoreAnalysisOffer::Kind::Nothing) {
                 sayWhereFrom(proposal, sources);
+                addCueOrigins(proposal, cueOrigins, ownCueOrigins, libraryPath);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
                 proposal.offerCuesWhereLost();
@@ -133,7 +159,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
 }
 
 // Runs entirely on a background thread -- no access to the controller.
-MetadataRestoreTaskResult runScanTask(QString libraryPath, std::shared_ptr<QtProgressReporter> reporter,
+MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, std::shared_ptr<QtProgressReporter> reporter,
                                        application::CancellationToken cancel)
 {
     MetadataRestoreTaskResult result;
@@ -165,6 +191,8 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::shared_ptr<QtPro
         // rather than carried on domain::Track so nothing in the matching
         // or merging can reach for it.
         const auto stickSources = store.stickSourcesByTrackId();
+        const auto cueOrigins = store.cueOrigins(stick, true);
+        const auto ownCueOrigins = store.cueOrigins(stick);
         for (const auto &[trackId, source] : stickSources) {
             if (!source.stickLabel.empty() && !source.libraryId.empty()) {
                 result.recordedIdsByLabel[source.stickLabel].insert(source.libraryId);
@@ -195,6 +223,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::shared_ptr<QtPro
             }
             sayWhereFrom(proposal, stickSources);
             if (proposal.cuesOffered) {
+                addCueOrigins(proposal, cueOrigins, ownCueOrigins, libraryPath);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
             }
@@ -270,8 +299,8 @@ void MetadataRestoreController::scan(const QString &libraryPath)
     auto reporter = makeReporter(m_scan.speaksForNext());
     m_scan.start(
         libraryPath, stickRootOf(libraryPath),
-        [libraryPath, reporter](application::CancellationToken cancel) {
-            return runScanTask(libraryPath, reporter, cancel);
+        [libraryPath, stick = thisStick(), reporter](application::CancellationToken cancel) {
+            return runScanTask(libraryPath, stick, reporter, cancel);
         },
         {
             [this](MetadataRestoreTaskResult &&result) { onScanFinished(std::move(result)); },
@@ -520,11 +549,15 @@ QStringList MetadataRestoreController::analysisSticks() const
     return names;
 }
 
+std::string MetadataRestoreController::thisStick() const
+{
+    return MetadataStore::stickKeyOf(EditSessionRegistry::instance()->libraryIdForPath(m_libraryPath).toStdString(),
+                                     pathFromQString(m_libraryPath).parent_path());
+}
+
 void MetadataRestoreController::compareAnalyses()
 {
-    m_thisStick = MetadataStore::stickKeyOf(
-        EditSessionRegistry::instance()->libraryIdForPath(m_libraryPath).toStdString(),
-        pathFromQString(m_libraryPath).parent_path());
+    m_thisStick = thisStick();
     MetadataStore::AnalysisFrom from{m_thisStick, std::nullopt};
     if (m_analysisStickIndex > 0) {
         from.only = m_analysisSticks[static_cast<std::size_t>(m_analysisStickIndex) - 1].key;
@@ -838,12 +871,14 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
                                        return row.format != "engine" && proposal.cuesGoTo(row, true);
                                    });
         const std::string &file = proposal.stickTrack.filePath;
-        changes.push_back(std::make_unique<RestoreBackedUpAnalysisChange>(
+        auto change = std::make_unique<RestoreBackedUpAnalysisChange>(
             file, proposal.analysis.stickPath, pathToQString(pathFromQString(m_libraryPath).parent_path()),
             pioneer ? catalogQtPathForFormat(m_libraryPath, "rekordbox") : QString(),
             engine ? catalogQtPathForFormat(m_libraryPath, "engine") : QString(), std::move(analyses),
             proposal.analysis.engineRows, QString::fromStdString(proposal.stickTrack.title), itemCountHint,
-            rekordboxCues));
+            rekordboxCues);
+        change->setBackedUpCueOrigins(proposal.cueOrigins);
+        changes.push_back(std::move(change));
     }
     if (!metadata) {
         return changes;

@@ -96,6 +96,8 @@ struct CueOriginsBlock
 struct CueOriginsFileContent
 {
     bool damagedWhole = false;
+    // Damaged whole because a newer Seabass wrote it.
+    bool newerFormat = false;
     std::string error;
     std::vector<CueOriginsBlock> blocks;
 };
@@ -105,6 +107,9 @@ CueOriginsLookup lookupCueOrigins(const CueOriginsFileContent &file, const std::
 // A file holding exactly one record (a test reading one back): Found, or
 // Damaged.
 CueOriginsLookup parseCueOrigins(const std::string &text);
+
+// One record's block on its own (CueOriginsBlock::raw).
+CueOriginsLookup parseCueOriginsBlock(const std::string &raw);
 
 // The records on one stick.
 class StickCueOriginsStore

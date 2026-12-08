@@ -239,7 +239,7 @@ Page {
     // The line under the list while something is staged: what a Save
     // would do, the beat grids and waveforms of stored tracks (#149)
     // among it, and that nothing has happened yet.
-    function stagingLine(toBackUp, toForget, analysesToKeep) {
+    function stagingLine(toBackUp, toForget, analysesToKeep, cueOriginsToKeep) {
         const parts = [];
         if (toBackUp > 0) {
             parts.push(toBackUp + " to back up");
@@ -250,6 +250,10 @@ Page {
         if (analysesToKeep > 0) {
             parts.push("the beat grids and waveforms of " + analysesToKeep
                        + (analysesToKeep === 1 ? " track" : " tracks") + " to keep");
+        }
+        if (cueOriginsToKeep > 0) {
+            parts.push("the first places of the cue points of " + cueOriginsToKeep
+                       + (cueOriginsToKeep === 1 ? " track" : " tracks") + " to keep");
         }
         const line = parts.join(", ");
         return line.charAt(0).toUpperCase() + line.slice(1) + ". Nothing has happened yet.";
@@ -276,6 +280,10 @@ Page {
             lines.push("Beat grids and waveforms: " + kept + (kept === 1 ? " track" : " tracks") + " kept ("
                        + added + " new), " + unchanged + " already in the backup as the stick has them.");
         }
+        const origins = run.cueOriginsKept || 0;
+        if (origins > 0) {
+            lines.push("Kept where the cue points of " + origins + (origins === 1 ? " track" : " tracks") + " were first.");
+        }
         if (run.analysisEngine1xNotKept) {
             lines.push("The Engine library on this stick is Engine 1.x: its beat grids and waveforms are not backed up.");
         }
@@ -301,10 +309,12 @@ Page {
     function runSummary(run) {
         if (!(run.tracksSeen > 0)) {
             const kept = run.analysisTracksKept || 0;
+            const onlyOrigins = kept === 0 && run.cueOriginsKept > 0;
+            const counted = onlyOrigins ? run.cueOriginsKept : kept;
             return {
-                headline: "Beat grids and waveforms kept",
-                written: kept,
-                total: kept,
+                headline: onlyOrigins ? "First places of cue points kept" : "Beat grids and waveforms kept",
+                written: counted,
+                total: counted,
                 unit: "tracks",
                 verb: "backed up",
                 cancelled: run.cancelled === true,
@@ -1090,7 +1100,7 @@ Page {
                 font.pointSize: Theme.fontSmall
                 wrapMode: Text.WordWrap
                 text: root.stagingLine(controller.stagedAddCount, controller.stagedForDeletionCount,
-                                       controller.analysesToKeep)
+                                       controller.analysesToKeep, controller.cueOriginsToKeep)
             }
             Button {
                 objectName: "clearStagingButton"

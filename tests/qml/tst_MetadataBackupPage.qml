@@ -971,6 +971,12 @@ TestCase {
         compare(page.stagingLine(2, 1, 5),
                 "2 to back up, 1 to forget, the beat grids and waveforms of 5 tracks to keep. Nothing has happened yet.");
         compare(page.stagingLine(4, 0, 0), "4 to back up. Nothing has happened yet.");
+        compare(page.stagingLine(0, 0, 0, 2), "The first places of the cue points of 2 tracks to keep. Nothing has happened yet.");
+        compare(page.stagingLine(0, 0, 1, 1), "The beat grids and waveforms of 1 track to keep, "
+                + "the first places of the cue points of 1 track to keep. Nothing has happened yet.");
+        compare(page.analysisLines({cueOriginsKept: 2})[0], "Kept where the cue points of 2 tracks were first.");
+        compare(page.runSummary({tracksSeen: 0, cueOriginsKept: 2}).headline, "First places of cue points kept");
+        compare(page.runSummary({tracksSeen: 0, cueOriginsKept: 2}).written, 2);
         verify(findChild(page, "stagingLine"), "the line is the page's");
     }
 
