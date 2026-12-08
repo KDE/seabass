@@ -108,6 +108,14 @@ CueOrigins withCueMoves(const CueOrigins &record, const std::string &library, co
                         const std::vector<CuePoint> &after, const std::string &movedBy, std::int64_t nowUnix,
                         CueOriginLines lines = CueOriginLines::StartNew);
 
+// What else of a line goes back where nothing says who gave the cue the
+// name or colour it has now: by itself it stays.
+struct CueOriginLook
+{
+    bool name = false;
+    bool colour = false;
+};
+
 // What putting a library's cues back where the DJ set them gives.
 struct CueOriginsRestore
 {
@@ -122,9 +130,11 @@ struct CueOriginsRestore
 //
 // `chosen`, when given, names the lines (by their index in record.cues)
 // whose cues go back; a cue another line left where it is stays there.
-// Which line left which cue is decided the same either way.
+// Which line left which cue is decided the same either way. `also` says
+// what a person asked for of a name or colour that may be the DJ's own.
 CueOriginsRestore restoredCues(const CueOrigins &record, const std::string &library, const std::vector<CuePoint> &now,
-                               const std::function<bool(std::size_t line)> &chosen = {});
+                               const std::function<bool(std::size_t line)> &chosen = {},
+                               const std::function<CueOriginLook(std::size_t line)> &also = {});
 
 // For a path that puts cues back by a rule of its own (Restore original
 // analysis): `after` is `now` with cues moved, index for index. Every cue
@@ -167,13 +177,14 @@ struct CueOriginLineState
     CueOriginStanding standing = CueOriginStanding::MovedSince;
     // The cue of `now` it left, for Away and Back.
     std::optional<std::size_t> cue;
-    // Away: the cue as restoredCues() puts it back, and whether that
-    // replaces a name or colour that may be the DJ's own (nothing on the
-    // stick says who gave it): a page says so and never ticks such a line
-    // by itself.
+    // Away: the cue as restoredCues() puts it back, `changes` where that
+    // is not as it is; and whether the line has another name or colour
+    // while the cue's may be the DJ's own (nothing on the stick says who
+    // gave it): a page offers those apart (CueOriginLook), off by default.
     CuePoint back;
-    bool replacesName = false;
-    bool replacesColour = false;
+    bool changes = false;
+    bool offersName = false;
+    bool offersColour = false;
 };
 // Lines of `library` only, in the record's order.
 std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, const std::string &library,

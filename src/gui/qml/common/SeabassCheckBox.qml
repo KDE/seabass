@@ -45,6 +45,8 @@ CheckBox {
         rightPadding: control.mirrored ? indicatorRoom : 0
         visible: control.text.length > 0
         text: control.text
+        // A track's or cue's name may look like markup.
+        textFormat: Text.PlainText
         font: control.font
         opacity: control.enabled ? 1 : 0.6
         verticalAlignment: Text.AlignVCenter

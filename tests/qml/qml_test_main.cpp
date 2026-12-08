@@ -865,13 +865,15 @@ public:
         }
         return false;
     }
-    // Names Engine's cue at `index` of the row, as on a player.
-    Q_INVOKABLE bool nameEngineCue(const QString &stickRoot, const QString &sourceId, int index, const QString &name)
+    // Names and colours Engine's cue at `index` of the row, as on a player.
+    Q_INVOKABLE bool nameEngineCue(const QString &stickRoot, const QString &sourceId, int index, const QString &name,
+                                   const QString &colour)
     {
         try {
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer((stickRoot + "/Engine Library").toStdString());
             auto cues = writer.storedCues(sourceId.toStdString());
             cues.value().at(static_cast<std::size_t>(index)).comment = name.toStdString();
+            cues->at(static_cast<std::size_t>(index)).color = colour.toStdString();
             writer.writeEngineStoredCues(sourceId.toStdString(), *cues);
             return true;
         } catch (const std::exception &) {

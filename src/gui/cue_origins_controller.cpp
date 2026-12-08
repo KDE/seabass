@@ -109,24 +109,11 @@ QString historyOf(const domain::CueOrigin &line)
     return text;
 }
 
-// What putting back a cue replaces that may be the DJ's own.
-QString replacesText(const domain::CuePoint &now, const domain::CueOriginLineState &state)
+// The words of the box that puts a cue's first name or colour back too.
+QString alsoText(bool sure, bool hasFirst, const QString &what)
 {
-    QStringList what;
-    if (state.replacesName) {
-        const QString name = QString::fromStdString(domain::withoutTrailingNuls(now.comment));
-        what << (state.back.comment.empty()
-                     ? QStringLiteral("takes the name \"%1\" away").arg(name)
-                     : QStringLiteral("replaces the name \"%1\" with \"%2\"")
-                           .arg(name, QString::fromStdString(state.back.comment)));
-    }
-    if (state.replacesColour) {
-        const QString colour = QString::fromStdString(now.color);
-        what << (!domain::hasColour(state.back.color) ? QStringLiteral("takes the colour %1 away").arg(colour)
-                                          : QStringLiteral("replaces the colour %1 with %2")
-                                                .arg(colour, QString::fromStdString(state.back.color)));
-    }
-    return QStringLiteral("Putting it back %1. That may be your own choice.").arg(what.join(QStringLiteral(" and ")));
+    const QString verb = hasFirst ? QStringLiteral("put back the ") : QStringLiteral("take away the ");
+    return (sure ? QStringLiteral("Also ") + verb : verb.left(1).toUpper() + verb.mid(1)) + what;
 }
 
 QString lineIdOf(const std::string &key, std::size_t row, std::size_t line)
@@ -439,7 +426,7 @@ void CueOriginsController::setPlaylistName(const QString &name)
     }
     m_playlistName = name;
     // What is chosen and no longer listed is not staged unseen.
-    m_selected.clear();
+    clearSelection();
     relist();
 }
 
@@ -485,9 +472,22 @@ CueOriginsListModel::Entry CueOriginsController::entryFor(std::size_t index) con
             const domain::CuePoint &look = away ? state.back : line.origin;
             map.insert(QStringLiteral("colour"), QString::fromStdString(look.color));
             map.insert(QStringLiteral("name"), QString::fromStdString(look.comment));
-            const bool unsure = state.replacesName || state.replacesColour;
-            map.insert(QStringLiteral("unsure"), unsure);
-            map.insert(QStringLiteral("replaces"), unsure ? replacesText(row.now[*state.cue], state) : QString());
+            const domain::CuePoint now = away && state.cue ? row.now[*state.cue] : domain::CuePoint{};
+            const QString firstName = QString::fromStdString(line.origin.comment);
+            const QString name = firstName.isEmpty()
+                ? QString::fromStdString(domain::withoutTrailingNuls(now.comment)) : firstName;
+            map.insert(QStringLiteral("sure"), state.changes);
+            map.insert(QStringLiteral("alsoName"),
+                       state.offersName ? alsoText(state.changes, !firstName.isEmpty(),
+                                                   QStringLiteral("name \"") + name + QLatin1Char('"'))
+                                        : QString());
+            map.insert(QStringLiteral("alsoNameOn"), selected && m_alsoName.contains(id));
+            map.insert(QStringLiteral("alsoColour"),
+                       state.offersColour ? alsoText(state.changes, domain::hasColour(line.origin.color), QStringLiteral("colour"))
+                                          : QString());
+            map.insert(QStringLiteral("alsoColourOn"), selected && m_alsoColour.contains(id));
+            map.insert(QStringLiteral("colourNow"), QString::fromStdString(now.color));
+            map.insert(QStringLiteral("colourFirst"), QString::fromStdString(line.origin.color));
             map.insert(QStringLiteral("firstMs"), line.origin.positionMs);
             const double nowMs = away && state.cue ? row.now[*state.cue].positionMs : -1.0;
             map.insert(QStringLiteral("nowMs"), nowMs);
@@ -498,8 +498,8 @@ CueOriginsListModel::Entry CueOriginsController::entryFor(std::size_t index) con
             entry.lines.append(map);
             entry.away += away ? 1 : 0;
             entry.selected += selected ? 1 : 0;
-            entry.sure += away && !unsure ? 1 : 0;
-            entry.sureSelected += selected && !unsure ? 1 : 0;
+            entry.sure += away && state.changes ? 1 : 0;
+            entry.sureSelected += selected && state.changes ? 1 : 0;
         }
     }
     return entry;
@@ -577,7 +577,7 @@ void CueOriginsController::scan(const QString &rekordboxPath, const QString &eng
     ending.result = [this](std::shared_ptr<const CueOriginsScan> &&result) {
         m_result = std::move(result);
         // A new read: what was chosen of the last one is gone with it.
-        m_selected.clear();
+        clearSelection();
         std::map<QString, int> counts;
         for (const CueOriginsTrack &track : m_result->tracks) {
             if (track.away() == 0) {
@@ -666,7 +666,8 @@ void CueOriginsController::setLineSelected(int row, const QString &lineId, bool 
     for (const QVariant &line : entry.lines) {
         const QVariantMap map = line.toMap();
         known = known || (map.value(QStringLiteral("id")).toString() == lineId
-                          && map.value(QStringLiteral("standing")).toString() == QStringLiteral("away"));
+                          && map.value(QStringLiteral("standing")).toString() == QStringLiteral("away")
+                          && (!selected || map.value(QStringLiteral("sure")).toBool()));
     }
     if (!known) {
         return;  // moved on a player since: never put back
@@ -674,10 +675,54 @@ void CueOriginsController::setLineSelected(int row, const QString &lineId, bool 
     if (selected) {
         m_selected.insert(lineId);
     } else {
-        m_selected.remove(lineId);
+        deselect(lineId);
     }
     m_model.update(row, entryFor(entry.track));
     emit listChanged();
+}
+
+void CueOriginsController::setLineLook(int row, const QString &lineId, const QString &what, bool on)
+{
+    if (row < 0 || row >= m_model.count() || !m_staged.isEmpty()) {
+        return;
+    }
+    const bool name = what == QStringLiteral("name");
+    const auto &entry = m_model.entries()[static_cast<std::size_t>(row)];
+    for (const QVariant &line : entry.lines) {
+        const QVariantMap map = line.toMap();
+        if (map.value(QStringLiteral("id")).toString() != lineId
+            || map.value(name ? QStringLiteral("alsoName") : QStringLiteral("alsoColour")).toString().isEmpty()) {
+            continue;
+        }
+        QSet<QString> &also = name ? m_alsoName : m_alsoColour;
+        if (on) {
+            also.insert(lineId);
+            m_selected.insert(lineId);
+        } else {
+            also.remove(lineId);
+            if (!map.value(QStringLiteral("sure")).toBool() && !m_alsoName.contains(lineId)
+                && !m_alsoColour.contains(lineId)) {
+                m_selected.remove(lineId);
+            }
+        }
+        m_model.update(row, entryFor(entry.track));
+        emit listChanged();
+        return;
+    }
+}
+
+void CueOriginsController::deselect(const QString &lineId)
+{
+    m_selected.remove(lineId);
+    m_alsoName.remove(lineId);
+    m_alsoColour.remove(lineId);
+}
+
+void CueOriginsController::clearSelection()
+{
+    m_selected.clear();
+    m_alsoName.clear();
+    m_alsoColour.clear();
 }
 
 void CueOriginsController::setTrackSelected(int row, bool selected)
@@ -689,13 +734,13 @@ void CueOriginsController::setTrackSelected(int row, bool selected)
     for (const QVariant &line : entry.lines) {
         const QVariantMap map = line.toMap();
         if (map.value(QStringLiteral("standing")).toString() != QStringLiteral("away")
-            || (selected && map.value(QStringLiteral("unsure")).toBool())) {
+            || (selected && !map.value(QStringLiteral("sure")).toBool())) {
             continue;
         }
         if (selected) {
             m_selected.insert(map.value(QStringLiteral("id")).toString());
         } else {
-            m_selected.remove(map.value(QStringLiteral("id")).toString());
+            deselect(map.value(QStringLiteral("id")).toString());
         }
     }
     m_model.update(row, entryFor(entry.track));
@@ -708,14 +753,14 @@ void CueOriginsController::selectAll(bool selected)
         return;
     }
     if (!selected) {
-        m_selected.clear();
+        clearSelection();
     }
     for (int row = 0; row < m_model.count(); ++row) {
         const auto &entry = m_model.entries()[static_cast<std::size_t>(row)];
         for (const QVariant &line : entry.lines) {
             const QVariantMap map = line.toMap();
             if (selected && map.value(QStringLiteral("standing")).toString() == QStringLiteral("away")
-                && !map.value(QStringLiteral("unsure")).toBool()) {
+                && map.value(QStringLiteral("sure")).toBool()) {
                 m_selected.insert(map.value(QStringLiteral("id")).toString());
             }
         }
@@ -792,7 +837,11 @@ void CueOriginsController::stage()
         for (std::size_t r = 0; r < track.rows.size(); ++r) {
             const CueOriginsRow &row = track.rows[r];
             const auto chosen = [&](std::size_t line) { return m_selected.contains(lineIdOf(track.key, r, line)); };
-            const domain::CueOriginsRestore restored = domain::restoredCues(track.record, row.library, row.now, chosen);
+            const auto also = [&](std::size_t line) {
+                const QString id = lineIdOf(track.key, r, line);
+                return domain::CueOriginLook{m_alsoName.contains(id), m_alsoColour.contains(id)};
+            };
+            const domain::CueOriginsRestore restored = domain::restoredCues(track.record, row.library, row.now, chosen, also);
             if (restored.restored == 0) {
                 continue;
             }

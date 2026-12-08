@@ -354,22 +354,43 @@ void djLook()
         check(back.restored == 1 && exactly(back.cues, typed), library + ": put back, the DJ's name and colour stay: "
                                                                    + describe(back.cues));
 
-        // Written by Sync: nothing says whose the colour is, nor, on
-        // Engine, the name.
-        const CueOrigins synced = domain::withCueMoves(none, library, first, movedBy(first, 30.0), "sync", 1);
+        // Written by Sync or Copy Cues: nothing says whose the colour is,
+        // nor, on Engine, the name, an empty one neither. The place goes
+        // back and they stay; asked for, they go back too.
         const bool engine = library == "engine";
-        auto states = domain::cueOriginStandings(synced, library, movedBy(typed, 30.0));
-        check(states.size() == 1 && states.front().standing == domain::CueOriginStanding::Away && states.front().replacesColour
-                  && states.front().replacesName == engine && states.front().back.color == "#FF0000"
-                  && states.front().back.comment == (engine ? "1.1Bars" : typed.front().comment),
-              library + ": after Sync, the line says what it replaces");
+        const auto both = [](std::size_t) { return domain::CueOriginLook{true, true}; };
+        for (const std::string by : {"sync", "copy-cues"}) {
+            const CueOrigins synced = domain::withCueMoves(none, library, first, movedBy(first, 30.0), by, 1);
+            for (const auto &now : {typed, std::vector<CuePoint>{hot(1, 1000.0)}}) {
+                const std::string what = library + ", " + by + ", now '" + now.front().comment + "': ";
+                const auto states = domain::cueOriginStandings(synced, library, movedBy(now, 30.0));
+                check(states.size() == 1 && states.front().standing == domain::CueOriginStanding::Away
+                          && states.front().changes && states.front().offersColour && states.front().offersName == engine
+                          && exactly({states.front().back}, now),
+                      what + "the place, with the rest offered apart");
+                const auto place = domain::restoredCues(synced, library, movedBy(now, 30.0));
+                check(place.restored == 1 && exactly(place.cues, now), what + "the place alone: " + describe(place.cues));
+                const auto all = domain::restoredCues(synced, library, movedBy(now, 30.0), {}, both);
+                check(all.restored == 1 && all.cues.front().color == "#FF0000"
+                          && all.cues.front().comment == (engine ? "1.1Bars" : now.front().comment),
+                      what + "asked for: " + describe(all.cues));
+                // At its first place there is only the rest to offer.
+                const CueOrigins home = domain::withCueMoves(synced, library, movedBy(first, 30.0), first, by, 2);
+                const auto there = domain::cueOriginStandings(home, library, now);
+                check(there.size() == 1 && there.front().standing == domain::CueOriginStanding::Away
+                          && !there.front().changes && there.front().offersColour,
+                      what + "at its first place, the rest is offered");
+                check(domain::restoredCues(home, library, now).restored == 0, what + "and nothing else goes back");
+            }
+        }
+        // A name and colour Restore Metadata itself replaced are offered.
+        const CueOrigins replaced = domain::withCueMoves(none, library, first, movedBy(typed, 30.0), "restore-metadata", 1);
+        auto states = domain::cueOriginStandings(replaced, library, movedBy(typed, 30.0));
+        check(states.size() == 1 && states.front().offersColour && states.front().offersName == engine,
+              library + ": what Restore Metadata replaced is offered");
         std::vector<CuePoint> bare{hot(1, 1030.0)};
-        bare.front().bareSeabassEntry = !engine;
-        states = domain::cueOriginStandings(synced, library, bare);
-        check(states.size() == 1 && states.front().standing == domain::CueOriginStanding::Away && !states.front().replacesName
-                  && !states.front().replacesColour && exactly({states.front().back}, first),
-              library + ": a lost name and colour replace nothing");
         if (!engine) {
+            bare.front().bareSeabassEntry = true;
             // Monday's loss (#239): moved and back, encoded afresh.
             bare.front().positionMs = 1000.0;
             const auto lost = domain::restoredCues(movedAs(library, "analyse-again", "restore-analysis"), library, bare);
@@ -2457,7 +2478,7 @@ void putBackKeepsDjName()
 
 // The same on Engine, whose rows say nothing of who wrote a label: paths
 // that never write one (Align) leave a changed label the DJ's; Sync does
-// write labels, so there the record's goes back when the line is chosen.
+// write labels, so there the record's goes back when asked for.
 void putBackEngineLabel()
 {
     CueOrigins record{"k", "/k", {}};
@@ -2467,7 +2488,10 @@ void putBackEngineLabel()
           "moved by Align alone: the DJ's new label stays: " + describe(back.cues));
     record = domain::withCueMoves(record, "engine", {hot(1, 1003.0)}, {hot(1, 1010.0)}, "sync", 2);
     back = domain::restoredCues(record, "engine", {hot(1, 1010.0, "", "rekordbox's")});
-    check(back.cues.front().comment == "DJ", "written by Sync: the label goes back: " + describe(back.cues));
+    check(back.cues.front().comment == "rekordbox's", "written by Sync: the label stays: " + describe(back.cues));
+    back = domain::restoredCues(record, "engine", {hot(1, 1010.0, "", "rekordbox's")}, {},
+                                [](std::size_t) { return domain::CueOriginLook{true, false}; });
+    check(back.cues.front().comment == "DJ", "and goes back when asked for: " + describe(back.cues));
 }
 
 // ---- the command line's sync ----------------------------------------------

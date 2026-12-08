@@ -270,34 +270,54 @@ TestCase {
         tryVerify(() => o.c.checked && !o.c.busy && o.c.awayCount === 3, 120000, "listed again after Undo");
     }
 
-    // A name nobody can say who gave (Sync writes Engine's, #261): the
-    // line says what it would replace, Select All and the track's box leave
-    // it out, and its own box takes it.
-    function test_aNameThatMayBeTheDjsIsNotTickedAlong() {
-        const s = alignedStick();
-        verify(stickFixture.sayCuesMovedBy(s.stick, "sync"));
-        // Align's page may still be reading Engine's database.
-        tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "My drop"), 30000);
-        stickFixture.forgetCatalogs(s.stick);
-        const o = openOn(s);
-        compare(o.c.awayCount, 3);
-        o.c.selectAll(true);
-        compare(o.c.selectedCount, 2, "all but the one");
-        compare(findChild(o.page, "selectAllButton").enabled, false, "nothing more to select");
-        o.c.selectAll(false);
-        const at = rowWith(o.c, "Engine OS", "Pad 1");
-        const line = o.c.tracks.get(at).lines.find(one => one.library === "Engine OS");
-        compare(line.unsure, true);
-        o.c.setTrackSelected(at, true);
-        verify(!o.c.tracks.get(at).lines.find(one => one.id === line.id).selected, "the track's box leaves it out");
-        const row = findChild(o.page, "cueOriginsRow_" + at);
-        mouseClick(findChild(row, "expandButton"));
-        const text = findChild(findChild(row, "cueLine_" + line.id), "cueReplaces");
-        verify(text.visible);
-        verify(text.text.indexOf("\"My drop\"") > 0, text.text);
-        verify(text.text.indexOf("--") < 0 && text.text.indexOf(String.fromCharCode(0x2014)) < 0, text.text);
-        o.c.setLineSelected(at, line.id, true);
-        verify(o.c.tracks.get(at).lines.find(one => one.id === line.id).selected, "its own box takes it");
+    // A name and colour nobody can say who gave (Sync writes Engine's,
+    // #261): Select All and the track's box take the place alone, and boxes
+    // of their own, off, put the first name and colour back too.
+    function test_aNameThatMayBeTheDjsStaysUnlessAskedFor() {
+        for (const also of [false, true]) {
+            const s = alignedStick();
+            verify(stickFixture.sayCuesMovedBy(s.stick, "sync"));
+            // Align's page may still be reading Engine's database.
+            tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "My drop", "#12AB34"), 30000);
+            stickFixture.forgetCatalogs(s.stick);
+            const o = openOn(s);
+            compare(o.c.awayCount, 3);
+            o.c.selectAll(true);
+            compare(o.c.selectedCount, 3, "Select All takes the place");
+            o.c.selectAll(false);
+            const at = rowWith(o.c, "Engine OS", "Pad 1");
+            const id = o.c.tracks.get(at).lines.find(one => one.library === "Engine OS").id;
+            const line = () => o.c.tracks.get(at).lines.find(one => one.id === id);
+            compare(line().name, "My drop");
+            o.c.setTrackSelected(at, true);
+            verify(line().selected && !line().alsoNameOn && !line().alsoColourOn, "the track's box takes the place");
+            const row = findChild(o.page, "cueOriginsRow_" + at);
+            mouseClick(findChild(row, "expandButton"));
+            waitForPolish(testCase.Window.window);
+            const shown = () => findChild(findChild(o.page, "cueOriginsRow_" + at), "cueLine_" + id);
+            const nameBox = findChild(shown(), "alsoName");
+            const firstName = s.before.e107[0].comment;
+            compare(nameBox.text, firstName.length > 0 ? "Also put back the name \"" + firstName + "\""
+                                                       : "Also take away the name \"My drop\"");
+            verify(nameBox.visible && !nameBox.checked);
+            verify(findChild(shown(), "alsoColour").visible && !findChild(shown(), "alsoColour").checked);
+            compare(String(findChild(shown(), "colourNow").color), "#12ab34");
+            if (also) {
+                o.c.setTrackSelected(at, false);
+                waitForPolish(testCase.Window.window);
+                mouseClick(findChild(shown(), "alsoName"));  // the lines were made anew
+                tryVerify(() => line().alsoNameOn && line().selected, 2000, "the box takes the line along");
+                o.c.setLineLook(at, id, "colour", true);
+                verify(line().alsoColourOn);
+            }
+            o.c.stage();
+            saveAndWait(s.libraryId);
+            const back = stickFixture.cuesOnStick(s.stick, "engine", "107")[0];
+            compare(Math.round(back.positionMs), Math.round(s.before.e107[0].positionMs), "the place");
+            compare(back.comment, also ? firstName : "My drop");
+            compare(back.color, also ? s.before.e107[0].color : "#12AB34");
+            o.page.destroy();
+        }
     }
 
     // A cue the DJ moved on a player after Align did: not listed for the

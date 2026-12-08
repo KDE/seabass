@@ -93,14 +93,17 @@ public:
         FilePathRole,
         CuesRole,
         // One map a line: {id, library, cue, colour, name, firstMs, nowMs,
-        // offMs, history, standing ("away", "movedSince"), selected,
-        // unsure, replaces}. Colour and name as putting it back leaves
-        // them; unsure where that replaces one that may be the DJ's own,
-        // and `replaces` says which: only its own box chooses such a line.
+        // offMs, history, standing ("away", "movedSince"), selected, sure,
+        // alsoName, alsoNameOn, alsoColour, alsoColourOn, colourNow,
+        // colourFirst}. Colour and name as putting it back leaves them.
+        // alsoName and alsoColour are the words of a box of their own,
+        // empty for none: the cue's name or colour may be the DJ's own,
+        // and stays unless asked for (setLineLook()). Not sure: nothing
+        // but those to put back.
         LinesRole,
         AwayCountRole,
         SelectedCountRole,
-        // Of the away lines, those not unsure, and of them the chosen.
+        // Of the away lines, the sure ones, and of them the chosen.
         SureCountRole,
         SureSelectedCountRole,
         StagedRole,
@@ -207,8 +210,11 @@ public:
     Q_INVOKABLE void scan(const QString &rekordboxPath, const QString &enginePath);
     Q_INVOKABLE void cancelScan();
     // A line by its id (the lines role's), every line of a track that can
-    // go back, or every one listed; the unsure ones only by their id.
+    // go back, or every one listed; those not sure only by setLineLook().
     Q_INVOKABLE void setLineSelected(int row, const QString &lineId, bool selected);
+    // Puts the line's first name (`what` "name") or colour ("colour") back
+    // too, and chooses the line; off, they stay as they are.
+    Q_INVOKABLE void setLineLook(int row, const QString &lineId, const QString &what, bool on);
     Q_INVOKABLE void setTrackSelected(int row, bool selected);
     Q_INVOKABLE void selectAll(bool selected);
     // Stages the chosen cues, one change a catalog row; takes back what
@@ -249,7 +255,11 @@ private:
     QString m_scanLabel;
     std::shared_ptr<const CueOriginsScan> m_result;
     CueOriginsListModel m_model;
+    void deselect(const QString &lineId);
+    void clearSelection();
     QSet<QString> m_selected;          // line ids
+    QSet<QString> m_alsoName;          // of those, setLineLook()'s
+    QSet<QString> m_alsoColour;
     QSet<QString> m_staged;            // track keys
     QStringList m_stagedChangeIds;
     QPointer<LibraryEditSession> m_session;
