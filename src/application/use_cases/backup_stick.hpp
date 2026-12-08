@@ -47,6 +47,9 @@ extern std::function<void()> stickWaitForTesting;
 // For tests: called when a preview has opened the archive, before its journal.
 extern std::function<void()> archiveOpenedForTesting;
 
+// For tests: called before each file and database is written to the archive.
+extern std::function<void()> archiveWriteForTesting;
+
 struct BackupStickOptions
 {
     std::filesystem::path stickRoot;
@@ -207,6 +210,9 @@ struct BackupStickOutcome
     // Of carried: in the backup, and where the stick could not be read
     // this time, so not known to be deleted.
     std::size_t keptUnseen = 0;
+    // Changed files and databases a run that finished could not read: their
+    // copies from the last backup stay.
+    std::size_t keptOld = 0;
     // That, or a first backup of a root that listed only in part.
     bool partOfStickNotRead = false;
     std::uint64_t bytesRead = 0;

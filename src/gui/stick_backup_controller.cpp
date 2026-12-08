@@ -963,6 +963,12 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
     QString bytes = QString::number(static_cast<double>(outcome.bytesRead) / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MiB");
     switch (outcome.status) {
     case BackupOutcomeStatus::Complete:
+        if (outcome.keptOld > 0) {
+            setStatusMessage(QStringLiteral("Some files could not be read this time. The rest is backed up, and the copies of "
+                                            "those files from the last backup are kept."));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         if (outcome.partOfStickNotRead) {
             setStatusMessage(outcome.keptUnseen > 0
                                  ? QStringLiteral("Part of the stick could not be read. The rest is backed up, and what the "

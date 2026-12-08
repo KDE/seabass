@@ -19,6 +19,13 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// A write for which the disk has no room left.
+class ArchiveDiskFullError : public ArchiveIoError
+{
+public:
+    using ArchiveIoError::ArchiveIoError;
+};
+
 // The byte-level file the stick backup archive (and its journal) is
 // written through. Deliberately tiny and append-only -- there is no
 // writeAt(), because the whole crash-safety argument in

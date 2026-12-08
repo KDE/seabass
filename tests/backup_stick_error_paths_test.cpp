@@ -332,7 +332,7 @@ int main()
         signal(SIGXFSZ, xfszBefore);
         std::cout << "  the backup failed as arranged: " << failed.message << '\n';
         assert(failed.status == BackupOutcomeStatus::Failed);
-        assert(contains(failed.message, "write failed: "));
+        assert(contains(failed.message, "The backup could not be written, so it was not changed: write failed"));
         assert(lockIsFree(f.archive) && "the failed run released the stick's lock");
         const BackupStickOutcome next = BackupStick::execute(f.options);
         assert(next.status == BackupOutcomeStatus::Complete);

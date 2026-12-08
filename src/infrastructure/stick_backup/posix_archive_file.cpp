@@ -33,8 +33,16 @@ namespace
 [[noreturn]] void throwIo(const std::string &what, const std::filesystem::path &path)
 {
 #if defined(_WIN32)
-    throw ArchiveIoError(what + " " + seabass::pathToUtf8(path) + " (error " + std::to_string(GetLastError()) + ")");
+    const DWORD code = GetLastError();
+    const std::string message = what + " " + seabass::pathToUtf8(path) + " (error " + std::to_string(code) + ")";
+    if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL) {
+        throw ArchiveDiskFullError(message);
+    }
+    throw ArchiveIoError(message);
 #else
+    if (errno == ENOSPC || errno == EDQUOT) {
+        throw ArchiveDiskFullError(what + " " + seabass::pathToUtf8(path) + ": " + std::strerror(errno));
+    }
     throw ArchiveIoError(what + " " + seabass::pathToUtf8(path) + ": " + std::strerror(errno));
 #endif
 }

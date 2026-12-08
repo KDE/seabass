@@ -41,6 +41,7 @@ namespace engine = infrastructure::engine;
 
 std::function<void()> stickWaitForTesting;
 std::function<void()> archiveOpenedForTesting;
+std::function<void()> archiveWriteForTesting;
 
 namespace
 {
@@ -682,6 +683,25 @@ struct PendingBackup::Impl
     bool firstBackup = false;
     bool decided = false;
 
+    // After a failed write: what the run added goes at once, or it would
+    // fill the disk until the next run.
+    BackupStickOutcome rollBack(const std::exception &e)
+    {
+        BackupStickOutcome outcome;
+        outcome.message = dynamic_cast<const ArchiveDiskFullError *>(&e) != nullptr
+            ? "The disk with the backups is full, so the backup was not changed. Free up some space and try again."
+            : std::string("The backup could not be written, so it was not changed: ") + e.what();
+        try {
+            updater->abort();
+            if (firstBackup) {
+                removeFirstBackup();
+            }
+        } catch (const std::exception &) {
+            // The journal stays, and the next open rolls back.
+        }
+        return outcome;
+    }
+
     // Where the update stood after the last new file that can join the old
     // library without changing it.
     ArchiveUpdater::Mark keepMark;
@@ -777,6 +797,10 @@ BackupStickOutcome PendingBackup::keep()
         // run that copied real files.
         recordGeneration(m_impl->manifest, outcome);
         m_impl->updater->commit(m_impl->manifest);
+    } catch (const ArchiveDiskFullError &e) {
+        outcome = m_impl->rollBack(e);
+        m_impl->lock.reset();
+        return outcome;
     } catch (const std::exception &e) {
         // Written, or explicitly left for recovery -- either way this
         // archive is done being touched by this session. Release now:
@@ -1175,18 +1199,31 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     report(BackupProgress::Phase::Reading);
     reporter.start("Reading stick", plan.filesToRead.size());
 
+    // A copy the backup has whole, for a file that cannot be read whole now.
+    const auto hasWholeCopy = [&opened](const std::string &path) {
+        const auto row = opened.rowsByPath.find(path);
+        return row != opened.rowsByPath.end() && row->second->kind == ManifestRow::Kind::File && row->second->salvagedFromSize == 0;
+    };
     const auto appendDirectories = [&](const std::vector<const TreeEntry *> &directories) {
         for (const TreeEntry *dir : directories) {
             updater.appendDirectory(dir->relativePath, dir->mtimeUnix);
             manifest.rows.push_back(rowForEntry(*dir, nullptr));
         }
     };
-    appendDirectories(plan.independentDirectories);
+    try {
+        appendDirectories(plan.independentDirectories);
+    } catch (const std::exception &e) {
+        return impl->rollBack(e);
+    }
 
     std::size_t filesDone = 0;
     for (std::size_t index = 0; index <= plan.filesToRead.size(); ++index) {
         if (index == plan.independentFiles) {
-            appendDirectories(plan.directoriesToAdd);
+            try {
+                appendDirectories(plan.directoriesToAdd);
+            } catch (const std::exception &e) {
+                return impl->rollBack(e);
+            }
         }
         if (index == plan.filesToRead.size()) {
             break;
@@ -1216,14 +1253,16 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         std::uint64_t bytesBefore = progress.bytesDone;
         std::optional<ArchiveUpdater::AppendedEntry> appended;
         try {
+            if (archiveWriteForTesting) {
+                archiveWriteForTesting();
+            }
             appended = updater.appendFile(file->relativePath, file->mtimeUnix, bytes, options.cancel,
                                           [&](std::uint64_t bytes) {
                                               progress.bytesDone = bytesBefore + bytes;
                                               report(BackupProgress::Phase::Reading);
                                           });
         } catch (const std::exception &e) {
-            outcome.message = std::string("write failed: ") + e.what();
-            return outcome;  // journal stays; next open rolls back
+            return impl->rollBack(e);
         }
         if (!appended) {
             outcome.bytesRead = progress.bytesDone;
@@ -1255,6 +1294,10 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         if (changedUnderneath) {
             updater.forgetLastEntries(1);
             outcome.warnings.push_back(file->relativePath + ": changed while it was being read, left for the next run");
+        } else if (shortRead && options.sourceReadOnly && hasWholeCopy(file->relativePath)) {
+            updater.forgetLastEntries(1);
+            outcome.warnings.push_back(file->relativePath + ": only " + humanBytes(appended->entry.size) + " of "
+                                       + humanBytes(file->size) + " could be read, so the copy from the last backup is kept");
         } else if (shortRead && options.sourceReadOnly) {
             // A salvage run keeps what it got. The file did not change --
             // it cannot, the kernel has already refused writes to this
@@ -1315,6 +1358,9 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             std::uint64_t bytesBefore = progress.bytesDone;
             DbSetCapture capture;
             try {
+                if (archiveWriteForTesting) {
+                    archiveWriteForTesting();
+                }
                 capture = captureDbSet(
                     options.stickRoot, mainDb, updater, 3,
                     [&](std::uint64_t bytes) {
@@ -1323,8 +1369,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
                     },
                     options.sourceReadOnly, options.readLimitForTesting);
             } catch (const std::exception &e) {
-                outcome.message = std::string("write failed: ") + e.what();
-                return outcome;
+                return impl->rollBack(e);
             }
             outcome.bytesRead += capture.bytesRead;
             progress.bytesDone = bytesBefore + capture.bytesRead;
@@ -1334,6 +1379,16 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             // database that opens. Refusing it instead, which is what
             // every other status does, would throw away the one thing on
             // the stick worth most.
+            const bool inPart = std::any_of(capture.memberSalvagedFromSizes.begin(), capture.memberSalvagedFromSizes.end(),
+                                            [](std::uint64_t size) { return size != 0; });
+            if (capture.status == DbSetCapture::Status::Salvaged && inPart && hasWholeCopy(mainDb)) {
+                updater.forgetLastEntries(capture.entries.size());
+                outcome.databaseCaptured = false;
+                outcome.warnings.push_back(mainDb + ": could only be read in part, so the copy from the last backup is kept");
+                progress.filesDone += capture.entries.size();
+                reporter.tick(++setsDone);
+                continue;
+            }
             if (capture.status == DbSetCapture::Status::Salvaged) {
                 // A warning for the set, and a SalvagedFile only for a
                 // member that really is truncated. A set whose members
@@ -1436,11 +1491,43 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             : "The stick could not be read to the end. What was copied is kept, and the next backup continues from here.";
     }
 
+    // A run that finished, and could not read every changed file: those keep
+    // the copy from the last backup. A database does with its log, or an old
+    // log would come to sit beside a new database.
+    if (opened.manifest && !gone && !conflict) {
+        std::set<std::string> have;
+        for (const ManifestRow &row : manifest.rows) {
+            have.insert(row.path);
+        }
+        std::vector<CentralEntry> old;
+        const auto keepOld = [&](const std::string &path) {
+            const auto row = opened.rowsByPath.find(path);
+            if (row != opened.rowsByPath.end() && row->second->kind == ManifestRow::Kind::File && have.insert(path).second) {
+                old.push_back(*opened.entriesByName.at(path));
+                manifest.rows.push_back(*row->second);
+                return true;
+            }
+            return false;
+        };
+        for (const TreeEntry *entry : plan.diff.changed) {
+            if (!entry->isDirectory && plan.dbSetMemberPaths.count(entry->relativePath) == 0 && keepOld(entry->relativePath)) {
+                ++outcome.keptOld;
+            }
+        }
+        for (const std::string &mainDb : plan.dbSetsToCapture) {
+            if (keepOld(mainDb)) {
+                ++outcome.keptOld;
+                keepOld(mainDb + "-wal");
+                keepOld(mainDb + "-journal");
+            }
+        }
+        updater.returnTo(updater.mark(), old);
+    }
+
     // A file that could not be read, or changed while it was, is not in
-    // this backup, and if it was in the previous one it was not carried
-    // either. A record with holes must not present itself as complete:
-    // the restore page would call it VERIFIED and the advisor would
-    // stop asking for a new one.
+    // this backup, or only as the previous one had it. A record with holes
+    // must not present itself as complete: the restore page would call it
+    // VERIFIED and the advisor would stop asking for a new one.
     // Nor is one holding files the stick could not show this time.
     if (status == BackupStatus::Complete && (outcome.warnings.size() > walkWarnings || outcome.partOfStickNotRead)) {
         status = BackupStatus::PartialSkipped;
@@ -1494,14 +1581,21 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     const bool anythingToSalvageLog = holdsATruncatedFile || (options.sourceReadOnly && !outcome.warnings.empty());
     if (anythingToSalvageLog) {
         const std::string log = salvageLogText(manifest, outcome.warnings);
-        updater.appendFromMemory(std::string(SalvageLogEntryName), manifest.createdAtUnix,
-                                 std::as_bytes(std::span<const char>(log.data(), log.size())));
+        try {
+            updater.appendFromMemory(std::string(SalvageLogEntryName), manifest.createdAtUnix,
+                                     std::as_bytes(std::span<const char>(log.data(), log.size())));
+        } catch (const std::exception &e) {
+            return impl->rollBack(e);
+        }
     }
     report(BackupProgress::Phase::Writing);
     reporter.start("Writing index", 0);
     try {
         report(BackupProgress::Phase::Verifying);
         updater.commit(manifest);
+    } catch (const ArchiveDiskFullError &e) {
+        reporter.finish();
+        return impl->rollBack(e);
     } catch (const std::exception &e) {
         reporter.finish();
         outcome.status = BackupOutcomeStatus::Failed;

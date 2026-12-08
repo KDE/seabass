@@ -18,6 +18,7 @@
 #include <string>
 
 #include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -348,6 +349,123 @@ void exchangedForAnother()
            "another stick in its place: the backup is as it was");
 }
 
+std::string oldAndNow(const Files &restored, const Files &old, const Files &now, const std::string &oldPath)
+{
+    for (const auto &[path, content] : restored) {
+        const Files &expected = path.starts_with(oldPath) ? old : now;
+        if (expected.count(path) == 0 || expected.at(path) != content) {
+            return path;
+        }
+    }
+    const auto is = [&oldPath](const auto &file) { return file.first.starts_with(oldPath); };
+    const auto isNot = [&is](const auto &file) { return !is(file); };
+    return std::count_if(old.begin(), old.end(), is) + std::count_if(now.begin(), now.end(), isNot)
+                == static_cast<std::ptrdiff_t>(restored.size())
+        ? "as expected"
+        : "a file is missing";
+}
+
+// A run that finishes, but could not read one changed file: that one keeps
+// its old copy, the rest is the stick.
+void oneFileNotRead()
+{
+    for (const bool readOnly : {false, true}) {
+        for (const std::string path : {"Contents/a.mp3", "PIONEER/rekordbox/export.pdb", "Engine Library/Database2/m.db"}) {
+            Fixture f;
+            f.backUp();
+            const Files old = filesIn(f.stick);
+            f.change();
+            const Files now = filesIn(f.stick);
+            f.options.sourceReadOnly = readOnly;
+            f.options.readLimitForTesting = [&path](const std::string &file) {
+                return file == path ? std::optional<std::uint64_t>(3'000) : std::nullopt;
+            };
+            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+            const std::string what = path + (readOnly ? ", on a damaged stick" : "") + ": ";
+            const std::string result = oldAndNow(f.restored(), old, now, path);
+            expect(result == "as expected", what + "its whole old copy stays, the rest is updated (" + result + ")");
+            expect(outcome.keptOld == 1 && outcome.salvaged.empty() && !outcome.warnings.empty()
+                       && manifestOf(f.archive).status != BackupStatus::Complete,
+                   what + "said, and not recorded as complete");
+            expect(BackupStick::verify(f.archive, CancellationToken::none()).ok, what + "it verifies");
+            CloneStickOptions clone;
+            clone.backup = f.options;
+            clone.targetRoot = f.root / "target";
+            fs::create_directories(clone.targetRoot);
+            const CloneStickOutcome cloned = CloneStick::execute(clone);
+            expect(cloned.status != CloneStickOutcome::Status::Cloned, what + "a clone says it too");
+            f.options.readLimitForTesting = {};
+            f.options.sourceReadOnly = false;
+            expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
+                   what + "the next run completes it");
+        }
+    }
+}
+
+// An old log never comes back beside a new database, nor the other way round.
+void databaseAndItsLogStayTogether()
+{
+    for (const bool read : {true, false}) {
+        Fixture f;
+        const fs::path log = f.stick / "Engine Library" / "Database2" / "m.db-journal";
+        writeFile(log, std::string(600, '\0'));
+        f.backUp();
+        const Files old = filesIn(f.stick);
+        fs::remove(log);
+        f.change();
+        writeFile(f.stick / "Contents" / "a.mp3", std::string(9'900, 'B'));
+        const Files now = filesIn(f.stick);
+        f.options.readLimitForTesting = [read](const std::string &file) {
+            return file == (read ? "Contents/a.mp3" : "Engine Library/Database2/m.db") ? std::optional<std::uint64_t>(3'000)
+                                                                                      : std::nullopt;
+        };
+        BackupStick::execute(f.options);
+        const std::string result =
+            oldAndNow(f.restored(), old, now, read ? "Contents/a.mp3" : "Engine Library/Database2/m.db");
+        expect(result == "as expected",
+               std::string("a database ") + (read ? "read" : "not read") + ": its log is of the same age (" + result + ")");
+    }
+}
+
+// Full, or failing, at every file: rolled back at once.
+void writingFails()
+{
+    for (const bool first : {false, true}) {
+        bool failed = true;
+        for (int at = 1; failed; ++at) {
+            Fixture f;
+            std::string before;
+            if (!first) {
+                f.backUp();
+                before = readFile(f.archive);
+            }
+            f.change();
+            int writes = 0;
+            failed = false;
+            archiveWriteForTesting = [&] {
+                if (++writes == at) {
+                    failed = true;
+                    throw ArchiveDiskFullError("no space left");
+                }
+            };
+            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+            archiveWriteForTesting = {};
+            if (!failed) {
+                assert(outcome.status == BackupOutcomeStatus::Complete);
+                break;
+            }
+            const std::string what = std::string(first ? "a first backup" : "an update") + ", disk full at write " + std::to_string(at) + ": ";
+            expect(outcome.status == BackupOutcomeStatus::Failed
+                       && outcome.message
+                           == "The disk with the backups is full, so the backup was not changed. Free up some space and try again.",
+                   what + "said (" + outcome.message + ")");
+            expect(first ? !fs::exists(f.archive) : readFile(f.archive) == before, what + "nothing is left of the run");
+            expect(!fs::exists(BackupStick::journalPathFor(f.archive)) || fs::is_empty(BackupStick::journalPathFor(f.archive)),
+                   what + "nor in the journal");
+        }
+    }
+}
+
 }  // namespace
 
 int main()
@@ -358,6 +476,9 @@ int main()
     pulledOrDjSoftware(false);
     keepsDroppingOut();
     exchangedForAnother();
+    oneFileNotRead();
+    databaseAndItsLogStayTogether();
+    writingFails();
     if (failures > 0) {
         return 1;
     }
