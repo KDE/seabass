@@ -695,6 +695,25 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
         }
     }
 
+    // Cues that could not be read, here or in Engine, were not compared:
+    // the record of them stays the previous one, never "no cues" (#263).
+    for (const Track &track : rekordboxNow) {
+        if (!track.cuesDamaged && !track.cueFileMissing) {
+            continue;
+        }
+        const std::string key = pathKeyOf(stickRelativeOf(track.filePath));
+        const BaselineTrack *before = previous ? previous->findTrack(key) : nullptr;
+        if (!before && track.cuesDamaged) {
+            std::erase_if(next.tracks, [&](const BaselineTrack &t) { return t.pathKey == key; });
+            next.trackIndex.invalidate();
+        }
+        for (auto &row : next.tracks) {
+            if (before && row.pathKey == key) {
+                row.cues = before->cues;
+            }
+        }
+    }
+
     std::set<std::string> kept;
     for (const auto &key : offered) {
         // A reused id's key reads `previous` for the others, whatever

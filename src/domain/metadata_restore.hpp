@@ -143,12 +143,13 @@ struct MetadataRestoreProposal
     RestoreAnalysisOffer analysis;
 
     // The rekordbox and OneLibrary rows (rowKey()) whose analysis file for
-    // cues, the .EXT, is not on the stick: no cues can be written there
+    // cues, the .EXT, is not on the stick, or whose unread cues are in files
+    // no writer takes (cut short): no cues can be written there
     // unless the same save brings it back. Filled by the caller, which can
     // look.
     std::set<std::string> cueFileGone;
     // The cues are for these rows alone (rowKey()); empty: for every row.
-    // See offerCuesWhereLost().
+    // See offerCuesWhereLost(); also the rows whose cues could not be read.
     std::set<std::string> cuesOnlyTo;
     static std::string rowKey(const CatalogRowRef &row) { return row.format + ":" + row.sourceId; }
 
@@ -179,6 +180,9 @@ struct MetadataRestoreProposal
     // Offers the backup's to the rows `analysis` brings the files back for.
     // Not where the cues the stick still has differ from the backup's.
     void offerCuesWhereLost();
+    // Whether the cues go over a rekordbox or OneLibrary list that could not
+    // be read: what it holds is not known, so it may be newer.
+    bool replacesUnreadCues(bool withAnalysis) const;
     // How many cues the write would add, for a sentence a person reads.
     int cuesAdded() const;
     // The cues a row has now, as scanned. Its ones in the first second stay

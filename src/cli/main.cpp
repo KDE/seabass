@@ -32,6 +32,7 @@
 #include "application/use_cases/anonymize_library.hpp"
 #include "application/use_cases/export_rekordbox_xml.hpp"
 #include "application/use_cases/consolidate_duplicate_cues.hpp"
+#include "domain/unread_cues.hpp"
 #include "application/use_cases/copy_beat_grids.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "application/use_cases/sync_libraries.hpp"
@@ -1796,13 +1797,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
     // alone (#263). After matching, so its twin is not paired with another.
     plans.erase(std::remove_if(plans.begin(), plans.end(),
                                [](const SyncPlan &plan) {
-                                   for (const auto *track : {&plan.match.trackA, &plan.match.trackB}) {
-                                       if (track->cuesDamaged) {
-                                           Console::info("  left alone, its cues could not be read: " + track->title);
-                                           return true;
-                                       }
+                                   const auto *track = seabass::domain::trackWithUnreadCues(plan.match);
+                                   if (track) {
+                                       Console::info("  left alone, its cues could not be read: " + track->title);
                                    }
-                                   return false;
+                                   return track != nullptr;
                                }),
                 plans.end());
     // Plans the planner could not settle are the DJ's choice, made in the

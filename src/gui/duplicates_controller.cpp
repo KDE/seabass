@@ -4,6 +4,8 @@
 
 #include "duplicates_controller.hpp"
 
+#include "gui/unread_cues_text.hpp"
+
 #include "gui/stick_path.hpp"
 #include "gui/future_result.hpp"
 
@@ -407,7 +409,8 @@ DuplicatesTaskResult runRescanTask(QString format, QString path, std::shared_ptr
                 application::measureDuplicateCueShifts(groups, &cancellableAlignment,
                                                        infrastructure::audio::cueTimelineOffsetMs, progress,
                                                        shiftUnits, cancel);
-            });
+            },
+            &result.unreadCues);
         result.pairsNotLinedUp = alignment->unknownCount();
         result.alignmentDecoding = infrastructure::audio::audioDecoding();
         alignment->save();
@@ -550,6 +553,12 @@ void DuplicatesController::setAudioComparisonNote(const DuplicatesTaskResult &re
             m_audioComparisonNote += QLatin1Char(' ');
         }
         m_audioComparisonNote += noDecoder;
+    }
+    if (!result.unreadCues.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += unreadCuesText(result.unreadCues);
     }
 }
 

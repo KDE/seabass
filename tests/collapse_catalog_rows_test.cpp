@@ -363,8 +363,10 @@ int main()
         Track rb = row("rekordbox", "rb1", "/stick/Contents/b.mp3", "Sorry", 200.0, 256);
         Track en = row("engine", "en1", "/stick/Contents/b.mp3", "Sorry", 200.0, 256);
         (first ? rb : en).cuesDamaged = true;
+        (first ? rb : en).cueFileMissing = true;
         const auto files = collapseCatalogRows({rb, en});
-        assert(files.size() == 1 && files[0].cuesDamaged);
+        assert(files.size() == 1 && files[0].cuesDamaged && files[0].cueFileMissing);
+        assert(files[0].catalogRows[0].cuesDamaged == first && files[0].catalogRows[1].cuesDamaged != first);
     }
     std::cout << "case 19 (unread cues in either catalog mark the file) OK\n";
 

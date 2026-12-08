@@ -361,7 +361,8 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
 {
     using CueListsCheck = domain::Track::CueListsCheck;
     auto bytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/true));
-    if (!bytes) {
+    // A pulled stick leaves files of 0 bytes: no file, and none to write to.
+    if (!bytes || bytes->empty()) {
         if (cueLists) {
             *cueLists = CueListsCheck::Unreadable;
         }
@@ -865,6 +866,8 @@ void KaitaiRekordboxReader::readAnalysis(std::vector<domain::Track> &tracks, app
             try {
                 if (auto cues = readAnalysisFileCues(*m_anlzSource, analyzePath, &track.cueLists, &track.cuesDamaged)) {
                     track.cues = std::move(*cues);
+                } else {
+                    track.cueFileMissing = true;
                 }
             } catch (const AnalysisFileUnreadable &e) {
                 track.cues.clear();

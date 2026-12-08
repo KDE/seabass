@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/rekordbox_export_sync_controller.hpp"
+
+#include "domain/unread_cues.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
 #include <algorithm>
@@ -95,6 +98,8 @@ struct RekordboxExportSyncAnalysis
     // carried out (Engine's own analysis cannot be kept first), rekordbox
     // track id to title: not asked, said on the page, left alone.
     std::map<std::string, std::string> unkeepableAnalysis;
+    // The tracks whose cues were left alone, unread (#263).
+    std::vector<domain::Track> unreadCues;
     QString errorMessage;
     bool cancelled = false;
 };
@@ -526,10 +531,19 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
                     engineRows.push_back(track);
                 }
             }
+            std::set<std::string> notCompared;
             for (const auto &[r, e] : domain::matchTracks(result.rekordbox, engineRows, domain::MatchScope::OneStick)) {
                 if (const std::string key = keyOf(*r); !key.empty() && !e->filePath.empty()) {
                     result.engineFileByKey[key] = e->filePath;
+                    if (const domain::Track *unread = domain::unreadAmong({r, e})) {
+                        result.unreadCues.push_back(*unread);
+                        notCompared.insert(r->sourceId);
+                    }
                 }
+            }
+            // For nextBaseline: Engine's side unread is not "applied" either.
+            for (auto &track : result.rekordbox) {
+                track.cuesDamaged = track.cuesDamaged || notCompared.count(track.sourceId) > 0;
             }
         }
 
@@ -1028,6 +1042,9 @@ QString RekordboxExportSyncController::introText() const
     QString text = QString::fromStdString(application::engineUpdateIntroText(m_analysis->proposal));
     // #136: a track whose beat grid and waveform could not be compared is
     // said here, and the save leaves its analysis alone.
+    if (!m_analysis->unreadCues.empty()) {
+        text += QLatin1Char(' ') + unreadCuesText(m_analysis->unreadCues);
+    }
     const auto &uncompared = m_analysis->uncomparedAnalysis;
     if (!uncompared.empty()) {
         QStringList titles;

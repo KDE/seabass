@@ -11,6 +11,7 @@
 #include "domain/audio_content_probe.hpp"
 #include "domain/duplicate_cue_consolidation.hpp"
 #include "domain/track.hpp"
+#include "domain/unread_cues.hpp"
 
 namespace seabass::application
 {
@@ -38,15 +39,19 @@ public:
     // (a test) has any business doing.
     std::vector<domain::ConsolidationPlan> execute(
         const std::vector<domain::Track> &tracks, domain::AudioContentProbe *probe = nullptr,
-        const std::function<void(std::vector<domain::DuplicateGroup> &)> &lineUp = {})
+        const std::function<void(std::vector<domain::DuplicateGroup> &)> &lineUp = {},
+        std::vector<domain::Track> *unread = nullptr)
     {
         std::vector<domain::DuplicateGroup> groups = domain::DuplicateTrackFinder::find(tracks, probe);
         // A copy whose cues could not be read is not one without cues: its
-        // group is left alone (#263).
+        // group is left alone (#263), and `unread` gets the copy.
         groups.erase(std::remove_if(groups.begin(), groups.end(),
-                                    [](const domain::DuplicateGroup &group) {
-                                        return std::any_of(group.tracks.begin(), group.tracks.end(),
-                                                           [](const domain::Track &t) { return t.cuesDamaged; });
+                                    [unread](const domain::DuplicateGroup &group) {
+                                        const domain::Track *track = domain::trackWithUnreadCues(group.tracks);
+                                        if (track && unread) {
+                                            unread->push_back(*track);
+                                        }
+                                        return track != nullptr;
                                     }),
                      groups.end());
         if (lineUp) {

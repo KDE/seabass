@@ -80,9 +80,11 @@ QString cueFileNote(const MetadataRestoreProposal &proposal, bool analysesCompar
 {
     QStringList gone;
     bool brought = false;
+    bool damaged = false;
     for (const auto &row : proposal.stickTrack.catalogRows) {
         if (proposal.writesRow(row) && proposal.cueFileGone.count(MetadataRestoreProposal::rowKey(row))) {
             gone << catalogName(row.format);
+            damaged = damaged || row.cuesDamaged;
             brought = brought || proposal.analysis.bringsCueFile(row.analysisFile);
         }
     }
@@ -96,7 +98,10 @@ QString cueFileNote(const MetadataRestoreProposal &proposal, bool analysesCompar
                               "backup's. Sync Cue Points can copy them there.")
             .arg(where);
     }
-    if (!proposal.cuesOnlyTo.empty()) {
+    if (damaged) {
+        return QStringLiteral("The cues cannot go to %1: the analysis file that holds them is damaged.").arg(where);
+    }
+    if (!proposal.cuesOnlyTo.empty() && brought) {
         return QStringLiteral("%1 lost its cues with its analysis files. The backed-up ones can go back there, "
                               "together with the beat grid and waveforms.")
             .arg(where);
@@ -198,6 +203,10 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     if (const int replaced = cuesGo ? proposal.startCuesReplaced() : 0; replaced > 0) {
         text += replaced == 1 ? QStringLiteral(" One of them goes over a cue in the track's first second.")
                               : QStringLiteral(" %1 of them go over cues in the track's first second.").arg(replaced);
+    }
+    if (cuesGo && proposal.replacesUnreadCues(withAnalysis)) {
+        text += QStringLiteral(" One of its cue lists on the stick could not be read. Cues added to that one after the "
+                               "backup are replaced.");
     }
     if (const QString note = cueFileNote(proposal, analysesCompared); !note.isEmpty()) {
         text += QLatin1Char(' ') + note;
@@ -572,7 +581,11 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
         const auto found = offerOf.find(keyOf(m_proposals[i]));
         MetadataRestoreProposal &proposal = m_proposals[i];
         proposal.analysis = {};
-        if (!proposal.cuesOnlyTo.empty() && !proposal.cueFileGone.empty()) {
+        const auto &rows = proposal.stickTrack.catalogRows;
+        const bool unread = std::any_of(rows.begin(), rows.end(), [&](const domain::CatalogRowRef &row) {
+            return row.cuesDamaged && proposal.cuesOnlyTo.count(MetadataRestoreProposal::rowKey(row));
+        });
+        if (!proposal.cuesOnlyTo.empty() && !proposal.cueFileGone.empty() && !unread) {
             // Offered with the analysis, and gone with it.
             proposal.cuesOnlyTo.clear();
             proposal.cues.clear();

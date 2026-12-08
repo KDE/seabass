@@ -896,6 +896,12 @@ Page {
             text: syncController.analysisUncheckedText
         }
 
+        WarningBanner {
+            objectName: "unreadCuesNote"
+            visible: syncController.unreadCuesText.length > 0 && !syncController.busy
+            text: syncController.unreadCuesText
+        }
+
         // Tracks whose plan writes Engine's cue over a 0:00 cue on
         // rekordbox (startCuesOverEngine, "Ignore cues at 0:00" on): each
         // row's reason says it of that track; this says how many, and that

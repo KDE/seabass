@@ -60,6 +60,7 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     into.cues = domain::LocalRestorePlanner::mergeCues(into.cues, from.cues);
     // One row's unread cues are the file's: removing it loses them (#263).
     into.cuesDamaged = into.cuesDamaged || from.cuesDamaged;
+    into.cueFileMissing = into.cueFileMissing || from.cueFileMissing;
 
     // Playlist membership is the union by name, first position kept.
     // A file is in a playlist if any format says so: the formats are
@@ -115,7 +116,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         if (inserted) {
             files.push_back(row);
             files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
-                                             row.cueTimelineShiftMs});
+                                             row.cueTimelineShiftMs, row.cuesDamaged});
             continue;
         }
         domain::Track &existing = files[it->second];
@@ -123,7 +124,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         // union, and a per-catalog write needs the difference between
         // the two.
         existing.catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
-                                             row.cueTimelineShiftMs});
+                                             row.cueTimelineShiftMs, row.cuesDamaged});
         fillGapsFrom(existing, row);
     }
 

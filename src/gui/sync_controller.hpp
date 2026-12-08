@@ -77,6 +77,8 @@ struct SyncTaskResult
     // whole preview failed: unsure, said on the page, never "in step".
     int analysisUnchecked = 0;
     bool analysisCheckFailed = false;
+    // The tracks left alone for their unread cues (#263).
+    std::vector<domain::Track> unreadCues;
     // Matched tracks whose cues are a few milliseconds off on
     // one side (#121, domain::findCueOffsets): rekordbox and Engine rows
     // only, MP3s whose lead-in was read, with the stick's log as evidence.
@@ -163,6 +165,8 @@ class SyncController : public StagedCueEditController
     // "... could not be checked." when it failed as a whole; empty when
     // every track was checked. Never shown as "nothing to sync".
     Q_PROPERTY(QString analysisUncheckedText READ analysisUncheckedText NOTIFY analysisChanged)
+    // The tracks left alone because their cues could not be read, or "".
+    Q_PROPERTY(QString unreadCuesText READ unreadCuesText NOTIFY analysisChanged)
     // "Cues a few milliseconds off" (#121): matched tracks whose
     // cues sit a few tens of milliseconds off on one side, a section of
     // their own below the list. A row whose side is known is moved by
@@ -197,6 +201,7 @@ public:
     int analysisOnlyCount() const { return m_model.analysisOnlyCount(); }
     int startCueOverEngineCount() const;
     QString analysisUncheckedText() const;
+    QString unreadCuesText() const { return m_unreadCuesText; }
     CueOffsetListModel *cueOffsetsModel() { return &m_cueOffsets; }
     int cueOffsetKnownCount() const { return m_cueOffsets.knownUnstagedCount(); }
     int cueOffsetStagedCount() const { return m_cueOffsets.stagedCount(); }
@@ -358,6 +363,7 @@ private:
     bool m_analysedWaveforms = false;
     int m_analysisUnchecked = 0;
     bool m_analysisCheckFailed = false;
+    QString m_unreadCuesText;
     infrastructure::engine::RekordboxImportState m_importState;
     bool m_importMarkStaged = false;
     // The session the import connections in attachSession() are made on,

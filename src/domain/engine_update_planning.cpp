@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "domain/engine_update_planning.hpp"
+#include "domain/unread_cues.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -2614,7 +2615,7 @@ private:
             if (!e || duplicateKeys.count(key) || addedKeys.count(key)) {
                 continue;
             }
-            if (r->cuesDamaged || e->cuesDamaged) {
+            if (unreadAmong({r, e})) {
                 continue;  // not "no cues": left alone (#263)
             }
             const BaselineTrack *b = base ? base->findTrack(key) : nullptr;

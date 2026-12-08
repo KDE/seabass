@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "application/path_key.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "infrastructure/local/metadata_analysis_restore.hpp"
 
 #include <algorithm>
@@ -187,9 +188,17 @@ bool onStick(const fs::path &stickRoot, const std::string &analyzePath, const ch
 std::set<std::string> rowsWithoutCueFile(const domain::Track &track, const fs::path &stickRoot)
 {
     std::set<std::string> rows;
+    // The files are opened only where the cues could not be read: a stat
+    // tells the rest, and the 0 bytes a pulled stick leaves.
+    const auto usable = [&stickRoot](const domain::CatalogRowRef &row) {
+        const fs::path ext = anlzSetFile(stickRoot / "PIONEER", row.analysisFile, "EXT");
+        std::error_code ec;
+        return row.cuesDamaged ? rekordbox::canWriteCueFiles(pathToUtf8(stickRoot / "PIONEER"), row.analysisFile)
+                               : fs::file_size(ext, ec) > 0;
+    };
     for (const domain::CatalogRowRef &row : track.catalogRows) {
         if ((row.format == AnalysisLibraryRekordbox || row.format == AnalysisLibraryOneLibrary)
-            && !onStick(stickRoot, row.analysisFile, "EXT")) {
+            && !(onStick(stickRoot, row.analysisFile, "EXT") && usable(row))) {
             rows.insert(domain::MetadataRestoreProposal::rowKey(row));
         }
     }

@@ -134,6 +134,8 @@ struct CatalogRowRef
     double bpm = 0.0;
     // Track::cueTimelineShiftMs of this row, which its cues carry.
     double cueTimelineShiftMs = 0.0;
+    // This row's Track::cuesDamaged.
+    bool cuesDamaged = false;
 };
 
 // A track as read from either a rekordbox USB export or an Engine Library,
@@ -193,6 +195,9 @@ struct Track
     // not because the track has none. Nothing may be written over them, or
     // the row removed, on the strength of `cues` (#263).
     bool cuesDamaged = false;
+    // The analysis file the row names for its cues (.EXT) is not there: no
+    // cues to read, and none can be written.
+    bool cueFileMissing = false;
     // Non-empty (e.g. "TIDAL") if this track is a streaming-service link
     // rather than a local file, Engine only, set via a raw-SQL read of
     // Track.streamingSource (libdjinterop's public API doesn't expose

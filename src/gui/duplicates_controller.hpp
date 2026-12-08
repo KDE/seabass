@@ -111,6 +111,8 @@ struct DuplicatesTaskResult
     // could not be lined up, and whether audio can be decoded here at all,
     // and if not, why (not in this build, or its decoder did not load).
     int pairsNotLinedUp = 0;
+    // The tracks whose group was left alone, their cues unread.
+    std::vector<domain::Track> unreadCues;
     infrastructure::audio::AudioDecoding alignmentDecoding = infrastructure::audio::AudioDecoding::Available;
 };
 

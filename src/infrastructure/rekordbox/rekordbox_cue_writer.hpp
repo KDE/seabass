@@ -41,6 +41,10 @@ namespace seabass::infrastructure::rekordbox
 // add_cue_mirror_failure_test is what noticed.
 std::vector<std::string> rekordboxCueFilesFor(const std::string &pioneerRoot, const std::string &analyzePath);
 
+// Whether the writer takes those files as they are: one that is missing
+// (the .EXT), cut short or no analysis file stops its track's write.
+bool canWriteCueFiles(const std::string &pioneerRoot, const std::string &analyzePath);
+
 // The cues of `cues` the analysis files can hold, in order: every cue
 // but one whose position, or a loop's end, is before the start of the
 // track, not a time at all, or past what the files' unsigned 32-bit count

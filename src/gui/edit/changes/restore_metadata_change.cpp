@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/restore_metadata_change.hpp"
 
+#include <map>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -19,6 +20,8 @@
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
+#include "gui/unread_cues_text.hpp"
+#include "infrastructure/rekordbox/cue_list_check.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -348,11 +351,17 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
 // The tracks whose cues had no analysis file to go into, by change id.
 struct WithoutCueFile
 {
-    std::set<QString> ids;
+    struct Track
+    {
+        QString title;
+        bool damaged = false;
+    };
+    std::map<QString, Track> tracks;
 };
 
-// Said once the save has committed, in one sentence however many.
-void noteWithoutCueFile(SaveContext &ctx, const QString &id)
+// Said once the save has committed: one sentence for the files that are
+// not there and one for the damaged ones, however many.
+void noteWithoutCueFile(SaveContext &ctx, const QString &id, const QString &title, bool damaged)
 {
     static const std::string key = "metadata-restore:without-cue-file";
     bool created = false;
@@ -360,20 +369,31 @@ void noteWithoutCueFile(SaveContext &ctx, const QString &id)
         created = true;
         return std::make_unique<WithoutCueFile>();
     });
-    notes.ids.insert(id);
+    notes.tracks[id] = {title, damaged};
     if (!created) {
         return;
     }
     ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
         const auto *notes = ctx.sharedForWholeSaveIfPresent<WithoutCueFile>(key);
-        const auto count = !notes ? 0 : std::count_if(notes->ids.begin(), notes->ids.end(), [&](const QString &id) {
-            return after.appliedIds.contains(id);
-        });
-        if (count > 0) {
-            ctx.addSummaryNote(
-                QStringLiteral("%1 left alone in DeviceLibrary and OneLibrary: the analysis file that holds the cues "
-                               "is not on the stick.")
-                    .arg(count == 1 ? QStringLiteral("1 track was") : QStringLiteral("%1 tracks were").arg(count)));
+        if (!notes) {
+            return;
+        }
+        for (const bool damaged : {false, true}) {
+            QStringList titles;
+            for (const auto &[id, track] : notes->tracks) {
+                if (track.damaged == damaged && after.appliedIds.contains(id)) {
+                    titles << track.title;
+                }
+            }
+            if (!titles.isEmpty()) {
+                ctx.addSummaryNote(
+                    QStringLiteral("%1 left alone in DeviceLibrary and OneLibrary: the analysis file that holds the "
+                                   "cues is %2.")
+                        .arg(titles.size() == 1 ? QStringLiteral("1 track was")
+                                                : QStringLiteral("%1 tracks were").arg(titles.size()),
+                             damaged ? QStringLiteral("damaged (%1)").arg(namedTracks(titles))
+                                     : QStringLiteral("not on the stick")));
+            }
         }
     });
 }
@@ -532,13 +552,18 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                 }
             }
         }
-        std::error_code ec;
         if (known
             && (!analyzePath
-                || !fs::is_regular_file(pathFromUtf8(infrastructure::rekordbox::extAnlzPath(root, *analyzePath)), ec))) {
+                || !infrastructure::rekordbox::canWriteCueFiles(root, *analyzePath))) {
+            std::error_code ec;
+            const bool damaged = analyzePath
+                && std::filesystem::file_size(pathFromUtf8(infrastructure::rekordbox::extAnlzPath(root, *analyzePath)), ec) > 0
+                && !ec;
             ctx.log().record(std::string(LogTag) + ": " + m_format.toStdString() + " track id=" + sourceId + " (\"" +
-                             track.title + "\") left alone: its analysis file for cues is not on the stick");
-            noteWithoutCueFile(ctx, id());
+                             track.title + "\") left alone: its analysis file for cues is " +
+                             (damaged ? "damaged" : "not on the stick"));
+            noteWithoutCueFile(ctx, id(), QString::fromStdString(track.title.empty() ? track.filename : track.title),
+                               damaged);
             return ChangeOutcome::leaveAlone();
         }
     }

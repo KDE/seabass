@@ -441,6 +441,18 @@ std::vector<std::string> rekordboxCueFilesFor(const std::string &pioneerRoot, co
     return files;
 }
 
+bool canWriteCueFiles(const std::string &pioneerRoot, const std::string &analyzePath)
+{
+    try {
+        for (const std::string &file : rekordboxCueFilesFor(pioneerRoot, analyzePath)) {
+            AnlzFile::readRaw(file);
+        }
+        return true;
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
 RekordboxCueWriter::RekordboxCueWriter(std::string pioneerRoot) : m_pioneerRoot(std::move(pioneerRoot)) {}
 
 RekordboxCueWriter::RekordboxCueWriter(std::string pioneerRoot, const AnlzPathIndex *pathIndex)

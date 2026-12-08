@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "sync_controller.hpp"
+
+#include "domain/unread_cues.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
@@ -686,7 +689,8 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                                  std::chrono::system_clock::time_point mtimeA,
                                  std::chrono::system_clock::time_point mtimeB) {
             for (auto &plan : application::SyncLibraries().execute(tracksA, tracksB, mtimeA, mtimeB, progress)) {
-                if (plan.match.trackA.cuesDamaged || plan.match.trackB.cuesDamaged) {
+                if (const domain::Track *unread = domain::trackWithUnreadCues(plan.match)) {
+                    result.unreadCues.push_back(*unread);
                     continue;  // not "no cues": left alone (#263)
                 }
                 if (mayHoldCueOffsets(plan.match)) {
@@ -711,7 +715,8 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
             // see planEngineWithOneLibrary().
             for (auto &plan : application::planEngineWithOneLibrary(engineTracks, oneLibraryTracks, rekordboxTracks,
                                                                     engineMtime, oneLibraryMtime, progress)) {
-                if (plan.match.trackA.cuesDamaged || plan.match.trackB.cuesDamaged) {
+                if (const domain::Track *unread = domain::trackWithUnreadCues(plan.match)) {
+                    result.unreadCues.push_back(*unread);
                     continue;  // not "no cues": left alone (#263)
                 }
                 if (mayHoldCueOffsets(plan.match)) {
@@ -930,6 +935,7 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
     m_analysedWaveforms = result.analysedWaveforms;
     m_analysisUnchecked = result.analysisUnchecked;
     m_analysisCheckFailed = result.analysisCheckFailed;
+    m_unreadCuesText = gui::unreadCuesText(result.unreadCues);
     m_model.setAnalysis(std::move(result.plans), std::move(result.conflicts), result.analysisOnly, result.riders);
     m_cueOffsets.setFindings(std::move(result.cueOffsets));
     // A repair staged before this re-analysis keeps its mark if its row is

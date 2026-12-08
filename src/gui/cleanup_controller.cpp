@@ -4,6 +4,8 @@
 
 #include "infrastructure/paths/seabass_paths.hpp"
 
+#include "gui/unread_cues_text.hpp"
+
 #include "gui/stick_path.hpp"
 #include "gui/detached_write.hpp"
 #include "gui/future_result.hpp"
@@ -1104,8 +1106,10 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
         std::vector<domain::DuplicateCleanupPlan> plans;
         for (const auto &group : groups) {
             // Removing a copy whose cues could not be read would lose them.
-            if (std::any_of(group.tracks.begin(), group.tracks.end(),
-                            [](const domain::Track &t) { return t.cuesDamaged; })) {
+            const auto unread = std::find_if(group.tracks.begin(), group.tracks.end(),
+                                             [](const domain::Track &t) { return t.cuesDamaged; });
+            if (unread != group.tracks.end()) {
+                result.unreadCues.push_back(*unread);
                 continue;
             }
             auto plan = domain::DuplicateCleanupPlanner::plan(group);
@@ -1512,6 +1516,12 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
             m_audioComparisonNote += QLatin1Char(' ');
         }
         m_audioComparisonNote += noDecoder;
+    }
+    if (!result.unreadCues.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += unreadCuesText(result.unreadCues);
     }
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still

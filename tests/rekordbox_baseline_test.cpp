@@ -415,6 +415,21 @@ void testNextBaseline()
     assert(level.tracks.size() == 3 && level.playlists.size() == 2 && level.declined.empty());
     assert(level.findTrack(One)->cues.size() == 2 && level.findTrack(Two)->rating == 2);
 
+    // Cues that could not be read (#263): the previous record's, and with
+    // none the track is not recorded.
+    {
+        auto now = in.now;
+        for (auto &track : now) {
+            track.cues.clear();
+            track.cuesDamaged = true;
+        }
+        const RekordboxBaseline unread =
+            nextBaseline(&in.previous, now, in.playlists, 200, {}, {}, {}, stickRelative, lowerKey);
+        assert(!in.previous.findTrack(One)->cues.empty());
+        assert(unread.findTrack(One)->cues.size() == in.previous.findTrack(One)->cues.size());
+        assert(nextBaseline(nullptr, now, in.playlists, 200, {}, {}, {}, stickRelative, lowerKey).tracks.empty());
+    }
+
     // No previous baseline: a kept item was absent from it, so it is
     // taken out.
     const RekordboxBaseline first = nextBaseline(nullptr, in.now, in.playlists, 200, {"track:" + Three, "rating:" + Two},

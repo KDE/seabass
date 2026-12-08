@@ -37,7 +37,9 @@ bool MetadataRestoreProposal::cuesGoTo(const CatalogRowRef &row, bool withAnalys
     if (!cuesOffered || !writesRow(row) || (!cuesOnlyTo.empty() && !cuesOnlyTo.count(rowKey(row)))) {
         return false;
     }
-    return !cueFileGone.count(rowKey(row)) || (withAnalysis && analysis.bringsCueFile(row.analysisFile));
+    // An analysis is not restored over files whose cues could not be read.
+    return !cueFileGone.count(rowKey(row))
+        || (withAnalysis && !row.cuesDamaged && analysis.bringsCueFile(row.analysisFile));
 }
 
 bool MetadataRestoreProposal::metadataGoes(bool withAnalysis) const
@@ -62,6 +64,13 @@ void MetadataRestoreProposal::offerCuesWhereLost()
         }
     }
     cuesOffered = !cuesOnlyTo.empty();
+}
+
+bool MetadataRestoreProposal::replacesUnreadCues(bool withAnalysis) const
+{
+    return std::any_of(stickTrack.catalogRows.begin(), stickTrack.catalogRows.end(), [&](const CatalogRowRef &row) {
+        return row.cuesDamaged && row.format != "engine" && cuesGoTo(row, withAnalysis);
+    });
 }
 
 int MetadataRestoreProposal::cuesAdded() const
@@ -100,6 +109,9 @@ int MetadataRestoreProposal::startCuesReplaced() const
         return most;
     }
     for (const CatalogRowRef &row : stickTrack.catalogRows) {
+        if (!cuesOnlyTo.empty() && !cuesOnlyTo.count(rowKey(row))) {
+            continue;
+        }
         int replaced = 0;
         writtenOverStartCues(row.cues, cues, row.format == "engine", &replaced);
         most = std::max(most, replaced);
@@ -157,13 +169,38 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         proposal.cuesFillAGap = stickCues.empty() && !storedCues.empty();
         proposal.cuesConflict =
             !stickCues.empty() && !storedCues.empty() && !cueSetsEqual(stickCues, storedCues, toleranceMs);
-        if (takeIncomingCues(storedCues, stickCues, storedAt, stickModifiedAt, toleranceMs)) {
+        // With a library whose cues could not be read (#263), what the others
+        // have may be newer than the backup however few they are: only that
+        // library gets the backup's.
+        const bool unread = stick->cuesDamaged
+            || std::any_of(stick->catalogRows.begin(), stick->catalogRows.end(),
+                           [](const CatalogRowRef &row) { return row.cuesDamaged; });
+        if (!unread && takeIncomingCues(storedCues, stickCues, storedAt, stickModifiedAt, toleranceMs)) {
             proposal.cuesOffered = true;
             proposal.cues = storedCues;
             proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
         } else if (everyMatch && !proposal.cuesConflict) {
             proposal.cues = storedCues;
             proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
+        }
+
+        // Not Engine: nothing writes to a row with a damaged blob. And not
+        // while rekordbox's other library has cues that can be read, in a
+        // file of its own: a write to the one goes into the other.
+        if (unread && !storedCues.empty()
+            && std::none_of(stick->catalogRows.begin(), stick->catalogRows.end(), [](const CatalogRowRef &row) {
+                   return row.format != "engine" && !row.cuesDamaged && !row.cues.empty();
+               })) {
+            for (const CatalogRowRef &row : stick->catalogRows) {
+                if (row.cuesDamaged && row.format != "engine" && proposal.writesRow(row)) {
+                    proposal.cuesOnlyTo.insert(MetadataRestoreProposal::rowKey(row));
+                }
+            }
+            if (!proposal.cuesOnlyTo.empty()) {
+                proposal.cuesOffered = true;
+                proposal.cues = storedCues;
+                proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
+            }
         }
 
         // ---- rating ----

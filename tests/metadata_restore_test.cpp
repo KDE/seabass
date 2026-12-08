@@ -682,5 +682,52 @@ int main()
         std::cout << "case streaming (an Engine streaming link is never offered a restore) OK\n";
     }
 
+    // #263: rekordbox's cue list could not be read, and Engine still has the
+    // cues of the backup, or newer ones. Offered to rekordbox alone. Engine's
+    // own damaged blob is not written to.
+    {
+        Track stored = storedTrack("Unread");
+        stored.cues = {hotCue(1, 5000.0)};
+        Track stick = stickTrack("Unread");
+        stick.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "42"}, seabass::domain::CatalogRowRef{"engine", "7"}};
+        for (const double at : {5000.0, 9000.0}) {
+            stick.cues = {hotCue(1, at)};
+            stick.catalogRows[0].cuesDamaged = stick.catalogRows[1].cuesDamaged = false;
+            assert(planMetadataRestore({stick}, {stored}, StickWrittenRecently).empty());
+            stick.catalogRows[1].cuesDamaged = true;
+            assert(planMetadataRestore({stick}, {stored}, StickWrittenRecently).empty());
+            stick.catalogRows[0].cuesDamaged = true;
+            const auto offered = planMetadataRestore({stick}, {stored}, StickWrittenRecently);
+            assert(offered.size() == 1 && offered[0].cues.size() == 1 && offered[0].replacesUnreadCues(false));
+            assert(offered[0].cuesGoTo(stick.catalogRows[0], false) && !offered[0].cuesGoTo(stick.catalogRows[1], false));
+        }
+        // The backup has more cues than the readable library, which keeps its
+        // own all the same: newer ones, the ones it had, or none.
+        stored.cues = {hotCue(1, 5000.0), hotCue(2, 12000.0), hotCue(3, 20000.0)};
+        for (const std::vector<CuePoint> &readable : {std::vector{hotCue(7, 15000.0)}, std::vector{hotCue(1, 5000.0)}, std::vector<CuePoint>{}}) {
+            stick.cues = readable;
+            stick.catalogRows[0].cuesDamaged = true;
+            stick.catalogRows[0].cues.clear();
+            stick.catalogRows[1].cuesDamaged = false;
+            stick.catalogRows[1].cues = readable;
+            const auto offered = planMetadataRestore({stick}, {stored}, StickWrittenLongAgo);
+            assert(offered.size() == 1 && offered[0].cuesGoTo(stick.catalogRows[0], false) && !offered[0].cuesGoTo(stick.catalogRows[1], false));
+            // The other way round: Engine's blob is not written to.
+            std::swap(stick.catalogRows[0].cues, stick.catalogRows[1].cues);
+            std::swap(stick.catalogRows[0].cuesDamaged, stick.catalogRows[1].cuesDamaged);
+            assert(planMetadataRestore({stick}, {stored}, StickWrittenLongAgo).empty());
+        }
+        // A write to the rekordbox row goes into OneLibrary too: not while
+        // that has cues of its own, in a file of its own, that can be read.
+        stick.catalogRows[0].cuesDamaged = true;
+        stick.catalogRows[0].cues.clear();
+        stick.catalogRows[1] = seabass::domain::CatalogRowRef{"onelibrary", "9"};
+        stick.catalogRows[1].cues = stick.cues = {hotCue(7, 15000.0)};
+        assert(planMetadataRestore({stick}, {stored}, StickWrittenLongAgo).empty());
+        stick.catalogRows[1].cues.clear();
+        assert(planMetadataRestore({stick}, {stored}, StickWrittenLongAgo).size() == 1);
+        std::cout << "case unread (a library whose cues could not be read gets the backup's) OK\n";
+    }
+
     return 0;
 }
