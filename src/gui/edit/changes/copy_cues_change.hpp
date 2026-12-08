@@ -42,6 +42,10 @@ private:
     QString m_path;
     QString m_groupKey;
     DuplicatesCopyOp m_op;
+    // What each target gets: the source's cues, and its own in the first
+    // second, which stay.
+    std::vector<std::vector<domain::CuePoint>> m_targetCues;
+    int m_startCuesReplaced = 0;
 };
 
 }  // namespace seabass::gui

@@ -16,6 +16,7 @@
 
 #include "application/ports/cue_writer.hpp"
 #include "application/use_cases/consolidate_duplicate_cues.hpp"
+#include "domain/junk_cue.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/cancellable_audio_probe.hpp"
 #include "infrastructure/audio/silence_probe_factory.hpp"
@@ -78,6 +79,19 @@ std::uint64_t wastedBytes(const ConsolidationPlan &plan)
     return known >= 2 ? total - largest : 0;
 }
 
+// Cues in a target's first second that an Unambiguous plan's copied ones
+// go over.
+int startCuesReplaced(const domain::ConsolidationPlan &plan)
+{
+    int sum = 0;
+    for (const domain::Track &target : plan.targets) {
+        int replaced = 0;
+        domain::writtenOverStartCues(target.cues, plan.source->cues, target.format == "engine", &replaced);
+        sum += replaced;
+    }
+    return sum;
+}
+
 }  // namespace
 
 ConsolidationPlanListModel::ConsolidationPlanListModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -105,9 +119,13 @@ QVariant ConsolidationPlanListModel::data(const QModelIndex &index, int role) co
         return QString::fromStdString(plan.group.tracks.empty() ? "" : plan.group.tracks.front().filename);
     case DescriptionRole:
         if (plan.kind == ConsolidationPlan::Kind::Unambiguous) {
-            return QString("%1 cue(s) on one copy, missing on %2 other copy/copies")
-                .arg(plan.source->cues.size())
-                .arg(plan.targets.size());
+            QString text = QString("%1 cue(s) on one copy, missing on %2 other copy/copies")
+                               .arg(plan.source->cues.size())
+                               .arg(plan.targets.size());
+            if (const int replaced = startCuesReplaced(plan); replaced > 0) {
+                text += QStringLiteral(". %1 cue(s) in a copy's first second are replaced").arg(replaced);
+            }
+            return text;
         }
         return QString("%1 copies have different cues, not touching them").arg(plan.group.tracks.size());
     case ActionableRole:
@@ -481,7 +499,10 @@ void DuplicatesController::copyFromTrack(int index, const QString &sourceTrackId
             targets.push_back(track);
         }
     }
-    stageCopy(index, {*source, std::move(targets)});
+    // Cues in its first second stay its own, as when the plan picks it.
+    domain::Track from = *source;
+    from.cues = domain::withoutJunkCues(from.cues);
+    stageCopy(index, {std::move(from), std::move(targets)});
 }
 
 void DuplicatesController::applyAllUnambiguous()
