@@ -48,7 +48,8 @@ namespace
 using application::KeepRecordingResult;
 
 // For a build without the encoder's library: nothing is kept, and the
-// page does not offer it (available()).
+// page does not offer it (available()). Also what a test's stand-in gets
+// for a part it leaves out (makeParts()).
 class NoCovers : public application::CoverArtPreparer
 {
 public:
@@ -95,7 +96,22 @@ bool waitForWorker(WorkerEnd &end, const char *what)
 KeepRecordingParts makeParts()
 {
     if (partsForTesting()) {
-        return partsForTesting()();
+        // A part a stand-in leaves out is one that cannot do its step,
+        // never a null for the job to dereference.
+        KeepRecordingParts parts = partsForTesting()();
+        if (!parts.files) {
+            parts.files = std::make_unique<infrastructure::LocalKeepRecordingFiles>();
+        }
+        if (!parts.encoder) {
+            parts.encoder = std::make_unique<application::NullRecordingEncoder>();
+        }
+        if (!parts.covers) {
+            parts.covers = std::make_unique<NoCovers>();
+        }
+        if (!parts.tags) {
+            parts.tags = std::make_unique<NoTags>();
+        }
+        return parts;
     }
     KeepRecordingParts parts;
     parts.files = std::make_unique<infrastructure::LocalKeepRecordingFiles>();
