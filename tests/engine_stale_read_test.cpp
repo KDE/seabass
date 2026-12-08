@@ -18,6 +18,10 @@
 // Once that write is over, the library read starts again by itself and
 // gives the new library.
 //
+// Windows refuses to replace a file that is open. There the swap has to
+// fail, the read has to give every row, and the same swap has to work once
+// the read is over.
+//
 // A library a pulled stick left mid-write is still read, whichever read
 // meets it first, and the library read puts it back. And Engine 1.x still
 // reads.
@@ -56,6 +60,12 @@ using namespace seabass::infrastructure;
 
 namespace
 {
+
+#ifdef _WIN32
+constexpr bool OpenFileIsKept = true;
+#else
+constexpr bool OpenFileIsKept = false;
+#endif
 
 int failures = 0;
 
@@ -168,20 +178,22 @@ int main(int argc, char **argv)
     fs::remove_all(scratch, ec);
     fs::create_directories(scratch);
 
-    // Each read, given what to do at its tenth row.
+    // Each read, given what to do at its tenth row. Returns how much it
+    // read, 0 when it says it could not.
     using Then = std::function<void()>;
-    const std::vector<std::pair<std::string, std::function<void(const std::string &, const Then &)>>> reads = {
+    const std::vector<std::pair<std::string, std::function<std::size_t(const std::string &, const Then &)>>> reads = {
         {"the library read",
          [](const std::string &root, const Then &then) {
              AtTenthRow reporter("Scanning Engine tracks", then);
              engine::LibdjinteropEngineReader reader(root);
              reader.setProgressReporter(reporter);
-             reader.readTracks();
+             return reader.readTracks().size();
          }},
         {"the sample rate audit",
          [](const std::string &root, const Then &then) {
              AtTenthRow reporter("Checking sample rates", then);
-             engine::auditSampleRates(root, {}, application::CancellationToken::none(), reporter);
+             const auto audit = engine::auditSampleRates(root, {}, application::CancellationToken::none(), reporter);
+             return audit.error.empty() ? static_cast<std::size_t>(audit.tracksChecked) : 0;
          }},
         {"the beat grids",
          [](const std::string &root, const Then &then) {
@@ -190,12 +202,14 @@ int main(int argc, char **argv)
                  ids.push_back(std::to_string(id));
              }
              int asked = 0;
-             engine::readBeatGrids(root, ids, [&] {
+             std::string error;
+             const std::size_t grids = engine::readBeatGrids(root, ids, [&] {
                  if (++asked == 10) {
                      then();
                  }
                  return false;
-             });
+             }, &error).size();
+             return error.empty() ? grids : 0;
          }},
     };
     int n = 0;
@@ -206,15 +220,30 @@ int main(int argc, char **argv)
         const std::string file = dbOf(library);
         const std::string undone = pathToUtf8(scratch / "undone.db");
         fs::copy_file(pathFromUtf8(file), pathFromUtf8(undone), fs::copy_options::overwrite_existing);
+        const std::size_t undisturbed = OpenFileIsKept ? read(pathToUtf8(library), [] {}) : 0;
         std::unique_ptr<HalfWritten> write;
         std::string said = "read to the end";
+        std::size_t got = 0;
+        bool refused = false;
         try {
-            read(pathToUtf8(library), [&] {
-                check(copyFileDurablyAtomic(undone, file), name + ": m.db is replaced while it reads");
+            got = read(pathToUtf8(library), [&] {
+                const bool replaced = copyFileDurablyAtomic(undone, file);
+                if (OpenFileIsKept) {
+                    refused = !replaced;
+                    return;
+                }
+                check(replaced, name + ": m.db is replaced while it reads");
                 write = std::make_unique<HalfWritten>(file);
             });
         } catch (const std::exception &e) {
             said = e.what();
+        }
+        if (OpenFileIsKept) {
+            check(refused, name + ": m.db is not replaced while it reads");
+            check(got > 0 && got == undisturbed,
+                  name + ": reads " + std::to_string(got) + " of " + std::to_string(undisturbed) + " (" + said + ")");
+            check(copyFileDurablyAtomic(undone, file), name + ": m.db is replaced once it is over");
+            write = std::make_unique<HalfWritten>(file);
         }
         if (!write) {
             check(false, name + ": never came to its tenth row: " + said);
@@ -248,7 +277,12 @@ int main(int argc, char **argv)
         const std::string undone = pathToUtf8(scratch / "undone.db");
         std::thread writer;
         AtTenthRow reporter("Scanning Engine tracks", [&] {
-            check(copyFileDurablyAtomic(undone, file), "m.db is replaced while the library is read");
+            const bool replaced = copyFileDurablyAtomic(undone, file);
+            check(replaced != OpenFileIsKept, OpenFileIsKept ? "m.db is not replaced while the library is read"
+                                                             : "m.db is replaced while the library is read");
+            if (OpenFileIsKept) {
+                return;
+            }
             auto write = std::make_unique<HalfWritten>(file);
             writer = std::thread([write = std::move(write)]() mutable {
                 std::this_thread::sleep_for(std::chrono::milliseconds(700));
@@ -267,7 +301,10 @@ int main(int argc, char **argv)
         if (writer.joinable()) {
             writer.join();
         }
-        check(static_cast<std::int64_t>(read) == rows, "the library read starts again after the write: " + error);
+        check(static_cast<std::int64_t>(read) == rows,
+              (OpenFileIsKept ? "the library read has every row: " : "the library read starts again after the write: ")
+                  + error);
+        check(copyFileDurablyAtomic(undone, file), "m.db is replaced once the library read is over");
     }
 
     // A journal a pulled stick left, met by a read that is not the library
