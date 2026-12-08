@@ -187,6 +187,7 @@ void TrackImportController::setProgress(const QString &step, int done, int total
 void TrackImportController::cancel()
 {
     if (m_busy) {
+        m_saveMetRead = false;  // nothing to say of a run the person stopped
         m_cancel.cancel();
     }
 }
@@ -389,6 +390,15 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
         emit saveWritingChanged();
         if (m_session) {
             connect(m_session, &LibraryEditSession::stateChanged, this, &TrackImportController::saveWritingChanged);
+            // Stopped at once rather than after an analysis that would not
+            // be used. During the analysis the stick has been read.
+            connect(m_session, &LibraryEditSession::stateChanged, this, [this]() {
+                if (m_busy && !m_cancel.cancelled() && m_session && m_session->writing()
+                    && m_progressStep != QLatin1String("analysis")) {
+                    m_saveMetRead = true;
+                    m_cancel.cancel();
+                }
+            });
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (m_reanalysed.erase(changeId) > 0) {
                     ++m_pendingRevision;
@@ -675,6 +685,7 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
     m_analysingAgain = false;
     m_preparing = request;
     m_cancel = application::CancellationToken();
+    m_saveMetRead = false;
     setBusy(true);
     setProgress(QStringLiteral("stick"), 0, 0, {}, {}, 0.0, false);
     const ImportProgressSink progress = progressSink();
@@ -729,7 +740,8 @@ void TrackImportController::onPrepared()
     setErrorSource(analysingAgain ? QStringLiteral("reanalysis") : QStringLiteral("import"));
     setBusy(false);
     setProgress({}, 0, 0, {});
-    if (m_cancel.cancelled()) {
+    const bool saveMetRead = std::exchange(m_saveMetRead, false);
+    if (m_cancel.cancelled() && !saveMetRead) {
         return;
     }
     // Experimental features switched off while it was prepared: nothing
@@ -759,7 +771,7 @@ void TrackImportController::onPrepared()
     };
     // A save can make a read of the stick fail while this was prepared.
     // That is then what is said, not a stick to check.
-    if ((!thrown.isEmpty() || !prepared.refusal.empty()) && m_session) {
+    if ((saveMetRead || !thrown.isEmpty() || !prepared.refusal.empty()) && m_session) {
         if (m_session->writing()) {
             setErrorMessage(tr("A save is writing to the stick. Try again when it has finished."));
             return;
@@ -768,6 +780,13 @@ void TrackImportController::onPrepared()
             sayBatchChanged();
             return;
         }
+    }
+    if (saveMetRead) {
+        setErrorMessage(analysingAgain ? tr("A save ran while the stick was being read, so the tracks were not "
+                                            "analysed again. Try again.")
+                                       : tr("A save ran while the stick was being read, so the files were not "
+                                            "added. Offer them again."));
+        return;
     }
     if (!thrown.isEmpty()) {
         setErrorMessage(tr("The import could not be prepared: %1").arg(thrown));
@@ -1025,6 +1044,7 @@ bool TrackImportController::analyseAgain(const QString &rekordboxPath, const QSt
     m_reanalysingPlaylist = playlist;
     m_reanalysisRunning = true;
     m_cancel = application::CancellationToken();
+    m_saveMetRead = false;
     setBusy(true);
     setProgress(QStringLiteral("stick"), 0, 0, {}, {}, 0.0);
     const ImportProgressSink progress = progressSink();
@@ -1043,7 +1063,18 @@ void TrackImportController::onReanalysed()
     setErrorSource(QStringLiteral("reanalysis"));
     setBusy(false);
     setProgress({}, 0, 0, {});
-    if (m_cancel.cancelled() || !allowedToStage()) {
+    const bool saveMetRead = std::exchange(m_saveMetRead, false);
+    if ((m_cancel.cancelled() && !saveMetRead) || !allowedToStage()) {
+        return;
+    }
+    // As in onPrepared(): the save is what is said, not a read it broke.
+    if ((saveMetRead || !thrown.isEmpty() || !prepared.refusal.empty()) && m_session && m_session->writing()) {
+        setErrorMessage(tr("A save is writing to the stick. Try again when it has finished."));
+        return;
+    }
+    if (saveMetRead) {
+        setErrorMessage(tr("A save ran while the stick was being read, so the tracks were not analysed again. "
+                           "Try again."));
         return;
     }
     if (!thrown.isEmpty()) {

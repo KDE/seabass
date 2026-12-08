@@ -128,8 +128,9 @@ public:
 class HoldingChange : public PendingChange
 {
 public:
-    HoldingChange(std::shared_ptr<std::atomic<bool>> entered, std::shared_ptr<std::atomic<bool>> release)
-        : m_entered(std::move(entered)), m_release(std::move(release))
+    HoldingChange(std::shared_ptr<std::atomic<bool>> entered, std::shared_ptr<std::atomic<bool>> release,
+                  bool fails = false)
+        : m_entered(std::move(entered)), m_release(std::move(release)), m_fails(fails)
     {
     }
     QString id() const override { return QStringLiteral("addcue:test-hold"); }
@@ -144,12 +145,13 @@ public:
         while (!m_release->load() && std::chrono::steady_clock::now() < until) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        return ChangeOutcome::success();
+        return m_fails ? ChangeOutcome::failure(QStringLiteral("fails (test)")) : ChangeOutcome::success();
     }
 
 private:
     std::shared_ptr<std::atomic<bool>> m_entered;
     std::shared_ptr<std::atomic<bool>> m_release;
+    bool m_fails;
 };
 
 // A 16 bit, 44.1 kHz, mono WAV of `frames` samples of silence, `mark`
@@ -4335,8 +4337,6 @@ int main(int argc, char **argv)
         writeWav(dir / "n silent.wav", 20 * 44100, 31);
         writeBeatWav(dir / "n stalls again.wav", 23, 122.0);
         writeBeatWav(dir / "n stalls third.wav", 25, 121.0);
-        writeBeatWav(dir / "n stalls fourth.wav", 26, 120.0);
-        writeBeatWav(dir / "n stalls fifth.wav", 27, 119.0);
         auto calls = std::make_shared<std::map<std::string, int>>();
         auto callsMutex = std::make_shared<std::mutex>();
         // While set, a second read of a file that stalled waits here: the
@@ -4531,51 +4531,129 @@ int main(int argc, char **argv)
         std::cout << "case 31f (a save still writing when Analyse again is ready: said that the save took them as "
                      "they were) OK\n";
 
-        // The save meets Analyse again while that still reads the stick, and
-        // the read fails. What is said is the save, not a stick to check.
-        for (const bool saveEnds : {false, true}) {
-            assert(offer(QVariantList{pathToQString(dir / (saveEnds ? "n stalls fifth.wav" : "n stalls fourth.wav"))},
-                         QStringLiteral("Unanalysed"), false));
-            assert(controller.stagedCount() == 1 && linesOf(controller.lastResult()).size() == 1);
+        // A save meets a run that still reads the stick. `start` begins the
+        // run; its read is held until the save is where `save` says, and
+        // then fails or not. Returns what was said.
+        enum class Save { None, Writing, Done, WentBack };
+        const auto meetSave = [&](const std::function<bool()> &start, Save save, bool readFails) {
             resultsBefore = results.count();
             std::atomic<bool> reading{false};
-            std::atomic<bool> readFails{false};
+            std::atomic<bool> goOn{false};
             LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
             infrastructure::StickReadSnapshots::instance().forget();
-            infrastructure::StickReadSnapshots::copyHookForTesting() = [&reading, &readFails]() {
+            infrastructure::StickReadSnapshots::copyHookForTesting() = [&reading, &goOn, readFails]() {
                 reading.store(true);
                 const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!readFails.load() && std::chrono::steady_clock::now() < until) {
+                while (!goOn.load() && std::chrono::steady_clock::now() < until) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
-                throw std::runtime_error("the copy failed (test)");
+                if (readFails) {
+                    throw std::runtime_error("the copy failed (test)");
+                }
             };
-            assert(controller.analyseUnanalysedAgain());
+            assert(start());
             assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return reading.load(); }));
             auto entered = std::make_shared<std::atomic<bool>>(false);
-            auto release = std::make_shared<std::atomic<bool>>(saveEnds);
-            assert(session->stageAll({std::make_shared<HoldingChange>(entered, release)}));
+            auto release = std::make_shared<std::atomic<bool>>(save != Save::Writing);
             finished.clear();
-            session->save();
-            assert(waitFor(session, &LibraryEditSession::saveFinished,
-                           [&] { return saveEnds ? !finished.isEmpty() : entered->load(); }));
-            assert(session->writing() == !saveEnds && controller.busy());
-            readFails.store(true);
+            if (save != Save::None) {
+                assert(session->stageAll({std::make_shared<HoldingChange>(entered, release, save == Save::WentBack)}));
+                session->save();
+                assert(waitFor(session, &LibraryEditSession::saveFinished,
+                               [&] { return save == Save::Writing ? entered->load() : !finished.isEmpty(); }));
+                assert(session->writing() == (save == Save::Writing));
+            }
+            assert(controller.busy());
+            goOn.store(true);
             assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
             infrastructure::StickReadSnapshots::copyHookForTesting() = nullptr;
-            std::cerr << "  read failed, save " << (saveEnds ? "done: " : "writing: ")
-                      << controller.errorMessage().toStdString() << std::endl;
-            assert(results.count() == resultsBefore && controller.errorSource() == QLatin1String("reanalysis"));
-            assert(controller.errorMessage().contains(
-                saveEnds ? QLatin1String("were saved or taken back while they were being analysed again")
-                         : QLatin1String("the save took the tracks as they were")));
+            const QString said = controller.errorMessage();
+            std::cerr << "  save " << static_cast<int>(save) << (readFails ? ", read failed: " : ", read: ")
+                      << said.toStdString() << std::endl;
+            assert(results.count() == resultsBefore && "nothing was staged");
             release->store(true);
-            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
-            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
-            assert(controller.stagedCount() == 0);
-        }
+            if (save != Save::None) {
+                assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+                assert(session->lastSummary().value("error").toString().isEmpty() == (save != Save::WentBack));
+                session->unstageAll({QStringLiteral("addcue:test-hold")});
+            }
+            return said;
+        };
+        const QLatin1String couldNotRead("a library that could not be read (onelibrary)");
+        const QLatin1String stillWriting("A save is writing to the stick. Try again when it has finished.");
+
+        // Analyse again of the batch that waits.
+        int stalled = 0;
+        const auto waiting = [&]() {
+            const std::string name = "n stalls more " + std::to_string(++stalled) + ".wav";
+            writeBeatWav(dir / name, 26 + stalled, 120.0);
+            assert(offer(QVariantList{pathToQString(dir / name)}, QStringLiteral("Unanalysed"), false));
+            assert(controller.stagedCount() == 1 && linesOf(controller.lastResult()).size() == 1);
+        };
+        const auto again = [&]() { return controller.analyseUnanalysedAgain(); };
+        waiting();
+        assert(meetSave(again, Save::None, true).contains(couldNotRead));
+        assert(controller.errorSource() == QLatin1String("reanalysis") && controller.stagedCount() == 1);
+        assert(meetSave(again, Save::WentBack, true).contains(QLatin1String("not analysed again. Try again.")));
+        assert(controller.stagedCount() == 1 && "the batch still waits");
+        assert(meetSave(again, Save::Writing, true).contains(QLatin1String("the save took the tracks as they were")));
+        assert(controller.stagedCount() == 0);
+        waiting();
+        assert(meetSave(again, Save::Done, true)
+                   .contains(QLatin1String("were saved or taken back while they were being analysed again")));
+        assert(controller.stagedCount() == 0);
+        std::cout << "case 31h (a save makes Analyse again's read of the stick fail: the save is said; without one, "
+                     "the read) OK\n";
+
+        // An import, with nothing waiting and with a batch it joins.
+        writeBeatWav(dir / "n met.wav", 40, 118.0);
+        const auto import = [&]() {
+            return controller.importFiles(pioneer, engine, QVariantList{pathToQString(dir / "n met.wav")},
+                                          QStringLiteral("Unanalysed"), false);
+        };
+        assert(meetSave(import, Save::None, true).contains(couldNotRead));
+        assert(meetSave(import, Save::Writing, true) == stillWriting);
+        assert(meetSave(import, Save::Done, true).contains(QLatin1String("Offer them again")));
+        assert(meetSave(import, Save::Done, false).contains(QLatin1String("Offer them again")));
+        assert(controller.stagedCount() == 0 && session->pendingCount() == 0);
+        waiting();
+        assert(meetSave(import, Save::None, true).contains(couldNotRead));
+        assert(meetSave(import, Save::WentBack, false).contains(QLatin1String("Offer them again")));
+        assert(controller.stagedCount() == 1 && "the batch still waits");
+        assert(meetSave(import, Save::Writing, true) == stillWriting);
+        assert(controller.stagedCount() == 0);
+        waiting();
+        assert(meetSave(import, Save::Done, true).contains(QLatin1String("The import that was waiting changed")));
+        assert(controller.stagedCount() == 0);
+        std::cout << "case 31i (an import that read the stick during a save: not staged, the save is said) OK\n";
+
+        // Analyse again of tracks on the stick.
+        const auto onStick = [&]() { return controller.analyseAgain(pioneer, engine, QStringLiteral("Unanalysed")); };
+        assert(meetSave(onStick, Save::None, true).contains(couldNotRead));
+        assert(meetSave(onStick, Save::Writing, true) == stillWriting);
+        assert(meetSave(onStick, Save::Done, true).contains(QLatin1String("not analysed again. Try again.")));
+        assert(meetSave(onStick, Save::Done, false).contains(QLatin1String("not analysed again. Try again.")));
+        assert(session->pendingCount() == 0 && controller.reanalysisCount(QStringLiteral("Unanalysed")) == 0);
+        // A save during the analysis itself costs nothing: the stick had
+        // been read.
+        held->store(false);
+        hold->store(true);
+        assert(onStick());
+        assert(waitFor(&controller, &TrackImportController::progressChanged,
+                       [&] { return held->load() && controller.progressStep() == QLatin1String("analysis"); }));
+        assert(session->stageAll({std::make_shared<HoldingChange>(std::make_shared<std::atomic<bool>>(false),
+                                                                  std::make_shared<std::atomic<bool>>(true))}));
+        finished.clear();
+        session->save();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        assert(controller.busy());
+        hold->store(false);
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        assert(controller.errorMessage().isEmpty() && controller.reanalysisCount(QStringLiteral("Unanalysed")) > 0);
+        controller.dropReanalysis(QStringLiteral("Unanalysed"));
+        assert(session->pendingCount() == 0);
         controller.setAnalyserForTesting(nullptr);
-        std::cout << "case 31h (a save makes Analyse again's read of the stick fail: the save is said) OK\n";
+        std::cout << "case 31j (Analyse again on the stick, met by a save: not staged while it read, staged once it analysed) OK\n";
 
         // A file replaced on the computer after it was analysed: the save
         // leaves its analysis out and counts it apart, as nothing named it.

@@ -372,6 +372,9 @@ private:
     std::set<QString> m_stagedExistingIds;
     std::vector<std::string> m_possibleDuplicates;
     bool m_busy = false;
+    // A save of the stick began while the run in hand still read it: what
+    // it read may be half of that save, so nothing is staged from it.
+    bool m_saveMetRead = false;
     // Counts the offers, so progress of an earlier one is told apart.
     int m_offer = 0;
     QString m_progressStep;
