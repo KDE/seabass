@@ -46,6 +46,11 @@ Button {
     // disabled control gets no hover of its own, so the page that holds
     // the cards shows this on hover (StickToolCards); empty shows nothing.
     property string disabledReason: ""
+    // What a screen reader says: the card's own title, as a button. A
+    // Button with a custom contentItem has no text of its own, so without
+    // this the home page's cards announced as nameless buttons.
+    Accessible.name: card.cardTitle
+    Accessible.role: Accessible.Button
     // The home screen's bigger tile, two to a row beside the rail: a
     // bigger icon and title, more room around them and a taller floor.
     // Off everywhere else, where the card is exactly what it was.

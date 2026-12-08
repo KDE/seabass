@@ -40,6 +40,7 @@ TestCase {
             property real stickBytesFree: 0
             property real stickBytesCapacity: 0
             property real backupBytesWorstCase: 0
+            property real stickHeadroomBytes: 0
             property string writeLabel: ""
             property int writeCurrent: 0
             property int writeTotal: 0
@@ -433,7 +434,8 @@ TestCase {
             backupGoesLocal: true,
             stickBytesCapacity: 30 * testCase.gb,
             stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
+            backupBytesWorstCase: 812 * testCase.mb,
+            stickHeadroomBytes: testCase.gb
         });
         compare(host.backupWouldGoLocal, true);
         var dialog = findByObjectName(host, "lowSpaceDialog");
@@ -445,6 +447,26 @@ TestCase {
         verify(dialog.headline.indexOf("812 MB") >= 0);
         verify(dialog.headline.indexOf("1.2 GB") >= 0);
         verify(dialog.detailText.indexOf("only") >= 0);
+    }
+
+    // The reserve is named, not hidden behind the verdict: the message
+    // says how much is needed in all, the backup plus the gigabyte
+    // Seabass keeps free on a stick, so "needs 1 MB, has 592 MB free"
+    // stops reading as enough room when it is not.
+    function test_theLowSpaceMessageNamesTheReserveItKeepsFree() {
+        var host = makeHost({
+            backupGoesLocal: true,
+            stickBytesCapacity: 30 * testCase.gb,
+            stickBytesFree: 1.2 * testCase.gb,
+            backupBytesWorstCase: 812 * testCase.mb,
+            stickHeadroomBytes: testCase.gb
+        });
+        var dialog = findByObjectName(host, "lowSpaceDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.headline.indexOf("812 MB") >= 0, "the backup itself: " + dialog.headline);
+        verify(dialog.headline.indexOf("1.0 GB") >= 0, "the reserve kept free: " + dialog.headline);
+        verify(dialog.headline.indexOf("1.8 GB") >= 0, "the two together: " + dialog.headline);
+        verify(dialog.headline.indexOf("1.2 GB") >= 0, "what the stick has free: " + dialog.headline);
     }
 
     // The measurement arrives late now -- it walks the analysis tree on a

@@ -95,6 +95,10 @@ Item {
         ? internal.session.stickBytesCapacity : 0
     readonly property real backupBytesWorstCase: internal.session
         && internal.session.backupBytesWorstCase !== undefined ? internal.session.backupBytesWorstCase : 0
+    // The reserve kept free beyond the backup (StickSpace::headroomBytes),
+    // so the "Not enough room" message can say what is needed in all.
+    readonly property real stickHeadroomBytes: internal.session && internal.session.stickHeadroomBytes !== undefined
+        ? internal.session.stickHeadroomBytes : 0
     readonly property bool backupWouldGoLocal: internal.session
         && internal.session.backupGoesLocal === true
 
@@ -459,8 +463,10 @@ Item {
         title: host.stickLabel.length > 0 ? "Not enough room on " + host.stickLabel
                                           : "Not enough room on the stick"
         headline: "Editing this library needs to back up "
-            + host.humanSize(host.backupBytesWorstCase) + " before anything changes, and "
-            + (host.stickLabel.length > 0 ? host.stickLabel : "the stick") + " has "
+            + host.humanSize(host.backupBytesWorstCase) + " before anything changes. Seabass also keeps "
+            + host.humanSize(host.stickHeadroomBytes) + " of a stick free, so "
+            + host.humanSize(host.backupBytesWorstCase + host.stickHeadroomBytes) + " in all. "
+            + (host.stickLabel.length > 0 ? host.stickLabel : "The stick") + " has "
             + host.humanSize(host.stickBytesFree) + " free."
         detailText: "The backup will be written to this computer instead. Undo will then work only "
             + "here, not from another machine with the stick."

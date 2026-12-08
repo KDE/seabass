@@ -2774,21 +2774,30 @@ Page {
     // counts they were: where a header fits, nothing moves, and the
     // page's column tiers (browseTier) are laid out against them.
     //
-    // Measured with TextMetrics in TableHeaderLabel's own font, not with
-    // hidden labels: an Item among the Page's children, visible or not,
-    // changes how the Page sizes its content, and the list came out wide
-    // enough for the full column tier on a page too narrow for it.
+    // Measured with the header's own label, not with TextMetrics: the two
+    // round a fractional pixel size differently (a Label at 9.35 pt lays
+    // out as if 13 px, a TextMetrics as if 12), so a TextMetrics width
+    // came up short at an 11 point system font and the CUES header elided
+    // to "CU...". The measuring labels sit in a zero-size host so they
+    // stay out of the Page's own implicit size: an Item among the Page's
+    // children, visible or not, changes how the Page sizes its content,
+    // and the list came out wide enough for the full column tier on a
+    // page too narrow for it.
     readonly property real sortIndicatorRoom: Theme.iconSizeSmall * 0.5 + Theme.scaled(1)  // see SortableTableHeader
-    readonly property font sortHeaderFont: Qt.font({family: Theme.dataFamily, pointSize: Theme.tableHeaderSize,
-                                                    letterSpacing: 0.6})  // see TableHeaderLabel
     function sortColumnWidth(measure, minimum) {
-        return Math.ceil(Math.max(minimum, measure.advanceWidth + root.sortIndicatorRoom));
+        return Math.ceil(Math.max(minimum, measure.implicitWidth + root.sortIndicatorRoom));
     }
-    TextMetrics { id: keyHeaderMeasure; font: root.sortHeaderFont; text: "KEY" }
-    TextMetrics { id: bpmHeaderMeasure; font: root.sortHeaderFont; text: "BPM" }
-    TextMetrics { id: timeHeaderMeasure; font: root.sortHeaderFont; text: "TIME" }
-    TextMetrics { id: cuesHeaderMeasure; font: root.sortHeaderFont; text: "CUES" }
-    TextMetrics { id: playsHeaderMeasure; font: root.sortHeaderFont; text: "PLAYS" }
+    Item {
+        id: headerMeasureHost
+        width: 0
+        height: 0
+        visible: false
+        TableHeaderLabel { id: keyHeaderMeasure; label: "Key" }
+        TableHeaderLabel { id: bpmHeaderMeasure; label: "BPM" }
+        TableHeaderLabel { id: timeHeaderMeasure; label: "Time" }
+        TableHeaderLabel { id: cuesHeaderMeasure; label: "Cues" }
+        TableHeaderLabel { id: playsHeaderMeasure; label: "Plays" }
+    }
     // Key's minimum is the KeyBadge's own width, which scales where the
     // other columns' pixel counts do not; the badge reads this width too.
     readonly property real keyColumnWidth: sortColumnWidth(keyHeaderMeasure, Theme.scaled(50))

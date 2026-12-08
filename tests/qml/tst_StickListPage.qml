@@ -488,6 +488,27 @@ TestCase {
         compare(focused.cardTitle, "Sync Cue Points");
     }
 
+    // The home page's five Explore cards announce themselves by their
+    // title: a screen reader gets a name and the Button role for each,
+    // and the keyboard still activates a card as a click does.
+    function test_theHomeCardsAreNamedForScreenReaders() {
+        const page = makePage([makeStick({})], {});
+        const titles = ["Browse Library", "Compare Playlists", "Library Statistics", "Device Profile",
+                        "USB Stick Performance"];
+        for (let i = 0; i < titles.length; ++i) {
+            const card = findCard(page, "/media/MAIN", titles[i]);
+            verify(card !== null, titles[i] + " missing");
+            compare(card.Accessible.name, titles[i], titles[i] + " named by its title");
+            compare(card.Accessible.role, Accessible.Button, titles[i] + " keeps the Button role");
+        }
+        const spy = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "browseRequested"});
+        const browse = findCard(page, "/media/MAIN", "Browse Library");
+        browse.forceActiveFocus();
+        verify(browse.activeFocus);
+        keyClick(Qt.Key_Space);
+        compare(spy.count, 1, "Space on a focused card still opens the feature");
+    }
+
     function test_everyMountedStickIsAssessed() {
         var page = makePage([makeStick({}), makeStick({label: "SPARE", mountPoint: "/media/SPARE", devicePath: "/dev/sdc1",
                                                        hasRekordbox: false, hasEngine: false, rekordboxPath: "", enginePath: ""})], {});

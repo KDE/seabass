@@ -1959,6 +1959,7 @@ TestCase {
 
     function cleanup() {
         cleanupLeftOvers();
+        SystemFontMetrics.generalPointSizeOverride = 0;
         realAppSettings.lastPlaylistName = lastPlaylistBefore;
         // The Plays column is off by default; a test that showed it puts
         // the setting back.
@@ -3413,6 +3414,31 @@ TestCase {
         header(held.page, "key").forceActiveFocus();
         keyClick(Qt.Key_Enter);
         compareIndicators(held.page, "key", true);
+    }
+
+    // A system font whose header size lands on a fractional pixel count
+    // (an 11 point GNOME font is 9.35 pt, 12.47 px): every sortable header
+    // still shows its whole label beside its sort arrow, the CUES one
+    // included. 14 point stands in for it here, where the platform's
+    // smallest-readable floor keeps an 11 point override at 12.
+    function test_theHeadersAreWholeAtAFractionalHeaderSize() {
+        SystemFontMetrics.generalPointSizeOverride = 14;
+        const held = makeHeldPage(6);
+        browseFixture.releaseCues();
+        tryCompare(held.controller, "cuesPending", false);
+        held.page.width = 1000;
+        held.page.height = 700;
+        realAppSettings.showPlayCount = true;
+        waitForRendering(held.page);
+        compare(held.page.browseTier, 2);
+        for (const key of ["key", "bpm", "duration", "cues", "plays"]) {
+            const label = findChild(header(held.page, key), "sortHeaderLabel");
+            verify(label !== null, "a label for " + key);
+            compare(label.truncated, false, "the " + key + " label whole");
+            verify(label.width >= label.implicitWidth - 0.5,
+                   "the " + key + " label given its full width: " + label.width + " of " + label.implicitWidth);
+        }
+        SystemFontMetrics.generalPointSizeOverride = 0;
     }
 
     // The combo and the headers show one sort. A header click moves the

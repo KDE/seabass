@@ -83,6 +83,10 @@ class LibraryEditSession : public QObject
     Q_PROPERTY(double stickBytesFree READ stickBytesFree NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesCapacity READ stickBytesCapacity NOTIFY stickSpaceChanged)
     Q_PROPERTY(double backupBytesWorstCase READ backupBytesWorstCase NOTIFY stickSpaceChanged)
+    // The reserve the stick keeps free beyond the backup itself (see
+    // StickSpace::headroomBytes): the "Not enough room" message names it,
+    // so the figures it quotes add up to the verdict.
+    Q_PROPERTY(double stickHeadroomBytes READ stickHeadroomBytes NOTIFY stickSpaceChanged)
 
 public:
     LibraryEditSession(EditSessionRegistry *registry, QString libraryId, QString stickLabel, QString mountPoint,
@@ -171,6 +175,7 @@ public:
     double stickBytesFree() const { return static_cast<double>(m_stickSpace.freeBytes); }
     double stickBytesCapacity() const { return static_cast<double>(m_stickSpace.capacityBytes); }
     double backupBytesWorstCase() const { return static_cast<double>(m_stickSpace.worstCaseBackupBytes); }
+    double stickHeadroomBytes() const { return static_cast<double>(m_stickSpace.headroomBytes()); }
 
     // True when this session's library is a stick backup being browsed --
     // read-only by construction. Asked of the paths on disk, so it is
