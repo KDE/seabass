@@ -347,6 +347,7 @@ std::unordered_map<int64_t, std::string> readArtworkPaths(const std::string &eng
         return result;
     }
 
+    sqlite3_busy_timeout(db, 5000);
     sqlite3_stmt *stmt = nullptr;
     const char *sql =
         "SELECT t.id, a.hash FROM Track t JOIN AlbumArt a ON a.id = t.albumArtId "
@@ -610,6 +611,7 @@ std::unordered_map<int64_t, std::string> readStreamingSources(const std::string 
     if (sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         fail("open");
     }
+    sqlite3_busy_timeout(db, 5000);
 
     bool hasColumn = false;
     {
@@ -1030,10 +1032,9 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
     }
     int failures = 0;
     try {
-        // As readTracks(): load_database() opens m.db read-write, so a
-        // journal a pulled stick left is recovered first, and a database
-        // still being written is not opened. Neither fails the stage: the
-        // cues keep the rate they were read at.
+        // As readTracks(): a journal a pulled stick left is recovered
+        // first, and a database still being written is not opened. Neither
+        // fails the stage: the cues keep the rate they were read at.
         const std::string busy = recoverEnginePendingJournals(m_engineLibraryPath, std::chrono::seconds(10));
         if (!busy.empty()) {
             m_progress->warn("the sample rates of unanalysed tracks were not looked up: " + busy + " is locked");
@@ -1157,6 +1158,7 @@ std::optional<size_t> LibdjinteropEngineReader::countTracks()
         }
         return std::nullopt;
     }
+    sqlite3_busy_timeout(handle, 5000);
     std::optional<size_t> count;
     sqlite3_stmt *stmt = nullptr;
     if (sqlite3_prepare_v2(handle, "SELECT count(*) FROM Track;", -1, &stmt, nullptr) == SQLITE_OK
@@ -1233,15 +1235,29 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
 
 std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
 {
+    try {
+        return readTracksOnce();
+    } catch (const std::exception &e) {
+        // A read-only connection says this of a journal it takes for a
+        // crashed write's. Mostly it is none: m.db was replaced under the
+        // read (#266), or a write ended, committed or rolled back, just as
+        // SQLite looked. So the library is read once more, from the start.
+        if (std::string_view(e.what()).find("attempt to write a readonly database") == std::string_view::npos) {
+            throw;
+        }
+        m_cancel.throwIfCancelled();
+        return readTracksOnce();
+    }
+}
+
+std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
+{
     takeCorrectionSetting();
-    // Before anything opens a database here, database_exists() included:
-    // that one opens m.db read-write, and SQLite rolled a journal a pulled
-    // stick left behind back right there, silently, before a copy of it
-    // was kept (rig check F6, 2026-09-28). The read-only opens below
-    // (artwork, streaming sources, edit times) need it done first too.
-    // A database still being written after the wait is not read either:
-    // were that writer another recovery that died, database_exists()
-    // would roll its journal back with no copy kept.
+    // Before anything opens a database here: every open below is
+    // read-only, and cannot roll back a journal a pulled stick left. This
+    // does, and keeps a copy first (rig check F6, 2026-09-28).
+    // A database still being written after the wait is not read: its rows
+    // may be half written.
     const std::string busy = recoverEnginePendingJournals(m_engineLibraryPath, std::chrono::seconds(10));
     if (!busy.empty()) {
         throw std::runtime_error("the Engine Library on this stick is being written right now (" + busy
@@ -1249,9 +1265,8 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
     }
     // Every open below reads m.db from a copy when a read of the stick's
     // own would write beside it (#110): a WAL-mode m.db gets its -shm
-    // rewritten by any connection. database_exists() opens it too. The
-    // copy's folder stands for the Engine Library; the audio files are
-    // still found from the real one.
+    // rewritten by any connection. The copy's folder stands for the
+    // Engine Library; the audio files are still found from the real one.
     const StickDatabaseRead read = StickDatabaseRead::engine(m_engineLibraryPath);
     const std::string databaseRoot = read.rootUtf8();
     if (!engineExistsForReading(read)) {

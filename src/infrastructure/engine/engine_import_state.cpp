@@ -99,6 +99,7 @@ RekordboxImportState readRekordboxImportState(const std::string &engineLibraryPa
         }
         return state;
     }
+    // No busy timeout: SyncController reads this on the main thread.
     // A lock (another connection writing) or a journal still pending is a
     // read that failed, not a library without this column.
     const auto failedToRead = [&state, handle](int code) {
@@ -150,6 +151,7 @@ std::map<std::string, std::int64_t> readEnginePdbImportKeys(const std::string &e
     if (sqlite3_open_v2(read.pathUtf8().c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         fail("open");
     }
+    sqlite3_busy_timeout(handle, 5000);
     std::map<std::string, std::int64_t> keys;
     bool present = false;
     try {

@@ -108,7 +108,11 @@ Page {
         const cuesMayHaveMoved = internal.cueAlignmentOpened || internal.cueOriginsOpened;
         internal.cueAlignmentOpened = false;
         internal.cueOriginsOpened = false;
-        if (cuesMayHaveMoved) {
+        // One that failed is tried again, whichever page was open: a save
+        // there may have held the library. Not during the checks, which
+        // end with both.
+        const failed = root.scanned && (root.cueAlignmentFailed || root.cueOriginsFailed);
+        if (cuesMayHaveMoved || failed) {
             root.measureCueAlignment();
             cueOrigins.scan(root.rekordboxPath, root.enginePath);
         }

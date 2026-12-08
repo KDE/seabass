@@ -55,6 +55,7 @@ AnalysisStateAudit auditAnalysisState(const std::string &engineLibraryPath)
         }
         return audit;
     }
+    sqlite3_busy_timeout(handle, 5000);
 
     // Engine 1.x has no isAnalyzed column, and asking for it there is an
     // error rather than a zero. Probed the same way the library creator

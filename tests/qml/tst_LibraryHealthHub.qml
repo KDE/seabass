@@ -1426,4 +1426,25 @@ TestCase {
         compare(measuredSpy.count, 1, "the review is answered once");
         measuredSpy.target = null;
     }
+
+    // A measure that failed (a save on another page held the library) is
+    // made again on coming back, whichever page it was.
+    function test_aFailedMeasureIsMadeAgainOnComingBack() {
+        const stick = stickFixture.wholeStickCopy(testCase.cueOffsetsRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const stack = createTemporaryObject(crumbStackComponent, testCase);
+        const page = stack.push(stickPageComponent, {rekordboxPath: stick + "/PIONEER",
+                                                     enginePath: stick + "/Engine Library"}, StackView.Immediate);
+        const measure = page.cueAlignmentController;
+        tryVerify(() => !page.consistencyController.busy && measure.checked && !measure.busy, 300000,
+                  "the check and the measure finish");
+        stack.push(crumbFillerComponent, {}, StackView.Immediate);
+        // Failed on another stick, whose m.db is no database.
+        const broken = stickFixture.wholeStickCopy(testCase.cueOffsetsRoot);
+        verify(stickFixture.replaceFileInCopy(broken + "/Engine Library/Database2/m.db", "no database"));
+        measure.scan("", broken + "/Engine Library");
+        tryVerify(() => page.cueAlignmentFailed && !measure.busy, 120000, "precondition: a measure that failed");
+        stack.pop(StackView.Immediate);
+        tryVerify(() => !page.cueAlignmentFailed && !measure.busy, 120000, "measured again: " + measure.errorMessage);
+    }
 }

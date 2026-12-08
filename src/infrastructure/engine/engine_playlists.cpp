@@ -85,6 +85,7 @@ std::vector<DanglingPlaylistEntries> danglingPlaylistEntries(const std::string &
         sqlite3_close(handle);
         return out;
     }
+    sqlite3_busy_timeout(handle, 5000);
     sqlite3_stmt *stmt = nullptr;
     const std::string sql = std::string("SELECT p.title, count(*) ") + DanglingWhere + " GROUP BY p.id ORDER BY p.title;";
     if (sqlite3_prepare_v2(handle, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
@@ -656,6 +657,7 @@ int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string
     const std::string file = pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db");
     sqlite3 *handle = nullptr;
     if (sqlite3_open_v2(file.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(handle, 5000);
         sqlite3_stmt *stmt = nullptr;
         int orphans = 0;
         if (sqlite3_prepare_v2(handle, "SELECT count(*) FROM PlaylistEntity WHERE listId NOT IN (SELECT id FROM Playlist);", -1,
@@ -1565,6 +1567,7 @@ std::vector<UnresolvedPlaylistEntries> unresolvedPlaylistEntries(const std::stri
         sqlite3_close(handle);
         throw std::runtime_error("engine: could not open " + file + ": " + why);
     }
+    sqlite3_busy_timeout(handle, 5000);
     sqlite3_stmt *stmt = nullptr;
     if (sqlite3_prepare_v2(handle, UnresolvedEntriesSql, -1, &stmt, nullptr) != SQLITE_OK) {
         const std::string why = sqlite3_errmsg(handle);

@@ -13,6 +13,11 @@
 
 #include <sqlite3.h>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -193,6 +198,35 @@ int main()
         assert(ownCopyFolders() == copiesBefore && "and leaves no folder behind");
         fs::remove(wal);
         std::cout << "case 3 (a -wal that cannot be looked at refuses the copy) OK\n";
+    }
+#endif
+
+    // A database the stick holds read-only, left mid-write: its copy can
+    // be written, so its journal is rolled back in it. Made read-only by
+    // the call that creates it. POSIX only, as that call is.
+#if !defined(_WIN32)
+    {
+        const fs::path from = root / "readonly-from.db";
+        const fs::path mid = root / "readonly.db";
+        sqlite3 *writer = nullptr;
+        assert(sqlite3_open(from.c_str(), &writer) == SQLITE_OK);
+        exec(writer, "CREATE TABLE t(v); INSERT INTO t VALUES(zeroblob(90000)); PRAGMA cache_size=2; BEGIN;");
+        exec(writer, "UPDATE t SET v = randomblob(90000);");
+        for (const char *suffix : {"", "-journal"}) {
+            std::ifstream in(from.string() + suffix, std::ios::binary);
+            const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            assert(!bytes.empty());
+            const int fd = ::open((mid.string() + suffix).c_str(), O_WRONLY | O_CREAT | O_EXCL, 0444);
+            assert(fd >= 0 && ::write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
+            ::close(fd);
+        }
+        sqlite3_close(writer);
+        const auto read = seabass::infrastructure::StickDatabaseRead::file(mid);
+        assert(read.copied());
+        assert((fs::status(read.path()).permissions() & fs::perms::owner_write) != fs::perms::none);
+        assert(!fs::exists(read.path().string() + "-journal") && "rolled back in the copy");
+        assert((fs::status(mid).permissions() & fs::perms::owner_write) == fs::perms::none && "the stick's own as it was");
+        std::cout << "a read-only database left mid-write is read from a copy OK\n";
     }
 #endif
 

@@ -171,6 +171,7 @@ public:
     void setVolumeIdentity(std::string identity) { m_volumeIdentity = std::move(identity); }
 
 private:
+    std::vector<domain::Track> readTracksOnce();
     std::optional<double> rateFromSource(const domain::Track &track);
     // The file's shift as the source answers it, whatever the mark: what
     // the cue writer takes off a position written to the row

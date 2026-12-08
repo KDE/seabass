@@ -15,10 +15,14 @@
 // stays open for long. The journal has to be there afterwards, and both
 // ends of the write good: committed, and broken off and rolled back.
 //
+// Once that write is over, the library read starts again by itself and
+// gives the new library.
+//
 // A library a pulled stick left mid-write is still read, whichever read
 // meets it first, and the library read puts it back. And Engine 1.x still
 // reads.
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -26,6 +30,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -230,6 +235,36 @@ int main(int argc, char **argv)
         }
         check(rows > 0 && scalar(dbOf(pulled), Half) == 0,
               name + ": a stick pulled then reads, with nothing half written: " + unread);
+    }
+
+    {
+        const fs::path library = scratch / "again";
+        fs::copy(fixture, library, fs::copy_options::recursive);
+        const std::string file = dbOf(library);
+        const std::int64_t rows = scalar(file, "SELECT count(*) FROM Track");
+        const std::string undone = pathToUtf8(scratch / "undone.db");
+        std::thread writer;
+        AtTenthRow reporter("Scanning Engine tracks", [&] {
+            check(copyFileDurablyAtomic(undone, file), "m.db is replaced while the library is read");
+            auto write = std::make_unique<HalfWritten>(file);
+            writer = std::thread([write = std::move(write)]() mutable {
+                std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                write.reset();
+            });
+        });
+        std::string error;
+        std::size_t read = 0;
+        try {
+            engine::LibdjinteropEngineReader reader(pathToUtf8(library));
+            reader.setProgressReporter(reporter);
+            read = reader.readTracks().size();
+        } catch (const std::exception &e) {
+            error = e.what();
+        }
+        if (writer.joinable()) {
+            writer.join();
+        }
+        check(static_cast<std::int64_t>(read) == rows, "the library read starts again after the write: " + error);
     }
 
     // A journal a pulled stick left, met by a read that is not the library

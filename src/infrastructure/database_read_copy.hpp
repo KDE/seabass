@@ -226,8 +226,8 @@ public:
                 throw std::runtime_error("could not make " + pathToUtf8(walCopy));
             }
             // A pending journal goes with it: without it the copy would be
-            // the pages a save left half written. The copy's first
-            // read-write connection rolls it back, in the copy.
+            // the pages a save left half written. settleReadCopy() rolls
+            // it back, in the copy.
             //
             // Not asked of Windows as the -wal is: a journal on its way out
             // belongs to a transaction that has committed, and is left out
@@ -243,6 +243,15 @@ public:
                 fs::copy_file(journal, journalCopy);
             }
             fs::copy_file(db, m_path);
+            // copy_file() brings the mode along, and a file that is
+            // read-only on the stick could not be settled.
+            for (const char *suffix : {"", "-wal", "-journal"}) {
+                fs::path copied = m_path;
+                copied += suffix;
+                if (fs::exists(copied, ec)) {
+                    fs::permissions(copied, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::add, ec);
+                }
+            }
         } catch (...) {
             std::error_code ec;
             fs::remove_all(m_root, ec);
@@ -270,11 +279,10 @@ private:
 // WAL-mode database (the first connection truncates and rebuilds the
 // -shm, and makes a -wal when there is none), or any database with a -wal
 // beside it, which SQLite opens in WAL mode whatever the header says. Also
-// one with a -journal beside it: the first connection that can write
-// rolls a hot journal back, and libdjinterop's load_database() opens
-// read-write. Recovering one on the stick is the readers' own step
-// (recoverEnginePendingJournals(), which keeps a copy first), never a
-// side effect of a read. A database with a rollback journal and nothing
+// one with a -journal beside it: a read-only connection cannot read past
+// a hot journal, and one that can write rolls it back. Recovering one on
+// the stick is the readers' own step (recoverEnginePendingJournals(),
+// which keeps a copy first), never a side effect of a read. A database with a rollback journal and nothing
 // beside it is read without a write (#110).
 inline bool readWritesBeside(const std::filesystem::path &db)
 {
@@ -293,11 +301,9 @@ inline bool readWritesBeside(const std::filesystem::path &db)
 
 // Makes a fresh read copy of a plain SQLite database a database with a
 // rollback journal and nothing beside it: the -wal folded in, a pending
-// journal rolled back, in the copy (sqlite_settle_copy.cpp). A copy read
-// by many is then never changed by one of them: libdjinterop opens it
-// read-write, and the last read-write connection to a WAL-mode database
-// checkpoints and deletes its -wal as it closes, under every other
-// reader. Does nothing to an encrypted database (OneLibrary's), whose
+// journal rolled back, in the copy (sqlite_settle_copy.cpp). Its readers
+// open it read-only (openEngineForReading()), which cannot roll a journal
+// back, and none of them then changes a file the others are reading. Does nothing to an encrypted database (OneLibrary's), whose
 // readers all open it read-only. Throws when it cannot be done.
 void settleReadCopy(const std::filesystem::path &copy);
 

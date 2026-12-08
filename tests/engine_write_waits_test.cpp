@@ -22,12 +22,17 @@
 // dialog for it: tst_ScanPage, test_aFailedReadIsSaidInADialog). The sample
 // rate audit and the beat grids of many tracks are the same.
 //
+// A read that meets an ordinary write waits for it too, each of the
+// library read's own connections included: one without a wait failed the
+// whole read with "list Track columns: database is locked".
+//
 // A PerformanceData row that cannot be deleted with its track is logged and
 // fails nothing.
 //
 // And held for good: the delete fails with "locked" after the wait, not
 // at once and not much later, and m.db is as it was.
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -46,11 +51,14 @@
 
 #include "application/ports/progress_reporter.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "infrastructure/engine/engine_analysis_state.hpp"
+#include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_sample_rates.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -140,7 +148,7 @@ public:
     explicit WriteInProgress(const std::string &file)
     {
         if (sqlite3_open_v2(file.c_str(), &m_db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK
-            || sqlite3_busy_timeout(m_db, 1000) != SQLITE_OK
+            || sqlite3_busy_timeout(m_db, 20000) != SQLITE_OK
             || sqlite3_exec(m_db, "BEGIN EXCLUSIVE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
             std::cerr << "the write lock could not be taken: " << sqlite3_errmsg(m_db) << "\n";
             std::abort();
@@ -269,6 +277,55 @@ int main(int argc, char **argv)
     check(!fs::exists(pathFromUtf8(file + "-journal")), "with no journal left beside it");
 
     const std::int64_t rows = scalar(file, "SELECT count(*) FROM Track");
+    {
+        const std::vector<std::pair<std::string, std::function<bool()>>> reads = {
+            {"the track count",
+             [&] { return engine::LibdjinteropEngineReader(root).countTracks() == static_cast<std::size_t>(rows); }},
+            {"the analysis state", [&] { return engine::auditAnalysisState(root).error.empty(); }},
+            {"the import keys", [&] { return !engine::readEnginePdbImportKeys(root).empty(); }},
+            {"the playlist entries no player sees", [&] { return engine::unresolvedPlaylistEntries(root), true; }},
+        };
+        for (const auto &[name, read] : reads) {
+            auto lock = std::make_unique<WriteInProgress>(file);
+            std::thread writer([&lock] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(HoldMs));
+                lock.reset();
+            });
+            std::string why;
+            bool ok = false;
+            try {
+                ok = read();
+            } catch (const std::exception &e) {
+                why = e.what();
+            }
+            writer.join();
+            check(ok, name + " waits for a write: " + why);
+        }
+        // Short writes all the time, so that they meet every connection
+        // the library read opens.
+        std::atomic<bool> stop{false};
+        std::thread writer([&] {
+            while (!stop) {
+                {
+                    const WriteInProgress lock(file);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+        int whole = 0;
+        std::string why;
+        for (int i = 0; i < 4; ++i) {
+            try {
+                whole += static_cast<std::int64_t>(engine::LibdjinteropEngineReader(root).readTracks().size()) == rows;
+            } catch (const std::exception &e) {
+                why = e.what();
+            }
+        }
+        stop = true;
+        writer.join();
+        check(whole == 4, "the library is read between short writes: " + std::to_string(whole) + " of 4 " + why);
+    }
     {
         gui::LibraryCatalogCache &cache = gui::LibraryCatalogCache::instance();
         LockAtTenthRow reporter(file, "Scanning Engine tracks");

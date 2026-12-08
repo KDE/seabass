@@ -73,6 +73,7 @@ std::set<std::int64_t> rowsWithoutTrackData(const std::string &engineLibraryPath
         sqlite3_close(handle);
         return ids;
     }
+    sqlite3_busy_timeout(handle, 5000);
     sqlite3_stmt *stmt = nullptr;
     if (sqlite3_prepare_v2(handle,
                            "SELECT t.id FROM Track t LEFT JOIN PerformanceData p ON p.trackId = t.id "
