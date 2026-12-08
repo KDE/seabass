@@ -82,6 +82,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -903,6 +904,7 @@ void lost2exOneLibraryKnows()
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: metadata_restore_lost_files_test <tests/fixtures/cue-offsets/stick> [case]\n";
         return 2;

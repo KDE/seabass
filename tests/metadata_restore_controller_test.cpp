@@ -56,6 +56,7 @@
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -152,6 +153,7 @@ std::map<std::string, std::string> analysisFiles(const fs::path &root)
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc != 2) {
         std::cerr << "usage: metadata_restore_controller_test <tests/fixtures/cue-offsets/stick>\n";
         return 2;
