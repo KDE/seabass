@@ -239,9 +239,22 @@ Page {
                 // One track's details open with its lines; the whole
                 // stick's list opens with the tracks.
                 property bool expanded: root.onlyFilePath.length > 0
-                // The row's boxes, for TabListView's Tab and Shift+Tab (the
-                // cue lines of an opened row are reached inside the row).
-                readonly property var tabBoxes: [trackTick, trackCover.playKey, expandButton]
+                // The row's boxes, for TabListView's Tab and Shift+Tab, in
+                // the order they appear on screen: the track's line first
+                // and, while the row is open, each cue line's tick and its
+                // name and colour boxes below it.
+                readonly property var tabBoxes: {
+                    const boxes = [trackTick, trackCover.playKey, expandButton];
+                    if (trackRow.expanded) {
+                        for (let k = 0; k < cueLines.count; ++k) {
+                            const line = cueLines.itemAt(k);
+                            if (line) {
+                                boxes.push(...line.lineBoxes);
+                            }
+                        }
+                    }
+                    return boxes;
+                }
                 objectName: "cueOriginsRow_" + index
                 width: ListView.view ? ListView.view.width : 0
                 height: trackColumn.implicitHeight + 2 * Theme.tightSpacing
@@ -361,6 +374,7 @@ Page {
                     // is now and who moved it. One moved on a player since
                     // is dimmed and cannot be chosen.
                     Repeater {
+                        id: cueLines
                         // By number, so a tick changes a line in place:
                         // made anew, the box pressed loses the keyboard.
                         model: trackRow.expanded ? trackRow.lines.length : 0
@@ -368,6 +382,9 @@ Page {
                             id: cueLine
                             required property int index
                             readonly property var line: trackRow.lines[cueLine.index] ?? root.noLine
+                            // The line's boxes, in the order Tab meets them,
+                            // for the row's tabBoxes while the row is open.
+                            readonly property var lineBoxes: [cueTickBox, alsoNameBox, alsoColourBox]
                             readonly property bool away: cueLine.line.standing === "away"
                             readonly property bool canChange: cueLine.away && root.controller.stagedCount === 0
                                 && !root.controller.busy && !root.controller.writing
@@ -377,7 +394,10 @@ Page {
                             opacity: cueLine.away ? 1 : 0.5
 
                             SeabassCheckBox {
+                                id: cueTickBox
                                 objectName: "cueTick"
+                                Keys.onTabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, 1)
+                                Keys.onBacktabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, -1)
                                 // Unticked by the keyboard, it stays until that leaves.
                                 enabled: cueLine.away && (cueLine.line.sure || cueLine.line.selected || activeFocus)
                                     && root.controller.stagedCount === 0 && !root.controller.busy
@@ -425,7 +445,10 @@ Page {
                                 // The name or colour it has may be the
                                 // DJ's own: a box each, off, for the first.
                                 SeabassCheckBox {
+                                    id: alsoNameBox
                                     objectName: "alsoName"
+                                    Keys.onTabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, 1)
+                                    Keys.onBacktabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, -1)
                                     Layout.fillWidth: true
                                     visible: text.length > 0
                                     text: cueLine.line.alsoName
@@ -440,7 +463,10 @@ Page {
                                     visible: cueLine.line.alsoColour.length > 0
                                     spacing: Theme.tightSpacing
                                     SeabassCheckBox {
+                                        id: alsoColourBox
                                         objectName: "alsoColour"
+                                        Keys.onTabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, 1)
+                                        Keys.onBacktabPressed: (event) => event.accepted = cueList.focusNextBox(trackRow.index, -1)
                                         text: cueLine.line.alsoColour
                                         enabled: cueLine.canChange
                                         checked: cueLine.line.alsoColourOn

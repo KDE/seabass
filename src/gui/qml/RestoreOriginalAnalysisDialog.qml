@@ -163,6 +163,10 @@ SeabassDialog {
         spacing: Theme.rowSpacing
         ScrollBar.vertical: BigScrollBar {}
         boxOfRow: (index) => cueTrackList.itemAtIndex(index)?.tickBox ?? null
+        // Which rows can take the keyboard, from the model, so a long
+        // list is walked over without making rows to look at them: a
+        // track whose cue points cannot go back has its switch disabled.
+        rowUsable: (index) => (dialog.tracks[index]?.cannotMove ?? "").length === 0
         // The number of tracks, not the list: every choice makes a new
         // list, which would rebuild the rows, send the view back to the
         // top and take the keyboard off the box just ticked.

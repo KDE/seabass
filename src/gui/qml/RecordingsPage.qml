@@ -358,6 +358,10 @@ Page {
             clip: true
             model: root.controller.recordings
             spacing: Theme.tightSpacing
+            // Which rows can take the keyboard, from the model: while a
+            // scan runs, no row's boxes are enabled, and the list is
+            // passed over as a whole rather than row by row.
+            rowUsable: (index) => !root.controller.busy
             ScrollBar.vertical: BigScrollBar {}
 
             delegate: ItemDelegate {
@@ -367,10 +371,9 @@ Page {
                 hoverEnabled: false
                 leftPadding: 0
                 rightPadding: 0
-                // The row's boxes, for TabListView's Tab and Shift+Tab
-                // (the buttons some rows do not show are passed over).
                 // The row's boxes, for TabListView's Tab and Shift+Tab (the
-                // row itself is NoFocus, so not a tab stop of its own).
+                // row itself is NoFocus, so not a tab stop of its own; the
+                // buttons some rows do not show are passed over).
                 readonly property var tabBoxes: [includeBox, showKeptButton, playButton, keepButton]
 
                 required property int index

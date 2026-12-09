@@ -191,6 +191,15 @@ Page {
             bottomMargin: 80
             model: root.controller.tracks
             spacing: 2
+            // Which rows can take the keyboard, from the model, so a long
+            // list is walked over without making rows to look at them: a
+            // track whose cue points are all off by the same amount has
+            // its tick disabled, and is passed over.
+            rowUsable: (index) => {
+                const t = root.controller.tracks.get(index);
+                return t && !t.sameOffset && root.controller.stagedCount === 0
+                    && !root.controller.busy && !root.controller.writing;
+            }
             ScrollBar.vertical: ScrollBar {}
 
             delegate: Rectangle {

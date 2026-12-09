@@ -62,6 +62,8 @@ public:
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+    // A row by its role names; empty past the end.
+    Q_INVOKABLE QVariantMap get(int row) const;
 
     // Waveforms are NOT precomputed here -- QML fetches a track's
     // waveform on demand via PlaybackController::waveformFor() instead

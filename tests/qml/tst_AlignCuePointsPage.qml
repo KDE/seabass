@@ -767,15 +767,28 @@ TestCase {
         }
     }
 
+    // A stand-in button created after the page, so it sits after the
+    // list in the window's focus chain: Shift+Tab from it is the keyboard
+    // coming into the list from below.
+    Component {
+        id: belowButtonComponent
+        Button { objectName: "belowListButton"; text: "Below the list" }
+    }
+
+    function fakeTrackRow(i, sameOffset) {
+        return {key: "engine:" + i, format: "engine", title: "Track " + i, artist: "An artist",
+                offCount: 1, largestOffMs: 3, detail: "Pad 1 3 ms late", sameOffset: sameOffset,
+                libraryOffset: false, ticked: false, staged: false};
+    }
+
     // Tab and Shift+Tab reach every row of a list longer than the page,
-    // in order, with the focused tick fully in view, and at either end
-    // the focus leaves the list (#268).
+    // in order, with the focused control checked after every key press
+    // and fully in view, and at either end the focus leaves the list
+    // (#268).
     function test_tabWalksEveryRowOfALongList() {
         const fake = createTemporaryObject(fakeControllerComponent, testCase);
         for (let i = 0; i < 60; ++i) {
-            fake.tracks.append({key: "engine:" + i, format: "engine", title: "Track " + i, artist: "An artist",
-                                offCount: 1, largestOffMs: 3, detail: "Pad 1 3 ms late", sameOffset: false,
-                                libraryOffset: false, ticked: false, staged: false});
+            fake.tracks.append(fakeTrackRow(i, false));
         }
         const page = createTemporaryObject(pageComponent, testCase,
                                            {controllerForTesting: fake,
@@ -785,11 +798,83 @@ TestCase {
         const list = findChild(page, "alignList");
         verify(list !== null);
         tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
-        const rowAt = (i) => list.itemAtIndex(i);
-        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "rowTick"), 60);
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const expected = [];
+        for (let i = 0; i < 60; ++i) {
+            expected.push({row: i, name: "rowTick"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
         TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
-        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "rowTick"), 60);
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
         TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
+    }
+
+    // Tracks whose cue points are all off by the same amount have their
+    // tick disabled and are passed over, without being made only to be
+    // looked at (#268).
+    function test_tabSkipsRowsWithNoUsableControl() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.append(fakeTrackRow(i, i % 3 !== 0));
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "alignList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const expected = [];
+        for (let i = 0; i < 60; i += 3) {
+            expected.push({row: i, name: "rowTick"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last usable row leaves the list");
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first usable row leaves the list");
+        page.destroy();
+        wait(0);
+    }
+
+    // Coming in from outside: Tab from the control above the list lands
+    // on the first usable row and Shift+Tab from a control below it on
+    // the last, wherever the list is scrolled to (#268).
+    function test_tabEntersTheListFromOutsideAtEitherEnd() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.append(fakeTrackRow(i, false));
+        }
+        fake.tickedCount = 60;
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "alignList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const above = TabWalk.findButton(page, "Stage Selected");
+        verify(above !== null && above.visible && above.enabled, "the control above the list");
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+        const firstBox = () => findChild(list.itemAtIndex(0), "rowTick");
+        const lastBox = () => findChild(list.itemAtIndex(59), "rowTick");
+
+        list.positionViewAtBeginning();
+        tryVerify(() => list.atYBeginning, 2000, "the list at the top");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
+
+        list.positionViewAtIndex(list.count - 1, ListView.End);
+        tryVerify(() => list.contentY > 0, 2000, "the list scrolled to the end");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
+
         page.destroy();
         wait(0);
     }

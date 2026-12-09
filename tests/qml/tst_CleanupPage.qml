@@ -745,22 +745,38 @@ TestCase {
         }
     }
 
+    // A stand-in button created after the page, so it sits after the
+    // list in the window's focus chain: Shift+Tab from it is the keyboard
+    // coming into the list from below.
+    Component {
+        id: belowButtonComponent
+        Button { objectName: "belowListButton"; text: "Below the list" }
+    }
+
+    function fakeCopy(i, suffix) {
+        return {title: "Track " + i, artist: "An artist", side: "engine", bitrate: 320,
+                durationMs: 300000, sizeHuman: "1 MB", artworkPath: "",
+                filePath: "/nowhere/" + suffix + i + ".mp3", cues: [], sourceId: String(i),
+                playlists: [], shownPath: "/nowhere/" + suffix + i + ".mp3", removedReason: ""};
+    }
+
+    function fakePlan(i, staged) {
+        return {survivor: fakeCopy(i, "a"), toRemove: [fakeCopy(i, "b")],
+                differs: false, hasUnpreservableDataAtRisk: false, unreferencedCount: 0,
+                unreferencedHeldBackCount: 0, wastedBytesHuman: "1 MB", newCueCount: 0,
+                included: false, staged: staged, stagedDescription: "", survivorReason: "",
+                hasCuesOnUnalignedCopy: false, cuesLeftOut: 0, mixedFormats: false,
+                mixedFormatsNote: "", alignmentNote: ""};
+    }
+
     // Tab and Shift+Tab reach every row of a list longer than the page,
-    // in order, with the focused tick fully in view, and at either end
-    // the focus leaves the list (#268).
+    // in order, with the focused control checked after every key press
+    // and fully in view, and at either end the focus leaves the list
+    // (#268).
     function test_tabWalksEveryRowOfALongList() {
         const fake = createTemporaryObject(fakeControllerComponent, testCase);
         for (let i = 0; i < 60; ++i) {
-            const copy = {title: "Track " + i, artist: "An artist", side: "engine", bitrate: 320,
-                          durationMs: 300000, sizeHuman: "1 MB", artworkPath: "", filePath: "/nowhere/" + i + ".mp3",
-                          cues: [], sourceId: String(i), playlists: [], shownPath: "/nowhere/" + i + ".mp3",
-                          removedReason: ""}
-            fake.plans.append({survivor: copy, toRemove: [Object.assign({}, copy, {filePath: "/nowhere/b" + i + ".mp3"})],
-                               differs: false, hasUnpreservableDataAtRisk: false, unreferencedCount: 0,
-                               unreferencedHeldBackCount: 0, wastedBytesHuman: "1 MB", newCueCount: 0,
-                               included: false, staged: false, stagedDescription: "", survivorReason: "",
-                               hasCuesOnUnalignedCopy: false, cuesLeftOut: 0, mixedFormats: false,
-                               mixedFormatsNote: "", alignmentNote: ""});
+            fake.plans.append(fakePlan(i, false));
         }
         const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
                                                                       width: 960, height: 660});
@@ -768,11 +784,110 @@ TestCase {
         const list = findChild(page, "plansList");
         verify(list !== null);
         tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
-        const rowAt = (i) => list.itemAtIndex(i);
-        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "groupIncluded"), 60);
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const expected = [];
+        for (let i = 0; i < 60; ++i) {
+            expected.push({row: i, name: "groupIncluded"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
         TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
-        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "groupIncluded"), 60);
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
         TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
+    }
+
+    // Staged and unstaged groups mixed: the staged row's Unstage button
+    // is part of the walk, in its place (#268).
+    function test_tabWalksStagedAndUnstagedRowsMixed() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 30; ++i) {
+            fake.plans.append(fakePlan(i, i % 2 === 0));
+        }
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        verify(list !== null);
+        tryVerify(() => list.count === 30 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        // A staged row's tick is disabled, its Unstage button is the
+        // usable one; an unstaged row's tick is.
+        const expected = [];
+        for (let i = 0; i < 30; ++i) {
+            expected.push({row: i, name: i % 2 === 0 ? "unstageButton" : "groupIncluded"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
+        page.destroy();
+        wait(0);
+    }
+
+    // An opened group's copies belong to that row: their cards' Play
+    // buttons are walked in visual order, forwards and back (#268).
+    function test_tabOpenedGroupWalksTheCardsPlayButtons() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 12; ++i) {
+            fake.plans.append(fakePlan(i, false));
+        }
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        verify(list !== null);
+        tryVerify(() => list.count === 12 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const row0 = list.itemAtIndex(0);
+        verify(row0 !== null);
+        mouseClick(findChild(row0, "groupHeader"));
+        tryVerify(() => row0.expanded === true, 2000, "the group opened");
+        const expected = [{row: 0, name: "groupIncluded"},
+                          {row: 0, name: "cardPlayButton", n: 0},
+                          {row: 0, name: "cardPlayButton", n: 1}];
+        for (let i = 1; i < 12; ++i) {
+            expected.push({row: i, name: "groupIncluded"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        page.destroy();
+        wait(0);
+    }
+
+    // Coming in from outside: Tab from the control above the list lands
+    // on the first row and Shift+Tab from a control below it on the last,
+    // wherever the list is scrolled to (#268).
+    function test_tabEntersTheListFromOutsideAtEitherEnd() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.plans.append(fakePlan(i, false));
+        }
+        fake.includedCount = 1;
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const above = TabWalk.findButton(page, "Stage Selected for Deletion");
+        verify(above !== null && above.visible && above.enabled, "the control above the list");
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+        const firstBox = () => findChild(list.itemAtIndex(0), "groupIncluded");
+        const lastBox = () => findChild(list.itemAtIndex(59), "groupIncluded");
+
+        list.positionViewAtBeginning();
+        tryVerify(() => list.atYBeginning, 2000, "the list at the top");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
+
+        list.positionViewAtIndex(list.count - 1, ListView.End);
+        tryVerify(() => list.contentY > 0, 2000, "the list scrolled to the end");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
+
         page.destroy();
         wait(0);
     }

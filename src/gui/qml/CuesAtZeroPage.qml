@@ -62,6 +62,7 @@ HealthCheckPage {
             color: Theme.warnText
         }
         Button {
+            objectName: "removeAllButton"
             visible: consistencyController?.junkCues.count > 0
             text: "Remove All"
             enabled: !consistencyController?.busy && !consistencyController?.stickReadOnly
@@ -82,6 +83,7 @@ HealthCheckPage {
             onClicked: consistencyController?.removeAllJunkCues()
         }
         Button {
+            objectName: "ignoreAllButton"
             visible: consistencyController?.junkCues.count > 0
             text: "Ignore All"
             enabled: !consistencyController?.busy
@@ -104,6 +106,10 @@ HealthCheckPage {
         clip: true
         model: consistencyController?.junkCues
         spacing: 10
+        // Which rows can take the keyboard, from the model: while a scan
+        // runs, no row's Ignore button is enabled, and the list is
+        // passed over as a whole rather than row by row.
+        rowUsable: (index) => !(consistencyController && consistencyController.busy)
         ScrollBar.vertical: BigScrollBar {}
 
         // Was a bare format-badge + title/artist line with no

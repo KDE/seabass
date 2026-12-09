@@ -215,6 +215,7 @@ Page {
                 onClicked: cleanupController.setAllPendingDeletionIncluded(false)
             }
             Button {
+                objectName: "deleteSelectedButton"
                 text: "Delete Selected Files"
                 enabled: !cleanupController.busy && cleanupController.pendingDeletionsIncludedCount > 0
                 onClicked: confirmDeletePendingDialog.open()

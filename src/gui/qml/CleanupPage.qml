@@ -648,6 +648,16 @@ Page {
             clip: true
             model: cleanupController.plans
             spacing: Theme.tightSpacing
+            // Which rows can take the keyboard, from the model, so a long
+            // list is walked over without making rows to look at them: a
+            // staged group being written has both its boxes unusable, and
+            // is passed over unless its row is open (its copies' Play
+            // buttons may still be usable; an open row is already made).
+            rowUsable: (index) => {
+                const plan = cleanupController.plans.get(index);
+                return (!plan.staged || !cleanupController.writing)
+                    || plansListView.itemAtIndex(index)?.expanded === true;
+            }
 
             ScrollBar.vertical: BigScrollBar {}
 
@@ -685,10 +695,24 @@ Page {
                 required property string alignmentNote
 
                 property bool expanded: false
-                // The row's boxes, for TabListView's Tab and Shift+Tab (the
-                // Unstage button shows only on a staged row, and is passed
-                // over where it is hidden).
-                readonly property var tabBoxes: [groupIncluded, unstageButton]
+                // The row's boxes, for TabListView's Tab and Shift+Tab, in
+                // the order they appear on screen: the header's tick and
+                // Unstage button first (Unstage shows only on a staged row,
+                // and is passed over where it is hidden) and, while the row
+                // is open, each copy's card buttons below it.
+                readonly property var tabBoxes: {
+                    const boxes = [groupIncluded, unstageButton];
+                    if (delegateRoot.expanded) {
+                        boxes.push(survivorCard.actionButton, survivorCard.playButton);
+                        for (let k = 0; k < removalsRepeater.count; ++k) {
+                            const card = removalsRepeater.itemAt(k);
+                            if (card) {
+                                boxes.push(card.actionButton, card.playButton);
+                            }
+                        }
+                    }
+                    return boxes;
+                }
 
                 Column {
                     id: groupBody
@@ -743,6 +767,7 @@ Page {
                                 }
                                 ToolButton {
                                     id: unstageButton
+                                    objectName: "unstageButton"
                                     visible: delegateRoot.staged
                                     Keys.onTabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, 1)
                                     Keys.onBacktabPressed: (event) => event.accepted = plansListView.focusNextBox(delegateRoot.index, -1)
@@ -978,7 +1003,9 @@ Page {
                             // the kept one. Status pill makes which is which
                             // impossible to miss at a glance.
                             TrackWaveformCard {
+                                id: survivorCard
                                 track: delegateRoot.survivor
+                                tabRoute: (step) => plansListView.focusNextBox(delegateRoot.index, step)
                                 formatLabelText: root.formatLabel(delegateRoot.survivor.side) + " - "
                                     + (delegateRoot.survivor.bitrate > 0 ? delegateRoot.survivor.bitrate + " kbps, " : "")
                                     + root.formatDuration(delegateRoot.survivor.durationMs) + ", "
@@ -992,10 +1019,12 @@ Page {
                             }
 
                             Repeater {
+                                id: removalsRepeater
                                 model: delegateRoot.toRemove
                                 delegate: TrackWaveformCard {
                                     required property var modelData
                                     track: modelData
+                                    tabRoute: (step) => plansListView.focusNextBox(delegateRoot.index, step)
                                     formatLabelText: root.formatLabel(modelData.side) + " - "
                                         + (modelData.bitrate > 0 ? modelData.bitrate + " kbps, " : "")
                                         + root.formatDuration(modelData.durationMs) + ", " + modelData.sizeHuman

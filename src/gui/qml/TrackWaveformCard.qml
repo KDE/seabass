@@ -149,6 +149,7 @@ Card {
             }
             Button {
                 id: playBtn
+                objectName: "cardPlayButton"
                 text: "Play"
                 Keys.onTabPressed: (event) => event.accepted = root.tabRoute !== null && root.tabRoute(1)
                 Keys.onBacktabPressed: (event) => event.accepted = root.tabRoute !== null && root.tabRoute(-1)

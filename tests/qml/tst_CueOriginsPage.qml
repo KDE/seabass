@@ -499,7 +499,7 @@ TestCase {
             property int scanCurrent: 0
             property int scanTotal: 0
             property string scanLabel: ""
-            property var tracks: ListModel {}
+            property var tracks: []
             signal scanCancelled()
             function scan(a, b) {}
             function cancelScan() {}
@@ -512,18 +512,31 @@ TestCase {
         }
     }
 
-    // Tab and Shift+Tab reach every row of a list longer than the page,
-    // in order, with the focused control fully in view, and at either end
-    // the focus leaves the list (#268).
-    function test_tabWalksEveryRowOfALongList() {
-        const fake = createTemporaryObject(fakeControllerComponent, testCase);
-        for (let i = 0; i < 60; ++i) {
-            fake.tracks.append({key: "engine:" + i, title: "Track " + i, artist: "An artist",
-                                artworkPath: "", format: "engine", libraryPath: "/nonexistent",
-                                sourceId: String(i), filePath: "/nowhere/" + i + ".mp3", cues: [],
-                                lines: [], awayCount: 1, selectedCount: 0, sureCount: 1, sureSelectedCount: 0,
-                                staged: false});
-        }
+    // A stand-in button created after the page, so it sits after the
+    // list in the window's focus chain: Shift+Tab from it is the keyboard
+    // coming into the list from below.
+    Component {
+        id: belowButtonComponent
+        Button { objectName: "belowListButton"; text: "Below the list" }
+    }
+
+    function fakeLine(id, alsoName, alsoColour) {
+        return {id: id, library: "Engine OS", cue: "HOT CUE A", hot: true, colour: "#ff0000",
+                name: "", sure: true, alsoName: alsoName, alsoNameOn: false,
+                alsoColour: alsoColour, alsoColourOn: false, colourNow: "#00ff00",
+                colourFirst: "#ff0000", firstMs: 1000, nowMs: 1200, offMs: 200,
+                history: "", standing: "away", selected: false};
+    }
+
+    function fakeTrack(i, sureCount, lines) {
+        return {key: "engine:" + i, title: "Track " + i, artist: "An artist",
+                artworkPath: "", format: "engine", libraryPath: "/nonexistent",
+                sourceId: String(i), filePath: "/nowhere/" + i + ".mp3", cues: [],
+                lines: lines, awayCount: lines.length, selectedCount: 0, sureCount: sureCount,
+                sureSelectedCount: 0, staged: false};
+    }
+
+    function tabPage(fake, trackCount) {
         const page = createTemporaryObject(pageComponent, testCase,
                                            {controllerForTesting: fake,
                                             rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
@@ -531,13 +544,125 @@ TestCase {
         verify(page !== null, "the page must instantiate");
         const list = findChild(page, "cueOriginsList");
         verify(list !== null);
-        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
-        const rowAt = (i) => list.itemAtIndex(i);
-        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "trackTick"), 60);
+        tryVerify(() => list.count === trackCount && list.contentHeight > list.height + 1, 5000,
+                  "a long list of " + trackCount);
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        return {page: page, list: list};
+    }
+
+    // Tab and Shift+Tab reach every row of a list longer than the page,
+    // in order, with the focused control checked after every key press
+    // and fully in view, and at either end the focus leaves the list
+    // (#268).
+    function test_tabWalksEveryRowOfALongList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.push(fakeTrack(i, 1, []));
+        }
+        const made = tabPage(fake, 60);
+        const list = made.list;
+        const expected = [];
+        for (let i = 0; i < 60; ++i) {
+            expected.push({row: i, name: "trackTick"});
+            expected.push({row: i, name: "expandButton"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
         TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
-        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "expandButton"), 60);
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
         TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
-        page.destroy();
+        made.page.destroy();
+        wait(0);
+    }
+
+    // Ticks disabled and enabled mixed: the disabled tick is passed over,
+    // the row's expand button is still walked (#268).
+    function test_tabSkipsDisabledTicks() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.push(fakeTrack(i, i % 3 === 0 ? 1 : 0, []));
+        }
+        const made = tabPage(fake, 60);
+        const list = made.list;
+        const expected = [];
+        for (let i = 0; i < 60; ++i) {
+            if (i % 3 === 0) {
+                expected.push({row: i, name: "trackTick"});
+            }
+            expected.push({row: i, name: "expandButton"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        made.page.destroy();
+        wait(0);
+    }
+
+    // An opened track's cue lines belong to that row: each line's tick and
+    // its name and colour boxes are walked in visual order, forwards and
+    // back (#268).
+    function test_tabOpenedTrackWalksTheCueLinesControls() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 12; ++i) {
+            fake.tracks.push(fakeTrack(i, 1, i === 0
+                ? [fakeLine("l0", "name \"X\"", "colour"), fakeLine("l1", "", "")]
+                : []));
+        }
+        const made = tabPage(fake, 12);
+        const list = made.list;
+        const row0 = list.itemAtIndex(0);
+        verify(row0 !== null);
+        mouseClick(findChild(row0, "expandButton"));
+        tryVerify(() => row0.expanded === true, 2000, "the track opened");
+        tryVerify(() => TabWalk.findAll(row0, "cueTick").length === 2, 2000, "the cue lines are made");
+        const expected = [{row: 0, name: "trackTick"},
+                          {row: 0, name: "expandButton"},
+                          {row: 0, name: "cueTick", n: 0},
+                          {row: 0, name: "alsoName", n: 0},
+                          {row: 0, name: "alsoColour", n: 0},
+                          {row: 0, name: "cueTick", n: 1}];
+        for (let i = 1; i < 12; ++i) {
+            expected.push({row: i, name: "trackTick"});
+            expected.push({row: i, name: "expandButton"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
+        TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        made.page.destroy();
+        wait(0);
+    }
+
+    // Coming in from outside: Tab from the control above the list lands
+    // on the first usable row and Shift+Tab from a control below it on
+    // the last, wherever the list is scrolled to (#268).
+    function test_tabEntersTheListFromOutsideAtEitherEnd() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.push(fakeTrack(i, 1, []));
+        }
+        fake.selectedCount = 60;
+        const made = tabPage(fake, 60);
+        const list = made.list;
+        const page = made.page;
+        const above = TabWalk.findButton(page, "Stage Selected");
+        verify(above !== null && above.visible && above.enabled, "the control above the list");
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+        const firstBox = () => findChild(list.itemAtIndex(0), "trackTick");
+        const lastBox = () => findChild(list.itemAtIndex(59), "expandButton");
+
+        list.positionViewAtBeginning();
+        tryVerify(() => list.atYBeginning, 2000, "the list at the top");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
+
+        list.positionViewAtIndex(list.count - 1, ListView.End);
+        tryVerify(() => list.contentY > 0, 2000, "the list scrolled to the end");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
+
+        made.page.destroy();
         wait(0);
     }
 }

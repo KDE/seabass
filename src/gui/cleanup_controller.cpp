@@ -441,6 +441,19 @@ QHash<int, QByteArray> CleanupPlanListModel::roleNames() const
     };
 }
 
+QVariantMap CleanupPlanListModel::get(int row) const
+{
+    QVariantMap map;
+    if (row < 0 || row >= rowCount()) {
+        return map;
+    }
+    const QHash<int, QByteArray> names = roleNames();
+    for (auto it = names.begin(); it != names.end(); ++it) {
+        map.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
+    }
+    return map;
+}
+
 void CleanupPlanListModel::setPlans(std::vector<domain::DuplicateCleanupPlan> plans)
 {
     beginResetModel();

@@ -363,6 +363,7 @@ Page {
                     Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     spacing: Theme.rowSpacing
                     Button {
+                        objectName: "stageAllButton"
                         text: "Stage All Fixable"
                         enabled: !duplicatesController.busy && !duplicatesController.writing
                         ToolTip.visible: hovered
@@ -434,6 +435,18 @@ Page {
             clip: true
             model: duplicatesController.plans
             spacing: 4
+            // Which rows can take the keyboard, from the model, so a long
+            // list of groups nobody can act on is walked over without
+            // making rows to look at them: a group that is neither
+            // actionable nor staged has its Copy Cues button hidden, and
+            // is passed over unless its row is open (its copies' cards may
+            // still be usable; an open row is already made).
+            rowUsable: (index) => {
+                const plan = duplicatesController.plans.get(index);
+                const headerUsable = (plan.actionable || plan.staged)
+                    && !duplicatesController.busy && !duplicatesController.writing;
+                return headerUsable || plansListView.itemAtIndex(index)?.expanded === true;
+            }
 
             ScrollBar.vertical: BigScrollBar {}
 
@@ -462,10 +475,23 @@ Page {
                 required property string alignmentNote
 
                 property bool expanded: false
-                // The row's boxes, for TabListView's Tab and Shift+Tab (the
-                // Copy Cues button shows only where it can act, and is
-                // passed over where it is hidden).
-                readonly property var tabBoxes: [copyCuesButton]
+                // The row's boxes, for TabListView's Tab and Shift+Tab, in
+                // the order they appear on screen: the header's Copy Cues
+                // button first (it shows only where it can act, and is
+                // passed over where it is hidden) and, while the row is
+                // open, each copy's card buttons below it.
+                readonly property var tabBoxes: {
+                    const boxes = [copyCuesButton];
+                    if (delegateRoot.expanded) {
+                        for (let k = 0; k < copiesRepeater.count; ++k) {
+                            const card = copiesRepeater.itemAt(k);
+                            if (card) {
+                                boxes.push(card.actionButton, card.playButton);
+                            }
+                        }
+                    }
+                    return boxes;
+                }
 
                 Column {
                     id: groupBody
@@ -605,11 +631,13 @@ Page {
                         }
 
                         Repeater {
+                            id: copiesRepeater
                             model: delegateRoot.tracks
                             delegate: TrackWaveformCard {
                                 required property var modelData
                                 required property int index
                                 track: modelData
+                                tabRoute: (step) => plansListView.focusNextBox(delegateRoot.index, step)
                                 // The number the alignment note calls this
                                 // copy by ("Copy 2 starts 21 ms later...").
                                 statusBadgeText: "COPY " + (index + 1)

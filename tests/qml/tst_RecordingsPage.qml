@@ -1566,9 +1566,18 @@ TestCase {
                 + "/home/dj/Music/Own Recordings");
     }
 
+    // A stand-in button created after the page, so it sits after the
+    // list in the window's focus chain: Shift+Tab from it is the keyboard
+    // coming into the list from below.
+    Component {
+        id: belowButtonComponent
+        Button { objectName: "belowListButton"; text: "Below the list" }
+    }
+
     // Tab and Shift+Tab reach every row of a list longer than the page,
-    // in order, with the focused control fully in view, and at either end
-    // the focus leaves the list (#268).
+    // in order, with the focused control checked after every key press
+    // and fully in view, and at either end the focus leaves the list
+    // (#268).
     function test_tabWalksEveryRowOfALongList() {
         const page = makePage((controller) => {
             for (let i = 0; i < 60; ++i) {
@@ -1585,10 +1594,53 @@ TestCase {
         const list = findChild(page, "recordingsList");
         verify(list !== null);
         tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
-        const rowAt = (i) => list.itemAtIndex(i);
-        TabWalk.walkForward(testCase, list, rowAt, (row) => findChild(row, "includeBox"), 60);
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const expected = [];
+        for (let i = 0; i < 60; ++i) {
+            expected.push({row: i, name: "includeBox"});
+            expected.push({row: i, name: "playButton"});
+        }
+        TabWalk.walkSequence(testCase, list, expected, 1);
         TabWalk.tabOut(testCase, list, 1, "Tab after the last row leaves the list");
-        TabWalk.walkBackward(testCase, list, rowAt, (row) => findChild(row, "playButton"), 60);
+        TabWalk.walkSequence(testCase, list, expected.slice().reverse(), -1);
         TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+    }
+
+    // Coming in from outside: Tab from the control above the list lands
+    // on the first row and Shift+Tab from a control below it on the last,
+    // wherever the list is scrolled to (#268).
+    function test_tabEntersTheListFromOutsideAtEitherEnd() {
+        const page = makePage((controller) => {
+            for (let i = 0; i < 60; ++i) {
+                controller.recordings.append({path: "/media/u/TESTSTICK/Sessions/Session-" + i + ".wav",
+                                              fileName: "Session-" + i + ".wav", folderName: "Sessions",
+                                              source: "engine", sizeBytes: 1000000 + i,
+                                              modified: new Date(2026, 4, 7, 20, 6), durationSeconds: 60,
+                                              included: true, unfinished: false, heldSeconds: -1,
+                                              declaredSeconds: -1, declaredUnusable: false,
+                                              missingBytes: -1, holdsNoAudio: false});
+            }
+            controller.recount();
+        }, null, false);
+        const list = findChild(page, "recordingsList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const above = TabWalk.findButton(page, "Delete Selected Recordings");
+        verify(above !== null && above.visible && above.enabled, "the control above the list");
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+        const firstBox = () => findChild(list.itemAtIndex(0), "includeBox");
+        const lastBox = () => findChild(list.itemAtIndex(59), "playButton");
+
+        list.positionViewAtBeginning();
+        tryVerify(() => list.atYBeginning, 2000, "the list at the top");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
+
+        list.positionViewAtIndex(list.count - 1, ListView.End);
+        tryVerify(() => list.contentY > 0, 2000, "the list scrolled to the end");
+        TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
+        TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
     }
 }

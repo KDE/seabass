@@ -92,6 +92,8 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;
     QHash<int, QByteArray> roleNames() const override;
+    // A row by its role names; empty past the end.
+    Q_INVOKABLE QVariantMap get(int row) const;
 
     void setPlans(std::vector<domain::DuplicateCleanupPlan> plans);
     const std::vector<domain::DuplicateCleanupPlan> &plans() const { return m_plans; }
