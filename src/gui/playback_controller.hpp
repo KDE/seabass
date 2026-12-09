@@ -554,10 +554,19 @@ private:
     // when another track is loaded.
     bool m_damagedInBackup = false;
     void setDamagedInBackup(bool damaged);
+    // Whether the loaded extract itself came out damaged: a fact about
+    // the file that is loaded, held until that extract is dropped
+    // (dropExtractedAudioFile), apart from the warning above -- a refusal
+    // clears only the warning, so a decode of the damaged extract is not
+    // kept under the intact entry's key when the same track loads again
+    // (#226).
+    bool m_loadedExtractDamaged = false;
     // Refuses the loaded track when its extract was damaged and the player
-    // finds nothing playable in it (no length, only zero bytes): the
-    // message it had before a damaged entry was played, not a warning.
-    // Returns whether it refused.
+    // finds nothing playable in it (no length, only zero bytes, or a file
+    // that loads with a length of 0 and no error of its own): the message
+    // it had before a damaged entry was played, not a warning. Clears
+    // only the warning; the fact above stays until the extract is
+    // dropped. Returns whether it refused.
     bool refuseDamagedExtractIfUnplayable();
     // The files the running archive extract owns, shared with its worker
     // (infrastructure::local::BrowsedBackupExtractFlight):

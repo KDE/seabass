@@ -43,6 +43,7 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QImage>
+#include <QMediaPlayer>
 #include <QThread>
 #include <QTimer>
 #include <QVariantList>
@@ -1337,18 +1338,23 @@ int main(int argc, char **argv)
     // zero bytes with a wrong CRC (unpacks whole, fails the CRC, but the
     // player finds nothing playable in it: refused).
     const fs::path damagedArchive = scratch / "damaged.zip";
+    // An MP3 of ID3 tags plus zeros, like a real one with a big cover but
+    // no audio behind it: loads with length 0 and no error of its own.
+    const std::string taggedZerosBytes = makeId3v2Tag(600'000) + makeId3v2Tag(900'000) + std::string(1'000'000, '\0');
     writeBackupOf(damagedArchive, fixtureRoot,
                   {{"Contents/header.mp3", leadAudioBytes},
                    {"Contents/cover.jpg", makeImageBytes()},
                    {"Contents/bytes.mp3", leadAudioBytes},
-                   {"Contents/zeros.mp3", std::string(4096, '\0')}},
+                   {"Contents/zeros.mp3", std::string(4096, '\0')},
+                   {"Contents/tagged-zeros.mp3", taggedZerosBytes}},
                   {{"Contents/truncated.mp3", leadAudioBytes},
                    {"Contents/unreadable.mp3", leadAudioBytes}});
-    // Where the changed byte sits, and the archive's timestamp before the
-    // damage: case 39 repairs the byte and restores the timestamp, so the
-    // repaired entry reads under the same cache key as the damaged one.
+    // Where the changed byte sits, and the zeros entry's CRC as written
+    // (case 39 repairs the byte, case 42 the CRC, each restoring the
+    // archive's timestamp, so the repaired entry reads under the same
+    // cache key as the damaged one).
     std::uint64_t bytesFlipAt = 0;
-    const fs::file_time_type damagedArchiveMtime = seabass::infrastructure::lastWriteTime(damagedArchive);
+    std::uint32_t zerosCrc = 0;
     {
         std::map<std::string, std::uint64_t> at;
         std::uint64_t truncatedCompressed = 0;
@@ -1362,6 +1368,7 @@ int main(int argc, char **argv)
             // byte there cannot keep the decoder from playing the track.
             at["bytes"] = reader.dataOffset(*reader.findEntry("Contents/bytes.mp3")) + leadAudioBytes.size() - 1;
             truncatedCompressed = reader.entries()[*reader.findEntry("Contents/truncated.mp3")].compressedSize;
+            zerosCrc = reader.entries()[*reader.findEntry("Contents/zeros.mp3")].crc32;
         }
         std::fstream file(damagedArchive, std::ios::binary | std::ios::in | std::ios::out);
         for (const auto &[name, offset] : at) {
@@ -1380,7 +1387,16 @@ int main(int argc, char **argv)
         patchCentralCompressedSize(damagedArchive, "Contents/unreadable.mp3", 2);
         // The zeros entry: unpacks whole but fails the CRC check.
         patchCentralCrc(damagedArchive, "Contents/zeros.mp3", 0xdeadbeefu);
+        // The tagged zeros: same, and the player loads them with length 0
+        // and no error of its own.
+        patchCentralCrc(damagedArchive, "Contents/tagged-zeros.mp3", 0xdeadbeefu);
     }
+    // The archive's timestamp after the last patch above, not before it:
+    // the cache key counts whole seconds, and the cases that repair an
+    // entry restore this time, which must be the one the damaged read saw
+    // -- read before the patches, a later second makes the restored key
+    // differ from the damaged one's and the case passes without its fix.
+    const fs::file_time_type damagedArchiveMtime = seabass::infrastructure::lastWriteTime(damagedArchive);
     const fs::path damaged = browseCache / "damaged";
     assert(OpenStickBackup::execute(damagedArchive, damaged).error.empty());
     const auto damagedPath = [&](const char *name) {
@@ -1789,6 +1805,96 @@ int main(int argc, char **argv)
         // Without the fix the damaged decode was kept under the intact
         // entry's key, so the good load does not decode again (1).
         assert(player.audioDetailDecodes() == 2);
+    });
+
+    // A damaged extract that loads with a length of 0 and no error of its
+    // own (an MP3 of ID3 tags plus zeros) is refused as well: "playing" at
+    // 0:00 is not a track.
+    runCase("case 40 (a damaged extract loading with length 0 and no error is refused)", [&] {
+        const std::size_t before = extractsInExtractsDir();
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("tagged-zeros"),
+                    damagedPath("Contents/tagged-zeros.mp3"), QStringLiteral("tagged-zeros"), QString(), QString(),
+                    QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        // Loading ended with length 0 and no error: refused with the
+        // message from before a damaged entry was played, no warning.
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(player.errorMessage()
+               == QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read"));
+        assert(!player.damagedInBackup());
+        // The player may still say "playing" over a 0-length file: the
+        // position is what shows there is no track.
+        assert(player.position() == 0);
+        player.stop();
+        assert(extractsInExtractsDir() == before);
+    });
+
+    // The player's own error text does not replace the refusal message,
+    // whichever of InvalidMedia and errorOccurred reports first.
+    runCase("case 41 (the refusal message survives the player's error in either order)", [&] {
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("zeros"),
+                    damagedPath("Contents/zeros.mp3"), QStringLiteral("zeros"), QString(), QString(), QVariantList{},
+                    QString(), false);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        const QString refused =
+            QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read");
+        assert(player.errorMessage() == refused);
+        QMediaPlayer *mp = player.findChild<QMediaPlayer *>();
+        assert(mp);
+        // InvalidMedia first, then the error.
+        QMetaObject::invokeMethod(mp, "mediaStatusChanged",
+                                  Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::InvalidMedia));
+        QMetaObject::invokeMethod(mp, "errorOccurred", Q_ARG(QMediaPlayer::Error, QMediaPlayer::ResourceError),
+                                  Q_ARG(QString, QStringLiteral("raw backend text")));
+        assert(player.errorMessage() == refused);
+        // The other order.
+        QMetaObject::invokeMethod(mp, "errorOccurred", Q_ARG(QMediaPlayer::Error, QMediaPlayer::ResourceError),
+                                  Q_ARG(QString, QStringLiteral("raw backend text")));
+        QMetaObject::invokeMethod(mp, "mediaStatusChanged",
+                                  Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::InvalidMedia));
+        assert(player.errorMessage() == refused);
+    });
+
+    // A refused extract stays loaded, still marked damaged until it is
+    // dropped: the popup's failed decode of it is not kept under the
+    // intact entry's key, so the same track loaded again after the
+    // archive is repaired decodes again (#226 follow-up). This repairs
+    // the zeros entry's CRC, so it runs after the cases that need it
+    // damaged.
+    runCase("case 42 (a refused extract's popup decode is not kept: the repaired load decodes again)", [&] {
+        PlaybackController player;
+        const QString library = QString::fromStdString(seabass::pathToUtf8(damaged / "Engine Library"));
+        const QString file = damagedPath("Contents/zeros.mp3");
+        const QString refused =
+            QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read");
+        player.load(QStringLiteral("engine"), library, QStringLiteral("zeros"), file, QStringLiteral("zeros"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        // Nothing playable in the zeros: refused, and the warning is gone.
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(player.errorMessage() == refused);
+        assert(!player.damagedInBackup());
+        // The popup on the damaged extract that is still loaded: its
+        // decode fails (only zeros) and is not kept.
+        player.requestDetailWaveform();
+        assert(waitUntil([&] { return player.audioDetailDecodes() == 1; }, 30000));
+        assert(player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty());
+        // The archive entry repaired in place, its timestamp restored: the
+        // same track now extracts whole under the same detail-cache key.
+        patchCentralCrc(damagedArchive, "Contents/zeros.mp3", zerosCrc);
+        seabass::infrastructure::setLastWriteTime(damagedArchive, damagedArchiveMtime);
+        player.stop();
+        player.load(QStringLiteral("engine"), library, QStringLiteral("zeros"), file, QStringLiteral("zeros"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(!player.damagedInBackup());
+        player.requestDetailWaveform();
+        // Without the fix the failed decode was kept under the intact
+        // entry's key, so this load does not decode again (1).
+        assert(waitUntil([&] { return player.audioDetailDecodes() == 2; }, 30000));
     });
 
     fs::remove_all(scratch);
