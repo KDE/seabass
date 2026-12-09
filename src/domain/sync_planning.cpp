@@ -660,9 +660,11 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
     // cue point is no difference: it is not a memory cue (see above), so
     // with no memory cue on X's side only a pad of Engine's would be one.
     // And a hot cue at the place is all Engine can hold of it where Engine
-    // keeps another cue point, or for a loop: without this, such a track
-    // was offered again after every sync (#265). Where Engine has no cue
-    // point yet, it gets one.
+    // keeps another cue point, or where Engine cannot hold this one as its
+    // cue point at all, a cue at 0:00 among them (Engine stores "no cue"
+    // there): without this, such a track was offered again after every
+    // sync (#265, #267). Where Engine has no cue point yet and can hold the
+    // cue, it gets one.
     const bool keepsCuePoint = mainE || !cuesOfKind(startCuesE, CuePoint::Kind::Memory).empty();
     // One pad may hold several memory cues that are close together.
     std::vector<CuePoint> memoryPads;
@@ -675,8 +677,19 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
         }
     }
     const auto heldByEngine = [&](const CuePoint &cue) {
-        return allWithin({cue}, seen.memoryCues, toleranceMs) || allWithin({cue}, memoryPads, toleranceMs)
-            || ((keepsCuePoint || cue.isLoop) && allWithin({cue}, seen.hotCues, std::min(toleranceMs, tolerance.ms)));
+        if (allWithin({cue}, seen.memoryCues, toleranceMs) || allWithin({cue}, memoryPads, toleranceMs)) {
+            return true;
+        }
+        // A hot loop at the loop's start holds it whatever its end: one pad
+        // holds one loop, so Engine keeps the pad's end and cannot hold the
+        // memory loop's other length (#267).
+        if (cue.isLoop) {
+            return std::any_of(seen.hotCues.begin(), seen.hotCues.end(), [&](const CuePoint &hot) {
+                return hot.isLoop && samePosition(cue, hot, std::min(toleranceMs, tolerance.ms));
+            });
+        }
+        return (keepsCuePoint || !engineCanHoldMemoryCue(cue, e.engineCueWriteShiftMs))
+            && allWithin({cue}, seen.hotCues, std::min(toleranceMs, tolerance.ms));
     };
     const bool memoryAgrees = memoryXHeld.empty() ? withoutCuePoint(seen.memoryCues).empty()
                                                   : std::all_of(memoryXHeld.begin(), memoryXHeld.end(), heldByEngine);
@@ -1202,6 +1215,32 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
                 text = result.reasonText + (last == '?' || last == '.' ? " " : ". ") + text;
             }
             makeChoice(result, SyncPlan::Reason::TempoUnsure, std::move(text));
+            // Both sides agree at the widest half beat the missing tempo
+            // could mean (the wide plan is consistent): whichever side the
+            // DJ picks, a cue within that range of one of the winner's takes
+            // the winner's place, so the save settles the track instead of
+            // offering it again after every save (#267).
+            if (wide.kind == SyncPlan::Kind::AlreadyConsistent) {
+                const auto takeWinnersPlace = [](std::vector<CuePoint> &written, const Track &winner, double withinMs) {
+                    for (CuePoint &cue : written) {
+                        for (const CuePoint &have : winner.cues) {
+                            const bool memoryAgainstAny = cue.kind == CuePoint::Kind::Memory;
+                            const bool samePad = cue.kind != CuePoint::Kind::Hot || have.kind != CuePoint::Kind::Hot
+                                || cue.hotCueNumber == have.hotCueNumber;
+                            if (cue.isLoop == have.isLoop && (memoryAgainstAny || cue.kind == have.kind) && samePad
+                                && std::abs(cue.positionMs - have.positionMs) < withinMs) {
+                                cue.positionMs = have.positionMs;
+                                if (cue.isLoop) {
+                                    cue.loopEndMs = have.loopEndMs;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                };
+                takeWinnersPlace(result.cuesIfAWins, match.trackA, tolerance.unsureUpToMs);
+                takeWinnersPlace(result.cuesIfBWins, match.trackB, tolerance.unsureUpToMs);
+            }
             // Memory cues off the import's pads, beside cues in the first
             // second: without those it is a choice from the start, whose two
             // writes both keep Engine's cues on the other side's empty pads.

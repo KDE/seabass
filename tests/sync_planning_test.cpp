@@ -1850,6 +1850,114 @@ int main()
         std::cout << "case (cues left off Engine are described) OK\n";
     }
 
+    // #267, case 1: rekordbox has a memory loop at the place of a hot
+    // loop with another length. One pad holds one loop, so Engine keeps
+    // the pad's end and cannot hold the memory loop's: the hot loop at
+    // the loop's start holds it, and the track is not offered again
+    // after every save.
+    {
+        const auto hotLoop = [](int pad, double ms, double endMs) {
+            CuePoint c{CuePoint::Kind::Hot, pad, ms, "", ""};
+            c.isLoop = true;
+            c.loopEndMs = endMs;
+            return c;
+        };
+        const auto memLoop = [](double ms, double endMs) {
+            CuePoint c{CuePoint::Kind::Memory, 0, ms, "", ""};
+            c.isLoop = true;
+            c.loopEndMs = endMs;
+            return c;
+        };
+        Track r = side("rekordbox", 124.0, {hotLoop(2, 8421.0, 10000.0), memLoop(8421.0, 12000.0)});
+        Track e = side("engine", 124.0, {hotLoop(2, 8421.0, 10000.0)});
+        auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(plan.kind == SyncPlan::Kind::AlreadyConsistent
+               && "a memory loop at a hot loop's start is held by the pad, whatever its end");
+        // Engine not holding the hot loop yet: one save puts both loops on
+        // pads, and the next plan is consistent.
+        Track e0 = side("engine", 124.0, {});
+        auto onto = SyncPlanner::plan(SyncMatch{r, e0}, now, now);
+        assert(onto.direction == SyncPlan::Direction::ToB);
+        e0.cues = onto.cuesToApply;
+        assert(SyncPlanner::plan(SyncMatch{r, e0}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
+        // A memory loop at the place of a hot loop on Engine alone, ending
+        // elsewhere, is still asked about (the loop's length was changed on
+        // one side), not silently held.
+        Track r2 = side("rekordbox", 124.0, {memLoop(8421.0, 12000.0)});
+        Track e2 = side("engine", 124.0, {hotLoop(2, 8421.0, 10000.0)});
+        auto asked = SyncPlanner::plan(SyncMatch{r2, e2}, now, now);
+        assert(asked.needsChoice && asked.reason == SyncPlan::Reason::LoopEndsDiffer);
+        std::cout << "case (a memory loop at a hot loop's place is held by the pad) OK\n";
+    }
+
+    // #267, case 2: tracks without a tempo that both sides agree on (at
+    // the widest half beat any tempo could mean). The DJ is asked, and
+    // whichever side wins, a cue within that range takes the winner's
+    // place, so the save settles it instead of offering the track again.
+    {
+        // One save: apply the plan's write (the chosen side for a choice,
+        // the direction otherwise). True when the pair ends up consistent
+        // within a few saves; a loop that never ends is the bug.
+        const auto settles = [&](Track a, Track b, bool aWins) {
+            for (int save = 0; save < 3; ++save) {
+                auto plan = SyncPlanner::plan(SyncMatch{a, b}, now, now);
+                if (plan.kind == SyncPlan::Kind::AlreadyConsistent) {
+                    return true;
+                }
+                if (plan.needsChoice) {
+                    if (aWins) {
+                        b.cues = plan.cuesIfAWins;
+                    } else {
+                        a.cues = plan.cuesIfBWins;
+                    }
+                } else if (plan.direction == SyncPlan::Direction::ToB) {
+                    b.cues = plan.cuesToApply;
+                } else if (plan.direction == SyncPlan::Direction::ToA) {
+                    a.cues = plan.cuesToApply;
+                } else {
+                    return false;
+                }
+            }
+            return SyncPlanner::plan(SyncMatch{a, b}, now, now).kind == SyncPlan::Kind::AlreadyConsistent;
+        };
+        Track r = side("rekordbox", 0.0, {memory(10000.0)});
+        Track e = side("engine", 0.0, {memory(10100.0)});
+        auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(plan.needsChoice && plan.reason == SyncPlan::Reason::TempoUnsure);
+        assert(settles(r, e, true) && settles(r, e, false) && "the cue point variant settles either way");
+        // Engine holding the cue on a pad instead of as its cue point:
+        // the same.
+        Track r2 = side("rekordbox", 0.0, {memory(10000.0)});
+        Track e2 = side("engine", 0.0, {hot(1, 10100.0)});
+        auto pad = SyncPlanner::plan(SyncMatch{r2, e2}, now, now);
+        assert(pad.needsChoice && pad.reason == SyncPlan::Reason::TempoUnsure);
+        assert(settles(r2, e2, true) && settles(r2, e2, false) && "the pad variant settles either way");
+        std::cout << "case (a no-tempo choice's writes both settle the track) OK\n";
+    }
+
+    // #267, case 3: with "Treat cues in the first second as accidental"
+    // off, a memory cue at 0:00 on a hot cue. Engine cannot hold a cue
+    // point at 0, so the hot cue at the place is all it can hold of the
+    // memory cue, and the track is not offered again after every save.
+    {
+        MatchingPolicy::set(MatchingPolicy::DefaultExactMatchSeconds, MatchingPolicy::DefaultCompareAudioSeconds,
+                            false);
+        Track r = side("rekordbox", 124.0, {hot(1, 0.0), memory(0.0), hot(2, 30000.0)});
+        Track e = side("engine", 124.0, {hot(1, 0.0), hot(2, 30000.0)});
+        auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(plan.kind == SyncPlan::Kind::AlreadyConsistent
+               && "a memory cue at 0:00 on a hot cue is held by the hot cue");
+        // Engine empty: one save puts the hot cues on pads, and the next
+        // plan is consistent.
+        Track e2 = side("engine", 124.0, {});
+        auto onto = SyncPlanner::plan(SyncMatch{r, e2}, now, now);
+        assert(onto.direction == SyncPlan::Direction::ToB);
+        e2.cues = onto.cuesToApply;
+        assert(SyncPlanner::plan(SyncMatch{r, e2}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
+        MatchingPolicy::reset();
+        std::cout << "case (a memory cue at 0:00 on a hot cue is held by the hot cue) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }
