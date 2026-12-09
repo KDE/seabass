@@ -223,7 +223,7 @@ TestCase {
                          "/media/sebas/A1/Contents/2 Unlimited/Unlimited Hits & Remixes/2 Unlimited - No Limit.mp3.missing",
                          "/media/sebas/A1/Contents/2 Unlimited/Unlimited Hits & Remixes/2 Unlimited - No Limit-1.mp3 ",
                          "/media/sebas/A1/Engine Library/..\\Contents\\AREA ØNE\\Back To The Oldschool\\AREA ØNE - Back To The Oldschool.mp3"]},
-            statusMessage: "Restored exactly from backup. The library already had the issue below when it was backed up; Library Health can repair it."
+            statusMessage: "Backup restored! 1 file written (760 already up to date)."
             })).save(screenshotDir + "/restore-page-result-missing-tracks.png");
     }
 
@@ -635,10 +635,13 @@ TestCase {
         const scroller = findChild(overlay, "transferOverlayScroller");
         verify(scroller !== null, "the card scrolls");
         waitForRendering(page);
+        // The findings start collapsed behind "Show details" (#305);
+        // open them, so the report is the long one this test scrolls.
+        findChild(page, "findingsToggle").clicked();
         tryVerify(() => scroller.contentHeight > scroller.height + 1, 2000, "the report is longer than the card");
         verify(waitForPolish(page.Window.window));
         const bar = scroller.ScrollBar.vertical;
-        compare(bar.visible, true, "the scroll bar is shown");
+        tryVerify(() => bar.visible, 2000, "the scroll bar is shown");
         const right = bar.mapToItem(scroller, bar.width, 0).x;
         verify(Math.abs(right - scroller.width) <= 1, "the bar is at the right edge, not at " + right + " of " + scroller.width);
         verify(Math.abs(bar.height - scroller.height) <= 1, "the bar is as tall as the view, not " + bar.height + " of " + scroller.height);
@@ -1245,6 +1248,8 @@ TestCase {
             result: {filesWritten: 14, filesUnchanged: 1147, directoriesCreated: 0, extrasRemoved: 0, rejected: [],
                      writeErrors: [], warnings: [], missingTracks: ["Contents/Artist/track.mp3"], databaseChecked: true},
         });
+        // The findings start collapsed behind "Show details" (#305).
+        findChild(page, "findingsToggle").clicked();
         var button = findChild(page, "repairLibraryButton");
         compare(button.visible, true);
 
@@ -1258,12 +1263,13 @@ TestCase {
 
     // A restore that wrote every file, whose only finding is rows the
     // backed-up library already had pointing at files that are gone, did
-    // not fail: no "That did not work", and the line says so. With a file
-    // that could not be written it did, and the red popup stays (#81).
+    // not fail: no "That did not work", and the headline reads as the
+    // success it was (#305). With a file that could not be written it did,
+    // and the red popup stays (#81).
     function test_aLibraryIssueAloneIsNotAFailedRestore_data() {
         return [
             {tag: "missing-tracks-only", kind: "missingTracksOnly", popups: 0,
-             status: "Restored exactly from backup. The library already had the issue below when it was backed up; Library Health can repair it."},
+             status: "Backup restored! 15402 files written (0 already up to date)."},
             {tag: "write-error-too", kind: "writeErrorAndMissingTracks", popups: 1,
              status: "Restored 15402 files, but with problems."},
         ];
@@ -1320,39 +1326,49 @@ TestCase {
         popup.close();
     }
 
-    // The report on the overlay agrees: the line, the database check's
-    // heading and the listed paths in the warning colour, and the way out
-    // beside "Repair in Library Health" reads "Ignore". Red, and "Close",
-    // stay for a restore that did fail to write something.
-    function test_aLibraryIssueAloneIsReportedAsAWarning_data() {
+    // The report on the overlay after a restore that succeeded while the
+    // backup itself already carried the library's rows: the headline in
+    // the success colour, the findings collapsed behind one quiet line
+    // that opens them on click, and no warning colour anywhere (#305).
+    // Red, and the findings at once, stay for a restore that did fail to
+    // write something.
+    function test_aLibraryIssueAloneIsCalmInfoBehindADetailsLine_data() {
         return [
-            {tag: "missing-tracks-only", writeErrors: [], rejected: [], warnings: [], colour: Theme.conflictText,
-             statusColour: Theme.conflictText, close: "Ignore"},
+            {tag: "missing-tracks-only", writeErrors: [], rejected: [], warnings: [],
+             statusColour: Theme.good, detailColour: Theme.text, collapsed: true, close: "Ignore"},
             {tag: "write-error-too", writeErrors: ["Contents/a.mp3: write failed"], rejected: [], warnings: [],
-             colour: Theme.danger, statusColour: Theme.danger, close: "Close"},
+             statusColour: Theme.danger, detailColour: Theme.danger, collapsed: false, close: "Close"},
             {tag: "checksum-rejected-too", writeErrors: [], rejected: ["Contents/b.mp3: checksum mismatch"],
-             warnings: [], colour: Theme.danger, statusColour: Theme.danger, close: "Close"},
+             warnings: [], statusColour: Theme.danger, detailColour: Theme.danger, collapsed: false, close: "Close"},
             {tag: "warning-too", writeErrors: [], rejected: [], warnings: ["a database set was held back"],
-             colour: Theme.danger, statusColour: Theme.conflictText, close: "Close"},
+             statusColour: Theme.conflictText, detailColour: Theme.danger, collapsed: false, close: "Close"},
         ];
     }
-    function test_aLibraryIssueAloneIsReportedAsAWarning(data) {
+    function test_aLibraryIssueAloneIsCalmInfoBehindADetailsLine(data) {
         const page = makePage([makeDisk({})], {
             result: {filesWritten: 15402, filesUnchanged: 0, directoriesCreated: 0, extrasRemoved: 0,
                      rejected: data.rejected, writeErrors: data.writeErrors, warnings: data.warnings, partial: [],
                      databaseChecked: true,
                      missingTracks: ["Engine Library/Music/10_Too Little Too Late.mp3"]},
-            statusMessage: "Restored exactly from backup. The library already had the issue below when it was backed up; Library Health can repair it.",
+            statusMessage: "Backup restored! 15402 files written (0 already up to date).",
         });
         const frame = findChild(page, "restoreResultFrame");
         compare(frame.libraryIssueOnly, data.tag === "missing-tracks-only");
         verify(Qt.colorEqual(findChild(page, "resultStatusLabel").color, data.statusColour),
                "status line " + findChild(page, "resultStatusLabel").color);
-        verify(Qt.colorEqual(findChild(page, "databaseCheckLabel").color, data.colour),
-               "database check heading " + findChild(page, "databaseCheckLabel").color);
+        const toggle = findChild(page, "findingsToggle");
+        compare(toggle.visible, data.collapsed);
         const paths = findChild(page, "missingTrackList");
-        compare(paths.count, 1);
-        verify(Qt.colorEqual(paths.itemAt(0).color, data.colour), "missing path " + paths.itemAt(0).color);
+        compare(paths.count, data.collapsed ? 0 : 1);
+        if (data.collapsed) {
+            // Collapsed means the findings open on click, and then in
+            // plain ink, not the warning colour.
+            mouseClick(toggle);
+            tryVerify(() => paths.count === 1);
+        }
+        verify(Qt.colorEqual(findChild(page, "databaseCheckLabel").color, data.detailColour),
+               "database check heading " + findChild(page, "databaseCheckLabel").color);
+        verify(Qt.colorEqual(paths.itemAt(0).color, data.detailColour), "missing path " + paths.itemAt(0).color);
         compare(findChild(page, "repairLibraryButton").visible, true);
         compare(findChild(page, "closeReportButton").text, data.close);
     }

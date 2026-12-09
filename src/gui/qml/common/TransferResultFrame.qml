@@ -42,8 +42,9 @@ Card {
     // Everything was written and the only finding is the database check's:
     // rows the library already had when the backup was taken, pointing at
     // files that are not on the drive. Not a failed restore or clone, so
-    // the report says it in the warning colour, not red, which means the
-    // write itself went wrong. Clone's result has no `partial`.
+    // the report reads as the success it was and carries the findings
+    // behind one quiet details line, not in the warning colour (#305).
+    // Clone's result has no `partial`.
     // RestoreStickBackupController decides the same from the summary.
     readonly property bool libraryIssueOnly: resultFrame.result.filesWritten !== undefined && resultFrame.errorMessage.length === 0
         && resultFrame.problems.length === 0 && (resultFrame.result.partial || []).length === 0
@@ -51,6 +52,12 @@ Card {
     readonly property bool writeFailed: (resultFrame.result.rejected || []).length > 0
         || (resultFrame.result.writeErrors || []).length > 0
     property bool showProblems: false
+    // The library findings open only when asked for, and only when the
+    // restore itself succeeded (libraryIssueOnly): a restore that did
+    // less than asked shows them at once, in the warning colour.
+    property bool showFindings: false
+    readonly property bool findingsShown: !resultFrame.libraryIssueOnly
+        || (resultFrame.result.missingTracks || []).length === 0 || resultFrame.showFindings
 
     ColumnLayout {
         anchors.fill: parent
@@ -81,10 +88,11 @@ Card {
             // Red when something was not written: a file rejected or a
             // write that failed is a restore that did not do its job, and
             // the line said so in green before (#81). Anything else short
-            // of clean (a partial read off a damaged stick, a warning, the
-            // library's own issue) is said in the warning colour.
+            // of clean (a partial read off a damaged stick, a warning) is
+            // said in the warning colour. A library issue the backup
+            // already had is a success, not a warning (#305).
             color: resultFrame.errorMessage.length > 0 || resultFrame.writeFailed ? Theme.danger
-                 : resultFrame.libraryIssueOnly || resultFrame.problems.length > 0
+                 : resultFrame.problems.length > 0
                    || (resultFrame.result.partial || []).length > 0 ? Theme.conflictText : Theme.good
             text: resultFrame.errorMessage.length > 0 ? resultFrame.errorMessage : resultFrame.statusMessage
         }
@@ -101,13 +109,25 @@ Card {
                        ? resultFrame.result.filesHeldBack + " held back · " : "")
                 + resultFrame.result.directoriesCreated + " folders created · " + resultFrame.result.extrasRemoved + " removed"
         }
+        // One quiet line under a successful restore's headline: what was
+        // found was already in the backup, the restore put it back as it
+        // was, and the list opens only on click. No warning colour, no
+        // icon (#305).
+        Button {
+            objectName: "findingsToggle"
+            visible: resultFrame.libraryIssueOnly && (resultFrame.result.missingTracks || []).length > 0
+            flat: true
+            text: (resultFrame.showFindings ? "Seabass noticed a few small inconsistencies in the backup itself. Hide details"
+                                            : "Seabass noticed a few small inconsistencies in the backup itself. Show details")
+            onClicked: resultFrame.showFindings = !resultFrame.showFindings
+        }
         Label {
             objectName: "databaseCheckLabel"
-            visible: resultFrame.result.databaseChecked === true
+            visible: resultFrame.result.databaseChecked === true && resultFrame.findingsShown
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: (resultFrame.result.missingTracks || []).length === 0 ? Theme.good
-                 : resultFrame.libraryIssueOnly ? Theme.conflictText : Theme.danger
+                 : resultFrame.libraryIssueOnly ? Theme.text : Theme.danger
             text: (resultFrame.result.missingTracks || []).length === 0
                 ? "Engine database opens and every track it references is present."
                 : "The Engine database opened, but it points at " + resultFrame.result.missingTracks.length
@@ -115,7 +135,7 @@ Card {
         }
         Repeater {
             objectName: "missingTrackList"
-            model: (resultFrame.result.missingTracks || []).slice(0, 20)
+            model: resultFrame.findingsShown ? (resultFrame.result.missingTracks || []).slice(0, 20) : []
             // Width-bound and elided in the middle: a path label with no
             // width limit widened the whole report past the overlay, and
             // the note and the button below it were cut off (round 8,
@@ -126,7 +146,7 @@ Card {
                 Layout.leftMargin: 16
                 font.family: Theme.dataFamily
                 font.pointSize: Theme.fontSmall
-                color: resultFrame.libraryIssueOnly ? Theme.conflictText : Theme.danger
+                color: resultFrame.libraryIssueOnly ? Theme.text : Theme.danger
                 elide: Text.ElideMiddle
                 text: modelData
                 ToolTip.visible: truncated && hovered
@@ -136,7 +156,7 @@ Card {
             }
         }
         Label {
-            visible: (resultFrame.result.missingTracks || []).length > 20
+            visible: resultFrame.findingsShown && (resultFrame.result.missingTracks || []).length > 20
             Layout.leftMargin: 16
             color: Theme.textMuted
             font.pointSize: Theme.fontSmall
@@ -149,7 +169,7 @@ Card {
         // way out is Library Health, which finds a row whose file is
         // gone and offers the repair.
         Label {
-            visible: (resultFrame.result.missingTracks || []).length > 0
+            visible: resultFrame.findingsShown && (resultFrame.result.missingTracks || []).length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: Theme.textMuted
@@ -163,7 +183,7 @@ Card {
             // Set directly (not inherited) so a test can read this
             // button's own visible property, the same convention every
             // other conditional button on this page follows.
-            visible: (resultFrame.result.missingTracks || []).length > 0
+            visible: resultFrame.findingsShown && (resultFrame.result.missingTracks || []).length > 0
             Layout.alignment: Qt.AlignRight
             text: "Repair in Library Health"
             highlighted: true

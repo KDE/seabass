@@ -692,10 +692,13 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
             // Every file the backup holds is on the drive as it was backed
             // up; the only finding is the database check's, about rows the
             // library already had when the backup was taken. That is not a
-            // failed restore, so no "That did not work": the report on the
-            // overlay says what was found and offers the repair.
-            setStatusMessage(QStringLiteral("Restored exactly from backup. The library already had the issue below "
-                                            "when it was backed up; Library Health can repair it.")
+            // failed restore, so no "That did not work" and no warning
+            // colour: the headline reads as the success it was (#305), and
+            // the report on the overlay carries the findings behind one
+            // quiet "Show details" line.
+            setStatusMessage(QStringLiteral("Backup restored! %1 files written (%2 already up to date).")
+                                 .arg(s.filesWritten)
+                                 .arg(s.filesUnchanged)
                              + coversAfter);
             break;
         }
