@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
@@ -323,6 +324,15 @@ public:
     const std::string &stickPath() const { return m_stickPath; }
     const std::shared_ptr<const ImportAnalysis> &analysis() const { return m_analysis; }
     const std::string &analysedKey() const { return m_analysedKey; }
+    const QString &artist() const { return m_artist; }
+    // The track's cover art file and its id in the library the page
+    // browses, for the cue review to show the track's cover and play it
+    // as the track list does (#304). Set by whoever staged the change,
+    // from the library row that lists the file.
+    void setArtworkPath(std::string artworkPath) { m_artworkPath = std::move(artworkPath); }
+    const std::string &artworkPath() const { return m_artworkPath; }
+    void setSourceId(std::string sourceId) { m_sourceId = std::move(sourceId); }
+    const std::string &sourceId() const { return m_sourceId; }
 
 private:
     // The three files of a .DAT path, absolute, on the stick.
@@ -342,6 +352,8 @@ private:
     std::string m_analysedKey;
     QString m_title;
     QString m_artist;
+    std::string m_artworkPath;
+    std::string m_sourceId;
     int m_itemCountHint = 1;
     CueReview m_cueReview;
     // The switch: OffByRule, OnByPerson, OffByPerson, or a threshold in

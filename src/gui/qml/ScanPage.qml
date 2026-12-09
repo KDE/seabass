@@ -959,8 +959,9 @@ Page {
             color: Theme.textMuted
             text: qsTr("%n track(s) kept the choice you made by hand.", "", cueReviewDialog.keptByHand)
         }
-        // One track of the review: its title, by how much its cues move,
-        // its switch, and each cue with both times and a picture.
+        // One track of the review: its cover, its title, by how much its
+        // cues move, its switch, and each cue with both times and a
+        // picture.
         Component {
             id: cueReviewTrackDelegate
             ColumnLayout {
@@ -968,12 +969,35 @@ Page {
                 required property var modelData
                 Layout.fillWidth: true
                 spacing: Theme.tightSpacing
-                Label {
-                    objectName: "cueReviewTrackTitle"
+                RowLayout {
                     Layout.fillWidth: true
-                    elide: Text.ElideRight
-                    font.bold: true
-                    text: reviewTrack.modelData.title
+                    spacing: Theme.rowSpacing
+                    // The track's cover, the one Browse shows for the same
+                    // track, through the same provider, with the play key
+                    // on hover as every other track row has (#304).
+                    PlayableCover {
+                        objectName: "cueReviewCover"
+                        Layout.preferredWidth: Theme.iconSizeNormal
+                        Layout.preferredHeight: Theme.iconSizeNormal
+                        source: reviewTrack.modelData.artworkPath ?? ""
+                        playbackController: root.playbackController
+                        playSource: ({format: root.format, libraryPath: root.currentPath(),
+                                      sourceId: reviewTrack.modelData.sourceId ?? ""})
+                        playFilePath: reviewTrack.modelData.filePath ?? ""
+                        trackFilePath: reviewTrack.modelData.filePath ?? ""
+                        unavailableText: qsTr("No audio file for this track on the stick")
+                        onPlayRequested: root.playbackController.load(root.format, root.currentPath(),
+                            reviewTrack.modelData.sourceId ?? "", reviewTrack.modelData.filePath ?? "",
+                            reviewTrack.modelData.title ?? "", reviewTrack.modelData.artist ?? "",
+                            reviewTrack.modelData.artworkPath ?? "", [])
+                    }
+                    Label {
+                        objectName: "cueReviewTrackTitle"
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        font.bold: true
+                        text: reviewTrack.modelData.title
+                    }
                 }
                 Label {
                     objectName: "cueReviewTrackShift"

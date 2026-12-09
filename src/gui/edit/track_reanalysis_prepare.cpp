@@ -60,6 +60,12 @@ struct PlaylistFile
     // timeline as read), and its tempo.
     std::optional<std::vector<domain::CuePoint>> cues;
     double bpm = 0.0;
+    // The cover art the first library that lists the file names, and the
+    // file's id in the first non-Engine library listing it (Engine's, when
+    // no other does): what the review's cover and play key work from
+    // (#304).
+    std::string artworkPath;
+    std::string sourceId;
     // The file's size as each row that records one has it (export.pdb,
     // Engine; OneLibrary's reader gives none).
     std::vector<std::uint64_t> recordedSizes;
@@ -306,6 +312,12 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 file->second.cuesUnread = true;
             }
             file->second.hasCues = file->second.hasCues || file->second.cuesUnread || !row.cues.empty();
+            if (file->second.artworkPath.empty()) {
+                file->second.artworkPath = row.artworkPath;
+            }
+            if (file->second.sourceId.empty() && std::string(library) != "engine") {
+                file->second.sourceId = row.sourceId;
+            }
             if (std::string(library) == "engine") {
                 file->second.inEngine = true;
                 file->second.engineRows.push_back({row.sourceId, row.cues, row.engineCueWriteShiftMs});
@@ -511,6 +523,8 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             file.filePath, stickPath, pathToQString(root), pioneerRoot, enginePath, file.analysisFiles, made[i],
             made[i]->key, title, QString::fromStdString(file.artist),
             static_cast<int>(made.size()));
+        change->setArtworkPath(file.artworkPath);
+        change->setSourceId(file.sourceId.empty() ? file.engineId : file.sourceId);
         // What the cues on the old grid would do on the new one, for the
         // review: both grids as the save will see them.
         ReanalyseTrackChange::CueReview review;

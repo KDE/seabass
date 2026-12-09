@@ -1526,6 +1526,48 @@ TestCase {
         review.close();
     }
 
+    // Each reviewed track shows its cover, the one Browse shows for the
+    // same track, asked for through the same provider, and the play key
+    // while the pointer is on the cover (#304).
+    function test_theCueReviewShowsTheTracksCover() {
+        const page = makePage(true);
+        // A cover that is really there, so the source stays the one asked
+        // for (a file that is not there is given up on, and the source
+        // falls back).
+        const artwork = browseFixture.presentArtworkUrl();
+        const strip = {spanMs: 2000, columns: [], oldBeats: [200], newBeats: [240], oldCueMs: 700, newCueMs: 740};
+        const track = {id: "a", title: "Opener", artist: "Somebody", filePath: "/TESTSTICK/Contents/a.wav",
+                       sourceId: "42", artworkPath: artwork, oldBpm: 120, newBpm: 120, moveCues: false,
+                       largestMoveMs: 40, offBeat: 0,
+                       rows: [{label: "Hot cue 1", name: "", color: "", isLoop: false, oldText: "0:01.000",
+                               newText: "0:01.040", diffMs: 40, strip: strip}]};
+        page.trackImportController.cueReview = [track];
+        const review = findChild(page, "cueReviewDialog");
+        review.open();
+        tryCompare(review, "opened", true);
+        verify(waitForPolish(page.Window.window), "the review is laid out");
+        const tracks = findChild(page, "cueReviewTracks");
+        compare(tracks.count, 1);
+        const section = tracks.itemAt(0);
+        const cover = findChild(section, "cueReviewCover");
+        verify(cover !== null, "the reviewed track's cover is on the page");
+        // The same provider URL Browse's row asks for, not an empty source.
+        const image = findChild(cover, "artworkImage");
+        compare(image.source.toString(), "image://cover/" + encodeURIComponent(artwork));
+        // The play key, as on every other track row: hidden at rest, shown
+        // while the pointer is on the cover, gone once it has left.
+        const key = findChild(cover, "rowPlayButton");
+        verify(!key.visible, "no key at rest");
+        // Sent to the window, mapped through the cover, as a dialog's
+        // items take their moves (tst_DialogPlacement).
+        const at = cover.mapToItem(testCase, cover.width / 2, cover.height / 2);
+        mouseMove(testCase, at.x, at.y);
+        tryVerify(() => key.visible, 2000, "the play key while the pointer is on the cover");
+        mouseMove(testCase, 2, 2);
+        tryVerify(() => !key.visible, 2000, "and gone once the pointer has left");
+        review.close();
+    }
+
     // A switch turned, or all of them: only the switches follow; the list,
     // its pictures and where it is scrolled to stay as they are.
     function test_aCueChoiceKeepsTheReviewWhereItIs() {

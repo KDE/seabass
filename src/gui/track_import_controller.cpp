@@ -30,6 +30,7 @@
 #include "gui/analysis_settings.hpp"
 #include "gui/async_request.hpp"
 #include "gui/future_result.hpp"
+#include "gui/local_file_url.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/track_import_analysis.hpp"
@@ -1318,6 +1319,13 @@ QVariantList TrackImportController::cueReview() const
         tracks << QVariantMap{
             {QStringLiteral("id"), change->id()},
             {QStringLiteral("title"), change->subject()},
+            {QStringLiteral("artist"), change->artist()},
+            // The track's cover and file, as the review's cover and play
+            // key work from (#304): the cover as a URL, drawn through the
+            // same provider the track list's rows draw it through.
+            {QStringLiteral("artworkPath"), toLocalFileUrl(change->artworkPath())},
+            {QStringLiteral("filePath"), QString::fromStdString(change->audioFile())},
+            {QStringLiteral("sourceId"), QString::fromStdString(change->sourceId())},
             {QStringLiteral("oldBpm"), review.oldBpm},
             {QStringLiteral("newBpm"), change->analysis()->bpm},
             {QStringLiteral("moveCues"), change->moveCues()},
