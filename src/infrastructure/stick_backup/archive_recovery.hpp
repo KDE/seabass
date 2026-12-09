@@ -25,6 +25,13 @@ struct RecoveryOutcome
         // as unfinished may be that Seabass's finished update. Archive and
         // journal untouched; opening it then says a newer Seabass made it.
         RefusedNewerVersion,
+        // There was no archive before the update (preLength 0), the update
+        // did not verify, but the archive opens and its manifest still
+        // reads: a finished first backup over one damaged byte. The archive
+        // is kept whole and only the journal is cleared; `detail` names the
+        // damaged entries, and whatever reads the backup next (restore,
+        // analysis) reports them damaged, per file.
+        KeptWithDamagedEntries,
     };
     Action action = Action::Nothing;
     std::uint64_t truncatedFrom = 0;
@@ -44,7 +51,11 @@ struct RecoveryOutcome
 //
 // Except: an archive whose manifest says a newer Seabass wrote it is
 // never truncated (RefusedNewerVersion), as this Seabass cannot tell
-// whether that update finished.
+// whether that update finished. And an archive with no bytes before the
+// update (preLength 0) that opens and whose manifest still reads is kept
+// whole (KeptWithDamagedEntries), however many entries are damaged: a
+// first backup cut back to 0 bytes would be gone entirely over one
+// changed byte.
 //
 // After a successful return the archive either parses, or is empty (a
 // rolled-back first backup -- the caller removes the file). Throws

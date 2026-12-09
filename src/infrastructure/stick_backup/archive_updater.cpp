@@ -171,7 +171,7 @@ void ArchiveUpdater::abort()
 }
 
 bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error,
-                       const application::CancellationToken *cancel)
+                       const application::CancellationToken *cancel, std::vector<std::string> *damagedEntries)
 {
     auto fail = [error](std::string message) {
         if (error != nullptr) {
@@ -205,6 +205,11 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
         reader->prefetchLocalHeaders(std::move(headerOnly), Zip64Reader::HeaderReadChunkBytes,
                                      [cancel] { return cancel != nullptr && cancel->cancelled(); });
     }
+    // Entry-level damage is collected, not failed on at once: a caller
+    // that wants to know which entries are damaged gets them all, while
+    // the answer and the first message stay what a fail-on-first gave.
+    std::vector<std::string> damaged;
+    std::string firstFailure;
     for (std::size_t i = 0; i < reader->entries().size(); ++i) {
         const CentralEntry &entry = reader->entries()[i];
         if (cancel != nullptr && cancel->cancelled()) {
@@ -219,14 +224,31 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
                 continue;
             }
             if (!reader->verifyCrc(i)) {
-                return fail("CRC mismatch in " + entry.name);
+                damaged.push_back(entry.name);
+                if (firstFailure.empty()) {
+                    firstFailure = "CRC mismatch in " + entry.name;
+                }
+                continue;
             }
             if (!reader->verifyDataDescriptor(i)) {
-                return fail("data descriptor mismatch in " + entry.name);
+                damaged.push_back(entry.name);
+                if (firstFailure.empty()) {
+                    firstFailure = "data descriptor mismatch in " + entry.name;
+                }
+                continue;
             }
         } catch (const ArchiveFormatError &e) {
-            return fail(e.what());
+            damaged.push_back(entry.name);
+            if (firstFailure.empty()) {
+                firstFailure = e.what();
+            }
         }
+    }
+    if (!damaged.empty()) {
+        if (damagedEntries != nullptr) {
+            *damagedEntries = damaged;
+        }
+        return fail(firstFailure);
     }
     std::string manifestError;
     std::optional<BackupManifest> manifest;

@@ -19,6 +19,27 @@ namespace seabass::infrastructure::stick_backup
 namespace
 {
 
+// Whether the archive opens and carries a manifest that still parses.
+// The manifest is read unchecked, as a plain open does: a wrong CRC
+// whose text still parses describes an archive that is still whole
+// enough to keep.
+bool opensWithReadableManifest(const ArchiveFile &archive)
+{
+    std::optional<Zip64Reader> reader = Zip64Reader::tryOpen(archive, nullptr);
+    if (!reader) {
+        return false;
+    }
+    std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);
+    if (!manifestIndex) {
+        return false;
+    }
+    try {
+        return BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), nullptr).has_value();
+    } catch (const ArchiveFormatError &) {
+        return false;
+    }
+}
+
 // Whether the archive, as it stands, carries a manifest in a format
 // version this Seabass does not know. One that cannot be read that far
 // (a torn central directory) answers false: nothing says it is newer.
@@ -65,8 +86,9 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
         throw ArchiveFormatError("archive is shorter than its journaled pre-update length");
     }
 
+    std::vector<std::string> damagedEntries;
     std::string error;
-    if (verifyArchiveTail(archive, record.preLength, &error)) {
+    if (verifyArchiveTail(archive, record.preLength, &error, nullptr, &damagedEntries)) {
         journal::clear(journalFile);
         outcome.action = RecoveryOutcome::Action::ConfirmedComplete;
         return outcome;
@@ -75,6 +97,23 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
     outcome.detail = error;
     if (manifestFromNewerSeabass(archive)) {
         outcome.action = RecoveryOutcome::Action::RefusedNewerVersion;
+        return outcome;
+    }
+    if (record.preLength == 0 && opensWithReadableManifest(archive)) {
+        // A first backup leaves nothing to roll back to: cutting the
+        // archive to 0 bytes would throw a finished backup away over one
+        // damaged byte. It opens and its manifest still reads, so it is
+        // kept whole; the damaged entries are reported by whatever reads
+        // the backup next (restore, analysis), per file.
+        journal::clear(journalFile);
+        outcome.action = RecoveryOutcome::Action::KeptWithDamagedEntries;
+        if (!damagedEntries.empty()) {
+            outcome.detail += "; damaged entries:";
+            for (const std::string &name : damagedEntries) {
+                outcome.detail += " ";
+                outcome.detail += name;
+            }
+        }
         return outcome;
     }
     outcome.truncatedFrom = archive.size();

@@ -140,8 +140,11 @@ private:
 // exactly the archive's entries. Shared between commit() and recovery so
 // both apply the same definition of "this update really landed". With
 // `cancel`, a cancel is noticed between entries and answers false with
-// the error "cancelled".
+// the error "cancelled". With `damagedEntries`, the names of the entries
+// whose bytes did not verify are collected there; the answer is still
+// false, with the first failure in `error`.
 bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error = nullptr,
-                       const application::CancellationToken *cancel = nullptr);
+                       const application::CancellationToken *cancel = nullptr,
+                       std::vector<std::string> *damagedEntries = nullptr);
 
 }  // namespace seabass::infrastructure::stick_backup

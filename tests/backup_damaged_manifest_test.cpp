@@ -605,6 +605,131 @@ int main(int argc, char **argv)
         std::cout << "case 11 (a newer Seabass's manifest with a wrong CRC keeps its own message) OK\n";
     }
 
+    // ---- A finished first backup, its journal left behind, one byte of one entry damaged ----
+    {
+        // `pristine` is a first backup: BackupStick::execute made it while
+        // no archive existed. Copy it, damage one byte of one STORED
+        // entry's data (a pure CRC mismatch), and leave the journal a
+        // first backup's begin() writes: preLength 0.
+        const fs::path firstPath = damagedDir / "first.zip";
+        writeFile(firstPath, pristine);
+        std::size_t victimIndex = pristineReader->entries().size();
+        for (std::size_t i = 0; i < pristineReader->entries().size(); ++i) {
+            const CentralEntry &e = pristineReader->entries()[i];
+            if (!e.isDirectory && e.name == "Contents/track.mp3") {
+                victimIndex = i;
+            }
+        }
+        assert(victimIndex != pristineReader->entries().size() && "the backup holds Contents/track.mp3");
+        const std::string victimName = pristineReader->entries()[victimIndex].name;
+        assert(pristineReader->entries()[victimIndex].method == zip::MethodStore && "BackupStick writes STORED entries");
+        writeFile(firstPath, withDataByteFlipped(readFile(firstPath), *pristineReader, victimIndex, 10));
+
+        JournalRecord record;  // a first backup begins from nothing
+        record.preLength = 0;
+        record.preEocdOffset = 0;
+        const fs::path journalPath = journal::journalPathFor(firstPath);
+        {
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, record);
+        }
+
+        const std::string damaged = readFile(firstPath);
+        RecoveryOutcome outcome;
+        {
+            PosixArchiveFile archive(firstPath, PosixArchiveFile::OpenMode::ReadWrite);
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            outcome = recoverOnOpen(archive, journalFile);
+        }
+        assert(outcome.action == RecoveryOutcome::Action::KeptWithDamagedEntries);
+        assert(readFile(firstPath) == damaged && "the archive is kept whole, not cut to 0 bytes");
+        assert(outcome.detail.find(victimName) != std::string::npos && "the damaged entry is named");
+        {
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadOnly);
+            assert(journalFile.size() == 0 && "the journal is cleared");
+        }
+
+        // Whatever reads the backup next reports the damaged file: a
+        // restore brings back every undamaged entry and names the damaged
+        // one, instead of the whole backup being gone.
+        const fs::path target = scratch / "target-first";
+        fs::create_directories(target);
+        seabass::application::RestoreOptions ro;
+        ro.archivePath = firstPath;
+        ro.targetRoot = target;
+        ro.exact = false;
+        ro.freeSpaceMarginBytes = 0;
+        const auto summary = RestoreStickBackup::execute(ro);
+        if (summary.status != seabass::application::RestoreSummary::Status::RestoredWithProblems) {
+            std::cerr << "restore status " << static_cast<int>(summary.status) << ": " << summary.message << "\n";
+        }
+        assert(summary.status == seabass::application::RestoreSummary::Status::RestoredWithProblems);
+        assert(summary.writeErrors.size() == 1);
+        assert(summary.writeErrors[0].find(victimName) != std::string::npos
+               && summary.writeErrors[0].find("is damaged (checksum mismatch)") != std::string::npos);
+        const auto manifest = *BackupManifest::parse(pristineReader->readEntryToString(manifestIndex));
+        std::size_t manifestFiles = 0;
+        for (const ManifestRow &row : manifest.rows) {
+            if (row.kind != ManifestRow::Kind::Directory) {
+                ++manifestFiles;
+            }
+        }
+        if (summary.filesWritten != manifestFiles - 1) {
+            std::cerr << "filesWritten " << summary.filesWritten << " vs manifest file rows minus the damaged one "
+                      << manifestFiles - 1 << "\n";
+        }
+        assert(summary.filesWritten == manifestFiles - 1 && "every undamaged entry restored");
+        assert(readFile(target / "PIONEER" / "rekordbox" / "export.pdb") == readFile(fixturePioneer / "rekordbox" / "export.pdb"));
+        assert(!fs::exists(target / "Contents" / "track.mp3") && "the damaged file was not restored");
+        std::cout << "case 12 (finished first backup with leftover journal and one damaged byte: kept, damaged file reported) OK\n";
+    }
+
+    // ---- preLength 0, but the archive does not open: still cut to nothing ----
+    {
+        const fs::path garbagePath = damagedDir / "garbage.zip";
+        writeFile(garbagePath, std::string(512, '\x7f'));
+        JournalRecord record;
+        record.preLength = 0;
+        record.preEocdOffset = 0;
+        const fs::path journalPath = journal::journalPathFor(garbagePath);
+        {
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, record);
+        }
+        RecoveryOutcome outcome;
+        {
+            PosixArchiveFile archive(garbagePath, PosixArchiveFile::OpenMode::ReadWrite);
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            outcome = recoverOnOpen(archive, journalFile);
+        }
+        assert(outcome.action == RecoveryOutcome::Action::RolledBack);
+        assert(fs::file_size(garbagePath) == 0 && "the unopenable archive is cut to nothing as before");
+        std::cout << "case 13 (preLength 0 archive that does not open: rolled back to 0 bytes) OK\n";
+    }
+
+    // ---- preLength 0, the archive opens but its manifest cannot be read: still cut ----
+    {
+        const fs::path badManifestPath = damagedDir / "badmanifest.zip";
+        writeStoredArchiveOf(badManifestPath, fixturePioneer, "this is not a manifest\n");
+        JournalRecord record;
+        record.preLength = 0;
+        record.preEocdOffset = 0;
+        const fs::path journalPath = journal::journalPathFor(badManifestPath);
+        {
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, record);
+        }
+        RecoveryOutcome outcome;
+        {
+            PosixArchiveFile archive(badManifestPath, PosixArchiveFile::OpenMode::ReadWrite);
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            outcome = recoverOnOpen(archive, journalFile);
+        }
+        assert(outcome.action == RecoveryOutcome::Action::RolledBack);
+        assert(fs::file_size(badManifestPath) == 0 && "an unreadable manifest still loses the archive, as before");
+        std::cout << "case 14 (preLength 0 archive whose manifest cannot be read: rolled back to 0 bytes) OK\n";
+    }
+
     // Windows cannot delete open files: close every archive reader before
     // the cleanup (the reader must go before the file it points at).
     pristineReader.reset();
