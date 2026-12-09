@@ -634,6 +634,39 @@ int main(int argc, char **argv)
             journal::write(journalFile, record);
         }
 
+        // The Restore page's preview runs before any recovery and must
+        // read the same finished first backup as whole: settled on the
+        // leftover journal alone it would be the 0-byte generation and
+        // fail to open, contradicting the restore that follows it.
+        const auto manifest = *BackupManifest::parse(pristineReader->readEntryToString(manifestIndex));
+        std::size_t manifestFiles = 0;
+        for (const ManifestRow &row : manifest.rows) {
+            if (row.kind != ManifestRow::Kind::Directory) {
+                ++manifestFiles;
+            }
+        }
+        const fs::path previewTarget = scratch / "target-first-preview";
+        fs::create_directories(previewTarget);
+        seabass::application::RestoreOptions previewOptions;
+        previewOptions.archivePath = firstPath;
+        previewOptions.targetRoot = previewTarget;
+        previewOptions.exact = false;
+        previewOptions.freeSpaceMarginBytes = 0;
+        const seabass::application::RestorePreview preview = RestoreStickBackup::preview(previewOptions);
+        if (!preview.error.empty()) {
+            std::cerr << "preview error: " << preview.error << "\n";
+        }
+        assert(preview.error.empty() && "the preview opens the kept backup, not the empty settled generation");
+        assert(!preview.rollsBackUnfinishedUpdate && "a finished first backup is no unfinished update");
+        std::size_t wholeEntries = 0;  // the archive's entries minus its own metadata (the manifest)
+        for (const CentralEntry &e : pristineReader->entries()) {
+            if (!isArchiveMetadataEntry(e.name)) {
+                ++wholeEntries;
+            }
+        }
+        assert(preview.entries == wholeEntries && "the preview counts the whole archive");
+        assert(preview.filesToWrite == manifestFiles && "every file of the backup is to write onto an empty target");
+
         const std::string damaged = readFile(firstPath);
         RecoveryOutcome outcome;
         {
@@ -667,18 +700,13 @@ int main(int argc, char **argv)
         assert(summary.writeErrors.size() == 1);
         assert(summary.writeErrors[0].find(victimName) != std::string::npos
                && summary.writeErrors[0].find("is damaged (checksum mismatch)") != std::string::npos);
-        const auto manifest = *BackupManifest::parse(pristineReader->readEntryToString(manifestIndex));
-        std::size_t manifestFiles = 0;
-        for (const ManifestRow &row : manifest.rows) {
-            if (row.kind != ManifestRow::Kind::Directory) {
-                ++manifestFiles;
-            }
-        }
         if (summary.filesWritten != manifestFiles - 1) {
             std::cerr << "filesWritten " << summary.filesWritten << " vs manifest file rows minus the damaged one "
                       << manifestFiles - 1 << "\n";
         }
         assert(summary.filesWritten == manifestFiles - 1 && "every undamaged entry restored");
+        assert(preview.filesToWrite == summary.filesWritten + summary.writeErrors.size()
+               && "the preview's figure is what the restore then wrote, plus the damaged file it reported");
         assert(readFile(target / "PIONEER" / "rekordbox" / "export.pdb") == readFile(fixturePioneer / "rekordbox" / "export.pdb"));
         assert(!fs::exists(target / "Contents" / "track.mp3") && "the damaged file was not restored");
         std::cout << "case 12 (finished first backup with leftover journal and one damaged byte: kept, damaged file reported) OK\n";

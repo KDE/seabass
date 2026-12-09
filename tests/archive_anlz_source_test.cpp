@@ -26,6 +26,8 @@
 #include "scratch_path.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/local/browsed_backup_root.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/stick_backup/archive_anlz_source.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
@@ -321,6 +323,79 @@ int main(int argc, char **argv)
         }
         assert(found);
         std::cout << "case 6 (an unreadable .EXT entry is damage, not a missing file) OK\n";
+    }
+
+    // The same damaged .EXT through the OneLibrary reader, whose
+    // readAnalysis owns the `!cues && !track.cuesDamaged` branch: a file
+    // that is there but unreadable must not be reported as a missing
+    // analysis file, or no player would be told the track has cues it
+    // may be missing.
+    {
+        // Pick the analysis file from the OneLibrary catalog itself.
+        std::string analyzePath;
+        {
+            seabass::infrastructure::onelibrary::OneLibraryReader probe(seabass::pathToUtf8(fixture));
+            for (const auto &t : probe.readTracks()) {
+                if (!t.analysisFile.empty()) {
+                    analyzePath = t.analysisFile;
+                    break;
+                }
+            }
+        }
+        assert(!analyzePath.empty() && "the OneLibrary catalog names an analysis file");
+        const std::string relExt = anlzRelativePath(analyzePath, /*wantExt=*/true);
+        const std::string extEntry = "PIONEER/" + relExt;
+
+        const fs::path archivePath = scratch / "deflate-ext-onelibrary.zip";
+        writeArchiveOf(archivePath, fixture, Compression::Deflate);
+        {
+            PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+            Zip64Reader reader = Zip64Reader::open(file);
+            std::size_t extIndex = reader.entries().size();
+            for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+                if (reader.entries()[i].name == extEntry) {
+                    extIndex = i;
+                    break;
+                }
+            }
+            assert(extIndex != reader.entries().size() && "the track's .EXT is in the archive");
+            std::string bytes = readWholeFile(archivePath);
+            const std::size_t at = static_cast<std::size_t>(reader.dataOffset(extIndex));
+            bytes[at] = static_cast<char>(static_cast<unsigned char>(bytes[at]) ^ 0xFF);
+            std::ofstream out(archivePath, std::ios::binary | std::ios::trunc);
+            out << bytes;
+        }
+
+        // A browsed backup: an extracted catalog folder whose marker
+        // names the archive, so the reader serves analysis files out of
+        // the ZIP, nothing extracted.
+        const fs::path browsedRoot = scratch / "browsed-ext";
+        const fs::path browsedPioneer = browsedRoot / "PIONEER";
+        fs::create_directories(browsedPioneer / "rekordbox");
+        for (const std::string name : {"exportLibrary.db", "exportLibrary.db-wal", "exportLibrary.db-shm"}) {
+            const fs::path from = fixture / "rekordbox" / name;
+            if (fs::exists(from)) {
+                fs::copy_file(from, browsedPioneer / "rekordbox" / name, fs::copy_options::overwrite_existing);
+            }
+        }
+        {
+            std::ofstream marker(browsedRoot / seabass::infrastructure::local::BrowsedBackupMarkerName);
+            marker << seabass::pathToUtf8(archivePath) << "\n"
+                   << seabass::pathToUtf8(fs::weakly_canonical(browsedRoot)) << "\n";
+        }
+
+        seabass::infrastructure::onelibrary::OneLibraryReader fromArchive(seabass::pathToUtf8(browsedPioneer));
+        bool found = false;
+        for (const auto &track : fromArchive.readAll()) {
+            if (anlzRelativePath(track.analysisFile, /*wantExt=*/false) == anlzRelativePath(analyzePath, /*wantExt=*/false)) {
+                found = true;
+                assert(track.cuesDamaged && "the unreadable .EXT reports the track's cues as damaged");
+                assert(!track.cueFileMissing && "damage is not reported as a missing analysis file");
+                assert(track.cues.empty());
+            }
+        }
+        assert(found && "the damaged .EXT's track is in the OneLibrary catalog");
+        std::cout << "case 7 (a damaged .EXT through the OneLibrary reader is damage, not a missing file) OK\n";
     }
 
     fs::remove_all(scratch);

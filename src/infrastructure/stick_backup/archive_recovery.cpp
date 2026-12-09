@@ -19,52 +19,52 @@ namespace seabass::infrastructure::stick_backup
 namespace
 {
 
-// Whether the archive opens and carries a manifest that still parses.
-// The manifest is read unchecked, as a plain open does: a wrong CRC
-// whose text still parses describes an archive that is still whole
-// enough to keep.
-bool opensWithReadableManifest(const ArchiveFile &archive)
+// One open of the archive, one unchecked read of its manifest (a plain
+// open reads it the same way): whether the manifest still parses, and
+// whether a parse failure is only a format version this Seabass does
+// not know. One that cannot be read that far (a torn central directory)
+// is neither: nothing says it is newer, and it is not readable.
+struct ManifestState
 {
-    std::optional<Zip64Reader> reader = Zip64Reader::tryOpen(archive, nullptr);
-    if (!reader) {
-        return false;
-    }
-    std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);
-    if (!manifestIndex) {
-        return false;
-    }
-    try {
-        return BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), nullptr).has_value();
-    } catch (const ArchiveFormatError &) {
-        return false;
-    }
-}
+    bool manifestReadable = false;
+    bool newerVersion = false;
+};
 
-// Whether the archive, as it stands, carries a manifest in a format
-// version this Seabass does not know. One that cannot be read that far
-// (a torn central directory) answers false: nothing says it is newer.
-bool manifestFromNewerSeabass(const ArchiveFile &archive)
+ManifestState readManifestState(const ArchiveFile &archive)
 {
+    ManifestState state;
     std::optional<Zip64Reader> reader = Zip64Reader::tryOpen(archive, nullptr);
     if (!reader) {
-        return false;
+        return state;
     }
     std::optional<std::size_t> manifestIndex = reader->findEntry(ManifestEntryName);
     if (!manifestIndex) {
-        return false;
+        return state;
     }
     std::string parseError;
     try {
         if (BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &parseError)) {
-            return false;
+            state.manifestReadable = true;
         }
     } catch (const ArchiveFormatError &) {
-        return false;
+        return state;
     }
-    return isUnsupportedManifestVersion(parseError);
+    state.newerVersion = isUnsupportedManifestVersion(parseError);
+    return state;
 }
 
 }  // namespace
+
+bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength)
+{
+    // A first backup leaves nothing to roll back to: cutting the archive
+    // to 0 bytes would throw a finished backup away over one damaged
+    // byte. It opens and its manifest still reads, so it is kept whole;
+    // the damaged entries are reported per file by whatever reads the
+    // backup next (restore, analysis). recoverOnOpen and the restore's
+    // preview (unfinishedUpdate) both decide with this one helper.
+    return preLength == 0 && readManifestState(archive).manifestReadable;
+}
 
 RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
 {
@@ -94,17 +94,13 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
         return outcome;
     }
 
+    const ManifestState manifestState = readManifestState(archive);
     outcome.detail = error;
-    if (manifestFromNewerSeabass(archive)) {
+    if (manifestState.newerVersion) {
         outcome.action = RecoveryOutcome::Action::RefusedNewerVersion;
         return outcome;
     }
-    if (record.preLength == 0 && opensWithReadableManifest(archive)) {
-        // A first backup leaves nothing to roll back to: cutting the
-        // archive to 0 bytes would throw a finished backup away over one
-        // damaged byte. It opens and its manifest still reads, so it is
-        // kept whole; the damaged entries are reported by whatever reads
-        // the backup next (restore, analysis), per file.
+    if (finishedFirstBackup(archive, record.preLength)) {
         journal::clear(journalFile);
         outcome.action = RecoveryOutcome::Action::KeptWithDamagedEntries;
         if (!damagedEntries.empty()) {
