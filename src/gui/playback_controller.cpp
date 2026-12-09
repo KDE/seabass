@@ -68,9 +68,14 @@ QString audioNotFoundMessage(const QString &filePath)
 std::atomic<bool> g_forceExtractCheckCouldNotCheck{false};
 
 // Whether this build has a decoder that can check an extract at all: the
-// one on FFmpeg's libraries, or Qt Multimedia's (#226).
+// one on FFmpeg's libraries, or Qt Multimedia's (#226). The test hook
+// answers false as well, so it forces the whole no-decoder path: the
+// availability here and the check's "could not check" alike.
 bool extractCheckAvailable()
 {
+    if (g_forceExtractCheckCouldNotCheck.load()) {
+        return false;
+    }
 #ifdef SEABASS_HAVE_QT_AUDIO
     return infrastructure::audio::analysisDecodingAvailable();
 #else
@@ -87,7 +92,8 @@ bool extractCheckAvailable()
 // "could not check", not "nothing decodes". A build with no decoder to
 // check with says "could not check" as well: the length-0 refusal at the
 // player then catches a damaged extract whose load ends with no length,
-// and a playable one plays, with only the warning.
+// a playable one without a stated length among them; an intact one is not
+// checked at all and plays.
 ExtractDecode extractDecodes(const std::filesystem::path &file)
 {
     // The test hook first: it forces the answer a build with no decoder

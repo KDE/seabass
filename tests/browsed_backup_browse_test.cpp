@@ -2059,11 +2059,13 @@ int main(int argc, char **argv)
     });
 
     // "Could not check": the test hook forces the answer a build with no
-    // decoder gives, because the hook is read before the decoder check (as
-    // an error or the decoder stall timeout in the decoder would be, not
-    // by removing the decoder). The extract's worker does not refuse the
-    // damaged track; the old refusal does, once the player's load of it
-    // has ended with a length of 0. A tagged-zeros MP3 is refused.
+    // decoder gives, because the hook is read before the decoder check and
+    // makes extractCheckAvailable() answer false as well (as an error or
+    // the decoder stall timeout in the decoder would be, not by removing
+    // the decoder), so the case covers the no-decoder path in every build.
+    // The extract's worker does not refuse the damaged track; the old
+    // refusal does, once the player's load of it has ended with a length
+    // of 0. A tagged-zeros MP3 is refused.
     runCase("case 46 (could not check: a tagged-zeros MP3 is refused once its load ends with length 0)", [&] {
         const std::size_t before = extractsInExtractsDir();
         const QString refused =
@@ -2092,31 +2094,56 @@ int main(int argc, char **argv)
     });
 
     // The length-0 refusal for a check that could not run acts only on the
-    // first LoadedMedia after the load, not on one after stop() or the end
-    // of a track. A playable track without a length whose check could not
-    // run (the hook again, as in a build with no decoder: an intact
-    // extract is not checked either way) plays, and stopping it does not
-    // refuse it. The damaged no-length FLAC with the hook forced is
-    // refused at its own load's end instead, like the tagged-zeros MP3 of
-    // case 46: with nobody able to check, a length-0 load cannot be told
-    // apart from a playable one.
-    runCase("case 47 (a playable no-length track whose check could not run is not refused when stopped)", [&] {
+    // first LoadedMedia after the load, not on a later one. A damaged
+    // extract whose check could not run (the hook again, as in a build with
+    // no decoder) and whose length comes later -- a positive duration
+    // reported after the load began is markDurationKnown() -- is not
+    // refused when its load then ends with a length of 0: the damaged
+    // no-length FLAC plays, with the warning, and stopping it does not
+    // refuse it either. Without the first-LoadedMedia limit the length-0
+    // LoadedMedia below refuses it.
+    runCase("case 47 (a damaged no-length track whose check could not run and whose length comes later is not refused)", [&] {
         const std::size_t before = extractsInExtractsDir();
-        const fs::path intactArchive = scratch / "intact-no-length.zip";
-        writeBackupOf(intactArchive, fixtureRoot, {{"Contents/no-length.flac", noLengthFlacBytes}});
-        const fs::path intact = browseCache / "intact-no-length";
-        assert(OpenStickBackup::execute(intactArchive, intact).error.empty());
-        const QString file = QString::fromStdString(seabass::pathToUtf8(intact / "Contents/no-length.flac"));
+        const QString file = damagedPath("Contents/no-length.flac");
         PlaybackController::forceExtractCheckCouldNotCheckForTesting(true);
         PlaybackController player;
+        // The length comes later than the load, forced deterministically:
+        // this runs when the extract lands, after its source is set and
+        // before the player's own (queued) signals are delivered, so the
+        // positive duration is markDurationKnown() before the first
+        // LoadedMedia.
+        bool lengthFaked = false;
+        QObject::connect(&player, &PlaybackController::extractingAudioChanged, &player, [&] {
+            if (lengthFaked || player.extractingAudio()) {
+                return;
+            }
+            lengthFaked = true;
+            QMediaPlayer *mp = player.findChild<QMediaPlayer *>();
+            assert(mp);
+            QMetaObject::invokeMethod(mp, "durationChanged", Q_ARG(qint64, 5000));
+        });
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"), file,
                     QStringLiteral("no-length"), QString(), QString(), QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return lengthFaked; }, 30000));
+        // The check could not run: the worker did not refuse the track, it
+        // went to the player.
         PlaybackController::forceExtractCheckCouldNotCheckForTesting(false);
-        // It plays, with no length and no error of its own.
+        QMediaPlayer *mp = player.findChild<QMediaPlayer *>();
+        assert(mp);
+        assert(!mp->source().isEmpty());
+        // The load then ends with a length of 0: not the first LoadedMedia
+        // after the load, so not refused.
+        QMetaObject::invokeMethod(mp, "mediaStatusChanged",
+                                  Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::LoadedMedia));
+        runEventsFor(200);
+        assert(player.errorMessage().isEmpty());
+        assert(player.damagedInBackup());
+        // It plays: the FLAC without a length has audio, and with the check
+        // unable to run the player's word is the only one, and it is a
+        // length of 0 with no error of its own.
         assert(waitUntil([&] { return player.position() > 0; }, 20000));
         assert(player.errorMessage().isEmpty());
-        assert(!player.damagedInBackup());
+        assert(player.damagedInBackup());
         assert(player.duration() == 0);
         player.stop();
         runEventsFor(1000);
