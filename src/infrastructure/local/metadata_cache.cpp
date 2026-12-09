@@ -18,6 +18,7 @@
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -101,11 +102,14 @@ FileStat statFile(const std::string &path)
         return out;
     }
     out.sizeBytes = static_cast<long long>(size);
-    // Only ever compared against another value produced the same way, so
-    // the epoch this counts from does not matter -- just that it is
-    // stable for an unchanged file.
+    // As Unix time, floored: each standard library counts file times from
+    // an epoch of its own (2174 with libstdc++, on Linux as well as MinGW,
+    // 1601 with MSVC, 1970 only with libc++ on macOS) and a stick goes
+    // between machines, so the raw count is not portable. floor rather
+    // than duration_cast, so a time before 1970 rounds down to its own
+    // second on every platform too.
     out.mtimeSeconds = static_cast<long long>(
-        std::chrono::duration_cast<std::chrono::seconds>(mtime.time_since_epoch()).count());
+        std::chrono::floor<std::chrono::seconds>(toSystemClock(mtime)).time_since_epoch().count());
     out.ok = true;
     return out;
 }

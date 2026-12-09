@@ -111,8 +111,13 @@ std::string mainFileRecord(const fs::path &main)
     if (in.bad() || read != size) {
         return {};
     }
+    // The mtime as Unix seconds, not the file clock's raw count: the
+    // record is a file on the stick, and each standard library counts
+    // file times from an epoch of its own (2174 with libstdc++, on Linux
+    // as well as MinGW, 1601 with MSVC, 1970 only with libc++ on macOS),
+    // so the raw count never matches across systems.
     return "seabass-restore-aside-main\t2\n" + std::to_string(size) + "\n"
-           + std::to_string(static_cast<long long>(mtime.time_since_epoch().count())) + "\n"
+           + std::to_string(toUnixSeconds(mtime)) + "\n"
            + infrastructure::hashing::toHex(hasher.finish()) + "\n";
 }
 

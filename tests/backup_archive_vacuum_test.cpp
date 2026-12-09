@@ -19,6 +19,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,9 @@
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "application/use_cases/vacuum_stick_backup.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -2773,6 +2776,39 @@ int main()
         assert(integrityCheck(target / "Engine Library" / "Database2" / "m.db") == "ok");
         std::cout << "case 46 (a checkpointed WAL database with the 0-byte -wal a Mac leaves: backed up, nothing to "
                      "reclaim twice, the next backup sees no change, the restore is whole) OK\n";
+    }
+
+    // ---- The restore-aside record stores the mtime as a Unix second ----
+    // restoreAsideMainRecord() is the record a restore writes beside a
+    // log it moves aside: line 3 is the main file's mtime, a file on the
+    // stick, so it must be a Unix second on every platform (#277). Set
+    // with setLastWriteTime, not fs::last_write_time: under MinGW the
+    // latter sets whole seconds and truncates, so the half second here
+    // would be lost.
+    {
+        using namespace std::chrono;
+        const fs::path dir = root / "asiderecord";
+        const fs::path main = dir / "m.db";
+        writeFile(main, "aside record content", 0);
+        auto recordLines = [](const std::string &record) {
+            std::istringstream in(record);
+            std::vector<std::string> lines;
+            std::string line;
+            while (std::getline(in, line)) {
+                lines.push_back(line);
+            }
+            return lines;
+        };
+        seabass::infrastructure::setLastWriteTime(
+            main, seabass::infrastructure::toFileClock(sys_seconds{seconds{1700000000}} + milliseconds{500}));
+        const std::vector<std::string> lines = recordLines(seabass::application::restoreAsideMainRecord(main));
+        if (lines.size() != 4 || lines[0] != "seabass-restore-aside-main\t2"
+            || lines[1] != std::to_string(fs::file_size(main)) || lines[2] != "1700000000") {
+            std::cerr << "case 47: record \"" << seabass::application::restoreAsideMainRecord(main) << "\"\n";
+            return 1;
+        }
+        std::cout << "case 47 (the restore-aside record's line 3 is the mtime as a Unix second, fractional "
+                     "included) OK\n";
     }
 
     return 0;

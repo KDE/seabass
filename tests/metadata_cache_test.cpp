@@ -10,11 +10,16 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <string>
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
+#include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
 
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -45,8 +50,8 @@ std::string currentSizeBytes(const std::string &path)
 std::string currentMtimeSeconds(const std::string &path)
 {
     auto mtime = fs::last_write_time(seabass::pathFromUtf8(path));
-    return std::to_string(static_cast<long long>(
-        std::chrono::duration_cast<std::chrono::seconds>(mtime.time_since_epoch()).count()));
+    return std::to_string(std::chrono::floor<std::chrono::seconds>(
+                              seabass::infrastructure::toSystemClock(mtime)).time_since_epoch().count());
 }
 
 FileMetadata sample()
@@ -493,6 +498,52 @@ int main(int argc, char **argv)
             return 1;
         }
         std::cout << "case 13 (a stick at a drive root keeps its cache on that root) OK\n";
+    }
+
+    // Case 14: the mtime written into the cache file is the Unix second
+    // on every platform (#277). The file clock's raw count starts in
+    // 2174 with libstdc++ (on Linux as well as MinGW), 1601 with MSVC and
+    // 1970 only with libc++ on macOS, so a stick's caches never matched
+    // across systems; and a time before 1970 must floor to its own
+    // second, where truncating rounds it up to the wrong one. Both are
+    // forced here through the real write and read: files set with
+    // infrastructure::setLastWriteTime to a known second plus half a
+    // second, one of them before 1970 (fs::last_write_time sets whole
+    // seconds under MinGW), must each write that second into the file,
+    // and a reload must hit on them.
+    {
+        using namespace std::chrono;
+        const fs::path root14 = root / "case14";
+        const std::string modern = writeFile(root14 / "Contents" / "modern.mp3", "modern");
+        const std::string old = writeFile(root14 / "Contents" / "old.mp3", "old");
+        seabass::infrastructure::setLastWriteTime(
+            seabass::pathFromUtf8(modern),
+            seabass::infrastructure::toFileClock(sys_seconds{seconds{1700000000}} + milliseconds{500}));
+        seabass::infrastructure::setLastWriteTime(
+            seabass::pathFromUtf8(old),
+            seabass::infrastructure::toFileClock(sys_seconds{seconds{-1}} + milliseconds{500}));
+        {
+            MetadataCache cache(seabass::pathToUtf8(root14));
+            cache.store(modern, sample());
+            FileMetadata oldMetadata = sample();
+            oldMetadata.durationSeconds = 202.0;
+            cache.store(old, oldMetadata);
+            assert(cache.save());
+        }
+        std::map<std::string, long long> written;
+        std::ifstream in(root14 / "Seabass" / "caches" / "metadata.jsonl", std::ios::binary);
+        std::string line;
+        while (std::getline(in, line)) {
+            auto fields = seabass::infrastructure::local::parseFlatObject(line);
+            assert(fields);
+            written[(*fields)["path"]] = std::stoll((*fields)["mtime"]);
+        }
+        assert(written["Contents/modern.mp3"] == 1700000000);
+        assert(written["Contents/old.mp3"] == -1);
+        MetadataCache reloaded(seabass::pathToUtf8(root14));
+        assert(reloaded.lookup(modern).has_value());
+        assert(reloaded.lookup(old).has_value() && reloaded.lookup(old)->durationSeconds == 202.0);
+        std::cout << "case 14 (a known mtime, fractional and before 1970, is written as the Unix second) OK\n";
     }
 
     fs::remove_all(root);

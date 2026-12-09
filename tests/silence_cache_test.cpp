@@ -3,14 +3,20 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <string>
 
+#include "infrastructure/file_clock.hpp"
+#include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/local/silence_cache.hpp"
 
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -293,6 +299,54 @@ int main()
             }
         }
         std::cout << "case 11 (a stick root not in normal form still finds its entries) OK\n";
+    }
+
+    // Case 12: the mtime written into the cache file is the Unix second
+    // on every platform (#277). The file clock's raw count starts in
+    // 2174 with libstdc++ (on Linux as well as MinGW), 1601 with MSVC and
+    // 1970 only with libc++ on macOS, so a stick's caches never matched
+    // across systems; and a time before 1970 must floor to its own
+    // second, where truncating rounds it up to the wrong one. Both are
+    // forced here through the real write and read: files set with
+    // infrastructure::setLastWriteTime to a known second plus half a
+    // second, one of them before 1970 (fs::last_write_time sets whole
+    // seconds under MinGW), must each write that second into the file,
+    // and a reload must answer from them without decoding.
+    {
+        using namespace std::chrono;
+        const fs::path root12 = root / "case12";
+        const std::string modern = writeFile(root12 / "Contents" / "modern.mp3", "modern");
+        const std::string old = writeFile(root12 / "Contents" / "old.mp3", "old");
+        seabass::infrastructure::setLastWriteTime(
+            seabass::pathFromUtf8(modern),
+            seabass::infrastructure::toFileClock(sys_seconds{seconds{1700000000}} + milliseconds{500}));
+        seabass::infrastructure::setLastWriteTime(
+            seabass::pathFromUtf8(old),
+            seabass::infrastructure::toFileClock(sys_seconds{seconds{-1}} + milliseconds{500}));
+        {
+            auto inner = std::make_unique<CountingProbe>();
+            CachedAudioContentProbe probe(seabass::pathToUtf8(root12), std::move(inner));
+            assert(probe.measure(modern).has_value());
+            assert(probe.measure(old).has_value());
+            assert(probe.save());
+        }
+        std::map<std::string, long long> written;
+        std::ifstream in(root12 / "Seabass" / "caches" / "silence.jsonl", std::ios::binary);
+        std::string line;
+        while (std::getline(in, line)) {
+            auto fields = seabass::infrastructure::local::parseFlatObject(line);
+            assert(fields);
+            written[(*fields)["path"]] = std::stoll((*fields)["mtime"]);
+        }
+        assert(written["Contents/modern.mp3"] == 1700000000);
+        assert(written["Contents/old.mp3"] == -1);
+        auto inner = std::make_unique<CountingProbe>();
+        CountingProbe *counter = inner.get();
+        CachedAudioContentProbe reloaded(seabass::pathToUtf8(root12), std::move(inner));
+        assert(reloaded.measure(modern).has_value());
+        assert(reloaded.measure(old).has_value());
+        assert(counter->calls == 0 && "both answered from the reloaded cache");
+        std::cout << "case 12 (a known mtime, fractional and before 1970, is written as the Unix second) OK\n";
     }
 
     fs::remove_all(root);
