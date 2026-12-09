@@ -505,6 +505,11 @@ private:
     bool m_loadedDetailKept = false;
     static constexpr size_t MaximumKeptDetailColumns = 4096;
     int m_durationSerial = -1;
+    // Set by beginPlayback() when a load begins, cleared by
+    // markDurationKnown(): the length-0 refusal for a check that could
+    // not run acts only on the first LoadedMedia after the load, not on
+    // one after stop() or the end of a track (#226).
+    bool m_firstLoadedMediaPending = false;
     void markDurationKnown();
     // Reads the loaded track's analysis (waveform, beats, the detail kept
     // for the popup) into the m_ members, on the playback timeline.
@@ -581,12 +586,13 @@ private:
     // extract is dropped, so the popup's decode of it is not kept.
     void refuseDamagedExtract();
     // The player's error or InvalidMedia on a damaged extract with no
-    // length, or a load of one that ended with a length of 0 while the
-    // extract's own check could not run: refuses it (refuseDamagedExtract)
-    // and returns true, so the player's own words do not replace the
-    // refusal. A damaged extract that loads with a length of 0 and no
-    // error is not refused when its check found audio: a FLAC without
-    // total_samples plays (#226).
+    // length, or the first LoadedMedia of a load of one that ended with a
+    // length of 0 while the extract's own check could not run: refuses it
+    // (refuseDamagedExtract) and returns true, so the player's own words do
+    // not replace the refusal. In every build, and where no decoder could
+    // check the extract this is the only refusal. A damaged extract that
+    // loads with a length of 0 and no error is not refused when its check
+    // found audio: a FLAC without total_samples plays (#226).
     bool refuseDamagedExtractIfUnplayable();
     // The extract as it lands: what the worker's decode check found in a
     // damaged one (only checked for damaged ones). Goes with the extract.

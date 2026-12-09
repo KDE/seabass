@@ -63,7 +63,8 @@ QString audioNotFoundMessage(const QString &filePath)
 }
 
 // For tests: the extract worker's decode check answers "could not check",
-// as an error or the decoder stall timeout in the decoder would.
+// as an error or the decoder stall timeout in the decoder would, and as a
+// build with no decoder at all does.
 std::atomic<bool> g_forceExtractCheckCouldNotCheck{false};
 
 // Whether this build has a decoder that can check an extract at all: the
@@ -82,23 +83,27 @@ bool extractCheckAvailable()
 // loads an MP3 of a tag plus zeros, zeros as .flac, AND a playable FLAC
 // whose STREAMINFO states no length (a piped encoder's) all with a length
 // of 0, no error and hasAudio(). The first two decode nothing, the third
-// decodes. An error in the decoder -- the stall timeout among them -- is
-// "could not check", not "nothing decodes". A build that cannot decode at
-// all counts "could not check" as "decodes": the player's own error is
-// then what refuses, and where that build has no error either the track
-// plays silent, with only the warning.
+// decodes. An error in the decoder, the stall timeout among them, is
+// "could not check", not "nothing decodes". A build with no decoder to
+// check with says "could not check" as well: the length-0 refusal at the
+// player then catches a damaged extract whose load ends with no length,
+// and a playable one plays, with only the warning.
 ExtractDecode extractDecodes(const std::filesystem::path &file)
 {
+    // The test hook first: it forces the answer a build with no decoder
+    // gives, whatever this build has.
+    if (g_forceExtractCheckCouldNotCheck.load()) {
+        return ExtractDecode::CouldNotCheck;
+    }
 #ifdef SEABASS_HAVE_QT_AUDIO
     if (!extractCheckAvailable()) {
-        return ExtractDecode::Decodes;
-    }
-    if (g_forceExtractCheckCouldNotCheck.load()) {
         return ExtractDecode::CouldNotCheck;
     }
     try {
         const std::unique_ptr<domain::PcmSource> source =
             infrastructure::audio::openAnalysisPcmSource(pathToUtf8(file));
+        // A no-frames MP3 the decoder rejects counts as "could not check",
+        // and the length-0 refusal catches it.
         if (!source) {
             return ExtractDecode::CouldNotCheck;
         }
@@ -114,7 +119,7 @@ ExtractDecode extractDecodes(const std::filesystem::path &file)
     }
 #else
     (void)file;
-    return ExtractDecode::Decodes;
+    return ExtractDecode::CouldNotCheck;
 #endif
 }
 
@@ -270,6 +275,7 @@ void PlaybackController::dropExtractedAudioFile()
     // change or stop).
     m_loadedExtractDamaged = false;
     m_loadedExtractDecode = ExtractDecode::Decodes;
+    m_firstLoadedMediaPending = false;
     m_extractRefused = false;
 }
 
@@ -401,6 +407,9 @@ void PlaybackController::beginPlayback(const QString &playablePath, bool startPl
     const QUrl source = QUrl::fromLocalFile(playablePath);
     const bool sameFile = player()->source() == source;
     m_startGuard->setFile(playablePath);
+    // A new load: its first LoadedMedia is the one a length-0 refusal may
+    // act on (markDurationKnown() clears this again).
+    m_firstLoadedMediaPending = true;
     player()->setSource(source);
     // The same file again: setSource() changes nothing and no length
     // is reported again; the one it has is this track's. Only then:
@@ -444,6 +453,10 @@ QMediaPlayer *PlaybackController::player()
         }
     });
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        // Read before markDurationKnown() clears it: the length-0 refusal
+        // below covers only the first LoadedMedia after the load, not one
+        // after stop() or the end of a track (#226).
+        const bool firstLoadedMedia = m_firstLoadedMediaPending;
         if (status == QMediaPlayer::InvalidMedia || status == QMediaPlayer::LoadedMedia) {
             markDurationKnown();
         }
@@ -454,7 +467,7 @@ QMediaPlayer *PlaybackController::player()
         // and plays, and the extract's worker has already refused one
         // that decodes nothing (#226).
         if (status == QMediaPlayer::InvalidMedia
-            || (status == QMediaPlayer::LoadedMedia && m_player->duration() == 0
+            || (status == QMediaPlayer::LoadedMedia && firstLoadedMedia && m_player->duration() == 0
                 && m_loadedExtractDecode == ExtractDecode::CouldNotCheck)) {
             refuseDamagedExtractIfUnplayable();
         }
@@ -520,11 +533,10 @@ bool PlaybackController::refuseDamagedExtractIfUnplayable()
 {
     // A damaged extract the player finds nothing playable in (length 0,
     // only zero bytes, for example) is refused with the message the track
-    // had before a damaged entry was played, instead of only warned about.
-    // A build with no decoder to check the extract with has no such
-    // refusal: the damaged extract then plays silent, with only the
-    // warning, and the queue moves on at its end (#226).
-    if (!extractCheckAvailable() || !m_loadedExtractDamaged || !m_player || m_player->duration() > 0) {
+    // had before a damaged entry was played, instead of only warned about,
+    // in every build: where no decoder could check the extract, this is
+    // the only refusal (#226).
+    if (!m_loadedExtractDamaged || !m_player || m_player->duration() > 0) {
         return false;
     }
     if (!m_extractRefused) {
@@ -1006,6 +1018,9 @@ QVariantList PlaybackController::beatTicksAt(double durationMs, double widthPx) 
 
 void PlaybackController::markDurationKnown()
 {
+    // The load's first LoadedMedia has been answered (or the track is
+    // stopped or gone): no length-0 refusal after that.
+    m_firstLoadedMediaPending = false;
     if (m_durationSerial != m_trackSerial) {
         m_durationSerial = m_trackSerial;
         emit durationSerialChanged();
