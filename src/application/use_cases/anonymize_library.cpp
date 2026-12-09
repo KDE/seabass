@@ -362,11 +362,29 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
 
     fs::create_directories(outputPath);
 
+    // Set when a library whose anonymizer failed left its staging folder
+    // behind and that folder could not be removed: no zip may be written
+    // then, because the staging holds raw, never-scrubbed copies.
+    bool failedStagingLeftBehind = false;
+
     if (rekordboxRoot) {
         summary.rekordboxAttempted = true;
         auto result = infrastructure::rekordbox::anonymizeRekordboxLibrary(
             *rekordboxRoot, pathToUtf8(outputPath / "rekordbox"),
             options.slimForTesting, options.keepWaveforms, reporter);
+        // The anonymizer copies the real files into its staging folder
+        // first and scrubs them later, so after an error some of them
+        // still hold the original data. Remove that library's staging
+        // folder at once: the verifier below must not be the only thing
+        // standing between those copies and the zip (#298).
+        if (!result.errorMessage.empty()) {
+            const fs::path staging = outputPath / "rekordbox";
+            infrastructure::removeTreeDeepestFirst(staging);
+            std::error_code stillThereEc;
+            if (fs::exists(staging, stillThereEc) || stillThereEc) {
+                failedStagingLeftBehind = true;
+            }
+        }
         summary.rekordboxTracksAnonymized = result.tracksAnonymized;
         summary.rekordboxArtistsRenamed = result.artistsRenamed;
         summary.rekordboxPlaylistsRenamed = result.playlistsRenamed;
@@ -388,6 +406,17 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         auto result = infrastructure::engine::anonymizeEngineLibrary(
             *engineRoot, pathToUtf8(outputPath / "engine"), options.slimForTesting,
             options.keepWaveforms, reporter);
+        // Same as the rekordbox side above: a failed Engine anonymizer
+        // leaves raw copies in its staging folder, and they must not
+        // reach the zip (#298).
+        if (!result.errorMessage.empty()) {
+            const fs::path staging = outputPath / "engine";
+            infrastructure::removeTreeDeepestFirst(staging);
+            std::error_code stillThereEc;
+            if (fs::exists(staging, stillThereEc) || stillThereEc) {
+                failedStagingLeftBehind = true;
+            }
+        }
         summary.engineTracksAnonymized = result.tracksAnonymized;
         summary.enginePlaylistsRenamed = result.playlistsRenamed;
         summary.engineTracksRefused = result.tracksRefused;
@@ -468,6 +497,13 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     if (!verification.ok) {
         summary.verificationFailed = true;
         summary.verificationReport = verification.describe();
+        infrastructure::removeTreeDeepestFirst(outputPath);
+        return summary;
+    }
+
+    // A failed library's staging folder that could not be removed still
+    // holds raw, never-scrubbed copies: write no zip at all (#298).
+    if (failedStagingLeftBehind) {
         infrastructure::removeTreeDeepestFirst(outputPath);
         return summary;
     }

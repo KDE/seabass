@@ -6394,6 +6394,7 @@ add_test(NAME libdjinterop_engine_anonymizer_test COMMAND libdjinterop_engine_an
 
 add_executable(anonymize_library_test tests/anonymize_library_test.cpp)
 target_include_directories(anonymize_library_test PRIVATE src)
+target_compile_definitions(anonymize_library_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(anonymize_library_test PRIVATE seabass_core)
 add_test(NAME anonymize_library_test COMMAND anonymize_library_test)
 

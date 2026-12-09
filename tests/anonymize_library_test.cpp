@@ -410,6 +410,46 @@ int main()
         std::cout << "case 3 (one catalog failing doesn't stop the other, and succeeded() reflects it) OK\n";
     }
 
+    // A library whose anonymizer fails halfway must not leave its raw
+    // copies in the export (#298): anonymizeRekordboxLibrary copies the
+    // real files into the staging folder first and scrubs them later, so
+    // after an error some still hold the original data. A rekordbox
+    // folder holding only exportExt.pdb fails after that copy (no
+    // export.pdb to enumerate), and the fixture's exportExt.pdb holds
+    // only placeholder tags, so the verifier's byte sweep waves the
+    // never-scrubbed file through.
+    {
+        const fs::path extFixture = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "exportExt.pdb";
+        assert(fs::is_regular_file(extFixture) && "the anonymized exportExt.pdb fixture is missing");
+        const fs::path extOnlySource = root / "ext_only_source";
+        fs::create_directories(extOnlySource / "rekordbox");
+        fs::copy_file(extFixture, extOnlySource / "rekordbox" / "exportExt.pdb");
+
+        fs::path outDir = root / "out_ext_only";
+        AnonymizeLibrary useCase;
+        AnonymizationOptions options;
+        auto summary = useCase.execute(seabass::pathToUtf8(extOnlySource), std::nullopt, seabass::pathToUtf8(outDir), options);
+
+        // The failure is still reported.
+        assert(!summary.succeeded());
+        assert(summary.rekordboxAttempted);
+        assert(!summary.rekordboxError.empty());
+        // And the misleading second message does not follow it: with the
+        // raw copies gone before the verifier runs, there is nothing for
+        // it to refuse as "still held real data".
+        assert(!summary.verificationFailed);
+
+        // The zip, if one is written at all, holds nothing of the failed
+        // library.
+        if (fs::exists(summary.outputZipPath)) {
+            fs::path extracted = root / "out_ext_only_extracted";
+            extractZip(summary.outputZipPath, extracted);
+            assert(!fs::exists(extracted / "rekordbox")
+                   && "a failed library's never-scrubbed copies must not be in the zip");
+        }
+        std::cout << "case 4 (a failed library's raw staging copies are not in the zip, and the failure is reported) OK\n";
+    }
+
     // A file that could not be removed is a failed export, on its own.
     //
     // These are the ones nothing in Seabass can anonymize, which is why
