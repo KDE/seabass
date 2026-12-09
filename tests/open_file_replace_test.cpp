@@ -188,7 +188,7 @@ public:
     QString description() const override { return "apply " + m_id; }
     QString unit() const override { return "tracks"; }
     QStringList formatsTouched() const override { return {QString::fromStdString(m_format)}; }
-    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{m_file, "open-file-test"}}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{m_file, "open-file-test", true}}; }
     ChangeOutcome apply(SaveContext &ctx) override { return m_run(ctx); }
 
 private:
@@ -744,6 +744,110 @@ int main()
         }
         std::error_code ec;
         fs::remove_all(away, ec);
+    }
+    // A stick that goes while the rollback removes a file the save created:
+    // in the wait for it, and before it looked.
+    for (const bool waits : {true, false}) {
+        const std::string what = waits ? "pulled while a created file is removed: " : "pulled before a created file is looked for: ";
+        const Stick stick("pulled_created");
+        const fs::path away = testing::scratchRoot() / "seabass_open_file_pulled_created_away";
+        const fs::path cover = stick.pioneer / "cover.jpg";
+        std::error_code ec;
+        fs::remove_all(away, ec);
+        int asked = 0;
+        const SaveLoopResult result = stick.save({change(cover, [&](SaveContext &) {
+            write(cover, "a cover");
+            if (!waits) {
+                fs::rename(stick.root, away);
+                return ChangeOutcome::failure("refused on purpose");
+            }
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+                if (path != pathToUtf8(cover) || ++asked > 6) {
+                    return false;
+                }
+                if (asked == 6) {
+                    fs::rename(stick.root, away);
+                }
+                return asked < 6;
+            };
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        check(!waits || asked >= 6, what + "it is waited for");
+        fs::remove_all(stick.root, ec);  // what the log made there meanwhile
+        fs::rename(away, stick.root, ec);
+        check(!ec && fs::exists(cover), what + "the file is still on the stick " + ec.message());
+        check(!result.rolledBack && result.error.contains("Undo Last Save") && !result.error.contains("another program"),
+              "the save does not claim to be undone: " + result.error.toStdString());
+        check(recordsOn(stick) > 0, "and the undo records stay");
+        undoPutsBack(stick, result);
+        check(!fs::exists(cover), "and the file is gone");
+    }
+    {
+        // Another stick in its place, with no library but with a file where
+        // the save wrote one.
+        const Stick stick("no_library");
+        const fs::path away = testing::scratchRoot() / "seabass_open_file_no_library_away";
+        const fs::path song = stick.root / "Contents" / "song.mp3";
+        std::error_code ec;
+        fs::remove_all(away, ec);
+        write(song, "song before");
+        int asked = 0;
+        int folds = 0;
+        const SaveLoopResult result = stick.save({
+            change(stick.db, [&](SaveContext &ctx) {
+                ctx.noteWalDatabase(
+                    pathToUtf8(stick.db),
+                    [&folds](const std::string &) {
+                        ++folds;
+                        return std::optional<std::uint64_t>(0);
+                    },
+                    [] { return true; });
+                return writes(stick.db, "db after");
+            }),
+            change(stick.pdb, [&](SaveContext &ctx) {
+                ctx.protectForThisChange(pathToUtf8(song));
+                (void)writes(song, "song after");
+                infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+                    if (path != pathToUtf8(stick.pdb) || ++asked > 6) {
+                        return false;
+                    }
+                    if (asked == 6) {
+                        fs::rename(stick.root, away);
+                        write(song, "another song");
+                    }
+                    return asked < 6;
+                };
+                return writes(stick.pdb, "pdb after");
+            }),
+        });
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        check(asked >= 6 && read(song) == "another song", "a stick with no library in its place: its file is not written over");
+        check(folds == 0, "and no log is folded there");
+        check(!result.rolledBack && result.error.contains("Undo Last Save") && !result.error.contains("another program"),
+              "and the save does not claim to be undone: " + result.error.toStdString());
+        fs::remove_all(away, ec);
+    }
+    {
+        // Its folder removed with the stick there is another program's change.
+        const Stick stick("folder_removed");
+        int asked = 0;
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+                if (path != pathToUtf8(stick.db) || ++asked > 6) {
+                    return false;
+                }
+                if (asked == 6) {
+                    fs::remove_all(stick.db.parent_path());
+                }
+                return asked < 6;
+            };
+            const ChangeOutcome outcome = writes(stick.db, "db after");
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            return outcome;
+        })});
+        check(asked >= 6 && result.error.contains("another program changed it while Seabass waited for it"),
+              "a folder removed in a wait is named as a change: " + result.error.toStdString());
     }
     // The copy a large save works on, held at that moment.
     for (const bool changed : {false, true}) {

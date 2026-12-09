@@ -96,8 +96,10 @@ public:
     OpenFileWaitWatcher &operator=(const OpenFileWaitWatcher &) = delete;
 
     virtual void begins(const std::vector<std::string> &files) = 0;
+    // False when the stick went, and a missing file is nobody's change.
+    virtual bool stickIsThere() const = 0;
     // Before every further try; true, and it is not made. `seen`: the
-    // replace itself has seen that its target changed.
+    // replace itself has seen that its target changed, with the stick there.
     virtual bool changed(bool seen) = 0;
     // `done`: the last try worked, so `files` are Seabass's work now.
     virtual void ends(bool done) = 0;

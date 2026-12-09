@@ -431,8 +431,10 @@ public:
         void ends(bool done) override;
         // A stick that goes during a wait changes no file. When it is back,
         // this compares what could not be compared without it; before a
-        // rollback writes anything.
-        void settle();
+        // rollback writes anything. False while the stick is still away, and
+        // then nothing may be written: another may be in its place by then.
+        bool settle();
+        bool stickIsThere() const override { return m_ctx.stickIsThere(); }
 
     private:
         struct Stamp
@@ -784,6 +786,8 @@ private:
     // Whether a library folder is there. Not the stick's root: a mount
     // point can stay behind, empty.
     bool stickIsThere() const;
+    // WaitWatch::settle() of the save's own, if there is one.
+    bool settled() { return !m_waitWatch || m_waitWatch->settle(); }
     // What the rollback leaves to another program: key -> name.
     std::map<std::string, std::string> m_leftToOthers;
     QString leftToOthers() const;

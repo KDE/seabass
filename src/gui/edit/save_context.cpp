@@ -1356,24 +1356,31 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
 {
     std::vector<std::string> changed;
     m_unsettled = false;
+    const auto differs = [](const Stamp &stamp) {
+        return !stampOf(stamp.path, stamp.head).sameAsFarAsRead(stamp.before);
+    };
     for (const Stamp &stamp : m_stamps) {
-        if (which(stamp) && !stampOf(stamp.path, stamp.head).sameAsFarAsRead(stamp.before)) {
+        if (which(stamp) && differs(stamp)) {
             if (!m_ctx.stickIsThere()) {
                 m_unsettled = true;
                 return false;
             }
-            changed.push_back(application::normalizedPathKey(stamp.path));
+            // Again: the stick may have come back after the first look.
+            if (differs(stamp)) {
+                changed.push_back(application::normalizedPathKey(stamp.path));
+            }
         }
     }
     m_ctx.m_changedByOthers.insert(changed.begin(), changed.end());
     return !changed.empty();
 }
 
-void SaveContext::WaitWatch::settle()
+bool SaveContext::WaitWatch::settle()
 {
     if (m_unsettled) {
         compare([](const Stamp &) { return true; });
     }
+    return !m_unsettled;
 }
 
 void SaveContext::WaitWatch::begins(const std::vector<std::string> &files)
@@ -1402,7 +1409,7 @@ void SaveContext::WaitWatch::begins(const std::vector<std::string> &files)
 
 bool SaveContext::WaitWatch::changed(bool seen)
 {
-    if (seen && m_ctx.stickIsThere()) {
+    if (seen) {
         m_ctx.m_changedByOthers.insert(m_files.begin(), m_files.end());
     }
     // The other analysis files, of which a save may have thousands, only
@@ -1476,14 +1483,15 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
         return !infrastructure::paths::isInCueOriginsDir(pathFromUtf8(checkpoint->original));
     });
     for (const Checkpoint *it : order) {
-        if (m_waitWatch) {
-            m_waitWatch->settle();
-        }
+        const bool mayWrite = settled();
         // A cue that is still moved keeps its record of where it was.
         if (!notPutBack.empty() && infrastructure::paths::isInCueOriginsDir(pathFromUtf8(it->original))) {
             continue;
         }
         try {
+            if (!mayWrite) {
+                throw std::runtime_error("could not put back " + it->original + ": the stick is not there");
+            }
             std::error_code ec;
             if (it->copy.empty()) {
                 // No copy means the file did not exist before this change,
@@ -1522,7 +1530,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 }
                 if (stillThere && changedByOthers(it->original)) {
                     leave(it->original);
-                } else if (stillThere) {
+                    continue;
+                }
+                if (stillThere) {
                     std::string failure;
                     if (!infrastructure::retryWhileOpen(it->original, [&] {
                             return infrastructure::removeEntry(pathFromUtf8(it->original), failure);
@@ -1530,8 +1540,13 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                         throw std::runtime_error("could not remove " + it->original + infrastructure::lastReplaceNote()
                                                  + ": " + failure);
                     }
-                    ++putBackCount;
                 }
+                // Not found on a stick that went is not removed. Looked for
+                // again after that: the stick may be back by then.
+                if (!stickIsThere() || fs::is_regular_file(original, ec)) {
+                    throw std::runtime_error("could not remove " + it->original + ": the stick was taken out");
+                }
+                putBackCount += stillThere ? 1 : 0;
                 continue;
             }
             // Byte for byte, not by mtime: FAT keeps two-second mtimes, so
@@ -1560,6 +1575,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 firstError = QString::fromStdString(e.what());
             }
         }
+    }
+    if (!settled()) {
+        return firstError ? firstError : QStringLiteral("the stick was taken out");
     }
     // The -shm indexes a -wal that was just replaced; SQLite rebuilds it.
     for (const Checkpoint &checkpoint : checkpoints) {
@@ -1669,6 +1687,11 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
             firstError = moveError;
         }
     }
+    // Not known to be the same stick: nothing more is written to it.
+    const bool mayWrite = settled();
+    if (!mayWrite && !firstError) {
+        firstError = QStringLiteral("the stick was taken out");
+    }
 
     firstError = withLeftToOthers(firstError);
 
@@ -1679,6 +1702,9 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
     // destroyed before the restore (above), so their close did whatever
     // passive checkpoint it could and nothing will try again.
     for (const auto &[key, database] : m_walDatabases) {
+        if (!mayWrite) {
+            break;
+        }
         if (setAsideMixedSidecars(database.path, notPutBack)) {
             continue;
         }
@@ -1760,6 +1786,10 @@ std::optional<QString> SaveContext::rollBackSave()
             firstError = moveError;
         }
     }
+    const bool mayWrite = settled();
+    if (!mayWrite && !firstError) {
+        firstError = QStringLiteral("the stick was taken out");
+    }
 
     m_onlyLeftToOthers = firstError ? QString() : leftToOthers();
     firstError = withLeftToOthers(firstError);
@@ -1781,7 +1811,9 @@ std::optional<QString> SaveContext::rollBackSave()
         }
     }
     for (const std::string &database : databases) {
-        setAsideMixedSidecars(database, notPutBack);
+        if (mayWrite) {
+            setAsideMixedSidecars(database, notPutBack);
+        }
     }
     if (hasStick()) {
         log().record(firstError ? "save: putting the stick back as it was before this save FAILED: "

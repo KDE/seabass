@@ -482,6 +482,12 @@ struct WatchedWait
         watcher = waitWatcher;
     }
     bool changed(bool seen) { return (watcher && watcher->changed(seen)) || seen; }
+    // With nobody to ask, a file whose folder is gone was on a stick that went.
+    bool stickIsThere(const fs::path &file) const
+    {
+        std::error_code ec;
+        return watcher ? watcher->stickIsThere() : fs::exists(longPathSafe(file.parent_path()), ec);
+    }
     ~WatchedWait()
     {
         if (watcher) {
@@ -521,16 +527,21 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         const auto &hook = fileIsOpenForTesting();
         return hook && std::any_of(files.begin(), files.end(), [&](const fs::path &file) { return hook(pathToUtf8(file)); });
     };
+    const auto differs = [&stillFine] { return stillFine && !stillFine(); };
     const auto deadline = std::chrono::steady_clock::now() + ReplaceRetryFor;
     auto pause = std::chrono::milliseconds(10);
     bool wasOpen = false;
     for (bool first = true;; first = false) {
-        if (!first && watched.changed(stillFine && !stillFine())) {
-            // With its folder gone it is the stick that went, and nobody's
-            // change.
-            std::error_code ec;
-            refused = fs::exists(longPathSafe(files.front().parent_path()), ec) ? Refused::FileChanged : Refused::No;
-            return false;
+        if (!first) {
+            // A stick that went is nobody's change. Looked at again once it
+            // is there: it may have come back after the first look.
+            const bool differed = differs();
+            const bool went = differed && !watched.stickIsThere(files.front());
+            const bool changed = watched.changed(differed && !went && differs());
+            if (changed || went) {
+                refused = changed ? Refused::FileChanged : Refused::No;
+                return false;
+            }
         }
         if (!openForTesting() && attempt()) {
             refused = Refused::No;
