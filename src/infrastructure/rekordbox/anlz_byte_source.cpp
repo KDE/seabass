@@ -189,7 +189,7 @@ std::optional<std::string> FilesystemAnlzSource::readSection(const std::string &
                          });
 }
 
-std::optional<std::string> FilesystemAnlzSource::read(const std::string &relativePath)
+std::optional<std::string> FilesystemAnlzSource::read(const std::string &relativePath, bool *damaged)
 {
     std::ifstream ifs(pathFromUtf8(m_pioneerRoot) / pathFromUtf8(relativePath), std::ifstream::binary);
     if (!ifs.is_open()) {
@@ -197,6 +197,11 @@ std::optional<std::string> FilesystemAnlzSource::read(const std::string &relativ
     }
     std::ostringstream buffer;
     buffer << ifs.rdbuf();
+    if (damaged != nullptr && ifs.bad()) {
+        // The file is there but its read failed part-way: damage, not a
+        // missing file.
+        *damaged = true;
+    }
     return buffer.str();
 }
 

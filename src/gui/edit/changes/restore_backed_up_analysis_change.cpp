@@ -114,7 +114,7 @@ public:
         : FilesystemAnlzSource(pioneer), m_pioneer(pathFromUtf8(pioneer)), m_files(files)
     {
     }
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         for (const auto &file : m_files) {
             if (file.path == m_pioneer / pathFromUtf8(relativePath)) {

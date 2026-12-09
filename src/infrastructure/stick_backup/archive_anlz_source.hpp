@@ -57,7 +57,7 @@ public:
                       std::shared_ptr<const ArchiveFile> file = nullptr,
                       std::shared_ptr<std::mutex> readMutex = nullptr);
 
-    std::optional<std::string> read(const std::string &relativePath) override;
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override;
 
 private:
     // Declared before m_reader so it is destroyed after it: the reader

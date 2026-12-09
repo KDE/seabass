@@ -56,7 +56,7 @@ public:
         keep(anlzSiblingRelativePath(set.datPath, ".2EX"), set.twoEx);
     }
 
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         const auto found = m_files.find(relativePath);
         return found == m_files.end() ? std::nullopt : std::optional<std::string>(found->second);

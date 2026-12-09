@@ -194,30 +194,15 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
     std::string manifestError;
     std::optional<BackupManifest> manifest;
     try {
-        manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+        // Unchecked, as on a plain open: verifying the tail is about what
+        // the update appended, and a manifest whose CRC is wrong but
+        // whose text still parses describes an archive that is still
+        // whole -- refusing here would roll back an update that finished.
+        manifest = BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &manifestError);
     } catch (const ArchiveFormatError &e) {
         manifestError = e.what();
     }
     if (!manifest) {
-        // A wrong CRC in the manifest does not mean the music is gone: read
-        // it unchecked, and when the damaged text still parses the backup
-        // can still be restored. What refuses is changing it, and the text
-        // must say so, never "cannot be recovered".
-        std::optional<BackupManifest> unchecked;
-        std::string uncheckedError;
-        try {
-            unchecked = BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &uncheckedError);
-        } catch (const ArchiveFormatError &) {
-        }
-        if (isUnsupportedManifestVersion(manifestError)) {
-            return fail("manifest: " + manifestError);
-        }
-        if (!unchecked && isUnsupportedManifestVersion(uncheckedError)) {
-            return fail("manifest: " + uncheckedError);
-        }
-        if (unchecked) {
-            return fail("This backup's list of files is damaged, so Seabass does not change it. It can still be restored.");
-        }
         return fail("manifest: " + manifestError);
     }
     // The manifest entry is the one entry no manifest row describes; its

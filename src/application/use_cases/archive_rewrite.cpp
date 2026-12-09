@@ -56,39 +56,66 @@ bool OpenedForRewrite::open(const fs::path &archivePath, bool recover, const cha
     }
     std::optional<std::size_t> manifestIndex = reader->findEntry(infrastructure::stick_backup::ManifestEntryName);
     std::string manifestError;
+    bool manifestOk = false;
     if (manifestIndex) {
-        try {
-            manifest = infrastructure::stick_backup::BackupManifest::parse(reader->readEntryToString(*manifestIndex),
-                                                                           &manifestError);
-        } catch (const infrastructure::stick_backup::ArchiveFormatError &e) {
-            // An entry that cannot be read is a damaged manifest, the same
-            // as one that does not parse.
-            manifestError = e.what();
+        infrastructure::stick_backup::BackupManifest parsed;
+        switch (checkBackupManifest(*reader, *manifestIndex, parsed, manifestError)) {
+        case ManifestOpen::Ok:
+            manifest = std::move(parsed);
+            manifestOk = true;
+            break;
+        case ManifestOpen::NewerVersion:
+            error = std::string(infrastructure::stick_backup::NewerSeabassBackupMessage);
+            return false;
+        case ManifestOpen::Damaged:
+            error = std::string(infrastructure::stick_backup::DamagedManifestRefusal);
+            return false;
+        case ManifestOpen::Unreadable:
+            break;
         }
     }
-    if (!manifest) {
-        // A wrong CRC in the manifest does not mean the music is gone: read
-        // it unchecked, and when the damaged text still parses the backup
-        // can still be restored. What refuses is rewriting it, and the text
-        // must say so, never "cannot be recovered".
-        std::optional<infrastructure::stick_backup::BackupManifest> unchecked;
-        std::string uncheckedError;
-        try {
-            unchecked = infrastructure::stick_backup::BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex),
-                                                                             &uncheckedError);
-        } catch (const infrastructure::stick_backup::ArchiveFormatError &) {
-        }
-        if (infrastructure::stick_backup::isUnsupportedManifestVersion(manifestError)
-            || (!unchecked && infrastructure::stick_backup::isUnsupportedManifestVersion(uncheckedError))) {
-            error = std::string(infrastructure::stick_backup::NewerSeabassBackupMessage);
-        } else if (unchecked) {
-            error = "This backup's list of files is damaged, so Seabass does not change it. It can still be restored.";
-        } else {
-            error = "the backup archive's manifest is missing or damaged: " + manifestError;
-        }
+    if (!manifestOk) {
+        error = "the backup archive's manifest is missing or damaged: " + manifestError;
         return false;
     }
     return true;
+}
+
+ManifestOpen checkBackupManifest(const infrastructure::stick_backup::Zip64Reader &reader, std::size_t manifestIndex,
+                                 infrastructure::stick_backup::BackupManifest &manifest, std::string &error)
+{
+    using infrastructure::stick_backup::ArchiveFormatError;
+    using infrastructure::stick_backup::BackupManifest;
+    std::optional<BackupManifest> parsed;
+    try {
+        parsed = BackupManifest::parse(reader.readEntryToString(manifestIndex), &error);
+    } catch (const ArchiveFormatError &e) {
+        // An entry that cannot be read is a damaged manifest, the same
+        // as one that does not parse.
+        error = e.what();
+    }
+    if (parsed) {
+        manifest = *parsed;
+        return ManifestOpen::Ok;
+    }
+    // A wrong CRC in the manifest does not mean the music is gone: read
+    // it unchecked, and when the damaged text still parses the backup
+    // can still be restored. What refuses is rewriting it, and the text
+    // must say so, never "cannot be recovered".
+    std::optional<BackupManifest> unchecked;
+    std::string uncheckedError;
+    try {
+        unchecked = BackupManifest::parse(reader.readEntryToStringUnchecked(manifestIndex), &uncheckedError);
+    } catch (const ArchiveFormatError &) {
+    }
+    if (infrastructure::stick_backup::isUnsupportedManifestVersion(error)
+        || (!unchecked && infrastructure::stick_backup::isUnsupportedManifestVersion(uncheckedError))) {
+        return ManifestOpen::NewerVersion;
+    }
+    if (unchecked) {
+        return ManifestOpen::Damaged;
+    }
+    return ManifestOpen::Unreadable;
 }
 
 bool replaceArchive(const fs::path &tempPath, const fs::path &archivePath, std::string &error)

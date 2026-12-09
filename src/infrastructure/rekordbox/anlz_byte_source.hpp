@@ -39,7 +39,13 @@ public:
     // yet), and every caller treats it as "no cues"/"no waveform" rather
     // than an error, which is what the old "ifstream did not open" check
     // did too.
-    virtual std::optional<std::string> read(const std::string &relativePath) = 0;
+    //
+    // `damaged`, when not null, is set when the file is there but its
+    // bytes could not be read (a broken archive entry): that is damage,
+    // not a missing file, and a caller that cares (the cue reader, whose
+    // hot cues live in the .DAT) reports it as damaged instead of as
+    // "never analysed".
+    virtual std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) = 0;
 
     // One section of the file, whole (its 12-byte header, its own header
     // and its body), by its four-character tag ("PWV6"): the first one
@@ -61,7 +67,7 @@ class FilesystemAnlzSource : public AnlzByteSource
 {
 public:
     explicit FilesystemAnlzSource(std::string pioneerRoot);
-    std::optional<std::string> read(const std::string &relativePath) override;
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override;
     std::optional<std::string> readSection(const std::string &relativePath, const std::string &fourcc) override;
 
 private:

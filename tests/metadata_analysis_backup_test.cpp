@@ -404,7 +404,7 @@ public:
         : m_analysis(analysis), m_analyzePath(std::move(analyzePath))
     {
     }
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         for (const auto &[extension, bytes] : m_analysis.anlzFiles) {
             if (infrastructure::rekordbox::anlzSiblingRelativePath(m_analyzePath, "." + extension) == relativePath) {

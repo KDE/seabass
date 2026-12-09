@@ -55,7 +55,7 @@ public:
     std::map<std::string, std::string> files;
     std::vector<std::string> asked;
 
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         asked.push_back(relativePath);
         auto it = files.find(relativePath);

@@ -123,7 +123,7 @@ std::string extWithPaddedComment()
 class OneExtSource : public rekordbox::AnlzByteSource
 {
 public:
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         if (relativePath.size() > 4 && relativePath.compare(relativePath.size() - 4, 4, ".EXT") == 0) {
             return extWithPaddedComment();

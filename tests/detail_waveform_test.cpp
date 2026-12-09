@@ -76,7 +76,7 @@ class MemorySource : public rb::AnlzByteSource
 {
 public:
     std::map<std::string, std::string> files;
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         const auto it = files.find(relativePath);
         if (it == files.end()) {

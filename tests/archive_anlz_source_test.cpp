@@ -160,13 +160,16 @@ int main(int argc, char **argv)
     }
 
     // A track whose analysis file is not in the backup reads as "no
-    // cues", exactly as a missing file off a real stick does.
+    // cues", exactly as a missing file off a real stick does -- and a
+    // missing file is not damage.
     {
         const fs::path archivePath = scratch / "store.zip";
         auto archiveFile = std::make_shared<PosixArchiveFile>(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
         auto reader = std::make_shared<const Zip64Reader>(Zip64Reader::open(*archiveFile));
         ArchiveAnlzSource source(reader, "PIONEER/");
-        assert(!source.read("USBANLZ/NOPE/00000000/ANLZ0000.EXT").has_value());
+        bool damaged = false;
+        assert(!source.read("USBANLZ/NOPE/00000000/ANLZ0000.EXT", &damaged).has_value());
+        assert(!damaged && "a missing entry is not damage");
         std::cout << "case 3 (analysis file absent from the backup) OK\n";
     }
 
@@ -179,6 +182,78 @@ int main(int argc, char **argv)
         // Already relative, or oddly rooted: left alone rather than mangled.
         assert(anlzRelativePath("USBANLZ/X/Y/ANLZ0000.DAT", false) == "USBANLZ/X/Y/ANLZ0000.DAT");
         std::cout << "case 4 (relative path forms) OK\n";
+    }
+
+    // An analysis entry that is there but will not inflate (one changed
+    // byte in its deflated data) is damage, not a missing file: read()
+    // says so through its flag, and the cue reader reports the track's
+    // cues as damaged -- the hot cues 1-3 live only in the .DAT's legacy
+    // list, so an unreadable .DAT must not vanish as "never analysed".
+    {
+        // The .DAT of a track the library really references (the archive
+        // holds every file under rekordbox/, not only the referenced ones).
+        std::string analyzePath;
+        {
+            KaitaiRekordboxReader probe(seabass::pathToUtf8(fixture));
+            for (const auto &t : probe.readAll()) {
+                if (!t.analysisFile.empty()) {
+                    analyzePath = t.analysisFile;
+                    break;
+                }
+            }
+        }
+        assert(!analyzePath.empty());
+        const std::string rel = anlzRelativePath(analyzePath, /*wantExt=*/false);
+        const std::string datEntry = "PIONEER/" + rel;
+
+        const fs::path archivePath = scratch / "deflate.zip";
+        std::size_t datIndex = 0;
+        bool datFound = false;
+        {
+            PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+            Zip64Reader reader = Zip64Reader::open(file);
+            for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+                if (reader.entries()[i].name == datEntry) {
+                    datIndex = i;
+                    datFound = true;
+                    break;
+                }
+            }
+            assert(datFound && "the track's .DAT is in the archive");
+            std::string bytes = readWholeFile(archivePath);
+            // The first byte of a deflate stream holds its block type:
+            // flipped, inflate fails at once instead of decoding to
+            // something else.
+            const std::size_t at = static_cast<std::size_t>(reader.dataOffset(datIndex));
+            bytes[at] = static_cast<char>(static_cast<unsigned char>(bytes[at]) ^ 0xFF);
+            std::ofstream out(archivePath, std::ios::binary | std::ios::trunc);
+            out << bytes;
+        }
+
+        auto archiveFile = std::make_shared<PosixArchiveFile>(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+        auto reader = std::make_shared<const Zip64Reader>(Zip64Reader::open(*archiveFile));
+        auto source = std::make_shared<ArchiveAnlzSource>(reader, "PIONEER/");
+        bool damaged = false;
+        assert(!source->read(rel, &damaged).has_value());
+        assert(damaged && "an entry that is there but will not inflate is damage, not missing");
+
+        bool cuesDamaged = false;
+        const auto cues = seabass::infrastructure::rekordbox::readAnalysisFileCues(*source, analyzePath, nullptr,
+                                                                                    &cuesDamaged);
+        (void)cues;
+        assert(cuesDamaged && "the unreadable .DAT reports the track's cues as damaged");
+
+        KaitaiRekordboxReader fromArchive(seabass::pathToUtf8(fixture), source);
+        bool found = false;
+        for (const auto &track : fromArchive.readAll()) {
+            if (anlzRelativePath(track.analysisFile, /*wantExt=*/false) == rel) {
+                found = true;
+                assert(track.cuesDamaged);
+                assert(!track.cueFileMissing && "damage is not reported as a missing analysis file");
+            }
+        }
+        assert(found);
+        std::cout << "case 5 (an unreadable .DAT entry is damage, not a missing file) OK\n";
     }
 
     fs::remove_all(scratch);

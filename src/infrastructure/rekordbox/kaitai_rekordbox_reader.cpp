@@ -360,11 +360,18 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
                                                                  bool *cuesDamaged)
 {
     using CueListsCheck = domain::Track::CueListsCheck;
-    auto bytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/true));
+    // Set by the source when a file is there but its bytes will not read:
+    // damage, not a missing file, so the cues it holds are reported as
+    // possibly missing rather than as never analysed.
+    bool damaged = false;
+    auto bytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/true), &damaged);
     // A pulled stick leaves files of 0 bytes: no file, and none to write to.
     if (!bytes || bytes->empty()) {
         if (cueLists) {
             *cueLists = CueListsCheck::Unreadable;
+        }
+        if (cuesDamaged) {
+            *cuesDamaged = damaged;
         }
         return std::nullopt;
     }
@@ -372,7 +379,7 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
     // save writes that list back from what was read here. It is the small
     // one of the pair (8 KB against 167 KB on a real track), and a missing
     // one just yields nothing.
-    auto datBytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/false));
+    auto datBytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/false), &damaged);
     if (cueLists) {
         // The cue list audit's own comparison, of the bytes in hand. A
         // file missing or not an analysis file is unreadable there too.
@@ -403,7 +410,7 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
         bool legacyUnread = false;
         auto cues = readCues(*bytes, datBytes ? *datBytes : std::string(), legacyUnread);
         if (cuesDamaged) {
-            *cuesDamaged = legacyUnread;
+            *cuesDamaged = legacyUnread || damaged;
         } else if (legacyUnread) {
             throw std::runtime_error("a legacy cue list could not be read");
         }
@@ -866,7 +873,9 @@ void KaitaiRekordboxReader::readAnalysis(std::vector<domain::Track> &tracks, app
             try {
                 if (auto cues = readAnalysisFileCues(*m_anlzSource, analyzePath, &track.cueLists, &track.cuesDamaged)) {
                     track.cues = std::move(*cues);
-                } else {
+                } else if (!track.cuesDamaged) {
+                    // Damaged is not missing: an analysis file that is
+                    // there but unreadable is not "nothing analysed it".
                     track.cueFileMissing = true;
                 }
             } catch (const AnalysisFileUnreadable &e) {

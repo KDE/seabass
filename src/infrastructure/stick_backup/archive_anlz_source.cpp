@@ -19,7 +19,7 @@ ArchiveAnlzSource::ArchiveAnlzSource(std::shared_ptr<const Zip64Reader> reader, 
 {
 }
 
-std::optional<std::string> ArchiveAnlzSource::read(const std::string &relativePath)
+std::optional<std::string> ArchiveAnlzSource::read(const std::string &relativePath, bool *damaged)
 {
     if (!m_reader) {
         return std::nullopt;
@@ -48,9 +48,13 @@ std::optional<std::string> ArchiveAnlzSource::read(const std::string &relativePa
         // parser, which reports damage itself.
         return m_reader->readEntryToStringUnchecked(*index);
     } catch (const ArchiveFormatError &) {
-        // An entry that will not even inflate reads the same way as a
-        // missing one: "no cues", never a crash of the scan or waveform
-        // lookup that asked.
+        // An entry that is there but will not even inflate is damage,
+        // not a missing file: the cues it holds (hot cues 1-3 live in the
+        // .DAT) are not "never analysed", and the caller says so instead
+        // of reporting the track as one without an analysis file.
+        if (damaged != nullptr) {
+            *damaged = true;
+        }
         return std::nullopt;
     }
 }

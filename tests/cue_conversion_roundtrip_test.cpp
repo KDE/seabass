@@ -257,7 +257,7 @@ class OneExtSource : public AnlzByteSource
 {
 public:
     explicit OneExtSource(std::string extBytes) : m_ext(std::move(extBytes)) {}
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         if (relativePath.size() >= 4 && relativePath.compare(relativePath.size() - 4, 4, ".EXT") == 0) {
             return m_ext;

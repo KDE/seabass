@@ -136,6 +136,13 @@ inline bool isUnsupportedManifestVersion(std::string_view parseError)
 inline constexpr std::string_view NewerSeabassBackupMessage =
     "This backup was made by a newer Seabass. Update Seabass to use it.";
 
+// What a writer says when the manifest's CRC is wrong but its text still
+// parses unchecked: all the music is still in there, so the backup can
+// still be restored -- what refuses is changing it, never "cannot be
+// recovered".
+inline constexpr std::string_view DamagedManifestRefusal =
+    "This backup's list of files is damaged, so Seabass does not change it. It can still be restored.";
+
 // The archive's own index of what it holds, written as the last entry
 // before the central directory on every update. It is the integrity
 // layer ZIP lacks: the central directory has no checksum of its own, so

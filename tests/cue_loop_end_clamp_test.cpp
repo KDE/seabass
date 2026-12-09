@@ -92,7 +92,7 @@ class MapSource : public rekordbox::AnlzByteSource
 {
 public:
     std::map<std::string, std::string> files;
-    std::optional<std::string> read(const std::string &relativePath) override
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         const auto found = files.find(relativePath);
         return found == files.end() ? std::nullopt : std::optional<std::string>(found->second);

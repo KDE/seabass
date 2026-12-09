@@ -34,11 +34,13 @@
 #include "application/use_cases/open_stick_backup.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "application/use_cases/vacuum_stick_backup.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/stick_backup/archive_anlz_source.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
+#include "infrastructure/stick_backup/archive_recovery.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -176,8 +178,12 @@ std::string cueDigestOfRoot(const fs::path &pioneerRoot)
 // A hand-written archive of the whole fixture PIONEER folder, every entry
 // STORED, so a single changed byte in any of them is a pure CRC mismatch
 // (a deflated entry would mostly fail in inflate first, proving nothing
-// about the CRC).
-void writeStoredArchiveOf(const fs::path &archivePath, const fs::path &pioneerRoot)
+// about the CRC). `manifestText` overrides the manifest's bytes and
+// `manifestEntryName` its entry name, so a test can build an archive
+// without a manifest entry or with one a newer Seabass wrote.
+void writeStoredArchiveOf(const fs::path &archivePath, const fs::path &pioneerRoot,
+                          const std::string &manifestText = std::string(),
+                          std::string manifestEntryName = std::string(ManifestEntryName))
 {
     PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadWrite);
     Zip64Writer writer(file, {});
@@ -192,12 +198,34 @@ void writeStoredArchiveOf(const fs::path &archivePath, const fs::path &pioneerRo
         sink.write(zip::bytesOf(std::string_view(content)));
         sink.finish();
     }
-    BackupManifest manifest;
-    manifest.stickIdentifier = "uuid-open-test";
-    manifest.stickLabel = "TOURSTICK";
-    manifest.status = BackupStatus::Complete;
-    manifest.createdAtUnix = 1'757'000'000;
-    writer.finish(manifest.serialize(), std::string(ManifestEntryName), 1);
+    std::string text = manifestText;
+    if (text.empty()) {
+        BackupManifest manifest;
+        manifest.stickIdentifier = "uuid-open-test";
+        manifest.stickLabel = "TOURSTICK";
+        manifest.status = BackupStatus::Complete;
+        manifest.createdAtUnix = 1'757'000'000;
+        text = manifest.serialize();
+    }
+    writer.finish(text, std::move(manifestEntryName), 1);
+}
+
+// The manifest's own text with the format version in its header replaced
+// by one this Seabass does not know, and the #sha256 trailer recomputed
+// over the new body, so a parse reaches the version check and fails there
+// with "unsupported manifest version" -- the signature of a newer Seabass.
+std::string withManifestVersion(const std::string &manifestText, const std::string &version)
+{
+    const std::size_t trailerNewline = manifestText.rfind('\n', manifestText.size() - 2);
+    assert(trailerNewline != std::string::npos);
+    const std::string body = manifestText.substr(0, trailerNewline + 1);
+    const std::size_t firstTab = body.find('\t');
+    const std::size_t secondTab = body.find('\t', firstTab + 1);
+    assert(firstTab != std::string::npos && secondTab != std::string::npos);
+    std::string out = body.substr(0, firstTab + 1) + version + body.substr(secondTab);
+    out += "#sha256\t" + seabass::infrastructure::hashing::toHex(seabass::infrastructure::hashing::Sha256::of(out));
+    out += '\n';
+    return out;
 }
 
 }  // namespace
@@ -229,10 +257,11 @@ int main(int argc, char **argv)
     assert(made.status == seabass::application::BackupOutcomeStatus::Complete);
     const std::string pristine = readFile(zipPath);
 
-    PosixArchiveFile pristineFile(zipPath, PosixArchiveFile::OpenMode::ReadOnly);
-    Zip64Reader pristineReader = Zip64Reader::open(pristineFile);
-    const std::size_t manifestIndex = *pristineReader.findEntry(ManifestEntryName);
-    assert(pristineReader.entries()[manifestIndex].method == zip::MethodStore && "the manifest is STORED");
+    auto pristineFile = std::make_unique<PosixArchiveFile>(zipPath, PosixArchiveFile::OpenMode::ReadOnly);
+    auto pristineReader = std::make_unique<Zip64Reader>(Zip64Reader::open(*pristineFile));
+    const std::size_t manifestIndex = *pristineReader->findEntry(ManifestEntryName);
+    assert(pristineReader->entries()[manifestIndex].method == zip::MethodStore && "the manifest is STORED");
+    const std::string pristineManifestText = pristineReader->readEntryToString(manifestIndex);
 
     const fs::path damagedDir = scratch / "damaged";
     fs::create_directories(damagedDir);
@@ -241,7 +270,7 @@ int main(int argc, char **argv)
     //
     // One byte of the central directory's CRC field changed: the checked
     // read throws, the unchecked one returns the intact text, which parses.
-    const std::string crcDamaged = withCentralCrcByteFlipped(pristine, pristineReader, manifestIndex);
+    const std::string crcDamaged = withCentralCrcByteFlipped(pristine, *pristineReader, manifestIndex);
     const fs::path crcDamagedPath = damagedDir / "crc.zip";
     writeFile(crcDamagedPath, crcDamaged);
     {
@@ -288,7 +317,7 @@ int main(int argc, char **argv)
         assert(summary.writeErrors.empty() && summary.rejected.empty());
         // Every file the backup holds (the stick's -shm sidecar is excluded
         // from backups on purpose, so count the manifest's file rows).
-        const auto manifest = *BackupManifest::parse(pristineReader.readEntryToString(manifestIndex));
+        const auto manifest = *BackupManifest::parse(pristineReader->readEntryToString(manifestIndex));
         std::size_t manifestFiles = 0;
         for (const ManifestRow &row : manifest.rows) {
             if (row.kind != ManifestRow::Kind::Directory) {
@@ -359,12 +388,11 @@ int main(int argc, char **argv)
         assert(!verifyArchiveTail(file, 0, &verifyError));
         assert(verifyError.find("cannot be recovered") == std::string::npos);
         // With the entry loop starting past the manifest (as recovery's call
-        // does for carried entries), the manifest branch itself runs: the
-        // checked read throws, the unchecked parse succeeds, and the text is
-        // the soft one.
-        const std::uint64_t pastManifest = pristineReader.entries()[manifestIndex].localHeaderOffset + 1;
-        assert(!verifyArchiveTail(file, pastManifest, &verifyError));
-        assert(verifyError == SoftRefusal);
+        // does when the journal's preLength is the whole file), the manifest
+        // branch itself runs: it reads the manifest unchecked, so a wrong CRC
+        // whose text still parses verifies, as on a plain open.
+        const std::uint64_t pastManifest = pristineReader->entries()[manifestIndex].localHeaderOffset + 1;
+        assert(verifyArchiveTail(file, pastManifest, &verifyError));
 
         assert(readFile(crcDamagedPath) == crcDamaged && "every refusal left the archive byte-identical");
         std::cout << "case 5 (update, compact, vacuum refuse with the new text; archive byte-identical) OK\n";
@@ -376,7 +404,7 @@ int main(int argc, char **argv)
     // unchecked (the #sha256 trailer covers the body), so the refusal keeps
     // today's wording.
     {
-        const std::string dataDamaged = withDataByteFlipped(pristine, pristineReader, manifestIndex, 10);
+        const std::string dataDamaged = withDataByteFlipped(pristine, *pristineReader, manifestIndex, 10);
         const fs::path dataDamagedPath = damagedDir / "data.zip";
         writeFile(dataDamagedPath, dataDamaged);
         PosixArchiveFile file(dataDamagedPath, PosixArchiveFile::OpenMode::ReadOnly);
@@ -471,6 +499,116 @@ int main(int argc, char **argv)
         assert(digestsEqual(digestOf(fromArchive), expectedDigest) && "the damaged waveform cost no cue");
         std::cout << "case 8 (one changed byte in a waveform: cues still there) OK\n";
     }
+
+    // ---- A zip without a manifest entry: the missing-manifest error, no throw ----
+    {
+        const fs::path noManifest = scratch / "no-manifest.zip";
+        writeStoredArchiveOf(noManifest, fixturePioneer, std::string(), "NOT-THE-MANIFEST.txt");
+        const std::string before = readFile(noManifest);
+        constexpr const char *missingText = "the backup archive's manifest is missing or damaged";
+        bool threw = false;
+        try {
+            const auto compactPre = CompactStickBackup::preflight(noManifest);
+            assert(compactPre.error.find(missingText) != std::string::npos);
+            seabass::application::CompactStickBackupOptions compactOptions;
+            compactOptions.archivePath = noManifest;
+            const auto compactOut = CompactStickBackup::execute(compactOptions);
+            assert(compactOut.status == seabass::application::CompactionOutcome::Status::Failed);
+            assert(compactOut.message.find(missingText) != std::string::npos);
+            const auto vacuumPre = VacuumStickBackup::preflight(noManifest);
+            assert(vacuumPre.error.find(missingText) != std::string::npos);
+            seabass::application::VacuumStickBackupOptions vacuumOptions;
+            vacuumOptions.archivePath = noManifest;
+            const auto vacuumOut = VacuumStickBackup::execute(vacuumOptions);
+            assert(vacuumOut.status == seabass::application::VacuumOutcome::Status::Failed);
+            assert(vacuumOut.message.find(missingText) != std::string::npos);
+        } catch (const std::exception &e) {
+            threw = true;
+            std::cerr << "a call threw on a zip without a manifest entry: " << e.what() << "\n";
+        }
+        assert(!threw && "no call throws: the empty manifest index is never dereferenced");
+        assert(readFile(noManifest) == before && "the four calls left the file byte-identical");
+        std::cout << "case 9 (no manifest entry: compact and vacuum preflight and execute return the missing-manifest error) OK\n";
+    }
+
+    // ---- A journal whose preLength is the whole file, wrong-CRC manifest: ConfirmedComplete ----
+    {
+        // crcDamagedPath still carries the manifest whose central-directory
+        // CRC is wrong but whose text parses.
+        JournalRecord record;
+        record.preLength = fs::file_size(crcDamagedPath);
+        {
+            PosixArchiveFile archive(crcDamagedPath, PosixArchiveFile::OpenMode::ReadOnly);
+            const auto reader = Zip64Reader::open(archive);
+            record.preEocdOffset = reader.layout().endOfCentralDirectoryOffset;
+        }
+        const fs::path journalPath = journal::journalPathFor(crcDamagedPath);
+        {
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, record);
+        }
+        const std::string before = readFile(crcDamagedPath);
+        RecoveryOutcome outcome;
+        {
+            PosixArchiveFile archive(crcDamagedPath, PosixArchiveFile::OpenMode::ReadWrite);
+            PosixArchiveFile journalFile(journalPath, PosixArchiveFile::OpenMode::ReadWrite);
+            outcome = recoverOnOpen(archive, journalFile);
+        }
+        assert(outcome.action == RecoveryOutcome::Action::ConfirmedComplete);
+        assert(readFile(crcDamagedPath) == before && "the archive is byte-identical afterwards");
+        std::cout << "case 10 (journal with preLength == file size and a wrong-CRC manifest: ConfirmedComplete) OK\n";
+    }
+
+    // ---- A newer Seabass's manifest with a wrong CRC keeps its own message ----
+    {
+        const fs::path newerPath = damagedDir / "newer.zip";
+        writeStoredArchiveOf(newerPath, fixturePioneer, withManifestVersion(pristineManifestText, "99"));
+        {
+            PosixArchiveFile file(newerPath, PosixArchiveFile::OpenMode::ReadOnly);
+            Zip64Reader reader = Zip64Reader::open(file);
+            const auto idx = *reader.findEntry(ManifestEntryName);
+            writeFile(newerPath, withCentralCrcByteFlipped(readFile(newerPath), reader, idx));
+        }
+        const std::string before = readFile(newerPath);
+        bool threw = false;
+        try {
+            const auto description = RestoreStickBackup::describe(newerPath);
+            assert(!description.error.empty() && description.newerVersion);
+
+            const auto compactPre = CompactStickBackup::preflight(newerPath);
+            assert(compactPre.error.find(NewerSeabassBackupMessage) != std::string::npos);
+            seabass::application::CompactStickBackupOptions compactOptions;
+            compactOptions.archivePath = newerPath;
+            const auto compactOut = CompactStickBackup::execute(compactOptions);
+            assert(compactOut.status == seabass::application::CompactionOutcome::Status::Failed);
+            assert(compactOut.message.find(NewerSeabassBackupMessage) != std::string::npos);
+            const auto vacuumPre = VacuumStickBackup::preflight(newerPath);
+            assert(vacuumPre.error.find(NewerSeabassBackupMessage) != std::string::npos);
+            seabass::application::VacuumStickBackupOptions vacuumOptions;
+            vacuumOptions.archivePath = newerPath;
+            const auto vacuumOut = VacuumStickBackup::execute(vacuumOptions);
+            assert(vacuumOut.status == seabass::application::VacuumOutcome::Status::Failed);
+            assert(vacuumOut.message.find(NewerSeabassBackupMessage) != std::string::npos);
+
+            const auto damagedOptions = backupOptionsFor(stick, newerPath);
+            const auto preview = BackupStick::preview(damagedOptions);
+            assert(preview.error.find(NewerSeabassBackupMessage) != std::string::npos);
+            const auto outcome = BackupStick::execute(damagedOptions);
+            assert(outcome.status == seabass::application::BackupOutcomeStatus::Failed);
+            assert(outcome.message.find(NewerSeabassBackupMessage) != std::string::npos);
+        } catch (const std::exception &e) {
+            threw = true;
+            std::cerr << "a call threw on the newer-version archive: " << e.what() << "\n";
+        }
+        assert(!threw);
+        assert(readFile(newerPath) == before && "every refusal left the file byte-identical");
+        std::cout << "case 11 (a newer Seabass's manifest with a wrong CRC keeps its own message) OK\n";
+    }
+
+    // Windows cannot delete open files: close every archive reader before
+    // the cleanup (the reader must go before the file it points at).
+    pristineReader.reset();
+    pristineFile.reset();
 
     fs::remove_all(scratch);
     std::cout << "backup_damaged_manifest_test: all cases passed\n";

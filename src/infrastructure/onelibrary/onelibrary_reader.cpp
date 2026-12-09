@@ -129,10 +129,11 @@ void OneLibraryReader::readAnalysis(std::vector<Track> &tracks, application::Pro
             try {
                 auto cues = rekordbox::readAnalysisFileCues(*source, track.analysisFile, &track.cueLists,
                                                             &track.cuesDamaged);
-                if (!cues) {
+                if (!cues && !track.cuesDamaged) {
                     track.cueFileMissing = true;
                     // Said, not passed over: the row names a file that is
-                    // not there, so no player has its cues either.
+                    // not there, so no player has its cues either. A file
+                    // that is there but unreadable is damage, not missing.
                     m_progress->warn("content_id=" + track.sourceId + ": analysis file " + track.analysisFile
                                      + " is not on the stick, so the track has no cues a player reads");
                 }
