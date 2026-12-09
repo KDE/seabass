@@ -7,6 +7,7 @@
 #include "infrastructure/paths/file_times.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <mutex>
@@ -61,32 +62,59 @@ QString audioNotFoundMessage(const QString &filePath)
     return QStringLiteral("audio file not found: ") + filePath;
 }
 
-// Whether the app's own decoder gets any audio out of `file` (#226). The
-// player cannot tell: Qt's FFmpeg player loads an MP3 of a tag plus zeros,
-// zeros as .flac, AND a playable FLAC whose STREAMINFO states no length (a
-// piped encoder's) all with a length of 0, no error and hasAudio(). The
-// first two decode nothing, the third decodes. A build that cannot decode
-// says yes: the player's own error is then what refuses.
-bool decodesAnyAudio(const std::filesystem::path &file)
+// For tests: the extract worker's decode check answers "could not check",
+// as an error or the decoder stall timeout in the decoder would.
+std::atomic<bool> g_forceExtractCheckCouldNotCheck{false};
+
+// Whether this build has a decoder that can check an extract at all: the
+// one on FFmpeg's libraries, or Qt Multimedia's (#226).
+bool extractCheckAvailable()
 {
 #ifdef SEABASS_HAVE_QT_AUDIO
-    if (!infrastructure::audio::analysisDecodingAvailable()) {
-        return true;
+    return infrastructure::audio::analysisDecodingAvailable();
+#else
+    return false;
+#endif
+}
+
+// What the app's own decoder gets out of `file` (#226), three-way. The
+// player cannot tell the first two apart from the third: Qt's FFmpeg player
+// loads an MP3 of a tag plus zeros, zeros as .flac, AND a playable FLAC
+// whose STREAMINFO states no length (a piped encoder's) all with a length
+// of 0, no error and hasAudio(). The first two decode nothing, the third
+// decodes. An error in the decoder -- the stall timeout among them -- is
+// "could not check", not "nothing decodes". A build that cannot decode at
+// all counts "could not check" as "decodes": the player's own error is
+// then what refuses, and where that build has no error either the track
+// plays silent, with only the warning.
+ExtractDecode extractDecodes(const std::filesystem::path &file)
+{
+#ifdef SEABASS_HAVE_QT_AUDIO
+    if (!extractCheckAvailable()) {
+        return ExtractDecode::Decodes;
+    }
+    if (g_forceExtractCheckCouldNotCheck.load()) {
+        return ExtractDecode::CouldNotCheck;
     }
     try {
         const std::unique_ptr<domain::PcmSource> source =
             infrastructure::audio::openAnalysisPcmSource(pathToUtf8(file));
-        if (!source || source->sampleRate() <= 0) {
-            return false;
+        if (!source) {
+            return ExtractDecode::CouldNotCheck;
         }
         std::vector<float> samples(4096);
-        return source->read(samples) > 0;
+        const std::size_t read = source->read(samples);
+        if (!source->error().empty() || source->sampleRate() <= 0) {
+            return ExtractDecode::CouldNotCheck;
+        }
+        return read > 0 ? ExtractDecode::Decodes
+                        : ExtractDecode::NothingDecodes;
     } catch (const std::exception &) {
-        return false;
+        return ExtractDecode::CouldNotCheck;
     }
 #else
     (void)file;
-    return true;
+    return ExtractDecode::Decodes;
 #endif
 }
 
@@ -190,8 +218,9 @@ QVariantList toVariantList(const std::vector<domain::WaveformColumn> &points)
 struct PlaybackController::LandedExtract
 {
     infrastructure::local::BrowsedBackupExtract extract;
-    // Damaged, and the app's own decoder found no audio in it at all.
-    bool nothingDecodes = false;
+    // Damaged, and what the app's own decoder found in it (only checked
+    // for damaged ones).
+    ExtractDecode decode = ExtractDecode::Decodes;
 };
 
 PlaybackController::PlaybackController(QObject *parent) : QObject(parent) {}
@@ -237,8 +266,10 @@ void PlaybackController::dropExtractedAudioFile()
     }
     m_playableFilePath.clear();
     // The extract that was loaded is gone: so is the fact that it was
-    // damaged (the warning went with the track change or stop).
+    // damaged, and what its check found (the warning went with the track
+    // change or stop).
     m_loadedExtractDamaged = false;
+    m_loadedExtractDecode = ExtractDecode::Decodes;
     m_extractRefused = false;
 }
 
@@ -280,7 +311,7 @@ void PlaybackController::startAudioExtract(const infrastructure::local::BrowsedB
             // queue on: decoded here first, off the GUI thread. An
             // intact one is not decoded (#226).
             if (landed.extract.damaged && !cancel.cancelled()) {
-                landed.nothingDecodes = !decodesAnyAudio(landed.extract.file);
+                landed.decode = extractDecodes(landed.extract.file);
             }
             return landed;
         },
@@ -296,9 +327,10 @@ void PlaybackController::startAudioExtract(const infrastructure::local::BrowsedB
              // The fact about the file that is loaded, kept until the
              // extract is dropped, apart from the warning (#226).
              m_loadedExtractDamaged = extract.damaged;
+             m_loadedExtractDecode = landed.decode;
              m_playableFilePath = QString::fromStdString(pathToUtf8(extract.file));
              m_extractedAudioFile = std::move(extract.file);
-             if (landed.nothingDecodes) {
+             if (landed.decode == ExtractDecode::NothingDecodes) {
                  // Nothing playable in it: refused, not played. The
                  // extract stays this track's until it is dropped, so the
                  // popup's decode of it is still not kept (#226).
@@ -416,10 +448,14 @@ QMediaPlayer *PlaybackController::player()
             markDurationKnown();
         }
         // Nothing playable in the loaded file: a damaged extract is
-        // refused then, not only warned about. A length of 0 alone is not
-        // that: a FLAC without total_samples loads so and plays, and the
-        // extract's worker has already refused one that decodes nothing.
-        if (status == QMediaPlayer::InvalidMedia) {
+        // refused then, not only warned about. A load of one that ended
+        // with a length of 0 while its check could not run is that too; a
+        // length of 0 alone is not: a FLAC without total_samples loads so
+        // and plays, and the extract's worker has already refused one
+        // that decodes nothing (#226).
+        if (status == QMediaPlayer::InvalidMedia
+            || (status == QMediaPlayer::LoadedMedia && m_player->duration() == 0
+                && m_loadedExtractDecode == ExtractDecode::CouldNotCheck)) {
             refuseDamagedExtractIfUnplayable();
         }
     });
@@ -485,13 +521,21 @@ bool PlaybackController::refuseDamagedExtractIfUnplayable()
     // A damaged extract the player finds nothing playable in (length 0,
     // only zero bytes, for example) is refused with the message the track
     // had before a damaged entry was played, instead of only warned about.
-    if (!m_loadedExtractDamaged || !m_player || m_player->duration() > 0) {
+    // A build with no decoder to check the extract with has no such
+    // refusal: the damaged extract then plays silent, with only the
+    // warning, and the queue moves on at its end (#226).
+    if (!extractCheckAvailable() || !m_loadedExtractDamaged || !m_player || m_player->duration() > 0) {
         return false;
     }
     if (!m_extractRefused) {
         refuseDamagedExtract();
     }
     return true;
+}
+
+void PlaybackController::forceExtractCheckCouldNotCheckForTesting(bool force)
+{
+    g_forceExtractCheckCouldNotCheck.store(force);
 }
 
 void PlaybackController::refuseDamagedExtract()

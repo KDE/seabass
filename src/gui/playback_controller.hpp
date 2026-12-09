@@ -50,6 +50,12 @@ class QMediaPlayer;
 namespace seabass::gui
 {
 
+// What the decode check of a browsed backup's extract found in a damaged
+// one (#226): audio decodes, nothing decodes, or the check could not run
+// (an error in the decoder, the stall timeout among them). A build with
+// no decoder to check with counts "could not check" as "decodes".
+enum class ExtractDecode { Decodes, NothingDecodes, CouldNotCheck };
+
 // Plays a single track's audio file (via QMediaPlayer) and exposes its
 // best-effort waveform preview for display, read on demand from whichever
 // format the track came from -- never during a bulk library scan, since
@@ -329,6 +335,10 @@ public:
     // failed, on Windows the decoder still holding the file open): for
     // the tests of the retry.
     Q_INVOKABLE int extractRemovalsPending() const { return static_cast<int>(m_extractRemovalsPending.size()); }
+    // For tests: force the extract worker's decode check of a damaged
+    // extract to "could not check", as an error or the decoder stall
+    // timeout in the decoder would, or clear the forcing.
+    static void forceExtractCheckCouldNotCheckForTesting(bool force);
 
     // A track's cues as a page holds them (on rekordbox's timeline, see
     // playback_timeline.hpp) moved onto the timeline of the beat grid
@@ -571,15 +581,20 @@ private:
     // extract is dropped, so the popup's decode of it is not kept.
     void refuseDamagedExtract();
     // The player's error or InvalidMedia on a damaged extract with no
-    // length: refuses it (refuseDamagedExtract) and returns true, so the
-    // player's own words do not replace the refusal. A damaged extract
-    // that loads with a length of 0 and no error is not refused here: the
-    // extract's worker has already decoded the start of it (an MP3 of a
-    // tag plus zeros decodes nothing, a FLAC without total_samples plays).
+    // length, or a load of one that ended with a length of 0 while the
+    // extract's own check could not run: refuses it (refuseDamagedExtract)
+    // and returns true, so the player's own words do not replace the
+    // refusal. A damaged extract that loads with a length of 0 and no
+    // error is not refused when its check found audio: a FLAC without
+    // total_samples plays (#226).
     bool refuseDamagedExtractIfUnplayable();
-    // The extract as it lands: whether the app's own decoder found no
-    // audio at all in a damaged one (only checked for damaged ones).
+    // The extract as it lands: what the worker's decode check found in a
+    // damaged one (only checked for damaged ones). Goes with the extract.
     struct LandedExtract;
+    // What the check of the loaded extract found, kept until the extract
+    // is dropped: the player's backstop refuses a load that ended with a
+    // length of 0 only where the check could not run.
+    ExtractDecode m_loadedExtractDecode = ExtractDecode::Decodes;
     // The files the running archive extract owns, shared with its worker
     // (infrastructure::local::BrowsedBackupExtractFlight):
     // dropExtractedAudioFile() removes whatever a cancel leaves

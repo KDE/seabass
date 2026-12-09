@@ -1892,6 +1892,24 @@ int main(int argc, char **argv)
         QMetaObject::invokeMethod(mp, "mediaStatusChanged",
                                   Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::InvalidMedia));
         assert(player.errorMessage() == refused);
+        // The same on a playing track: a damaged extract that plays (the
+        // FLAC without a length) is refused when the player reports its
+        // error first and InvalidMedia after, and the player's own words
+        // do not replace the refusal message.
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"),
+                    damagedPath("Contents/no-length.flac"), QStringLiteral("no-length"), QString(), QString(),
+                    QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(player.playing());
+        assert(player.damagedInBackup());
+        QMetaObject::invokeMethod(mp, "errorOccurred", Q_ARG(QMediaPlayer::Error, QMediaPlayer::ResourceError),
+                                  Q_ARG(QString, QStringLiteral("raw backend text")));
+        QMetaObject::invokeMethod(mp, "mediaStatusChanged",
+                                  Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::InvalidMedia));
+        assert(player.errorMessage() == refused);
+        assert(!player.damagedInBackup());
+        player.stop();
     });
 
     // A refused extract stays loaded, still marked damaged until it is
@@ -2038,6 +2056,38 @@ int main(int argc, char **argv)
         assert(player.errorMessage() == refused);
         assert(!player.playing());
         player.stop();
+    });
+
+    // "Could not check" (forced here with the test hook, as an error or the
+    // decoder stall timeout in the decoder would be, not by removing the
+    // decoder): the extract's worker does not refuse the damaged track --
+    // the old refusal does, once the player's load of it has ended with a
+    // length of 0. A tagged-zeros MP3 is refused.
+    runCase("case 46 (could not check: a tagged-zeros MP3 is refused once its load ends with length 0)", [&] {
+        const std::size_t before = extractsInExtractsDir();
+        const QString refused =
+            QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read");
+        PlaybackController::forceExtractCheckCouldNotCheckForTesting(true);
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("tagged-zeros"),
+                    damagedPath("Contents/tagged-zeros.mp3"), QStringLiteral("tagged-zeros"), QString(), QString(),
+                    QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        // The check could not run: the worker did not refuse the track, it
+        // went to the player (without the fix the worker refuses here, and
+        // no player ever gets a source).
+        PlaybackController::forceExtractCheckCouldNotCheckForTesting(false);
+        QMediaPlayer *mp = player.findChild<QMediaPlayer *>();
+        assert(mp);
+        assert(!mp->source().isEmpty());
+        // The load of it ended with a length of 0: refused, with the message
+        // from before a damaged entry was played, no warning.
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(player.errorMessage() == refused);
+        assert(!player.damagedInBackup());
+        assert(waitUntil([&] { return !player.playing(); }, 5000));
+        player.stop();
+        assert(extractsInExtractsDir() == before);
     });
 
     fs::remove_all(scratch);
