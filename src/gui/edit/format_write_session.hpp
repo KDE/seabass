@@ -110,9 +110,6 @@ private:
     std::string m_writeRoot;
     std::string m_label;
     std::uintmax_t m_existingBytes = 0;
-    // The live file's last change when the copy was taken: one since means
-    // something wrote it outside the copy (commit()).
-    std::optional<std::filesystem::file_time_type> m_liveWrittenAt;
     std::optional<infrastructure::ScratchDirGuard> m_scratch;
     // Its databases are never flushed by SQLite; let go before the folder.
     std::optional<infrastructure::ScratchDatabaseFolder> m_scratchDb;

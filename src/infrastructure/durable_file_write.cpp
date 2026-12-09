@@ -515,9 +515,9 @@ struct FileLook
 };
 
 // `attempt`, again while it fails and one of `files` is open. `stillFine`
-// is asked before every try but the first.
+// is asked before every try but the first, `mayTry` before every one.
 bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()> &attempt, bool wait,
-                  const std::function<bool()> &stillFine = {})
+                  const std::function<bool()> &stillFine = {}, const std::function<MayReplace()> &mayTry = {})
 {
     refused = Refused::No;
     OpenFilesWait longer;
@@ -544,7 +544,12 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
                 return false;
             }
         }
-        if (!openForTesting() && watched.mayTry() && attempt()) {
+        const MayReplace may = mayTry ? mayTry() : MayReplace::Yes;
+        if (may == MayReplace::Changed) {
+            refused = Refused::FileChanged;
+            return false;
+        }
+        if (may == MayReplace::Yes && !openForTesting() && watched.mayTry() && attempt()) {
             refused = Refused::No;
             watched.done = true;
             return true;
@@ -575,7 +580,8 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
 
 // Renames `from` over `target`. `from` may be the open one too: a virus
 // scanner looks at a file that has just been written.
-bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen)
+bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen,
+                 const std::function<MayReplace()> &mayReplace)
 {
     const FileLook before = FileLook::at(target);
     return tryWhileOpen(
@@ -586,7 +592,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             return !ec;
         },
         whenOpen != WhenOpen::Fail,
-        [&] { return FileLook::at(target) == before; });
+        [&] { return FileLook::at(target) == before; }, mayReplace);
 }
 
 }  // namespace
@@ -790,7 +796,8 @@ namespace
 
 enum class DirectorySync { Now, Later };
 
-bool writeAtomic(const std::string &path, const std::string &data, DirectorySync directorySync, WhenOpen whenOpen)
+bool writeAtomic(const std::string &path, const std::string &data, DirectorySync directorySync, WhenOpen whenOpen,
+                 const std::function<MayReplace()> &mayReplace = {})
 {
     WorkCounters::instance().noteDurableFileWrite();
     refused = Refused::No;
@@ -808,7 +815,7 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
         return false;
     }
 
-    if (!replaceFile(tempPath, target, whenOpen)) {
+    if (!replaceFile(tempPath, target, whenOpen, mayReplace)) {
         std::error_code ec;
         fs::remove(tempPath, ec);
         return false;
@@ -1040,7 +1047,8 @@ void PendingDirectorySync::coveredBy(const std::string &laterPath)
     }
 }
 
-bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &targetPath, WhenOpen whenOpen)
+bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &targetPath, WhenOpen whenOpen,
+                           const std::function<MayReplace()> &mayReplace)
 {
     // The size first, and it is the whole guard. `buffer << in.rdbuf()`
     // used to be followed by `if (in.bad())`, which cannot fire:
@@ -1083,7 +1091,7 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
     if (bytes.size() != declared) {
         return false;
     }
-    return writeFileDurablyAtomic(targetPath, bytes, whenOpen);
+    return writeAtomic(targetPath, bytes, DirectorySync::Now, whenOpen, mayReplace);
 }
 
 #if defined(_WIN32)

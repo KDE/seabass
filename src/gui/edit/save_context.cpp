@@ -11,6 +11,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/stick_catalog_stamps.hpp"
 #include <algorithm>
 #include <system_error>
 #include <thread>
@@ -953,6 +954,14 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
             error = QStringLiteral("could not tell whether %1 is there").arg(pathToQString(atFrom ? to : from));
         } else if (atFrom && !atTo) {
             continue;  // never moved
+        } else if (!atFrom && !atTo && settled() && !fs::exists(from, fromEc) && !fs::exists(to, toEc) && !fromEc
+                   && !toEc) {
+            // In neither place, with the stick there: somebody removed it,
+            // and no Undo could move it either.
+            if (hasStick()) {
+                log().record("save: nothing to move back to " + it->from + ": it is gone, and so is " + it->to);
+            }
+            continue;
         } else if (atFrom == atTo) {
             error = atFrom ? QStringLiteral("%1 and %2 are both there").arg(pathToQString(from), pathToQString(to))
                            : QStringLiteral("%1 is gone").arg(pathToQString(to));
@@ -1253,6 +1262,10 @@ bool SaveContext::writesScratchCopyOf(const std::string &liveFile) const
 void SaveContext::redirectWrites(const std::string &liveFile, const std::string &writtenFile)
 {
     m_redirects[application::normalizedPathKey(liveFile)] = writtenFile;
+    if (const auto source = m_scratchSources.find(application::normalizedPathKey(liveFile));
+        source != m_scratchSources.end()) {
+        source->second.hash = infrastructure::stampWholeFile(pathFromUtf8(writtenFile), true).db.head;
+    }
     // The live file is not written again until the session commits, after
     // every change, so this change has no use for a copy of it -- a whole
     // database held in temp beside the scratch copy and that copy's own
@@ -1326,7 +1339,95 @@ infrastructure::StickDatabaseStamp::File stampOf(const std::string &path, bool h
     return stamp.size == 0 && databaseOf(path) != path ? infrastructure::StickDatabaseStamp::File{} : stamp;
 }
 
+infrastructure::StickDatabaseStamp stampOfSet(const std::string &database)
+{
+    return {stampOf(database, true), stampOf(database + "-wal", true), stampOf(database + "-journal", true)};
+}
+
 }  // namespace
+
+void SaveContext::beforeScratchCopy(const std::string &liveFile)
+{
+    m_scratchSources[application::normalizedPathKey(liveFile)] = {stampOfSet(liveFile), {}};
+}
+
+infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
+{
+    using infrastructure::MayReplace;
+    const std::string database = databaseOf(path);
+    const auto source = m_scratchSources.find(application::normalizedPathKey(database));
+    if (source == m_scratchSources.end()) {
+        return MayReplace::Yes;
+    }
+    infrastructure::StickDatabaseStamp &before = source->second.before;
+    auto now = stampOfSet(database);
+    if (!now.sameAsFarAsRead(before)) {
+        // A stick that went is nobody's change. Looked at again once it is
+        // there: it may have come back after the first look.
+        if (!settled()) {
+            return MayReplace::NotNow;
+        }
+        now = stampOfSet(database);
+    }
+    const bool logsSame = now.wal.sameAsFarAsRead(before.wal) && now.journal.sameAsFarAsRead(before.journal);
+    // Held with no sharing, so what it holds cannot be told yet, and it
+    // cannot be replaced yet either.
+    if (logsSame && now.db.present && !now.db.headRead && infrastructure::fileIsHeldOpen(database)) {
+        return MayReplace::NotNow;
+    }
+    if (now.sameAsFarAsRead(before)) {
+        return MayReplace::Yes;
+    }
+    // Another time on the same bytes is no change: FAT rounds it, and the
+    // system may set it late.
+    if (logsSame && now.db.present) {
+        const auto whole = infrastructure::stampWholeFile(pathFromUtf8(database), true).db;
+        if (whole.headRead && !whole.head.empty() && whole.head == source->second.hash) {
+            before.db = now.db;
+            return MayReplace::Yes;
+        }
+        if (!whole.headRead && infrastructure::fileIsHeldOpen(database)) {
+            return MayReplace::NotNow;
+        }
+    }
+    if (!settled()) {
+        return MayReplace::NotNow;
+    }
+    m_changedByOthers.insert(application::normalizedPathKey(database));
+    return MayReplace::Changed;
+}
+
+bool SaveContext::commitScratchCopy(const std::string &scratchFile, const std::string &liveFile)
+{
+    if (!infrastructure::copyFileDurablyAtomic(scratchFile, liveFile, infrastructure::WhenOpen::Wait,
+                                               [&] { return mayReplace(liveFile); })) {
+        return false;
+    }
+    // Seabass's own from here on.
+    m_scratchSources.erase(application::normalizedPathKey(liveFile));
+    return true;
+}
+
+void SaveContext::noteWrittenBesideScratch(const std::string &liveFile)
+{
+    m_scratchSources.erase(application::normalizedPathKey(liveFile));
+}
+
+void SaveContext::noteOwnPutBack(const std::string &path)
+{
+    const std::string database = databaseOf(path);
+    const auto source = m_scratchSources.find(application::normalizedPathKey(database));
+    if (source == m_scratchSources.end()) {
+        return;
+    }
+    infrastructure::StickDatabaseStamp &before = source->second.before;
+    if (path == database) {
+        before.db = stampOf(path, true);
+        source->second.hash = infrastructure::stampWholeFile(pathFromUtf8(path), true).db.head;
+    } else {
+        (path.ends_with("-wal") ? before.wal : before.journal) = stampOf(path, true);
+    }
+}
 
 bool SaveContext::stickIsThere() const
 {
@@ -1535,6 +1636,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                     throw std::runtime_error("could not tell whether " + it->original
                                              + " is still there: " + ec.message());
                 }
+                if (stillThere) {
+                    (void)mayReplace(it->original);
+                }
                 if (stillThere && changedByOthers(it->original)) {
                     leave(it->original);
                     continue;
@@ -1550,9 +1654,10 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 }
                 // Not found on a stick that went is not removed. Looked for
                 // again after that: the stick may be back by then.
-                if (!stickIsThere() || fs::is_regular_file(original, ec)) {
+                if (stickWent() || fs::is_regular_file(original, ec)) {
                     throw std::runtime_error("could not remove " + it->original + ": the stick was taken out");
                 }
+                noteOwnPutBack(it->original);
                 putBackCount += stillThere ? 1 : 0;
                 continue;
             }
@@ -1561,14 +1666,17 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             if (fs::exists(pathFromUtf8(it->original), ec) && sameBytes(it->copy, it->original)) {
                 continue;
             }
+            (void)mayReplace(it->original);
             if (changedByOthers(it->original)) {
                 leave(it->original);
                 continue;
             }
-            if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original)) {
+            if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original, infrastructure::WhenOpen::Wait,
+                                                       [&] { return mayReplace(it->original); })) {
                 throw std::runtime_error("could not put back " + it->original
                                          + infrastructure::lastReplaceNote());
             }
+            noteOwnPutBack(it->original);
             m_restored.insert(application::normalizedPathKey(it->original));
             ++putBackCount;
         } catch (const std::exception &e) {

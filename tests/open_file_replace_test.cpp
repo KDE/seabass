@@ -29,6 +29,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -267,9 +268,7 @@ SaveLoopResult largeSave(const Stick &stick, const std::function<void()> &before
             return ChangeOutcome::success();
         }),
         std::make_shared<ScriptedChange>("engine", "engine", pathToUtf8(stick.db), [&](SaveContext &ctx) {
-            auto &session = ctx.shared<FormatWriteSession>("engine", [&]() {
-                return std::make_unique<FormatWriteSession>("engine", pathToUtf8(stick.engine), 1000, "test", ctx);
-            });
+            auto &session = sharedFormatWriteSession(ctx, "engine", pathToUtf8(stick.engine), 1000, "test");
             check(session.usesScratch(), "the large save writes a scratch copy");
             write(pathFromUtf8(session.writeRoot()) / "Database2" / "m.db", "db after");
             session.noteItemApplied();
@@ -655,6 +654,162 @@ int main()
         check(read(stick.db) == "theirs", "changed before the commit of a large save, m.db stays theirs");
         leftToThem(stick, result, "m.db", "a large save");
     }
+    // Changed after the scratch copy was made, and let go of before the
+    // commit: nothing is left to wait for, and it is still theirs (#271).
+    enum class Theirs { Held, Written, SameSizeAndTime, Log, Removed };
+    for (const auto &[theirs, what] : std::initializer_list<std::pair<Theirs, std::string>>{
+             {Theirs::Held, "held, written and let go before the commit"},
+             {Theirs::Written, "written before the commit"},
+             {Theirs::SameSizeAndTime, "written before the commit with the same size and time"},
+             {Theirs::Log, "a log written before the commit"},
+             {Theirs::Removed, "removed before the commit"},
+         }) {
+        for (const bool fails : {false, true}) {
+            const std::string when = what + (fails ? ", and the save fails" : "");
+            const Stick stick("theirs_before_the_commit");
+            const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+            const std::string sameSize = "theirs" + stick.dbBefore.substr(6);
+            std::string expected = "theirs";
+            const SaveLoopResult result = stick.save({
+                change(stick.pdb, [&](SaveContext &) { return writes(stick.pdb, "pdb after"); }),
+                change(stick.db, [&, theirs = theirs](SaveContext &ctx) {
+                    auto &session = sharedFormatWriteSession(ctx, "engine", pathToUtf8(stick.engine), 1000, "test");
+                    check(session.usesScratch(), "the large save writes a scratch copy");
+                    write(pathFromUtf8(session.writeRoot()) / "Database2" / "m.db", "db after");
+                    session.noteItemApplied();
+                    const auto time = fs::last_write_time(stick.db);
+                    switch (theirs) {
+                    case Theirs::Held: {
+                        const HeldAndChanged other(stick.db, stick.db);
+                        std::this_thread::sleep_for(1000ms);
+                        break;
+                    }
+                    case Theirs::Written:
+                        write(stick.db, "theirs");
+                        break;
+                    case Theirs::SameSizeAndTime:
+                        write(stick.db, sameSize);
+                        fs::last_write_time(stick.db, time);
+                        expected = sameSize;
+                        break;
+                    case Theirs::Log:
+                        write(wal, "their log");
+                        expected = stick.dbBefore;
+                        break;
+                    case Theirs::Removed:
+                        fs::remove(stick.db);
+                        break;
+                    }
+                    return ChangeOutcome::success();
+                }),
+                change(stick.pdb, [&](SaveContext &) {
+                    return fails ? ChangeOutcome::failure("refused on purpose") : ChangeOutcome::success();
+                }),
+            });
+            if (theirs == Theirs::Removed) {
+                check(!fs::exists(stick.db), when + ", m.db stays removed");
+            } else {
+                check(read(stick.db) == expected, when + ", m.db stays theirs");
+            }
+            check(fs::exists(wal) == (theirs == Theirs::Log) && (theirs != Theirs::Log || read(wal) == "their log"),
+                  "with the log they left");
+            leftToThem(stick, result, "m.db", when);
+            undoPutsBack(stick, result);
+        }
+    }
+    {
+        // The same for export.pdb, which a large save copies too.
+        const Stick stick("theirs_pdb_before_the_commit");
+        write(stick.pdb, stick.dbBefore);
+        const SaveLoopResult result = stick.save({change(stick.pdb, [&](SaveContext &ctx) {
+            auto &session = sharedFormatWriteSession(ctx, "rekordbox", pathToUtf8(stick.pioneer), 1000, "test");
+            check(session.usesScratch(), "export.pdb gets a scratch copy");
+            write(pathFromUtf8(session.writeRoot()) / "rekordbox" / "export.pdb", "pdb after");
+            session.noteItemApplied();
+            write(stick.pdb, "theirs");
+            return ChangeOutcome::success();
+        })});
+        check(read(stick.pdb) == "theirs" && result.error.contains("another program changed export.pdb"),
+              "export.pdb written before the commit stays theirs: " + result.error.toStdString());
+    }
+    // Seabass's own writes are nobody else's: m.db and its log in place,
+    // then two changes through the scratch copy. Nor is another time on
+    // the same bytes: FAT gives m.db one when a connection to it closes.
+    for (const bool fails : {false, true}) {
+        for (const bool touched : {false, true}) {
+            const std::string what = std::string(fails ? "a large save that fails" : "a large save") + (touched ? ", m.db with another time" : "");
+            const Stick stick("own_writes");
+            const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+            write(wal, "wal before");
+            const std::string direct(stick.dbBefore.size(), 'd');
+            const auto scratch = [&](const std::string &expected, const std::string &bytes) {
+                return change(stick.db, [&, expected, bytes](SaveContext &ctx) {
+                    auto &session = sharedFormatWriteSession(ctx, "engine", pathToUtf8(stick.engine), 1000, "test");
+                    const fs::path file = pathFromUtf8(session.writeRoot()) / "Database2" / "m.db";
+                    check(session.usesScratch() && read(file) == expected, what + " goes on from what it wrote");
+                    write(file, bytes);
+                    session.noteItemApplied();
+                    if (touched) {
+                        fs::last_write_time(stick.db, fs::last_write_time(stick.db) + 8s);
+                    }
+                    return ChangeOutcome::success();
+                });
+            };
+            const SaveLoopResult result = stick.save({
+                change(stick.db, [&](SaveContext &) {
+                    (void)writes(wal, "wal after");
+                    return writes(stick.db, direct);
+                }),
+                scratch(direct, "first"),
+                scratch("first", "second"),
+                change(stick.pdb, [&](SaveContext &) {
+                    return fails ? ChangeOutcome::failure("refused on purpose") : writes(stick.pdb, "pdb after");
+                }),
+            });
+            check(!result.error.contains("another program"), what + " blames nobody: " + result.error.toStdString());
+            if (fails) {
+                check(result.rolledBack && stick.before() && read(wal) == "wal before" && recordsOn(stick) == 0, what + " goes back whole");
+            } else {
+                check(result.error.isEmpty() && read(stick.db) == "second", what + " lands: " + result.error.toStdString());
+            }
+        }
+    }
+    // A stick pulled after the scratch copy was made is nobody's change.
+    for (const bool back : {false, true}) {
+        const Stick stick("pulled_before_the_commit");
+        const fs::path away = testing::scratchRoot() / "seabass_open_file_pulled_before_away";
+        fs::remove_all(away);
+        const SaveLoopResult result = largeSave(stick, [&] {
+            moveStick(stick.root, away);
+            if (back) {
+                moveStick(away, stick.root);
+            }
+        });
+        check(!result.error.contains("another program"), "a stick pulled before the commit, nobody is blamed: " + result.error.toStdString());
+        if (back) {
+            check(result.error.isEmpty() && read(stick.db) == "db after", "and one that is back is written");
+        } else {
+            check(!result.rolledBack && !result.error.isEmpty(), "and the save does not claim to be undone");
+            moveStick(away, stick.root);
+            check(read(stick.db) == stick.dbBefore, "and m.db is as it was");
+            undoPutsBack(stick, result);
+        }
+        fs::remove_all(away);
+    }
+    {
+        // A file noted as moved, and removed by somebody before the move.
+        const Stick stick("moved_gone");
+        const fs::path was = stick.root / "Contents" / "old.mp3";
+        write(was, "a song");
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &ctx) {
+            (void)writes(stick.db, "db after");
+            ctx.noteMoved(pathToUtf8(was), pathToUtf8(stick.root / "Contents" / "new.mp3"), "open-file-test");
+            fs::remove(was);
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        check(result.rolledBack && stick.before() && recordsOn(stick) == 0,
+              "a move with no file left to move back does not fail the rollback: " + result.error.toStdString());
+    }
     // m.db with a log beside it: never one program's database beside the
     // other's log.
     for (const bool inRollback : {false, true}) {
@@ -956,7 +1111,8 @@ int main()
         std::uint64_t waited = infrastructure::openFileWaits();
         const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &ctx) {
             other = std::make_unique<HeldAndChanged>(stick.db, changed ? stick.db : fs::path());
-            FormatWriteSession session("engine", pathToUtf8(stick.engine), 1000, "test", ctx);
+            // Kept by the save: its finish hook still needs it.
+            (void)sharedFormatWriteSession(ctx, "engine", pathToUtf8(stick.engine), 1000, "test");
             return ChangeOutcome::failure("refused on purpose");
         })});
         waited = infrastructure::openFileWaits() - waited;

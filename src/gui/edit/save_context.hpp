@@ -371,6 +371,21 @@ public:
     // Writes to `liveFile` land in `writtenFile` for the rest of this save
     // (a scratch copy), so that is the file a failed change must put back.
     void redirectWrites(const std::string &liveFile, const std::string &writtenFile);
+    // Called right before the scratch copy of `liveFile` is made, and
+    // redirectWrites() once it is: until the commit nothing of this save
+    // writes `liveFile`, so whatever changes it is another program (#271).
+    void beforeScratchCopy(const std::string &liveFile);
+    // Puts the scratch copy in place of `liveFile`, unless another program
+    // changed that since. False as copyFileDurablyAtomic() says it, and the
+    // rollback then leaves `liveFile` to that program.
+    bool commitScratchCopy(const std::string &scratchFile, const std::string &liveFile);
+    // This save writes `liveFile` itself although it has a scratch copy
+    // that is not committed (a writer made on the wrong file): its changes
+    // are the save's own from here on, and a rollback takes them back.
+    void noteWrittenBesideScratch(const std::string &liveFile);
+    // Whether another program was seen to change `path`, or the database it
+    // belongs to, during this save: it is left as it is then.
+    bool changedByOthers(const std::string &path) const;
     // Where a write to `liveFile` has to go: `liveFile` itself, or the
     // scratch copy a redirect points at. A change that opens a file by
     // path of its own -- rather than through a writer this class hands out
@@ -784,7 +799,19 @@ private:
     bool isScratchCopy(const std::string &file) const;
     bool m_saveFailed = false;
     std::set<std::string> m_changedByOthers;  // normalizedPathKey, this save
-    bool changedByOthers(const std::string &path) const;
+    // A database whose scratch copy is not committed yet, as it was when
+    // that was made.
+    struct ScratchSource
+    {
+        infrastructure::StickDatabaseStamp before;
+        std::string hash;  // of all it held
+    };
+    std::map<std::string, ScratchSource> m_scratchSources;  // normalizedPathKey
+    // Whether the database `path` belongs to may be replaced. Yes when it
+    // has no scratch copy; one found changed is noted in m_changedByOthers.
+    infrastructure::MayReplace mayReplace(const std::string &path);
+    // The rollback wrote or removed `path`, which is no other program's change.
+    void noteOwnPutBack(const std::string &path);
     WaitWatch *m_waitWatch = nullptr;
     // Whether a library folder is there. Not the stick's root: a mount
     // point can stay behind, empty.

@@ -257,8 +257,18 @@ bool appendToFileDurably(const std::string &path, const std::string &data);
 // audio) are small enough that holding the whole thing in memory isn't
 // a concern. Returns false, leaving targetPath untouched, if sourcePath
 // can't be read.
+//
+// `mayReplace` is asked right before every try to replace the target, the
+// first one too, with the new content already written beside it.
+enum class MayReplace {
+    Yes,
+    // Not now: counts as a try that failed.
+    NotNow,
+    // Another program changed the target: stop.
+    Changed,
+};
 bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &targetPath,
-                           WhenOpen whenOpen = WhenOpen::Wait);
+                           WhenOpen whenOpen = WhenOpen::Wait, const std::function<MayReplace()> &mayReplace = {});
 
 // The second half of the durable-rename pattern on its own: fsync the
 // directory that contains `filePath`, so a rename/create/unlink of that

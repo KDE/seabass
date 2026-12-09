@@ -115,15 +115,11 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
         fs::create_directories(scratchFile.parent_path());
         std::error_code copyEc;
         if (!infrastructure::readWhileOpen(m_dbFile, [&] {
+                m_ctx.beforeScratchCopy(m_dbFile);
                 return fs::copy_file(pathFromUtf8(m_dbFile), scratchFile, fs::copy_options::overwrite_existing, copyEc);
             })) {
             throw std::runtime_error("could not copy " + m_dbFile + infrastructure::lastReplaceNote()
                                      + (copyEc ? ": " + copyEc.message() : std::string()));
-        }
-        std::error_code timeEc;
-        const auto writtenAt = fs::last_write_time(pathFromUtf8(m_dbFile), timeEc);
-        if (!timeEc) {
-            m_liveWrittenAt = writtenAt;
         }
         m_writeRoot = pathToUtf8(scratchDir);
         // From here on this save writes the scratch copy, so that is what a
@@ -202,6 +198,9 @@ void FormatWriteSession::noteOneLibraryWriterMadeOn(const std::string &dbFile)
     const std::string scratchDb = pathToUtf8(m_scratch->path / m_scratchSubdir / m_scratchFilename);
     if (application::normalizedPathKey(dbFile) != application::normalizedPathKey(scratchDb)) {
         m_writerElsewhere = dbFile;
+        // What it writes there is this save's own, for the rollback to put
+        // back, and no other program's change.
+        m_ctx.noteWrittenBesideScratch(dbFile);
     }
 }
 
@@ -269,28 +268,23 @@ void FormatWriteSession::commit(bool ok)
                                                "the scratch-built copy was not put over it");
         }
     }
+    const auto commitStarted = std::chrono::steady_clock::now();
     // Nor may anything have written the live file itself since the copy was
-    // taken: its size or its last change differs then, and the copy would
-    // go over what was written. A filesystem that keeps the time coarsely
-    // (FAT: two seconds) can miss a write of the same size within that
-    // span; the checks above are what catch a writer of this save.
-    {
-        std::error_code ec;
-        const auto bytesNow = fs::file_size(pathFromUtf8(m_dbFile), ec);
-        std::error_code timeEc;
-        const auto writtenNow = fs::last_write_time(pathFromUtf8(m_dbFile), timeEc);
-        if (ec || bytesNow != m_existingBytes || (m_liveWrittenAt && (timeEc || writtenNow != *m_liveWrittenAt))) {
+    // taken, and the copy would go over what was written: commitScratchCopy()
+    // looks right before every try to replace it. A filesystem that keeps
+    // the time coarsely (FAT: two seconds) can miss a write of the same size
+    // and first bytes within that span; the checks above are what catch a
+    // writer of this save.
+    if (!m_ctx.commitScratchCopy(pathToUtf8(scratchFile), m_dbFile)) {
+        const std::string open = infrastructure::lastReplaceNote();
+        if (m_ctx.changedByOthers(m_dbFile)) {
             m_ctx.log().record(m_label + ": the stick's " + pathToUtf8(m_scratchFilename)
                                + " was written since the scratch copy was taken; not committing the " + m_format
                                + " scratch copy over it");
             throw std::runtime_error(m_label + ": the " + m_format
                                      + " database on the stick changed during the save, so the scratch-built copy "
-                                       "was not put over it");
+                                       "was not put over it" + open);
         }
-    }
-    const auto commitStarted = std::chrono::steady_clock::now();
-    if (!infrastructure::copyFileDurablyAtomic(pathToUtf8(scratchFile), m_dbFile)) {
-        const std::string open = infrastructure::lastReplaceNote();
         m_ctx.log().record(m_label + ": FAILED to commit the " + m_format + " scratch copy back onto the stick" + open);
         throw std::runtime_error(m_label + ": failed to commit the scratch-built " + m_format
                                  + " database back onto the stick" + open);
