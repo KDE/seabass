@@ -753,12 +753,17 @@ std::optional<Track> rowOf(const std::vector<Track> &rows, const std::string &fi
     return std::nullopt;
 }
 
-std::optional<Track> rekordboxRow(const Stick &stick)
+std::optional<Track> rekordboxRowOf(const Stick &stick, const std::string &file)
 {
     infrastructure::rekordbox::KaitaiRekordboxReader reader(stick.pioneer());
     std::vector<Track> rows = reader.readTracks();
     reader.fillCues(rows);
-    return rowOf(rows, File);
+    return rowOf(rows, file);
+}
+
+std::optional<Track> rekordboxRow(const Stick &stick)
+{
+    return rekordboxRowOf(stick, File);
 }
 
 // On Engine's own timeline, as Align Cue Points writes it.
@@ -1548,11 +1553,16 @@ void putBackName()
 
 // On rekordbox's timeline, as Sync, Merge Cues and the rest hand a writer
 // an Engine row's cues.
-std::optional<Track> engineRowAsRead(const Stick &stick)
+std::optional<Track> engineRowAsReadOf(const Stick &stick, const std::string &file)
 {
     infrastructure::engine::LibdjinteropEngineReader reader(stick.engine());
     reader.setCorrectMp3CueTiming(true);
-    return rowOf(reader.readAll(), File);
+    return rowOf(reader.readAll(), file);
+}
+
+std::optional<Track> engineRowAsRead(const Stick &stick)
+{
+    return engineRowAsReadOf(stick, File);
 }
 
 // The fixture's row of File in `format` as stored (what a record holds) and
@@ -1814,6 +1824,15 @@ void syncRecords()
     });
 }
 
+void syncEmptyDat();
+void syncUsbanlzGone();
+void syncDamagedExt();
+void syncEmptyDatOneLibrary();
+void syncEmptyDatMissingExtOneLibrary();
+void syncEmptyDatNamesLibrary();
+std::shared_ptr<SyncPlanChange> syncOntoRekordbox(const Stick &stick, const PathRow &row,
+                                                  const std::vector<CuePoint> &cues);
+
 // The DJ moved Engine's cue on a player after the page read it: Sync's
 // check leaves the track alone, and records nothing.
 void syncSkip()
@@ -1832,6 +1851,266 @@ void syncSkip()
     const SaveLoopResult result = save(stick, {change});
     check(result.skippedIds.size() == 1, "sync skip: the track is left alone");
     skippedWritesNothing("sync skip", stick, row, played, result);
+    syncEmptyDat();
+    syncUsbanlzGone();
+    syncDamagedExt();
+    syncEmptyDatOneLibrary();
+    syncEmptyDatMissingExtOneLibrary();
+    syncEmptyDatNamesLibrary();
+}
+
+// A pulled stick can leave a .DAT of 0 bytes: Sync leaves the track
+// alone and names it, instead of failing the whole save with a raw
+// "bad magic" error. A healthy second track in the same save is written
+// as usual.
+void syncEmptyDat()
+{
+    const Stick stick = freshStick("sync_empty_dat");
+    const PathRow row = pathRow(stick, "rekordbox");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "sync empty dat: the fixture's rekordbox row with cues");
+    }
+    const std::string otherFile = "beats-D-lame-44100.mp3";
+    const std::optional<Track> other = rekordboxRowOf(stick, otherFile);
+    const std::optional<Track> otherEngine = engineRowAsReadOf(stick, otherFile);
+    if (!other || !otherEngine || other->cues.empty() || otherEngine->cues.empty()) {
+        return check(false, "sync empty dat: the fixture's second row with cues");
+    }
+    const fs::path ext = pathFromUtf8(rb::extAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    const fs::path dat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    const std::string extBefore = readAll(ext);
+    {
+        std::ofstream empty(dat, std::ios::binary | std::ios::trunc);
+        check(empty.good(), "sync empty dat: the .DAT is replaced by an empty file");
+    }
+    check(fs::file_size(dat) == 0, "sync empty dat: the .DAT is 0 bytes");
+    auto damaged = syncOntoRekordbox(stick, row, firstMoved(row.asRead->cues, 3.0));
+    domain::SyncPlan plan;
+    plan.kind = domain::SyncPlan::Kind::Conflict;
+    plan.match.trackA = *other;
+    plan.match.trackB = *otherEngine;
+    plan.direction = domain::SyncPlan::Direction::ToA;
+    plan.cuesToApply = firstMoved(other->cues, 3.0);
+    auto healthy = std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), plan, 1);
+    const SaveLoopResult result = save(stick, {damaged, healthy});
+    check(result.error.isEmpty(), "sync empty dat: the save itself goes through: " + result.error.toStdString());
+    check(result.skippedIds.size() == 1,
+          "sync empty dat: the track is left alone: " + std::to_string(result.skippedIds.size()));
+    check(result.leftAloneIds.size() == 1 && result.leftAloneIds.contains(damaged->id()),
+          "sync empty dat: the damaged track is the one left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    check(result.appliedIds.contains(healthy->id()) && !result.leftAloneIds.contains(healthy->id())
+              && !result.skippedIds.contains(healthy->id()),
+          "sync empty dat: the healthy track is written: " + result.appliedIds.join(QLatin1Char(' ')).toStdString());
+    const std::optional<Track> otherAfter = rekordboxRowOf(stick, otherFile);
+    check(otherAfter && near(otherAfter->cues.front().positionMs, other->cues.front().positionMs + 3.0),
+          "sync empty dat: the healthy track's first cue moved: "
+              + (otherAfter ? describe(otherAfter->cues) : std::string("unread")));
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    check(notes.contains(QStringLiteral("analysis file for cue points")),
+          "sync empty dat: the summary says why: " + notes.toStdString());
+    const QString title = QString::fromStdString(row.stored->title.empty() ? row.stored->filename : row.stored->title);
+    check(notes.contains(title), "sync empty dat: the summary names the track: " + notes.toStdString());
+    check(!notes.contains(QStringLiteral("bad magic")) && !notes.contains(QStringLiteral("ANLZ")),
+          "sync empty dat: no raw error in the summary: " + notes.toStdString());
+    check(readAll(ext) == extBefore, "sync empty dat: the .EXT is byte for byte as it was");
+    check(fs::file_size(dat) == 0, "sync empty dat: the .DAT is still 0 bytes");
+    const std::optional<Track> after = rekordboxRow(stick);
+    check(after && exactly(after->cues, row.stored->cues),
+          "sync empty dat: the row's cues are exactly as they were: "
+              + (after ? describe(after->cues) : std::string("unread")) + " against " + describe(row.stored->cues));
+}
+
+// The analysis folder gone in the middle of a save (the stick pulled):
+// that is not a damaged file. The writer throws on the file it cannot
+// open and the save fails with that error; no note calls anything
+// damaged and nothing is left alone.
+void syncUsbanlzGone()
+{
+    const Stick stick = freshStick("sync_usbanlz_gone");
+    const PathRow row = pathRow(stick, "rekordbox");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "sync usbanlz gone: the fixture's rekordbox row with cues");
+    }
+    fs::rename(stick.root / "PIONEER" / "USBANLZ", stick.root / "PIONEER" / "USBANLZ_pulled");
+    check(!fs::exists(stick.root / "PIONEER" / "USBANLZ"), "sync usbanlz gone: USBANLZ is gone");
+    const SaveLoopResult result = save(stick, {syncOntoRekordbox(stick, row, firstMoved(row.asRead->cues, 3.0))});
+    check(!result.error.isEmpty(), "sync usbanlz gone: the save gives an error: " + result.error.toStdString());
+    check(result.skippedIds.isEmpty() && result.leftAloneIds.isEmpty(),
+          "sync usbanlz gone: the track is not left alone: skipped " + std::to_string(result.skippedIds.size())
+              + ", left alone " + std::to_string(result.leftAloneIds.size()));
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    check(!notes.contains(QStringLiteral("damaged")),
+          "sync usbanlz gone: no note says damaged: " + notes.toStdString());
+}
+
+// A .EXT cut off in the middle (not empty): the file is there, opens and
+// reads, but is no analysis file. Sync leaves the track alone and names
+// it, and the .DAT is byte for byte as it was.
+void syncDamagedExt()
+{
+    const Stick stick = freshStick("sync_damaged_ext");
+    const PathRow row = pathRow(stick, "rekordbox");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "sync damaged ext: the fixture's rekordbox row with cues");
+    }
+    const fs::path ext = pathFromUtf8(rb::extAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    const fs::path dat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    const std::string extBefore = readAll(ext);
+    const std::string datBefore = readAll(dat);
+    {
+        std::ofstream cut(ext, std::ios::binary | std::ios::trunc);
+        cut << extBefore.substr(0, extBefore.size() / 2);
+    }
+    check(fs::file_size(ext) > 0 && fs::file_size(ext) < extBefore.size(),
+          "sync damaged ext: the .EXT is cut off in the middle, not empty");
+    const SaveLoopResult result = save(stick, {syncOntoRekordbox(stick, row, firstMoved(row.asRead->cues, 3.0))});
+    check(result.error.isEmpty(), "sync damaged ext: the save itself goes through: " + result.error.toStdString());
+    check(result.leftAloneIds.size() == 1 && result.skippedIds.size() == 1,
+          "sync damaged ext: the track is left alone: left alone " + std::to_string(result.leftAloneIds.size()));
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    check(notes.contains(QStringLiteral("analysis file for cue points")),
+          "sync damaged ext: the summary says why: " + notes.toStdString());
+    const QString title = QString::fromStdString(row.stored->title.empty() ? row.stored->filename : row.stored->title);
+    check(notes.contains(title), "sync damaged ext: the summary names the track: " + notes.toStdString());
+    check(!notes.contains(QStringLiteral("bad magic")) && !notes.contains(QStringLiteral("ANLZ")),
+          "sync damaged ext: no raw error in the summary: " + notes.toStdString());
+    check(readAll(dat) == datBefore, "sync damaged ext: the .DAT is byte for byte as it was");
+    check(fs::file_size(ext) == extBefore.size() / 2, "sync damaged ext: the .EXT is still cut off");
+    const std::optional<Track> after = rekordboxRow(stick);
+    check(after && after->cues.empty(),
+          "sync damaged ext: the row's cues do not read from the cut file: "
+              + (after ? describe(after->cues) : std::string("unread")));
+}
+
+// The same onto a OneLibrary target: a 0-byte .DAT among the row's
+// analysis files leaves the track alone and names it, instead of
+// failing the whole save with a raw "bad magic" error.
+void syncEmptyDatOneLibrary()
+{
+    const Stick stick = freshStick("sync_empty_dat_onelibrary");
+    const PathRow row = pathRow(stick, "onelibrary");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "sync empty dat onelibrary: the fixture's OneLibrary row with cues");
+    }
+    const fs::path ext = pathFromUtf8(rb::extAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    const fs::path dat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    check(fs::exists(dat), "sync empty dat onelibrary: the row's own analysis has a .DAT");
+    const std::string extBefore = readAll(ext);
+    {
+        std::ofstream empty(dat, std::ios::binary | std::ios::trunc);
+        check(empty.good(), "sync empty dat onelibrary: the .DAT is replaced by an empty file");
+    }
+    check(fs::file_size(dat) == 0, "sync empty dat onelibrary: the .DAT is 0 bytes");
+    const SaveLoopResult result = save(stick, {syncOntoRekordbox(stick, row, firstMoved(row.asRead->cues, 3.0))});
+    check(result.error.isEmpty(),
+          "sync empty dat onelibrary: the save itself goes through: " + result.error.toStdString());
+    check(result.leftAloneIds.size() == 1 && result.skippedIds.size() == 1,
+          "sync empty dat onelibrary: the track is left alone: left alone "
+              + std::to_string(result.leftAloneIds.size()));
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    check(notes.contains(QStringLiteral("analysis file for cue points")),
+          "sync empty dat onelibrary: the summary says why: " + notes.toStdString());
+    const QString title = QString::fromStdString(row.stored->title.empty() ? row.stored->filename : row.stored->title);
+    check(notes.contains(title), "sync empty dat onelibrary: the summary names the track: " + notes.toStdString());
+    check(!notes.contains(QStringLiteral("bad magic")) && !notes.contains(QStringLiteral("ANLZ")),
+          "sync empty dat onelibrary: no raw error in the summary: " + notes.toStdString());
+    check(readAll(ext) == extBefore, "sync empty dat onelibrary: the .EXT is byte for byte as it was");
+    check(fs::file_size(dat) == 0, "sync empty dat onelibrary: the .DAT is still 0 bytes");
+}
+
+// The same onto a OneLibrary target with the .EXT missing as well: the
+// missing file is not among the row's cue files at all (only files that
+// are there are), the 0-byte .DAT is, and the track is left alone with a
+// note, instead of the save failing.
+void syncEmptyDatMissingExtOneLibrary()
+{
+    const Stick stick = freshStick("sync_empty_dat_missing_ext_onelibrary");
+    const PathRow row = pathRow(stick, "onelibrary");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, "sync empty dat missing ext onelibrary: the fixture's OneLibrary row with cues");
+    }
+    const fs::path ext = pathFromUtf8(rb::extAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    const fs::path dat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    check(fs::exists(ext) && fs::exists(dat),
+          "sync empty dat missing ext onelibrary: the row's own analysis has both files");
+    fs::remove(ext);
+    check(!fs::exists(ext), "sync empty dat missing ext onelibrary: the .EXT is gone");
+    {
+        std::ofstream empty(dat, std::ios::binary | std::ios::trunc);
+        check(empty.good(), "sync empty dat missing ext onelibrary: the .DAT is replaced by an empty file");
+    }
+    check(fs::file_size(dat) == 0, "sync empty dat missing ext onelibrary: the .DAT is 0 bytes");
+    const SaveLoopResult result = save(stick, {syncOntoRekordbox(stick, row, firstMoved(row.asRead->cues, 3.0))});
+    check(result.error.isEmpty(),
+          "sync empty dat missing ext onelibrary: the save itself goes through: " + result.error.toStdString());
+    check(result.leftAloneIds.size() == 1 && result.skippedIds.size() == 1,
+          "sync empty dat missing ext onelibrary: the track is left alone: left alone "
+              + std::to_string(result.leftAloneIds.size()));
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    check(notes.contains(QStringLiteral("analysis file for cue points")),
+          "sync empty dat missing ext onelibrary: the summary says why: " + notes.toStdString());
+    const QString title = QString::fromStdString(row.stored->title.empty() ? row.stored->filename : row.stored->title);
+    check(notes.contains(title), "sync empty dat missing ext onelibrary: the summary names the track: "
+                                     + notes.toStdString());
+    check(!notes.contains(QStringLiteral("bad magic")) && !notes.contains(QStringLiteral("ANLZ")),
+          "sync empty dat missing ext onelibrary: no raw error in the summary: " + notes.toStdString());
+    check(!fs::exists(ext), "sync empty dat missing ext onelibrary: the .EXT is still gone");
+    check(fs::file_size(dat) == 0, "sync empty dat missing ext onelibrary: the .DAT is still 0 bytes");
+}
+
+// The same left-alone note when the same save also wrote the track's
+// Engine cues: the note names the library that was left alone, not
+// "nothing of the track was changed", which the Engine write makes
+// untrue.
+void syncEmptyDatNamesLibrary()
+{
+    const Stick stick = freshStick("sync_empty_dat_names_library");
+    const PathRow rbRow = pathRow(stick, "rekordbox");
+    const PathRow enRow = pathRow(stick, "engine");
+    if (!rbRow.stored || !rbRow.asRead || rbRow.stored->cues.empty() || !enRow.stored || !enRow.asRead
+        || enRow.stored->cues.empty()) {
+        return check(false, "sync empty dat names library: the fixture's rows with cues");
+    }
+    const fs::path dat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), rbRow.stored->analysisFile));
+    {
+        std::ofstream empty(dat, std::ios::binary | std::ios::trunc);
+        check(empty.good(), "sync empty dat names library: the .DAT is replaced by an empty file");
+    }
+    check(fs::file_size(dat) == 0, "sync empty dat names library: the .DAT is 0 bytes");
+    auto damaged = syncOntoRekordbox(stick, rbRow, firstMoved(rbRow.asRead->cues, 3.0));
+    auto toEngine = std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(),
+                                                     syncPlanOnto(stick, enRow, firstMoved(enRow.asRead->cues, 5.0)),
+                                                     1);
+    const SaveLoopResult result = save(stick, {damaged, toEngine});
+    check(result.error.isEmpty(),
+          "sync empty dat names library: the save itself goes through: " + result.error.toStdString());
+    check(result.leftAloneIds.size() == 1 && result.leftAloneIds.contains(damaged->id()),
+          "sync empty dat names library: the damaged track is the one left alone: "
+              + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    check(result.appliedIds.contains(toEngine->id()),
+          "sync empty dat names library: the Engine change landed: "
+              + result.appliedIds.join(QLatin1Char(' ')).toStdString());
+    const std::optional<Track> engineAfter = engineRow(stick);
+    check(engineAfter && near(engineAfter->cues.front().positionMs, enRow.stored->cues.front().positionMs + 5.0),
+          "sync empty dat names library: the Engine cue moved: "
+              + (engineAfter ? describe(engineAfter->cues) : std::string("unread")));
+    QString leftAloneNote;
+    for (const QString &note : result.notes) {
+        if (note.contains(QStringLiteral("left alone")) && note.contains(QStringLiteral("damaged"))) {
+            leftAloneNote = note;
+        }
+    }
+    check(!leftAloneNote.isEmpty(),
+          "sync empty dat names library: the summary has the left-alone note: "
+              + result.notes.join(QLatin1Char('|')).toStdString());
+    check(leftAloneNote.contains(QStringLiteral("Rekordbox")),
+          "sync empty dat names library: the note names the library left alone: " + leftAloneNote.toStdString());
+    check(!leftAloneNote.contains(QStringLiteral("Engine")),
+          "sync empty dat names library: the note names only that library: " + leftAloneNote.toStdString());
+    check(!leftAloneNote.contains(QStringLiteral("Nothing of the track")),
+          "sync empty dat names library: the note does not claim nothing was changed: "
+              + leftAloneNote.toStdString());
+    check(fs::file_size(dat) == 0, "sync empty dat names library: the .DAT is still 0 bytes");
 }
 
 DuplicatesCopyOp copyOnto(const PathRow &row, const std::vector<CuePoint> &cues, double shiftMs)

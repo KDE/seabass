@@ -79,8 +79,8 @@ SeabassDialog {
         if (dialog.leftAlone > 0) {
             const one = dialog.leftAlone === 1;
             parts.push(dialog.leftAlone + " " + (one ? dialog.singularUnit : dialog.unit)
-                + " left alone, because Sync could not tell where " + (one ? "its" : "their")
-                + " cue points belong. Nothing of " + (one ? "it" : "them") + " was changed.");
+                + " left alone, because " + (one ? "its" : "their")
+                + " cue points could not be written safely.");
         }
         if (dialog.damagedRow > 0) {
             const one = dialog.damagedRow === 1;

@@ -45,6 +45,26 @@ std::vector<std::string> rekordboxCueFilesFor(const std::string &pioneerRoot, co
 // (the .EXT), cut short or no analysis file stops its track's write.
 bool canWriteCueFiles(const std::string &pioneerRoot, const std::string &analyzePath);
 
+// What state a list of cue files is in, told apart by what happens when
+// each is opened, not by the text of an exception: every file there,
+// opens, reads and holds a valid analysis file (Writable); or one is
+// there and reads but its bytes are not a valid analysis file -- 0
+// bytes, cut off, wrong content (Damaged); or one is missing, does not
+// open or gives a read error, a short read included (Unreadable).
+// Unlike canWriteCueFiles(),
+// which answers only "can the writer take them", this says which of
+// the two failures it is: a damaged file is left alone by the caller,
+// an unreadable one is not -- the writer throws on it and the save
+// fails. If one file is damaged and another does not open, Unreadable
+// wins.
+enum class CueFileState
+{
+    Writable,
+    Damaged,
+    Unreadable,
+};
+CueFileState cueFilesState(const std::vector<std::string> &files);
+
 // The cues of `cues` the analysis files can hold, in order: every cue
 // but one whose position, or a loop's end, is before the start of the
 // track, not a time at all, or past what the files' unsigned 32-bit count

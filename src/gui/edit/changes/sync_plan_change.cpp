@@ -227,6 +227,28 @@ ChangeOutcome leftAloneAsUnknown(SaveContext &ctx, const domain::Track &tgt, con
     return ChangeOutcome::leaveAlone();
 }
 
+// A pulled stick can leave an analysis file empty or damaged, and the
+// writer would throw on it and fail the whole save with a raw error.
+// Leave the track alone and name it, before anything is written, backed
+// up or recorded for it. Only a file that is there, opens and reads but
+// is no valid analysis file is damaged this way: one that is missing or
+// cannot be opened is not, and is left to the writer, which throws and
+// fails the save.
+ChangeOutcome leaveAloneDamagedCueFiles(SaveContext &ctx, const domain::Track &tgt)
+{
+    const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
+    // The note names the library left alone (as the page names libraries,
+    // formatLabel()): the same save may have written the track's cues on
+    // another library, so "nothing of the track was changed" can be
+    // untrue.
+    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone on %2: its analysis file for cue points is damaged "
+                                      "or empty, so Sync did not write to %2.")
+                           .arg(title, formatLabel(tgt.format)));
+    ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + tgt.format
+                     + " alone: its analysis file for cues is damaged or empty");
+    return ChangeOutcome::leaveAlone();
+}
+
 }  // namespace
 
 SyncPlanChange::SyncPlanChange(QString rekordboxPath, QString enginePath, SyncPlan plan, int itemCountHint)
@@ -441,6 +463,16 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         const std::vector<std::string> written = analyzePath
             ? infrastructure::rekordbox::rekordboxCueFilesFor(catalogPath, *analyzePath)
             : std::vector<std::string>{};
+        // A pulled stick can leave an analysis file empty or damaged:
+        // leave the track alone and name it, before anything is written,
+        // backed up or recorded for it. What counts as damaged, and what
+        // is left to the writer to fail on, is in
+        // leaveAloneDamagedCueFiles().
+        if (analyzePath
+            && infrastructure::rekordbox::cueFilesState(written)
+                == infrastructure::rekordbox::CueFileState::Damaged) {
+            return leaveAloneDamagedCueFiles(ctx, tgt);
+        }
         // The cues go into the OneLibrary rows of the file naming the
         // analysis files written here, which are one cue list with this
         // row. A row of the file naming files of its own holds cues of its
@@ -531,6 +563,17 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         }
         if (!namingOther.empty()) {
             return leftAloneAsUnknown(ctx, tgt, "OneLibrary lists its file under another row naming other analysis files");
+        }
+        // As the rekordbox target above: an analysis file of the row that
+        // is there but no valid analysis file (a pulled stick can leave a
+        // 0-byte .DAT) leaves the track alone instead of failing the whole
+        // save with a raw error. A missing .EXT is different here: it is
+        // not among the row's cue files at all (cueFilesForContent() lists
+        // only files that are there) and does not fail the save; the
+        // OneLibrary writer writes only the cue table, as before #275.
+        if (infrastructure::rekordbox::cueFilesState(writer.oneLibrary->cueFilesForContent(std::stoll(tgt.sourceId)))
+            == infrastructure::rekordbox::CueFileState::Damaged) {
+            return leaveAloneDamagedCueFiles(ctx, tgt);
         }
         if (auto refused = recordFirst()) {
             return *refused;

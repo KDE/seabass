@@ -399,6 +399,39 @@ int main(int argc, char **argv)
               "the readable cue keeps its name, the other is written new");
     }
 
+    // cueFilesState(): what state a list of cue files is in. A file that
+    // is there and holds a valid analysis file is Writable; one of really
+    // 0 bytes is Damaged; one that is missing or gives a read error is
+    // Unreadable. A read error is not always reported the same way:
+    // istreambuf_iterator never sets bad() on libc++, where a short read
+    // looks like the end of the file, and libstdc++ throws on one, so the
+    // file must be called Unreadable without an exception escaping.
+    {
+        const fs::path stateDir = scratch / "cue-files-state";
+        fs::create_directories(stateDir);
+        writeFile(stateDir / "healthy.EXT", extOriginal);
+        writeFile(stateDir / "empty.DAT", "");
+        fs::create_directories(stateDir / "folder.EXT");
+        const std::string healthy = pathToUtf8(stateDir / "healthy.EXT");
+        const std::string empty = pathToUtf8(stateDir / "empty.DAT");
+        const std::string folder = pathToUtf8(stateDir / "folder.EXT");
+        const std::string missing = pathToUtf8(stateDir / "missing.EXT");
+        try {
+            check(cueFilesState({healthy}) == CueFileState::Writable,
+                  "cueFilesState: a valid analysis file is Writable");
+            check(cueFilesState({empty}) == CueFileState::Damaged, "cueFilesState: a file of 0 bytes is Damaged");
+            check(cueFilesState({missing}) == CueFileState::Unreadable, "cueFilesState: a missing file is Unreadable");
+            check(cueFilesState({folder}) == CueFileState::Unreadable,
+                  "cueFilesState: a read error is Unreadable, no exception escapes");
+            check(cueFilesState({healthy, folder}) == CueFileState::Unreadable,
+                  "cueFilesState: Unreadable wins over Writable");
+            check(cueFilesState({empty, missing}) == CueFileState::Unreadable,
+                  "cueFilesState: Unreadable wins over Damaged");
+        } catch (const std::exception &e) {
+            check(false, std::string("cueFilesState threw instead of answering: ") + e.what());
+        }
+    }
+
     fs::remove_all(scratch);
     if (failures > 0) {
         std::cout << failures << " check(s) failed\n";

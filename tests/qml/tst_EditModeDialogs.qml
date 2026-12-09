@@ -335,8 +335,7 @@ TestCase {
     // why it was really left. Each is counted and said on its own.
     function test_summaryDialogTellsLeftAloneFromChangedOnTheStick() {
         const dialog = createTemporaryObject(summaryComponent, testCase);
-        const leftAloneOne = "1 track left alone, because Sync could not tell where its cue points belong. "
-            + "Nothing of it was changed.";
+        const leftAloneOne = "1 track left alone, because its cue points could not be written safely.";
 
         // Only left alone: no word of the stick having changed.
         dialog.show({written: 2, total: 3, skipped: 1, leftAlone: 1, unit: "tracks", verb: "synchronised",
@@ -354,8 +353,7 @@ TestCase {
         compare(findByObjectName(dialog, "detailLabel").text,
                 "3 tracks skipped, because they changed on the stick after the scan. "
                 + "The stick's log names each one. "
-                + "2 tracks left alone, because Sync could not tell where their cue points belong. "
-                + "Nothing of them was changed.");
+                + "2 tracks left alone, because their cue points could not be written safely.");
         dialog.close();
 
         // None left alone: the changed-on-the-stick sentence as before.
@@ -391,8 +389,7 @@ TestCase {
         compare(findByObjectName(dialog, "detailLabel").text,
                 "3 tracks skipped, because they changed on the stick after the scan. "
                 + "The stick's log names each one. "
-                + "1 track left alone, because Sync could not tell where its cue points belong. "
-                + "Nothing of it was changed. "
+                + "1 track left alone, because its cue points could not be written safely. "
                 + "2 tracks not written, because of a damaged Engine row. The stick's log names each one.");
         dialog.close();
     }

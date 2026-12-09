@@ -453,6 +453,39 @@ bool canWriteCueFiles(const std::string &pioneerRoot, const std::string &analyze
     }
 }
 
+CueFileState cueFilesState(const std::vector<std::string> &files)
+{
+    bool damaged = false;
+    for (const std::string &file : files) {
+        std::ifstream ifs(pathFromUtf8(file), std::ifstream::binary);
+        if (!ifs.is_open()) {
+            return CueFileState::Unreadable;
+        }
+        std::string data;
+        try {
+            data.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+        } catch (const std::exception &) {
+            // libstdc++ throws on a read error; the result is the same as
+            // a file that does not open.
+            return CueFileState::Unreadable;
+        }
+        // istreambuf_iterator does not set bad() on every standard library:
+        // with libc++ a read error looks like the end of the file. Compare
+        // what was read with the file's size: a short read is a read error.
+        std::error_code ec;
+        const std::uintmax_t size = std::filesystem::file_size(pathFromUtf8(file), ec);
+        if (ec || ifs.bad() || data.size() != size) {
+            return CueFileState::Unreadable;
+        }
+        try {
+            AnlzFile::fromBytes(data, file);
+        } catch (const std::exception &) {
+            damaged = true;
+        }
+    }
+    return damaged ? CueFileState::Damaged : CueFileState::Writable;
+}
+
 RekordboxCueWriter::RekordboxCueWriter(std::string pioneerRoot) : m_pioneerRoot(std::move(pioneerRoot)) {}
 
 RekordboxCueWriter::RekordboxCueWriter(std::string pioneerRoot, const AnlzPathIndex *pathIndex)
