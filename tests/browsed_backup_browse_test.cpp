@@ -44,6 +44,7 @@
 #include <QEventLoop>
 #include <QImage>
 #include <QMediaPlayer>
+#include <QStandardItemModel>
 #include <QThread>
 #include <QTimer>
 #include <QVariantList>
@@ -67,6 +68,7 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -380,6 +382,12 @@ bool waitUntil(Pred pred, int timeoutMs)
     }
     poll.stop();
     return pred();
+}
+
+// Runs the event loop for `ms`, whatever happens meanwhile.
+void runEventsFor(int ms)
+{
+    waitUntil([] { return false; }, ms);
 }
 
 // Runs the event loop until no async worker is left running.
@@ -1341,12 +1349,27 @@ int main(int argc, char **argv)
     // An MP3 of ID3 tags plus zeros, like a real one with a big cover but
     // no audio behind it: loads with length 0 and no error of its own.
     const std::string taggedZerosBytes = makeId3v2Tag(600'000) + makeId3v2Tag(900'000) + std::string(1'000'000, '\0');
+    // A playable FLAC whose STREAMINFO states no total_samples, as a
+    // piped encoder writes it: Qt's FFmpeg player loads it with a length
+    // of 0 and no error, as it does the zeros, but it plays (#226).
+    std::string noLengthFlacBytes = readWholeFile(fs::path(argv[2]) / "k-ref.flac");
+    {
+        // "fLaC", the STREAMINFO block's 4-byte header, then its data:
+        // total_samples is the low 4 bits of data byte 13 and bytes 14-17.
+        assert(noLengthFlacBytes.compare(0, 4, "fLaC") == 0 && (noLengthFlacBytes[4] & 0x7f) == 0);
+        noLengthFlacBytes[8 + 13] = static_cast<char>(noLengthFlacBytes[8 + 13] & 0xf0);
+        for (int i = 14; i <= 17; ++i) {
+            noLengthFlacBytes[static_cast<std::size_t>(8 + i)] = '\0';
+        }
+    }
     writeBackupOf(damagedArchive, fixtureRoot,
                   {{"Contents/header.mp3", leadAudioBytes},
                    {"Contents/cover.jpg", makeImageBytes()},
                    {"Contents/bytes.mp3", leadAudioBytes},
                    {"Contents/zeros.mp3", std::string(4096, '\0')},
-                   {"Contents/tagged-zeros.mp3", taggedZerosBytes}},
+                   {"Contents/tagged-zeros.mp3", taggedZerosBytes},
+                   {"Contents/zeros.flac", std::string(1'000'000, '\0')},
+                   {"Contents/no-length.flac", noLengthFlacBytes}},
                   {{"Contents/truncated.mp3", leadAudioBytes},
                    {"Contents/unreadable.mp3", leadAudioBytes}});
     // Where the changed byte sits, and the zeros entry's CRC as written
@@ -1390,6 +1413,9 @@ int main(int argc, char **argv)
         // The tagged zeros: same, and the player loads them with length 0
         // and no error of its own.
         patchCentralCrc(damagedArchive, "Contents/tagged-zeros.mp3", 0xdeadbeefu);
+        // Zeros as .flac, and the FLAC without a length: same.
+        patchCentralCrc(damagedArchive, "Contents/zeros.flac", 0xdeadbeefu);
+        patchCentralCrc(damagedArchive, "Contents/no-length.flac", 0xdeadbeefu);
     }
     // The archive's timestamp after the last patch above, not before it:
     // the cache key counts whole seconds, and the cases that repair an
@@ -1823,8 +1849,12 @@ int main(int argc, char **argv)
         assert(player.errorMessage()
                == QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read"));
         assert(!player.damagedInBackup());
-        // The player may still say "playing" over a 0-length file: the
-        // position is what shows there is no track.
+        // The player is stopped and lets go of the file: it does not go on
+        // "playing" at 0:00 (Qt's FFmpeg player did, until the zeros ran
+        // out), and the position stays at the start.
+        assert(waitUntil([&] { return !player.playing(); }, 5000));
+        runEventsFor(1000);
+        assert(!player.playing());
         assert(player.position() == 0);
         player.stop();
         assert(extractsInExtractsDir() == before);
@@ -1834,6 +1864,12 @@ int main(int argc, char **argv)
     // whichever of InvalidMedia and errorOccurred reports first.
     runCase("case 41 (the refusal message survives the player's error in either order)", [&] {
         PlaybackController player;
+        // The zeros are refused before they reach a player, so the player
+        // is made by a good track first: its signals are the ones faked.
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("good"),
+                    QString::fromStdString(rbFilePath), QStringLiteral("good"), QString(), QString(), QVariantList{},
+                    QString(), false);
+        assert(waitUntil([&] { return player.findChild<QMediaPlayer *>() != nullptr; }, 30000));
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("zeros"),
                     damagedPath("Contents/zeros.mp3"), QStringLiteral("zeros"), QString(), QString(), QVariantList{},
                     QString(), false);
@@ -1886,15 +1922,122 @@ int main(int argc, char **argv)
         // same track now extracts whole under the same detail-cache key.
         patchCentralCrc(damagedArchive, "Contents/zeros.mp3", zerosCrc);
         seabass::infrastructure::setLastWriteTime(damagedArchive, damagedArchiveMtime);
+        // Same size, same mtime: the cached central directory would still
+        // hold the old CRC and the entry would extract damaged again.
+        seabass::infrastructure::rekordbox::forgetArchiveSource(seabass::pathToUtf8(damagedArchive));
         player.stop();
         player.load(QStringLiteral("engine"), library, QStringLiteral("zeros"), file, QStringLiteral("zeros"),
                     QString(), QString(), QVariantList{}, QString(), false);
         assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        // Extracted whole this time: not refused, no warning. (Whole
+        // zeros are no audio either: the player says so in its own words,
+        // as for any file, which is not the refusal of a damaged entry.)
+        assert(player.errorMessage() != refused);
         assert(!player.damagedInBackup());
+        runEventsFor(500);
+        assert(player.errorMessage() != refused);
         player.requestDetailWaveform();
         // Without the fix the failed decode was kept under the intact
         // entry's key, so this load does not decode again (1).
         assert(waitUntil([&] { return player.audioDetailDecodes() == 2; }, 30000));
+    });
+
+    // A refused track in a list: the player stops and the list does not
+    // move on, neither for an MP3 of tags and zeros (which Qt's FFmpeg
+    // player played to its end, and on to the next row) nor for zeros as
+    // a FLAC (which it went on "playing" at 0:00).
+    runCase("case 43 (a refused track in a list stops and does not move on)", [&] {
+        const QString refused =
+            QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read");
+        for (const char *entry : {"Contents/tagged-zeros.mp3", "Contents/zeros.flac"}) {
+            const QString file = damagedPath(entry);
+            QStandardItemModel list;
+            list.setItemRoleNames({{Qt::UserRole + 1, "sourceId"}, {Qt::UserRole + 2, "filePath"},
+                                   {Qt::UserRole + 3, "title"}});
+            const auto addRow = [&](const QString &id, const QString &path) {
+                auto *item = new QStandardItem;
+                item->setData(id, Qt::UserRole + 1);
+                item->setData(path, Qt::UserRole + 2);
+                item->setData(id, Qt::UserRole + 3);
+                list.appendRow(item);
+            };
+            addRow(QStringLiteral("refused"), file);
+            addRow(QStringLiteral("next"), QString::fromStdString(seabass::pathToUtf8(leadFixture)));
+            PlaybackController player;
+            player.setQueue(&list, QStringLiteral("rekordbox"), QString());
+            player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("refused"), file,
+                        QStringLiteral("refused"), QString(), QString(), QVariantList{}, QString(), true);
+            assert(player.currentQueueRow() == 0);
+            assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+            assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+            assert(player.errorMessage() == refused);
+            assert(waitUntil([&] { return !player.playing(); }, 5000));
+            // Long enough for the zeros to have run out and the list to
+            // have moved on, had the player gone on with them.
+            runEventsFor(3000);
+            assert(!player.playing());
+            assert(player.position() == 0);
+            assert(player.currentQueueRow() == 0);
+            assert(player.errorMessage() == refused);
+            player.stop();
+        }
+    });
+
+    // A damaged FLAC that plays but whose STREAMINFO states no length:
+    // Qt's FFmpeg player loads it with a length of 0 and no error, as it
+    // does the zeros, but there is audio in it. It plays, with the warning.
+    runCase("case 44 (a damaged FLAC with no length but audio plays, with a warning)", [&] {
+        PlaybackController player;
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"),
+                    damagedPath("Contents/no-length.flac"), QStringLiteral("no-length"), QString(), QString(),
+                    QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return player.position() > 1000; }, 20000));
+        assert(player.errorMessage().isEmpty());
+        assert(player.damagedInBackup());
+        assert(player.playing());
+        player.stop();
+    });
+
+    // The player's own word is the backstop: a damaged extract of length
+    // 0 the player then calls invalid is refused there, stopped, and the
+    // end of it does not move a list on.
+    runCase("case 45 (a damaged extract the player calls invalid is refused and stopped)", [&] {
+        const QString refused =
+            QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read");
+        const QString file = damagedPath("Contents/no-length.flac");
+        QStandardItemModel list;
+        list.setItemRoleNames({{Qt::UserRole + 1, "sourceId"}, {Qt::UserRole + 2, "filePath"}});
+        for (const QString &path : {file, QString::fromStdString(seabass::pathToUtf8(leadFixture))}) {
+            auto *item = new QStandardItem;
+            item->setData(path == file ? QStringLiteral("no-length") : QStringLiteral("next"), Qt::UserRole + 1);
+            item->setData(path, Qt::UserRole + 2);
+            list.appendRow(item);
+        }
+        PlaybackController player;
+        player.setQueue(&list, QStringLiteral("rekordbox"), QString());
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"), file,
+                    QStringLiteral("no-length"), QString(), QString(), QVariantList{}, QString(), true);
+        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(player.damagedInBackup());
+        assert(player.duration() == 0);
+        QMediaPlayer *mp = player.findChild<QMediaPlayer *>();
+        assert(mp);
+        QMetaObject::invokeMethod(mp, "mediaStatusChanged",
+                                  Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::InvalidMedia));
+        assert(player.errorMessage() == refused);
+        assert(!player.damagedInBackup());
+        assert(waitUntil([&] { return !player.playing(); }, 5000));
+        assert(player.currentQueueRow() == 0);
+        // The end of the refused track does not load the next row.
+        QMetaObject::invokeMethod(mp, "mediaStatusChanged",
+                                  Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::EndOfMedia));
+        runEventsFor(500);
+        assert(player.currentQueueRow() == 0);
+        assert(player.errorMessage() == refused);
+        assert(!player.playing());
+        player.stop();
     });
 
     fs::remove_all(scratch);

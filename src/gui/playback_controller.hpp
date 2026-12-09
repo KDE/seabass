@@ -561,13 +561,25 @@ private:
     // kept under the intact entry's key when the same track loads again
     // (#226).
     bool m_loadedExtractDamaged = false;
-    // Refuses the loaded track when its extract was damaged and the player
-    // finds nothing playable in it (no length, only zero bytes, or a file
-    // that loads with a length of 0 and no error of its own): the message
-    // it had before a damaged entry was played, not a warning. Clears
-    // only the warning; the fact above stays until the extract is
-    // dropped. Returns whether it refused.
+    // The loaded track was refused (refuseDamagedExtract): nothing plays
+    // and the queue does not move on from it. Goes with the extract.
+    bool m_extractRefused = false;
+    // Refuses the loaded track: the message it had before a damaged entry
+    // was played, not a warning, and the player stopped with its source
+    // cleared (queued: it may be called from the player's own signal).
+    // Clears only the warning; m_loadedExtractDamaged stays until the
+    // extract is dropped, so the popup's decode of it is not kept.
+    void refuseDamagedExtract();
+    // The player's error or InvalidMedia on a damaged extract with no
+    // length: refuses it (refuseDamagedExtract) and returns true, so the
+    // player's own words do not replace the refusal. A damaged extract
+    // that loads with a length of 0 and no error is not refused here: the
+    // extract's worker has already decoded the start of it (an MP3 of a
+    // tag plus zeros decodes nothing, a FLAC without total_samples plays).
     bool refuseDamagedExtractIfUnplayable();
+    // The extract as it lands: whether the app's own decoder found no
+    // audio at all in a damaged one (only checked for damaged ones).
+    struct LandedExtract;
     // The files the running archive extract owns, shared with its worker
     // (infrastructure::local::BrowsedBackupExtractFlight):
     // dropExtractedAudioFile() removes whatever a cancel leaves
@@ -577,7 +589,7 @@ private:
     // a big WAV or AIFF costs seconds to pull out of the archive, and
     // load() must not freeze on it. The result is dropped when the track
     // has changed by the time it lands.
-    AsyncRequest<infrastructure::local::BrowsedBackupExtract> m_extractRequest{this, [this] { emit extractingAudioChanged(); }};
+    AsyncRequest<LandedExtract> m_extractRequest{this, [this] { emit extractingAudioChanged(); }};
     void startAudioExtract(const infrastructure::local::BrowsedBackupEntry &entry, bool startPlaying);
     void audioExtractFailed(const QString &message);
     // Sets the player's source to `playablePath` and starts or pauses it:

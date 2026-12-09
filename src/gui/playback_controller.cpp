@@ -34,6 +34,7 @@
 #include "infrastructure/audio/player_start_guard.hpp"
 #include "infrastructure/local/browsed_backup_file.hpp"
 #ifdef SEABASS_HAVE_QT_AUDIO
+#include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
 #endif
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
@@ -58,6 +59,35 @@ QString audioNotFoundMessage(const QString &filePath)
         return QStringLiteral("This track's audio is not in the backup, or the backup cannot be read.");
     }
     return QStringLiteral("audio file not found: ") + filePath;
+}
+
+// Whether the app's own decoder gets any audio out of `file` (#226). The
+// player cannot tell: Qt's FFmpeg player loads an MP3 of a tag plus zeros,
+// zeros as .flac, AND a playable FLAC whose STREAMINFO states no length (a
+// piped encoder's) all with a length of 0, no error and hasAudio(). The
+// first two decode nothing, the third decodes. A build that cannot decode
+// says yes: the player's own error is then what refuses.
+bool decodesAnyAudio(const std::filesystem::path &file)
+{
+#ifdef SEABASS_HAVE_QT_AUDIO
+    if (!infrastructure::audio::analysisDecodingAvailable()) {
+        return true;
+    }
+    try {
+        const std::unique_ptr<domain::PcmSource> source =
+            infrastructure::audio::openAnalysisPcmSource(pathToUtf8(file));
+        if (!source || source->sampleRate() <= 0) {
+            return false;
+        }
+        std::vector<float> samples(4096);
+        return source->read(samples) > 0;
+    } catch (const std::exception &) {
+        return false;
+    }
+#else
+    (void)file;
+    return true;
+#endif
 }
 
 // The track's analysis -- waveform and beat grid -- from one read of the
@@ -157,6 +187,13 @@ QVariantList toVariantList(const std::vector<domain::WaveformColumn> &points)
 
 }  // namespace
 
+struct PlaybackController::LandedExtract
+{
+    infrastructure::local::BrowsedBackupExtract extract;
+    // Damaged, and the app's own decoder found no audio in it at all.
+    bool nothingDecodes = false;
+};
+
 PlaybackController::PlaybackController(QObject *parent) : QObject(parent) {}
 
 PlaybackController::~PlaybackController()
@@ -202,6 +239,7 @@ void PlaybackController::dropExtractedAudioFile()
     // The extract that was loaded is gone: so is the fact that it was
     // damaged (the warning went with the track change or stop).
     m_loadedExtractDamaged = false;
+    m_extractRefused = false;
 }
 
 void PlaybackController::removeExtractFile(const std::filesystem::path &path)
@@ -236,30 +274,47 @@ void PlaybackController::startAudioExtract(const infrastructure::local::BrowsedB
     m_extractRequest.start(
         QString::number(m_trackSerial), QString(),
         [entry, flight](application::CancellationToken cancel) {
-            return infrastructure::local::extractBrowsedBackupFile(entry, cancel, flight);
+            LandedExtract landed{infrastructure::local::extractBrowsedBackupFile(entry, cancel, flight)};
+            // A damaged extract the player would load with a length of 0
+            // and play at 0:00 for ever, or end at once and move the
+            // queue on: decoded here first, off the GUI thread. An
+            // intact one is not decoded (#226).
+            if (landed.extract.damaged && !cancel.cancelled()) {
+                landed.nothingDecodes = !decodesAnyAudio(landed.extract.file);
+            }
+            return landed;
         },
         // Every change of track cancels this request first
         // (dropExtractedAudioFile()), so an answer is the loaded track's.
-        {[this, flight](infrastructure::local::BrowsedBackupExtract &&extract) {
+        {[this, flight](LandedExtract &&landed) {
+             auto &extract = landed.extract;
              // The file is this track's now: the flight no longer owns it.
              {
                  std::lock_guard<std::mutex> lock(flight->mutex);
                  flight->files.erase(extract.file);
              }
-             // Damaged in the backup but unpacked: it plays, and the bar
-             // warns while this track is loaded (#226).
-             setDamagedInBackup(extract.damaged);
              // The fact about the file that is loaded, kept until the
              // extract is dropped, apart from the warning (#226).
              m_loadedExtractDamaged = extract.damaged;
              m_playableFilePath = QString::fromStdString(pathToUtf8(extract.file));
              m_extractedAudioFile = std::move(extract.file);
-             // A play() pressed while the extract was still running is
-             // not lost: the extract lands, and it starts. A pause()
-             // pressed meanwhile is not lost either: it lands paused.
-             // The wish stands until the player, which loads the file
-             // first, reports playing: no Play on the key in between.
-             beginPlayback(m_playableFilePath, m_playWhenExtracted);
+             if (landed.nothingDecodes) {
+                 // Nothing playable in it: refused, not played. The
+                 // extract stays this track's until it is dropped, so the
+                 // popup's decode of it is still not kept (#226).
+                 refuseDamagedExtract();
+             } else {
+                 // Damaged in the backup but unpacked: it plays, and the
+                 // bar warns while this track is loaded (#226).
+                 setDamagedInBackup(extract.damaged);
+                 // A play() pressed while the extract was still running
+                 // is not lost: the extract lands, and it starts. A
+                 // pause() pressed meanwhile is not lost either: it lands
+                 // paused. The wish stands until the player, which loads
+                 // the file first, reports playing: no Play on the key in
+                 // between.
+                 beginPlayback(m_playableFilePath, m_playWhenExtracted);
+             }
              // The popup asked while the extract was still being written
              // and so saw no audio file. Forget that audio-less answer --
              // what is shown stays until the new answer arrives -- and
@@ -361,12 +416,10 @@ QMediaPlayer *PlaybackController::player()
             markDurationKnown();
         }
         // Nothing playable in the loaded file: a damaged extract is
-        // refused then, not only warned about. Loading can also end with
-        // a length of 0 and no error of its own (an MP3 of an ID3 tag
-        // plus zeros, zeros as .flac), and that refuses too -- not while
-        // the length is merely not known yet (still loading).
-        if (status == QMediaPlayer::InvalidMedia
-            || (status == QMediaPlayer::LoadedMedia && m_player->duration() == 0)) {
+        // refused then, not only warned about. A length of 0 alone is not
+        // that: a FLAC without total_samples loads so and plays, and the
+        // extract's worker has already refused one that decodes nothing.
+        if (status == QMediaPlayer::InvalidMedia) {
             refuseDamagedExtractIfUnplayable();
         }
     });
@@ -383,7 +436,9 @@ QMediaPlayer *PlaybackController::player()
     });
     // On to the next track by itself when one ends.
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
-        if (status != QMediaPlayer::EndOfMedia) {
+        // A refused track never "ended": the queue stays on it, with its
+        // message, rather than skip it (#226).
+        if (status != QMediaPlayer::EndOfMedia || m_extractRefused) {
             return;
         }
         if (m_libraryBusy) {
@@ -433,12 +488,38 @@ bool PlaybackController::refuseDamagedExtractIfUnplayable()
     if (!m_loadedExtractDamaged || !m_player || m_player->duration() > 0) {
         return false;
     }
-    // Only the warning goes: the extract that is still loaded stays marked
-    // damaged until it is dropped, so a popup decode of it is not kept
-    // under the intact entry's key (#226).
+    if (!m_extractRefused) {
+        refuseDamagedExtract();
+    }
+    return true;
+}
+
+void PlaybackController::refuseDamagedExtract()
+{
+    m_extractRefused = true;
+    setPlayWhenExtracted(false);
+    // Only the warning goes: the extract stays marked damaged until it is
+    // dropped, so a popup decode of it is not kept under the intact
+    // entry's key (#226).
     setDamagedInBackup(false);
     setErrorMessage(QString::fromStdString(infrastructure::local::browsedBackupAudioUnreadableMessage()));
-    return true;
+    // No length will come: that is this track's answer.
+    markDurationKnown();
+    // Stopped and unloaded, as audioExtractFailed() does: a refusal beside
+    // a Pause key "playing" at 0:00 is no refusal. Queued, because this
+    // runs inside the player's own status and error signals; dropped when
+    // the track has changed by then.
+    const int serial = m_trackSerial;
+    QMetaObject::invokeMethod(
+        this,
+        [this, serial] {
+            if (serial != m_trackSerial || !m_extractRefused || !m_player) {
+                return;
+            }
+            m_player->stop();
+            m_player->setSource(QUrl());
+        },
+        Qt::QueuedConnection);
 }
 
 qint64 PlaybackController::duration() const
