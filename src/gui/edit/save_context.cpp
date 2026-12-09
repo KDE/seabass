@@ -1453,9 +1453,12 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
     const std::size_t before = m_stamps.size();
     for (const Checkpoint &checkpoint : m_ctx.m_saveCheckpoints) {
         const std::string &path = checkpoint.original;
-        // A database with a scratch copy is mayReplace()'s to judge: it
-        // knows a time that moved on the same bytes is no change.
-        if (m_ctx.m_scratchSources.contains(application::normalizedPathKey(databaseOf(path)))) {
+        // A database whose scratch copy is made and waits to be committed is
+        // mayReplace()'s to judge: it knows a time that moved on the same
+        // bytes is no change. While the copy is still being waited for
+        // (m.db held, stamped before the first try) nothing else looks.
+        const std::string key = application::normalizedPathKey(databaseOf(path));
+        if (m_ctx.m_scratchSources.contains(key) && m_ctx.m_redirects.contains(key)) {
             continue;
         }
         const bool own = m_files.contains(application::normalizedPathKey(path));

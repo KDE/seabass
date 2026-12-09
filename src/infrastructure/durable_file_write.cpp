@@ -670,7 +670,12 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
 
 bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt)
 {
-    const auto read = [&] { return !unreadableForTesting(path) && attempt(); };
+    // The attempt is made even for a file a test holds, as on Windows,
+    // where the copy only fails after what the attempt looked at first.
+    const auto read = [&] {
+        const bool done = attempt();
+        return done && !unreadableForTesting(path);
+    };
     if (read()) {
         return true;
     }
