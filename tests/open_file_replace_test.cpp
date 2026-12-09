@@ -230,6 +230,34 @@ struct Stick
     bool before() const { return read(pdb) == "pdb before" && read(db) == dbBefore; }
 };
 
+// A pull: what is on the stick goes from `from` to `to`. Not the folder
+// itself: the save has its log open in there, and Windows renames no folder
+// with an open file in it. Nor may one be open in what is moved; where
+// there is a /proc, that is looked at.
+void moveStick(const fs::path &from, const fs::path &to)
+{
+    std::error_code ec;
+    fs::create_directories(to, ec);
+    for (const char *name : {"PIONEER", "Engine Library", "Contents"}) {
+        if (!fs::exists(from / name, ec)) {
+            continue;
+        }
+        const std::string inside = pathToUtf8(fs::weakly_canonical(from / name, ec)) + "/";
+        for (fs::directory_iterator fd("/proc/self/fd", ec), end; !ec && fd != end; fd.increment(ec)) {
+            std::error_code gone;
+            const std::string open = pathToUtf8(fs::read_symlink(fd->path(), gone)) + "/";
+            if (open.starts_with(inside)) {
+                check(false, open + " is open in a folder to be moved");
+            }
+        }
+        ec.clear();
+        fs::rename(from / name, to / name, ec);
+        if (ec) {
+            check(false, "could not move " + pathToUtf8(from / name) + " to " + pathToUtf8(to) + ": " + ec.message());
+        }
+    }
+}
+
 // rekordbox written in place, and Engine through a scratch copy swapped in.
 SaveLoopResult largeSave(const Stick &stick, const std::function<void()> &beforeCommit = {})
 {
@@ -677,12 +705,6 @@ int main()
         write(other.pdb, "other pdb");
         write(other.db, "other db");
         const bool pulls = pull != Pull::Never && pull != Pull::LogFolded;
-        const auto move = [&what = what](const fs::path &from, const fs::path &to) {
-            std::error_code ec;
-            fs::remove_all(to, ec);  // what the log made there meanwhile
-            fs::rename(from, to, ec);
-            check(!ec, what + "the stick's folder is moved " + ec.message());
-        };
         int asked = 0;
         const SaveLoopResult result = stick.save({
             change(stick.db, [&](SaveContext &) { return writes(stick.db, "db after"); }),
@@ -697,7 +719,7 @@ int main()
                         if (pull == Pull::BackChanged) {
                             write(stick.db, "theirs");
                         }
-                        move(stick.root, away);
+                        moveStick(stick.root, away);
                     }
                     return asked < 6;
                 };
@@ -705,9 +727,9 @@ int main()
                 infrastructure::fileIsOpenForTesting() = nullptr;
                 check(asked >= 6 && outcome.ok != pulls, what + "export.pdb is waited for");
                 if (pull == Pull::OtherStick) {
-                    move(other.root, stick.root);
+                    moveStick(other.root, stick.root);
                 } else if (pulls && pull != Pull::ForGood) {
-                    move(away, stick.root);
+                    moveStick(away, stick.root);
                 }
                 return outcome.ok ? ChangeOutcome::failure("refused on purpose") : outcome;
             }),
@@ -720,7 +742,7 @@ int main()
             check(!result.error.contains("another program"), "and nobody is blamed: " + error);
             break;
         case Pull::ForGood:
-            move(away, stick.root);
+            moveStick(away, stick.root);
             check(!result.rolledBack && result.error.contains("putting the stick back as it was before this save failed")
                       && result.error.contains("Undo Last Save"),
                   "it says that putting back failed: " + error);
@@ -758,7 +780,7 @@ int main()
         const SaveLoopResult result = stick.save({change(cover, [&](SaveContext &) {
             write(cover, "a cover");
             if (!waits) {
-                fs::rename(stick.root, away);
+                moveStick(stick.root, away);
                 return ChangeOutcome::failure("refused on purpose");
             }
             infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
@@ -766,7 +788,7 @@ int main()
                     return false;
                 }
                 if (asked == 6) {
-                    fs::rename(stick.root, away);
+                    moveStick(stick.root, away);
                 }
                 return asked < 6;
             };
@@ -774,9 +796,8 @@ int main()
         })});
         infrastructure::fileIsOpenForTesting() = nullptr;
         check(!waits || asked >= 6, what + "it is waited for");
-        fs::remove_all(stick.root, ec);  // what the log made there meanwhile
-        fs::rename(away, stick.root, ec);
-        check(!ec && fs::exists(cover), what + "the file is still on the stick " + ec.message());
+        moveStick(away, stick.root);
+        check(fs::exists(cover), what + "the file is still on the stick");
         check(!result.rolledBack && result.error.contains("Undo Last Save") && !result.error.contains("another program"),
               "the save does not claim to be undone: " + result.error.toStdString());
         check(recordsOn(stick) > 0, "and the undo records stay");
@@ -813,7 +834,7 @@ int main()
                         return false;
                     }
                     if (asked == 6) {
-                        fs::rename(stick.root, away);
+                        moveStick(stick.root, away);
                         write(song, "another song");
                     }
                     return asked < 6;
@@ -827,6 +848,85 @@ int main()
         check(!result.rolledBack && result.error.contains("Undo Last Save") && !result.error.contains("another program"),
               "and the save does not claim to be undone: " + result.error.toStdString());
         fs::remove_all(away, ec);
+    }
+    // The rollback removes a file the save made, or moves one back, and the
+    // stick goes: it may come back, or one with no library but with a file
+    // of that name is in its place.
+    enum class Swap { Never, BackInTheWait, BackLater, OtherInTheWait, OtherBefore };
+    for (const bool moved : {false, true}) {
+        for (const auto &[swap, when] : std::initializer_list<std::pair<Swap, std::string>>{
+                 {Swap::Never, "stick never pulled"},
+                 {Swap::BackInTheWait, "stick pulled and back in the wait"},
+                 {Swap::BackLater, "stick pulled in the wait, back after it"},
+                 {Swap::OtherInTheWait, "another stick in the wait"},
+                 {Swap::OtherBefore, "another stick before the rollback"},
+             }) {
+            const std::string what = (moved ? "a moved file, " : "a created file, ") + when + ": ";
+            const Stick stick("swapped");
+            const fs::path away = testing::scratchRoot() / "seabass_open_file_swapped_away";
+            const fs::path was = stick.root / "Contents" / "old.mp3";
+            const fs::path made = stick.root / "Contents" / "new.mp3";
+            std::error_code ec;
+            fs::remove_all(away, ec);
+            if (moved) {
+                write(was, "a song");
+            }
+            const auto otherStick = [&] {
+                moveStick(stick.root, away);
+                write(made, "theirs");  // as long as "a song"
+            };
+            int asked = 0;
+            const SaveLoopResult result = stick.save({change(stick.db, [&, swap = swap](SaveContext &ctx) {
+                (void)writes(stick.db, "db after");
+                if (moved) {
+                    ctx.noteMoved(pathToUtf8(was), pathToUtf8(made), "open-file-test");
+                    fs::rename(was, made, ec);
+                } else {
+                    ctx.protectForThisChange(pathToUtf8(made));
+                    write(made, "a song");
+                }
+                // Between the rollback of the change and that of the save.
+                ctx.onThisChangeEnd([&, swap](bool) {
+                    if (swap == Swap::BackLater) {
+                        moveStick(away, stick.root);
+                    }
+                });
+                if (swap == Swap::OtherBefore) {
+                    otherStick();
+                    return ChangeOutcome::failure("refused on purpose");
+                }
+                infrastructure::fileIsOpenForTesting() = [&, swap](const std::string &path) {
+                    if (path != pathToUtf8(made) || ++asked > 8) {
+                        return false;
+                    }
+                    if ((asked == 4 && swap == Swap::BackInTheWait) || (asked == 8 && swap == Swap::BackLater)) {
+                        moveStick(stick.root, away);
+                    } else if (asked == 6 && swap == Swap::BackInTheWait) {
+                        moveStick(away, stick.root);
+                    } else if (asked == 8 && swap == Swap::OtherInTheWait) {
+                        otherStick();
+                    }
+                    return asked < 8;
+                };
+                return ChangeOutcome::failure("refused on purpose");
+            })});
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            check(swap == Swap::OtherBefore || asked >= 8, what + "it is waited for");
+            check(!result.error.contains("another program"), what + "nobody is blamed: " + result.error.toStdString());
+            if (swap == Swap::OtherInTheWait || swap == Swap::OtherBefore) {
+                check(fs::exists(made) && read(made) == "theirs" && !fs::exists(was), what + "the other stick's file stays");
+                check(!result.rolledBack && result.error.contains("Undo Last Save") && recordsOn(stick) > 0,
+                      "the save does not claim to be undone, and the undo records stay");
+                fs::remove_all(made.parent_path(), ec);
+                moveStick(away, stick.root);
+                undoPutsBack(stick, result);
+                check(!moved || (fs::exists(was) && !fs::exists(made)), "and the moved file");
+            } else {
+                check(result.rolledBack && stick.before() && !fs::exists(made) && fs::exists(was) == moved,
+                      what + "everything goes back");
+            }
+            fs::remove_all(away, ec);
+        }
     }
     {
         // Its folder removed with the stick there is another program's change.

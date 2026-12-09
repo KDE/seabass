@@ -435,6 +435,7 @@ public:
         // then nothing may be written: another may be in its place by then.
         bool settle();
         bool stickIsThere() const override { return m_ctx.stickIsThere(); }
+        bool mayTry() const override { return !m_unsettled && !m_ctx.stickWent(); }
 
     private:
         struct Stamp
@@ -748,12 +749,14 @@ private:
         std::string to;
         std::uintmax_t sizeBytes = 0;
     };
-    // Moves each file in `moves` back, newest first, and empties the list;
-    // counts in `putBack` the ones that went back and returns the first
-    // error. A file still at `from` and not at `to` was never moved; a
-    // file at `to` of another size is not the one moved there, and is
-    // left where it is, as an error.
+    // Moves each file in `moves` back, newest first, and leaves in the list
+    // the ones that did not go back; counts in `putBack` the ones that did
+    // and returns the first error. A file still at `from` and not at `to`
+    // was never moved; a file at `to` of another size is not the one moved
+    // there, and is left where it is, as an error.
     std::optional<QString> putBackMoves(std::vector<Move> &moves, int &putBack);
+    // The -shm indexes a -wal that was just replaced; SQLite rebuilds it.
+    void removeSharedMemoryFiles(const std::vector<Checkpoint> &checkpoints);
     std::vector<Move> m_movesThisChange;
     std::vector<Move> m_movesThisSave;
     // A database with only part of its set put back has one generation's
@@ -786,8 +789,12 @@ private:
     // Whether a library folder is there. Not the stick's root: a mount
     // point can stay behind, empty.
     bool stickIsThere() const;
-    // WaitWatch::settle() of the save's own, if there is one.
-    bool settled() { return !m_waitWatch || m_waitWatch->settle(); }
+    // A save that started without a library folder cannot tell.
+    bool m_hadLibrary = false;
+    bool stickWent() const { return m_hadLibrary && !stickIsThere(); }
+    // WaitWatch::settle() of the save's own, if there is one, and the stick
+    // did not go: also outside a wait.
+    bool settled() { return (!m_waitWatch || m_waitWatch->settle()) && !stickWent(); }
     // What the rollback leaves to another program: key -> name.
     std::map<std::string, std::string> m_leftToOthers;
     QString leftToOthers() const;

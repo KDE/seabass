@@ -48,6 +48,7 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
       m_rekordboxPath(std::move(rekordboxPath)),
       m_enginePath(std::move(enginePath))
 {
+    m_hadLibrary = hasStick() && stickIsThere();
 }
 
 // Shared resources die here, after the finish hooks ran (see
@@ -936,7 +937,9 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
 {
     const infrastructure::PuttingBack now;
     std::optional<QString> firstError;
+    std::vector<Move> left;
     for (auto it = moves.rbegin(); it != moves.rend(); ++it) {
+        const bool mayMove = settled();
         const fs::path from = pathFromUtf8(it->from);
         const fs::path to = pathFromUtf8(it->to);
         std::error_code fromEc;
@@ -944,7 +947,9 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
         const bool atFrom = fs::exists(from, fromEc);
         const bool atTo = fs::exists(to, toEc);
         QString error;
-        if (fromEc || toEc) {
+        if (!mayMove) {
+            error = QStringLiteral("could not move %1 back: the stick is not there").arg(pathToQString(to));
+        } else if (fromEc || toEc) {
             error = QStringLiteral("could not tell whether %1 is there").arg(pathToQString(atFrom ? to : from));
         } else if (atFrom && !atTo) {
             continue;  // never moved
@@ -970,17 +975,19 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
                 error = QStringLiteral("could not move %1 back to %2%3: %4")
                             .arg(pathToQString(to), pathToQString(from),
                                  QString::fromStdString(infrastructure::lastReplaceNote()),
-                                 QString::fromStdString(moveEc.message()));
+                                 stickWent() ? QStringLiteral("the stick was taken out")
+                                             : QString::fromStdString(moveEc.message()));
             } else {
                 ++putBack;
                 continue;
             }
         }
+        left.insert(left.begin(), *it);
         if (!firstError) {
             firstError = error;
         }
     }
-    moves.clear();
+    moves = std::move(left);
     return firstError;
 }
 
@@ -1538,7 +1545,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                             return infrastructure::removeEntry(pathFromUtf8(it->original), failure);
                         })) {
                         throw std::runtime_error("could not remove " + it->original + infrastructure::lastReplaceNote()
-                                                 + ": " + failure);
+                                                 + ": " + (stickWent() ? "the stick was taken out" : failure));
                     }
                 }
                 // Not found on a stick that went is not removed. Looked for
@@ -1576,10 +1583,14 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             }
         }
     }
-    if (!settled()) {
-        return firstError ? firstError : QStringLiteral("the stick was taken out");
+    if (!settled() && !firstError) {
+        firstError = QStringLiteral("the stick was taken out");
     }
-    // The -shm indexes a -wal that was just replaced; SQLite rebuilds it.
+    return firstError;
+}
+
+void SaveContext::removeSharedMemoryFiles(const std::vector<Checkpoint> &checkpoints)
+{
     for (const Checkpoint &checkpoint : checkpoints) {
         const std::string suffix = "-wal";
         if (checkpoint.original.size() > suffix.size()
@@ -1591,8 +1602,6 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             }
         }
     }
-
-    return firstError;
 }
 
 bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::set<std::string> &notPutBack)
@@ -1678,18 +1687,21 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
     std::optional<QString> firstError = putBack(m_checkpoints, notPutBack, putBackCount);
     // And the files this change moved (#103), back where they were. The
     // save's own list forgets them too: moved back, they are not the
-    // save's to move back again.
+    // save's to move back again. One that did not go back still is.
     if (!m_movesThisChange.empty()) {
         const size_t undone = m_movesThisChange.size();
         m_movesThisSave.resize(m_movesThisSave.size() >= undone ? m_movesThisSave.size() - undone : 0);
         const std::optional<QString> moveError = putBackMoves(m_movesThisChange, putBackCount);
+        m_movesThisSave.insert(m_movesThisSave.end(), m_movesThisChange.begin(), m_movesThisChange.end());
         if (moveError && !firstError) {
             firstError = moveError;
         }
     }
     // Not known to be the same stick: nothing more is written to it.
     const bool mayWrite = settled();
-    if (!mayWrite && !firstError) {
+    if (mayWrite) {
+        removeSharedMemoryFiles(m_checkpoints);
+    } else if (!firstError) {
         firstError = QStringLiteral("the stick was taken out");
     }
 
@@ -1746,8 +1758,7 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
     m_checkpointDir.reset();
     // Moved back above, and out of the save's list with them: a save that
     // goes on past a skipped change must not move them back again in a
-    // later rollback (putBackMoves() empties the list; said here too, as
-    // what a rollback leaves).
+    // later rollback.
     m_movesThisChange.clear();
     m_inChange = false;
     return firstError;
@@ -1786,8 +1797,11 @@ std::optional<QString> SaveContext::rollBackSave()
             firstError = moveError;
         }
     }
+    m_movesThisSave.clear();
     const bool mayWrite = settled();
-    if (!mayWrite && !firstError) {
+    if (mayWrite) {
+        removeSharedMemoryFiles(m_saveCheckpoints);
+    } else if (!firstError) {
         firstError = QStringLiteral("the stick was taken out");
     }
 

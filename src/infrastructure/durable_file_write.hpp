@@ -101,6 +101,9 @@ public:
     // Before every further try; true, and it is not made. `seen`: the
     // replace itself has seen that its target changed, with the stick there.
     virtual bool changed(bool seen) = 0;
+    // Asked right before that try. False while the stick is away, or is
+    // not known to be the same one: the try counts as failed.
+    virtual bool mayTry() const = 0;
     // `done`: the last try worked, so `files` are Seabass's work now.
     virtual void ends(bool done) = 0;
 

@@ -482,6 +482,7 @@ struct WatchedWait
         watcher = waitWatcher;
     }
     bool changed(bool seen) { return (watcher && watcher->changed(seen)) || seen; }
+    bool mayTry() const { return !watcher || watcher->mayTry(); }
     // With nobody to ask, a file whose folder is gone was on a stick that went.
     bool stickIsThere(const fs::path &file) const
     {
@@ -543,7 +544,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
                 return false;
             }
         }
-        if (!openForTesting() && attempt()) {
+        if (!openForTesting() && watched.mayTry() && attempt()) {
             refused = Refused::No;
             watched.done = true;
             return true;
