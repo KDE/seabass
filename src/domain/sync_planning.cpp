@@ -139,7 +139,9 @@ bool positionsCoveredBy(const std::vector<CuePoint> &sub, const std::vector<CueP
 
 // Every cue in `a`, then every cue in `b` not already at one of those
 // places. OneToOne pairs the nearest cues first, so a far cue of `b` cannot
-// take the only cue of `a` that a nearer cue of `b` needs.
+// take the only cue of `a` that a nearer cue of `b` needs -- but only when
+// that pairs at least as many cues as list order does, so a chain of close
+// cues is not left with fewer pairs than before (#251).
 std::vector<CuePoint> unionByPosition(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b,
                                       double toleranceMs, Matching matching = Matching::ManyToOne)
 {
@@ -160,14 +162,41 @@ std::vector<CuePoint> unionByPosition(const std::vector<CuePoint> &a, const std:
             }
         }
         std::stable_sort(pairs.begin(), pairs.end(), [](const Pair &x, const Pair &y) { return x.apart < y.apart; });
-        std::vector<bool> usedA(a.size(), false);
-        std::vector<bool> matchedB(b.size(), false);
-        for (const Pair &pair : pairs) {
-            if (!usedA[pair.i] && !matchedB[pair.j]) {
-                usedA[pair.i] = true;
-                matchedB[pair.j] = true;
+        std::vector<bool> nearestB(b.size(), false);
+        std::size_t nearestCount = 0;
+        {
+            std::vector<bool> usedA(a.size(), false);
+            for (const Pair &pair : pairs) {
+                if (!usedA[pair.i] && !nearestB[pair.j]) {
+                    usedA[pair.i] = true;
+                    nearestB[pair.j] = true;
+                    ++nearestCount;
+                }
             }
         }
+        // List order, as it was before nearest first: each cue of `b` in
+        // turn takes the first cue of `a` still free. Nearest first can
+        // pair fewer cues than that (rekordbox 4100 and 4300 against
+        // OneLibrary 3900, 4190 and 9000: 4190 takes 4100, and 3900 and 4300
+        // stay alone), and every cue left without a partner is written as
+        // an extra cue, so nearest first is used only when it pairs at
+        // least as many.
+        std::vector<bool> orderB(b.size(), false);
+        std::size_t orderCount = 0;
+        {
+            std::vector<bool> usedA(a.size(), false);
+            for (std::size_t j = 0; j < b.size(); ++j) {
+                for (std::size_t i = 0; i < a.size(); ++i) {
+                    if (!usedA[i] && samePlace(b[j], a[i], toleranceMs)) {
+                        usedA[i] = true;
+                        orderB[j] = true;
+                        ++orderCount;
+                        break;
+                    }
+                }
+            }
+        }
+        const std::vector<bool> &matchedB = nearestCount >= orderCount ? nearestB : orderB;
         for (std::size_t j = 0; j < b.size(); ++j) {
             if (!matchedB[j]) {
                 out.push_back(b[j]);

@@ -1058,6 +1058,56 @@ int main()
             rbx2.cues = plan.cuesToApply;
             assert(SyncPlanner::plan(SyncMatch{rbx2, ol2}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
         }
+
+        const auto memoryCount = [](const std::vector<CuePoint> &cues) {
+            return static_cast<std::size_t>(std::count_if(cues.begin(), cues.end(), [](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Memory;
+            }));
+        };
+
+        // Nearest-first must not pair fewer cues than list order did: every
+        // cue left without a partner is written as an extra cue (#251
+        // follow-up). rekordbox 4100 and 4300 against OneLibrary 3900, 4190
+        // and 9000: nearest first gives 4190 the 4100, so 3900 and 4300 stay
+        // alone and four memory cues are written; in list order 3900 takes
+        // 4100 and 4190 takes 4300, and one Sync settles it with 3.
+        for (const bool rbxFirst : {true, false}) {
+            Track rbx = side("rekordbox", 128.0, {hot(1, 1000.0), memory(4100.0), memory(4300.0)});
+            Track ol = side("onelibrary", 128.0, {hot(1, 1000.0), memory(3900.0), memory(4190.0), memory(9000.0)});
+            const SyncMatch match = rbxFirst ? SyncMatch{rbx, ol} : SyncMatch{ol, rbx};
+            const SyncPlan plan = SyncPlanner::plan(match, now, now);
+            for (const std::vector<CuePoint> *cues : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
+                assert(memoryCount(*cues) == 3 && "three memory cues, not four: both pairs were made");
+            }
+            assert(plan.direction != SyncPlan::Direction::None && "one side only lacks a cue");
+            Track appliedA = match.trackA;
+            Track appliedB = match.trackB;
+            if (plan.direction == SyncPlan::Direction::ToA) {
+                appliedA.cues = plan.cuesToApply;
+            } else {
+                appliedB.cues = plan.cuesToApply;
+            }
+            assert(SyncPlanner::plan(SyncMatch{appliedA, appliedB}, now, now).kind == SyncPlan::Kind::AlreadyConsistent
+                   && "one sync settles it");
+        }
+
+        // The same with a hot cue pad differing, so the plan is a choice:
+        // each outcome still holds two memory cues, not three.
+        for (const bool rbxFirst : {true, false}) {
+            Track rbx = side("rekordbox", 128.0, {hot(1, 1000.0), hot(2, 20000.0), memory(4100.0), memory(4300.0)});
+            Track ol = side("onelibrary", 128.0, {hot(1, 1000.0), hot(2, 20500.0), memory(3900.0), memory(4190.0)});
+            const SyncMatch match = rbxFirst ? SyncMatch{rbx, ol} : SyncMatch{ol, rbx};
+            const SyncPlan plan = SyncPlanner::plan(match, now, now);
+            assert(plan.needsChoice && "the differing pad is a choice");
+            for (const std::vector<CuePoint> *cues : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
+                assert(memoryCount(*cues) == 2 && "two memory cues in each outcome, not three");
+            }
+            Track appliedA = match.trackA;
+            Track appliedB = match.trackB;
+            appliedB.cues = plan.cuesIfAWins;  // A wins
+            assert(SyncPlanner::plan(SyncMatch{appliedA, appliedB}, now, now).kind == SyncPlan::Kind::AlreadyConsistent
+                   && "one sync settles it");
+        }
         std::cout << "case (a loop against a cue on one pad is a choice) OK\n";
     }
 
