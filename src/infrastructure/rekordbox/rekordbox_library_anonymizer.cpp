@@ -18,6 +18,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_anonymizer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
@@ -390,13 +391,70 @@ std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentInd
     return {};
 }
 
+// Copies the tree at `from` into `to` without following any link found
+// below `from`. folderKind() says what each entry is without following
+// it, and on Windows it reads the reparse point itself, which libstdc++
+// there does not see, so a junction is left out as well.
+void copyTreeWithoutLinks(const fs::path &from, const fs::path &to, std::error_code &ec)
+{
+    fs::create_directories(to, ec);
+    if (ec) {
+        return;
+    }
+    for (fs::directory_iterator it(from, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        const fs::path entry = it->path();
+        std::error_code kindEc;
+        const infrastructure::FolderKind kind = infrastructure::folderKind(entry, kindEc);
+        if (kindEc) {
+            // The entry's kind could not be told, so whether it is a link
+            // is not known either: skipping it would leave the export
+            // reporting success with this entry missing.
+            ec = kindEc;
+            return;
+        }
+        if (kind == infrastructure::FolderKind::Link) {
+            continue;  // a link: never followed
+        }
+        const fs::path target = to / entry.filename();
+        if (it->is_directory()) {
+            copyTreeWithoutLinks(entry, target, ec);
+        } else {
+            fs::copy_file(entry, target, fs::copy_options::overwrite_existing, ec);
+        }
+        if (ec) {
+            return;
+        }
+    }
+}
+
 void copyTreeIfPresent(const fs::path &from, const fs::path &to)
 {
     std::error_code ec;
-    if (!fs::exists(from, ec)) {
+    // folderKind(), not exists(): exists() follows a link, so a link that
+    // leads nowhere (or to itself) would count as "not there" and the
+    // export would succeed without this tree. Not symlink_status() either:
+    // MinGW's library follows links there too.
+    const infrastructure::FolderKind kind = infrastructure::folderKind(from, ec);
+    if (ec) {
+        throw std::runtime_error("failed to look at " + pathToUtf8(from) + ": " + ec.message());
+    }
+    if (kind == infrastructure::FolderKind::Other && !fs::exists(from, ec)) {
         return;
     }
-    fs::copy(from, to, fs::copy_options::recursive, ec);
+    // The top folder is the user's own library, so when it is a link it
+    // is followed: resolve it first, because the copy below never follows
+    // a link and would skip the top folder too. Links below it are never
+    // followed: with only `recursive` a link found inside the tree is
+    // followed and its target's files are copied into the export, which
+    // leaves the library and goes to other people.
+    fs::path top = from;
+    if (kind == infrastructure::FolderKind::Link) {
+        top = fs::canonical(from, ec);
+        if (ec) {
+            throw std::runtime_error("failed to resolve the linked folder " + pathToUtf8(from) + ": " + ec.message());
+        }
+    }
+    copyTreeWithoutLinks(top, to, ec);
     if (ec) {
         throw std::runtime_error("failed to copy " + pathToUtf8(from) + " to " + pathToUtf8(to) + ": " + ec.message());
     }

@@ -21,6 +21,7 @@
 #include "infrastructure/rekordbox/rekordbox_library_anonymizer.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "folder_link.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::rekordbox;
@@ -838,6 +839,227 @@ int main()
         assert(artistNameById(keptPdb, 5) == artistNameById(destPdb, 5));
         std::cout << "case 15 (keepWaveforms: every waveform section kept byte for byte, the rest scrubbed as "
                      "without it) OK\n";
+    }
+
+    // A link to a folder outside the library, left inside USBANLZ: the
+    // recursive copy must not follow it, or the other folder's files end
+    // up in the export that is sent to other people. linkFolder() makes
+    // a junction on Windows, where a symbolic link needs a right CI
+    // cannot count on; a skip counts as failed, so there is no #ifdef.
+    {
+        const fs::path src = root / "link-source";
+        const fs::path dst = root / "link-dest";
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000002" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000003" / "ANLZ0000.DAT");
+        const fs::path outside = root / "outside-the-library";
+        writeFile(outside / "outside-marker.txt", "not part of this library");
+        writeSyntheticAnlz(outside / "00000009" / "ANLZ0000.DAT");
+        const fs::path link = src / "USBANLZ" / "P001" / "linked";
+        const std::string linkError = seabass::testing::linkFolder(outside, link);
+        assert(linkError.empty());
+
+        auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty());
+
+        bool markerSeen = false;
+        for (const auto &entry : fs::recursive_directory_iterator(dst)) {
+            if (entry.path().filename() == "outside-marker.txt") {
+                markerSeen = true;
+            }
+        }
+        assert(!markerSeen);
+        std::error_code existsEc;
+        assert(!fs::exists(dst / "USBANLZ" / "P001" / "linked", existsEc));
+        // The three real analysis files are still copied.
+        for (const char *n : {"00000001", "00000002", "00000003"}) {
+            assert(fs::exists(dst / "USBANLZ" / "P001" / n / "ANLZ0000.DAT"));
+        }
+        assert(seabass::testing::unlinkFolder(link).empty());
+        std::cout << "case 16 (a linked folder inside the library is not copied into the export) OK\n";
+    }
+
+    // USBANLZ itself a link to a folder elsewhere: the top folder is the
+    // user's own library, so it is followed, and the analysis files land
+    // in the export.
+    {
+        const fs::path src = root / "top-link-source";
+        const fs::path dst = root / "top-link-dest";
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        const fs::path realUsbanlz = root / "real-USBANLZ";
+        writeSyntheticAnlz(realUsbanlz / "P001" / "00000001" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(realUsbanlz / "P001" / "00000002" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(realUsbanlz / "P001" / "00000003" / "ANLZ0000.DAT");
+        const fs::path link = src / "USBANLZ";
+        const std::string linkError = seabass::testing::linkFolder(realUsbanlz, link);
+        assert(linkError.empty());
+
+        auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty());
+        // The three analysis files are in the export.
+        for (const char *n : {"00000001", "00000002", "00000003"}) {
+            assert(fs::exists(dst / "USBANLZ" / "P001" / n / "ANLZ0000.DAT"));
+        }
+        assert(seabass::testing::unlinkFolder(link).empty());
+        std::cout << "case 17 (USBANLZ itself a link is followed and its analysis files exported) OK\n";
+    }
+
+    // rekordbox itself a link: followed, so the export still works.
+    {
+        const fs::path src = root / "pdb-link-source";
+        const fs::path dst = root / "pdb-link-dest";
+        const fs::path realRekordbox = root / "real-rekordbox";
+        writeFile(realRekordbox / "export.pdb", buildSyntheticPdb());
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000002" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000003" / "ANLZ0000.DAT");
+        const fs::path link = src / "rekordbox";
+        const std::string linkError = seabass::testing::linkFolder(realRekordbox, link);
+        assert(linkError.empty());
+
+        auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty());
+        assert(result.tracksAnonymized == 3);
+        assert(fs::exists(dst / "rekordbox" / "export.pdb"));
+        assert(seabass::testing::unlinkFolder(link).empty());
+        std::cout << "case 18 (rekordbox itself a link is followed and the export works) OK\n";
+    }
+
+    // An entry whose kind cannot be told must fail the export, not be
+    // skipped silently: with `continue` the export below reported success
+    // with this entry missing. The arrangement is a plain one: a file
+    // whose full path is longer than the system's path limit, so lstat
+    // (what folderKind() calls on POSIX) fails on it while its folder can
+    // still be opened and listed. The chain is grown until a child's path
+    // is that long, so the limit itself is never hardcoded. On Windows
+    // folderKind() reads the attributes through the \\?\ prefix, which
+    // reaches past MAX_PATH, so no plain arrangement makes it fail there;
+    // this case runs where the lstat limit applies.
+#if !defined(_WIN32)
+    {
+        const fs::path src = root / std::string(200, 's') / std::string(200, 's') / "kind-src";
+        const fs::path dst = root / "kind-dst";
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000002" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000003" / "ANLZ0000.DAT");
+
+        const std::string longName(255, 'f');
+        fs::path deep = src / "USBANLZ";
+        for (;;) {
+            std::error_code probeEc;
+            const fs::file_status probeStatus = fs::symlink_status(deep / longName, probeEc);
+            if (probeEc && probeStatus.type() != fs::file_type::not_found) {
+                break;  // a child of `deep` is too long to stat: folderKind() fails on it
+            }
+            const fs::path next = deep / std::string(200, 'd');
+            std::error_code mkEc;
+            fs::create_directory(next, mkEc);
+            assert(!mkEc);
+            deep = next;
+        }
+        // The failing entry is a real file, made through its own folder,
+        // so only its full path is too long, never its own name.
+        const fs::path oldCwd = fs::current_path();
+        fs::current_path(deep);
+        {
+            std::ofstream out(longName, std::ios::binary | std::ios::trunc);
+            out << "deep-file-bytes";
+            assert(out.good());
+        }
+        fs::current_path(oldCwd);
+        // Preconditions: the entry's kind cannot be told, and the copy can
+        // still reach the destination side of the chain (dst is shorter
+        // than src by more than a name's length).
+        std::error_code kindProbeEc;
+        const fs::file_status kindProbeStatus = fs::symlink_status(deep / longName, kindProbeEc);
+        assert(kindProbeEc && kindProbeStatus.type() != fs::file_type::not_found);
+        const fs::path dstDeep = dst / "USBANLZ" / deep.lexically_relative(src / "USBANLZ");
+        std::error_code dstProbeEc;
+        const fs::file_status dstProbeStatus = fs::symlink_status(dstDeep, dstProbeEc);
+        // Only "not there" is fine for a path that does not exist yet.
+        assert(!dstProbeEc || dstProbeStatus.type() == fs::file_type::not_found);
+
+        auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        // Before the fix this was empty: the entry was skipped and the
+        // export reported success with it missing.
+        assert(!result.errorMessage.empty());
+        assert(result.errorMessage.find("failed to copy") != std::string::npos);
+
+        // Take the deep tree away while its names can still be used.
+        fs::current_path(deep);
+        std::error_code rmEc;
+        fs::remove(fs::path(longName), rmEc);
+        assert(!rmEc);
+        for (fs::path p = deep; p != src / "USBANLZ"; p = p.parent_path()) {
+            fs::current_path(p.parent_path());
+            fs::remove(p.filename(), rmEc);
+            assert(!rmEc);
+        }
+        fs::current_path(oldCwd);
+        std::cout << "case 19 (an entry whose kind cannot be told fails the export, not skipped) OK\n";
+    }
+#endif
+
+    // USBANLZ itself a link that leads nowhere: exists() follows a link,
+    // so before the fix this counted as "not there" and the export
+    // succeeded without any analysis files. Asked with symlink_status the
+    // link is there, and resolving it fails, so the export says so.
+    {
+        const fs::path src = root / "dangling-top-source";
+        const fs::path dst = root / "dangling-top-dest";
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        const fs::path link = src / "USBANLZ";
+        const std::string linkError = seabass::testing::linkFolder(root / "no-such-folder-here", link);
+        assert(linkError.empty());
+
+        auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        // Before the fix this was empty: success without analysis files.
+        assert(!result.errorMessage.empty());
+        assert(seabass::testing::unlinkFolder(link).empty());
+        std::cout << "case 20 (a top folder that is a link to nothing fails the export) OK\n";
+    }
+
+    // A link to a FILE below the top folder: not followed either, so the
+    // outside file's bytes are not in the export that goes to other people.
+    {
+        const fs::path src = root / "file-link-source";
+        const fs::path dst = root / "file-link-dest";
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT");
+        const fs::path outsideFile = root / "outside-the-library-file.txt";
+        writeFile(outsideFile, "outside-file-bytes");
+        const fs::path link = src / "USBANLZ" / "P001" / "linkedFile";
+        const auto made = seabass::testing::linkFileOrFolder(outsideFile, root / "outside-folder", link);
+        assert(made.error.empty());
+
+        auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty());
+        assert(!fs::exists(dst / "USBANLZ" / "P001" / "linkedFile"));
+        bool bytesSeen = false;
+        for (const auto &entry : fs::recursive_directory_iterator(dst)) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::ostringstream contents;
+            contents << in.rdbuf();
+            if (contents.str().find("outside-file-bytes") != std::string::npos) {
+                bytesSeen = true;
+            }
+        }
+        assert(!bytesSeen);
+        // The real analysis file is still copied.
+        assert(fs::exists(dst / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT"));
+        if (made.kind == "junction") {
+            assert(seabass::testing::unlinkFolder(link).empty());
+        } else {
+            std::error_code rmEc;
+            fs::remove(link, rmEc);
+            assert(!rmEc);
+        }
+        std::cout << "case 21 (a linked file inside the library is not copied into the export) OK\n";
     }
 
     std::cout << "all cases passed\n";
