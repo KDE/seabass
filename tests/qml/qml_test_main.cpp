@@ -3013,6 +3013,10 @@ class ControllerFixture : public QObject
     // Seabass instance holding a library (holdLibraryAsAnotherInstance).
     std::unique_ptr<seabass::gui::EditSessionRegistry> m_otherInstance;
     QString m_otherInstanceLibrary;
+    // Which stick the identity probe says is at a path (setStickStrongIdAt):
+    // a test's stand-in for a filesystem's UUID, so it can mount a different
+    // stick at the same path between a scan and a write.
+    QHash<QString, QString> m_stickStrongIds;
 
 public:
     using QObject::QObject;
@@ -3020,8 +3024,31 @@ public:
     {
         releaseOtherInstanceHold();
         finishFilesystemRepair();
+        restoreStickIdentityProbe();
         seabass::gui::LibraryConsistencyController::setFilesystemRepairForTesting({});
         seabass::gui::FormatUsbController::setFormatTaskForTesting({});
+    }
+
+    // The stick at `path` answers the identity probe with `strongId`, for
+    // certain (a filesystem UUID would). Set it again with another id to
+    // mount a different stick at the same path; restoreStickIdentityProbe()
+    // puts the real probe back.
+    Q_INVOKABLE void setStickStrongIdAt(const QString &path, const QString &strongId)
+    {
+        m_stickStrongIds[path] = strongId;
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting(
+            [this](const QString &stickRoot) -> seabass::gui::EditSessionRegistry::ProbedIdentity {
+                const auto it = m_stickStrongIds.constFind(stickRoot);
+                if (it != m_stickStrongIds.constEnd()) {
+                    return {it.value(), true};
+                }
+                return {};
+            });
+    }
+    Q_INVOKABLE void restoreStickIdentityProbe()
+    {
+        m_stickStrongIds.clear();
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
 
     // Another Seabass (a second registry on the same lock folder) takes the

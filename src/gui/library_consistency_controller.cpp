@@ -1156,6 +1156,11 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
     m_currentPlaylistName = playlistName;
+    // Which stick this scan reads, for certain when the system can tell:
+    // the filesystem repair checks the stick at the same path still is
+    // this one before it writes (#290).
+    m_stickStrongIdAtScan = EditSessionRegistry::instance()->strongStickIdentityAt(
+        EditSessionRegistry::instance()->mountPointForPath(enginePath.isEmpty() ? rekordboxPath : enginePath));
     m_model.clear();
     m_junkCueModel.clear();
     // The cover-art counts belong to the scan that produced them. Left
@@ -2017,7 +2022,14 @@ void LibraryConsistencyController::setFilesystemRepairForTesting(
 
 void LibraryConsistencyController::repairStickFilesystem()
 {
-    if (m_repairingFilesystem || busy()) {
+    if (m_repairingFilesystem) {
+        return;
+    }
+    if (busy()) {
+        // "Remove Lock" re-runs a refused repair (retryLockedAction);
+        // while a scan is running that re-run used to go nowhere without
+        // a word.
+        setErrorMessage(QStringLiteral("A scan is running. Start the repair once it has finished."));
         return;
     }
     const std::string stickRoot =
@@ -2036,10 +2048,17 @@ void LibraryConsistencyController::repairStickFilesystem()
     // unmounted nor stays behind on it.
     const QString libraryId =
         EditSessionRegistry::instance()->libraryIdForPath(pathToQString(pathFromUtf8(stickRoot)));
+    // The write goes to the stick root, and it must still be the one the
+    // scan read: another stick mounted at the same path since then is
+    // refused, not repaired (#290).
+    const QString stickRootPath = pathToQString(pathFromUtf8(stickRoot));
     if (auto refusal = m_filesystemRepairHold.acquire({libraryId}, QString(), [this] { repairStickFilesystem(); },
-                                                      {}, {}, DirectWriteHold::Kind::Exclusive)) {
+                                                      {stickRootPath}, {m_stickStrongIdAtScan},
+                                                      DirectWriteHold::Kind::Exclusive)) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_filesystemRepairHold.refusedLibraryId());
+        } else if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
+            setErrorMessage(refusal->message);
         }
         // A refusal beside another task of this window has already been
         // said by the registry's directWriteRefused (Main.qml shows it).

@@ -155,6 +155,9 @@ TestCase {
         verify(pageLibraryId.length > 0, "the page's stick has a library id");
         verify(EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK"),
                "the other task takes the stick");
+        // The stand-in goes in before the first press, so a press that
+        // gets past the refusal never reaches the real repair either.
+        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
         repairFinishedSpy.clear();
         repairFinishedSpy.target = controller;
         controller.repairStickFilesystem();
@@ -163,7 +166,6 @@ TestCase {
         compare(repairFinishedSpy.count, 0, "and never reports an outcome");
         EditSessionRegistry.leaveDirectWrite(pageLibraryId);
         // Once the other task is done, the same press goes ahead.
-        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
         controller.repairStickFilesystem();
         compare(controller.repairingFilesystem, true);
         controllerFixture.finishFilesystemRepair();
@@ -202,6 +204,9 @@ TestCase {
         tryCompare(controller, "busy", false);
         verify(pageLibraryId.length > 0, "the page's stick has a library id");
         controllerFixture.holdLibraryAsAnotherInstance(pageLibraryId);
+        // The stand-in goes in before the first press, so a press that
+        // gets past the refusal never reaches the real repair either.
+        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
         lockRefusedSpy.clear();
         lockRefusedSpy.target = controller;
         repairFinishedSpy.clear();
@@ -219,13 +224,49 @@ TestCase {
         tryCompare(dialog, "opened", true);
         // Remove Lock drops the cookie and re-runs the refused repair,
         // which now starts.
-        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
         findChild(dialog, "removeLockButton").clicked();
         tryCompare(controller, "repairingFilesystem", true);  // Remove Lock re-runs the repair
         controllerFixture.finishFilesystemRepair();
         tryCompare(controller, "repairingFilesystem", false);
         controllerFixture.releaseOtherInstanceHold();
         controllerFixture.restoreFilesystemRepair();
+    }
+
+    // A page pointed at a path the test says which stick is at, so the
+    // stick can be swapped under it between the scan and the repair.
+    Component {
+        id: swappedStickPageComponent
+        LibraryHealthHubPage {
+            playbackController: realPlayback
+            stickLabel: "SWAPPED"
+            rekordboxPath: "/nonexistent/SWAPPEDSTICK/PIONEER"
+            enginePath: "/nonexistent/SWAPPEDSTICK/Engine Library"
+        }
+    }
+
+    // #290: the repair acts only on the stick the page scanned. Another
+    // stick mounted at the same path since the scan is refused, not
+    // repaired: nothing is written to it and the page says the stick
+    // changed.
+    function test_aRepairRefusesAnotherStickMountedAtTheScannedPath() {
+        controllerFixture.setStickStrongIdAt("/nonexistent/SWAPPEDSTICK", "uuid-A");
+        var page = createTemporaryObject(swappedStickPageComponent, testCase);
+        var controller = page.consistencyController;
+        tryCompare(controller, "busy", false);  // the scan of stick A has run
+        // A different stick is at the same path now.
+        controllerFixture.setStickStrongIdAt("/nonexistent/SWAPPEDSTICK", "uuid-B");
+        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
+        repairFinishedSpy.clear();
+        repairFinishedSpy.target = controller;
+        controller.repairStickFilesystem();
+        compare(controller.repairingFilesystem, false,
+                "no repair starts on the stick that is there now");
+        compare(repairFinishedSpy.count, 0, "nothing is written to it, and no outcome is reported");
+        verify(controller.errorMessage.indexOf("another stick is there now") !== -1,
+               "the page says the stick changed, got: '" + controller.errorMessage + "'");
+        controllerFixture.finishFilesystemRepair();
+        controllerFixture.restoreFilesystemRepair();
+        controllerFixture.restoreStickIdentityProbe();
     }
 
     SignalSpy {
@@ -1411,6 +1452,12 @@ TestCase {
     property bool toleranceSaved: false
 
     function cleanup() {
+        // A test that fails half way leaves its stand-ins behind, and the
+        // next test would run against them: put them all back, whatever
+        // the test got as far as doing (#290).
+        controllerFixture.restoreFilesystemRepair();
+        controllerFixture.releaseOtherInstanceHold();
+        controllerFixture.restoreStickIdentityProbe();
         if (testCase.toleranceSaved) {
             testCase.toleranceSaved = false;
             const tolerance = createTemporaryObject(toleranceComponent, testCase);

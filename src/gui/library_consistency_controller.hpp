@@ -960,6 +960,11 @@ private:
     bool m_rescanAfterSave = false;
     QString m_rekordboxPath;
     QString m_enginePath;
+    // strongStickIdentityAt(the stick) when the last scan read it. The
+    // filesystem repair passes it as the expected id with the stick's
+    // path, so a different stick mounted there since the scan is
+    // refused, not repaired (#290).
+    QString m_stickStrongIdAtScan;
     // The playlistName scan() was last called with -- so the automatic
     // re-scan onWriteFinished() runs after every repair/removal stays
     // scoped to whatever playlist was selected, instead of silently
