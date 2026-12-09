@@ -11,6 +11,8 @@
 #include <QFile>
 #include <QThread>
 
+#include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +26,7 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "domain/library_fingerprint.hpp"
 #include "gui/clone_stick_controller.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
@@ -34,6 +37,7 @@
 
 using namespace seabass::application;
 using seabass::gui::CloneStickController;
+using seabass::gui::LibraryCatalogCache;
 using seabass::gui::pathToQString;
 using seabass::gui::StickBackupController;
 namespace fs = std::filesystem;
@@ -287,6 +291,103 @@ int main(int argc, char **argv)
         expect(archives() == 1 && v.file() == QStringLiteral("MYSTICK.zip")
                    && RestoreStickBackup::describe(usual).libraryFingerprint == mine,
                "Replace it: this stick's backup has the place");
+    }
+
+    // #243: a run cancelled while it reads the library to tell which of the
+    // backups is this stick's (here: the one under its own name, with no
+    // identifier stored) must stop before it goes on to start a new
+    // "<label>.zip". The cache below cancels the run's own token inside its
+    // library read, which is the read takeCertainArchive makes.
+    const auto folderEntries = [&] {
+        std::vector<std::string> names;
+        for (const fs::directory_entry &entry : fs::directory_iterator(dir)) {
+            names.push_back(seabass::pathToUtf8(entry.path().filename()));
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    };
+    const auto cancellingCache = [&](std::atomic_bool &armed) {
+        const auto realStage = LibraryCatalogCache::realStageForTesting();
+        auto *cache = new LibraryCatalogCache(
+            [&armed, realStage](LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
+                                std::vector<seabass::domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+                                seabass::application::ProgressReporter &progress, seabass::application::CancellationToken cancel) {
+                if (armed.load()) {
+                    cancel.cancel();
+                }
+                realStage(stage, format, path, tracks, notes, progress, cancel);
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        LibraryCatalogCache::setInstanceForTesting(cache);
+        return cache;
+    };
+    identifiers(Uuid, Fallback);
+    fresh();
+    make(stick, named, "", mine, "GIG");
+    // A folder where the named backup was copied in has no journal or lock
+    // beside it; a run that goes on to write the archive creates them.
+    fs::remove(BackupStick::journalPathFor(named), ec);
+    fs::remove(fs::path(named).concat(".lock"), ec);
+    {
+        std::atomic_bool armed{false};
+        LibraryCatalogCache *cache = cancellingCache(armed);
+        StickBackupController page;
+        // Back Up Now before the page has finished looking at the stick:
+        // the preview's library read is stopped too, so the page has not
+        // adopted the named backup and the run starts from "<label>.zip".
+        armed = true;
+        page.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
+        const std::vector<std::string> before = folderEntries();
+        page.backUp();
+        waitFor([&] { return !page.busy(); });
+        armed = false;
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
+        delete cache;
+        const std::string where = "cancelled during the library read: ";
+        expect(page.statusMessage() == QStringLiteral("Cancelled. The backup was not changed."),
+               where + "the run ends as Cancelled, got: " + page.statusMessage().toStdString());
+        expect(folderEntries() == before,
+               where + "no new file in the backup folder, got: " + [&] {
+                   std::string all;
+                   for (const std::string &n : folderEntries()) {
+                       all += n + " ";
+                   }
+                   return all;
+               }());
+    }
+
+    // The clone page stops the same way.
+    fresh();
+    make(stick, named, "", mine, "GIG");
+    fs::remove(BackupStick::journalPathFor(named), ec);
+    fs::remove(fs::path(named).concat(".lock"), ec);
+    {
+        std::atomic_bool armed{false};
+        LibraryCatalogCache *cache = cancellingCache(armed);
+        const fs::path target = scratch / "TARGET";
+        fs::remove_all(target, ec);
+        fs::create_directories(target);
+        CloneStickController controller;
+        const auto wait = [&] { waitFor([&] { return !controller.busy(); }); };
+        controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(target),
+                             QStringLiteral("TARGET"), pathToQString(dir));
+        wait();
+        const std::vector<std::string> before = folderEntries();
+        armed = true;
+        controller.start(false);
+        wait();
+        armed = false;
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
+        delete cache;
+        const QVariantMap result = controller.result();
+        const std::string where = "clone cancelled during the library read: ";
+        expect(result.value("status").toString() == QStringLiteral("cancelled")
+                   && result.value("message").toString()
+                          == QStringLiteral("Stopped during the backup step. The backup and the target were not changed."),
+               where + "the run ends as Cancelled, got: " + result.value("status").toString().toStdString() + " "
+                   + result.value("message").toString().toStdString());
+        expect(folderEntries() == before && !fs::exists(target / "Contents"),
+               where + "no new file in the backup folder and the target is untouched");
     }
 
     StickBackupController::setStickReaderForTesting({});

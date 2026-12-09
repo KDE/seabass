@@ -664,10 +664,23 @@ void StickBackupController::backUp()
         options.readLibraryIdentity = libraryIdentityReader(rekordboxPath, enginePath, true, options.cancel);
         // For the same reasons the backup itself is looked for again. A
         // typed name is a choice, and stays.
+        const bool stoppedBefore = options.cancel.cancelled();
         if (!chosenByName && application::takeCertainArchive(options)) {
             // The page's default name is for a backup without one. The
             // preview after the run brings this backup to the page.
             options.userName.reset();
+        }
+        // Stopped while the archive was being looked for (its library
+        // read) must not go on to execute(): that starts a new
+        // "<label>.zip" and asks keep or discard. End as a cancel inside
+        // the run ends. A stop from before the search (the DJ software
+        // scan) still goes through the run, which ends it as pending.
+        if (!stoppedBefore && options.cancel.cancelled()) {
+            auto stopped = std::make_shared<BackupStickOutcome>();
+            stopped->status = BackupOutcomeStatus::Cancelled;
+            stopped->message = "Cancelled. The backup was not changed.";
+            result->backup = stopped;
+            return result;
         }
         options.stickStillThere = [stickRoot, label = options.stickLabel, identifier = info.stickIdentifier] {
             return readStick(stickRoot, label).stickIdentifier == identifier;
