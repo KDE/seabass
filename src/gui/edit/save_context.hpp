@@ -810,8 +810,12 @@ private:
     // Whether the database `path` belongs to may be replaced. Yes when it
     // has no scratch copy; one found changed is noted in m_changedByOthers.
     infrastructure::MayReplace mayReplace(const std::string &path);
-    // The rollback wrote or removed `path`, which is no other program's change.
-    void noteOwnPutBack(const std::string &path);
+    // mayReplace() for a database with a scratch copy, none for any other
+    // file: its replace then leaves it when its size or time moved.
+    std::function<infrastructure::MayReplace()> replaceGuard(const std::string &path);
+    // The rollback wrote `path` from the local copy `from`, or removed it
+    // (`from` empty), which is no other program's change.
+    void noteOwnPutBack(const std::string &path, const std::string &from);
     WaitWatch *m_waitWatch = nullptr;
     // Whether a library folder is there. Not the stick's root: a mount
     // point can stay behind, empty.

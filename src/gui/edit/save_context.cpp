@@ -1413,7 +1413,15 @@ void SaveContext::noteWrittenBesideScratch(const std::string &liveFile)
     m_scratchSources.erase(application::normalizedPathKey(liveFile));
 }
 
-void SaveContext::noteOwnPutBack(const std::string &path)
+std::function<infrastructure::MayReplace()> SaveContext::replaceGuard(const std::string &path)
+{
+    if (!m_scratchSources.contains(application::normalizedPathKey(databaseOf(path)))) {
+        return {};
+    }
+    return [this, path] { return mayReplace(path); };
+}
+
+void SaveContext::noteOwnPutBack(const std::string &path, const std::string &from)
 {
     const std::string database = databaseOf(path);
     const auto source = m_scratchSources.find(application::normalizedPathKey(database));
@@ -1423,7 +1431,9 @@ void SaveContext::noteOwnPutBack(const std::string &path)
     infrastructure::StickDatabaseStamp &before = source->second.before;
     if (path == database) {
         before.db = stampOf(path, true);
-        source->second.hash = infrastructure::stampWholeFile(pathFromUtf8(path), true).db.head;
+        // Hashed from the local copy it now holds, not read again off the stick.
+        source->second.hash =
+            from.empty() ? std::string() : infrastructure::stampWholeFile(pathFromUtf8(from), true).db.head;
     } else {
         (path.ends_with("-wal") ? before.wal : before.journal) = stampOf(path, true);
     }
@@ -1443,6 +1453,11 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
     const std::size_t before = m_stamps.size();
     for (const Checkpoint &checkpoint : m_ctx.m_saveCheckpoints) {
         const std::string &path = checkpoint.original;
+        // A database with a scratch copy is mayReplace()'s to judge: it
+        // knows a time that moved on the same bytes is no change.
+        if (m_ctx.m_scratchSources.contains(application::normalizedPathKey(databaseOf(path)))) {
+            continue;
+        }
         const bool own = m_files.contains(application::normalizedPathKey(path));
         const bool analysis = !own && infrastructure::isAnalysisFilePath(path);
         if (analysis == analysisFiles) {
@@ -1657,7 +1672,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 if (stickWent() || fs::is_regular_file(original, ec)) {
                     throw std::runtime_error("could not remove " + it->original + ": the stick was taken out");
                 }
-                noteOwnPutBack(it->original);
+                noteOwnPutBack(it->original, {});
                 putBackCount += stillThere ? 1 : 0;
                 continue;
             }
@@ -1672,11 +1687,11 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 continue;
             }
             if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original, infrastructure::WhenOpen::Wait,
-                                                       [&] { return mayReplace(it->original); })) {
+                                                       replaceGuard(it->original))) {
                 throw std::runtime_error("could not put back " + it->original
                                          + infrastructure::lastReplaceNote());
             }
-            noteOwnPutBack(it->original);
+            noteOwnPutBack(it->original, it->copy);
             m_restored.insert(application::normalizedPathKey(it->original));
             ++putBackCount;
         } catch (const std::exception &e) {

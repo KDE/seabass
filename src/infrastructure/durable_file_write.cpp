@@ -514,8 +514,9 @@ struct FileLook
     }
 };
 
-// `attempt`, again while it fails and one of `files` is open. `stillFine`
-// is asked before every try but the first, `mayTry` before every one.
+// `attempt`, again while it fails and one of `files` is open. `stillFine`,
+// if given, is asked before every try but the first, `mayTry` before every
+// one.
 bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()> &attempt, bool wait,
                   const std::function<bool()> &stillFine = {}, const std::function<MayReplace()> &mayTry = {})
 {
@@ -583,7 +584,13 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
 bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen,
                  const std::function<MayReplace()> &mayReplace)
 {
+    // `mayReplace` alone says whether the target changed meanwhile: a time
+    // that moved on the same bytes is no change to it (#271).
     const FileLook before = FileLook::at(target);
+    std::function<bool()> stillFine;
+    if (!mayReplace) {
+        stillFine = [&] { return FileLook::at(target) == before; };
+    }
     return tryWhileOpen(
         {target, from},
         [&] {
@@ -591,8 +598,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             fs::rename(from, target, ec);
             return !ec;
         },
-        whenOpen != WhenOpen::Fail,
-        [&] { return FileLook::at(target) == before; }, mayReplace);
+        whenOpen != WhenOpen::Fail, stillFine, mayReplace);
 }
 
 }  // namespace

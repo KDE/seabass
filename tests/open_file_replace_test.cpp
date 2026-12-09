@@ -774,6 +774,24 @@ int main()
             }
         }
     }
+    {
+        // Only m.db's time moves while the commit waits for it to be let go
+        // of: the same bytes are no change (FAT, an indexer).
+        const Stick stick("touched_while_held");
+        std::unique_ptr<OpenElsewhere> open;
+        std::thread touch;
+        const SaveLoopResult result = largeSave(stick, [&] {
+            open = std::make_unique<OpenElsewhere>(stick.db, 1500ms);
+            touch = std::thread([&] {
+                std::this_thread::sleep_for(500ms);
+                fs::last_write_time(stick.db, fs::last_write_time(stick.db) + 8s);
+            });
+        });
+        touch.join();
+        open.reset();
+        check(result.error.isEmpty() && read(stick.db) == "db after",
+              "m.db with another time while the commit waits for it is written: " + result.error.toStdString());
+    }
     // A stick pulled after the scratch copy was made is nobody's change.
     for (const bool back : {false, true}) {
         const Stick stick("pulled_before_the_commit");

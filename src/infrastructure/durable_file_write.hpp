@@ -259,7 +259,9 @@ bool appendToFileDurably(const std::string &path, const std::string &data);
 // can't be read.
 //
 // `mayReplace` is asked right before every try to replace the target, the
-// first one too, with the new content already written beside it.
+// first one too, with the new content already written beside it. Given,
+// it alone says whether the target changed during a wait; without it a
+// target whose size or time moved meanwhile is left alone.
 enum class MayReplace {
     Yes,
     // Not now: counts as a try that failed.

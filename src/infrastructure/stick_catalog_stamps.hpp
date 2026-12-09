@@ -89,12 +89,19 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
     StickDatabaseStamp stamp;
     stamp.db = StickDatabaseStamp::fileStamp(file, 0);
     if (stamp.db.present && hash) {
+        // A piece at a time: a whole m.db is hundreds of MB.
         std::ifstream in(file, std::ios::binary);
-        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        stamp.db.headRead = in.is_open() && !in.bad() && bytes.size() == stamp.db.size
+        hashing::Sha256 sha;
+        std::vector<char> buffer(1 << 16);
+        std::uintmax_t read = 0;
+        while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount() > 0) {
+            sha.update(std::string_view(buffer.data(), static_cast<std::size_t>(in.gcount())));
+            read += static_cast<std::uintmax_t>(in.gcount());
+        }
+        stamp.db.headRead = in.is_open() && !in.bad() && read == stamp.db.size
                             && !unreadableForTesting(pathToUtf8(file));
         if (stamp.db.headRead) {
-            stamp.db.head = hashing::toHex(hashing::Sha256::of(std::string_view(bytes)));
+            stamp.db.head = hashing::toHex(sha.finish());
         }
     }
     return stamp;
