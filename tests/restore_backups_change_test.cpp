@@ -276,6 +276,75 @@ int main()
         std::cout << "case 5 (a save torn in its third backup step is undone, both written files back) OK\n";
     }
 
+    // 6. The save this undo rolls back was killed after writeFileDurablyAtomic()
+    //    had created its temporary beside an analysis file it was writing, and
+    //    before the rename: one temp 0 bytes, one partly written, beside .2EX
+    //    files the save was making (recorded absent, so the undo takes the
+    //    files away but nothing consumes their temps). The undo removes both
+    //    temps, puts the files it backed up back as they were, and leaves a
+    //    temp beside an analysis file the save did not cover alone.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_restore_backups_stray_temp");
+        SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        // Two .2EX files the save was creating: they did not exist before, so
+        // the record holds them as absent.
+        const fs::path twoExA = saved.pioneer / "USBANLZ" / "P001" / "ANLZ0000.2EX";
+        const fs::path twoExB = saved.pioneer / "USBANLZ" / "P002" / "ANLZ0000.2EX";
+        const std::string madeRecord = store.backup({}, "analyse-again").id;
+        store.recordAbsent(madeRecord, {seabass::pathToUtf8(twoExA), seabass::pathToUtf8(twoExB)});
+        saved.backups.push_back({seabass::gui::pathToQString(backupDir), QString::fromStdString(madeRecord)});
+        // The kill landed between each temp's creation and its rename.
+        write(pathFromUtf8(seabass::pathToUtf8(twoExA) + ".tmp-seabass-write"), "");
+        write(pathFromUtf8(seabass::pathToUtf8(twoExB) + ".tmp-seabass-write"), "half of the new file");
+        // A temp beside an analysis file this save never covered is not this undo's.
+        const fs::path notCovered = saved.pioneer / "USBANLZ" / "P003" / "ANLZ0000.EXT";
+        write(notCovered, "not covered");
+        write(pathFromUtf8(seabass::pathToUtf8(notCovered) + ".tmp-seabass-write"), "not this undo's");
+
+        const SaveLoopResult result = runUndo(saved);
+        assert(result.error.isEmpty());
+        assert(result.appliedIds == QStringList{"undo:last-save"});
+        assert(!fs::exists(pathFromUtf8(seabass::pathToUtf8(twoExA) + ".tmp-seabass-write"))
+               && "the 0-byte leftover is gone");
+        assert(!fs::exists(pathFromUtf8(seabass::pathToUtf8(twoExB) + ".tmp-seabass-write"))
+               && "the partly written leftover is gone");
+        assert(fs::exists(pathFromUtf8(seabass::pathToUtf8(notCovered) + ".tmp-seabass-write"))
+               && "a leftover beside a file the save did not cover stays");
+        assert(read(saved.anlz) == "anlz-before" && "the real analysis file is as the restore put it");
+        assert(read(saved.pdb) == "pdb-before");
+        assert(!fs::exists(twoExA) && !fs::exists(twoExB) && "the files the save made are taken away again");
+        std::cout << "case 6 (an interrupted save's leftover temps beside its analysis files go with the undo) OK\n";
+    }
+
+    // 7. A leftover the undo cannot remove (here a folder in the temp's name,
+    //    which removeEntry() cannot take): the undo still stands, and says so.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_restore_backups_stuck_temp");
+        SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        const fs::path twoEx = saved.pioneer / "USBANLZ" / "P001" / "ANLZ0000.2EX";
+        const std::string madeRecord = store.backup({}, "analyse-again").id;
+        store.recordAbsent(madeRecord, {seabass::pathToUtf8(twoEx)});
+        saved.backups.push_back({seabass::gui::pathToQString(backupDir), QString::fromStdString(madeRecord)});
+        // Not a file a remove can take: a folder with something in it.
+        const fs::path stuck = pathFromUtf8(seabass::pathToUtf8(twoEx) + ".tmp-seabass-write");
+        fs::create_directories(stuck);
+        write(stuck / "held", "something is in the way");
+
+        const SaveLoopResult result = runUndo(saved);
+        assert(result.error.isEmpty() && "a leftover that cannot be removed must not fail the undo");
+        assert(result.appliedIds == QStringList{"undo:last-save"});
+        assert(read(saved.pdb) == "pdb-before" && "the library is back");
+        assert(read(saved.anlz) == "anlz-before");
+        assert(!result.warning.isEmpty() && "and the person is told what was left behind");
+        assert(result.warning.contains(QStringLiteral("could not be removed")));
+        assert(fs::exists(stuck) && "the stuck leftover is still there");
+        std::cout << "case 7 (a leftover that cannot be removed warns, and keeps the restore) OK\n";
+    }
+
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
 }

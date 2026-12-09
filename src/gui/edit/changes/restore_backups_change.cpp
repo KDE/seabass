@@ -4,9 +4,12 @@
 
 #include "gui/edit/changes/restore_backups_change.hpp"
 
+#include <filesystem>
 #include <set>
 
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 #include <QStringList>
@@ -51,6 +54,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 
     // Everything the restores are about to overwrite, so a failure part-way
     // is rolled back rather than left half undone.
+    std::set<std::string> analysisFilesCovered;
     for (const UndoableBackup &backup : m_backups) {
         infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
         for (const application::BackupRecord &record : store.list()) {
@@ -59,11 +63,17 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
             for (const std::string &file : record.filePaths) {
                 ctx.protectForThisChange(file);
+                if (infrastructure::isAnalysisFilePath(file)) {
+                    analysisFilesCovered.insert(file);
+                }
             }
             // Files the save created, which the restore removes: a
             // rollback has to bring them back too.
             for (const std::string &file : record.absentPaths) {
                 ctx.protectForThisChange(file);
+                if (infrastructure::isAnalysisFilePath(file)) {
+                    analysisFilesCovered.insert(file);
+                }
             }
         }
     }
@@ -103,6 +113,40 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         restored++;
     }
     ctx.log().record("undo: restored " + std::to_string(restored) + " backup(s) of the last save");
+
+    // A save stopped mid-write (a pull, a crash) can leave writeFileDurablyAtomic()'s
+    // temporary beside an analysis file it covered: created, not yet renamed over
+    // the real file. Nothing reads it, and the carry-on check counts it as an
+    // interrupted write, so the undo takes it away. Only the temps beside analysis
+    // files these records cover: never a folder sweep, never another file.
+    QStringList leftoversStuck;
+    for (const std::string &file : analysisFilesCovered) {
+        const std::filesystem::path temp = pathFromUtf8(file + ".tmp-seabass-write");
+        // removeEntry() counts a temp that is not there as removed, and takes
+        // long Windows paths, so no separate exists() that could fail quietly.
+        std::string failure;
+        if (!infrastructure::removeEntry(temp, failure)) {
+            ctx.log().record("undo: could not remove the interrupted write's leftover " + pathToUtf8(temp) + ": "
+                             + failure);
+            leftoversStuck << QString::fromStdString(pathToUtf8(temp)) + QStringLiteral(" (")
+                    + QString::fromStdString(failure) + QStringLiteral(")");
+        }
+    }
+    if (!leftoversStuck.isEmpty()) {
+        // Said, not failed: the undo itself landed, and the leftover is clutter
+        // nothing reads. Last, so a more important warning from another hook
+        // (the pending deletions list) is the one the user sees first.
+        ctx.onFinishLast([leftoversStuck](bool ok) {
+            if (ok) {
+                throw SaveTidyUpFailed(
+                    (QStringLiteral("Your library is back. The temporary file(s) an interrupted save left beside "
+                                    "analysis files could not be removed, because the stick refused the delete: ")
+                     + leftoversStuck.join(QStringLiteral(", "))
+                     + QStringLiteral(". Nothing reads them; remove them by hand."))
+                        .toStdString());
+            }
+        });
+    }
 
     // A Clean Up save listed the files of the rows it removed in Delete
     // Orphaned Files, each entry naming the backup that holds those rows.
