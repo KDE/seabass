@@ -14,6 +14,11 @@ import SeabassGui
 HealthCheckPage {
     id: root
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     checkTitle: "Sample Rates"
 
     Label {
@@ -22,8 +27,10 @@ HealthCheckPage {
         wrapMode: Text.WordWrap
         text: consistencyController?.sampleRateMissingCount === 0
             ? "Every Engine track says what sample rate it is."
-            : consistencyController?.sampleRateMissingCount + " Engine track(s) do not say what sample rate "
-              + "they are, so every cue on them is placed by a guess. "
+            : root.plural(consistencyController?.sampleRateMissingCount, "Engine track", "Engine tracks")
+              + (consistencyController?.sampleRateMissingCount === 1
+                  ? " does not say what sample rate it is, so every cue on it is placed by a guess. "
+                  : " do not say what sample rate they are, so every cue on them is placed by a guess. ")
               + (consistencyController?.sampleRateFixableCount > 0
                   ? consistencyController?.sampleRateFixableCount
                     + " of their files can say, and Seabass can write it in."

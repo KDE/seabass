@@ -16,7 +16,7 @@ import SeabassGui
 // Old and new are told apart by more than colour: the old grid's lines
 // are dashed and grey, the new grid's solid in the accent; the old cue is
 // an open marker labelled "old", the new one a filled marker labelled
-// "new".
+// "new" (a loop's two ends as well, labelled "old end" and "new end").
 Item {
     id: root
 
@@ -44,7 +44,7 @@ Item {
         id: bars
         objectName: "cueStripWaveform"
         anchors.fill: parent
-        anchors.topMargin: Theme.scaled(14)
+        anchors.topMargin: root.topPad
         waveformData: root.strip.columns ?? []
         trackDurationMs: root.spanMs
         opacity: 0.8
@@ -57,7 +57,7 @@ Item {
         onPaint: {
             const ctx = getContext("2d");
             ctx.reset();
-            const top = Theme.scaled(14);
+            const top = root.topPad;
             const h = height;
             ctx.lineWidth = 1;
             // The old grid: dashed.
@@ -124,25 +124,64 @@ Item {
         }
     }
 
-    // The words beside the markers, so neither depends on colour.
+    // The words beside the markers, so neither depends on colour. When
+    // the old and the new place sit a few pixels apart, the second
+    // label stacks in a row of its own instead of overlapping the
+    // first; a loop's ends are labelled like the cue's own places.
+    readonly property real labelGap: Theme.scaled(8)
+    readonly property bool startLabelsOverlap: oldLabel.x < newLabel.x + newLabel.width
+                                                && newLabel.x < oldLabel.x + oldLabel.width
+    readonly property bool endLabelsOverlap: root.isLoop
+                                              && oldEndLabel.x < newEndLabel.x + newEndLabel.width
+                                              && newEndLabel.x < oldEndLabel.x + oldEndLabel.width
+    // The waveform and the grid lines start below the label rows.
+    readonly property real topPad: Theme.scaled(14)
+                                   + ((startLabelsOverlap || endLabelsOverlap) ? oldLabel.height : 0)
+
+    function sideAway(ms, otherMs, labelWidth) {
+        // On the side away from the other place, kept inside the strip.
+        return Math.max(0, Math.min(root.width - labelWidth, otherMs >= ms
+            ? root.xOf(ms) - labelWidth - root.labelGap : root.xOf(ms) + root.labelGap));
+    }
+
     Label {
+        id: oldLabel
         objectName: "cueStripOldLabel"
         text: qsTr("old")
         color: Theme.textMuted
         font.pointSize: Theme.fontSmall
         y: 0
-        // On the side away from the new place.
-        x: Math.max(0, Math.min(root.width - width, root.newCueMs >= root.oldCueMs
-            ? root.xOf(root.oldCueMs) - width - Theme.scaled(8) : root.xOf(root.oldCueMs) + Theme.scaled(8)))
+        x: root.sideAway(root.oldCueMs, root.newCueMs, width)
     }
     Label {
+        id: newLabel
         objectName: "cueStripNewLabel"
         text: qsTr("new")
         color: Theme.text
         font.bold: true
         font.pointSize: Theme.fontSmall
+        y: root.startLabelsOverlap ? oldLabel.height : 0
+        x: root.sideAway(root.newCueMs, root.oldCueMs, width)
+    }
+    Label {
+        id: oldEndLabel
+        objectName: "cueStripOldEndLabel"
+        visible: root.isLoop
+        text: qsTr("old end")
+        color: Theme.textMuted
+        font.pointSize: Theme.fontSmall
         y: 0
-        x: Math.max(0, Math.min(root.width - width, root.newCueMs >= root.oldCueMs
-            ? root.xOf(root.newCueMs) + Theme.scaled(8) : root.xOf(root.newCueMs) - width - Theme.scaled(8)))
+        x: root.sideAway(root.oldEndMs, root.newEndMs, width)
+    }
+    Label {
+        id: newEndLabel
+        objectName: "cueStripNewEndLabel"
+        visible: root.isLoop
+        text: qsTr("new end")
+        color: Theme.text
+        font.bold: true
+        font.pointSize: Theme.fontSmall
+        y: root.endLabelsOverlap ? oldEndLabel.height : 0
+        x: root.sideAway(root.newEndMs, root.oldEndMs, width)
     }
 }

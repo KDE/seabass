@@ -28,7 +28,8 @@ function missingNote(declaredSeconds, heldSeconds, missingBytes) {
         || duration(declaredSeconds) !== duration(heldSeconds)) {
         return "";
     }
-    return qsTr("%n byte(s) less than the header declares", "", missingBytes);
+    return missingBytes === 1 ? qsTr("1 byte less than the header declares")
+        : qsTr("%n bytes less than the header declares", "", missingBytes);
 }
 
 // The steps of a job, as the strip lists them.

@@ -46,6 +46,11 @@ Page {
     readonly property bool canStart: root.preview.ready === true && root.controller.busy !== true && root.blockedBy.length === 0
         && root.preview.enoughTargetSpace !== false && root.preview.enoughBackupSpace !== false
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     function phaseLabel(phase) {
         switch (phase) {
         case "scanning": return "Scanning " + root.sourceLabel;
@@ -133,10 +138,11 @@ Page {
             : (root.targetHoldsLibrary ? "This overwrites files on a drive that already holds a DJ library."
                                        : "This overwrites files on " + root.targetName + ".")
         warningText: (root.preview.restoreKnown === true
-                ? (root.preview.restoreFilesToWrite || 0) + " file(s) will be written"
+                ? root.plural(root.preview.restoreFilesToWrite || 0, "file will be written", "files will be written")
                 : "Everything " + root.sourceLabel + " holds will be written")
             + (exactCheckBox.checked && (root.preview.restoreExtras || 0) > 0
-                ? " and " + root.preview.restoreExtras + " file(s) or folder(s) not on " + root.sourceLabel + " removed." : ".")
+                ? " and " + root.plural(root.preview.restoreExtras, "file or folder", "files or folders")
+                    + " not on " + root.sourceLabel + " removed." : ".")
             + " Files on " + root.targetName + " are not backed up first."
         onAccepted: root.controller.start(exactCheckBox.checked)
 
@@ -289,7 +295,7 @@ Page {
                             wrapMode: Text.WordWrap
                             color: root.preview.enoughTargetSpace === false ? Theme.danger : Theme.text
                             text: (root.preview.restoreKnown === true
-                                    ? (root.preview.restoreFilesToWrite || 0) + " file(s), about " + Theme.humanBytes(root.preview.bytesToTarget || 0)
+                                    ? root.plural(root.preview.restoreFilesToWrite || 0, "file", "files") + ", about " + Theme.humanBytes(root.preview.bytesToTarget || 0)
                                     : "About " + Theme.humanBytes(root.preview.bytesToTarget || 0))
                                 + " onto " + root.targetName + "; " + (root.preview.targetFreeBytes === undefined
                                     ? "its free space could not be measured."

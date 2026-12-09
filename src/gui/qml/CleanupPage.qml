@@ -31,6 +31,10 @@ Page {
         return root.format === "engine" ? root.enginePath : root.rekordboxPath;
     }
     function formatLabel(format) { return FormatLabels.label(format); }
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
     readonly property bool hasOneLibrary: root.hasRekordbox && cleanupController.hasOneLibrary(root.rekordboxPath)
 
     CleanupController {
@@ -412,7 +416,7 @@ Page {
                 TextMetrics {
                     id: countsFirstClause
                     font: countsLabel.font
-                    text: plansListView.count + " duplicate group(s)"
+                    text: root.plural(plansListView.count, "duplicate group", "duplicate groups")
                 }
 
                 PlaylistPickerCombo {
@@ -451,7 +455,7 @@ Page {
                 Label {
                     id: countsLabel
                     objectName: "countsLabel"
-                    text: plansListView.count + " duplicate group(s)"
+                    text: root.plural(plansListView.count, "duplicate group", "duplicate groups")
                         + (cleanupController.includedCount > 0 ? ", " + cleanupController.includedCount + " selected" : "")
                         + (plansListView.count > 0 ? ", " + cleanupController.totalWastedBytesHuman + " reclaimable" : "")
                     color: Theme.textMuted
@@ -521,8 +525,9 @@ Page {
     MessageDialog {
         id: confirmSelectAllDialog
         severity: SeabassDialog.Question
-        title: "Select All " + plansListView.count + " Duplicate Group(s)?"
-        headline: "This marks all " + plansListView.count + " currently listed duplicate group(s) - "
+        title: "Select All " + root.plural(plansListView.count, "Duplicate Group", "Duplicate Groups") + "?"
+        headline: "This marks all " + root.plural(plansListView.count, "currently listed duplicate group",
+                                                 "currently listed duplicate groups") + " - "
             + cleanupController.totalWastedBytesHuman + " total if every copy kept only one file - "
             + "for the next \"Clean Up Selected\" click, including groups excluded by default because "
             + "their copies differ in quality (marked “copies differ” below)."
@@ -815,7 +820,7 @@ Page {
                                 }
                                 StatusBadge {
                                     visible: delegateRoot.unreferencedCount > 0
-                                    label: delegateRoot.unreferencedCount + " uncatalogued file(s)"
+                                    label: root.plural(delegateRoot.unreferencedCount, "uncatalogued file", "uncatalogued files")
                                     badgeColor: Theme.textMuted
                                     // What it is, then where it goes. The
                                     // re-check before deleting is a promise
@@ -826,7 +831,7 @@ Page {
                                 }
                                 StatusBadge {
                                     visible: delegateRoot.unreferencedHeldBackCount > 0
-                                    label: delegateRoot.unreferencedHeldBackCount + " file(s) kept back"
+                                    label: root.plural(delegateRoot.unreferencedHeldBackCount, "file kept back", "files kept back")
                                     iconName: "dialog-warning"
                                     badgeColor: Theme.conflictText
                                     tooltipText: "Left on the stick either way: these copies may not be the same "
@@ -856,7 +861,7 @@ Page {
                                     label: "cues would be lost"
                                     iconName: "dialog-warning"
                                     badgeColor: Theme.conflictText
-                                    tooltipText: delegateRoot.cuesLeftOut + " cue(s) of a copy being removed would land "
+                                    tooltipText: root.plural(delegateRoot.cuesLeftOut, "cue", "cues") + " of a copy being removed would land "
                                         + "outside the copy kept once lined up with it, so they have no place on it and "
                                         + "are not merged. Excluded by default; tick to include."
                                 }
@@ -978,7 +983,7 @@ Page {
                             }
                             Label {
                                 text: delegateRoot.wastedBytesHuman + " freed"
-                                    + (delegateRoot.newCueCount > 0 ? "; " + delegateRoot.newCueCount + " cue(s) merged onto the survivor" : "")
+                                    + (delegateRoot.newCueCount > 0 ? "; " + root.plural(delegateRoot.newCueCount, "cue", "cues") + " merged onto the survivor" : "")
                                 color: Theme.textMuted
                             }
                         }

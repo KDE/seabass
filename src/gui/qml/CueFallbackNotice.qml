@@ -43,7 +43,8 @@ IconLabel {
         if (memory > 0) {
             parts.push(memory + " memory");
         }
-        return parts.join(", ") + " cue(s) set, not shown above: this track wasn't analyzed by "
+        return parts.join(", ") + (hot + memory === 1 ? " cue set, not shown above: this track wasn't analyzed by "
+                                                        : " cues set, not shown above: this track wasn't analyzed by ")
             + "Engine, so its duration is unknown.";
     }
 }

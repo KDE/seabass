@@ -62,7 +62,8 @@ SeabassDialog {
     title: qsTr("Restore original analysis")
     headline: refused ? refusal
         : staged === 1 && track.length > 0 ? qsTr("\"%1\" will get back the analysis rekordbox or the player made.").arg(track)
-        : staged > 0 ? qsTr("%n track(s) will get back the analysis rekordbox or the player made.", "", staged)
+        : staged > 0 ? (staged === 1 ? qsTr("1 track will get back the analysis rekordbox or the player made.")
+                                     : qsTr("%n tracks will get back the analysis rekordbox or the player made.", "", staged))
         : alreadyStaged > 0 && track.length > 0 ? qsTr("The original analysis of \"%1\" already waits to be saved.").arg(track)
         : alreadyStaged === 1 ? qsTr("The original analysis of 1 track of \"%1\" already waits to be saved.").arg(playlist)
         : alreadyStaged > 1 ? qsTr("The original analysis of %1 tracks of \"%2\" already waits to be saved.")
@@ -90,27 +91,44 @@ SeabassDialog {
                            + "restore again. Cancel takes back every staged change."))
             : "")
         + (autoCueTracks > 0
-            ? "\n\n" + qsTr("On %n track(s) the cue points Analyse again moved go back with the grid on their own, "
-                            + "as they move by less than %1 ms.", "", autoCueTracks).arg(thresholdMs)
+            ? "\n\n" + (autoCueTracks === 1
+                ? qsTr("On 1 track the cue points Analyse again moved go back with the grid on their own, "
+                       + "as they move by less than %1 ms.").arg(thresholdMs)
+                : qsTr("On %n tracks the cue points Analyse again moved go back with the grid on their own, "
+                       + "as they move by less than %1 ms.", "", autoCueTracks).arg(thresholdMs))
             : "")
         + (askedCueTracks > 0
-            ? "\n\n" + qsTr("On %n track(s) cue points sit on a beat of Seabass's grid that the original grid has "
-                            + "elsewhere. They stay where they are unless you switch them on below.", "",
-                            askedCueTracks)
+            ? "\n\n" + (askedCueTracks === 1
+                ? qsTr("On 1 track cue points sit on a beat of Seabass's grid that the original grid has "
+                       + "elsewhere. They stay where they are unless you switch them on below.")
+                : qsTr("On %n tracks cue points sit on a beat of Seabass's grid that the original grid has "
+                       + "elsewhere. They stay where they are unless you switch them on below.", "",
+                       askedCueTracks))
             : "")
         + (unknownOriginTracks > 0
-            ? "\n\n" + qsTr("On %n track(s) what goes back is the analysis that was on the stick before Seabass "
-                            + "analysed them again: Seabass had lost its record of its own analyses, so it may not be "
-                            + "rekordbox's.", "", unknownOriginTracks)
+            ? "\n\n" + (unknownOriginTracks === 1
+                ? qsTr("On 1 track what goes back is the analysis that was on the stick before Seabass "
+                       + "analysed it again: Seabass had lost its record of its own analyses, so it may not be "
+                       + "rekordbox's.")
+                : qsTr("On %n tracks what goes back is the analysis that was on the stick before Seabass "
+                       + "analysed them again: Seabass had lost its record of its own analyses, so it may not be "
+                       + "rekordbox's.", "", unknownOriginTracks))
             : "")
         + (cuesCannotMoveTracks > 0
-            ? "\n\n" + qsTr("On %n track(s) the cue points Analyse again moved cannot go back with the grid, for the "
-                            + "reason given below. Saved, the grid goes back and those cue points stay where they "
-                            + "are, so they no longer sit on it.", "", cuesCannotMoveTracks)
+            ? "\n\n" + (cuesCannotMoveTracks === 1
+                ? qsTr("On 1 track the cue points Analyse again moved cannot go back with the grid, for the "
+                       + "reason given below. Saved, the grid goes back and those cue points stay where they "
+                       + "are, so they no longer sit on it.")
+                : qsTr("On %n tracks the cue points Analyse again moved cannot go back with the grid, for the "
+                       + "reason given below. Saved, the grid goes back and those cue points stay where they "
+                       + "are, so they no longer sit on it.", "", cuesCannotMoveTracks))
             : "")
         + (blockedCueTracks > 0
-            ? "\n\n" + qsTr("On %n track(s) a cue point stays where it is: another cue point is already at the "
-                            + "place it would go back to.", "", blockedCueTracks)
+            ? "\n\n" + (blockedCueTracks === 1
+                ? qsTr("On 1 track a cue point stays where it is: another cue point is already at the "
+                       + "place it would go back to.")
+                : qsTr("On %n tracks a cue point stays where it is: another cue point is already at the "
+                       + "place it would go back to.", "", blockedCueTracks))
             : "")
     width: Math.min(parent ? parent.width - 2 * Theme.pageMargin : Theme.scaled(700), Theme.scaled(700))
 
@@ -208,7 +226,8 @@ SeabassDialog {
                 Label {
                     objectName: "restoreCueFigure"
                     color: Theme.textMuted
-                    text: qsTr("%n cue point(s), up to %1 ms", "", track.modelData.moves).arg(track.modelData.largestMoveMs)
+                    text: track.modelData.moves === 1 ? qsTr("1 cue point, up to %1 ms").arg(track.modelData.largestMoveMs)
+                        : qsTr("%n cue points, up to %1 ms", "", track.modelData.moves).arg(track.modelData.largestMoveMs)
                 }
             }
             Label {

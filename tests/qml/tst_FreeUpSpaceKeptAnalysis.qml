@@ -73,7 +73,7 @@ TestCase {
         const section = findChild(page, "keptAnalysisSection");
         verify(section !== null, "the page has the section");
         tryCompare(section.controller, "totalCount", 4, 10000);
-        compare(findChild(page, "keptAnalysisCountLabel").text, "Original analyses kept for 4 track(s)");
+        compare(findChild(page, "keptAnalysisCountLabel").text, "Original analyses kept for 4 tracks");
         const groups = section.controller.groups;
         compare(groups.length, 3, "rekordbox's of tracks on the stick, the player's, and one of a track gone");
         compare(groups[0].kind, "rekordbox");
@@ -93,11 +93,11 @@ TestCase {
         // Kept where Seabass's record of its analyses had been lost: not
         // called rekordbox's.
         compare(section.groupText({kind: "earlier", gone: false, count: 2}),
-                "The analysis that was on the stick before, of 2 track(s) on the stick (who made it is not known)");
+                "The analysis that was on the stick before, of 2 tracks on the stick (who made it is not known)");
         compare(section.groupText({kind: "earlier", gone: true, count: 1}),
-                "The analysis that was on the stick before, kept for 1 track(s) not on the stick under that name any "
+                "The analysis that was on the stick before, kept for 1 track not on the stick under that name any "
                 + "more");
-        compare(section.groupText(groups[0]), "rekordbox's analysis of 2 track(s) on the stick");
+        compare(section.groupText(groups[0]), "rekordbox's analysis of 2 tracks on the stick");
         const button = findChild(page, "removeKeptAnalysisButton");
         compare(button.enabled, false, "nothing to remove until something is ticked");
 
@@ -116,7 +116,7 @@ TestCase {
         verify(dialog.detailText.indexOf("Restore Engine's Analysis") < 0, "no Engine entry ticked yet");
         section.controller.setIncluded(1, true);
         verify(dialog.detailText.indexOf("\"Restore Engine's Analysis\" on the Beat Grids & Waveforms page will no "
-                                         + "longer be possible for the 1 track(s)") >= 0, dialog.detailText);
+                                         + "longer be possible for the 1 track") >= 0, dialog.detailText);
         section.controller.setIncluded(0, false);
         section.controller.setIncluded(1, false);
 

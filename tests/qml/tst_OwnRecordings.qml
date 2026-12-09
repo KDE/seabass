@@ -1717,7 +1717,7 @@ TestCase {
         compare(JSON.stringify(ownRecordingsMenuTexts(page)), "[]", "nothing waits: no menu");
         importer.importing = 2;
         importer.pendingRevision++;
-        compare(JSON.stringify(ownRecordingsMenuTexts(page)), JSON.stringify(["Don't import the 2 track(s)"]));
+        compare(JSON.stringify(ownRecordingsMenuTexts(page)), JSON.stringify(["Don't import the 2 tracks"]));
         findChild(page, "ownRecordingsDontImportItem").triggered();
         closeOwnRecordingsMenu(page);
         compare(importer.dropped, 1, "the batch taken back");

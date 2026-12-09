@@ -101,6 +101,11 @@ Page {
     readonly property bool canRestore: root.archiveReady && root.selectedDisk !== null && root.selectedDisk.usable === true
         && root.preview.filesToWrite !== undefined && root.preview.enoughFreeSpace !== false && root.controller.busy !== true
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     function pickDefaultDrive() {
         if (root.preselectedMountPoint.length > 0) {
             for (var i = 0; i < root.disks.length; ++i) {
@@ -420,9 +425,10 @@ Page {
                                  : (root.selectedDisk !== null && root.selectedDisk.hasDjLibrary === true
                                     ? "This overwrites files on a drive that already holds a DJ library."
                                     : "This overwrites files on the drive.")
-        warningText: (root.preview.filesToWrite || 0) + " file(s) on " + confirmDialog.confirmTarget
+        warningText: root.plural(root.preview.filesToWrite || 0, "file on ", "files on ") + confirmDialog.confirmTarget
             + " will be written from the backup"
-            + (root.exact ? " and " + (root.preview.extras || 0) + " file(s) or folder(s) not in the backup removed." : ".")
+            + (root.exact ? " and " + root.plural(root.preview.extras || 0, "file or folder", "files or folders")
+                + " not in the backup removed." : ".")
             + " Audio files on the drive are not backed up first."
         onAccepted: {
             // Counted from the press, not from the controller's restoring
@@ -804,14 +810,15 @@ Page {
                             objectName: "previewLabel"
                             font.family: Theme.dataFamily
                             text: root.preview.filesToWrite !== undefined
-                                ? root.preview.filesToWrite + " file(s) to write (" + Theme.humanBytes(root.preview.bytesToWrite) + "), "
+                                ? root.plural(root.preview.filesToWrite, "file to write", "files to write")
+                                  + " (" + Theme.humanBytes(root.preview.bytesToWrite) + "), "
                                   + root.preview.filesUnchanged + " already up to date"
                                 : "Analyzing…"
                         }
                         Label { text: "On the drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Label {
                             font.family: Theme.dataFamily
-                            text: (root.preview.extras || 0) + " file(s) or folder(s) not in the backup"
+                            text: root.plural(root.preview.extras || 0, "file or folder", "files or folders") + " not in the backup"
                                 + (root.exact ? ", will be removed" : ", kept")
                         }
                         Label {

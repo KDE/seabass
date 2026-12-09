@@ -23,6 +23,11 @@ import SeabassGui
 Label {
     id: root
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     property var info: ({})
 
     readonly property bool refused: info.usable === false
@@ -49,7 +54,7 @@ Label {
             return info.refusal || "";
         if (silent)
             return "";
-        var s = "This stick also has " + info.filesFound + " audio file(s), " + info.bytesHuman
+        let s = "This stick also has " + plural(info.filesFound, "audio file", "audio files") + ", " + info.bytesHuman
             + ", that no catalog references, checked against " + root.catalogNames
             + ". They are listed below wherever they match a track you still have, so you can see what "
             + "each one duplicates before anything happens to it. Nothing is deleted here either: they "

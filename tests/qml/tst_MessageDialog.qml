@@ -380,7 +380,7 @@ TestCase {
             {name: "dialog-question", props: {
                 severity: SeabassDialog.Question,
                 title: "Stage all changes?",
-                headline: "Copy cues to Engine from DeviceLibrary for 201 track(s).",
+                headline: "Copy cues to Engine from DeviceLibrary for 201 tracks.",
                 detailText: "Nothing is written yet: Save writes them.",
                 acceptText: "Stage All"}},
             {name: "dialog-error", props: {

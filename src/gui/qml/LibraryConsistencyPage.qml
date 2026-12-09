@@ -24,6 +24,11 @@ HealthCheckPage {
 
     checkTitle: "Tracks and Their Files"
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     // Backs "Resolve..." on a Conflict row: reuses the exact same manual
     // two-track-merge feature Browse Library's own "Merge with..."
     // picker uses. A Conflict issue already names both tracks (the
@@ -33,7 +38,7 @@ HealthCheckPage {
         id: mergeController
     }
 
-    // "3 hot cue(s), 1 memory cue(s)" -- same shape as
+    // "3 hot cues, 1 memory cue" -- same shape as
     // DuplicatesPage.qml's own cueSummary(), duplicated rather than
     // shared since it's ten lines and the two pages' track models come
     // from different controllers.
@@ -44,8 +49,8 @@ HealthCheckPage {
             (cues[i].kind === "hot" ? hot++ : memory++);
         }
         var parts = [];
-        if (hot > 0) parts.push(hot + " hot cue(s)");
-        if (memory > 0) parts.push(memory + " memory cue(s)");
+        if (hot > 0) parts.push(plural(hot, "hot cue", "hot cues"));
+        if (memory > 0) parts.push(plural(memory, "memory cue", "memory cues"));
         return parts.length > 0 ? parts.join(", ") : "no cues";
     }
 
@@ -115,7 +120,7 @@ HealthCheckPage {
     MessageDialog {
         id: confirmRepairAllDialog
         severity: SeabassDialog.Question
-        title: "Stage repairing " + consistencyController?.repairableCount + " row(s)?"
+        title: "Stage repairing " + root.plural(consistencyController?.repairableCount, "row", "rows") + "?"
         headline: "Merges any cues these rows have onto their already-valid survivor (only where the "
             + "survivor doesn't already have them), then removes the broken row."
         detailText: "Nothing is written until you press Save; everything is backed up first."
@@ -244,7 +249,7 @@ HealthCheckPage {
                     }
                     Label {
                         text: planRow.wastedBytesHuman + " freed"
-                            + (planRow.newCueCount > 0 ? " - " + planRow.newCueCount + " cue(s) merged onto the survivor" : "")
+                            + (planRow.newCueCount > 0 ? " - " + root.plural(planRow.newCueCount, "cue", "cues") + " merged onto the survivor" : "")
                         color: Theme.textMuted
                     }
                     Label {
@@ -283,7 +288,7 @@ HealthCheckPage {
             objectName: "missingFilesSummary"
             text: issueListView.count === 0
                 ? "Every row on this stick has its file."
-                : "I found " + issueListView.count + " row(s) with a missing file, across every catalog on this stick"
+                : "I found " + root.plural(issueListView.count, "row", "rows") + " with a missing file, across every catalog on this stick"
         }
         Item { Layout.fillWidth: true }
         Label {

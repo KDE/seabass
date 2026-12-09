@@ -28,6 +28,10 @@ Page {
     function currentPath() {
         return root.format === "engine" ? root.enginePath : root.rekordboxPath;
     }
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
 
     CleanupController {
         id: ownCleanupController
@@ -76,7 +80,7 @@ Page {
         id: confirmDeletePendingDialog
         severity: SeabassDialog.Warning
         destructive: true
-        title: "Delete " + cleanupController.pendingDeletionsIncludedCount + " File(s) From Disk?"
+        title: "Delete " + root.plural(cleanupController.pendingDeletionsIncludedCount, "File", "Files") + " From Disk?"
         headline: "This frees " + cleanupController.includedPendingBytesHuman + ". Each selected file is "
             + "re-verified against the current library right before deletion: if anything still "
             + "references it, it's left alone and reported instead of deleted."
@@ -95,7 +99,7 @@ Page {
         objectName: "confirmPruneBackupsDialog"
         severity: SeabassDialog.Warning
         destructive: true
-        title: "Delete " + cleanupController.staleBackupCount + " Backup(s) From Earlier Saves?"
+        title: "Delete " + root.plural(cleanupController.staleBackupCount, "Backup", "Backups") + " From Earlier Saves?"
         headline: "This frees " + cleanupController.staleBackupBytesHuman + ". Seabass made these backups "
             + "before earlier saves, and nothing in Seabass can restore from them any more."
         detailText: "Backups you asked for yourself are kept, and so are the ones Undo Last Save still needs. "
@@ -189,7 +193,8 @@ Page {
             Layout.fillWidth: true
             spacing: 12
             Label {
-                text: pendingListView.count + " file(s) from earlier cleanups are orphaned but still on disk"
+                text: root.plural(pendingListView.count, "file from earlier cleanups is orphaned but still on disk",
+                                  "files from earlier cleanups are orphaned but still on disk")
                 font.bold: true
             }
             Label {
@@ -306,7 +311,8 @@ Page {
             spacing: 12
             Label {
                 objectName: "staleBackupCountLabel"
-                text: cleanupController.staleBackupCount + " backup(s) from earlier saves are no longer needed"
+                text: root.plural(cleanupController.staleBackupCount, "backup from earlier saves is no longer needed",
+                                  "backups from earlier saves are no longer needed")
                 font.bold: true
             }
             Label {

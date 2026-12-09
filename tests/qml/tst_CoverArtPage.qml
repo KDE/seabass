@@ -488,11 +488,11 @@ TestCase {
         const host = findChild(page, "coverArtEditHost");
         const whole = {written: 3, total: 3, unit: "tracks", verb: "repaired", error: "", warning: "",
                        cancelled: false, skipped: 0, notes: "",
-                       info: "Removed 2 cover row(s) that no track used any more.",
+                       info: "Removed 2 cover rows that no track used any more.",
                        infoClauses: ["2 unused cover rows removed"]};
         verify(host.landsQuietly(whole), "information alone keeps it quiet");
         const warned = Object.assign({}, whole, {
-            notes: "Could not remove 1 cover file(s) that no row names any more: a.jpg."});
+            notes: "Could not remove 1 cover file that no row names any more: a.jpg."});
         verify(!host.landsQuietly(warned), "a note to read opens the dialog");
     }
 

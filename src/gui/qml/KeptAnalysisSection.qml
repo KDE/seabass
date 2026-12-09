@@ -65,25 +65,27 @@ ColumnLayout {
 
     // "earlier": kept where Seabass's record of its own analyses had been
     // lost, so who made it is not known.
+    function trackCountText(count) {
+        return count === 1 ? qsTr("1 track") : qsTr("%n tracks", "", count);
+    }
     function groupText(group) {
+        const tracks = trackCountText(group.count);
         if (group.gone) {
             if (group.kind === "engine") {
-                return qsTr("The player's analysis kept for %n track(s) not on the stick under that name any more", "",
-                            group.count);
+                return qsTr("The player's analysis kept for %1 not on the stick under that name any more").arg(tracks);
             }
             return group.kind === "earlier"
-                ? qsTr("The analysis that was on the stick before, kept for %n track(s) not on the stick under that "
-                       + "name any more", "", group.count)
-                : qsTr("rekordbox's analysis kept for %n track(s) not on the stick under that name any more", "",
-                       group.count);
+                ? qsTr("The analysis that was on the stick before, kept for %1 not on the stick under that "
+                       + "name any more").arg(tracks)
+                : qsTr("rekordbox's analysis kept for %1 not on the stick under that name any more").arg(tracks);
         }
         if (group.kind === "engine") {
-            return qsTr("The player's analysis of %n track(s) on the stick", "", group.count);
+            return qsTr("The player's analysis of %1 on the stick").arg(tracks);
         }
         return group.kind === "earlier"
-            ? qsTr("The analysis that was on the stick before, of %n track(s) on the stick (who made it is not known)",
-                   "", group.count)
-            : qsTr("rekordbox's analysis of %n track(s) on the stick", "", group.count);
+            ? qsTr("The analysis that was on the stick before, of %1 on the stick (who made it is not known)")
+                .arg(tracks)
+            : qsTr("rekordbox's analysis of %1 on the stick").arg(tracks);
     }
 
     MessageDialog {
@@ -91,21 +93,26 @@ ColumnLayout {
         objectName: "confirmRemoveKeptDialog"
         severity: SeabassDialog.Warning
         destructive: true
-        title: qsTr("Remove the Original Analysis of %n Track(s)?", "", keptController.includedCount)
-        headline: qsTr("This frees %1. The grids and waveforms rekordbox or the player made for %n track(s), "
-                       + "before Seabass analysed them again, are removed for good.", "", keptController.includedCount)
-            .arg(keptController.includedBytesHuman)
+        title: keptController.includedCount === 1 ? qsTr("Remove the Original Analysis of 1 Track?")
+            : qsTr("Remove the Original Analysis of %n Tracks?", "", keptController.includedCount)
+        headline: keptController.includedCount === 1
+            ? qsTr("This frees %1. The grid and waveform rekordbox or the player made for 1 track, "
+                   + "before Seabass analysed it again, are removed for good.")
+                .arg(keptController.includedBytesHuman)
+            : qsTr("This frees %1. The grids and waveforms rekordbox or the player made for %n tracks, "
+                   + "before Seabass analysed them again, are removed for good.", "", keptController.includedCount)
+                .arg(keptController.includedBytesHuman)
         detailText: {
             const parts = [];
             if (section.includedOnStick > 0) {
                 parts.push(qsTr("Seabass's analysis stays on the stick and the tracks play as they do now. "
-                                + "\"Restore original analysis\" will no longer be possible for these %n track(s).",
-                                "", section.includedOnStick));
+                                + "\"Restore original analysis\" will no longer be possible for %1.")
+                    .arg(trackCountText(section.includedOnStick)));
             }
             if (section.includedEngine > 0) {
                 parts.push(qsTr("\"Restore Engine's Analysis\" on the Beat Grids & Waveforms page will no longer be "
-                                + "possible for the %n track(s) whose player's analysis is removed.", "",
-                                section.includedEngine));
+                                + "possible for the %1 whose player's analysis is removed.")
+                    .arg(trackCountText(section.includedEngine)));
             }
             if (section.includedGone > 0) {
                 parts.push(qsTr("%n of them are not on the stick under the name they were kept for any more. If a "
@@ -124,7 +131,8 @@ ColumnLayout {
         spacing: 12
         Label {
             objectName: "keptAnalysisCountLabel"
-            text: qsTr("Original analyses kept for %n track(s)", "", keptController.totalCount)
+            text: keptController.totalCount === 1 ? qsTr("Original analyses kept for 1 track")
+                : qsTr("Original analyses kept for %n tracks", "", keptController.totalCount)
             font.bold: true
         }
         Label {

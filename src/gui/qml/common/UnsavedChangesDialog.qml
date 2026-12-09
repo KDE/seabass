@@ -16,6 +16,11 @@ SeabassDialog {
     property string discardText: "Discard Changes"
     property int pendingCount: 0
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     signal saveRequested()
     signal discardRequested()
 
@@ -24,7 +29,8 @@ SeabassDialog {
     title: "Unsaved changes"
     headline: dialog.message
     detailText: dialog.pendingCount > 0
-        ? dialog.pendingCount + " change(s) are staged and not on the stick yet." : ""
+        ? dialog.plural(dialog.pendingCount, "change is staged and not on the stick yet.",
+                        "changes are staged and not on the stick yet.") : ""
 
     footer: DialogButtonBox {
         Button {

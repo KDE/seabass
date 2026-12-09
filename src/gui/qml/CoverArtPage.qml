@@ -22,6 +22,11 @@ Page {
     required property string rekordboxPath
     required property string enginePath
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     // Library Health hands over the controller that just scanned this
     // library, so this page reports that scan rather than repeating work
     // that reads three catalogs. Opened on its own, it scans for itself.
@@ -131,15 +136,19 @@ Page {
                         : consistencyController?.artworkUnreadableCount === 0
                             ? (consistencyController?.artworkPlayerOnlyCount > 0
                                 ? consistencyController?.artworkPlayerOnlyCount + " of "
-                                  + consistencyController?.artworkTracksWithArt
-                                  + " Engine track(s) show their cover on a Denon player and not in Engine DJ"
+                                  + consistencyController?.artworkTracksWithArt + " Engine "
+                                  + (consistencyController?.artworkPlayerOnlyCount === 1
+                                      ? "track shows its cover on a Denon player and not in Engine DJ"
+                                      : "tracks show their cover on a Denon player and not in Engine DJ")
                                 : consistencyController?.artworkUncheckedCount === 0
                                 ? "Every Engine track's cover art is stored where a player can find it."
-                                : consistencyController?.artworkUncheckedCount
-                                  + " stored cover(s) could not be read to check them")
+                                : root.plural(consistencyController?.artworkUncheckedCount, "stored cover",
+                                              "stored covers") + " could not be read to check them")
                             : consistencyController?.artworkUnreadableCount + " of "
-                              + consistencyController?.artworkTracksWithArt
-                              + " Engine track(s) have cover art no player can show"
+                              + consistencyController?.artworkTracksWithArt + " Engine "
+                              + (consistencyController?.artworkUnreadableCount === 1
+                                  ? "track has cover art no player can show"
+                                  : "tracks have cover art no player can show")
         }
 
         Label {

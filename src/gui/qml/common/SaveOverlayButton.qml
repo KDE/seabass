@@ -14,6 +14,10 @@ import SeabassGui
 Item {
     id: root
     required property var session
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
     property string label: "Save"
     // Where this button's save actually lands. Every edit page writes to
     // the stick and takes the default; Metadata Backup writes to this
@@ -113,7 +117,7 @@ Item {
             if (root.pendingCount > shown) {
                 lines.push("- and " + (root.pendingCount - shown) + " more");
             }
-            return root.label + ": " + root.pendingCount + " change(s) " + root.destinationPhrase + "\n"
+            return root.label + ": " + root.plural(root.pendingCount, "change", "changes") + " " + root.destinationPhrase + "\n"
                  + lines.join("\n");
         }
     }

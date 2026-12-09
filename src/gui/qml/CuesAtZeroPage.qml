@@ -20,6 +20,11 @@ HealthCheckPage {
     id: root
     required property var playbackController
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     checkTitle: "Cues at 0:00"
     // Opened without the hub, it reads cues and nothing else.
     ownScanDepth: LibraryConsistencyController.CuesOnly
@@ -51,8 +56,8 @@ HealthCheckPage {
             // would describe a row at 1.2 s as being at 0:00.
             text: consistencyController?.junkCues.count === 0
                 ? "No cues look accidental."
-                : "I found " + consistencyController?.junkCues.count
-                  + " cue(s) that look accidental rather than placed"
+                : "I found " + root.plural(consistencyController?.junkCues.count, "cue", "cues")
+                  + " that look accidental rather than placed"
         }
         Item { Layout.fillWidth: true }
         Label {

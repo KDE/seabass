@@ -978,11 +978,11 @@ TestCase {
             {tag: "nothing", files: 0, backups: 0, enabled: false,
              subtitle: "Nothing to delete right now: no orphaned files, no backups from earlier saves"},
             {tag: "files only", files: 2, backups: 0, enabled: true,
-             subtitle: "2 orphaned file(s) to delete"},
+             subtitle: "2 orphaned files to delete"},
             {tag: "backups only", files: 0, backups: 3, enabled: true,
-             subtitle: "3 old backup(s) to delete"},
+             subtitle: "3 old backups to delete"},
             {tag: "both", files: 1, backups: 3, enabled: true,
-             subtitle: "1 orphaned file(s) and 3 old backup(s) to delete"},
+             subtitle: "1 orphaned file and 3 old backups to delete"},
         ];
     }
     function test_orphanedFilesCardCountsOldBackupsToo(data) {
@@ -1078,7 +1078,7 @@ TestCase {
     function test_orphanedFilesCardOnlyWithSomethingToDelete_data() {
         return [
             {tag: "nothing", perFormat: 0, enabled: false, text: "Nothing to delete right now"},
-            {tag: "some", perFormat: 2, enabled: true, text: "2 orphaned file(s) to delete"},
+            {tag: "some", perFormat: 2, enabled: true, text: "2 orphaned files to delete"},
         ];
     }
     function test_orphanedFilesCardOnlyWithSomethingToDelete(data) {

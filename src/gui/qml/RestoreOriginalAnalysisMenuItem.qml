@@ -59,7 +59,10 @@ MenuItem {
     // Never reached by the keyboard while hidden.
     enabled: visible && kept > 0 && controller.busy !== true
     text: kept <= 0 ? qsTr("Restore original analysis")
-        : whose === "rekordbox" ? qsTr("Restore original rekordbox analysis (%n track(s))", "", kept)
-        : qsTr("Restore original analysis (%n track(s))", "", kept)
+        : whose === "rekordbox"
+            ? (kept === 1 ? qsTr("Restore original rekordbox analysis (1 track)")
+                          : qsTr("Restore original rekordbox analysis (%n tracks)", "", kept))
+            : (kept === 1 ? qsTr("Restore original analysis (1 track)")
+                          : qsTr("Restore original analysis (%n tracks)", "", kept))
     onTriggered: item.controller.restoreOriginalAnalysis(item.rekordboxPath, item.enginePath, item.playlist)
 }

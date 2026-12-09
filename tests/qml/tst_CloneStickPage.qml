@@ -204,7 +204,7 @@ TestCase {
         verify(findChild(first, "backupStepLabel").text.indexOf("First backup of MAIN") === 0);
         var current = makePage({preview: makePreview({archiveExists: true, archiveCurrent: true, restoreKnown: true, restoreFilesToWrite: 0})});
         verify(findChild(current, "backupStepLabel").text.indexOf("up to date") > 0);
-        verify(findChild(current, "copyStepLabel").text.indexOf("0 file(s)") === 0);
+        verify(findChild(current, "copyStepLabel").text.indexOf("0 files") === 0);
         var incremental = makePage({preview: makePreview({archiveExists: true, added: 3, changed: 1, removed: 0, databaseChanged: true})});
         verify(findChild(incremental, "backupStepLabel").text.indexOf("3 added, 1 changed") > 0);
     }

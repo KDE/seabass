@@ -101,6 +101,10 @@ Page {
         if (format === "onelibrary") return "OneLibrary";
         return "DeviceLibrary";
     }
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
     function pathForFormat(format) {
         return format === "engine" ? root.enginePath : root.rekordboxPath;
     }
@@ -367,7 +371,8 @@ Page {
                     // from Library Health's card, and a number that does
                     // not say so reads as a disagreement about the same
                     // one.
-                    text: junkCueListView.count + " cue(s) sitting at 0:00, likely accidental"
+                    text: root.plural(junkCueListView.count, "cue sitting at 0:00, likely accidental",
+                                      "cues sitting at 0:00, likely accidental")
                         + (root.selectedPlaylistName.length > 0
                             ? ", in " + root.selectedPlaylistName + " only" : ", across the whole library")
                         + (root.resultIncomplete ? " (so far: not every catalog was read)" : "")

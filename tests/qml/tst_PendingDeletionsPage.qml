@@ -66,7 +66,7 @@ TestCase {
         const list = findChild(page, "staleBackupsList");
         tryCompare(list, "count", 2, 10000);
         compare(findChild(page, "staleBackupCountLabel").text,
-                "2 backup(s) from earlier saves are no longer needed");
+                "2 backups from earlier saves are no longer needed");
         const ids = listedIds(list);
         verify(ids.indexOf(s.planted.automatic[1]) >= 0, "the middle automatic one is listed");
         verify(ids.indexOf(s.planted.automatic[2]) >= 0, "the oldest automatic one is listed");
@@ -134,7 +134,7 @@ TestCase {
         compare(list.count, 0);
         verify(!findChild(page, "pruneBackupsButton").enabled);
         compare(findChild(page, "staleBackupCountLabel").text,
-                "0 backup(s) from earlier saves are no longer needed");
+                "0 backups from earlier saves are no longer needed");
     }
 
     // Only what the page reads, for a long list of rows to tab through.

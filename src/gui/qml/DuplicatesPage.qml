@@ -45,8 +45,12 @@ Page {
         return root.format === "engine" ? root.enginePath : root.rekordboxPath;
     }
     function formatLabel(format) { return FormatLabels.label(format); }
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
 
-    // "3 hot cue(s), 1 memory cue(s)" -- mirrors sync_controller.cpp's
+    // "3 hot cues, 1 memory cue" -- mirrors sync_controller.cpp's
     // own summarizeCueCounts() (no loop/non-loop split available here:
     // duplicates_controller.cpp's TracksRole cue map doesn't carry an
     // isLoop flag the way SyncController's does).
@@ -57,8 +61,8 @@ Page {
             (cues[i].kind === "hot" ? hot++ : memory++);
         }
         var parts = [];
-        if (hot > 0) parts.push(hot + " hot cue(s)");
-        if (memory > 0) parts.push(memory + " memory cue(s)");
+        if (hot > 0) parts.push(plural(hot, "hot cue", "hot cues"));
+        if (memory > 0) parts.push(plural(memory, "memory cue", "memory cues"));
         return parts.length > 0 ? parts.join(", ") : "no cues";
     }
 
@@ -286,7 +290,7 @@ Page {
                                 - duplicateInfo.width - parent.spacing))
                             height: Math.max(implicitHeight, duplicateInfo.height)
                             verticalAlignment: Text.AlignVCenter
-                            text: plansListView.count + " duplicate group(s) need attention"
+                            text: root.plural(plansListView.count, "duplicate group", "duplicate groups") + " need attention"
                             color: Theme.textMuted
                             wrapMode: Text.WordWrap
                         }

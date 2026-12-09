@@ -14,6 +14,10 @@ import SeabassGui
 // for the same page with the same arguments; only the grouping is new.
 Item {
     id: root
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
     // The stick model's row (see StickHeaderRow for its roles).
     required property var row
     // "explore", "sync", "backup" or "maintain".
@@ -289,10 +293,10 @@ Item {
     readonly property string orphanedSummary: {
         const parts = [];
         if (root.pendingCount > 0) {
-            parts.push(root.pendingCount + " orphaned file(s)");
+            parts.push(root.plural(root.pendingCount, "orphaned file", "orphaned files"));
         }
         if (root.staleBackupCount > 0) {
-            parts.push(root.staleBackupCount + " old backup(s)");
+            parts.push(root.plural(root.staleBackupCount, "old backup", "old backups"));
         }
         return parts.join(" and ");
     }

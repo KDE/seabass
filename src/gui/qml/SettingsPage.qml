@@ -62,6 +62,11 @@ Page {
         return typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry.libraryIdForPath(root.pioneerRoot) : "";
     }
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     Component.onCompleted: settingsController.load(root.pioneerRoot)
 
     // A save that landed whole, said over the page for a moment in the
@@ -188,7 +193,8 @@ Page {
             }
             Label {
                 visible: settingsController.pendingCount > 0
-                text: settingsController.pendingCount + " setting(s) changed and not saved yet. Nothing is written "
+                text: root.plural(settingsController.pendingCount, "setting changed and not saved yet. Nothing is written ",
+                                  "settings changed and not saved yet. Nothing is written ")
                     + "to the stick until you press Save; each file is backed up first."
                 color: Theme.warnText
                 wrapMode: Text.WordWrap

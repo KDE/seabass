@@ -992,7 +992,7 @@ TestCase {
                 + "waits until that has ended.");
         const strip = findChild(page, "keepProgress");
         verify(strip.visible, "the strip shows this stick's job that waits");
-        compare(findChild(strip, "passiveProgressSummary").text, "1 recording(s) waiting to be saved as FLAC");
+        compare(findChild(strip, "passiveProgressSummary").text, "1 recording waiting to be saved as FLAC");
         compare(findChild(strip, "passiveProgressBar").value, 0, "nothing of this stick's is under way yet");
         mouseClick(findChild(strip, "passiveProgressArea"), 10, 4);
         verify(waitForPolish(page.Window.window));
@@ -1196,12 +1196,12 @@ TestCase {
         compare(findChild(row(page, 0), "keptLabel").text, "Not saved: stopped while it was being saved");
         const strip = findChild(page, "keepProgress");
         verify(strip.visible);
-        compare(findChild(strip, "passiveProgressSummary").text, "3 of 3 recording(s) not saved");
+        compare(findChild(strip, "passiveProgressSummary").text, "3 of 3 recordings not saved");
         mouseClick(findChild(strip, "passiveProgressArea"), 10, 4);
         verify(waitForPolish(page.Window.window));
         compare(findAll(strip, "passiveProgressActivityLine").map(l => l.text),
                 ["Stopped: Milkshaken.wav, nothing of it was saved",
-                 "Not saved, stopped before it started: 2 recording(s): Session-0002.wav, REC001.WAV"]);
+                 "Not saved, stopped before it started: 2 recordings: Session-0002.wav, REC001.WAV"]);
         saveScreenshot(page, "recordings-keep-dropped");
     }
 
@@ -1403,14 +1403,14 @@ TestCase {
             controller.recordings.setProperty(0, "missingBytes", 10706400);
         });
         const details = findChild(row(page, 1), "detailsLabel").text;
-        verify(details.endsWith("header not completed: it declares 42:10, the file holds 42:10 (9600 byte(s) less "
+        verify(details.endsWith("header not completed: it declares 42:10, the file holds 42:10 (9600 bytes less "
                                 + "than the header declares)"), details);
         verify(findChild(row(page, 0), "detailsLabel").text.indexOf("less than the header") < 0,
                "lengths that print apart: no bytes said");
         openForm(page, 1);
         compare(field(page, "keepUnfinishedLabel").text,
                 "The header of this recording was not completed: the header declares 42:10 of audio, the file "
-                + "holds 42:10 (9600 byte(s) less than the header declares). This happens when a player is switched "
+                + "holds 42:10 (9600 bytes less than the header declares). This happens when a player is switched "
                 + "off or a stick is pulled while recording. The recording on the stick is not changed.");
     }
 
@@ -1507,7 +1507,7 @@ TestCase {
             controller.recordings.setProperty(1, "missingBytes", 1);
         });
         verify(findChild(row(page, 1), "detailsLabel").text.endsWith(
-                   "(1 byte(s) less than the header declares)"),
+                   "(1 byte less than the header declares)"),
                findChild(row(page, 1), "detailsLabel").text);
         page.keepController.finishedJobs = [
             {state: "kept", recording: "A.wav", fileName: "A.flac", folder: "/f", flacPath: "/f/A.flac",
@@ -1516,7 +1516,7 @@ TestCase {
              message: "no room"},
         ];
         compare(findChild(findChild(page, "keepProgress"), "passiveProgressSummary").text,
-                "1 of 2 recording(s) not saved");
+                "1 of 2 recordings not saved");
     }
 
     // The keep controller outlives the page (it lives with the window): a

@@ -62,8 +62,10 @@ PassiveProgress {
         const lines = root.keepFinishedJobs.filter(job => job.state !== "dropped").map(job => root.endedLine(job));
         const dropped = root.keepFinishedJobs.filter(job => job.state === "dropped").map(job => job.recording);
         if (dropped.length > 0) {
-            lines.push(qsTr("Not saved, stopped before it started: %n recording(s): %1", "", dropped.length)
-                .arg(dropped.join(", ")));
+            lines.push(dropped.length === 1
+                ? qsTr("Not saved, stopped before it started: 1 recording: %1").arg(dropped.join(", "))
+                : qsTr("Not saved, stopped before it started: %n recordings: %1", "", dropped.length)
+                    .arg(dropped.join(", ")));
         }
         return lines;
     }
@@ -83,8 +85,9 @@ PassiveProgress {
         if (root.finishedShown) {
             const jobs = root.keepFinishedJobs;
             if (jobs.length > 1) {
-                return root.keepNotKeptCount === 0 ? qsTr("Saved %n recording(s) as FLAC", "", jobs.length)
-                    : qsTr("%1 of %n recording(s) not saved", "", jobs.length).arg(root.keepNotKeptCount);
+                // More than one job here, so always the plural.
+                return root.keepNotKeptCount === 0 ? qsTr("Saved %n recordings as FLAC", "", jobs.length)
+                    : qsTr("%1 of %n recordings not saved", "", jobs.length).arg(root.keepNotKeptCount);
             }
             const left = (last.leftBehind ?? "").length > 0;
             if (state === "kept") {
@@ -104,7 +107,8 @@ PassiveProgress {
                 : qsTr("%1 was not saved").arg(last.recording);
         }
         if (!root.runsHere) {
-            return qsTr("%n recording(s) waiting to be saved as FLAC", "", root.waiting);
+            return root.waiting === 1 ? qsTr("1 recording waiting to be saved as FLAC")
+                : qsTr("%n recordings waiting to be saved as FLAC", "", root.waiting);
         }
         if (keep.cancelRequested) {
             return qsTr("Stopping: saving %1").arg(keep.currentRecording);

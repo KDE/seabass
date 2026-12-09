@@ -126,6 +126,10 @@ Item {
     // them (SaveSummary.wholeSaveText). landsQuietly(summary) says which it
     // is, for a page that shows its own toast only when the dialog stays shut.
     property bool quietCleanSaves: false
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
     function landsQuietly(summary) {
         return host.quietCleanSaves && internal.landedWhole(summary)
             && !(summary.notes && summary.notes.length > 0);
@@ -310,7 +314,8 @@ Item {
                 wrapMode: Text.WordWrap
                 text: "The last save to this stick did not finish. Undo Last Save puts back everything it had "
                     + "written, from the backup it made first."
-                    + (host.dirty ? " The " + host.session.pendingCount + " change(s) still staged are the rest of "
+                    + (host.dirty ? " The " + host.plural(host.session.pendingCount, "change still staged is", "changes still staged are")
+                                    + " the rest of "
                                     + "that save; undoing discards them." : "")
             }
             // What is pending after an interrupted save is the rest of that

@@ -176,7 +176,7 @@ TestCase {
         compare(countCalls(fake), 2, "asked once again for the second opening");
         compare(item.visible, true, "shown the moment the menu opens, the answer cached");
         compare(item.enabled, true);
-        compare(item.text, "Restore original analysis (2 track(s))", "the count in the item");
+        compare(item.text, "Restore original analysis (2 tracks)", "the count in the item");
         fake.busy = true;
         compare(item.enabled, false, "disabled while the controller is busy");
         fake.busy = false;
@@ -223,10 +223,10 @@ TestCase {
             verify(shown, "shown with something kept");
             return text;
         };
-        compare(textWhen(true, "rekordbox"), "Restore original rekordbox analysis (2 track(s))", "rekordbox's alone");
-        compare(textWhen(true, ""), "Restore original analysis (2 track(s))", "some with the player's");
+        compare(textWhen(true, "rekordbox"), "Restore original rekordbox analysis (2 tracks)", "rekordbox's alone");
+        compare(textWhen(true, ""), "Restore original analysis (2 tracks)", "some with the player's");
         fake.calls = [];
-        compare(textWhen(false, "rekordbox"), "Restore original analysis (2 track(s))", "Experimental off: as always");
+        compare(textWhen(false, "rekordbox"), "Restore original analysis (2 tracks)", "Experimental off: as always");
         verify(!fake.calls.some(call => call.startsWith("whose:")), "not even asked: " + fake.calls.join(","));
     }
 
@@ -386,12 +386,12 @@ TestCase {
                            moveCues: false, chosen: false}];
         fake.restoreReady();
         tryCompare(dialog, "opened", true);
-        verify(dialog.headline.indexOf("2 track(s) will get back the analysis") >= 0, dialog.headline);
-        verify(dialog.detailText.indexOf("On 1 track(s) cue points sit on a beat") >= 0, dialog.detailText);
-        verify(dialog.detailText.indexOf("On 1 track(s) a cue point stays where it is: another cue point is already "
+        verify(dialog.headline.indexOf("2 tracks will get back the analysis") >= 0, dialog.headline);
+        verify(dialog.detailText.indexOf("On 1 track cue points sit on a beat") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("On 1 track a cue point stays where it is: another cue point is already "
                                          + "at the place it would go back to.") >= 0, dialog.detailText);
-        verify(dialog.detailText.indexOf("On 1 track(s) what goes back is the analysis that was on the stick before "
-                                         + "Seabass analysed them again") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("On 1 track what goes back is the analysis that was on the stick before "
+                                         + "Seabass analysed it again") >= 0, dialog.detailText);
         const leftLabel = findChild(dialog, "restoreLeftAloneLabel");
         verify(leftLabel.visible && leftLabel.text.indexOf("gone.wav: its audio file is not on the stick") >= 0,
                leftLabel.text);
@@ -438,7 +438,7 @@ TestCase {
                            cannotMove: "DeviceLibrary and Device Library Plus hold different cue points"}];
         fake.restoreReady();
         tryCompare(dialog, "opened", true);
-        verify(dialog.detailText.indexOf("On 1 track(s) the cue points Analyse again moved cannot go back with the "
+        verify(dialog.detailText.indexOf("On 1 track the cue points Analyse again moved cannot go back with the "
                                          + "grid, for the reason given below. Saved, the grid goes back and those cue "
                                          + "points stay where they are, so they no longer sit on it.") >= 0,
                dialog.detailText);

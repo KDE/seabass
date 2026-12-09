@@ -32,6 +32,11 @@ Page {
     property string hubLabel: ""
     required property string rekordboxPath
     required property string enginePath
+
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
     required property var playbackController
 
     // Opens the page of the check behind the card the user pressed: its
@@ -310,7 +315,8 @@ Page {
             return "No Engine library on this stick, or no track carries cover art.";
         }
         const unchecked = root.artworkUncheckedCount > 0
-            ? " " + root.artworkUncheckedCount + " stored cover(s) could not be read to check them."
+            ? " " + root.plural(root.artworkUncheckedCount, "stored cover", "stored covers")
+              + " could not be read to check them."
             : "";
         if (root.artworkUnreadableCount === 0) {
             const playerOnly = healthController.artworkPlayerOnlyCount;
@@ -377,7 +383,10 @@ Page {
         if (root.sampleRateMissingCount === 0) {
             return "Every Engine track says what sample rate it is, so its cues sit where they were put.";
         }
-        let text = root.sampleRateMissingCount + " Engine track(s) do not say what sample rate they are. Engine "
+        let text = root.plural(root.sampleRateMissingCount, "Engine track", "Engine tracks")
+            + (root.sampleRateMissingCount === 1
+                ? " does not say what sample rate it is. Engine "
+                : " do not say what sample rate they are. Engine ")
             + "stores cue positions as a count of samples, so a player and Seabass both have to guess the rate to "
             + "turn those into times, and a guess of 44.1 kHz on a 48 kHz track puts a cue five minutes in "
             + "almost half a minute out of place.";

@@ -244,7 +244,7 @@ TestCase {
         compare(label.text, "Save Playlist");
         t.session.playlistsEdited = 2;
         compare(label.text, "Save Playlists");
-        verify(button.ToolTip.text.indexOf("Save Playlists: 2 change(s)") === 0, button.ToolTip.text);
+        verify(button.ToolTip.text.indexOf("Save Playlists: 2 changes") === 0, button.ToolTip.text);
         t.session.playlistsEdited = 0;
         compare(label.text, "Save", "something besides playlists staged");
         t.session.playlistsEdited = 2;

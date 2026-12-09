@@ -477,14 +477,14 @@ TestCase {
         fake.resultReady();
         const dialog = findChild(page, "importResultDialog");
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "3 track(s) ready to import into \"Peak\".");
+        compare(dialog.headline, "3 tracks ready to import into \"Peak\".");
         verify(dialog.detailText.indexOf("42 MB") > 0, dialog.detailText);
         verify(dialog.detailText.indexOf("no beat grid or waveform yet") > 0, dialog.detailText);
         // The files left out are counted; which ones, on request.
         const lines = findChild(page, "importNotImportedList");
         const scroll = findChild(page, "importNotImportedScroll");
         compare(findChild(page, "importNotImportedHeading").visible, true);
-        compare(findChild(page, "importNotImportedHeading").text, "2 file(s) left out.");
+        compare(findChild(page, "importNotImportedHeading").text, "2 files left out.");
         compare(scroll.visible, false);
         // The dialog comes in with a movement: the click waits for it.
         const toggle = findChild(page, "importNotImportedToggle");
@@ -540,7 +540,7 @@ TestCase {
                            notImported: [], possibleDuplicates: 0};
         fake.resultReady();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "2 track(s) of the stick ready to go into \"Peak\".");
+        compare(dialog.headline, "2 tracks of the stick ready to go into \"Peak\".");
         compare(findChild(page, "importTakeBackButton").visible, true);
         dialog.close();
         tryCompare(dialog, "visible", false);
@@ -565,7 +565,7 @@ TestCase {
                            possibleDuplicates: 0};
         fake.resultReady();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "Nothing to import: 2 file(s) on the stick already.");
+        compare(dialog.headline, "Nothing to import: 2 files on the stick already.");
         compare(dialog.severity, SeabassDialog.Info);
         dialog.close();
         tryCompare(dialog, "visible", false);
@@ -577,7 +577,7 @@ TestCase {
                            possibleDuplicates: 0};
         fake.resultReady();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "1 file(s) on the stick already. 1 other file(s) not imported.");
+        compare(dialog.headline, "1 file on the stick already. 1 other file not imported.");
         compare(dialog.severity, SeabassDialog.Warning);
         dialog.close();
     }
@@ -603,7 +603,7 @@ TestCase {
         tryCompare(menu, "opened", true);
         const item = findChild(page, "takeBackImportItem");
         compare(item.visible, true);
-        compare(item.text, "Don't import the 2 track(s)");
+        compare(item.text, "Don't import the 2 tracks");
         item.triggered();
         compare(JSON.stringify(page.trackImportController.calls), JSON.stringify([["drop"]]));
         menu.close();
@@ -690,7 +690,7 @@ TestCase {
         tryCompare(menu, "opened", true);
         const back = findChild(page, "allTracksTakeBackReanalysisItem");
         compare(back.visible, true);
-        compare(back.text, "Don't analyse the 4 track(s) again");
+        compare(back.text, "Don't analyse the 4 tracks again");
         back.triggered();
         const lastCall = JSON.stringify(fake.calls.slice(-1));
         const expected = JSON.stringify([["dropReanalysis", ""]]);
@@ -725,7 +725,7 @@ TestCase {
         tryCompare(menu, "opened", true);
         findChild(page, "allTracksAnalyseAgainItem").triggered();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "Analyse all 4 track(s) on this stick again?");
+        compare(dialog.headline, "Analyse all 4 tracks on this stick again?");
         compare(fake.calls.length, 0, "nothing asked before the answer");
         // Cancel, the safe default: no analysis is asked for.
         dialog.standardButton(Dialog.Cancel).clicked();
@@ -777,13 +777,13 @@ TestCase {
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
         compare(dialog.headline, "No track of \"All tracks\" could be analysed again.");
-        compare(dialog.detailText, "2 track(s) left as they are.");
+        compare(dialog.detailText, "2 tracks left as they are.");
         dialog.close();
         tryCompare(dialog, "visible", false);
         fake.lastReanalysis = {playlist: "", analysed: 7, leftAlone: 0};
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "7 track(s) analysed again.");
+        compare(dialog.headline, "7 tracks analysed again.");
         compare(findChild(page, "reanalysisTakeBackButton").visible, true);
         findChild(page, "reanalysisTakeBackButton").clicked();
         tryCompare(dialog, "visible", false);
@@ -902,7 +902,7 @@ TestCase {
         tryCompare(playlistMenu, "opened", true);
         const playlistItem = findChild(page, "restoreOriginalAnalysisItem");
         compare(playlistItem.visible, true, "the way back stays");
-        compare(playlistItem.text, "Restore original analysis (2 track(s))");
+        compare(playlistItem.text, "Restore original analysis (2 tracks)");
         playlistItem.triggered();
         compare(JSON.stringify(page.originalAnalysisController.calls),
                 JSON.stringify([["playlist"].concat(testCase.stick, ["Peak"])]));
@@ -1158,8 +1158,8 @@ TestCase {
         fake.pendingRevision++;
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "5 track(s) analysed again.");
-        compare(dialog.detailText, "2 track(s) left as they are. Nothing is written until you save.");
+        compare(dialog.headline, "5 tracks analysed again.");
+        compare(dialog.detailText, "2 tracks left as they are. Nothing is written until you save.");
         compare(findChild(page, "reanalysisTakeBackButton").visible, true);
         findChild(page, "reanalysisTakeBackButton").clicked();
         tryCompare(dialog, "visible", false);
@@ -1178,7 +1178,7 @@ TestCase {
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
         compare(dialog.headline, "No track of \"Peak\" could be analysed again.");
-        compare(dialog.detailText, "4 track(s) left as they are.");
+        compare(dialog.detailText, "4 tracks left as they are.");
         compare(findChild(page, "reanalysisTakeBackButton").visible, false);
         dialog.close();
         tryCompare(dialog, "visible", false);
@@ -1190,7 +1190,7 @@ TestCase {
         tryCompare(menu, "opened", true);
         const item = findChild(page, "takeBackReanalysisItem");
         compare(item.visible, true);
-        compare(item.text, "Don't analyse the 3 track(s) again");
+        compare(item.text, "Don't analyse the 3 tracks again");
         item.triggered();
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["dropReanalysis", "Peak"]]));
         menu.close();
@@ -1223,7 +1223,7 @@ TestCase {
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
         compare(heading.visible, true);
-        compare(heading.text, "2 track(s) left as they are.");
+        compare(heading.text, "2 tracks left as they are.");
         compare(dialog.detailText, "Nothing is written until you save.");
         compare(scroll.visible, false);
         tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
@@ -1343,7 +1343,7 @@ TestCase {
         const scroll = findChild(page, "importUnanalysedScroll");
         const lines = findChild(page, "importUnanalysedList");
         compare(heading.visible, true);
-        compare(heading.text, "2 track(s) go onto the stick without a beat grid.");
+        compare(heading.text, "2 tracks go onto the stick without a beat grid.");
         compare(scroll.visible, false);
         tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
         waitForRendering(page);
@@ -1427,10 +1427,10 @@ TestCase {
         fake.reanalysisReady();
         const result = findChild(page, "reanalysisResultDialog");
         tryCompare(result, "opened", true);
-        verify(result.detailText.indexOf("On 1 track(s) cue points or loops would move by 10 ms or more. They stay "
+        verify(result.detailText.indexOf("On 1 track cue points or loops would move by 10 ms or more. They stay "
                                          + "where they are unless you choose to move them (cue points: 1).") >= 0,
                result.detailText);
-        verify(result.detailText.indexOf("On 1 track(s) the grid changed too much to carry cue points") >= 0,
+        verify(result.detailText.indexOf("On 1 track the grid changed too much to carry cue points") >= 0,
                result.detailText);
         const reviewButton = findChild(page, "reanalysisReviewCuesButton");
         compare(reviewButton.visible, true);
@@ -1449,10 +1449,10 @@ TestCase {
         // are headed by the size of their moves.
         compare(findChild(page, "cueReviewOwnHeading").visible, false);
         compare(findChild(page, "cueReviewAskedHeading").visible, true);
-        compare(findChild(page, "cueReviewAskedHeading").text, "Moves of 10 ms or more: 1 track(s)");
+        compare(findChild(page, "cueReviewAskedHeading").text, "Moves of 10 ms or more: 1 track");
         compare(findChild(section, "cueReviewRowLabel").text, "Hot cue 1, drop");
         compare(findChild(section, "cueReviewRowTimes").text, "0:04.247 now, 0:04.287 on the new grid (+40 ms)");
-        compare(findChild(section, "cueReviewOffBeat").text, "2 cue point(s) not on a beat stay where they are.");
+        compare(findChild(section, "cueReviewOffBeat").text, "2 cue points not on a beat stay where they are.");
         compare(findChild(page, "cueReviewTooDifferentList").text, "Closer, Somebody Else");
         const cueStrip = findChild(section, "cueReviewStrip");
         verify(waitForPolish(review.contentItem.Window.window), "the review is laid out");
@@ -1568,6 +1568,66 @@ TestCase {
         review.close();
     }
 
+    // The picture's marker labels: when the old and the new place sit a
+    // few pixels apart, their labels stack instead of overlapping, and a
+    // loop's end markers carry labels like the cue's own.
+    function test_theCueReviewStripLabelsStackAndLoopEndsAreLabelled() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        // 5 ms and 10 ms into a 2000 ms span: a few pixels apart at the
+        // strip's left edge, where the old label clamps to it.
+        const closeStrip = {spanMs: 2000, columns: [{low: 0.2, mid: 0.1, high: 0.05}, {low: 0.9, mid: 0.3, high: 0.1}],
+                            oldBeats: [200, 700, 1200, 1700], newBeats: [240, 740, 1240, 1740],
+                            oldCueMs: 5, newCueMs: 10};
+        const loopStrip = {spanMs: 2000, columns: [{low: 0.2, mid: 0.1, high: 0.05}, {low: 0.9, mid: 0.3, high: 0.1}],
+                           oldBeats: [200, 700, 1200, 1700], newBeats: [240, 740, 1240, 1740],
+                           oldCueMs: 700, newCueMs: 740, oldEndMs: 1700, newEndMs: 1740};
+        fake.cueReview = [
+            {id: "close", title: "Close, Somebody", gridShiftMs: 5, oldBpm: 120, newBpm: 120, moveCues: false,
+             largestMoveMs: 40, offBeat: 0,
+             rows: [{label: "Hot cue 1", name: "", color: "", isLoop: false, oldText: "0:00.005",
+                     newText: "0:00.010", diffMs: 5, strip: closeStrip}]},
+            {id: "loop", title: "Reeves", gridShiftMs: 40, oldBpm: 120, newBpm: 120, moveCues: false,
+             largestMoveMs: 40, offBeat: 1,
+             rows: [{label: "Loop", name: "", color: "#00FF00", isLoop: true, oldText: "0:00.700",
+                     newText: "0:00.740", diffMs: 40, oldEndText: "0:01.700", newEndText: "0:01.740",
+                     strip: loopStrip}]}
+        ];
+        const review = findChild(page, "cueReviewDialog");
+        review.open();
+        tryCompare(review, "opened", true);
+        tryVerify(() => review.opacity === 1 && review.scale === 1);
+        const tracks = findChild(page, "cueReviewTracks");
+        compare(tracks.count, 2);
+        verify(waitForPolish(testCase.Window.window), "the review is laid out");
+        waitForRendering(page);
+        // The two places a few pixels apart: their labels do not overlap.
+        const closeStripItem = findChild(tracks.itemAt(0), "cueReviewStrip");
+        verify(closeStripItem.width > 100, "the strip has room: " + closeStripItem.width);
+        const oldLabel = findChild(closeStripItem, "cueStripOldLabel");
+        const newLabel = findChild(closeStripItem, "cueStripNewLabel");
+        verify(oldLabel !== null && newLabel !== null, "the markers have no labels");
+        const oldRect = Qt.rect(oldLabel.x, oldLabel.y, oldLabel.width, oldLabel.height);
+        const newRect = Qt.rect(newLabel.x, newLabel.y, newLabel.width, newLabel.height);
+        const overlap = oldRect.x < newRect.x + newRect.width && newRect.x < oldRect.x + oldRect.width
+            && oldRect.y < newRect.y + newRect.height && newRect.y < oldRect.y + oldRect.height;
+        verify(!overlap, "the labels of the two close markers overlap: old="
+               + JSON.stringify(oldRect) + " new=" + JSON.stringify(newRect));
+        // A loop's end markers are labelled like the cue's own.
+        const loopStripItem = findChild(tracks.itemAt(1), "cueReviewStrip");
+        const oldEndLabel = findChild(loopStripItem, "cueStripOldEndLabel");
+        const newEndLabel = findChild(loopStripItem, "cueStripNewEndLabel");
+        verify(oldEndLabel !== null, "the loop's old end marker has no label");
+        verify(newEndLabel !== null, "the loop's new end marker has no label");
+        compare(oldEndLabel.text, "old end");
+        compare(newEndLabel.text, "new end");
+        verify(oldEndLabel.visible && newEndLabel.visible, "the loop end labels are not visible");
+        // The singular count reads "1 cue point", not "1 cue point(s)".
+        compare(findChild(tracks.itemAt(1), "cueReviewOffBeat").text,
+                "1 cue point not on a beat stays where it is.");
+        review.close();
+    }
+
     // A switch turned, or all of them: only the switches follow; the list,
     // its pictures and where it is scrolled to stay as they are.
     function test_aCueChoiceKeepsTheReviewWhereItIs() {
@@ -1680,9 +1740,9 @@ TestCase {
         const fake = page.trackImportController;
         const result = findChild(page, "reanalysisResultDialog");
         const reviewButton = findChild(page, "reanalysisReviewCuesButton");
-        const ownSentence = "3 cue point(s) or loop(s) will follow the new grid on their own when you save, as they "
+        const ownSentence = "3 cue points or loops will follow the new grid on their own when you save, as they "
             + "move by less than 10 ms (tracks: 2).";
-        const askedSentence = "On 1 track(s) cue points or loops would move by 10 ms or more. They stay where they "
+        const askedSentence = "On 1 track cue points or loops would move by 10 ms or more. They stay where they "
             + "are unless you choose to move them (cue points: 2).";
         const showResult = outcome => {
             fake.lastReanalysis = outcome;
@@ -1710,12 +1770,12 @@ TestCase {
         showResult({playlist: "Peak", analysed: 4, leftAlone: 0, cueTracks: 3, cuesToMove: 5, autoCueTracks: 2,
                     autoCues: 3, askedCueTracks: 1, askedCues: 2, cueFollowThresholdMs: 10, gridChangedTooMuch: 1});
         compare(result.detailText, "Nothing is written until you save.\n\n" + ownSentence + "\n\n" + askedSentence
-                + "\n\nOn 1 track(s) the grid changed too much to carry cue points; they stay where they are.");
+                + "\n\nOn 1 track the grid changed too much to carry cue points; it stays where it is.");
         closeResult();
         // A threshold of 0 asks about every track, and says no threshold.
         showResult({playlist: "Peak", analysed: 1, leftAlone: 0, cueTracks: 1, cuesToMove: 2, autoCueTracks: 0,
                     autoCues: 0, askedCueTracks: 1, askedCues: 2, cueFollowThresholdMs: 0, gridChangedTooMuch: 0});
-        compare(result.detailText, "Nothing is written until you save.\n\nOn 1 track(s) cue points or loops sat on a "
+        compare(result.detailText, "Nothing is written until you save.\n\nOn 1 track cue points or loops sat on a "
                 + "beat of the old grid, which the new one has elsewhere. They stay where they are unless you choose "
                 + "to move them (cue points: 2).");
         closeResult();
@@ -1748,8 +1808,8 @@ TestCase {
         const heading = findChild(page, "cueReviewOwnHeading");
         const own = findChild(page, "cueReviewOwnTracks");
         compare(heading.visible, true);
-        compare(heading.text, "Moves of less than 10 ms: 2 track(s)");
-        compare(findChild(page, "cueReviewAskedHeading").text, "Moves of 10 ms or more: 1 track(s)");
+        compare(heading.text, "Moves of less than 10 ms: 2 tracks");
+        compare(findChild(page, "cueReviewAskedHeading").text, "Moves of 10 ms or more: 1 track");
         const keptLine = findChild(page, "cueReviewKeptByHand");
         compare(keptLine.visible, false);
         compare(own.count, 0);
@@ -1795,7 +1855,7 @@ TestCase {
         // under the buttons says one track kept its choice.
         tryCompare(asked, "count", 0);
         compare(findChild(page, "cueReviewAskedHeading").visible, false);
-        compare(heading.text, "Moves of less than 50 ms: 3 track(s)");
+        compare(heading.text, "Moves of less than 50 ms: 3 tracks");
         tryCompare(own, "count", 3);
         const ownSwitch = title => {
             for (let t = 0; t < own.count; ++t) {
@@ -1809,7 +1869,7 @@ TestCase {
         compare(ownSwitch("Near, Somebody").checked, true);
         compare(ownSwitch("Edge, Somebody").checked, false);
         compare(keptLine.visible, true);
-        compare(keptLine.text, "1 track(s) kept the choice you made by hand.");
+        compare(keptLine.text, "1 track kept the choice you made by hand.");
         verify(waitForPolish(page.Window.window));
         verify(keptLine.width > 0 && keptLine.height > 0, "the line has room: " + keptLine.width + "x" + keptLine.height);
         const applyButton = findChild(page, "cueReviewApplyThreshold");

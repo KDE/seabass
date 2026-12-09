@@ -62,6 +62,11 @@ Page {
 
     signal metadataRestoreRequested()
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     function formatBytes(bytes) {
         if (bytes <= 0) return "0 MB";
         if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
@@ -1157,7 +1162,8 @@ Page {
         // The stock line says "not on the stick yet", which is the one
         // thing that is never true here.
         detailText: controller.pendingCount > 0
-            ? controller.pendingCount + " change(s) are staged and not in the backup yet." : ""
+            ? root.plural(controller.pendingCount, "change is staged and not in the backup yet.",
+                          "changes are staged and not in the backup yet.") : ""
         saveText: root.saveVerb
         onSaveRequested: {
             // Not followed by runPendingLeave(): onSaveCompleted does
@@ -1181,8 +1187,7 @@ Page {
         severity: SeabassDialog.Warning
         title: "Change source"
         headline: "Discard what you have staged?"
-        detailText: controller.pendingCount
-            + " change(s) are staged against "
+        detailText: root.plural(controller.pendingCount, "change is staged against ", "changes are staged against ")
             + (controller.browsingStore ? "the backup" : controller.sourceStickLabel)
             + ". Changing source discards them, because what they were decided against is about to be "
             + "read again. Nothing has been written, so nothing is lost but the ticking."
@@ -1222,7 +1227,8 @@ Page {
         detailText: "Nothing on any stick changes. What goes is this computer's copy, which may be the "
             + "only one left if the stick it came from has been rebuilt since."
             + (controller.stagedAddCount > 0
-                ? " The " + controller.stagedAddCount + " track(s) staged to be backed up are stored first."
+                ? " The " + root.plural(controller.stagedAddCount, "track staged to be backed up is stored first.",
+                                         "tracks staged to be backed up are stored first.")
                 : "")
         acceptText: "Delete"
         rejectText: "Cancel"

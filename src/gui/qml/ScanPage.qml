@@ -64,6 +64,11 @@ Page {
         return root.format === "engine" ? root.enginePath : root.rekordboxPath;
     }
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     ScanController {
         id: scanController
         objectName: "scanController"
@@ -483,15 +488,25 @@ Page {
         severity: staged + (outcome.addedToPlaylist ?? 0) > 0 || allOnStick ? SeabassDialog.Info : SeabassDialog.Warning
         title: qsTr("Import tracks")
         readonly property int added: outcome.addedToPlaylist ?? 0
-        headline: staged === 0 && added > 0 ? qsTr("%n track(s) of the stick ready to go into \"%1\".", "", added).arg(playlist)
-            : staged === 0 && allOnStick ? qsTr("Nothing to import: %n file(s) on the stick already.", "", onStick)
+        headline: staged === 0 && added > 0
+            ? (added === 1 ? qsTr("1 track of the stick ready to go into \"%1\".").arg(playlist)
+                          : qsTr("%n tracks of the stick ready to go into \"%1\".", "", added).arg(playlist))
+            : staged === 0 && allOnStick
+                ? (onStick === 1 ? qsTr("Nothing to import: 1 file on the stick already.")
+                                 : qsTr("Nothing to import: %n files on the stick already.", "", onStick))
             : staged === 0 && onStick > 0
-                ? qsTr("%n file(s) on the stick already.", "", onStick) + " "
-                    + qsTr("%n other file(s) not imported.", "", notImported.length - onStick)
+                ? (onStick === 1 ? qsTr("1 file on the stick already.")
+                                 : qsTr("%n files on the stick already.", "", onStick)) + " "
+                    + (notImported.length - onStick === 1 ? qsTr("1 other file not imported.")
+                                                           : qsTr("%n other files not imported.", "", notImported.length - onStick))
             : staged === 0 ? qsTr("None of these files can be imported.")
-            : playlist.length === 0 ? qsTr("%n track(s) ready to import.", "", staged)
-            : (outcome.playlistIsNew ? qsTr("%n track(s) ready to import into the new playlist \"%1\".", "", staged)
-                                    : qsTr("%n track(s) ready to import into \"%1\".", "", staged)).arg(playlist)
+            : playlist.length === 0
+                ? (staged === 1 ? qsTr("1 track ready to import.") : qsTr("%n tracks ready to import.", "", staged))
+            : (outcome.playlistIsNew
+                ? (staged === 1 ? qsTr("1 track ready to import into the new playlist \"%1\".").arg(playlist)
+                                : qsTr("%n tracks ready to import into the new playlist \"%1\".", "", staged).arg(playlist))
+                : (staged === 1 ? qsTr("1 track ready to import into \"%1\".").arg(playlist)
+                                : qsTr("%n tracks ready to import into \"%1\".", "", staged).arg(playlist)))
         detailText: (staged > 0
                 ? qsTr("Save copies them to the stick (%1 MB) and lists them in every library on it.")
                         .arg(Math.ceil(outcome.megabytes ?? 0)) + " "
@@ -522,7 +537,8 @@ Page {
                 objectName: "importNotImportedHeading"
                 Layout.fillWidth: true
                 wrapMode: TextEdit.WordWrap
-                text: qsTr("%n file(s) left out.", "", importResultDialog.notImported.length)
+                text: importResultDialog.notImported.length === 1 ? qsTr("1 file left out.")
+                    : qsTr("%n files left out.", "", importResultDialog.notImported.length)
             }
             Button {
                 objectName: "importNotImportedToggle"
@@ -606,7 +622,9 @@ Page {
                 objectName: "importUnanalysedHeading"
                 Layout.fillWidth: true
                 wrapMode: TextEdit.WordWrap
-                text: qsTr("%n track(s) go onto the stick without a beat grid.", "",
+                text: importResultDialog.unanalysedTracks.length === 1
+                    ? qsTr("1 track goes onto the stick without a beat grid.")
+                    : qsTr("%n tracks go onto the stick without a beat grid.", "",
                            importResultDialog.unanalysedTracks.length)
             }
             Button {
@@ -707,30 +725,46 @@ Page {
         readonly property int gridChangedTooMuch: outcome.gridChangedTooMuch ?? 0
         severity: analysed > 0 ? SeabassDialog.Info : SeabassDialog.Warning
         title: qsTr("Analyse again")
-        headline: analysed > 0 ? qsTr("%n track(s) analysed again.", "", analysed)
+        headline: analysed > 0
+            ? (analysed === 1 ? qsTr("1 track analysed again.") : qsTr("%n tracks analysed again.", "", analysed))
             : qsTr("No track of \"%1\" could be analysed again.").arg(playlistName)
         // The count of tracks left as they are goes beside their list where
         // the reasons came along, as the import's dialog has it.
         readonly property bool leftAloneCounted: leftAlone > 0 && leftAloneTracks.length === 0
-        detailText: (leftAloneCounted ? qsTr("%n track(s) left as they are.", "", leftAlone) : "")
+        detailText: (leftAloneCounted
+                ? (leftAlone === 1 ? qsTr("1 track left as it is.") : qsTr("%n tracks left as they are.", "", leftAlone))
+                : "")
             + (analysed > 0 ? (leftAloneCounted ? " " : "") + qsTr("Nothing is written until you save.") : "")
             + (autoCues > 0
-                ? "\n\n" + qsTr("%n cue point(s) or loop(s) will follow the new grid on their own when you save, "
-                                 + "as they move by less than %1 ms (tracks: %2).", "", autoCues)
-                    .arg(thresholdMs).arg(autoCueTracks)
+                ? "\n\n" + (autoCues === 1
+                    ? qsTr("1 cue point or loop will follow the new grid on its own when you save, "
+                           + "as it moves by less than %1 ms (tracks: %2).").arg(thresholdMs).arg(autoCueTracks)
+                    : qsTr("%n cue points or loops will follow the new grid on their own when you save, "
+                           + "as they move by less than %1 ms (tracks: %2).", "", autoCues)
+                        .arg(thresholdMs).arg(autoCueTracks))
                 : "")
             + (askedCues > 0
                 ? "\n\n" + (thresholdMs > 0
-                    ? qsTr("On %n track(s) cue points or loops would move by %1 ms or more. They stay where they "
-                           + "are unless you choose to move them (cue points: %2).", "", askedCueTracks)
-                        .arg(thresholdMs).arg(askedCues)
-                    : qsTr("On %n track(s) cue points or loops sat on a beat of the old grid, which the new one has "
-                           + "elsewhere. They stay where they are unless you choose to move them (cue points: %1).",
-                           "", askedCueTracks).arg(askedCues))
+                    ? (askedCueTracks === 1
+                        ? qsTr("On 1 track cue points or loops would move by %1 ms or more. They stay where they "
+                               + "are unless you choose to move them (cue points: %2).").arg(thresholdMs).arg(askedCues)
+                        : qsTr("On %n tracks cue points or loops would move by %1 ms or more. They stay where they "
+                               + "are unless you choose to move them (cue points: %2).", "", askedCueTracks)
+                            .arg(thresholdMs).arg(askedCues))
+                    : (askedCueTracks === 1
+                        ? qsTr("On 1 track cue points or loops sat on a beat of the old grid, which the new one has "
+                               + "elsewhere. They stay where they are unless you choose to move them (cue points: %1).")
+                            .arg(askedCues)
+                        : qsTr("On %n tracks cue points or loops sat on a beat of the old grid, which the new one has "
+                               + "elsewhere. They stay where they are unless you choose to move them (cue points: %1).",
+                               "", askedCueTracks).arg(askedCues)))
                 : "")
             + (gridChangedTooMuch > 0
-                ? "\n\n" + qsTr("On %n track(s) the grid changed too much to carry cue points; they stay where they are.",
-                                 "", gridChangedTooMuch) : "")
+                ? "\n\n" + (gridChangedTooMuch === 1
+                    ? qsTr("On 1 track the grid changed too much to carry cue points; it stays where it is.")
+                    : qsTr("On %n tracks the grid changed too much to carry cue points; they stay where they are.",
+                           "", gridChangedTooMuch))
+                : "")
         // The tracks left as they are, with why, on request.
         readonly property var leftAloneTracks: outcome.leftAloneTracks ?? []
         property bool showLeftAlone: false
@@ -746,7 +780,8 @@ Page {
                 objectName: "reanalysisLeftAloneHeading"
                 Layout.fillWidth: true
                 wrapMode: TextEdit.WordWrap
-                text: qsTr("%n track(s) left as they are.", "", reanalysisResultDialog.leftAloneTracks.length)
+                text: reanalysisResultDialog.leftAloneTracks.length === 1 ? qsTr("1 track left as it is.")
+                    : qsTr("%n tracks left as they are.", "", reanalysisResultDialog.leftAloneTracks.length)
             }
             Button {
                 objectName: "reanalysisLeftAloneToggle"
@@ -898,7 +933,8 @@ Page {
             wrapMode: TextEdit.WordWrap
             color: Theme.textMuted
             text: qsTr("In each picture: dashed grey lines are the old grid, solid lines the new grid. The open marker "
-                       + "labelled old is where the cue is now, the filled marker labelled new where it would go.")
+                       + "labelled old is where the cue is now, the filled marker labelled new where it would go. "
+                       + "A loop's ends are marked the same way, labelled old end and new end.")
         }
         RowLayout {
             Layout.fillWidth: true
@@ -957,7 +993,8 @@ Page {
             Layout.fillWidth: true
             wrapMode: TextEdit.WordWrap
             color: Theme.textMuted
-            text: qsTr("%n track(s) kept the choice you made by hand.", "", cueReviewDialog.keptByHand)
+            text: cueReviewDialog.keptByHand === 1 ? qsTr("1 track kept the choice you made by hand.")
+                : qsTr("%n tracks kept the choice you made by hand.", "", cueReviewDialog.keptByHand)
         }
         // One track of the review: its cover, its title, by how much its
         // cues move, its switch, and each cue with both times and a
@@ -1085,7 +1122,9 @@ Page {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.textMuted
-                    text: qsTr("%n cue point(s) not on a beat stay where they are.", "", reviewTrack.modelData.offBeat ?? 0)
+                    text: (reviewTrack.modelData.offBeat ?? 0) === 1
+                        ? qsTr("1 cue point not on a beat stays where it is.")
+                        : qsTr("%n cue points not on a beat stay where they are.", "", reviewTrack.modelData.offBeat ?? 0)
                 }
                 // Cue points only Engine holds that cannot follow (#260).
                 Label {
@@ -1123,8 +1162,10 @@ Page {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     font.bold: true
-                    text: qsTr("Moves of %1 ms or more: %n track(s)", "", cueReviewDialog.askedTracks.length)
-                        .arg(cueReviewDialog.thresholdMs)
+                    text: cueReviewDialog.askedTracks.length === 1
+                        ? qsTr("Moves of %1 ms or more: 1 track").arg(cueReviewDialog.thresholdMs)
+                        : qsTr("Moves of %1 ms or more: %n tracks", "", cueReviewDialog.askedTracks.length)
+                            .arg(cueReviewDialog.thresholdMs)
                 }
                 Repeater {
                     objectName: "cueReviewTracks"
@@ -1142,8 +1183,10 @@ Page {
                         // Opened from the keyboard as any button is.
                         focusPolicy: Qt.StrongFocus
                         onClicked: cueReviewDialog.ownTracksOpen = !cueReviewDialog.ownTracksOpen
-                        text: qsTr("Moves of less than %1 ms: %n track(s)", "", cueReviewDialog.ownTracks.length)
-                            .arg(cueReviewDialog.thresholdMs)
+                        text: cueReviewDialog.ownTracks.length === 1
+                            ? qsTr("Moves of less than %1 ms: 1 track").arg(cueReviewDialog.thresholdMs)
+                            : qsTr("Moves of less than %1 ms: %n tracks", "", cueReviewDialog.ownTracks.length)
+                                .arg(cueReviewDialog.thresholdMs)
                         Accessible.name: text
                         contentItem: RowLayout {
                             spacing: Theme.tightSpacing
@@ -1253,7 +1296,8 @@ Page {
             visible: playlistMenu.importing > 0
             enabled: visible
             height: visible ? implicitHeight : 0
-            text: qsTr("Don't import the %n track(s)", "", playlistMenu.importing)
+            text: playlistMenu.importing === 1 ? qsTr("Don't import the 1 track")
+                : qsTr("Don't import the %n tracks", "", playlistMenu.importing)
             onTriggered: root.trackImportController.dropStaged()
         }
         MenuItem {
@@ -1271,7 +1315,8 @@ Page {
             visible: playlistMenu.reanalysing > 0
             enabled: visible
             height: visible ? implicitHeight : 0
-            text: qsTr("Don't analyse the %n track(s) again", "", playlistMenu.reanalysing)
+            text: playlistMenu.reanalysing === 1 ? qsTr("Don't analyse the 1 track again")
+                : qsTr("Don't analyse the %n tracks again", "", playlistMenu.reanalysing)
             onTriggered: root.trackImportController.dropReanalysis(playlistMenu.playlist)
         }
         // The way back from Analyse again: offered whenever something is
@@ -2143,7 +2188,8 @@ Page {
             visible: ownRecordingsMenu.importing > 0
             enabled: visible
             height: visible ? implicitHeight : 0
-            text: qsTr("Don't import the %n track(s)", "", ownRecordingsMenu.importing)
+            text: ownRecordingsMenu.importing === 1 ? qsTr("Don't import the 1 track")
+                : qsTr("Don't import the %n tracks", "", ownRecordingsMenu.importing)
             onTriggered: root.trackImportController.dropStaged()
         }
         MenuItem {
@@ -2192,7 +2238,8 @@ Page {
             visible: allTracksMenu.reanalysing > 0
             enabled: visible
             height: visible ? implicitHeight : 0
-            text: qsTr("Don't analyse the %n track(s) again", "", allTracksMenu.reanalysing)
+            text: allTracksMenu.reanalysing === 1 ? qsTr("Don't analyse the 1 track again")
+                : qsTr("Don't analyse the %n tracks again", "", allTracksMenu.reanalysing)
             onTriggered: root.trackImportController.dropReanalysis("")
         }
     }
@@ -2212,7 +2259,8 @@ Page {
         severity: SeabassDialog.Question
         title: qsTr("Analyse again")
         messageObjectName: "allTracksAnalyseAgainHeadline"
-        headline: qsTr("Analyse all %n track(s) on this stick again?", "", trackCount)
+        headline: trackCount === 1 ? qsTr("Analyse the 1 track on this stick again?")
+            : qsTr("Analyse all %n tracks on this stick again?", "", trackCount)
         detailText: qsTr("Nothing is written until you save.")
         standardButtons: Dialog.Ok | Dialog.Cancel
         // Cancel is the safe default, marked rather than left to the last
@@ -4418,7 +4466,7 @@ Page {
                             }
                             Label {
                                 text: planRow.wastedBytesHuman + " freed"
-                                    + (planRow.newCueCount > 0 ? " - " + planRow.newCueCount + " cue(s) merged onto the survivor" : "")
+                                    + (planRow.newCueCount > 0 ? " - " + root.plural(planRow.newCueCount, "cue", "cues") + " merged onto the survivor" : "")
                                 color: Theme.textMuted
                             }
                             Label {

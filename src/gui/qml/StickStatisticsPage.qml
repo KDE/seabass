@@ -36,6 +36,11 @@ Page {
     property var treemapStack: []
     readonly property var currentTreemapNode: treemapStack.length > 0 ? treemapStack[treemapStack.length - 1] : null
 
+    // A count with its noun in English, singular or plural.
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+
     function humanBytes(bytes) {
         if (!bytes || bytes <= 0) return "0 B";
         var units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -246,8 +251,8 @@ Page {
 
                     WarningBanner {
                         visible: root.cueCountsLookOutOfSync
-                        text: "DeviceLibrary has " + (controller.rekordboxStats.totalCuePoints || 0)
-                            + " cue point(s), Engine has " + (controller.engineStats.totalCuePoints || 0)
+                        text: "DeviceLibrary has " + root.plural(controller.rekordboxStats.totalCuePoints || 0, "cue point", "cue points")
+                            + ", Engine has " + root.plural(controller.engineStats.totalCuePoints || 0, "cue point", "cue points")
                             + "; these catalogs look out of sync."
                         Button {
                             text: "Go to Sync Cue Points"
