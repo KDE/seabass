@@ -78,6 +78,16 @@ public:
     // not returned as if it were fine.
     std::string readEntryToString(std::size_t index) const;
 
+    // The entry's whole content as a string, WITHOUT the CRC comparison
+    // (sizes and inflate errors are still checked, as in readEntry). Only
+    // for readers that must stay exactly as usable with one damaged byte
+    // as they were before the CRC check existed: restore, browsing a
+    // backup, the backup history, archive recovery, and the analysis-file
+    // source, whose bytes go to a parser that reports damage itself (and a
+    // restore stays safe because writeEntry checks every byte it writes).
+    // Every other reader uses readEntryToString.
+    std::string readEntryToStringUnchecked(std::size_t index) const;
+
     // Fills `out` from the entry's data bytes at `offset` (up to out.size()):
     // enough to read a file header -- a database's, to measure its free
     // pages -- without streaming the whole entry. Returns the number of

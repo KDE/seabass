@@ -76,7 +76,9 @@ QString writeChangelogFile(const fs::path &archivePath, QString *error)
         if (!index) {
             return fail(QStringLiteral("This backup has no index, so it has no history to show."));
         }
-        manifest = BackupManifest::parse(reader->readEntryToString(*index));
+        // Unchecked: the history file is only ever read, so one wrong byte
+        // must not take the listing away from a backup that still restores.
+        manifest = BackupManifest::parse(reader->readEntryToStringUnchecked(*index));
     } catch (const std::exception &e) {
         return fail(QStringLiteral("This backup could not be opened: ") + QString::fromUtf8(e.what()));
     }

@@ -67,9 +67,25 @@ bool OpenedForRewrite::open(const fs::path &archivePath, bool recover, const cha
         }
     }
     if (!manifest) {
-        error = infrastructure::stick_backup::isUnsupportedManifestVersion(manifestError)
-            ? std::string(infrastructure::stick_backup::NewerSeabassBackupMessage)
-            : "the backup archive's manifest is missing or damaged: " + manifestError;
+        // A wrong CRC in the manifest does not mean the music is gone: read
+        // it unchecked, and when the damaged text still parses the backup
+        // can still be restored. What refuses is rewriting it, and the text
+        // must say so, never "cannot be recovered".
+        std::optional<infrastructure::stick_backup::BackupManifest> unchecked;
+        std::string uncheckedError;
+        try {
+            unchecked = infrastructure::stick_backup::BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex),
+                                                                             &uncheckedError);
+        } catch (const infrastructure::stick_backup::ArchiveFormatError &) {
+        }
+        if (infrastructure::stick_backup::isUnsupportedManifestVersion(manifestError)
+            || (!unchecked && infrastructure::stick_backup::isUnsupportedManifestVersion(uncheckedError))) {
+            error = std::string(infrastructure::stick_backup::NewerSeabassBackupMessage);
+        } else if (unchecked) {
+            error = "This backup's list of files is damaged, so Seabass does not change it. It can still be restored.";
+        } else {
+            error = "the backup archive's manifest is missing or damaged: " + manifestError;
+        }
         return false;
     }
     return true;

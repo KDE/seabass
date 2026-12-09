@@ -1,0 +1,478 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Issue #293, follow-up: a backup with one wrong byte stays as usable as it
+// is today. Zip64Reader::readEntryToString checks the CRC (covers, and every
+// code path that changes an archive), but restore, browsing, the backup
+// history and the analysis-file source read unchecked, so one damaged byte
+// does not take them away. The writers (backup update, compact, vacuum)
+// still refuse a manifest whose CRC is wrong, but when the damaged text
+// still parses they say the backup can still be restored, never "cannot be
+// recovered".
+//
+// The "wrong CRC, still parses" case is made by flipping one byte of the
+// central directory's CRC field for the STORED manifest entry: the entry's
+// data is intact (a manifest's own #sha256 trailer means a flipped data
+// byte can never still parse), but the checked read reports a mismatch.
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/compact_stick_backup.hpp"
+#include "application/use_cases/manage_stick_backups.hpp"
+#include "application/use_cases/open_stick_backup.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "application/use_cases/vacuum_stick_backup.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/rekordbox/anlz_byte_source.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/stick_backup/archive_anlz_source.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
+#include "infrastructure/stick_backup/archive_updater.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
+#include "infrastructure/stick_backup/zip64_writer.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
+
+namespace fs = std::filesystem;
+using namespace seabass::infrastructure::stick_backup;
+using seabass::application::BackupStick;
+using seabass::application::CompactStickBackup;
+using seabass::application::ManageStickBackups;
+using seabass::application::OpenStickBackup;
+using seabass::application::RestoreStickBackup;
+using seabass::application::VacuumStickBackup;
+using seabass::infrastructure::rekordbox::KaitaiRekordboxReader;
+
+namespace
+{
+
+// What the writers must say when the manifest's CRC is wrong but its text
+// still parses: never "Delete it from Manage Backups", never "cannot be
+// recovered" -- all the music is still in there.
+constexpr const char *SoftRefusal =
+    "This backup's list of files is damaged, so Seabass does not change it. It can still be restored.";
+constexpr const char *NewArchiveHint = "Back this stick up under another name in Full Stick Backup to start a new one.";
+
+std::string readFile(const fs::path &p)
+{
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void writeFile(const fs::path &p, const std::string &content)
+{
+    fs::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary);
+    out << content;
+}
+
+std::size_t fileCount(const fs::path &root)
+{
+    std::size_t count = 0;
+    for (const auto &entry : fs::recursive_directory_iterator(root)) {
+        if (entry.is_regular_file()) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+seabass::application::BackupStickOptions backupOptionsFor(const fs::path &stick, const fs::path &archive)
+{
+    seabass::application::BackupStickOptions options;
+    options.stickRoot = stick;
+    options.archivePath = archive;
+    options.stickIdentifier = "uuid-TOURSTICK";
+    options.stickLabel = "TOURSTICK";
+    options.readLibraryFingerprint = [] { return std::string(); };
+    return options;
+}
+
+// One changed byte in the central directory's CRC field of `index`: the
+// entry's data is untouched, but the checked read reports a mismatch. The
+// fixed part of a central directory record is 46 bytes, the CRC32 at +16.
+std::string withCentralCrcByteFlipped(const std::string &bytes, const Zip64Reader &reader, std::size_t index)
+{
+    const std::string &name = reader.entries()[index].name;
+    const auto namePos = bytes.rfind(name);
+    assert(namePos != std::string::npos && namePos >= 46);
+    const std::size_t recordStart = namePos - 46;
+    assert(static_cast<unsigned char>(bytes[recordStart]) == 0x50 && static_cast<unsigned char>(bytes[recordStart + 1]) == 0x4b
+           && static_cast<unsigned char>(bytes[recordStart + 2]) == 0x01
+           && static_cast<unsigned char>(bytes[recordStart + 3]) == 0x02);
+    std::string out = bytes;
+    out[recordStart + 16] = static_cast<char>(static_cast<unsigned char>(out[recordStart + 16]) ^ 0x01);
+    return out;
+}
+
+// One changed byte inside a STORED entry's data.
+std::string withDataByteFlipped(const std::string &bytes, const Zip64Reader &reader, std::size_t index, std::size_t within)
+{
+    std::string out = bytes;
+    const std::size_t at = static_cast<std::size_t>(reader.dataOffset(index)) + within;
+    assert(at < out.size());
+    out[at] = static_cast<char>(static_cast<unsigned char>(out[at]) ^ 0x01);
+    return out;
+}
+
+struct CueDigest
+{
+    std::string trackSourceId;
+    std::string detail;
+};
+
+std::vector<CueDigest> digestOf(KaitaiRekordboxReader &reader)
+{
+    std::vector<CueDigest> out;
+    for (const auto &track : reader.readAll()) {
+        CueDigest d;
+        d.trackSourceId = track.sourceId;
+        for (const auto &cue : track.cues) {
+            d.detail += (cue.kind == seabass::domain::CuePoint::Kind::Hot ? "hot" : "mem");
+            d.detail += ":" + std::to_string(cue.hotCueNumber) + "@" + std::to_string(cue.positionMs) + ":" + cue.color
+                        + (cue.isLoop ? ":loop" : "") + ";";
+        }
+        out.push_back(std::move(d));
+    }
+    return out;
+}
+
+bool digestsEqual(const std::vector<CueDigest> &a, const std::vector<CueDigest> &b)
+{
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].trackSourceId != b[i].trackSourceId || a[i].detail != b[i].detail) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string cueDigestOfRoot(const fs::path &pioneerRoot)
+{
+    KaitaiRekordboxReader reader(seabass::pathToUtf8(pioneerRoot));
+    std::string out;
+    for (const auto &d : digestOf(reader)) {
+        out += d.trackSourceId + "{" + d.detail + "}";
+    }
+    return out;
+}
+
+// A hand-written archive of the whole fixture PIONEER folder, every entry
+// STORED, so a single changed byte in any of them is a pure CRC mismatch
+// (a deflated entry would mostly fail in inflate first, proving nothing
+// about the CRC).
+void writeStoredArchiveOf(const fs::path &archivePath, const fs::path &pioneerRoot)
+{
+    PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadWrite);
+    Zip64Writer writer(file, {});
+    for (const auto &entry : fs::recursive_directory_iterator(pioneerRoot)) {
+        const std::string name = "PIONEER/" + seabass::pathToGenericUtf8(fs::relative(entry.path(), pioneerRoot));
+        if (entry.is_directory()) {
+            writer.addDirectory(name + "/", 1);
+            continue;
+        }
+        Zip64Writer::EntrySink sink = writer.beginFile(name, 1, Compression::Store);
+        const std::string content = readFile(entry.path());
+        sink.write(zip::bytesOf(std::string_view(content)));
+        sink.finish();
+    }
+    BackupManifest manifest;
+    manifest.stickIdentifier = "uuid-open-test";
+    manifest.stickLabel = "TOURSTICK";
+    manifest.status = BackupStatus::Complete;
+    manifest.createdAtUnix = 1'757'000'000;
+    writer.finish(manifest.serialize(), std::string(ManifestEntryName), 1);
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: backup_damaged_manifest_test <anonymized_library dir>\n";
+        return 2;
+    }
+    const fs::path fixturePioneer = fs::path(argv[1]) / "rekordbox";
+    assert(fs::exists(fixturePioneer / "rekordbox" / "export.pdb"));
+
+    const fs::path scratch = seabass::testing::scratchRoot() / "backup-damaged-manifest-test";
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    seabass::testing::sandboxSeabassHome(scratch / "home");
+    const fs::path browseCache = seabass::infrastructure::paths::localBrowsedBackupsDir();
+    fs::create_directories(browseCache);
+
+    // A real stick and a real backup of it, made by BackupStick itself.
+    const fs::path stick = scratch / "stick";
+    fs::create_directories(stick);
+    fs::copy(fixturePioneer, stick / "PIONEER", fs::copy_options::recursive);
+    writeFile(stick / "Contents" / "track.mp3", std::string(64 * 1024, '\x01'));
+    const fs::path zipPath = scratch / "TOURSTICK.zip";
+    const auto options = backupOptionsFor(stick, zipPath);
+    const auto made = BackupStick::execute(options);
+    assert(made.status == seabass::application::BackupOutcomeStatus::Complete);
+    const std::string pristine = readFile(zipPath);
+
+    PosixArchiveFile pristineFile(zipPath, PosixArchiveFile::OpenMode::ReadOnly);
+    Zip64Reader pristineReader = Zip64Reader::open(pristineFile);
+    const std::size_t manifestIndex = *pristineReader.findEntry(ManifestEntryName);
+    assert(pristineReader.entries()[manifestIndex].method == zip::MethodStore && "the manifest is STORED");
+
+    const fs::path damagedDir = scratch / "damaged";
+    fs::create_directories(damagedDir);
+
+    // ---- The manifest's CRC is wrong, its text still parses ------------
+    //
+    // One byte of the central directory's CRC field changed: the checked
+    // read throws, the unchecked one returns the intact text, which parses.
+    const std::string crcDamaged = withCentralCrcByteFlipped(pristine, pristineReader, manifestIndex);
+    const fs::path crcDamagedPath = damagedDir / "crc.zip";
+    writeFile(crcDamagedPath, crcDamaged);
+    {
+        PosixArchiveFile file(crcDamagedPath, PosixArchiveFile::OpenMode::ReadOnly);
+        Zip64Reader reader = Zip64Reader::open(file);
+        const auto idx = *reader.findEntry(ManifestEntryName);
+        bool threw = false;
+        try {
+            reader.readEntryToString(idx);
+        } catch (const ArchiveFormatError &) {
+            threw = true;
+        }
+        assert(threw && "the checked read reports the wrong CRC");
+        const auto unchecked = BackupManifest::parse(reader.readEntryToStringUnchecked(idx));
+        assert(unchecked && "the unchecked read still parses");
+        std::cout << "case 1 (wrong CRC: checked throws, unchecked parses) OK\n";
+    }
+
+    // Described and listed as today.
+    {
+        const auto description = RestoreStickBackup::describe(crcDamagedPath);
+        assert(description.error.empty() && !description.newerVersion);
+        assert(description.stickLabel == "TOURSTICK");
+        const auto listed = ManageStickBackups::list(damagedDir, "");
+        assert(listed.size() == 1 && listed[0].description.error.empty());
+        assert(listed[0].description.stickLabel == "TOURSTICK");
+        std::cout << "case 2 (described and listed as today) OK\n";
+    }
+
+    // Restores all files.
+    {
+        const fs::path target = scratch / "target-crc";
+        fs::create_directories(target);
+        seabass::application::RestoreOptions ro;
+        ro.archivePath = crcDamagedPath;
+        ro.targetRoot = target;
+        ro.exact = false;
+        ro.freeSpaceMarginBytes = 0;
+        const auto summary = RestoreStickBackup::execute(ro);
+        if (summary.status != seabass::application::RestoreSummary::Status::Restored) {
+            std::cerr << "restore status " << static_cast<int>(summary.status) << ": " << summary.message << "\n";
+        }
+        assert(summary.status == seabass::application::RestoreSummary::Status::Restored);
+        assert(summary.writeErrors.empty() && summary.rejected.empty());
+        // Every file the backup holds (the stick's -shm sidecar is excluded
+        // from backups on purpose, so count the manifest's file rows).
+        const auto manifest = *BackupManifest::parse(pristineReader.readEntryToString(manifestIndex));
+        std::size_t manifestFiles = 0;
+        for (const ManifestRow &row : manifest.rows) {
+            if (row.kind != ManifestRow::Kind::Directory) {
+                ++manifestFiles;
+            }
+        }
+        if (summary.filesWritten != manifestFiles) {
+            std::cerr << "filesWritten " << summary.filesWritten << " vs manifest file rows " << manifestFiles << "\n";
+        }
+        assert(summary.filesWritten == manifestFiles);
+        assert(readFile(target / "PIONEER" / "rekordbox" / "export.pdb") == readFile(fixturePioneer / "rekordbox" / "export.pdb"));
+        assert(readFile(target / "Contents" / "track.mp3") == std::string(64 * 1024, '\x01'));
+        std::cout << "case 3 (restores all " << summary.filesWritten << " files) OK\n";
+    }
+
+    // Browsing works, with identical cues.
+    {
+        const fs::path cache = browseCache / "crc-damaged";
+        const auto opened = OpenStickBackup::execute(crcDamagedPath, cache);
+        assert(opened.error.empty());
+        assert(opened.stickLabel == "TOURSTICK");
+        const fs::path pristineCache = browseCache / "pristine";
+        const auto openedPristine = OpenStickBackup::execute(zipPath, pristineCache);
+        assert(openedPristine.error.empty());
+        assert(opened.filesExtracted == openedPristine.filesExtracted);
+        const std::string fromFolder = cueDigestOfRoot(fixturePioneer);
+        assert(!fromFolder.empty());
+        assert(cueDigestOfRoot(cache / "PIONEER") == fromFolder);
+        std::cout << "case 4 (browsing works, cues identical) OK\n";
+    }
+
+    // Backup update, compact and vacuum refuse, with the new text, and
+    // leave the archive byte-identical.
+    {
+        const auto damagedOptions = backupOptionsFor(stick, crcDamagedPath);
+        const auto preview = BackupStick::preview(damagedOptions);
+        assert(preview.error.find(SoftRefusal) != std::string::npos);
+        assert(preview.error.find(NewArchiveHint) != std::string::npos);
+        assert(preview.error.find("Delete it from Manage Backups") == std::string::npos);
+        assert(preview.error.find("cannot be recovered") == std::string::npos);
+        const auto outcome = BackupStick::execute(damagedOptions);
+        assert(outcome.status == seabass::application::BackupOutcomeStatus::Failed);
+        assert(outcome.message.find(SoftRefusal) != std::string::npos);
+        assert(outcome.message.find(NewArchiveHint) != std::string::npos);
+        assert(outcome.message.find("Delete it from Manage Backups") == std::string::npos);
+        assert(outcome.message.find("cannot be recovered") == std::string::npos);
+
+        const auto compactPre = CompactStickBackup::preflight(crcDamagedPath);
+        assert(compactPre.error.find(SoftRefusal) != std::string::npos);
+        assert(compactPre.error.find("cannot be recovered") == std::string::npos);
+        seabass::application::CompactStickBackupOptions compactOptions;
+        compactOptions.archivePath = crcDamagedPath;
+        const auto compactOut = CompactStickBackup::execute(compactOptions);
+        assert(compactOut.status == seabass::application::CompactionOutcome::Status::Failed);
+        assert(compactOut.message.find(SoftRefusal) != std::string::npos);
+
+        const auto vacuumPre = VacuumStickBackup::preflight(crcDamagedPath);
+        assert(vacuumPre.error.find(SoftRefusal) != std::string::npos);
+        assert(vacuumPre.error.find("cannot be recovered") == std::string::npos);
+        seabass::application::VacuumStickBackupOptions vacuumOptions;
+        vacuumOptions.archivePath = crcDamagedPath;
+        const auto vacuumOut = VacuumStickBackup::execute(vacuumOptions);
+        assert(vacuumOut.status == seabass::application::VacuumOutcome::Status::Failed);
+        assert(vacuumOut.message.find(SoftRefusal) != std::string::npos);
+
+        PosixArchiveFile file(crcDamagedPath, PosixArchiveFile::OpenMode::ReadOnly);
+        std::string verifyError;
+        assert(!verifyArchiveTail(file, 0, &verifyError));
+        assert(verifyError.find("cannot be recovered") == std::string::npos);
+        // With the entry loop starting past the manifest (as recovery's call
+        // does for carried entries), the manifest branch itself runs: the
+        // checked read throws, the unchecked parse succeeds, and the text is
+        // the soft one.
+        const std::uint64_t pastManifest = pristineReader.entries()[manifestIndex].localHeaderOffset + 1;
+        assert(!verifyArchiveTail(file, pastManifest, &verifyError));
+        assert(verifyError == SoftRefusal);
+
+        assert(readFile(crcDamagedPath) == crcDamaged && "every refusal left the archive byte-identical");
+        std::cout << "case 5 (update, compact, vacuum refuse with the new text; archive byte-identical) OK\n";
+    }
+
+    // ---- The manifest's own bytes changed: today's text -----------------
+    //
+    // One flipped byte in the STORED manifest's data: it does not parse even
+    // unchecked (the #sha256 trailer covers the body), so the refusal keeps
+    // today's wording.
+    {
+        const std::string dataDamaged = withDataByteFlipped(pristine, pristineReader, manifestIndex, 10);
+        const fs::path dataDamagedPath = damagedDir / "data.zip";
+        writeFile(dataDamagedPath, dataDamaged);
+        PosixArchiveFile file(dataDamagedPath, PosixArchiveFile::OpenMode::ReadOnly);
+        Zip64Reader reader = Zip64Reader::open(file);
+        const auto idx = *reader.findEntry(ManifestEntryName);
+        bool threw = false;
+        try {
+            reader.readEntryToString(idx);
+        } catch (const ArchiveFormatError &) {
+            threw = true;
+        }
+        assert(threw);
+        assert(!BackupManifest::parse(reader.readEntryToStringUnchecked(idx)));
+
+        const auto description = RestoreStickBackup::describe(dataDamagedPath);
+        assert(!description.error.empty() && !description.newerVersion);
+
+        const auto damagedOptions = backupOptionsFor(stick, dataDamagedPath);
+        const auto outcome = BackupStick::execute(damagedOptions);
+        assert(outcome.status == seabass::application::BackupOutcomeStatus::Failed);
+        assert(outcome.message.find("the existing backup archive's manifest is damaged: CRC mismatch in") != std::string::npos);
+        assert(outcome.message.find("Delete it from Manage Backups") != std::string::npos);
+        assert(readFile(dataDamagedPath) == dataDamaged);
+        std::cout << "case 6 (a manifest that does not parse keeps today's text) OK\n";
+    }
+
+    // ---- One changed byte in one catalog file: still opens for browsing --
+    {
+        const fs::path stored = scratch / "stored.zip";
+        writeStoredArchiveOf(stored, fixturePioneer);
+        PosixArchiveFile storedFile(stored, PosixArchiveFile::OpenMode::ReadOnly);
+        Zip64Reader storedReader = Zip64Reader::open(storedFile);
+        const auto pdbIndex = *storedReader.findEntry("PIONEER/rekordbox/export.pdb");
+        assert(storedReader.entries()[pdbIndex].method == zip::MethodStore);
+        const std::string catalogDamaged = withDataByteFlipped(readFile(stored), storedReader, pdbIndex, 500);
+        const fs::path catalogDamagedPath = scratch / "catalog-damaged.zip";
+        writeFile(catalogDamagedPath, catalogDamaged);
+
+        const fs::path cache = browseCache / "catalog-damaged";
+        const auto opened = OpenStickBackup::execute(catalogDamagedPath, cache);
+        assert(opened.error.empty());
+        assert(opened.stickLabel == "TOURSTICK");
+        const fs::path pristineCache = browseCache / "stored-pristine";
+        const auto openedPristine = OpenStickBackup::execute(stored, pristineCache);
+        assert(openedPristine.error.empty());
+        assert(opened.filesExtracted == openedPristine.filesExtracted && opened.filesExtracted > 0);
+        assert(fs::exists(cache / "PIONEER" / "rekordbox" / "export.pdb"));
+        std::cout << "case 7 (a damaged catalog still opens for browsing) OK\n";
+    }
+
+    // ---- One changed byte in an analysis file's waveform: cues stay ------
+    {
+        const fs::path stored = scratch / "stored.zip";  // written above, all STORED
+        PosixArchiveFile storedFile(stored, PosixArchiveFile::OpenMode::ReadOnly);
+        Zip64Reader storedReader = Zip64Reader::open(storedFile);
+        // The waveform sections (PWAV, PWV2) live in the .DAT, so that is
+        // the entry whose waveform gets one changed byte.
+        std::size_t datIndex = 0;
+        std::string datName;
+        for (std::size_t i = 0; i < storedReader.entries().size(); ++i) {
+            if (storedReader.entries()[i].name.ends_with("ANLZ0000.DAT")) {
+                datIndex = i;
+                datName = storedReader.entries()[i].name;
+                break;
+            }
+        }
+        assert(!datName.empty());
+        const std::string datContent = storedReader.readEntryToStringUnchecked(datIndex);
+        std::size_t waveAt = datContent.find("PWV2");
+        if (waveAt == std::string::npos) {
+            waveAt = datContent.find("PWAV");
+        }
+        assert(waveAt != std::string::npos && waveAt + 100 < datContent.size());
+        const std::string anlzDamaged = withDataByteFlipped(readFile(stored), storedReader, datIndex, waveAt + 100);
+        const fs::path anlzDamagedPath = scratch / "anlz-damaged.zip";
+        writeFile(anlzDamagedPath, anlzDamaged);
+
+        auto archiveFile = std::make_shared<PosixArchiveFile>(anlzDamagedPath, PosixArchiveFile::OpenMode::ReadOnly);
+        auto reader = std::make_shared<const Zip64Reader>(Zip64Reader::open(*archiveFile));
+        auto source = std::make_shared<ArchiveAnlzSource>(reader, "PIONEER/");
+        const std::string rel = datName.substr(std::string("PIONEER/").size());
+        const auto bytes = source->read(rel);
+        assert(bytes.has_value() && "the unchecked read hands the damaged bytes to the parser");
+        std::string expected = datContent;
+        expected[waveAt + 100] = static_cast<char>(static_cast<unsigned char>(expected[waveAt + 100]) ^ 0x01);
+        assert(*bytes == expected);
+
+        KaitaiRekordboxReader onDisk(seabass::pathToUtf8(fixturePioneer));
+        KaitaiRekordboxReader fromArchive(seabass::pathToUtf8(fixturePioneer), source);
+        const auto expectedDigest = digestOf(onDisk);
+        assert(!expectedDigest.empty());
+        assert(digestsEqual(digestOf(fromArchive), expectedDigest) && "the damaged waveform cost no cue");
+        std::cout << "case 8 (one changed byte in a waveform: cues still there) OK\n";
+    }
+
+    fs::remove_all(scratch);
+    std::cout << "backup_damaged_manifest_test: all cases passed\n";
+    return 0;
+}

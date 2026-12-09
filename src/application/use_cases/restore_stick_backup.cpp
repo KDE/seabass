@@ -336,7 +336,10 @@ struct Opened
         std::string manifestError;
         if (manifestIndex) {
             try {
-                manifest = BackupManifest::parse(reader->readEntryToString(*manifestIndex), &manifestError);
+                // Unchecked: a restore must stay as usable with one wrong
+                // byte as before the CRC check, and every file it writes is
+                // checked by writeEntry anyway.
+                manifest = BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &manifestError);
             } catch (const ArchiveFormatError &e) {
                 manifestError = e.what();
             }

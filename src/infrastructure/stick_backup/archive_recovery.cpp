@@ -34,7 +34,7 @@ bool manifestFromNewerSeabass(const ArchiveFile &archive)
     }
     std::string parseError;
     try {
-        if (BackupManifest::parse(reader->readEntryToString(*manifestIndex), &parseError)) {
+        if (BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &parseError)) {
             return false;
         }
     } catch (const ArchiveFormatError &) {

@@ -463,6 +463,17 @@ std::string Zip64Reader::readEntryToString(std::size_t index) const
     return out;
 }
 
+std::string Zip64Reader::readEntryToStringUnchecked(std::size_t index) const
+{
+    const CentralEntry &entry = m_entries.at(index);
+    std::string out;
+    out.reserve(static_cast<std::size_t>(entry.size));
+    readEntry(index, [&out](std::span<const std::byte> piece) {
+        out.append(reinterpret_cast<const char *>(piece.data()), piece.size());
+    });
+    return out;
+}
+
 std::size_t Zip64Reader::readEntryData(std::size_t index, std::span<std::byte> out, std::uint64_t offset) const
 {
     const CentralEntry &entry = m_entries.at(index);

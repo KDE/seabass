@@ -7428,6 +7428,13 @@ add_test(NAME open_stick_backup_test COMMAND open_stick_backup_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(open_stick_backup_test PROPERTIES LABELS "integration")
 
+add_executable(backup_damaged_manifest_test tests/backup_damaged_manifest_test.cpp)
+target_include_directories(backup_damaged_manifest_test PRIVATE src)
+target_link_libraries(backup_damaged_manifest_test PRIVATE seabass_core)
+add_test(NAME backup_damaged_manifest_test COMMAND backup_damaged_manifest_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(backup_damaged_manifest_test PROPERTIES LABELS "integration")
+
 # Browsing a full stick backup, the parts that live outside the catalogs
 # (#226): cover art out of the archive, a track played from a temporary
 # extract of its archive entry, the waveform popup's data. Real fixture

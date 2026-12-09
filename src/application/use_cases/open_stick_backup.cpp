@@ -163,7 +163,10 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
         }
         std::string bytes;
         try {
-            bytes = reader->readEntryToString(index);
+            // Unchecked, like a file on a real stick: one wrong byte in a
+            // catalog is the database's to report when it is opened, not
+            // a reason to refuse the whole backup.
+            bytes = reader->readEntryToStringUnchecked(index);
         } catch (const std::exception &e) {
             result.error = "Could not read \"" + entry.name + "\" from the backup: " + e.what();
             return result;
@@ -203,7 +206,7 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
     // name from the directory instead.
     if (auto manifestIndex = reader->findEntry(std::string(sb::ManifestEntryName))) {
         try {
-            if (auto manifest = sb::BackupManifest::parse(reader->readEntryToString(*manifestIndex))) {
+            if (auto manifest = sb::BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex))) {
                 result.stickLabel = manifest->stickLabel;
             }
         } catch (const std::exception &) {

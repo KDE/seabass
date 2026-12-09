@@ -237,6 +237,14 @@ int main()
             threw = true;
         }
         assert(threw);
+        // The unchecked read hands back what is there, for the readers that
+        // must stay as usable with one wrong byte as before the CRC check
+        // existed (#293 follow-up: restore, browsing, history, recovery,
+        // analysis files).
+        std::string damagedPayload = payload;
+        damagedPayload[10] ^= '\x01';
+        assert(damagedReader.readEntryToStringUnchecked(*damagedReader.findEntry("stored.bin")) == damagedPayload);
+        assert(damagedReader.readEntryToStringUnchecked(*damagedReader.findEntry("deflated.bin")) == payload);
         // The untouched entry in the same damaged file still reads fine.
         assert(damagedReader.readEntryToString(*damagedReader.findEntry("deflated.bin")) == payload);
         assert(damagedReader.verifyCrc(*damagedReader.findEntry("deflated.bin")));

@@ -44,10 +44,13 @@ std::optional<std::string> ArchiveAnlzSource::read(const std::string &relativePa
         return std::nullopt;
     }
     try {
-        return m_reader->readEntryToString(*index);
+        // Unchecked, like a file on a real stick: the bytes go to the
+        // parser, which reports damage itself.
+        return m_reader->readEntryToStringUnchecked(*index);
     } catch (const ArchiveFormatError &) {
-        // A damaged entry reads the same way: "no cues", never a crash of
-        // the scan or waveform lookup that asked.
+        // An entry that will not even inflate reads the same way as a
+        // missing one: "no cues", never a crash of the scan or waveform
+        // lookup that asked.
         return std::nullopt;
     }
 }

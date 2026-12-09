@@ -305,11 +305,27 @@ struct OpenedArchive
             manifestError = e.what();
         }
         if (!manifest) {
-            // A newer Seabass's backup is not damaged: deleting it, which
-            // the way out says, would throw a whole backup away.
-            error = isUnsupportedManifestVersion(manifestError)
-                ? std::string(NewerSeabassBackupMessage)
-                : "the existing backup archive's manifest is damaged: " + manifestError + wayOut;
+            // A wrong CRC in the manifest does not mean the music is gone:
+            // read it unchecked, and when the damaged text still parses the
+            // backup can still be restored. What refuses is changing it, and
+            // the text must say so, never "cannot be recovered".
+            std::optional<BackupManifest> unchecked;
+            std::string uncheckedError;
+            try {
+                unchecked = BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &uncheckedError);
+            } catch (const ArchiveFormatError &) {
+            }
+            if (isUnsupportedManifestVersion(manifestError)
+                || (!unchecked && isUnsupportedManifestVersion(uncheckedError))) {
+                // A newer Seabass's backup is not damaged: deleting it, which
+                // the way out says, would throw a whole backup away.
+                error = std::string(NewerSeabassBackupMessage);
+            } else if (unchecked) {
+                error = "This backup's list of files is damaged, so Seabass does not change it. It can still be restored."
+                        " Back this stick up under another name in Full Stick Backup to start a new one.";
+            } else {
+                error = "the existing backup archive's manifest is damaged: " + manifestError + wayOut;
+            }
             return false;
         }
         for (const ManifestRow &row : manifest->rows) {
