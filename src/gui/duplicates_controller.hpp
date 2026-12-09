@@ -62,8 +62,10 @@ public:
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
-    // A row by its role names; empty past the end.
-    Q_INVOKABLE QVariantMap get(int row) const;
+    // Whether row `row` can take the keyboard at all (TabListView's
+    // rowUsable): reads only the kind and the staged mark, not every
+    // role, so a long list is walked over cheaply. False past the end.
+    Q_INVOKABLE bool rowTabbable(int row) const;
 
     // Waveforms are NOT precomputed here -- QML fetches a track's
     // waveform on demand via PlaybackController::waveformFor() instead
@@ -168,6 +170,10 @@ public:
     // Same convention as CleanupController::hasOneLibrary()/
     // ScanController::hasOneLibrary().
     Q_INVOKABLE bool hasOneLibrary(const QString &pioneerRoot) const;
+
+    // Whether plan row `row` can take the keyboard (TabListView's
+    // rowUsable), answered by the model without building every role.
+    Q_INVOKABLE bool rowTabbablePlan(int row) const { return m_model.rowTabbable(row); }
 
     // Stage copying the one cued copy's cues onto the rest of the group.
     Q_INVOKABLE void applyOne(int index);

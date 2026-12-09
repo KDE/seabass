@@ -92,8 +92,10 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;
     QHash<int, QByteArray> roleNames() const override;
-    // A row by its role names; empty past the end.
-    Q_INVOKABLE QVariantMap get(int row) const;
+    // Whether row `row` can take the keyboard at all (TabListView's
+    // rowUsable): reads only the staged mark, not every role, so a long
+    // list is walked over cheaply. False past the end.
+    Q_INVOKABLE bool rowTabbable(int row) const;
 
     void setPlans(std::vector<domain::DuplicateCleanupPlan> plans);
     const std::vector<domain::DuplicateCleanupPlan> &plans() const { return m_plans; }
@@ -471,6 +473,10 @@ public:
     // that a rekordbox-format cleanup also mirrors into OneLibrary when
     // it's present on this stick.
     Q_INVOKABLE bool hasOneLibrary(const QString &pioneerRoot) const;
+
+    // Whether plan row `row` can take the keyboard (TabListView's
+    // rowUsable), answered by the model without building every role.
+    Q_INVOKABLE bool rowTabbablePlan(int row) const { return m_model.rowTabbable(row); }
 
     // Builds and populates `plans` with a single manually-declared merge
     // of exactly two tracks (by sourceId), reusing the same survivor/cue-

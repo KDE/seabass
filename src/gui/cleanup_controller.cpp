@@ -441,17 +441,13 @@ QHash<int, QByteArray> CleanupPlanListModel::roleNames() const
     };
 }
 
-QVariantMap CleanupPlanListModel::get(int row) const
+bool CleanupPlanListModel::rowTabbable(int row) const
 {
-    QVariantMap map;
-    if (row < 0 || row >= rowCount()) {
-        return map;
+    if (row < 0 || static_cast<size_t>(row) >= m_visibleIndices.size()) {
+        return false;
     }
-    const QHash<int, QByteArray> names = roleNames();
-    for (auto it = names.begin(); it != names.end(); ++it) {
-        map.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
-    }
-    return map;
+    const size_t realIndex = m_visibleIndices[static_cast<size_t>(row)];
+    return !(realIndex < m_stagedDescriptions.size() && !m_stagedDescriptions[realIndex].isEmpty());
 }
 
 void CleanupPlanListModel::setPlans(std::vector<domain::DuplicateCleanupPlan> plans)

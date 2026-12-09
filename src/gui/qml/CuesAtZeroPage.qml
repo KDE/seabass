@@ -106,10 +106,9 @@ HealthCheckPage {
         clip: true
         model: consistencyController?.junkCues
         spacing: 10
-        // Which rows can take the keyboard, from the model: while a scan
-        // runs, no row's Ignore button is enabled, and the list is
-        // passed over as a whole rather than row by row.
-        rowUsable: (index) => !(consistencyController && consistencyController.busy)
+        // Every row can take the keyboard through its Play button, which
+        // stays enabled while a scan runs (only the Ignore button is
+        // disabled then), so rows are not passed over as a whole.
         ScrollBar.vertical: BigScrollBar {}
 
         // Was a bare format-badge + title/artist line with no

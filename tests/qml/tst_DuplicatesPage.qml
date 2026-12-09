@@ -438,6 +438,10 @@ TestCase {
             property string statusMessage: ""
             property var plans: ListModel {}
             signal scanCancelled()
+            function rowTabbablePlan(i) {
+                const p = plans.get(i);
+                return !!p && (p.actionable || p.staged);
+            }
             function hasOneLibrary(path) { return false; }
             function scan(format, path) {}
             function cancelScan() {}
@@ -521,7 +525,8 @@ TestCase {
         verify(button !== null && button.visible && button.enabled, "the first group's button is usable");
         button.forceActiveFocus(Qt.OtherFocusReason);
         waitForRendering(made.page);
-        wait(250);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the page is laid out");
+        wait(0);
         const y0 = list.contentY;
         const made0 = list.contentItem.children.length;
         TabWalk.press(testCase, 1);
@@ -583,6 +588,9 @@ TestCase {
         verify(row1 !== null);
         mouseClick(findChild(row1, "groupHeader"));
         tryVerify(() => row1.expanded === true, 2000, "the group opened");
+        waitForRendering(made.page);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the opened group is laid out");
+        wait(0);
         expected = [{row: 0, name: "copyCuesButton"},
                     {row: 1, name: "cardActionButton", n: 0},
                     {row: 1, name: "cardPlayButton", n: 0},
@@ -601,6 +609,9 @@ TestCase {
         const row1b = list.itemAtIndex(1);
         mouseClick(findChild(row1b, "groupHeader"));
         tryVerify(() => row1b.expanded === true, 2000, "the group re-opened");
+        waitForRendering(made.page);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the re-opened group is laid out");
+        wait(0);
         const back = [{row: 2, name: "copyCuesButton"},
                       {row: 1, name: "cardPlayButton", n: 1},
                       {row: 1, name: "cardActionButton", n: 1},
@@ -641,6 +652,124 @@ TestCase {
         TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
         TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
 
+        made.page.destroy();
+        wait(0);
+    }
+
+    // Qt's own Tab only lands on a row that already exists: when none of
+    // the rows in sight is usable (a screenful of conflict groups), Tab
+    // from above and Shift+Tab from below must still reach the one usable
+    // row, wherever the list is scrolled to (#268).
+    function test_tabSkipsTheWholeListWhenNoRowInSightIsUsable() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 200; ++i) {
+            fake.plans.append(fakePlan(i, "conflict", i === 100,
+                                       [fakeTrack(i), fakeTrack(1000 + i)]));
+        }
+        const made = tabPage(fake, 200);
+        const list = made.list;
+        const page = made.page;
+        const above = TabWalk.findButton(page, "Stage All Fixable");
+        verify(above !== null && above.visible && above.enabled, "the control above the list");
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+        const wanted = () => findChild(list.itemAtIndex(100), "copyCuesButton");
+
+        list.positionViewAtBeginning();
+        tryVerify(() => list.atYBeginning, 2000, "the list at the top");
+        TabWalk.enterFromAbove(testCase, list, above, () => wanted());
+
+        list.positionViewAtIndex(list.count - 1, ListView.End);
+        tryVerify(() => list.contentY > 0, 2000, "the list scrolled to the end");
+        TabWalk.enterFromBelow(testCase, list, below, () => wanted());
+
+        made.page.destroy();
+        wait(0);
+    }
+
+    // With no usable row at all, the keyboard goes past the list: Tab from
+    // above to the control after it, Shift+Tab from below to the control
+    // before it (#268).
+    function test_tabGoesPastTheListWhenNoRowIsUsableAtAll() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 200; ++i) {
+            fake.plans.append(fakePlan(i, "conflict", false,
+                                       [fakeTrack(i), fakeTrack(1000 + i)]));
+        }
+        const made = tabPage(fake, 200);
+        const list = made.list;
+        const page = made.page;
+        const above = TabWalk.findButton(page, "Stage All Fixable");
+        verify(above !== null && above.visible && above.enabled, "the control above the list");
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+
+        list.positionViewAtBeginning();
+        tryVerify(() => list.atYBeginning, 2000, "the list at the top");
+        above.forceActiveFocus(Qt.OtherFocusReason);
+        TabWalk.press(testCase, 1);
+        let f = TabWalk.focused(list);
+        verify(f !== null && !TabWalk.inside(list, f), "Tab from above goes past the list, not "
+               + TabWalk.name(f));
+
+        list.positionViewAtIndex(list.count - 1, ListView.End);
+        tryVerify(() => list.contentY > 0, 2000, "the list scrolled to the end");
+        below.forceActiveFocus(Qt.OtherFocusReason);
+        TabWalk.press(testCase, -1);
+        f = TabWalk.focused(list);
+        verify(f !== null && !TabWalk.inside(list, f), "Shift+Tab from below goes past the list, not "
+               + TabWalk.name(f));
+
+        made.page.destroy();
+        wait(0);
+    }
+
+    // Rows of mixed height (groups opened at the end, so taller than the
+    // closed ones): Shift+Tab from the end walks back through every row,
+    // the focused control in view after every press, also when the
+    // content's origin sits below 0 (#268).
+    function test_tabShiftTabFromTheEndKeepsTheFocusedControlInView() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.plans.append(fakePlan(i, i >= 58 ? "conflict" : "unambiguous", i < 58,
+                                       i >= 58 ? [fakeTrack(i), fakeTrack(100 + i)]
+                                              : [fakeTrack(i)]));
+        }
+        const made = tabPage(fake, 60);
+        const list = made.list;
+        // Open the last two groups: their rows are taller than the
+        // closed ones above them.
+        for (let i = 58; i < 60; ++i) {
+            list.positionViewAtIndex(i, ListView.Contain);
+            tryVerify(() => list.itemAtIndex(i) !== null, 2000, "row " + i + " is made");
+            const row = list.itemAtIndex(i);
+            mouseClick(findChild(row, "groupHeader"));
+            tryVerify(() => row.expanded === true, 2000, "group " + i + " opened");
+        }
+        waitForRendering(made.page);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the opened groups are laid out");
+        wait(0);
+        list.positionViewAtIndex(59, ListView.End);
+        tryVerify(() => list.itemAtIndex(59) !== null && list.itemAtIndex(59).expanded === true,
+                  2000, "the last group is still open at the end");
+        // Shift+Tab in from below, then back through every usable row:
+        // the opened groups' cards first, then the closed rows' buttons.
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        const back = [{row: 59, name: "cardPlayButton", n: 1},
+                      {row: 59, name: "cardActionButton", n: 1},
+                      {row: 59, name: "cardPlayButton", n: 0},
+                      {row: 59, name: "cardActionButton", n: 0},
+                      {row: 58, name: "cardPlayButton", n: 1},
+                      {row: 58, name: "cardActionButton", n: 1},
+                      {row: 58, name: "cardPlayButton", n: 0},
+                      {row: 58, name: "cardActionButton", n: 0}];
+        for (let i = 57; i >= 0; --i) {
+            back.push({row: i, name: "copyCuesButton"});
+        }
+        TabWalk.enterFromBelow(testCase, list, below, () => back.length > 0
+                               ? TabWalk.findAll(list.itemAtIndex(59), "cardPlayButton")[1] : null);
+        TabWalk.walkSequence(testCase, list, back, -1);
+        TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
         made.page.destroy();
         wait(0);
     }

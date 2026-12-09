@@ -653,9 +653,9 @@ Page {
             // staged group being written has both its boxes unusable, and
             // is passed over unless its row is open (its copies' Play
             // buttons may still be usable; an open row is already made).
+            // rowTabbablePlan reads only the staged mark, not every role.
             rowUsable: (index) => {
-                const plan = cleanupController.plans.get(index);
-                return (!plan.staged || !cleanupController.writing)
+                return (cleanupController.rowTabbablePlan(index) || !cleanupController.writing)
                     || plansListView.itemAtIndex(index)?.expanded === true;
             }
 

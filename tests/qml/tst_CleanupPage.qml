@@ -732,6 +732,10 @@ TestCase {
             property var playlistNames: []
             property var plans: ListModel {}
             signal scanCancelled()
+            function rowTabbablePlan(i) {
+                const p = plans.get(i);
+                return !!p && !p.staged;
+            }
             function hasOneLibrary(path) { return false; }
             function scan(format, path, playlist, text) {}
             function cancelScan() {}
@@ -841,6 +845,9 @@ TestCase {
         verify(row0 !== null);
         mouseClick(findChild(row0, "groupHeader"));
         tryVerify(() => row0.expanded === true, 2000, "the group opened");
+        waitForRendering(page);
+        tryVerify(() => !isPolishScheduled(page.Window.window), 2000, "the opened group is laid out");
+        wait(0);
         const expected = [{row: 0, name: "groupIncluded"},
                           {row: 0, name: "cardPlayButton", n: 0},
                           {row: 0, name: "cardPlayButton", n: 1}];

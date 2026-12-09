@@ -289,17 +289,14 @@ QHash<int, QByteArray> ConsolidationPlanListModel::roleNames() const
     };
 }
 
-QVariantMap ConsolidationPlanListModel::get(int row) const
+bool ConsolidationPlanListModel::rowTabbable(int row) const
 {
-    QVariantMap map;
-    if (row < 0 || row >= rowCount()) {
-        return map;
+    if (row < 0 || static_cast<size_t>(row) >= m_plans.size()) {
+        return false;
     }
-    const QHash<int, QByteArray> names = roleNames();
-    for (auto it = names.begin(); it != names.end(); ++it) {
-        map.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
-    }
-    return map;
+    return m_plans[static_cast<size_t>(row)].kind == ConsolidationPlan::Kind::Unambiguous
+        || (static_cast<size_t>(row) < m_stagedDescriptions.size()
+            && !m_stagedDescriptions[static_cast<size_t>(row)].isEmpty());
 }
 
 void ConsolidationPlanListModel::setPlans(std::vector<domain::ConsolidationPlan> plans)

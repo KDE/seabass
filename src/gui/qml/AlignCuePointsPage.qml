@@ -196,9 +196,12 @@ Page {
             // track whose cue points are all off by the same amount has
             // its tick disabled, and is passed over.
             rowUsable: (index) => {
+                if (root.controller.stagedCount !== 0 || root.controller.busy
+                    || root.controller.writing) {
+                    return false;
+                }
                 const t = root.controller.tracks.get(index);
-                return t && !t.sameOffset && root.controller.stagedCount === 0
-                    && !root.controller.busy && !root.controller.writing;
+                return t && !t.sameOffset;
             }
             ScrollBar.vertical: ScrollBar {}
 

@@ -441,9 +441,10 @@ Page {
             // actionable nor staged has its Copy Cues button hidden, and
             // is passed over unless its row is open (its copies' cards may
             // still be usable; an open row is already made).
+            // rowTabbablePlan reads only the kind and the staged mark,
+            // not every role.
             rowUsable: (index) => {
-                const plan = duplicatesController.plans.get(index);
-                const headerUsable = (plan.actionable || plan.staged)
+                const headerUsable = duplicatesController.rowTabbablePlan(index)
                     && !duplicatesController.busy && !duplicatesController.writing;
                 return headerUsable || plansListView.itemAtIndex(index)?.expanded === true;
             }

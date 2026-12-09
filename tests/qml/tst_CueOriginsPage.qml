@@ -614,6 +614,9 @@ TestCase {
         verify(row0 !== null);
         mouseClick(findChild(row0, "expandButton"));
         tryVerify(() => row0.expanded === true, 2000, "the track opened");
+        waitForRendering(made.page);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the opened track is laid out");
+        wait(0);
         tryVerify(() => TabWalk.findAll(row0, "cueTick").length === 2, 2000, "the cue lines are made");
         const expected = [{row: 0, name: "trackTick"},
                           {row: 0, name: "expandButton"},

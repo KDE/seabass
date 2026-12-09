@@ -359,9 +359,10 @@ Page {
             model: root.controller.recordings
             spacing: Theme.tightSpacing
             // Which rows can take the keyboard, from the model: while a
-            // scan runs, no row's boxes are enabled, and the list is
-            // passed over as a whole rather than row by row.
-            rowUsable: (index) => !root.controller.busy
+            // scan runs, the tick and Play buttons are disabled, but a
+            // row's Save as FLAC button can stay enabled, so those rows
+            // are still reached rather than passed over as a whole.
+            rowUsable: (index) => !root.controller.busy || root.keepEnabled
             ScrollBar.vertical: BigScrollBar {}
 
             delegate: ItemDelegate {

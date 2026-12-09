@@ -157,7 +157,10 @@ ListView {
         const clearBottom = list.height - list.bottomMargin;
         const top = yc - list.contentY;
         if (top < 0) {
-            list.contentY = Math.max(0, yc);
+            // Not clamped to 0: with rows of mixed height the content's
+            // origin can sit far below 0, and the box's own y is the
+            // only right place to scroll to.
+            list.contentY = yc;
         } else if (top + box.height > clearBottom) {
             // The view clamps to its own end, bottom margin included: the
             // last row can be scrolled clear of the Save button that
@@ -172,7 +175,9 @@ ListView {
     // list instead.
     function leaveList(box, step) {
         let item = box ? box.nextItemInFocusChain(step > 0) : null;
-        while (item && item !== box) {
+        const seen = [];
+        while (item && item !== box && !seen.includes(item)) {
+            seen.push(item);
             let at = item;
             while (at && at !== list) {
                 at = at.parent;
@@ -194,6 +199,9 @@ ListView {
     Connections {
         target: list.Window.window
         function onActiveFocusItemChanged() {
+            if (!list) {
+                return;
+            }
             const w = list.Window.window;
             const f = w ? w.activeFocusItem : null;
             const cameFromOutside = !list.lastFocus || !list.insideList(list.lastFocus);
@@ -205,6 +213,27 @@ ListView {
                 list.focusNextBox(-1, 1);
             } else if (f.focusReason === Qt.BacktabFocusReason) {
                 list.focusNextBox(count, -1);
+            }
+        }
+    }
+
+    // Qt's own Tab only lands on a row that already exists; when none of
+    // the rows in sight is usable (a screenful of conflict groups, "All
+    // off by" rows), the next stop in the chain is this doorway, and the
+    // keyboard is sent from it to the first or last usable row, wherever
+    // the list is scrolled to. With no usable row at all, focus goes on
+    // past the list.
+    Control {
+        id: doorway
+        parent: list
+        focusPolicy: Qt.TabFocus
+        onActiveFocusChanged: {
+            if (!activeFocus) {
+                return;
+            }
+            const step = focusReason === Qt.BacktabFocusReason ? -1 : 1;
+            if (!list.focusNextBox(step > 0 ? -1 : list.count, step)) {
+                list.leaveList(doorway, step);
             }
         }
     }
