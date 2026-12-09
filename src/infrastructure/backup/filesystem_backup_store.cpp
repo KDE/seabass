@@ -8,6 +8,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/file_clock.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/utc_timestamp.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -602,6 +603,22 @@ std::function<void(const std::string &, std::size_t)> &beforeRestoreMoveHook()
     return hook;
 }
 
+std::function<void(const std::string &)> &beforeRemovalHook()
+{
+    static std::function<void(const std::string &)> hook;
+    return hook;
+}
+
+// A file counts as removed only when the folder it was in is still there
+// afterwards: with the stick pulled, removeEntry() finds no file and
+// answers "gone" for a file that is still on the stick (#297). An error
+// reading the folder answers the same way -- unsure is not removed.
+bool folderStillThere(const fs::path &target)
+{
+    std::error_code ec;
+    return fs::exists(longPathSafe(target.parent_path()), ec);
+}
+
 }  // namespace
 
 void FilesystemBackupStore::setBeforeRestoreMoveForTesting(
@@ -635,6 +652,11 @@ void noteAbsentIn(Manifest &manifest, const std::vector<std::string> &filePaths,
 }
 
 }  // namespace
+
+void FilesystemBackupStore::setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook)
+{
+    beforeRemovalHook() = std::move(hook);
+}
 
 BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &filePaths, const std::string &label,
                                           BackupOrigin origin)
@@ -1033,10 +1055,23 @@ bool FilesystemBackupStore::restoreFromArchive(const OpenedArchive &opened,
                 // decomposition: something still has the -wal open, and
                 // the delete is refused.
                 std::string sidecarFailure;
+                if (beforeRemovalHook()) {
+                    beforeRemovalHook()(pathToUtf8(side));
+                }
                 if (!retryWhileOpen(pathToUtf8(side), [&] { return infrastructure::removeEntry(side, sidecarFailure); })) {
                     *failure = "restored " + pathToUtf8(target) + ", but " + pathToUtf8(side.filename())
                                + " beside it could not be removed" + lastReplaceNote() + ", and its contents would be replayed over the "
                                  "restored file: " + sidecarFailure;
+                    return false;
+                }
+                // The same look as for a file the save created, below: a
+                // stick pulled mid-removal leaves the sidecar on it, and
+                // its frames replayed over the restored file on the next
+                // open. Only a removal on a folder that is still there
+                // counts.
+                if (!folderStillThere(side)) {
+                    *failure = "restored " + pathToUtf8(target) + ", but " + pathToUtf8(side.filename())
+                               + " beside it could not be removed: the stick was taken out, and the file is still on it";
                     return false;
                 }
             }
@@ -1448,14 +1483,36 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // restore refused for a damaged entry removes nothing.
     for (std::size_t i = 0; restored && i < manifest.absent.size(); ++i) {
         const fs::path target = resolveRecordedPath(manifest.absent[i]);
+        if (beforeRemovalHook()) {
+            beforeRemovalHook()(pathToUtf8(target));
+        }
         std::error_code existsEc;
         if (!fs::exists(target, existsEc) && !existsEc) {
-            continue;
+            // Gone already -- or the folder is gone with it, which is a
+            // stick that was pulled and a file still on it. removeEntry()
+            // answers "gone" for both; the folder tells them apart.
+            if (folderStillThere(target)) {
+                continue;
+            }
+            m_lastRestoreError = "could not remove " + pathToUtf8(target) + ", which the backed-up save created"
+                                 + ": the stick was taken out, and the file is still on it";
+            restored = false;
+            break;
         }
         std::string removeFailure;
         if (!retryWhileOpen(pathToUtf8(target), [&] { return infrastructure::removeEntry(target, removeFailure); })) {
             m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote()
                                  + ", which the backed-up save created: " + removeFailure;
+            restored = false;
+            break;
+        }
+        // The same look after the removal: a stick pulled between the look
+        // above and the removal leaves the file on it, and removeEntry()
+        // has just answered "gone" for it. Only a removal on a folder that
+        // is still there counts as removed (#297).
+        if (!folderStillThere(target)) {
+            m_lastRestoreError = "could not remove " + pathToUtf8(target) + ", which the backed-up save created"
+                                 + ": the stick was taken out, and the file is still on it";
             restored = false;
             break;
         }

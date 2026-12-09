@@ -1152,6 +1152,83 @@ int main()
         std::cout << "case: a record holds a file as absent and its restore removes it OK\n";
     }
 
+    // A restore that loses the stick while it removes a file the save
+    // created does not count that file as removed: removeEntry() answers
+    // "gone" for a file it never found, and the file is still on the
+    // stick (#297). The restore fails, the record stays on offer, and a
+    // second restore with the stick back removes the file. The library
+    // folder is moved away just before the removal, as a pull would.
+    {
+        fs::path stick = root / "pulled-mid-removal";
+        fs::path library = stick / "PIONEER" / "rekordbox";
+        fs::path kept = library / "export.pdb";
+        fs::path created = library / "made-by-the-save.pdb";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(kept, "before");
+        auto record = store.backup({pathToUtf8(kept)}, "sync");
+        store.recordAbsent(record.id, {pathToUtf8(created)});
+        writeFile(kept, "after");
+        writeFile(created, "made by the save");
+
+        const fs::path away = root / "pulled-mid-removal-away" / "PIONEER";
+        fs::create_directories(away.parent_path());
+        FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &target) {
+            if (target == pathToUtf8(created)) {
+                fs::rename(stick / "PIONEER", away);
+            }
+        });
+        assert(!store.restore(record.id) && "a removal on a stick that went is not a completed restore");
+        assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos
+               && "the reason says the stick was taken out");
+        FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+        assert(fs::exists(away / "rekordbox" / "made-by-the-save.pdb")
+               && "the file the save created is still there, in the moved-away folder");
+        assert(store.isRestorable(record.id) && "the record stays on offer");
+        assert(readFile(away / "rekordbox" / "export.pdb") == "before" && "the file to put back was put back");
+
+        // The stick is back: a second restore removes the file.
+        fs::rename(away, stick / "PIONEER");
+        assert(store.restore(record.id));
+        assert(readFile(kept) == "before");
+        assert(!fs::exists(created) && "the second restore removed the file");
+        std::cout << "case: a restore that loses the stick mid-removal fails and stays on offer OK\n";
+    }
+
+    // The same for a sidecar beside a restored database: a stick pulled
+    // mid-removal leaves the -wal on it, and its frames would be replayed
+    // over the restored file on the next open (#297).
+    {
+        fs::path stick = root / "pulled-mid-sidecar";
+        fs::path library = stick / "PIONEER" / "rekordbox";
+        fs::path database = library / "rekordbox.db";
+        fs::path sidecar = library / "rekordbox.db-wal";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(database, "before");
+        auto record = store.backup({pathToUtf8(database)}, "sync");
+        writeFile(database, "after");
+        writeFile(sidecar, "frames of the abandoned state");
+
+        const fs::path away = root / "pulled-mid-sidecar-away" / "PIONEER";
+        fs::create_directories(away.parent_path());
+        FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &target) {
+            if (target == pathToUtf8(sidecar)) {
+                fs::rename(stick / "PIONEER", away);
+            }
+        });
+        assert(!store.restore(record.id) && "a sidecar on a stick that went is not removed");
+        assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos
+               && "the reason says the stick was taken out");
+        FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+        assert(fs::exists(away / "rekordbox" / "rekordbox.db-wal") && "the sidecar is still there");
+        assert(store.isRestorable(record.id) && "the record stays on offer");
+
+        fs::rename(away, stick / "PIONEER");
+        assert(store.restore(record.id));
+        assert(readFile(database) == "before");
+        assert(!fs::exists(sidecar) && "the second restore removed the sidecar");
+        std::cout << "case: a restore that loses the stick mid-sidecar-removal fails and stays on offer OK\n";
+    }
+
     // A record can hold a file as moved (#103): a note, not a copy, and
     // the restore moves it back. A move noted and never made is nothing
     // to do; a file at both ends, or at neither, refuses the restore; and
