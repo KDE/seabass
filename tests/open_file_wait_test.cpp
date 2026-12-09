@@ -444,6 +444,8 @@ int main(int argc, char **argv)
             start(saved(file));
             check(waitsFor(pathToQString(file.filename())), "held again");
             write(file, "theirs");
+            // FAT keeps file times to 2 s: move it by more, so the change shows on every file system.
+            fs::last_write_time(file, fs::last_write_time(file) + 3s);
             holds = false;
             ended([&] { return stopped() && read(file) == "theirs"; }, "a change of the same size stops the save");
         }

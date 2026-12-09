@@ -780,6 +780,7 @@ int main()
         const Stick stick("touched_while_held");
         std::unique_ptr<OpenElsewhere> open;
         std::thread touch;
+        const std::uint64_t waitedBefore = infrastructure::openFileWaits();
         const SaveLoopResult result = largeSave(stick, [&] {
             open = std::make_unique<OpenElsewhere>(stick.db, 1500ms);
             touch = std::thread([&] {
@@ -787,10 +788,33 @@ int main()
                 fs::last_write_time(stick.db, fs::last_write_time(stick.db) + 8s);
             });
         });
-        touch.join();
+        check(touch.joinable(), "the commit ran, and with it the other program's touch");
+        if (touch.joinable()) {
+            touch.join();
+        }
         open.reset();
+        check(infrastructure::openFileWaits() > waitedBefore, "the commit did wait for m.db");
         check(result.error.isEmpty() && read(stick.db) == "db after",
               "m.db with another time while the commit waits for it is written: " + result.error.toStdString());
+    }
+    {
+        // A commit with no stamped scratch source has nothing but the
+        // size and time of m.db to go by, and that still applies.
+        const Stick stick("commit_without_source");
+        const fs::path scratch = testing::scratchRoot() / "seabass_open_file_commit_without_source.db";
+        write(scratch, "db after");
+        std::unique_ptr<HeldAndChanged> other;
+        bool committed = true;
+        // The change declares export.pdb only: nothing else watches m.db.
+        const SaveLoopResult result = stick.save({change(stick.pdb, [&](SaveContext &ctx) {
+            other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+            committed = ctx.commitScratchCopy(pathToUtf8(scratch), pathToUtf8(stick.db));
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        other.reset();
+        check(!committed, "a commit with no scratch source stops when m.db changed meanwhile: " + result.error.toStdString());
+        check(read(stick.db) == "theirs", "and m.db stays as the other program left it");
+        fs::remove(scratch);
     }
     // A stick pulled after the scratch copy was made is nobody's change.
     for (const bool back : {false, true}) {

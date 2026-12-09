@@ -1400,7 +1400,7 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
 bool SaveContext::commitScratchCopy(const std::string &scratchFile, const std::string &liveFile)
 {
     if (!infrastructure::copyFileDurablyAtomic(scratchFile, liveFile, infrastructure::WhenOpen::Wait,
-                                               [&] { return mayReplace(liveFile); })) {
+                                               replaceGuard(liveFile))) {
         return false;
     }
     // Seabass's own from here on.
