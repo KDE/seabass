@@ -527,16 +527,33 @@ TestCase {
         waitForRendering(made.page);
         tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the page is laid out");
         wait(0);
+        // The list makes delegates on its own, without any key press, so
+        // the baseline is the delegate count only once it has settled.
+        const made0 = settledDelegateCount(made.page);
         const y0 = list.contentY;
-        const made0 = list.contentItem.children.length;
         TabWalk.press(testCase, 1);
         const f = TabWalk.focused(list);
         verify(!TabWalk.inside(list, f), "Tab from the only usable row leaves the list, not "
                + TabWalk.name(f));
         compare(list.contentY, y0, "the list did not scroll");
-        compare(list.contentItem.children.length, made0, "no delegate was made only to be looked at");
+        compare(settledDelegateCount(made.page), made0, "no delegate was made only to be looked at");
         made.page.destroy();
         wait(0);
+    }
+
+    // How many delegates the page's list has made, read only once the
+    // count has stopped changing over several frames: the ListView makes
+    // delegates on its own while it lays out, without any key press.
+    function settledDelegateCount(page) {
+        let prev = -1;
+        let stable = 0;
+        tryVerify(() => {
+            const c = page.delegatesMade;
+            stable = (c === prev) ? stable + 1 : 0;
+            prev = c;
+            return stable >= 3;
+        }, 8000, "the delegate count settled at " + page.delegatesMade);
+        return page.delegatesMade;
     }
 
     // Groups with and without a usable control mixed: Tab goes through
@@ -770,6 +787,67 @@ TestCase {
                                ? TabWalk.findAll(list.itemAtIndex(59), "cardPlayButton")[1] : null);
         TabWalk.walkSequence(testCase, list, back, -1);
         TabWalk.tabOut(testCase, list, -1, "Shift+Tab before the first row leaves the list");
+        made.page.destroy();
+        wait(0);
+    }
+
+    // The list's origin below 0, which rows of mixed height give it (a
+    // group opened while the view sits below it): Shift+Tab within a row
+    // taller than the view, whose top is above the view, scrolls to the
+    // focused box's own y however far below 0 that is, and the box lands
+    // in view (#268).
+    function test_tabShiftTabWithinATallRowAboveTheViewScrollsBelowZero() {
+        const longDesc = "A very long description ".repeat(40);
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            const tracks = (i === 1 || i === 2) ? Array.from({length: 30}, (_, k) => fakeTrack(k))
+                                                : [fakeTrack(i)];
+            const plan = fakePlan(i, (i === 1 || i === 2) ? "conflict" : "unambiguous",
+                                  i !== 1 && i !== 2, tracks);
+            if (i < 30) { plan.description = longDesc; }
+            fake.plans.append(plan);
+        }
+        const made = tabPage(fake, 60);
+        const list = made.list;
+        // Rows 0-29 tall, rows 30-59 short. Open row 2 while the view sits
+        // below it: that puts the list's origin below 0.
+        list.positionViewAtIndex(30, ListView.Contain);
+        waitForRendering(made.page);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the page is laid out");
+        list.positionViewAtIndex(2, ListView.Contain);
+        tryVerify(() => list.itemAtIndex(2) !== null, 2000, "row 2 is made");
+        mouseClick(findChild(list.itemAtIndex(2), "groupHeader"));
+        tryVerify(() => list.itemAtIndex(2).expanded === true, 2000, "row 2 opened");
+        waitForRendering(made.page);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "the opened row is laid out");
+        verify(list.originY < 0, "the list's origin is below 0, originY=" + list.originY);
+        // Realize row 1 there, at a negative y, and open it: a row taller
+        // than the view, above the content's origin.
+        list.positionViewAtIndex(1, ListView.Contain);
+        waitForRendering(made.page);
+        list.forceLayout();
+        waitForRendering(made.page);
+        const row1 = list.itemAtIndex(1);
+        verify(row1 !== null && row1.y < 0, "row 1 is made at a negative y, y="
+               + (row1 ? row1.y : "gone") + ", originY=" + list.originY);
+        row1.expanded = true;
+        waitForRendering(made.page);
+        tryVerify(() => !isPolishScheduled(made.page.Window.window), 2000, "row 1 is laid out");
+        wait(0);
+        verify(row1.height > list.height, "the opened row is taller than the view: "
+               + row1.height + " against " + list.height);
+        // Shift+Tab through the whole opened row, from its last card's
+        // Play button back to its first card's button: every focused box
+        // fully in view after every press, the scroll following the boxes
+        // to negative y instead of clamping to 0.
+        const back = [];
+        for (let k = 29; k >= 0; --k) {
+            back.push({row: 1, name: "cardPlayButton", n: k});
+            back.push({row: 1, name: "cardActionButton", n: k});
+        }
+        TabWalk.walkSequence(testCase, list, back, -1);
+        verify(list.contentY < 0, "the scroll followed the box below 0, contentY=" + list.contentY);
+        tryVerify(() => list.contentY < 0, 1000, "the scroll stays below 0, contentY=" + list.contentY);
         made.page.destroy();
         wait(0);
     }

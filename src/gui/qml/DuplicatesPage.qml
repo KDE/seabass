@@ -83,6 +83,9 @@ Page {
     property QtObject controllerForTesting: null
     readonly property QtObject duplicatesController: root.controllerForTesting !== null
         ? root.controllerForTesting : ownDuplicatesController
+    // How many delegates the list has made so far, so a test can tell a
+    // key press that made rows from the list making them on its own.
+    property int delegatesMade: 0
 
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {
@@ -457,6 +460,7 @@ Page {
             delegate: Rectangle {
                 id: delegateRoot
                 objectName: "groupFrame"
+                Component.onCompleted: root.delegatesMade++
                 width: ListView.view.width
                 height: groupBody.implicitHeight
                 color: Theme.surface

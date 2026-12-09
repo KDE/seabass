@@ -1643,4 +1643,62 @@ TestCase {
         TabWalk.enterFromAbove(testCase, list, above, () => firstBox());
         TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
     }
+
+    // While a recording is being saved as FLAC, every control of every
+    // row is disabled (the Save as FLAC buttons wait for the save), so
+    // Tab from the one control that stays usable, a kept recording's
+    // Show in Folder, passes over the whole list in the model: it makes
+    // no row only to look at it, and the focus goes past the list (#268).
+    function test_tabPassesOverTheWholeListWhileASaveRuns() {
+        const kept = {state: "kept", wavPath: "/media/u/TESTSTICK/Sessions/Session-0.wav",
+                      recording: "Session-0.wav", fileName: "DJ Kelp - Late Set.flac",
+                      folder: "/home/dj/Music/Own Recordings",
+                      flacPath: "/home/dj/Music/Own Recordings/DJ Kelp - Late Set.flac", leftBehind: "", message: ""};
+        const page = makePage((controller) => {
+            for (let i = 0; i < 60; ++i) {
+                controller.recordings.append({path: "/media/u/TESTSTICK/Sessions/Session-" + i + ".wav",
+                                              fileName: "Session-" + i + ".wav", folderName: "Sessions",
+                                              source: "engine", sizeBytes: 1000000 + i,
+                                              modified: new Date(2026, 4, 7, 20, 6), durationSeconds: 60,
+                                              included: true, unfinished: false, heldSeconds: -1,
+                                              declaredSeconds: -1, declaredUnusable: false,
+                                              missingBytes: -1, holdsNoAudio: false});
+            }
+            controller.recount();
+            controller.working = true;
+        }, (keep) => {
+            keep.outcomes = {"/media/u/TESTSTICK/Sessions/Session-0.wav": kept};
+            keep.revision++;
+        }, true);
+        const list = findChild(page, "recordingsList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const showKept = findChild(list.itemAtIndex(0), "showKeptButton");
+        verify(showKept !== null && showKept.visible && showKept.enabled,
+               "the kept row's Show in Folder is the one usable control");
+        showKept.forceActiveFocus(Qt.OtherFocusReason);
+        waitForRendering(page);
+        tryVerify(() => !isPolishScheduled(page.Window.window), 2000, "the page is laid out");
+        wait(0);
+        // The list makes delegates on its own while it lays out, without
+        // any key press, so the baseline is the count only once it has
+        // settled over several frames.
+        let prev = -1;
+        let stable = 0;
+        tryVerify(() => {
+            const c = list.contentItem.children.length;
+            stable = (c === prev) ? stable + 1 : 0;
+            prev = c;
+            return stable >= 3;
+        }, 8000, "the delegate count settled at " + list.contentItem.children.length);
+        const made0 = list.contentItem.children.length;
+        const y0 = list.contentY;
+        TabWalk.press(testCase, 1);
+        const f = TabWalk.focused(list);
+        verify(f !== null && !TabWalk.inside(list, f), "Tab from the only usable control leaves the list, not "
+               + TabWalk.name(f));
+        compare(list.contentY, y0, "the list did not scroll");
+        compare(list.contentItem.children.length, made0, "no delegate was made only to be looked at");
+    }
 }

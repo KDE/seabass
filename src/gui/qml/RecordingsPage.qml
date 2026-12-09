@@ -361,8 +361,10 @@ Page {
             // Which rows can take the keyboard, from the model: while a
             // scan runs, the tick and Play buttons are disabled, but a
             // row's Save as FLAC button can stay enabled, so those rows
-            // are still reached rather than passed over as a whole.
-            rowUsable: (index) => !root.controller.busy || root.keepEnabled
+            // are still reached rather than passed over as a whole. While
+            // a recording is being saved, though, every button of every
+            // row is disabled, so no row can take the keyboard at all.
+            rowUsable: (index) => (!root.controller.busy || root.keepEnabled) && !root.controller.working
             ScrollBar.vertical: BigScrollBar {}
 
             delegate: ItemDelegate {

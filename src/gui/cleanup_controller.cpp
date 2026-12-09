@@ -447,6 +447,8 @@ bool CleanupPlanListModel::rowTabbable(int row) const
         return false;
     }
     const size_t realIndex = m_visibleIndices[static_cast<size_t>(row)];
+    // An unstaged row has its Stage control and can take the keyboard; a
+    // staged row's controls are all spoken for until it is unstaged.
     return !(realIndex < m_stagedDescriptions.size() && !m_stagedDescriptions[realIndex].isEmpty());
 }
 
