@@ -1,0 +1,26 @@
+/**
+\mainpage musicanalyze
+
+Finds the beat grid, the tempo, the musical key and a three-band waveform
+of a track from its decoded audio, and, given a grid, two measures for
+finding tracks that mix well together.
+
+For how to use the library and its known limits, see README.md in
+lib/musicanalyze, beside the headers this documentation is made from.
+
+The public headers:
+
+- analysis.hpp: analyze a whole track in one call, or piece by piece with Analyzer
+- grid.hpp: the beat grid, the tempo range and the grid analyzer
+- key.hpp: the musical key and the key analyzer
+- waveform.hpp: the three-band waveform, its meter and its reduction
+- mix.hpp: the kick and groove measures on a given beat grid
+- beat.hpp: one beat of a beat grid
+- version.hpp: the library's version and what made a result
+*/
+
+<!--
+SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+
+SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+-->

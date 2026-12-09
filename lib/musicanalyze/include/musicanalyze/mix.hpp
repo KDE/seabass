@@ -2,6 +2,71 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+/// \file
+/// \brief Two measures of a track for finding another that mixes well with
+/// it, on the beat grid the caller gives: measureMix(), MixMeter, MixMeasures
+/// and grooveFit().
+/// \details
+/// Two measures of a track for finding another that mixes well with it,
+/// both taken on the track's beat grid, which the caller gives: the
+/// measure does not look for a grid.
+///
+/// Kick: how long the body of the kick (30 to 150 Hz) comes after its
+/// attack (2 to 8 kHz), in ms. Two tracks whose bodies trail their
+/// attacks by about as long can be laid over each other with their
+/// attacks together and the low ends not smeared. On 751 tracks of a
+/// private collection the lag was steady through the track on 390, and
+/// the lags of those lay between 20 and 76 ms.
+///
+/// Groove: the rises of five bands (30-70, 70-150, 150-400, 400-1500 and
+/// 1500-5000 Hz) folded onto one bar of 96 steps, 24 a beat, step 0 on
+/// the attack. grooveFit() compares two pictures: alike in the upper two
+/// bands (the same swing) and apart in the lowest away from the kicks
+/// (the bass of one sits where the other has none). Where each track's
+/// kick rises in the lowest band is measured from the track itself
+/// (kickLowEndMs) and left out, the wider of the two tracks' reach; a
+/// track with little of its lowest band away from its kicks has no bass
+/// to compare (GrooveFit::lowCompared). See kickLastStep().
+///
+/// Neither has been tested by listening: they are measurable, and
+/// separate tracks from each other, and that is all that is known.
+///
+/// The audio: one channel (mono), full scale 1.0, at a rate from
+/// MixLowestRateHz to MixHighestRateHz. A sample that is no number counts
+/// as silence.
+///
+/// The grid: every beat's time in ms from the first sample, in order
+/// (none before the one before it). It may sit a little off the attacks
+/// in the audio (a grid made on another decoder, say): the measure finds
+/// that offset itself, from where the kicks rise most near the beats, so
+/// two grids of one track a few ms apart give the same result. A grid
+/// further off than that is refused; so is one half a beat out, where the
+/// picture's bands from 70 to 1500 Hz rise less near its beats than near
+/// the half beats (gridOnBeatRatio under MixOnBeatRatioBelow), or the low
+/// end rises far more half a beat away; and so is audio on which no attack
+/// stands out from its surroundings on the grid (no beat). That is a weak
+/// test: a held chord with a slow swell is still measured. A known limit:
+/// about 1 in 10 grids half a beat out still reads over the cut and is
+/// measured without notice (a wrong lag and a turned picture), and 3 of
+/// 126 grids heard as right on hard, varied music read under it and are
+/// refused (MixOnBeatRatioBelow says what was measured); a kick with
+/// nothing between 70 and 1500 Hz under hats with a partial there can read
+/// off the beat on its own grid; grids that move, and grids of another
+/// tempo, were not tried.
+///
+/// All filtering is done forward and backward (zero phase), so nothing is
+/// moved in time: a lag is a time, and a filter that delayed one band
+/// more than another would add to it.
+///
+/// Memory: the audio is resampled to MixRate while fed and kept at that
+/// rate, so a meter holds 5.3 MB a minute of music while it is fed (float
+/// samples at 22050 Hz). finish() takes more while it filters and makes
+/// the low bands' analytic signals: MixPeakBytesPerMinute a minute at its
+/// peak (measured: the peak of a process doing nothing else, optimized
+/// build on x86-64; see MixPeakBytesPerMinute). Audio longer than
+/// MixLongestSeconds is not kept: such a track (a recorded mix) gets an
+/// error and costs no more memory than MixLongestSeconds fed.
+
 #pragma once
 
 #include <array>
@@ -16,277 +81,245 @@
 namespace musicanalyze
 {
 
-// Two measures of a track for finding another that mixes well with it,
-// both taken on the track's beat grid, which the caller gives: the
-// measure does not look for a grid.
-//
-// Kick: how long the body of the kick (30 to 150 Hz) comes after its
-// attack (2 to 8 kHz), in ms. Two tracks whose bodies trail their
-// attacks by about as long can be laid over each other with their
-// attacks together and the low ends not smeared. On 751 tracks of a
-// private collection the lag was steady through the track on 390, and
-// the lags of those lay between 20 and 76 ms.
-//
-// Groove: the rises of five bands (30-70, 70-150, 150-400, 400-1500 and
-// 1500-5000 Hz) folded onto one bar of 96 steps, 24 a beat, step 0 on
-// the attack. grooveFit() compares two pictures: alike in the upper two
-// bands (the same swing) and apart in the lowest away from the kicks
-// (the bass of one sits where the other has none). Where each track's
-// kick rises in the lowest band is measured from the track itself
-// (kickLowEndMs) and left out, the wider of the two tracks' reach; a
-// track with little of its lowest band away from its kicks has no bass
-// to compare (GrooveFit::lowCompared). See kickLastStep().
-//
-// Neither has been tested by listening: they are measurable, and
-// separate tracks from each other, and that is all that is known.
-//
-// The audio: one channel (mono), full scale 1.0, at a rate from
-// MixLowestRateHz to MixHighestRateHz. A sample that is no number counts
-// as silence.
-//
-// The grid: every beat's time in ms from the first sample, in order
-// (none before the one before it). It may sit a little off the attacks
-// in the audio (a grid made on another decoder, say): the measure finds
-// that offset itself, from where the kicks rise most near the beats, so
-// two grids of one track a few ms apart give the same result. A grid
-// further off than that is refused; so is one half a beat out, where the
-// picture's bands from 70 to 1500 Hz rise less near its beats than near
-// the half beats (gridOnBeatRatio under MixOnBeatRatioBelow), or the low
-// end rises far more half a beat away; and so is audio on which no attack
-// stands out from its surroundings on the grid (no beat). That is a weak
-// test: a held chord with a slow swell is still measured. A known limit:
-// about 1 in 10 grids half a beat out still reads over the cut and is
-// measured without notice (a wrong lag and a turned picture), and 3 of
-// 126 grids heard as right on hard, varied music read under it and are
-// refused (MixOnBeatRatioBelow says what was measured); a kick with
-// nothing between 70 and 1500 Hz under hats with a partial there can read
-// off the beat on its own grid; grids that move, and grids of another
-// tempo, were not tried.
-//
-// All filtering is done forward and backward (zero phase), so nothing is
-// moved in time: a lag is a time, and a filter that delayed one band
-// more than another would add to it.
-//
-// Memory: the audio is resampled to MixRate while fed and kept at that
-// rate, so a meter holds 5.3 MB a minute of music while it is fed (float
-// samples at 22050 Hz). finish() takes more while it filters and makes
-// the low bands' analytic signals: MixPeakBytesPerMinute a minute at its
-// peak (measured: the peak of a process doing nothing else, optimized
-// build on x86-64; see MixPeakBytesPerMinute). Audio longer than
-// MixLongestSeconds is not kept: such a track (a recorded mix) gets an
-// error and costs no more memory than MixLongestSeconds fed.
-
-// Goes up with every change after which the same audio and grid can
-// give another result. tests/mix_results.txt holds the results on the
-// test's own audio under this number, and the test fails when one
-// changes while it does not.
-// 2: a body peak at the start of its window, or one not rising above the
-// low end at its attack, is no body; a grid whose attacks are 60 ms or
-// more away, or that is half a beat out, is refused.
-// 3: where each kick's low end rises is measured and kept (kickLowEndMs,
-// beatMs); audio with no beat is said as such; the refusals sit further
-// from the lab's tracks.
-// 4: a lowest band led by a bass note has a low end of 0; where the
-// kick's body is halfway up is kept (kickOnsetMs); audio on which no
-// attack stands out is refused; a grid is taken up to 65.3 ms off (59.4
-// before), and its offset is the kicks' where loud hats sit near them.
-// 5: the on-beat ratio is measured and kept (gridOnBeatRatio), and a grid
-// whose ratio reads half a beat out is refused.
-// 6: a climb whose peak sits at the end of its 80 ms window is a body
-// still rising there, another attack's, and is no kick's (a hat just
-// before a kick is not given the kick's body behind it).
+/// Goes up with every change after which the same audio and grid can
+/// give another result. tests/mix_results.txt holds the results on the
+/// test's own audio under this number, and the test fails when one
+/// changes while it does not.
+/// \details
+/// 2: a body peak at the start of its window, or one not rising above the
+/// low end at its attack, is no body; a grid whose attacks are 60 ms or
+/// more away, or that is half a beat out, is refused.
+/// 3: where each kick's low end rises is measured and kept (kickLowEndMs,
+/// beatMs); audio with no beat is said as such; the refusals sit further
+/// from the lab's tracks.
+/// 4: a lowest band led by a bass note has a low end of 0; where the
+/// kick's body is halfway up is kept (kickOnsetMs); audio on which no
+/// attack stands out is refused; a grid is taken up to 65.3 ms off (59.4
+/// before), and its offset is the kicks' where loud hats sit near them.
+/// 5: the on-beat ratio is measured and kept (gridOnBeatRatio), and a grid
+/// whose ratio reads half a beat out is refused.
+/// 6: a climb whose peak sits at the end of its 80 ms window is a body
+/// still rising there, another attack's, and is no kick's (a hat just
+/// before a kick is not given the kick's body behind it).
 inline constexpr int MixRevision = 6;
 
+/// The rate the audio is resampled to while fed, and measured at.
 inline constexpr int MixRate = 22050;
-// The rates taken. Below 22050 Hz the attack band (2 to 8 kHz) is not
-// all there; a rate far from any multiple of 50 Hz (44101, say) is
-// refused as well, its resampling table would be too large.
+/// The rates taken. Below 22050 Hz the attack band (2 to 8 kHz) is not
+/// all there; a rate far from any multiple of 50 Hz (44101, say) is
+/// refused as well, its resampling table would be too large.
 inline constexpr int MixLowestRateHz = 22050;
+/// The highest rate taken.
 inline constexpr int MixHighestRateHz = 192000;
+/// The shortest audio measured, in seconds.
 inline constexpr double MixShortestSeconds = 30.0;
+/// The longest audio kept, in seconds; past it finish() says "too long".
 inline constexpr double MixLongestSeconds = 30.0 * 60.0;
+/// The fewest beats a grid must have to be measured.
 inline constexpr std::size_t MixFewestBeats = 64;
-// What a meter holds a minute of audio while fed (a minute at MixRate,
-// as floats), and what finish() takes at its peak a minute of audio over
-// a base of 16 MiB. Measured peaks for 2, 3.9, 4, 6, 7.9, 8 and 10 minutes
-// of audio: 45, 70, 85, 111, 136, 166 and 192 MiB. The worst is just past
-// a power of two of the analytic signal's transform (8 minutes: 18.7 MiB
-// a minute over the base); this is rounded up from it.
+/// What a meter holds a minute of audio while fed (a minute at MixRate,
+/// as floats), and what finish() takes at its peak a minute of audio over
+/// a base of 16 MiB. Measured peaks for 2, 3.9, 4, 6, 7.9, 8 and 10 minutes
+/// of audio: 45, 70, 85, 111, 136, 166 and 192 MiB. The worst is just past
+/// a power of two of the analytic signal's transform (8 minutes: 18.7 MiB
+/// a minute over the base); this is rounded up from it.
 inline constexpr std::size_t MixFedBytesPerMinute = std::size_t{MixRate} * 60 * sizeof(float);
+/// What finish() takes at its peak a minute of audio, over a base of 16 MiB.
 inline constexpr std::size_t MixPeakBytesPerMinute = std::size_t{20} * 1024 * 1024;
 
+/// The bands of a groove picture, low to high.
 inline constexpr int GrooveBands = 5;
+/// The steps of one bar in a groove picture, 24 a beat.
 inline constexpr int GrooveSteps = 96;
+/// One track's groove: GrooveBands bands of GrooveSteps steps each, each
+/// step the band's rises there as a share of the band's own.
 using GroovePicture = std::array<std::array<float, GrooveSteps>, GrooveBands>;
 
-// What the rules that refuse a grid as "grid does not fit" measured: kept
-// on a measured result and on one refused so, so that refusals can be
-// counted at another threshold. None where a rule was not reached (audio
-// refused before it, or nothing to divide by).
+/// What the rules that refuse a grid as "grid does not fit" measured: kept
+/// on a measured result and on one refused so, so that refusals can be
+/// counted at another threshold. None where a rule was not reached (audio
+/// refused before it, or nothing to divide by).
 struct MixGridFit
 {
-    // The kicks (attack rises weighed by the low end's climb after them)
-    // at their best within 65 ms of the beats, against their best within
-    // 150 ms: refused under 0.25.
+    /// The kicks (attack rises weighed by the low end's climb after them)
+    /// at their best within 65 ms of the beats, against their best within
+    /// 150 ms: refused under 0.25.
     std::optional<double> kicksWithinReach;
-    // The same best against the kicks' best within 65 ms of the places
-    // halfway between the beats. Not judged (it takes an off-beat hat
-    // over a sub note for a kick); kept to compare.
+    /// The same best against the kicks' best within 65 ms of the places
+    /// halfway between the beats. Not judged (it takes an off-beat hat
+    /// over a sub note for a kick); kept to compare.
     std::optional<double> kicksOnTheBeat;
-    // Each band's rises in the picture within two steps of the beats,
-    // against those within two steps of the half beats; none where either
-    // is empty.
+    /// Each band's rises in the picture within two steps of the beats,
+    /// against those within two steps of the half beats; none where either
+    /// is empty.
     std::array<std::optional<double>, GrooveBands> bandOnTheBeat{};
-    // The 30 to 150 Hz rises in the picture's steps at the beats (one
-    // before to four after) against those half a beat away: refused under
-    // 0.3, where the two places hold 1 or more of the two bands' 2
-    // (lowInBothPlaces). Only where there is a picture.
+    /// The 30 to 150 Hz rises in the picture's steps at the beats (one
+    /// before to four after) against those half a beat away: refused under
+    /// 0.3, where the two places hold 1 or more of the two bands' 2
+    /// (lowInBothPlaces). Only where there is a picture.
     std::optional<double> lowOnTheBeat;
+    /// The two bands' 2 the low end's comparison divides by; see
+    /// `lowOnTheBeat`.
     std::optional<double> lowInBothPlaces;
-    // Which rules refused the grid (any of them; none where measured):
-    // the attacks' offset at the edge of its 65 ms reach, the kicks
-    // stronger out to 150 ms (kicksWithinReach), the low end half a beat
-    // away (lowOnTheBeat), the on-beat ratio (MixMeasures::gridOnBeatRatio).
+    /// Which rules refused the grid (any of them; none where measured):
+    /// the attacks' offset at the edge of its 65 ms reach, the kicks
+    /// stronger out to 150 ms (kicksWithinReach), the low end half a beat
+    /// away (lowOnTheBeat), the on-beat ratio (MixMeasures::gridOnBeatRatio).
     bool refusedAtTheReachsEdge = false;
+    /// Whether the kicks were stronger out to 150 ms than near the beats.
     bool refusedByTheLookout = false;
+    /// Whether the low end rose half a beat away.
     bool refusedByTheLowEnd = false;
+    /// Whether the on-beat ratio read the grid half a beat out.
     bool refusedByTheOnBeatRatio = false;
 };
 
+/// What measureMix() or MixMeter::finish() made of a track and its grid:
+/// the kick's lag, the groove picture, and why there is none.
 struct MixMeasures
 {
-    // The median lag of the kick's body after its attack, over the beats
-    // that have a kick; none where fewer than 16 beats had a body in the
-    // 80 ms looked at. Where the body peaks in the smoothed envelope: a
-    // body that rises at once is read late, the more so the slower it
-    // dies (4.9, 6.7 and 12.2 ms late for falls of 30, 60 and 120 ms), so
-    // lags compare kicks of a like shape.
+    /// The median lag of the kick's body after its attack, over the beats
+    /// that have a kick; none where fewer than 16 beats had a body in the
+    /// 80 ms looked at. Where the body peaks in the smoothed envelope: a
+    /// body that rises at once is read late, the more so the slower it
+    /// dies (4.9, 6.7 and 12.2 ms late for falls of 30, 60 and 120 ms), so
+    /// lags compare kicks of a like shape.
     std::optional<double> kickLagMs;
-    // How far apart the lags' quartiles are.
+    /// How far apart the lags' quartiles are.
     std::optional<double> kickSpreadMs;
-    // Of the beats with a kick, the share where no body was found: the
-    // low end still rising at the end of the 80 ms (a bass note going
-    // on), only falling from its start (a note from before), or not
-    // rising above its level at the attack.
+    /// Of the beats with a kick, the share where no body was found: the
+    /// low end still rising at the end of the 80 ms (a bass note going
+    /// on), only falling from its start (a note from before), or not
+    /// rising above its level at the attack.
     double kickWithoutBodyShare = 0.0;
-    // Where the kicks' body is halfway up its rise, in ms after the attack
-    // (the bodies folded): beside the lag, which is the peak and so moves
-    // with the body's decay (one onset and one peak read 7.3 ms apart for
-    // falls of 30 and 120 ms), so that a listening test can tell which of
-    // the two says more. Kept, not yet used. Present where kickLagMs is,
-    // unless the folded body does not climb.
+    /// Where the kicks' body is halfway up its rise, in ms after the attack
+    /// (the bodies folded): beside the lag, which is the peak and so moves
+    /// with the body's decay (one onset and one peak read 7.3 ms apart for
+    /// falls of 30 and 120 ms), so that a listening test can tell which of
+    /// the two says more. Kept, not yet used. Present where kickLagMs is,
+    /// unless the folded body does not climb.
     std::optional<double> kickOnsetMs;
-    // A lag to go by: present, spread 8 ms or less, and a body found on
-    // more than four kicks in five.
+    /// A lag to go by: present, spread 8 ms or less, and a body found on
+    /// more than four kicks in five.
     bool kickSteady = false;
-    // Where the attacks sit against the grid's beats, found track-wide:
-    // positive where they come after them. Up to 65 ms either way.
+    /// Where the attacks sit against the grid's beats, found track-wide:
+    /// positive where they come after them. Up to 65 ms either way.
     double gridOffsetMs = 0.0;
-    // The grid's beat, the median of its intervals.
+    /// The grid's beat, the median of its intervals.
     double beatMs = 0.0;
-    // Where the kick's rises in the lowest groove band end, in ms after
-    // its attack: the first burst of that band's rises folded from the
-    // kicks' attacks (those with a body, at least 16), with a margin, and
-    // never past 150 ms (what rises later is bass); 0 where that band's
-    // first burst tops later than 105 ms, so is a bass note's and not the
-    // kick's (a known limit: a kick topping that late is taken for bass).
-    // None where too few kicks had a body, or no burst stood out. It cannot
-    // tell that there is no kick: a fold always has a highest place (tracks
-    // without drums give a burst topping at about 11 ms); only the
-    // stand-out test can, and that is weak.
+    /// Where the kick's rises in the lowest groove band end, in ms after
+    /// its attack: the first burst of that band's rises folded from the
+    /// kicks' attacks (those with a body, at least 16), with a margin, and
+    /// never past 150 ms (what rises later is bass); 0 where that band's
+    /// first burst tops later than 105 ms, so is a bass note's and not the
+    /// kick's (a known limit: a kick topping that late is taken for bass).
+    /// None where too few kicks had a body, or no burst stood out. It cannot
+    /// tell that there is no kick: a fold always has a highest place (tracks
+    /// without drums give a burst topping at about 11 ms); only the
+    /// stand-out test can, and that is weak.
     std::optional<double> kickLowEndMs;
 
-    // Each band's rises over the bars that have a kick, as a share of the
-    // band's own, step 0 on the downbeat where the grid says which beat
-    // that is (barKnown), on the grid's first beat where not.
+    /// Each band's rises over the bars that have a kick, as a share of the
+    /// band's own, step 0 on the downbeat where the grid says which beat
+    /// that is (barKnown), on the grid's first beat where not.
     GroovePicture groove{};
+    /// Whether there is a groove picture.
     bool hasGroove = false;
+    /// Whether the grid said which beat is the downbeat.
     bool barKnown = false;
 
-    // Empty where measured. Otherwise why not, and nothing else is set:
-    // "too short" (under MixShortestSeconds or MixFewestBeats), "too long"
-    // (over MixLongestSeconds), "unsupported sample rate", "grid not
-    // usable" (a time that is no number, out of reach, or before the one
-    // before it), "no beat found" (no attack stands out on the grid; a
-    // held chord with a slow swell is still measured),
-    // "grid does not fit" (the attacks far from it, or it half a beat out
-    // by its on-beat ratio or the low end), "finished" (finish() asked
-    // twice, or of a meter moved from).
+    /// Empty where measured. Otherwise why not, and nothing else is set:
+    /// "too short" (under MixShortestSeconds or MixFewestBeats), "too long"
+    /// (over MixLongestSeconds), "unsupported sample rate", "grid not
+    /// usable" (a time that is no number, out of reach, or before the one
+    /// before it), "no beat found" (no attack stands out on the grid; a
+    /// held chord with a slow swell is still measured),
+    /// "grid does not fit" (the attacks far from it, or it half a beat out
+    /// by its on-beat ratio or the low end), "finished" (finish() asked
+    /// twice, or of a meter moved from).
     std::string error;
-    // Whether the grid is on the beat or half a beat out, from the
-    // picture: the geometric mean of MixGridFit::bandOnTheBeat over the
-    // bands 70-150, 150-400 and 400-1500 Hz (those of them there, two at
-    // least; none where fewer). Over 1, on the beat; under
-    // MixOnBeatRatioBelow, half a beat out (gridOffTheBeat()). Kept where
-    // measured, and where refused as "grid does not fit".
+    /// Whether the grid is on the beat or half a beat out, from the
+    /// picture: the geometric mean of MixGridFit::bandOnTheBeat over the
+    /// bands 70-150, 150-400 and 400-1500 Hz (those of them there, two at
+    /// least; none where fewer). Over 1, on the beat; under
+    /// MixOnBeatRatioBelow, half a beat out (gridOffTheBeat()). Kept where
+    /// measured, and where refused as "grid does not fit".
     std::optional<double> gridOnBeatRatio;
-    // Set where measured, and where refused as "grid does not fit".
+    /// Set where measured, and where refused as "grid does not fit".
     MixGridFit gridFit;
+    /// The MixRevision the measures were made under.
     int revision = MixRevision;
 };
 
-// A grid whose on-beat ratio is under this is half a beat out, and is
-// refused as "grid does not fit"; the ratio is kept either way, so a
-// caller may judge it otherwise. Measured on pictures of revision 4 on
-// tracks the bands were not chosen on, by another analysis: on 1,024
-// tracks of five sets (a collection's 573 held back, 240 CD rips, three
-// playlists of 211) whose grids two analysers agree on within 3 ms, none
-// under 0.8, four under 0.9, eleven under 1.0; of the collection's 714
-// held back, the 22 under 0.8 were all tracks whose two analysers' grids
-// lie half a beat apart, and nothing else; on kinds without a kick on
-// every beat (hip-hop, breakbeat, drum and bass, reggae, 2-step, dubstep
-// and EDM halftime, shuffle, jazz swing, trap, footwork: 138 tracks)
-// three under 0.9, two of them with the other grid half a beat away;
-// on the hardest tracks outside the collection (tempo disputes), of 126
-// grids heard as right 3 read under 0.8 (5 under 0.9), of 12 heard as
-// wrong 4. Heard in the collection: every wrong grid (31 recordings, the
-// two cuts of one counted as two) reads 0.83 or lower, every right one
-// (35) 0.95 or higher; among them a grid two analysers agree on that was
-// heard half a beat out (0.83), and three that the kicks' stack would have
-// refused, heard on the beat. So 0.9 would catch every wrong grid heard
-// there, but on other music it would refuse more right ones: the cut
-// stays at 0.8, and the ratio is kept for a later decision. This
-// library's own lab (751 tracks of the collection, their grids taken as
-// right and moved half a beat as wrong; the 32 heard ones apart): none of
-// 719 own grids under 0.8 (0.832 the lowest, the one heard out), 624 of
-// 719 moved caught; of 29 heard recordings, no right grid refused and 27
-// of 29 wrong caught (the bands were chosen on those). Known limits:
-// about 1 in 10 grids half a beat out of this kind still reads 0.8 or
-// more and is measured; grids that move, and grids of another tempo
-// (twice, two thirds), were not tried.
+/// A grid whose on-beat ratio is under this is half a beat out, and is
+/// refused as "grid does not fit"; the ratio is kept either way, so a
+/// caller may judge it otherwise.
+/// \details
+/// Measured on pictures of revision 4 on
+/// tracks the bands were not chosen on, by another analysis: on 1,024
+/// tracks of five sets (a collection's 573 held back, 240 CD rips, three
+/// playlists of 211) whose grids two analysers agree on within 3 ms, none
+/// under 0.8, four under 0.9, eleven under 1.0; of the collection's 714
+/// held back, the 22 under 0.8 were all tracks whose two analysers' grids
+/// lie half a beat apart, and nothing else; on kinds without a kick on
+/// every beat (hip-hop, breakbeat, drum and bass, reggae, 2-step, dubstep
+/// and EDM halftime, shuffle, jazz swing, trap, footwork: 138 tracks)
+/// three under 0.9, two of them with the other grid half a beat away;
+/// on the hardest tracks outside the collection (tempo disputes), of 126
+/// grids heard as right 3 read under 0.8 (5 under 0.9), of 12 heard as
+/// wrong 4. Heard in the collection: every wrong grid (31 recordings, the
+/// two cuts of one counted as two) reads 0.83 or lower, every right one
+/// (35) 0.95 or higher; among them a grid two analysers agree on that was
+/// heard half a beat out (0.83), and three that the kicks' stack would have
+/// refused, heard on the beat. So 0.9 would catch every wrong grid heard
+/// there, but on other music it would refuse more right ones: the cut
+/// stays at 0.8, and the ratio is kept for a later decision. This
+/// library's own lab (751 tracks of the collection, their grids taken as
+/// right and moved half a beat as wrong; the 32 heard ones apart): none of
+/// 719 own grids under 0.8 (0.832 the lowest, the one heard out), 624 of
+/// 719 moved caught; of 29 heard recordings, no right grid refused and 27
+/// of 29 wrong caught (the bands were chosen on those). Known limits:
+/// about 1 in 10 grids half a beat out of this kind still reads 0.8 or
+/// more and is measured; grids that move, and grids of another tempo
+/// (twice, two thirds), were not tried.
 inline constexpr double MixOnBeatRatioBelow = 0.8;
 
-// Whether a result's grid reads half a beat out (gridOnBeatRatio under
-// MixOnBeatRatioBelow); false where there is no ratio.
+/// Whether a result's grid reads half a beat out (gridOnBeatRatio under
+/// MixOnBeatRatioBelow); false where there is no ratio.
 bool gridOffTheBeat(const MixMeasures &m);
 
-// Whether audio at this rate is measured (a caller can ask before it
-// decodes a whole file for "unsupported sample rate").
+/// Whether audio at this rate is measured (a caller can ask before it
+/// decodes a whole file for "unsupported sample rate").
 bool mixSampleRateTaken(int sampleRateHz);
 
-// Measures a track handed over whole. `beats` is its grid, from the
-// first sample, in order; beatInBar 1 to 4 on every beat lets the picture
-// start on the downbeat.
+/// Measures a track handed over whole. `beats` is its grid, from the
+/// first sample, in order; beatInBar 1 to 4 on every beat lets the picture
+/// start on the downbeat.
 MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats);
 
-// The same of audio that comes in pieces: feed() them in order, of any
-// length, then finish(). The result is the one measureMix() makes of the
-// pieces joined, to the last digit. Past `longestSeconds` (a caller may
-// ask for less than MixLongestSeconds; anything else, a number or not,
-// is MixLongestSeconds) nothing more is kept and finish() says "too
-// long". A rate not taken keeps nothing and finish() says so.
+/// The same of audio that comes in pieces: feed() them in order, of any
+/// length, then finish(). The result is the one measureMix() makes of the
+/// pieces joined, to the last digit. Past `longestSeconds` (a caller may
+/// ask for less than MixLongestSeconds; anything else, a number or not,
+/// is MixLongestSeconds) nothing more is kept and finish() says "too
+/// long". A rate not taken keeps nothing and finish() says so.
 class MixMeter
 {
 public:
+    /// The mix meter for audio at `sampleRateHz`, keeping at most
+    /// `longestSeconds` of it.
     explicit MixMeter(int sampleRateHz, double longestSeconds = MixLongestSeconds);
+    /// Destroys the meter.
     ~MixMeter();
+    /// Moves the meter; the one moved from is spent.
     MixMeter(MixMeter &&) noexcept;
+    /// Moves the meter; the one moved from is spent.
     MixMeter &operator=(MixMeter &&) noexcept;
 
-    // Ignored after finish(), and by a meter moved from.
+    /// Ignored after finish(), and by a meter moved from.
     void feed(std::span<const float> samples);
-    // The measures of everything fed on this grid; the meter is spent
-    // after it.
+    /// The measures of everything fed on this grid; the meter is spent
+    /// after it.
     MixMeasures finish(std::span<const Beat> beats);
 
 private:
@@ -294,70 +327,76 @@ private:
     std::unique_ptr<State> m_state;
 };
 
-// A track with under this share of its lowest band's rises away from the
-// kicks has no bass there, and its low end is compared with nothing (a
-// guess; a kick alone leaves residues of about 0.05).
+/// A track with under this share of its lowest band's rises away from the
+/// kicks has no bass there, and its low end is compared with nothing (a
+/// guess; a kick alone leaves residues of about 0.05).
 inline constexpr double MixNoBassBelow = 0.15;
-// A track whose upper bands (either of the two) have under this share of
-// their rises on the steps swing compares (all but the kick's click) has
-// no swing of its own to compare: what is there is the click's smear. On
-// the lab's 751 tracks the lower band's share was 0.28 at the lowest (1 %
-// 0.37, median 0.62), so none of their 4,489 pairs is under it; kicks
-// and bass alone leave under 0.001.
+/// A track whose upper bands (either of the two) have under this share of
+/// their rises on the steps swing compares (all but the kick's click) has
+/// no swing of its own to compare: what is there is the click's smear. On
+/// the lab's 751 tracks the lower band's share was 0.28 at the lowest (1 %
+/// 0.37, median 0.62), so none of their 4,489 pairs is under it; kicks
+/// and bass alone leave under 0.001.
 inline constexpr double MixNoSwingBelow = 0.2;
 
+/// How well two grooves fit, as grooveFit() scores them.
 struct GrooveFit
 {
-    // Whether there was anything to compare: false, and every value 0,
-    // where either picture is empty (a refused or silent result).
+    /// Whether there was anything to compare: false, and every value 0,
+    /// where either picture is empty (a refused or silent result).
     bool compared = false;
-    // Whether both tracks have swing of their own to compare (each upper
-    // band's share on the swing's steps MixNoSwingBelow at least): where
-    // not, there is no score (0, and swing and the low end are not
-    // compared either), and a caller orders the pair with those it could
-    // not score.
+    /// Whether both tracks have swing of their own to compare (each upper
+    /// band's share on the swing's steps MixNoSwingBelow at least): where
+    /// not, there is no score (0, and swing and the low end are not
+    /// compared either), and a caller orders the pair with those it could
+    /// not score.
     bool swingCompared = false;
+    /// The first track's share of its upper bands' rises on the swing's
+    /// steps (the lesser of the two bands).
     double upperA = 0.0;
+    /// The second track's, as `upperA`.
     double upperB = 0.0;
-    // swing less (minus) the low end's correlation: -2 to 2; -1 to 1,
-    // the swing alone, where the low end was not compared.
+    /// swing less (minus) the low end's correlation: -2 to 2; -1 to 1,
+    /// the swing alone, where the low end was not compared.
     double score = 0.0;
-    // The mean correlation of the two upper bands' pictures, without the
-    // step before each beat, the beat and the one after (the kick's
-    // click).
+    /// The mean correlation of the two upper bands' pictures, without the
+    /// step before each beat, the beat and the one after (the kick's
+    /// click).
     double swing = 0.0;
-    // The lowest band's correlation away from the kicks, negated: 1 where
-    // one's bass is exactly where the other's is not, 0 where they have
-    // nothing to do with each other. 0 where it was not compared.
+    /// The lowest band's correlation away from the kicks, negated: 1 where
+    /// one's bass is exactly where the other's is not, 0 where they have
+    /// nothing to do with each other. 0 where it was not compared.
     double lowApart = 0.0;
-    // Each track's share of its lowest band away from the kicks, and
-    // whether both have bass enough there to compare: where not, the
-    // score is the swing alone.
+    /// Each track's share of its lowest band away from the kicks, and
+    /// whether both have bass enough there to compare: where not, the
+    /// score is the swing alone.
     double bassA = 0.0;
+    /// The second track's, as `bassA`.
     double bassB = 0.0;
+    /// Whether both tracks have bass enough away from the kicks to compare.
     bool lowCompared = false;
 };
 
-// The last step of a beat a track's kick rises to in the lowest band, at
-// its own tempo: kickLowEndMs in steps of beatMs / 24, two at least;
-// the latest, eleven, where it is unknown (none, no number, or before the
-// attack).
+/// The last step of a beat a track's kick rises to in the lowest band, at
+/// its own tempo: kickLowEndMs in steps of beatMs / 24, two at least;
+/// the latest, eleven, where it is unknown (none, no number, or before the
+/// attack).
 int kickLastStep(const MixMeasures &m);
 
-// How well two grooves fit: the best of the four ways one bar can lie
-// over the other, whether or not the pictures know their downbeat, so
-// that every pair is scored alike. The lowest band is compared without
-// the step before each beat and the steps to `lastKickStep` (held to 2
-// to 11), each row centered and scaled over the steps kept.
+/// How well two grooves fit: the best of the four ways one bar can lie
+/// over the other, whether or not the pictures know their downbeat, so
+/// that every pair is scored alike. The lowest band is compared without
+/// the step before each beat and the steps to `lastKickStep` (held to 2
+/// to 11), each row centered and scaled over the steps kept.
 GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKickStep);
-// The same, leaving out the wider of the two tracks' kicks.
+/// The same, leaving out the wider of the two tracks' kicks.
 GrooveFit grooveFit(const MixMeasures &a, const MixMeasures &b);
 
-// A track's share of its lowest band's rises away from its own kicks:
-// near 0 where its low end is its kicks alone.
+/// A track's share of its lowest band's rises away from its own kicks:
+/// near 0 where its low end is its kicks alone.
 double lowAwayFromTheKicks(const MixMeasures &m);
 
-// Both kicks steady and their lags at most `toleranceMs` apart.
+/// Both kicks steady and their lags at most `toleranceMs` apart.
 bool kicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs);
 
 }  // namespace musicanalyze
