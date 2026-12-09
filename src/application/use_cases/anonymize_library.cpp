@@ -481,6 +481,17 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // describing the problem afterwards would leave a leaking export on
     // disk with a manifest inside it saying otherwise, which is exactly
     // the thing to avoid.
+    // A failed library's staging folder that could not be removed is
+    // checked FIRST, before anything below: it still holds raw,
+    // never-scrubbed copies, so no zip may be written at all (#298), and
+    // running the verifier would only add the misleading "this export
+    // still held real data" message after an ordinary copy error -- the
+    // copy failure and the left-behind folder are what gets reported.
+    if (failedStagingLeftBehind) {
+        infrastructure::removeTreeDeepestFirst(outputPath);
+        return summary;
+    }
+
     // A file the anonymizer meant to remove and could not is the same
     // situation as a failed verification, and is refused the same way:
     // the tree goes, and no zip is written. The verifier below catches
@@ -497,13 +508,6 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     if (!verification.ok) {
         summary.verificationFailed = true;
         summary.verificationReport = verification.describe();
-        infrastructure::removeTreeDeepestFirst(outputPath);
-        return summary;
-    }
-
-    // A failed library's staging folder that could not be removed still
-    // holds raw, never-scrubbed copies: write no zip at all (#298).
-    if (failedStagingLeftBehind) {
         infrastructure::removeTreeDeepestFirst(outputPath);
         return summary;
     }

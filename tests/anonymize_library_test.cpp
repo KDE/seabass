@@ -428,26 +428,77 @@ int main()
         fs::path outDir = root / "out_ext_only";
         AnonymizeLibrary useCase;
         AnonymizationOptions options;
-        auto summary = useCase.execute(seabass::pathToUtf8(extOnlySource), std::nullopt, seabass::pathToUtf8(outDir), options);
+        // The working Engine catalog runs alongside the failing rekordbox
+        // one, so a zip is written at all and the check below is not
+        // vacuous.
+        auto summary = useCase.execute(seabass::pathToUtf8(extOnlySource), seabass::pathToUtf8(engineSource),
+                                        seabass::pathToUtf8(outDir), options);
 
         // The failure is still reported.
         assert(!summary.succeeded());
         assert(summary.rekordboxAttempted);
         assert(!summary.rekordboxError.empty());
+        assert(summary.engineError.empty());
+        assert(summary.engineTracksAnonymized == 1);  // the working catalog still completed
         // And the misleading second message does not follow it: with the
         // raw copies gone before the verifier runs, there is nothing for
         // it to refuse as "still held real data".
         assert(!summary.verificationFailed);
 
-        // The zip, if one is written at all, holds nothing of the failed
-        // library.
-        if (fs::exists(summary.outputZipPath)) {
-            fs::path extracted = root / "out_ext_only_extracted";
-            extractZip(summary.outputZipPath, extracted);
-            assert(!fs::exists(extracted / "rekordbox")
-                   && "a failed library's never-scrubbed copies must not be in the zip");
-        }
+        // The zip exists (the Engine library succeeded) and holds
+        // nothing of the failed rekordbox library.
+        assert(!summary.outputZipPath.empty());
+        assert(fs::exists(summary.outputZipPath) && "the successful library still produces a zip");
+        fs::path extracted = root / "out_ext_only_extracted";
+        extractZip(summary.outputZipPath, extracted);
+        assert(!fs::exists(extracted / "rekordbox")
+               && "a failed library's never-scrubbed copies must not be in the zip");
+        assert(fs::exists(extracted / "engine") && "the zip really was read back");
         std::cout << "case 4 (a failed library's raw staging copies are not in the zip, and the failure is reported) OK\n";
+    }
+
+    // The Engine side of the same failure (#298): anonymizeEngineLibrary
+    // copies Database2 into its staging folder first and scrubs it later.
+    // A source whose Database2 holds only an OverviewData subfolder (kept
+    // as derived numbers, no text, so the verifier's byte sweep waves it
+    // through) but no m.db fails after that copy, with "no Engine Library
+    // found". Without the staging removal, the raw OverviewData copy
+    // would land in the zip.
+    {
+        const fs::path brokenEngineSource = root / "broken_engine_source";
+        // Bytes 0x80..0xFF only: no ASCII letters at all, so the byte
+        // sweep sees no prose in it.
+        std::string rgbBytes(512, '\0');
+        for (size_t i = 0; i < rgbBytes.size(); ++i) {
+            rgbBytes[i] = static_cast<char>(0x80 + (i % 128));
+        }
+        writeFile(brokenEngineSource / "Database2" / "OverviewData" / "0001.rgb", rgbBytes);
+
+        fs::path outDir = root / "out_broken_engine";
+        AnonymizeLibrary useCase;
+        AnonymizationOptions options;
+        // The working rekordbox catalog runs alongside, so a zip is
+        // written and the check below is not vacuous.
+        auto summary = useCase.execute(seabass::pathToUtf8(rekordboxSource), seabass::pathToUtf8(brokenEngineSource),
+                                        seabass::pathToUtf8(outDir), options);
+
+        // The failure is still reported.
+        assert(!summary.succeeded());
+        assert(summary.engineAttempted);
+        assert(!summary.engineError.empty());
+        assert(summary.rekordboxError.empty());
+        assert(!summary.verificationFailed);
+
+        // The zip exists (the rekordbox library succeeded) and holds
+        // nothing of the failed Engine library.
+        assert(!summary.outputZipPath.empty());
+        assert(fs::exists(summary.outputZipPath) && "the successful library still produces a zip");
+        fs::path extracted = root / "out_broken_engine_extracted";
+        extractZip(summary.outputZipPath, extracted);
+        assert(!fs::exists(extracted / "engine")
+               && "a failed Engine library's never-scrubbed copies must not be in the zip");
+        assert(fs::exists(extracted / "rekordbox") && "the zip really was read back");
+        std::cout << "case 5 (a failed Engine library's raw staging copies are not in the zip, and the failure is reported) OK\n";
     }
 
     // A file that could not be removed is a failed export, on its own.
