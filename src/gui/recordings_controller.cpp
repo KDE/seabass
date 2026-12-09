@@ -99,6 +99,19 @@ QVariantMap RecordingListModel::rowOf(const application::Recording &row, const H
     return out;
 }
 
+QVariantMap RecordingListModel::get(int row) const
+{
+    QVariantMap map;
+    if (row < 0 || row >= rowCount()) {
+        return map;
+    }
+    const QHash<int, QByteArray> names = roleNames();
+    for (auto it = names.constBegin(); it != names.constEnd(); ++it) {
+        map.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
+    }
+    return map;
+}
+
 bool RecordingListModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
     if (role != IncludedRole || !index.isValid() || index.row() < 0 || index.row() >= rowCount()) {

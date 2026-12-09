@@ -51,6 +51,9 @@ Page {
     // A recording to show: scrolled to and marked once listed (Browse's
     // "Show on the Recordings page"); "" for none.
     property string markedPath: ""
+    // Counts the rows the list has made, for the tests: a Tab walk must
+    // not make rows only to look at them (#268).
+    property int delegatesMade: 0
 
     readonly property bool keepOffered: root.keepEnabled && keepForm.available
     readonly property int keepRevision: root.keepController !== null ? root.keepController.revision : 0
@@ -358,18 +361,42 @@ Page {
             clip: true
             model: root.controller.recordings
             spacing: Theme.tightSpacing
-            // Which rows can take the keyboard, from the model: while a
-            // scan runs, the tick and Play buttons are disabled, but a
-            // row's Save as FLAC button can stay enabled, so those rows
-            // are still reached rather than passed over as a whole. While
-            // a recording is being saved, though, every button of every
-            // row is disabled, so no row can take the keyboard at all.
-            rowUsable: (index) => (!root.controller.busy || root.keepEnabled) && !root.controller.working
+            // Which rows can take the keyboard, from the model, following
+            // each button's own conditions: while a scan runs, the tick
+            // and Play buttons are disabled, but a row's Save as FLAC
+            // button can stay enabled, so those rows are still reached
+            // rather than passed over as a whole. While a delete runs,
+            // every button of every row is disabled but a kept
+            // recording's Show in Folder, so exactly the kept rows can
+            // take the keyboard.
+            rowUsable: (index) => {
+                if (!root.controller.busy) {
+                    return true;
+                }
+                const row = root.controller.recordings.get(index);
+                if (!row) {
+                    return false;
+                }
+                const outcome = root.keepController !== null && row.path.length > 0
+                    ? root.keepController.outcomeFor(root.stickRoot, row.path) : null;
+                const keptState = outcome?.state ?? "";
+                // Show in Folder has no enabled condition: a kept row
+                // stays usable while a delete runs.
+                if (keptState === "kept") {
+                    return true;
+                }
+                // Save as FLAC, with its own conditions: offered, and
+                // enabled while no delete runs and this row's own save is
+                // not in progress.
+                return root.keepEnabled && keepForm.offers(row.path, row.holdsNoAudio)
+                    && !root.working && keptState !== "queued" && keptState !== "running";
+            }
             ScrollBar.vertical: BigScrollBar {}
 
             delegate: ItemDelegate {
                 id: row
                 objectName: "recordingRow" + row.index
+                Component.onCompleted: root.delegatesMade++
                 width: ListView.view.width
                 hoverEnabled: false
                 leftPadding: 0

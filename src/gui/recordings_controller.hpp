@@ -89,6 +89,9 @@ public:
     // for the Save as FLAC form too.
     static QVariant valueOf(const application::Recording &row, const HeaderState &state, int role);
     static QVariantMap rowOf(const application::Recording &row, const HeaderState &state);
+    // The row as a map of its role names to values, so QML can read a row
+    // without making its delegate (TabListView's rowUsable does).
+    Q_INVOKABLE QVariantMap get(int row) const;
     void setAllIncluded(bool included);
     std::vector<std::string> includedPaths() const;
     int includedCount() const;

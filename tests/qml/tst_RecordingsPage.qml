@@ -1574,6 +1574,21 @@ TestCase {
         Button { objectName: "belowListButton"; text: "Below the list" }
     }
 
+    // How many rows the page's list has made, read only once the count
+    // has stopped changing over several frames: the ListView makes
+    // delegates on its own while it lays out, without any key press.
+    function settledDelegateCount(page) {
+        let prev = -1;
+        let stable = 0;
+        tryVerify(() => {
+            const c = page.delegatesMade;
+            stable = (c === prev) ? stable + 1 : 0;
+            prev = c;
+            return stable >= 3;
+        }, 8000, "the delegate count settled at " + page.delegatesMade);
+        return page.delegatesMade;
+    }
+
     // Tab and Shift+Tab reach every row of a list longer than the page,
     // in order, with the focused control checked after every key press
     // and fully in view, and at either end the focus leaves the list
@@ -1644,12 +1659,11 @@ TestCase {
         TabWalk.enterFromBelow(testCase, list, below, () => lastBox());
     }
 
-    // While a recording is being saved as FLAC, every control of every
-    // row is disabled (the Save as FLAC buttons wait for the save), so
-    // Tab from the one control that stays usable, a kept recording's
-    // Show in Folder, passes over the whole list in the model: it makes
-    // no row only to look at it, and the focus goes past the list (#268).
-    function test_tabPassesOverTheWholeListWhileASaveRuns() {
+    // While a delete runs, every control of every row is disabled but a
+    // kept recording's Show in Folder, so Tab from the one control that
+    // stays usable passes over the whole list in the model: it makes no
+    // row only to look at it, and the focus goes past the list (#268).
+    function test_tabPassesOverTheWholeListWhileADeleteRuns() {
         const kept = {state: "kept", wavPath: "/media/u/TESTSTICK/Sessions/Session-0.wav",
                       recording: "Session-0.wav", fileName: "DJ Kelp - Late Set.flac",
                       folder: "/home/dj/Music/Own Recordings",
@@ -1684,21 +1698,60 @@ TestCase {
         // The list makes delegates on its own while it lays out, without
         // any key press, so the baseline is the count only once it has
         // settled over several frames.
-        let prev = -1;
-        let stable = 0;
-        tryVerify(() => {
-            const c = list.contentItem.children.length;
-            stable = (c === prev) ? stable + 1 : 0;
-            prev = c;
-            return stable >= 3;
-        }, 8000, "the delegate count settled at " + list.contentItem.children.length);
-        const made0 = list.contentItem.children.length;
+        const made0 = settledDelegateCount(page);
         const y0 = list.contentY;
         TabWalk.press(testCase, 1);
         const f = TabWalk.focused(list);
         verify(f !== null && !TabWalk.inside(list, f), "Tab from the only usable control leaves the list, not "
                + TabWalk.name(f));
         compare(list.contentY, y0, "the list did not scroll");
-        compare(list.contentItem.children.length, made0, "no delegate was made only to be looked at");
+        compare(settledDelegateCount(page), made0, "no delegate was made only to be looked at");
+    }
+
+    // While a delete runs, a kept recording's Show in Folder has no
+    // enabled condition and stays usable, so Tab from one kept row's
+    // Show in Folder lands on the next kept row's, not on the cancel
+    // button outside the list (#268).
+    function test_tabFromAKeptRowReachesTheNextKeptRowWhileADeleteRuns() {
+        const kept = (n) => ({state: "kept", wavPath: "/media/u/TESTSTICK/Sessions/Session-" + n + ".wav",
+                              recording: "Session-" + n + ".wav", fileName: "DJ Kelp - Set " + n + ".flac",
+                              folder: "/home/dj/Music/Own Recordings",
+                              flacPath: "/home/dj/Music/Own Recordings/DJ Kelp - Set " + n + ".flac",
+                              leftBehind: "", message: ""});
+        const page = makePage((controller) => {
+            for (let i = 0; i < 60; ++i) {
+                controller.recordings.append({path: "/media/u/TESTSTICK/Sessions/Session-" + i + ".wav",
+                                              fileName: "Session-" + i + ".wav", folderName: "Sessions",
+                                              source: "engine", sizeBytes: 1000000 + i,
+                                              modified: new Date(2026, 4, 7, 20, 6), durationSeconds: 60,
+                                              included: true, unfinished: false, heldSeconds: -1,
+                                              declaredSeconds: -1, declaredUnusable: false,
+                                              missingBytes: -1, holdsNoAudio: false});
+            }
+            controller.recount();
+            controller.working = true;
+        }, (keep) => {
+            keep.outcomes = {"/media/u/TESTSTICK/Sessions/Session-0.wav": kept(0),
+                             "/media/u/TESTSTICK/Sessions/Session-30.wav": kept(30)};
+            keep.revision++;
+        }, true);
+        const list = findChild(page, "recordingsList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
+        const showKept0 = findChild(list.itemAtIndex(0), "showKeptButton");
+        verify(showKept0 !== null && showKept0.visible && showKept0.enabled,
+               "row 0's Show in Folder is usable while the delete runs");
+        showKept0.forceActiveFocus(Qt.OtherFocusReason);
+        waitForRendering(page);
+        tryVerify(() => !isPolishScheduled(page.Window.window), 2000, "the page is laid out");
+        wait(0);
+        TabWalk.press(testCase, 1);
+        const f = TabWalk.focused(list);
+        const row30 = list.itemAtIndex(30);
+        const want = row30 ? findChild(row30, "showKeptButton") : null;
+        verify(want !== null && f === want, "Tab from row 0's Show in Folder lands on row 30's Show in Folder, not "
+               + TabWalk.name(f));
+        verify(TabWalk.inView(list, want), "row 30's Show in Folder is fully in view above the bottom margin");
     }
 }
