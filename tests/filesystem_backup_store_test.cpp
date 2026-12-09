@@ -1194,6 +1194,76 @@ int main()
         std::cout << "case: a restore that loses the stick mid-removal fails and stays on offer OK\n";
     }
 
+    // The look that tells a pulled stick from a real removal is the
+    // library folder, not the file's own folder: a save that created a new
+    // ANLZ folder, which an earlier exact restore removed again, must not
+    // make every later Undo of its record fail with "the stick was taken
+    // out" and stay on offer for ever. The file is gone with its folder,
+    // the library folder is there, so the restore succeeds and counts the
+    // file as removed.
+    {
+        fs::path stick = root / "own-folder-gone";
+        fs::path library = stick / "PIONEER";
+        fs::path kept = library / "rekordbox" / "export.pdb";
+        fs::path createdFolder = library / "USBANLZ" / "new-folder";
+        fs::path created = createdFolder / "track.DAT";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(kept, "before");
+        auto record = store.backup({pathToUtf8(kept)}, "sync");
+        store.recordAbsent(record.id, {pathToUtf8(created)});
+        writeFile(kept, "after");
+        writeFile(created, "made by the save");
+        // An earlier restore removed the folder the save created, file and
+        // all; the library folder stays.
+        fs::remove_all(createdFolder);
+        assert(store.restore(record.id)
+               && "a file gone with its own folder on a stick that is there counts as removed");
+        assert(readFile(kept) == "before" && "the file to put back was put back");
+        assert(!fs::exists(created) && "the file the save created is gone");
+        std::cout << "case: a file gone with its own folder while the library folder stays counts as removed OK\n";
+    }
+
+    // The check after the removal: the library folder is taken away in the
+    // gap between the look that finds the file the save created and the
+    // removeEntry() that removes it. removeEntry() then answers "gone" for
+    // a file that is still on the stick, and only the look at the library
+    // folder after the removal catches it (#297). The hook fires in that
+    // gap.
+    {
+        fs::path stick = root / "pulled-in-the-gap";
+        fs::path library = stick / "PIONEER" / "rekordbox";
+        fs::path kept = library / "export.pdb";
+        fs::path created = library / "made-by-the-save.pdb";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(kept, "before");
+        auto record = store.backup({pathToUtf8(kept)}, "sync");
+        store.recordAbsent(record.id, {pathToUtf8(created)});
+        writeFile(kept, "after");
+        writeFile(created, "made by the save");
+
+        const fs::path away = root / "pulled-in-the-gap-away" / "PIONEER";
+        fs::create_directories(away.parent_path());
+        FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
+            if (target == pathToUtf8(created)) {
+                fs::rename(stick / "PIONEER", away);
+            }
+        });
+        assert(!store.restore(record.id) && "a removal after the library folder went does not count");
+        assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos
+               && "the reason says the stick was taken out");
+        FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
+        assert(fs::exists(away / "rekordbox" / "made-by-the-save.pdb")
+               && "the file the save created is still there, in the moved-away folder");
+        assert(store.isRestorable(record.id) && "the record stays on offer");
+
+        // The stick is back: a second restore removes the file.
+        fs::rename(away, stick / "PIONEER");
+        assert(store.restore(record.id));
+        assert(readFile(kept) == "before");
+        assert(!fs::exists(created) && "the second restore removed the file");
+        std::cout << "case: a restore that loses the library folder between the look and the removal fails OK\n";
+    }
+
     // The same for a sidecar beside a restored database: a stick pulled
     // mid-removal leaves the -wal on it, and its frames would be replayed
     // over the restored file on the next open (#297).

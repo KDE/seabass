@@ -183,12 +183,19 @@ public:
     // default) does nothing.
     static void setBeforeRestoreMoveForTesting(
         std::function<void(const std::string &recordDir, std::size_t index)> hook);
-    // Test seam: called in restore() just before each file it removes (a
-    // sidecar beside a restored database, a file the backed-up save
-    // created), with the path about to be removed. A test moves the
+    // Test seam: called just before each removal -- in restoreUnguarded()
+    // before it looks at a file the backed-up save created, and in
+    // restoreFromArchive() before it removes a sidecar beside a restored
+    // database -- with the path about to be removed. A test moves the
     // library folder away there, as a pulled stick would. Empty (the
     // default) does nothing.
     static void setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook);
+    // Test seam: called in restoreUnguarded() between the look that finds
+    // the file the backed-up save created still there and the removeEntry()
+    // that removes it, with the path about to be removed. A test moves the
+    // library folder away in that gap, as a pull landing there would.
+    // Empty (the default) does nothing.
+    static void setBeforeRemoveEntryForTesting(std::function<void(const std::string &target)> hook);
     // The space a restore(id) needs on the stick (nullopt when its archive
     // cannot be opened), as an upper bound of
     // its peak: the copy of what is there now (the pre-restore record,
