@@ -18,14 +18,23 @@
 #include <stdexcept>
 #include <thread>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+
+#include <djinterop/djinterop.hpp>
 
 #include "application/phased_progress.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
+#include "application/use_cases/open_stick_backup.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_writer.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
 #include "empty_library_fixture.hpp"
 #include "mp3_fixture.hpp"
 #include "scratch_path.hpp"
@@ -43,6 +52,73 @@ std::vector<seabass::domain::Track> oneTrack(const std::string &sourceId)
     seabass::domain::Track t;
     t.sourceId = sourceId;
     return {t};
+}
+
+bool near(double a, double b)
+{
+    return std::fabs(a - b) < 0.001;
+}
+
+// A minimal native FLAC file: "fLaC", one STREAMINFO metadata block (the
+// last one) declaring `rate` Hz and a minute of audio, and no audio
+// frames. Enough for any header read; the sample rate lives in the
+// block's first packed field, the length in its last.
+std::string flacBytesAt(int rate)
+{
+    constexpr std::uint64_t totalSamples = 2880000;  // one minute at 48 kHz
+    std::string out = "fLaC";
+    out.push_back(static_cast<char>(0x80));  // last block, type 0 (STREAMINFO)
+    out.push_back(static_cast<char>(0));
+    out.push_back(static_cast<char>(0));
+    out.push_back(static_cast<char>(34));
+    out.append("\x10\x00\x10\x00", 4);  // min/max block size 4096
+    out.append(6, '\0');                // min/max frame size unknown
+    const std::uint64_t packed = (static_cast<std::uint64_t>(rate) << 44)  // 20 bits: the rate
+        | (1ULL << 41)                                                     // 3 bits: channels - 1 (stereo)
+        | (15ULL << 36)                                                    // 5 bits: bits per sample - 1 (16)
+        | totalSamples;                                                    // 36 bits: the length
+    for (int i = 7; i >= 0; --i) {
+        out.push_back(static_cast<char>((packed >> (8 * i)) & 0xff));
+    }
+    out.append(16, '\0');  // the MD5 of the samples
+    return out;
+}
+
+// A full stick backup of `stickRoot`, stored uncompressed the way a full
+// backup stores a stick's files: every file under its root-relative name,
+// plus the manifest.
+void writeFullBackupOf(const std::filesystem::path &archivePath, const std::filesystem::path &stickRoot)
+{
+    namespace fs = std::filesystem;
+    namespace stick_backup = seabass::infrastructure::stick_backup;
+    using stick_backup::BackupManifest;
+    using stick_backup::Compression;
+    using stick_backup::ManifestEntryName;
+    using stick_backup::PosixArchiveFile;
+    using stick_backup::Zip64Writer;
+
+    PosixArchiveFile file(archivePath, PosixArchiveFile::OpenMode::ReadWrite);
+    Zip64Writer writer(file, {});
+    for (const auto &entry : fs::recursive_directory_iterator(stickRoot)) {
+        const std::string name = seabass::pathToGenericUtf8(fs::relative(entry.path(), stickRoot));
+        if (entry.is_directory()) {
+            writer.addDirectory(name + "/", 1);
+            continue;
+        }
+        std::ifstream in(entry.path(), std::ios::binary);
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        const std::string content = buffer.str();
+        Zip64Writer::EntrySink sink = writer.beginFile(name, 1, Compression::Store);
+        sink.write(stick_backup::zip::bytesOf(std::string_view(content)));
+        sink.finish();
+    }
+    BackupManifest manifest;
+    manifest.stickIdentifier = "uuid-rate-test";
+    manifest.stickLabel = "RATESTICK";
+    manifest.status = stick_backup::BackupStatus::Complete;
+    manifest.createdAtUnix = 1'757'000'000;
+    writer.finish(manifest.serialize(), std::string(ManifestEntryName), 1);
 }
 
 
@@ -1255,6 +1331,93 @@ void engineSampleRateCases(const std::filesystem::path &fixture)
 }
 #endif
 
+// Browsing a full stick backup (#258): an Engine row with cues but no
+// recorded sample rate (a track the player has not analysed yet) is placed
+// at the reader's 44.1 kHz guess when its audio file cannot be probed, and
+// a browsed backup's audio is no file on disk -- only in the archive. The
+// Cues stage now reads the rate from the file's first bytes out of the
+// archive. Two rows made here, each with one cue at sample 2,880,000:
+// 60,000 ms at the files' 48 kHz, 65,306.8 ms at the 44.1 kHz guess.
+void browsedBackupSampleRateCase()
+{
+    namespace fs = std::filesystem;
+    seabass::domain::MatchingPolicy::setCorrectMp3CueTiming(false);
+    struct Restore
+    {
+        ~Restore() { seabass::domain::MatchingPolicy::reset(); }
+    } restore;
+    using seabass::domain::Track;
+
+    const fs::path scratch = seabass::testing::scratchRoot() / "library_catalog_cache_test_browsed_rates";
+    fs::remove_all(scratch);
+    const fs::path stick = scratch / "rate-stick";
+    fs::create_directories(stick / "Contents");
+    const fs::path engine = stick / "Engine Library";
+    {
+        auto db = djinterop::engine::create_database(seabass::pathToUtf8(engine));
+        djinterop::track_snapshot mp3Row;
+        mp3Row.title = "mp3row";
+        mp3Row.relative_path = "../Contents/unanalysed.mp3";
+        std::vector<std::optional<djinterop::hot_cue>> cues(8);
+        cues[0] = djinterop::hot_cue{"", 2880000.0, djinterop::pad_color{}};
+        mp3Row.hot_cues = cues;
+        db.create_track(mp3Row);
+
+        djinterop::track_snapshot flacRow;
+        flacRow.title = "flacrow";
+        flacRow.relative_path = "../Contents/unanalysed.flac";
+        flacRow.main_cue = 2880000.0;
+        db.create_track(flacRow);
+    }
+    seabass::test_fixture::mp3::writeMp3(stick / "Contents" / "unanalysed.mp3", 10, true, 48000);
+    {
+        std::ofstream out(stick / "Contents" / "unanalysed.flac", std::ios::binary);
+        out << flacBytesAt(48000);
+    }
+
+    // The same library through a full stick backup: the catalog is
+    // extracted, the audio stays in the archive.
+    const fs::path archive = scratch / "rate-stick.zip";
+    writeFullBackupOf(archive, stick);
+    const fs::path browsed = scratch / "browsed";
+    const auto opened = seabass::application::OpenStickBackup::execute(archive, browsed);
+    assert(opened.error.empty());
+    assert(!fs::exists(browsed / "Contents" / "unanalysed.mp3") && "the audio is not extracted");
+
+    const auto cueOf = [](const std::vector<Track> &tracks, const std::string &title) {
+        const auto it = std::find_if(tracks.begin(), tracks.end(),
+                                     [&](const Track &t) { return t.title == title; });
+        assert(it != tracks.end() && !it->cues.empty());
+        return it->cues.front().positionMs;
+    };
+    constexpr double at48k = 2880000.0 / 48000.0 * 1000.0;    // 60000 ms
+    constexpr double atGuess = 2880000.0 / 44100.0 * 1000.0;  // 65306.8 ms
+    {
+        LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(),
+                                  LibraryCatalogCache::realMtimeForTesting());
+        const auto onStick = cache.tracksFor("engine", seabass::pathToUtf8(engine), Detail::Cues);
+        assert(near(cueOf(onStick, "mp3row"), at48k) && "on the stick, the file answers 48 kHz");
+        assert(near(cueOf(onStick, "flacrow"), at48k));
+    }
+    {
+        LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(),
+                                  LibraryCatalogCache::realMtimeForTesting());
+        const auto inBackup =
+            cache.tracksFor("engine", seabass::pathToUtf8(browsed / "Engine Library"), Detail::Cues);
+        std::cout << "  browsed backup: the mp3 row reads " << cueOf(inBackup, "mp3row") << " ms, the flac row "
+                  << cueOf(inBackup, "flacrow") << " ms (48 kHz: " << at48k << ", the 44.1 kHz guess: " << atGuess
+                  << ")" << std::endl;
+        assert(near(cueOf(inBackup, "mp3row"), at48k)
+               && "the archive's MP3 says 48 kHz, not the 44.1 kHz guess");
+        assert(near(cueOf(inBackup, "flacrow"), at48k)
+               && "the archive's FLAC says 48 kHz, not the 44.1 kHz guess");
+        assert(std::fabs(cueOf(inBackup, "mp3row") - atGuess) > 1000.0);
+        assert(std::fabs(cueOf(inBackup, "flacrow") - atGuess) > 1000.0);
+    }
+    fs::remove_all(scratch);
+    std::cout << "case 8b (a browsed backup's unanalysed rows read their file's rate out of the archive) OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1605,6 +1768,7 @@ int main(int argc, char **argv)
 
     stagedCases();
     rememberedCountCases();
+    browsedBackupSampleRateCase();
     if (argc > 1) {
         analysisFileFreshnessCases(seabass::pathFromUtf8(argv[1]));
         plannedUnitsMatchThePassesCases(seabass::pathFromUtf8(argv[1]));

@@ -3190,7 +3190,9 @@ add_executable(library_catalog_cache_test
     tests/library_catalog_cache_test.cpp
 )
 target_include_directories(library_catalog_cache_test PRIVATE src)
-target_link_libraries(library_catalog_cache_test PRIVATE seabass_core Threads::Threads)
+# DjInterop + SQLite: the browsed-backup case makes its own Engine library
+# (a row with a cue and no recorded sample rate).
+target_link_libraries(library_catalog_cache_test PRIVATE seabass_core Threads::Threads DjInterop SQLite::SQLite3)
 # The real metadata probe, so the Engine Cues stage has files to ask for
 # their sample rate; without TagLib that case cannot run.
 if(TARGET seabass_taglib)

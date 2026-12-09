@@ -27,6 +27,7 @@
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/zip64_writer.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
+#include "mp3_fixture.hpp"
 
 using seabass::domain::MatchingPolicy;
 using seabass::domain::Mp3LeadIn;
@@ -284,6 +285,164 @@ int main(int argc, char **argv)
         fs::remove_all(scratch);
     }
 #endif
+
+    // sampleRateOfTrack() (#258): the file's own rate from its first
+    // bytes, on disk and, for a browsed backup's audio, out of the
+    // archive. MP3 (the first frame's header), FLAC (STREAMINFO, also
+    // behind an ID3v2 tag), WAV (the fmt chunk), AIFF (COMM's 80-bit
+    // rate); nothing for a file that is none of those or missing.
+    {
+        namespace fs = std::filesystem;
+        namespace local = seabass::infrastructure::local;
+        using seabass::infrastructure::audio::sampleRateOfTrack;
+        using seabass::infrastructure::stick_backup::Compression;
+        using seabass::infrastructure::stick_backup::PosixArchiveFile;
+        using seabass::infrastructure::stick_backup::Zip64Writer;
+        using seabass::infrastructure::stick_backup::zip::bytesOf;
+
+        const fs::path scratch = seabass::testing::scratchRoot() / "playback-timeline-rate-test";
+        fs::remove_all(scratch);
+        fs::create_directories(scratch / "disk" / "Contents");
+        fs::create_directories(scratch / "cache" / "Contents");
+
+        // An MP3 at each rate, built frame by frame.
+        seabass::test_fixture::mp3::writeMp3(scratch / "disk" / "Contents" / "a48.mp3", 10, true, 48000);
+        seabass::test_fixture::mp3::writeMp3(scratch / "disk" / "Contents" / "a44.mp3", 10, true, 44100);
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "a48.mp3")) == 48000);
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "a44.mp3")) == 44100);
+
+        // FLAC: STREAMINFO's packed field, plain and behind an ID3v2 tag.
+        const auto flac = [](int rate, bool withId3) {
+            std::string out;
+            if (withId3) {
+                out = std::string("ID3\x04\x00\x00\x00", 6);  // v2.4, no flags
+                out += std::string("\x00\x00\x00\x2a", 4);  // syncsafe tag size 42
+                out.append(42, 'x');
+            }
+            out += "fLaC";
+            out.push_back(static_cast<char>(0x80));
+            out.push_back(static_cast<char>(0));
+            out.push_back(static_cast<char>(0));
+            out.push_back(static_cast<char>(34));
+            out.append("\x10\x00\x10\x00", 4);
+            out.append(6, '\0');
+            const std::uint64_t packed = (static_cast<std::uint64_t>(rate) << 44) | (1ULL << 41) | (15ULL << 36)
+                | 2880000ULL;
+            for (int i = 7; i >= 0; --i) {
+                out.push_back(static_cast<char>((packed >> (8 * i)) & 0xff));
+            }
+            out.append(16, '\0');
+            return out;
+        };
+        const auto writeBytes = [](const fs::path &path, const std::string &bytes) {
+            std::ofstream out(path, std::ios::binary);
+            out << bytes;
+        };
+        writeBytes(scratch / "disk" / "Contents" / "a.flac", flac(48000, false));
+        writeBytes(scratch / "disk" / "Contents" / "tagged.flac", flac(44100, true));
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "a.flac")) == 48000);
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "tagged.flac")) == 44100);
+
+        // WAV: RIFF/WAVE with a fmt chunk; AIFF: FORM/AIFF with a COMM
+        // chunk holding the rate as an 80-bit extended double.
+        const auto wav = [](std::uint32_t rate) {
+            std::string out = "RIFF";
+            const auto u32 = [&out](std::uint32_t v) {
+                for (int i = 0; i < 4; ++i) {
+                    out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+                }
+            };
+            const auto u16 = [&out](std::uint16_t v) {
+                for (int i = 0; i < 2; ++i) {
+                    out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+                }
+            };
+            u32(36);  // the RIFF size, not read
+            out += "WAVE";
+            out += "fmt ";
+            u32(16);
+            u16(1);
+            u16(2);
+            u32(rate);
+            u32(rate * 4);
+            u16(4);
+            u16(16);
+            out += "data";
+            u32(0);
+            return out;
+        };
+        const auto aiff = [](int rate) {
+            std::string out = "FORM";
+            const auto be32 = [&out](std::uint32_t v) {
+                for (int i = 3; i >= 0; --i) {
+                    out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+                }
+            };
+            const auto be16 = [&out](std::uint16_t v) {
+                out.push_back(static_cast<char>((v >> 8) & 0xff));
+                out.push_back(static_cast<char>(v & 0xff));
+            };
+            be32(46);  // the FORM size, not read
+            out += "AIFF";
+            out += "COMM";
+            be32(18);
+            be16(2);       // channels
+            be32(2880000); // frames
+            be16(16);      // bits per sample
+            const int exponent = 16383 + 15;  // rate fits in 16 bits
+            const std::uint64_t mantissa = static_cast<std::uint64_t>(rate) << 48;
+            out.push_back(static_cast<char>((exponent >> 8) & 0x7f));
+            out.push_back(static_cast<char>(exponent & 0xff));
+            for (int i = 7; i >= 0; --i) {
+                out.push_back(static_cast<char>((mantissa >> (8 * i)) & 0xff));
+            }
+            out += "SSND";
+            be32(8);
+            be32(0);
+            be32(0);
+            return out;
+        };
+        writeBytes(scratch / "disk" / "Contents" / "a.wav", wav(48000));
+        writeBytes(scratch / "disk" / "Contents" / "a.aiff", aiff(48000));
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "a.wav")) == 48000);
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "a.aiff")) == 48000);
+
+        // Not audio, and not there at all.
+        writeBytes(scratch / "disk" / "Contents" / "notes.txt", "not audio at all");
+        assert(!sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "notes.txt")));
+        assert(!sampleRateOfTrack(seabass::pathToUtf8(scratch / "disk" / "Contents" / "not-there.mp3")));
+        assert(!sampleRateOfTrack(seabass::pathToUtf8(scratch / "nowhere" / "x.mp3")));
+
+        // The same out of a browsed backup's archive: the audio is no
+        // file on disk, only an entry.
+        const fs::path archive = scratch / "backup.zip";
+        const std::string mp3_48k = [&] {
+            std::ifstream in(scratch / "disk" / "Contents" / "a48.mp3", std::ios::binary);
+            std::ostringstream buffer;
+            buffer << in.rdbuf();
+            return buffer.str();
+        }();
+        {
+            PosixArchiveFile file(archive, PosixArchiveFile::OpenMode::ReadWrite);
+            Zip64Writer writer(file, {});
+            writer.addFileFromMemory("Contents/a48.mp3", 1700000000, bytesOf(mp3_48k), nullptr, Compression::Store);
+            writer.addFileFromMemory("Contents/a.flac", 1700000000, bytesOf(flac(48000, false)), nullptr,
+                                     Compression::Store);
+            writer.addFileFromMemory("Contents/a.wav", 1700000000, bytesOf(wav(48000)), nullptr, Compression::Store);
+            writer.addFileFromMemory("Contents/a.aiff", 1700000000, bytesOf(aiff(48000)), nullptr,
+                                     Compression::Deflate);
+            writer.finish("{}", "manifest.json", 1700000000);
+        }
+        assert(local::writeBrowsedBackupMarker(scratch / "cache", archive, scratch / "cache"));
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "cache" / "Contents" / "a48.mp3")) == 48000);
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "cache" / "Contents" / "a.flac")) == 48000);
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "cache" / "Contents" / "a.wav")) == 48000);
+        assert(sampleRateOfTrack(seabass::pathToUtf8(scratch / "cache" / "Contents" / "a.aiff")) == 48000);
+        // An entry the backup does not have answers nothing, never hangs.
+        assert(!sampleRateOfTrack(seabass::pathToUtf8(scratch / "cache" / "Contents" / "not-there.mp3")));
+        fs::remove_all(scratch);
+        std::cout << "sampleRateOfTrack gives the file's own rate on disk and out of a browsed backup's archive OK\n";
+    }
 
     std::cout << "playback_timeline_test: all passed\n";
     return 0;

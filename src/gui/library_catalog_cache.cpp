@@ -22,6 +22,7 @@
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "domain/matching_policy.hpp"
 #include "infrastructure/audio/duration_fill.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
@@ -271,7 +272,19 @@ void realStage(LibraryCatalogCache::Detail stage, const std::string &format, con
         application::NullTrackMetadataProbe probe;
 #endif
         infrastructure::local::CachedSampleRates rates(infrastructure::paths::stickRootForCatalogPath(path), probe);
-        engine->setSampleRateSource([&rates](const std::string &file) { return rates.rateOf(file); });
+        engine->setSampleRateSource([&rates](const std::string &file) -> std::optional<double> {
+            if (const auto rate = rates.rateOf(file)) {
+                return rate;
+            }
+            // A browsed backup's audio is no file on disk, so the probe
+            // above has nothing to read: the rate comes from the file's
+            // first bytes out of the backup's archive instead (#258),
+            // the same way its lead-in does (leadInOfTrack).
+            if (const auto rate = infrastructure::audio::sampleRateOfTrack(file)) {
+                return static_cast<double>(*rate);
+            }
+            return std::nullopt;
+        });
         // And every cued MP3's lead-in (#50), from the same cache checked
         // against the file, probed and cached when it is not there: what
         // the Tracks stage took unchecked is corrected here.

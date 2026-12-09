@@ -39,6 +39,16 @@ namespace seabass::infrastructure::audio
 // Engine reader, which adds the shift, and the player, which takes it off.
 std::optional<domain::Mp3LeadIn> leadInOfTrack(const std::string &filePath);
 
+// The sample rate of a library track's audio file, read from the file's
+// first bytes -- MPEG frame header, FLAC STREAMINFO, WAV's or AIFF's
+// chunk headers -- or, for a track of a browsed stick backup, which is
+// no file on disk, out of the backup's archive (#258): Engine keeps cue
+// positions as sample offsets, so a row that records no rate needs the
+// file's own rate to place them. The one lookup for the Engine reader's
+// sample rate source (LibdjinteropEngineReader::setSampleRateSource).
+// Nullopt for a file that is none of those, or that cannot be read.
+std::optional<int> sampleRateOfTrack(const std::string &filePath);
+
 // Which library's analysis the beat grid came from.
 enum class GridTimeline { Rekordbox, Engine };
 
