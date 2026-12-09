@@ -121,6 +121,26 @@ std::string anotherCollection()
     return seabass::domain::fingerprintLibrary(tracks).serialize();
 }
 
+// A DJ software scan that cancels the armed run's token: the run's own
+// refusal check is the first scan it makes, before it looks for the
+// backup under another name. File scope because the hook must be a plain
+// function pointer.
+StickBackupController *pageToCancelOnScan = nullptr;
+CloneStickController *cloneToCancelOnScan = nullptr;
+bool cancelOnScanArmed = false;
+bool cancellingScan(const std::string &)
+{
+    if (cancelOnScanArmed) {
+        if (pageToCancelOnScan) {
+            pageToCancelOnScan->cancel();
+        }
+        if (cloneToCancelOnScan) {
+            cloneToCancelOnScan->cancel();
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -321,6 +341,13 @@ int main(int argc, char **argv)
         LibraryCatalogCache::setInstanceForTesting(cache);
         return cache;
     };
+    const auto folderNames = [&] {
+        std::string all;
+        for (const std::string &n : folderEntries()) {
+            all += n + " ";
+        }
+        return all;
+    };
     identifiers(Uuid, Fallback);
     fresh();
     make(stick, named, "", mine, "GIG");
@@ -339,7 +366,9 @@ int main(int argc, char **argv)
         page.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
         const std::vector<std::string> before = folderEntries();
         page.backUp();
-        waitFor([&] { return !page.busy(); });
+        // A finished run starts a preview, and that one reads through the
+        // cache too: wait for both before the cache goes away.
+        waitFor([&] { return !page.busy() && !page.previewing(); });
         armed = false;
         LibraryCatalogCache::setInstanceForTesting(nullptr);
         delete cache;
@@ -382,12 +411,87 @@ int main(int argc, char **argv)
         const QVariantMap result = controller.result();
         const std::string where = "clone cancelled during the library read: ";
         expect(result.value("status").toString() == QStringLiteral("cancelled")
+                   && result.value("backupStatus").toString() == QStringLiteral("cancelled")
                    && result.value("message").toString()
                           == QStringLiteral("Stopped during the backup step. The backup and the target were not changed."),
                where + "the run ends as Cancelled, got: " + result.value("status").toString().toStdString() + " "
+                   + result.value("backupStatus").toString().toStdString() + " "
                    + result.value("message").toString().toStdString());
         expect(folderEntries() == before && !fs::exists(target / "Contents"),
                where + "no new file in the backup folder and the target is untouched");
+    }
+
+    // Cancelled during the DJ software scan, before the run looks for the
+    // backup: it must stop the same way, not go on to start a new
+    // "<label>.zip" beside the named backup.
+    fresh();
+    make(stick, named, "", mine, "GIG");
+    fs::remove(BackupStick::journalPathFor(named), ec);
+    fs::remove(fs::path(named).concat(".lock"), ec);
+    {
+        std::atomic_bool armed{false};
+        LibraryCatalogCache *cache = cancellingCache(armed);
+        StickBackupController page;
+        armed = true;
+        page.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
+        cancelOnScanArmed = true;
+        pageToCancelOnScan = &page;
+        seabass::infrastructure::system::setProcessScanForTesting(cancellingScan);
+        const std::vector<std::string> before = folderEntries();
+        page.backUp();
+        waitFor([&] { return !page.busy() && !page.previewing(); });
+        cancelOnScanArmed = false;
+        pageToCancelOnScan = nullptr;
+        seabass::tests::assumeNothingElseRunning();
+        armed = false;
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
+        delete cache;
+        const std::string where = "cancelled during the scan: ";
+        expect(page.statusMessage() == QStringLiteral("Cancelled. The backup was not changed."),
+               where + "the run ends as Cancelled, got: " + page.statusMessage().toStdString());
+        expect(folderEntries() == before, where + "no new file in the backup folder, got: " + folderNames());
+    }
+
+    // The clone page stops the same way when cancelled during the scan.
+    fresh();
+    make(stick, named, "", mine, "GIG");
+    fs::remove(BackupStick::journalPathFor(named), ec);
+    fs::remove(fs::path(named).concat(".lock"), ec);
+    {
+        std::atomic_bool armed{false};
+        LibraryCatalogCache *cache = cancellingCache(armed);
+        const fs::path target = scratch / "TARGET";
+        fs::remove_all(target, ec);
+        fs::create_directories(target);
+        CloneStickController controller;
+        const auto wait = [&] { waitFor([&] { return !controller.busy(); }); };
+        armed = true;
+        controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(target),
+                             QStringLiteral("TARGET"), pathToQString(dir));
+        wait();
+        cancelOnScanArmed = true;
+        cloneToCancelOnScan = &controller;
+        seabass::infrastructure::system::setProcessScanForTesting(cancellingScan);
+        const std::vector<std::string> before = folderEntries();
+        controller.start(false);
+        wait();
+        cancelOnScanArmed = false;
+        cloneToCancelOnScan = nullptr;
+        seabass::tests::assumeNothingElseRunning();
+        armed = false;
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
+        delete cache;
+        const QVariantMap result = controller.result();
+        const std::string where = "clone cancelled during the scan: ";
+        expect(result.value("status").toString() == QStringLiteral("cancelled")
+                   && result.value("backupStatus").toString() == QStringLiteral("cancelled")
+                   && result.value("message").toString()
+                          == QStringLiteral("Stopped during the backup step. The backup and the target were not changed."),
+               where + "the run ends as Cancelled, got: " + result.value("status").toString().toStdString() + " "
+                   + result.value("backupStatus").toString().toStdString() + " "
+                   + result.value("message").toString().toStdString());
+        expect(folderEntries() == before && !fs::exists(target / "Contents"),
+               where + "no new file in the backup folder and the target is untouched, got: " + folderNames());
     }
 
     StickBackupController::setStickReaderForTesting({});

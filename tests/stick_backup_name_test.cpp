@@ -82,12 +82,19 @@ void settle(StickBackupController &controller, int &previews)
     assert(false && "the controller never settled");
 }
 
-// A scan for DJ software that finds none and cancels the run asking. A
-// run asks before its first file, so it stops there, its decision pending.
+// A scan for DJ software that finds none and cancels the run asking on its
+// second whole scan: the first is the run's own refusal check, before it
+// looks for the backup; the second is the probe before the run's first
+// file, inside the run. A run asks before its first file, so it stops
+// there, its decision pending. Every whole scan asks about "rekordbox"
+// first, so that name is what counts the scans.
 StickBackupController *cancelledByScan = nullptr;
-bool cancellingScan(const std::string &)
+int scanCount = 0;
+bool cancellingScan(const std::string &name)
 {
-    cancelledByScan->cancel();
+    if (name == "rekordbox" && ++scanCount == 2) {
+        cancelledByScan->cancel();
+    }
     return false;
 }
 
@@ -178,6 +185,7 @@ int main(int argc, char **argv)
             return !controller.busy() && !controller.previewing();
         };
         cancelledByScan = &controller;
+        scanCount = 0;
         seabass::infrastructure::system::setProcessScanForTesting(&cancellingScan);
         controller.backUp();
         assert(ended());

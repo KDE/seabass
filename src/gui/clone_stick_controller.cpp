@@ -428,13 +428,13 @@ void CloneStickController::start(bool exact)
         options.backup.legacyStickIdentifier = sourceHardware.legacyStickIdentifier;
         options.backup.cancel = options.cancel;
         options.backup.readLibraryIdentity = libraryIdentityReader(rekordboxPath, enginePath, true, options.cancel);
-        const bool stoppedBefore = options.cancel.cancelled();
         application::takeCertainArchive(options.backup);
-        // Stopped while the archive was being looked for (its library read)
-        // must not go on to execute(): that starts a new "<label>.zip".
-        // End as a cancel inside the run ends.
-        if (!stoppedBefore && options.cancel.cancelled()) {
+        // Stopped at any point up to here (the DJ software scan, the archive
+        // search, its library read) must not go on to execute(): that starts
+        // a new "<label>.zip". End as a cancel inside the run ends.
+        if (options.cancel.cancelled()) {
             result->outcome.status = CloneStickOutcome::Status::Cancelled;
+            result->outcome.backupStatus = BackupOutcomeStatus::Cancelled;
             result->outcome.message =
                 "Stopped during the backup step. The backup and the target were not changed.";
             return result;
