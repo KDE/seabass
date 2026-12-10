@@ -55,6 +55,94 @@ bool samePlace(const CuePoint &a, const CuePoint &b, double toleranceMs)
     return sameCuePlace(a, b, toleranceMs);
 }
 
+// A write after a choice where both sides hold the same cues, only up to
+// withinMs apart (TempoUnsure, #267): the loser keeps the winner's cues,
+// each once. The winner's own cues in the write never move, drop or
+// merge. Each loser cue is matched one to one to a winner cue of its kind
+// (a memory cue to a pad only where no memory cue is left), nearest first:
+// matched to a winner cue the write already carries, it goes; to one the
+// write lacks, it takes that cue's place. Unmatched loser cues stay.
+void takeWinnersPlace(std::vector<CuePoint> &written, const std::vector<CuePoint> &winner, double withinMs,
+                      double exactMs)
+{
+    const auto sameKind = [](const CuePoint &x, const CuePoint &y) {
+        return x.kind == y.kind && x.isLoop == y.isLoop
+            && (x.kind != CuePoint::Kind::Hot || x.hotCueNumber == y.hotCueNumber);
+    };
+    enum class Held { No, InWrite, Matched };
+    std::vector<Held> held(winner.size(), Held::No);
+    std::vector<bool> own(written.size(), false);
+    for (std::size_t i = 0; i < written.size(); ++i) {
+        for (std::size_t j = 0; j < winner.size(); ++j) {
+            if (held[j] == Held::No && sameKind(written[i], winner[j]) && samePlace(written[i], winner[j], exactMs)) {
+                own[i] = true;
+                held[j] = Held::InWrite;
+                break;
+            }
+        }
+    }
+    struct Pair
+    {
+        bool otherKind;
+        double distance;
+        std::size_t cue;
+        std::size_t have;
+    };
+    std::vector<Pair> pairs;
+    for (std::size_t i = 0; i < written.size(); ++i) {
+        if (own[i]) {
+            continue;
+        }
+        const CuePoint &cue = written[i];
+        for (std::size_t j = 0; j < winner.size(); ++j) {
+            const CuePoint &have = winner[j];
+            const bool memoryOnPad = cue.kind == CuePoint::Kind::Memory && have.kind == CuePoint::Kind::Hot
+                && cue.isLoop == have.isLoop;
+            if (!sameKind(cue, have) && !memoryOnPad) {
+                continue;
+            }
+            double distance = std::abs(cue.positionMs - have.positionMs);
+            if (cue.isLoop) {
+                distance = std::max(distance, std::abs(cue.loopEndMs - have.loopEndMs));
+            }
+            if (distance < withinMs) {
+                pairs.push_back({memoryOnPad, distance, i, j});
+            }
+        }
+    }
+    std::sort(pairs.begin(), pairs.end(), [](const Pair &x, const Pair &y) {
+        return std::tie(x.otherKind, x.distance, x.cue, x.have) < std::tie(y.otherKind, y.distance, y.cue, y.have);
+    });
+    std::vector<bool> matched(written.size(), false);
+    std::vector<bool> erase(written.size(), false);
+    for (const Pair &pair : pairs) {
+        if (matched[pair.cue] || held[pair.have] == Held::Matched) {
+            continue;
+        }
+        matched[pair.cue] = true;
+        CuePoint &cue = written[pair.cue];
+        const CuePoint &have = winner[pair.have];
+        // A memory cue on a pad stays a memory cue, at the pad's place.
+        if (held[pair.have] == Held::InWrite && !pair.otherKind) {
+            erase[pair.cue] = true;
+        } else {
+            cue.positionMs = have.positionMs;
+            if (cue.isLoop) {
+                cue.loopEndMs = have.loopEndMs;
+            }
+        }
+        held[pair.have] = Held::Matched;
+    }
+    std::vector<CuePoint> kept;
+    kept.reserve(written.size());
+    for (std::size_t i = 0; i < written.size(); ++i) {
+        if (!erase[i]) {
+            kept.push_back(std::move(written[i]));
+        }
+    }
+    written = std::move(kept);
+}
+
 // How a cue in one list finds its counterpart in another. Engine holds a
 // memory cue twice over (a pad and the cue point) and drops one of two
 // memory cues closer than the tolerance, so there one cue may stand for
@@ -682,10 +770,16 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
         }
         // A hot loop at the loop's start holds it whatever its end: one pad
         // holds one loop, so Engine keeps the pad's end and cannot hold the
-        // memory loop's other length (#267).
+        // memory loop's other length (#267). Only on the catalog's own pad,
+        // though: on another pad the loop's other length is asked about
+        // (LoopEndsDiffer).
         if (cue.isLoop) {
             return std::any_of(seen.hotCues.begin(), seen.hotCues.end(), [&](const CuePoint &hot) {
-                return hot.isLoop && samePosition(cue, hot, std::min(toleranceMs, tolerance.ms));
+                const bool ownPad = std::any_of(hotX.begin(), hotX.end(), [&](const CuePoint &own) {
+                    return own.hotCueNumber == hot.hotCueNumber && own.isLoop
+                        && samePosition(own, hot, std::min(toleranceMs, tolerance.ms));
+                });
+                return ownPad && hot.isLoop && samePosition(cue, hot, std::min(toleranceMs, tolerance.ms));
             });
         }
         return (keepsCuePoint || !engineCanHoldMemoryCue(cue, e.engineCueWriteShiftMs))
@@ -1217,29 +1311,12 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
             makeChoice(result, SyncPlan::Reason::TempoUnsure, std::move(text));
             // Both sides agree at the widest half beat the missing tempo
             // could mean (the wide plan is consistent): whichever side the
-            // DJ picks, a cue within that range of one of the winner's takes
-            // the winner's place, so the save settles the track instead of
-            // offering it again after every save (#267).
+            // DJ picks, a loser's cue within that range of one of the
+            // winner's is that cue, so the save settles the track instead
+            // of offering it again after every save (#267).
             if (wide.kind == SyncPlan::Kind::AlreadyConsistent) {
-                const auto takeWinnersPlace = [](std::vector<CuePoint> &written, const Track &winner, double withinMs) {
-                    for (CuePoint &cue : written) {
-                        for (const CuePoint &have : winner.cues) {
-                            const bool memoryAgainstAny = cue.kind == CuePoint::Kind::Memory;
-                            const bool samePad = cue.kind != CuePoint::Kind::Hot || have.kind != CuePoint::Kind::Hot
-                                || cue.hotCueNumber == have.hotCueNumber;
-                            if (cue.isLoop == have.isLoop && (memoryAgainstAny || cue.kind == have.kind) && samePad
-                                && std::abs(cue.positionMs - have.positionMs) < withinMs) {
-                                cue.positionMs = have.positionMs;
-                                if (cue.isLoop) {
-                                    cue.loopEndMs = have.loopEndMs;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                };
-                takeWinnersPlace(result.cuesIfAWins, match.trackA, tolerance.unsureUpToMs);
-                takeWinnersPlace(result.cuesIfBWins, match.trackB, tolerance.unsureUpToMs);
+                takeWinnersPlace(result.cuesIfAWins, match.trackA.cues, tolerance.unsureUpToMs, tolerance.ms);
+                takeWinnersPlace(result.cuesIfBWins, match.trackB.cues, tolerance.unsureUpToMs, tolerance.ms);
             }
             // Memory cues off the import's pads, beside cues in the first
             // second: without those it is a choice from the start, whose two

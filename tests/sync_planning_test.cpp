@@ -1958,6 +1958,225 @@ int main()
         std::cout << "case (a memory cue at 0:00 on a hot cue is held by the hot cue) OK\n";
     }
 
+    // #267: a TempoUnsure choice's write. The wide plan says both sides
+    // hold the same cues, only a rounding apart: whichever side the DJ
+    // picks, the write leaves the loser with the winner's cues, each once,
+    // so the next plan is consistent. The winner's own cues never move,
+    // drop or merge; a loser cue matched to a winner cue the write already
+    // carries goes, one matched to a winner cue it lacks takes its place.
+    {
+        const auto loop = [](CuePoint c, double endMs) {
+            c.isLoop = true;
+            c.loopEndMs = endMs;
+            return c;
+        };
+        const auto describe = [](const std::vector<CuePoint> &cues) {
+            std::string out;
+            for (const CuePoint &c : cues) {
+                out += std::string(c.kind == CuePoint::Kind::Hot ? " hot" + std::to_string(c.hotCueNumber) : " mem") + "@"
+                    + std::to_string(static_cast<long>(c.positionMs))
+                    + (c.isLoop ? "-" + std::to_string(static_cast<long>(c.loopEndMs)) : "");
+            }
+            return out;
+        };
+        const auto hasDuplicates = [](const std::vector<CuePoint> &cues) {
+            for (std::size_t i = 0; i < cues.size(); ++i) {
+                for (std::size_t j = i + 1; j < cues.size(); ++j) {
+                    const CuePoint &x = cues[i];
+                    const CuePoint &y = cues[j];
+                    if (x.kind == y.kind && x.isLoop == y.isLoop && std::abs(x.positionMs - y.positionMs) < 1.0
+                        && (x.kind == CuePoint::Kind::Memory || x.hotCueNumber == y.hotCueNumber)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        const auto memoryPositions = [](const std::vector<CuePoint> &cues) {
+            std::vector<double> out;
+            for (const CuePoint &c : cues) {
+                if (c.kind == CuePoint::Kind::Memory) {
+                    out.push_back(c.positionMs);
+                }
+            }
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto hasCueAt = [](const std::vector<CuePoint> &cues, CuePoint::Kind kind, int pad, double ms) {
+            return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+                return c.kind == kind && c.hotCueNumber == pad && c.positionMs == ms;
+            });
+        };
+        // Either answer settles the track within `saves` saves (one, but
+        // for a plan that also has a write the other way): no write carries
+        // a cue twice, and then planning again with the written cues finds
+        // nothing to do. Returns the first plan for further checks.
+        const auto settlesEitherWay = [&](const char *name, const Track &a, const Track &b, bool mustAsk,
+                                          int saves = 1) {
+            const SyncPlan first = SyncPlanner::plan(SyncMatch{a, b}, now, now);
+            if (mustAsk && !(first.needsChoice && first.reason == SyncPlan::Reason::TempoUnsure)) {
+                std::cerr << name << ": not a TempoUnsure choice: " << first.reasonText << "\n";
+                assert(false && "the shape is a TempoUnsure choice");
+            }
+            for (const bool aWins : {true, false}) {
+                Track ontoA = a;
+                Track ontoB = b;
+                SyncPlan plan = first;
+                for (int save = 0; save < saves && plan.kind != SyncPlan::Kind::AlreadyConsistent; ++save) {
+                    const bool toB = plan.needsChoice ? aWins : plan.direction == SyncPlan::Direction::ToB;
+                    const std::vector<CuePoint> &written =
+                        plan.needsChoice ? (aWins ? plan.cuesIfAWins : plan.cuesIfBWins) : plan.cuesToApply;
+                    if (hasDuplicates(written)) {
+                        std::cerr << name << (aWins ? ": A wins" : ": B wins") << ", wrote" << describe(written) << "\n";
+                    }
+                    assert(!hasDuplicates(written) && "the write carries no cue twice");
+                    (toB ? ontoB : ontoA).cues = written;
+                    plan = SyncPlanner::plan(SyncMatch{ontoA, ontoB}, now, now);
+                }
+                if (plan.kind != SyncPlan::Kind::AlreadyConsistent) {
+                    std::cerr << name << (aWins ? ": A wins" : ": B wins") << ", still planned: " << plan.reasonText
+                              << "\n";
+                }
+                assert(plan.kind == SyncPlan::Kind::AlreadyConsistent && "the saves settle the track");
+            }
+            return first;
+        };
+
+        // (a) The winner holds a hot cue and a memory cue 300 ms apart, the
+        // loser the same two the other way round: the write is the winner's
+        // two cues, each where it is (the memory cue must not jump onto the
+        // hot cue, and the loser's memory cue does not stay beside it).
+        {
+            Track a = side("rekordbox", 0.0, {hot(1, 10000.0), memory(10300.0)});
+            Track b = side("onelibrary", 0.0, {hot(1, 10300.0), memory(10000.0)});
+            const SyncPlan plan = settlesEitherWay("(a)", a, b, true);
+            assert(hasCueAt(plan.cuesIfAWins, CuePoint::Kind::Hot, 1, 10000.0)
+                   && "the winner's hot cue stays where it is");
+            assert(memoryPositions(plan.cuesIfAWins) == std::vector<double>{10300.0}
+                   && "the winner's memory cue stays where it is, and only it");
+            std::cout << "case (a TempoUnsure write keeps a winner's hot and memory cue apart) OK\n";
+        }
+        // (b) The winner holds two memory cues 500 ms apart: both stay,
+        // neither merges into the other, and the loser's two go.
+        {
+            Track a = side("rekordbox", 0.0, {memory(10000.0), memory(10500.0)});
+            Track b = side("onelibrary", 0.0, {memory(10100.0), memory(10400.0)});
+            const SyncPlan plan = settlesEitherWay("(b)", a, b, true);
+            assert(memoryPositions(plan.cuesIfAWins) == (std::vector<double>{10000.0, 10500.0})
+                   && "the winner's two memory cues 500 ms apart both stay");
+            assert(memoryPositions(plan.cuesIfBWins) == (std::vector<double>{10100.0, 10400.0})
+                   && "the other way round the same");
+            std::cout << "case (a TempoUnsure write keeps a winner's two memory cues apart) OK\n";
+        }
+        // (c) Two loser cues near two winner cues 500 ms apart: each is
+        // matched to its own nearest winner cue, one to one, and the write
+        // holds each winner cue once.
+        {
+            Track a = side("rekordbox", 0.0, {hot(1, 20000.0), memory(10000.0), memory(10500.0)});
+            Track b = side("onelibrary", 0.0, {hot(1, 20300.0), memory(10100.0), memory(10600.0)});
+            const SyncPlan plan = settlesEitherWay("(c)", a, b, true);
+            assert(memoryPositions(plan.cuesIfAWins) == (std::vector<double>{10000.0, 10500.0})
+                   && "each loser cue is matched to its own nearest winner cue, one to one");
+            std::cout << "case (a TempoUnsure write matches each loser cue to its nearest winner cue) OK\n";
+        }
+        // (d) Loser cues that lie nearer the other winner cue than their
+        // own: matched by distance overall, still one to one.
+        {
+            Track a = side("rekordbox", 0.0, {memory(10000.0), memory(10500.0)});
+            Track b = side("onelibrary", 0.0, {memory(10260.0), memory(10700.0)});
+            settlesEitherWay("(d)", a, b, false);
+            std::cout << "case (a TempoUnsure write matches crossing cues one to one) OK\n";
+        }
+        // (e) Memory loops a rounding apart, start and end.
+        {
+            Track a = side("rekordbox", 0.0, {loop(memory(10000.0), 14000.0), memory(30000.0)});
+            Track b = side("onelibrary", 0.0, {loop(memory(10100.0), 14100.0), memory(30200.0)});
+            settlesEitherWay("(e)", a, b, false);
+            std::cout << "case (a TempoUnsure write settles memory loops) OK\n";
+        }
+        // (f) A memory cue and a memory loop at nearly the same place: a
+        // cue is never matched to a loop.
+        {
+            Track a = side("rekordbox", 0.0, {memory(10000.0), loop(memory(10050.0), 12000.0)});
+            Track b = side("onelibrary", 0.0, {memory(10150.0), loop(memory(10200.0), 12150.0)});
+            settlesEitherWay("(f)", a, b, false);
+            std::cout << "case (a TempoUnsure write keeps a cue and a loop apart) OK\n";
+        }
+        // (g) Cues 0 or 1 ms off on one pair (a rounding, own cues) and
+        // 300 ms off on the other.
+        {
+            Track a = side("rekordbox", 0.0, {memory(10000.0), memory(10600.0), hot(1, 30000.0)});
+            Track b = side("onelibrary", 0.0, {memory(10001.0), memory(10300.0), hot(1, 30000.0)});
+            settlesEitherWay("(g)", a, b, false);
+            Track a0 = side("rekordbox", 0.0, {memory(10000.0), memory(10600.0), hot(1, 30000.0)});
+            Track b0 = side("onelibrary", 0.0, {memory(10000.0), memory(10300.0), hot(1, 30000.0)});
+            settlesEitherWay("(g0)", a0, b0, false);
+            std::cout << "case (a TempoUnsure write with cues 0 or 1 ms off) OK\n";
+        }
+        // (h) Hot cues and hot loops on pads a rounding apart, memory cues
+        // beside them.
+        {
+            Track a = side("rekordbox", 0.0,
+                           {hot(1, 10000.0), loop(hot(2, 20000.0), 24000.0), memory(10000.0), memory(40000.0)});
+            Track b = side("onelibrary", 0.0,
+                           {hot(1, 10200.0), loop(hot(2, 20300.0), 24300.0), memory(10200.0), memory(40300.0)});
+            settlesEitherWay("(h)", a, b, false);
+            std::cout << "case (a TempoUnsure write settles pads and loops) OK\n";
+        }
+        // (i) Against Engine: memory cues as its cue point and on pads,
+        // hot cues and a hot loop.
+        {
+            Track r = side("rekordbox", 0.0, {hot(1, 10000.0), memory(10000.0)});
+            Track e = side("engine", 0.0, {hot(1, 10200.0), memory(10200.0)});
+            settlesEitherWay("(i)", r, e, true);
+            settlesEitherWay("(i reversed)", e, r, true);
+            // With a pad on Engine alone, which goes back to rekordbox: a
+            // plan has one direction, so the second save takes it.
+            Track r1 = side("rekordbox", 0.0, {hot(1, 10000.0), memory(10000.0), memory(50000.0)});
+            Track e1 = side("engine", 0.0, {hot(1, 10200.0), memory(10200.0), hot(2, 50300.0)});
+            settlesEitherWay("(i pad)", r1, e1, false, 2);
+            Track r2 = side("rekordbox", 0.0, {loop(hot(1, 10000.0), 12000.0), memory(30000.0)});
+            Track e2 = side("engine", 0.0, {loop(hot(1, 10250.0), 12250.0), memory(30100.0)});
+            settlesEitherWay("(i loop)", r2, e2, true);
+            Track r3 = side("rekordbox", 0.0, {memory(10000.0), memory(10400.0)});
+            Track e3 = side("engine", 0.0, {memory(10100.0), hot(1, 10500.0)});
+            settlesEitherWay("(i two)", r3, e3, true);
+            std::cout << "case (a TempoUnsure write against Engine settles) OK\n";
+        }
+    }
+
+    // #267 rework: a memory loop is held by a hot loop at its start only
+    // when that hot loop sits on the catalog's own pad. On another pad the
+    // loop's differing length is still asked about (LoopEndsDiffer).
+    {
+        const auto hotLoop = [](int pad, double ms, double endMs) {
+            CuePoint c{CuePoint::Kind::Hot, pad, ms, "", ""};
+            c.isLoop = true;
+            c.loopEndMs = endMs;
+            return c;
+        };
+        const auto memLoop = [](double ms, double endMs) {
+            CuePoint c{CuePoint::Kind::Memory, 0, ms, "", ""};
+            c.isLoop = true;
+            c.loopEndMs = endMs;
+            return c;
+        };
+        // The hot loop on the catalog's own pad (pad 2): held.
+        Track own = side("rekordbox", 124.0, {hotLoop(2, 8421.0, 10000.0), memLoop(8421.0, 12000.0)});
+        Track ownE = side("engine", 124.0, {hotLoop(2, 8421.0, 10000.0)});
+        auto held = SyncPlanner::plan(SyncMatch{own, ownE}, now, now);
+        assert(held.kind == SyncPlan::Kind::AlreadyConsistent
+               && "a hot loop on the catalog's own pad holds the memory loop");
+        // The hot loop on another pad (pad 3, the catalog holds pad 2): the
+        // loop's other length is asked about, not silently held.
+        Track other = side("rekordbox", 124.0, {hotLoop(2, 8421.0, 10000.0), memLoop(8421.0, 12000.0)});
+        Track otherE = side("engine", 124.0, {hotLoop(3, 8421.0, 10000.0)});
+        auto asked = SyncPlanner::plan(SyncMatch{other, otherE}, now, now);
+        assert(asked.needsChoice && asked.reason == SyncPlan::Reason::LoopEndsDiffer
+               && "a hot loop on another pad does not hold the memory loop");
+        std::cout << "case (a memory loop is held by a hot loop only on the catalog's own pad) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }
