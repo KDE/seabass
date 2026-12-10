@@ -4,14 +4,12 @@
 
 #pragma once
 
-// The commit the binary was built from, in its own generated header:
-// a dev build refreshes it at build time, and keeping it separate means
-// only the files that include this one recompile when it changes.
-#include "seabass_commit.hpp"
-
 // Generated from src/seabass_version.hpp.in. The version itself lives in
 // CMakeLists.txt's project() call and nowhere else; this only carries it
-// into the binary, together with the channel the build came off.
+// into the binary, together with the channel the build came off. The
+// commit it was built from is NOT here: it moves with every commit of a dev
+// build, and this header is included by seabass_core (see
+// seabass_commit.hpp, compiled into the executables alone).
 
 namespace seabass::version {
 

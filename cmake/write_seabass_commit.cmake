@@ -17,6 +17,10 @@
 
 set(_describe "")
 if(GIT_EXECUTABLE AND EXISTS "${SEABASS_SOURCE_DIR}/.git")
+    # GIT_OPTIONAL_LOCKS=0: describe --dirty refreshes the index, and must not
+    # take index.lock, which a commit made in the same tree at that moment
+    # would then fail on.
+    set(ENV{GIT_OPTIONAL_LOCKS} 0)
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" describe --always --dirty --abbrev=8
         WORKING_DIRECTORY "${SEABASS_SOURCE_DIR}"

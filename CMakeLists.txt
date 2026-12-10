@@ -2317,7 +2317,9 @@ if(Python3_Interpreter_FOUND)
             ${CMAKE_SOURCE_DIR}
             ${CMAKE_BINARY_DIR}/generated
             ${SEABASS_RELEASE_CHANNEL}
-            ${SEABASS_GIT_DESCRIBE})
+            ${SEABASS_GIT_DESCRIBE}
+            ${CMAKE_COMMAND}
+            ${CMAKE_BINARY_DIR})
 endif()
 
 add_executable(alignment_cache_test tests/alignment_cache_test.cpp)
@@ -7825,16 +7827,19 @@ endif()
 
 endif()  # SEABASS_TESTS
 
-# A dev build refreshes generated/seabass_commit.hpp at build time, so
-# every target that compiles a file including seabass_version.hpp waits
-# for the refresh; anything linking seabass_core or seabass_edit is
-# covered through those.
-if(SEABASS_RELEASE_CHANNEL STREQUAL "dev")
-    foreach(_seabass_version_target
-            seabass_core seabass_edit seabass seabass-cli
-            update_checker_test cli_onelibrary_write_report_test)
-        if(TARGET ${_seabass_version_target})
-            add_dependencies(${_seabass_version_target} seabass_git_describe)
-        endif()
-    endforeach()
+# The commit string is compiled into one tiny source only
+# (src/seabass_commit.cpp, the only includer of generated/seabass_commit.hpp)
+# and handed on at run time by main(): when HEAD moves or "-dirty" flips in a
+# dev build (#320), that one file recompiles and just the executables that
+# link seabass_commit relink; seabass_core and the tests do not. A new
+# executable that needs the commit links seabass_commit; nothing else has to
+# be kept in step, the refresh dependency is on the library itself.
+add_library(seabass_commit STATIC src/seabass_commit.cpp)
+target_include_directories(seabass_commit PRIVATE src "${CMAKE_BINARY_DIR}/generated")
+if(TARGET seabass_git_describe)
+    add_dependencies(seabass_commit seabass_git_describe)
 endif()
+if(TARGET seabass)
+    target_link_libraries(seabass PRIVATE seabass_commit)
+endif()
+target_link_libraries(seabass-cli PRIVATE seabass_commit)

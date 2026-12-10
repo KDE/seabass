@@ -4,9 +4,10 @@
 
 #pragma once
 
-// Generated from src/seabass_commit.hpp.in, kept in its own header so
-// that a rebuild after the tree moved recompiles only the few files
-// that include it. A dev build writes it again at build time (the
+// Generated from src/seabass_commit.hpp.in. Included by src/seabass_commit.cpp
+// and by nothing else, so that a rebuild after the tree moved recompiles
+// that one file and relinks only the executables (seabass, seabass-cli);
+// seabass_core and the tests never see it. A dev build writes it again at build time (the
 // seabass_git_describe target in CMakeLists.txt), because a working tree
 // keeps moving after the build directory was configured; any other
 // channel is configured from the tag it releases and keeps the

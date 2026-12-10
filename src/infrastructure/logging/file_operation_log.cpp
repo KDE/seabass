@@ -7,6 +7,8 @@
 #include "infrastructure/utc_timestamp.hpp"
 #include "seabass_version.hpp"
 
+#include <string>
+
 #include <chrono>
 #include <filesystem>
 #include <system_error>
@@ -16,6 +18,12 @@ namespace seabass::infrastructure::logging
 
 namespace
 {
+
+std::string &writerCommit()
+{
+    static std::string commit;
+    return commit;
+}
 
 std::string timestampNow()
 {
@@ -36,10 +44,15 @@ std::string writerLine()
     const char *system = "another system";
 #endif
     std::string line = std::string("Seabass ") + version::Number + " (" + version::Channel;
-    if (version::Commit[0] != '\0') {
-        line += std::string(", ") + version::Commit;
+    if (!writerCommit().empty()) {
+        line += ", " + writerCommit();
     }
     return line + ") on " + system;
+}
+
+void setWriterCommit(std::string commit)
+{
+    writerCommit() = std::move(commit);
 }
 
 FileOperationLog::FileOperationLog(std::string logFilePath) : m_logFilePath(std::move(logFilePath)) {}

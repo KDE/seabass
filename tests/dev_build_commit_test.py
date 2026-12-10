@@ -28,13 +28,17 @@ class DevBuildCommitTest(unittest.TestCase):
         generated_dir = Path(sys.argv[2])
         channel = sys.argv[3]
         configure_describe = sys.argv[4] if len(sys.argv) > 4 else ""
+        cmake = sys.argv[5] if len(sys.argv) > 5 else ""
+        build_dir = sys.argv[6] if len(sys.argv) > 6 else ""
 
-        # The Commit string lives in its own generated header since the
-        # build-time refresh (#320); before that it was part of
-        # seabass_version.hpp, so read whichever generated header has it.
+        # ctest never builds: after a commit made since the last build the
+        # header is stale. Run the refresh a build would run, and only that
+        # (the target depends on nothing).
+        if channel == "dev" and cmake and build_dir:
+            subprocess.run([cmake, "--build", build_dir, "--target", "seabass_git_describe"],
+                           check=True, capture_output=True)
+
         header = generated_dir / "seabass_commit.hpp"
-        if not header.exists():
-            header = generated_dir / "seabass_version.hpp"
         text = header.read_text(encoding="utf-8")
         match = re.search(r'Commit = "([^"]*)"', text)
         self.assertIsNotNone(match, f"no Commit string in {header}")

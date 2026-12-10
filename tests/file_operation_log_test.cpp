@@ -99,9 +99,14 @@ int main()
     {
         const std::string line = writerLine();
         assert(line.starts_with(std::string("Seabass ") + seabass::version::Number + " (" + seabass::version::Channel));
-        const std::string commit = seabass::version::Commit;
-        const std::string build = std::string(seabass::version::Channel) + (commit.empty() ? "" : ", " + commit);
-        assert(line.starts_with(std::string("Seabass ") + seabass::version::Number + " (" + build + ") on "));
+        // No commit given: none named.
+        assert(line.starts_with(std::string("Seabass ") + seabass::version::Number + " (" + seabass::version::Channel + ") on "));
+        // main() gives it: named after the channel.
+        seabass::infrastructure::logging::setWriterCommit("v1.2.3-4-gabcdef12");
+        const std::string named = writerLine();
+        assert(named.starts_with(std::string("Seabass ") + seabass::version::Number + " ("
+                                 + seabass::version::Channel + ", v1.2.3-4-gabcdef12) on "));
+        seabass::infrastructure::logging::setWriterCommit("");
         assert(line.size() > line.find(") on ") + 5);
         assert(line.find('\n') == std::string::npos);
     }

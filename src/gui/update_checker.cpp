@@ -45,10 +45,24 @@ const auto IncludeTestingKey = QStringLiteral("updates/includeTesting");
 const auto TestingRevealedKey = QStringLiteral("updates/testingOptionRevealed");
 }  // namespace
 
+namespace
+{
+QString &thisBuildCommit()
+{
+    static QString commit;
+    return commit;
+}
+}  // namespace
+
+void RunningBuild::setThisBuildCommit(const QString &commit)
+{
+    thisBuildCommit() = commit;
+}
+
 RunningBuild RunningBuild::thisBuild()
 {
     return RunningBuild{QString::fromLatin1(version::Number), QString::fromLatin1(version::Channel),
-                        QString::fromLatin1(version::Commit), version::Published};
+                        thisBuildCommit(), version::Published};
 }
 
 UpdateChecker::UpdateChecker(QObject *parent)

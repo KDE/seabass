@@ -21,6 +21,11 @@ namespace seabass::infrastructure::logging
 // rows went through when a later build writes them differently.
 std::string writerLine();
 
+// The commit writerLine() names, given by main() (version::buildCommit());
+// empty, the default, names none. It is a call and not a header include so
+// that moving HEAD does not rebuild this library.
+void setWriterCommit(std::string commit);
+
 // Appends timestamped lines to a plain text log file.
 //
 // The stream is opened once, on the first line, and kept until this object

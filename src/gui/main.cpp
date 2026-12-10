@@ -32,6 +32,9 @@
 #include "gui/metronome_arguments.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/system_font_metrics.hpp"
+#include "gui/update_checker.hpp"
+#include "infrastructure/logging/file_operation_log.hpp"
+#include "seabass_commit_text.hpp"
 
 namespace
 {
@@ -137,6 +140,8 @@ int main(int argc, char **argv)
 #ifdef Q_OS_LINUX
     const seabass::gui::SessionStyleVariables sessionStyle;
 #endif
+    seabass::infrastructure::logging::setWriterCommit(seabass::version::buildCommit());
+    seabass::gui::RunningBuild::setThisBuildCommit(QString::fromLatin1(seabass::version::buildCommit()));
     const bool useSystemTheme = exportMaterialPalette();
     // An AppImage's file dialogs: the desktop's own, through the portal.
     seabass::gui::applyAppImagePlatformTheme();

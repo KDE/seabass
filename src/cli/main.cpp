@@ -90,6 +90,7 @@
 #endif
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/utc_timestamp.hpp"
+#include "seabass_commit_text.hpp"
 
 #ifdef SEABASS_HAVE_QT_AUDIO
 #include <QCoreApplication>
@@ -3494,6 +3495,7 @@ int runAnonymizeCommand(bool wantRekordbox, bool wantEngine, const std::optional
 
 int main(int argc, char **argv)
 {
+    seabass::infrastructure::logging::setWriterCommit(seabass::version::buildCommit());
 #ifdef SEABASS_HAVE_QT_AUDIO
     // QtMultimediaDurationProbe runs a nested QEventLoop, which needs an
     // application object to exist. QCoreApplication specifically -- no

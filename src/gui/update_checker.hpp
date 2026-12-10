@@ -33,8 +33,10 @@ struct RunningBuild
     // matters for dev: a tagged build is published either way.
     bool published = false;
 
-    // From seabass_version.hpp, set when this binary was configured.
+    // From seabass_version.hpp, set when this binary was configured; the
+    // commit is the one setThisBuildCommit() was given (main() does), "" if none.
     static RunningBuild thisBuild();
+    static void setThisBuildCommit(const QString &commit);
     // One a published release could be compared with: a tagged build, or
     // a dev package from a Seabass/X.Y pipeline. Not a working-tree build.
     bool isRelease() const { return published || channel != QLatin1String("dev"); }
