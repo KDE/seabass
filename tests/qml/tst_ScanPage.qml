@@ -62,6 +62,9 @@ TestCase {
             property var pendingAdditions: ({})
             property var pendingMoves: ({})
             signal pendingChanged()
+            // The save finished and wrote the staged playlists: what the
+            // real controller emits after a Save that wrote anything.
+            signal playlistsSaved()
             property var queued: []
             property Timer stager: Timer {
                 interval: 250
@@ -1169,6 +1172,64 @@ TestCase {
         compare(field.text, "");
         dialog.reject();
         compare(page.playlistEditController.calls.length, 2, "cancel stages nothing");
+        cleanupExperimental();
+    }
+
+    // A playlist created and then Saved is written last on the stick, so the
+    // reread after the Save lists it last, often below the fold: it is still
+    // selected there and its row scrolled into view, not left looking lost
+    // (#319). Several created: the last one created is the one revealed.
+    function test_aSavedNewPlaylistIsSelectedAndScrolledIntoView() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        realAppSettings.lastPlaylistName = "";
+        // Enough stick playlists that the last row is below the fold.
+        const stickNames = [];
+        for (let i = 0; i < 30; ++i) {
+            stickNames.push("Crate " + (i < 10 ? "0" : "") + i);
+        }
+        browseFixture.holdCues(3, false, false, "", stickNames.join("|"));
+        const page = makePage();
+        const controller = findChild(page, "scanController");
+        const playlists = findChild(page, "playlistList");
+        verify(playlists !== null);
+        tryCompare(controller, "busy", false);
+        tryCompare(playlists, "count", stickNames.length + 2, 20000, "All tracks, Held Playlist and the crates");
+        waitForRendering(page);
+
+        // Two creates staged, as the dialog's OK does; before the Save they
+        // are listed at the top, above the stick's.
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set");
+        fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Last Set");
+        tryCompare(playlists, "count", stickNames.length + 4);
+        compare(playlists.model[1], "Fresh Set", "a new one at the top, before the stick's");
+        compare(playlists.model[2], "Last Set");
+
+        // The Save writes them last on the stick: the reread lists them
+        // last, and the controller's staged creates are gone.
+        browseFixture.holdCues(3, false, false, "", stickNames.concat(["Fresh Set", "Last Set"]).join("|"));
+        fake.newPlaylists = [];
+        fake.playlistsSaved();
+        tryVerify(() => controller.playlistNames.indexOf("Last Set") >= 0, 20000, "the reread lists the created playlists");
+        tryVerify(() => playlists.model[playlists.count - 1] === "Last Set", 20000, "last, where the stick put it");
+        const last = playlists.count - 1;
+        verify(playlists.model.indexOf("Fresh Set") >= 0 && playlists.model.indexOf("Fresh Set") < last,
+               "the other created one is in the reread list too");
+
+        // The last one created is the one selected, and its row is on screen.
+        tryCompare(playlists, "currentIndex", last, 20000, "the row current");
+        compare(page.shownPlaylist, "Last Set");
+        waitForRendering(page);
+        tryVerify(() => {
+            const row = playlists.itemAtIndex(last);
+            if (row === null) {
+                return false;
+            }
+            const y = row.mapToItem(playlists, 0, 0).y;
+            return y >= -1 && y + row.height <= playlists.height + 1;
+        }, 5000, "the row scrolled into view at y of " + playlists.height);
+        browseFixture.releaseCues();
         cleanupExperimental();
     }
 

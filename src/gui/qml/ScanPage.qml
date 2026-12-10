@@ -243,6 +243,10 @@ Page {
         target: ("objectName" in root.playlistEditController) ? root.playlistEditController : null
         ignoreUnknownSignals: true
         function onPlaylistsSaved() {
+            // A playlist this Save created is written last on the stick, so
+            // the reread lists it last: reveal it there (#319).
+            root.playlistToReveal = root.lastCreatedPlaylist;
+            root.lastCreatedPlaylist = "";
             root.rescan();
         }
         function onErrorMessageChanged() {
@@ -2097,6 +2101,19 @@ Page {
     readonly property var newPlaylistNames: (("newPlaylists" in root.playlistEditController)
             ? root.playlistEditController.newPlaylists : [])
         .concat(root.trackImportController.stagedPlaylistIsNew === true ? [root.trackImportController.stagedPlaylist] : [])
+    // The playlist staged to be created last, kept after the list of staged
+    // ones empties (a Save applies them): the reread after the Save reveals
+    // it (#319).
+    property string lastCreatedPlaylist: ""
+    onNewPlaylistNamesChanged: {
+        if (root.newPlaylistNames.length > 0) {
+            root.lastCreatedPlaylist = root.newPlaylistNames[root.newPlaylistNames.length - 1];
+        }
+    }
+    // Set when a Save finishes, to the playlist that Save created: the
+    // reread of the stick then selects it where the stick lists it (last)
+    // and scrolls its row into view.
+    property string playlistToReveal: ""
     // The tracks staged into a playlist show in it, greyed, until Save.
     readonly property var pendingAdditions: ("pendingAdditions" in root.playlistEditController)
         ? root.playlistEditController.pendingAdditions : ({})
@@ -2568,6 +2585,27 @@ Page {
     // A staged rename lists it under its new name, and a take-back under
     // its old one again: currentPlaylistName follows it there.
     function restoreSelectedPlaylist() {
+        // A playlist the Save that just finished created: selected where
+        // the reread list puts it, and its row scrolled into view, so a
+        // playlist written last on the stick is not left below the fold
+        // looking lost (#319).
+        if (root.playlistToReveal.length > 0) {
+            const created = root.playlistToReveal;
+            root.playlistToReveal = "";
+            const createdIndex = scanController.playlistNames.indexOf(created);
+            if (createdIndex >= 0) {
+                root.selectPlaylist(createdIndex + 1, created);
+                // A moment later: the reread replaces the list's model, which
+                // puts contentY back, so the scroll has to land after it.
+                Qt.callLater(() => {
+                    const row = playlistSidebarList.model.indexOf(created, playlistSidebarList.fixedRowCount);
+                    if (row >= 0) {
+                        playlistSidebarList.positionViewAtIndex(row, ListView.Contain);
+                    }
+                });
+                return;
+            }
+        }
         if (root.showingRecordings && root.ownRecordingsListed) {
             root.showOwnRecordings();
             return;
