@@ -209,6 +209,15 @@ int setEngineTrackPath(const std::string &databaseRoot, const std::string &realL
 int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::string &playlistPath,
                               ReadFor purpose = ReadFor::Writing);
 
+// The path `playlistPath` would spell with its leaf renamed to `newName`,
+// from the tree's own parent links: a title that itself holds a "/" makes
+// the last '/' of the spelled path not the segment separator, so cutting
+// the string there would land inside the name (#317). Throws when no
+// playlist spells `playlistPath`. Read live by default, as
+// enginePlaylistCountAtPath() is.
+std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std::string &playlistPath,
+                                const std::string &newName, ReadFor purpose = ReadFor::Writing);
+
 // Every playlist and folder in the library, depth first in Engine's
 // order, each with its path as the Engine reader spells it, whether it
 // has children (Engine's only notion of a folder), and how many

@@ -531,6 +531,42 @@ int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::s
 namespace
 {
 
+void renamedSpelled(const djinterop::playlist &pl, const std::string &prefix, const std::string &wanted,
+                    const std::string &newName, std::string &out, bool &found)
+{
+    const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
+    if (spelled == wanted) {
+        out = prefix.empty() ? newName : prefix + "/" + newName;
+        found = true;
+    }
+    for (const auto &child : pl.children()) {
+        renamedSpelled(child, spelled, wanted, newName, out, found);
+    }
+}
+
+}  // namespace
+
+std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std::string &playlistPath,
+                                const std::string &newName, ReadFor purpose)
+{
+    // Live for a save, else from the shared read copy, as
+    // enginePlaylistCountAtPath() opens its read (#110).
+    const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, purpose);
+    auto db = openEngineForReading(read, purpose);
+    std::string out;
+    bool found = false;
+    for (const auto &root : db.root_playlists()) {
+        renamedSpelled(root, "", playlistPath, newName, out, found);
+    }
+    if (!found) {
+        throw std::runtime_error("engine: no playlist \"" + playlistPath + "\"");
+    }
+    return out;
+}
+
+namespace
+{
+
 void collectPlaylists(const djinterop::playlist &pl, const std::string &prefix,
                       std::vector<domain::EnginePlaylistInfo> &out)
 {

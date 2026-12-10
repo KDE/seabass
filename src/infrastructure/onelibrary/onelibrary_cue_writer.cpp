@@ -2529,7 +2529,14 @@ int64_t OneLibraryCueWriter::createPlaylist(const std::string &parentPath, const
     }
     const std::string path = parentPath.empty() ? name : parentPath + "/" + name;
     (void)runReadBack([&] {
-        if (playlistIdAtPath<ReadBackStatement>(readBackConnection(), path) != id) {
+        // By the new row's id, not by the path spelled from `parentPath`: a
+        // folder whose name holds a "/" makes that spelling ambiguous, and
+        // another node can spell it too (#317).
+        ReadBackStatement check(readBackConnection(),
+                                "SELECT name, playlist_id_parent, attribute FROM playlist WHERE playlist_id = ?");
+        check.bindInt64(1, id);
+        if (!check.step() || check.columnText(0) != name || check.columnInt64(1) != parentId
+            || static_cast<int>(check.columnInt64(2)) != (isFolder ? 1 : 0)) {
             throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is not there");
         }
     });
@@ -2575,11 +2582,17 @@ bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::str
         }
         throw;
     }
-    const size_t slash = path.rfind('/');
-    const std::string renamed = slash == std::string::npos ? name : path.substr(0, slash + 1) + name;
+    // Read back by the row's id, not by the path rebuilt from `path`: a
+    // name that itself holds a "/" puts a slash inside the spelled path,
+    // and the last '/' of `path` is then not the segment separator, so
+    // the rebuilt path names a playlist that does not exist (#317).
     (void)runReadBack([&] {
-        if (playlistIdAtPath<ReadBackStatement>(readBackConnection(), renamed) != id) {
-            throw std::runtime_error("onelibrary: post-write verification failed, \"" + renamed + "\" is not there");
+        ReadBackStatement check(readBackConnection(),
+                                "SELECT name, playlist_id_parent FROM playlist WHERE playlist_id = ?");
+        check.bindInt64(1, *id);
+        if (!check.step() || check.columnText(0) != name || check.columnInt64(1) != row->parentId) {
+            throw std::runtime_error("onelibrary: post-write verification failed, the playlist row "
+                                     + std::to_string(*id) + " is not renamed to \"" + name + "\"");
         }
     });
     refreshStalenessBaseline();
@@ -2636,8 +2649,17 @@ size_t OneLibraryCueWriter::deletePlaylist(const std::string &path)
         throw;
     }
     (void)runReadBack([&] {
-        if (playlistIdAtPath<ReadBackStatement>(readBackConnection(), path)) {
-            throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is still there");
+        // By the doomed ids, not by the path: another node can spell the
+        // same path when a name holds a "/" ("A / B" at the top level and
+        // " B" inside the folder "A " spell alike), and would read as
+        // still there though the row deleted is gone (#317).
+        for (const int64_t gone : doomed) {
+            ReadBackStatement left(readBackConnection(), "SELECT count(*) FROM playlist WHERE playlist_id = ?");
+            left.bindInt64(1, gone);
+            left.step();
+            if (left.columnInt64(0) != 0) {
+                throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is still there");
+            }
         }
     });
     refreshStalenessBaseline();
