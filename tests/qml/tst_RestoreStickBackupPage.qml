@@ -1274,6 +1274,12 @@ TestCase {
              status: "Restored 15402 files, but with problems."},
         ];
     }
+    function test_oneFileWrittenIsNotOneFiles() {
+        const controller = createTemporaryObject(realControllerComponent, testCase);
+        controller.defaultBackupDirectory = "/nonexistent/seabass-restore-test";
+        verify(controllerFixture.finishRestoreWith(controller, "oneFileMissingTracksOnly"));
+        compare(controller.statusMessage, "Backup restored! 1 file written (0 already up to date).");
+    }
     function test_aLibraryIssueAloneIsNotAFailedRestore(data) {
         const controller = createTemporaryObject(realControllerComponent, testCase);
         controller.defaultBackupDirectory = "/nonexistent/seabass-restore-test";
@@ -1361,6 +1367,9 @@ TestCase {
         const paths = findChild(page, "missingTrackList");
         compare(paths.count, data.collapsed ? 0 : 1);
         if (data.collapsed) {
+            compare(findChild(page, "closeReportButton").text, "Close", "nothing is on view to ignore yet");
+            compare(toggle.text, "Show details");
+            verify(findChild(page, "findingsNote").text.indexOf("Library Health") >= 0, "the note says what can be done");
             // Collapsed means the findings open on click, and then in
             // plain ink, not the warning colour.
             mouseClick(toggle);

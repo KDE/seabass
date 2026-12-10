@@ -1027,7 +1027,10 @@ Page {
                 // came from has rows to repair: the report's own "Repair
                 // in Library Health" is the way forward, and this is the
                 // way to leave it be.
-                text: resultFrame.libraryIssueOnly ? "Ignore" : "Close"
+                // While the findings are collapsed there is nothing on
+                // view to ignore, so it says "Close"; with them open it
+                // is the way to leave them be.
+                text: resultFrame.libraryIssueOnly && resultFrame.findingsShown ? "Ignore" : "Close"
                 highlighted: true
                 ToolTip.visible: hovered
                 ToolTip.text: "Clear this report and look for drives again. Files already restored are kept and skipped next time."

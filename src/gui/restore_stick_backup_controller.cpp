@@ -696,8 +696,9 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
             // colour: the headline reads as the success it was (#305), and
             // the report on the overlay carries the findings behind one
             // quiet "Show details" line.
-            setStatusMessage(QStringLiteral("Backup restored! %1 files written (%2 already up to date).")
-                                 .arg(s.filesWritten)
+            setStatusMessage(QStringLiteral("Backup restored! %1 (%2 already up to date).")
+                                 .arg(s.filesWritten == 1 ? QStringLiteral("1 file written")
+                                                          : QStringLiteral("%1 files written").arg(s.filesWritten))
                                  .arg(s.filesUnchanged)
                              + coversAfter);
             break;

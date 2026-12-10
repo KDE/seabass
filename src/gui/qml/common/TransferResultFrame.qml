@@ -113,13 +113,23 @@ Card {
         // found was already in the backup, the restore put it back as it
         // was, and the list opens only on click. No warning colour, no
         // icon (#305).
-        Button {
-            objectName: "findingsToggle"
+        RowLayout {
             visible: resultFrame.libraryIssueOnly && (resultFrame.result.missingTracks || []).length > 0
-            flat: true
-            text: (resultFrame.showFindings ? "Seabass noticed a few small inconsistencies in the backup itself. Hide details"
-                                            : "Seabass noticed a few small inconsistencies in the backup itself. Show details")
-            onClicked: resultFrame.showFindings = !resultFrame.showFindings
+            Layout.fillWidth: true
+            spacing: 8
+            Label {
+                objectName: "findingsNote"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                text: "Seabass noticed a few small inconsistencies in the backup itself. Library Health can tidy them up."
+            }
+            Button {
+                objectName: "findingsToggle"
+                flat: true
+                text: resultFrame.showFindings ? "Hide details" : "Show details"
+                onClicked: resultFrame.showFindings = !resultFrame.showFindings
+            }
         }
         Label {
             objectName: "databaseCheckLabel"
