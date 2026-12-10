@@ -383,6 +383,43 @@ TestCase {
         compare(field.activeFocus, true);
     }
 
+    // The typed field has the keyboard focus the moment the dialog
+    // opens, so the name can be typed right away; without a typed
+    // confirmation the focus stays on the default button as before.
+    Component {
+        id: plainConfirmComponent
+        TypedConfirmDialog {
+            title: "Overwrite the drive"
+            needsTypedConfirmation: false
+            confirmTarget: "abc"
+            warningText: "A warning in the body."
+        }
+    }
+    function test_typedConfirmOpensWithTheFieldFocused() {
+        const dialog = createTemporaryObject(typedConfirmComponent, corner);
+        openSettled(dialog);
+        const field = findChild(dialog, "confirmField");
+        const cancel = footerButton(dialog, "Cancel");
+        tryCompare(field, "activeFocus", true, 5000, "the typed field has the focus when the dialog opens");
+        compare(cancel.activeFocus, false, "not the default button");
+        keyClick("a");
+        keyClick("b");
+        tryCompare(field, "text", "ab", 10000, "the keys land in the field right away");
+        keyClick(Qt.Key_Return);
+        compare(dialog.acceptedCount, 0, "Return in the field still accepts nothing");
+        compare(dialog.visible, true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false, 5000, "Escape still closes the dialog");
+
+        const plain = createTemporaryObject(plainConfirmComponent, corner);
+        openSettled(plain);
+        const plainField = findChild(plain, "confirmField");
+        const plainCancel = footerButton(plain, "Cancel");
+        compare(plainField.visible, false);
+        tryCompare(plainCancel, "activeFocus", true, 5000, "without a typed confirmation the default button keeps the focus");
+        compare(plainField.activeFocus, false);
+    }
+
     // Someone quicker than the dialog's entrance (#237): what they typed
     // stays, and the focus is not taken from the field or from text being
     // selected. Text only clicked, or a field that had the focus the last
@@ -431,7 +468,7 @@ TestCase {
 
         openWith(() => {});
         compare(field.text, "", "empty at the next opening");
-        compare(cancel.activeFocus, true, "the field's focus from the last time does not count");
+        compare(field.activeFocus, true, "the field takes the focus again at the next opening");
         close();
 
         openWith(() => selectByDrag(statement));
@@ -440,11 +477,11 @@ TestCase {
         close();
 
         openWith(() => {});
-        compare(cancel.activeFocus, true, "nor does a selection from the last time");
+        compare(field.activeFocus, true, "nor does a selection from the last time keep anything from it");
         close();
 
         openWith(() => mouseClick(statement, 4, statement.height / 2));
-        compare(cancel.activeFocus, true, "nor text that was only clicked");
+        compare(field.activeFocus, true, "nor text that was only clicked during the entrance");
         close();
 
         // Opened again, with the click on what had the focus the last time.
@@ -461,7 +498,7 @@ TestCase {
             tryCompare(dialog, "visible", false);
         }
         openWith(() => mouseClick(statement, 4, statement.height / 2));
-        compare(cancel.activeFocus, true, "text only clicked, when the field had the focus the last time");
+        compare(field.activeFocus, true, "text only clicked, when the field had the focus the last time");
         close();
         for (const times of ["first", "second"]) {
             openWith(() => selectByDrag(statement));
@@ -475,7 +512,7 @@ TestCase {
             close();
         }
         openWith(() => {});
-        compare(cancel.activeFocus, true, "nor a spin box from the last time");
+        compare(field.activeFocus, true, "nor a spin box from the last time keeps anything from it");
         // A footer button that had it does not get it back before the
         // default is picked: Return in the entrance presses nothing.
         close();
@@ -483,7 +520,7 @@ TestCase {
         dialog.rejected.connect(() => { ++rejected; });
         openWith(() => keyClick(Qt.Key_Return));
         compare(rejected, 0, "Return during the entrance presses no button from the last time");
-        compare(cancel.activeFocus, true, "and the default has the focus after it");
+        compare(field.activeFocus, true, "and the field has the focus after it");
     }
 
     // The row that had the focus the last time is gone, the list around it
@@ -790,12 +827,15 @@ TestCase {
         openSettled(dialog);
         verifyCentred(dialog, "SeabassDialog's onAboutToShow centred it again");
 
-        // TypedConfirmDialog declares both as well.
+        // TypedConfirmDialog declares both as well: its own onOpened puts
+        // the focus in the typed field, and SeabassDialog's still runs and
+        // marks Cancel the default without taking the focus from the field.
         const typed = createTemporaryObject(typedConfirmComponent, corner);
         openSettled(typed);
+        const typedField = findChild(typed, "confirmField");
         const typedCancel = footerButton(typed, "Cancel");
-        tryCompare(typedCancel, "activeFocus", true, 5000, "a typed confirmation focuses Cancel on opening");
-        compare(typed.footerDefaultButton, typedCancel, "and Cancel is its default");
+        tryCompare(typedField, "activeFocus", true, 5000, "a typed confirmation focuses its field on opening");
+        compare(typed.footerDefaultButton, typedCancel, "and Cancel is its default all the same");
     }
 
     // The arrows leave the default on another button; the next opening

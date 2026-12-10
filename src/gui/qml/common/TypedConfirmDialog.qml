@@ -51,6 +51,16 @@ SeabassDialog {
         driveCheck.checked = false;
         confirmField.text = "";
     }
+    // The typed field takes the keyboard focus as the dialog opens, so
+    // the name can be typed right away. SeabassDialog's own onOpened
+    // runs as well and hands the focus to the default button; a focus
+    // picked in the body during the entrance is left alone (#237), and
+    // with the field focused that check is what keeps the focus here.
+    onOpened: {
+        if (dialog.needsTypedConfirmation && !dialog.bodyFocusPicked()) {
+            confirmField.forceActiveFocus();
+        }
+    }
 
     ColumnLayout {
         Layout.fillWidth: true
