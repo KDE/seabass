@@ -305,7 +305,7 @@ TestCase {
     // or its image stopped reading, between the scan and the save. The
     // count already shows the shortfall; the detail line says where it
     // went, and the dialog does not call it plain "Done". Before, a skip
-    // was a success, and "3 tracks repaired." stood over one repair.
+    // was a success, and "3 tracks repaired" stood over one repair.
     function test_summaryDialogNamesSkippedChanges() {
         const dialog = createTemporaryObject(summaryComponent, testCase);
         dialog.show({written: 1, total: 3, skipped: 2, unit: "tracks", verb: "repaired",
@@ -338,7 +338,7 @@ TestCase {
                      cancelled: false, error: ""});
         compare(dialog.opened, false, "a clean save opens no dialog");
         compare(toast.count, 1);
-        compare(toast.text, "3 tracks repaired.");
+        compare(toast.text, "3 tracks repaired");
     }
 
     // A result with nothing to read -- everything written, nothing
@@ -351,7 +351,7 @@ TestCase {
         dialog.show({written: 3, total: 3, unit: "tracks", verb: "repaired", cancelled: false, error: ""});
         compare(dialog.opened, false, "no dialog for a clean result");
         compare(toast.count, 1);
-        compare(toast.text, "3 tracks repaired.");
+        compare(toast.text, "3 tracks repaired");
         // A headline leads the toast instead of the count.
         dialog.show({written: 2, total: 2, unit: "tracks", verb: "analysed again",
                      headline: "All tracks analysed again.", cancelled: false, error: ""});

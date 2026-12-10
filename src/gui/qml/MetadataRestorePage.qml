@@ -175,6 +175,9 @@ Page {
         function onActionFeedback(message, isError) {
             messagePopup.show(message, isError);
         }
+        function onActionNotice(message) {
+            messagePopup.show(message, false, "Selection changed");
+        }
     }
 
     Component.onCompleted: if (root.hasStick) controller.scan(root.libraryPath)

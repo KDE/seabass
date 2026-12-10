@@ -145,7 +145,7 @@ SeabassDialog {
         // window's sayDone (Main.qml's windowToast), or to `toastSink`
         // when a host or test sets one.
         if (dialog.cleanResult) {
-            const sink = dialog.toastSink !== null ? dialog.toastSink : dialog.Window.window;
+            const sink = dialog.toastSink !== null ? dialog.toastSink : (dialog.parent ? dialog.parent.Window.window : null);
             if (sink !== null && typeof sink.sayDone === "function") {
                 sink.sayDone(dialog.toastText);
                 // As if OK had been clicked: a page leaving after its
@@ -166,9 +166,10 @@ SeabassDialog {
         && !dialog.cancelled && !dialog.rolledBack && dialog.skipped === 0
         && dialog.notes.length === 0 && dialog.guidance.length === 0
         && dialog.written === dialog.total
-    // What the toast says: the headline when there is one, else the count
-    // sentence, with the informational sentences after it.
-    readonly property string toastText: (dialog.headline.length > 0 ? dialog.headline : dialog.countSentence)
+    // What the toast says: the headline when there is one, else what every
+    // page's toast says for a whole save (SaveSummary.wholeSaveText), with
+    // the informational sentences after it.
+    readonly property string toastText: (dialog.headline.length > 0 ? dialog.headline : SaveSummary.wholeSaveText(dialog.summary))
         + (dialog.info.length > 0 ? " " + dialog.info : "")
 
     severity: dialog.error.length > 0 ? SeabassDialog.Error

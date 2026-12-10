@@ -256,6 +256,9 @@ signals:
     void analysisChanged();
     void canUndoChanged();
     void actionFeedback(const QString &message, bool isError);
+    // Something that happened to the person's selection, not the outcome of
+    // an action they took: always read in a dialog, never a toast (#316).
+    void actionNotice(const QString &message);
 
 private:
     void onScanFinished(MetadataRestoreTaskResult &&result);

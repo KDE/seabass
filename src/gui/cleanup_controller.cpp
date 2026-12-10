@@ -1731,8 +1731,9 @@ void CleanupController::apply(bool matchingSearchOnly)
         }
     }
     if (staged > 0) {
-        setStagedStatusMessage(
-            QStringLiteral("Staged %1 group(s). Press Save to clean them up on the stick.").arg(staged));
+        setStagedStatusMessage(staged == 1 ? QStringLiteral("Staged 1 group. Press Save to clean it up on the stick.")
+                                           : QStringLiteral("Staged %1 groups. Press Save to clean them up on the stick.")
+                                                 .arg(staged));
     }
 }
 

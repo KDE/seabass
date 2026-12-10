@@ -318,13 +318,13 @@ TestCase {
         compare(findChild(page, "listSummary").text, "2 of 5 staged");
 
         const feedback = [];
-        const listen = (message, isError) => feedback.push(message);
-        controller.actionFeedback.connect(listen);
+        const listen = message => feedback.push(message);
+        controller.actionNotice.connect(listen);
         try {
             const playlists = findChild(page, "playlistPicker");
             playlists.playlistPicked(pickerIndex(playlists.model, "Warm Up"), {name: "Warm Up", count: 3});
         } finally {
-            controller.actionFeedback.disconnect(listen);
+            controller.actionNotice.disconnect(listen);
         }
         compare(controller.stagedCount, 1, "Sisters is not in Warm Up, so it is not restored");
         compare(controller.stagedChangeCount, 1, "and nothing of it is left staged");

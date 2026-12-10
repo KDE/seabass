@@ -499,10 +499,9 @@ void MetadataRestoreController::applyScope(domain::MetadataRestoreScope scope)
     noteAnalysisChanged();
     if (!outside.empty()) {
         const int n = static_cast<int>(outside.size());
-        emit actionFeedback(n == 1 ? QStringLiteral("1 staged track is outside this selection and was unstaged.")
-                                   : QStringLiteral("%1 staged tracks are outside this selection and were unstaged.")
-                                         .arg(n),
-                            false);
+        emit actionNotice(n == 1 ? QStringLiteral("1 staged track is outside this selection and was unstaged.")
+                                 : QStringLiteral("%1 staged tracks are outside this selection and were unstaged.")
+                                       .arg(n));
     }
 }
 

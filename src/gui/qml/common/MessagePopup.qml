@@ -41,7 +41,7 @@ MessageDialog {
 
     function show(message, isError, title) {
         if (!isError && (title === undefined || title.length === 0)) {
-            const sink = popup.toastSink !== null ? popup.toastSink : popup.Window.window;
+            const sink = popup.toastSink !== null ? popup.toastSink : (popup.parent ? popup.parent.Window.window : null);
             if (sink !== null && typeof sink.sayDone === "function") {
                 sink.sayDone(message);
                 return;

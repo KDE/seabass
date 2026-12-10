@@ -148,13 +148,13 @@ TestCase {
         t.session.dirty = false;
         t.session.pendingCount = 0;
         t.session.state = "idle";
-        t.session.saveFinished({written: 2, total: 2, unit: "tracks", cancelled: false, error: ""});
+        t.session.saveFinished({written: 2, total: 2, unit: "tracks", verb: "written", cancelled: false, error: ""});
         var summary = findByObjectName(t.host, "summaryDialog");
         // A clean result is a toast, not a dialog (#316); the leave
         // still runs, as if OK had been clicked.
         tryCompare(summary, "opened", false);
         compare(t.toast.count, 1);
-        compare(t.toast.text, "2 tracks written.");
+        compare(t.toast.text, "2 tracks written");
         compare(left, 1);
     }
 
@@ -190,11 +190,11 @@ TestCase {
         findByObjectName(t.host, "saveButton").clicked();
         compare(t.session.calls[t.session.calls.length - 1], "save");
         t.session.dirty = false;
-        t.session.saveFinished({written: 1, total: 1, unit: "settings", cancelled: false, error: ""});
+        t.session.saveFinished({written: 1, total: 1, unit: "settings", verb: "written", cancelled: false, error: ""});
         var summary = findByObjectName(t.host, "summaryDialog");
         tryCompare(summary, "opened", false);
         compare(t.toast.count, 1);
-        compare(t.toast.text, "1 setting written.");
+        compare(t.toast.text, "1 setting written");
     }
 
     // A page that shows its saves in the summary dialog (Device Profile,
