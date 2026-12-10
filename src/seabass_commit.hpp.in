@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+// Generated from src/seabass_commit.hpp.in, kept in its own header so
+// that a rebuild after the tree moved recompiles only the few files
+// that include it. A dev build writes it again at build time (the
+// seabass_git_describe target in CMakeLists.txt), because a working tree
+// keeps moving after the build directory was configured; any other
+// channel is configured from the tag it releases and keeps the
+// configure-time value.
+
+namespace seabass::version {
+
+// git describe --always --dirty --abbrev=8 of the source tree, or empty
+// where git or .git was not there.
+inline constexpr const char *Commit = "@SEABASS_GIT_DESCRIBE@";
+
+}  // namespace seabass::version

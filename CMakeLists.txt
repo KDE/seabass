@@ -53,6 +53,31 @@ endif()
 
 configure_file("${CMAKE_SOURCE_DIR}/src/seabass_version.hpp.in"
                "${CMAKE_BINARY_DIR}/generated/seabass_version.hpp" @ONLY)
+# The commit gets a header of its own, so a rebuild after the tree moved
+# recompiles only the few files that include it. Written here so it
+# exists from the first configure on; a dev build also refreshes it at
+# build time (seabass_git_describe just below), any other channel keeps
+# this configure-time value, which for a release is the tagged commit.
+configure_file("${CMAKE_SOURCE_DIR}/src/seabass_commit.hpp.in"
+               "${CMAKE_BINARY_DIR}/generated/seabass_commit.hpp" @ONLY)
+
+if(SEABASS_RELEASE_CHANNEL STREQUAL "dev")
+    # A dev build directory is configured once and then rebuilt as the
+    # working tree moves, so the commit is worked out at build time too,
+    # not only at configure time (#320). Always run, but the script
+    # writes only when the describe changed, so an unchanged tree
+    # rebuilds nothing.
+    add_custom_target(seabass_git_describe ALL
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSEABASS_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+            "-DSEABASS_TEMPLATE=${CMAKE_SOURCE_DIR}/src/seabass_commit.hpp.in"
+            "-DSEABASS_OUTPUT_FILE=${CMAKE_BINARY_DIR}/generated/seabass_commit.hpp"
+            -P "${CMAKE_SOURCE_DIR}/cmake/write_seabass_commit.cmake"
+        BYPRODUCTS "${CMAKE_BINARY_DIR}/generated/seabass_commit.hpp"
+        COMMENT "seabass: git describe of the source tree"
+        VERBATIM)
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -2278,6 +2303,22 @@ add_executable(file_operation_log_test tests/file_operation_log_test.cpp)
 target_include_directories(file_operation_log_test PRIVATE src tests)
 target_link_libraries(file_operation_log_test PRIVATE seabass_core)
 add_test(NAME file_operation_log_test COMMAND file_operation_log_test)
+
+# A dev build names the commit it was built from, not the one the build
+# directory was configured at (#320): after a build, the generated commit
+# header must match git describe of the source tree. Skip-free: with no
+# git or no .git the expected text is the empty string. Any other channel
+# is configured from the tag it releases, so its header keeps the
+# configure-time value, passed in here.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME dev_build_commit_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/dev_build_commit_test.py
+            ${CMAKE_SOURCE_DIR}
+            ${CMAKE_BINARY_DIR}/generated
+            ${SEABASS_RELEASE_CHANNEL}
+            ${SEABASS_GIT_DESCRIBE})
+endif()
 
 add_executable(alignment_cache_test tests/alignment_cache_test.cpp)
 target_include_directories(alignment_cache_test PRIVATE src)
@@ -7783,3 +7824,17 @@ if(GIT_EXECUTABLE AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
 endif()
 
 endif()  # SEABASS_TESTS
+
+# A dev build refreshes generated/seabass_commit.hpp at build time, so
+# every target that compiles a file including seabass_version.hpp waits
+# for the refresh; anything linking seabass_core or seabass_edit is
+# covered through those.
+if(SEABASS_RELEASE_CHANNEL STREQUAL "dev")
+    foreach(_seabass_version_target
+            seabass_core seabass_edit seabass seabass-cli
+            update_checker_test cli_onelibrary_write_report_test)
+        if(TARGET ${_seabass_version_target})
+            add_dependencies(${_seabass_version_target} seabass_git_describe)
+        endif()
+    endforeach()
+endif()

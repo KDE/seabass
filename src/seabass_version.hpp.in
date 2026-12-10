@@ -4,10 +4,14 @@
 
 #pragma once
 
+// The commit the binary was built from, in its own generated header:
+// a dev build refreshes it at build time, and keeping it separate means
+// only the files that include this one recompile when it changes.
+#include "seabass_commit.hpp"
+
 // Generated from src/seabass_version.hpp.in. The version itself lives in
 // CMakeLists.txt's project() call and nowhere else; this only carries it
-// into the binary, together with the channel the build came off and the
-// commit it was built from.
+// into the binary, together with the channel the build came off.
 
 namespace seabass::version {
 
@@ -24,9 +28,6 @@ inline constexpr const char *Channel = "@SEABASS_RELEASE_CHANNEL@";
 // test build does; a dev build without it comes from a working tree, is
 // no published release and must never be compared against one.
 inline constexpr bool Published = @SEABASS_PUBLISHED_BUILD_CXX@;
-
-// git describe --always --dirty, or empty where git was not there.
-inline constexpr const char *Commit = "@SEABASS_GIT_DESCRIBE@";
 
 inline constexpr bool isRelease()
 {
