@@ -35,6 +35,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -349,6 +350,104 @@ int main(int argc, char **argv)
         assert(infrastructure::rekordbox::PdbRowWriter(pathToUtf8(pioneer / "rekordbox" / "export.pdb")).trackExists(3));
     }
     std::cout << "case 4 (Library Health deletes a playlist from every library that has it, tracks kept) OK\n";
+
+    // 5. Two playlists that spell one path: "Twin" twice in the top level
+    //    of export.pdb and OneLibrary, and (rekordbox) a top-level
+    //    "F1/Sub" beside the folder F1 holding "Sub". Aligning that path
+    //    refuses the save and writes nothing, to any library.
+    {
+        const std::string pdbFile = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        uint32_t twin1 = 0, twin2 = 0, slashy = 0;
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            twin1 = rows.createPlaylist(0, "Twin", false);
+            twin2 = rows.createPlaylist(0, "Twinn", false);
+            slashy = rows.createPlaylist(0, "F1xSub", false);
+            assert(rows.commit());
+        }
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            assert(rows.overwritePlaylistName(twin2, "Twin"));
+            assert(rows.overwritePlaylistName(slashy, "F1/Sub"));
+            assert(rows.commit());
+        }
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "Twin", false);
+            w.createPlaylist("", "Twinn", false);
+        }
+        {
+            const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+            conn.exec("UPDATE playlist SET name = 'Twin' WHERE name = 'Twinn'");
+        }
+        const auto idsAt = [&](const std::string &path) {
+            std::vector<uint32_t> ids;
+            for (const auto &n : infrastructure::rekordbox::PdbRowWriter(pdbFile).playlistTree()) {
+                if (n.name == path) {
+                    ids.push_back(n.id);
+                }
+            }
+            return ids;
+        };
+        assert(idsAt("Twin").size() == 2);
+        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistCountAtPath("Twin") == 2);
+        const auto members = [&](uint32_t id) { return infrastructure::rekordbox::PdbRowWriter(pdbFile).playlistTrackIds(id); };
+        const auto refused = [&](const std::string &path, bool onelibrary) {
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "1", file(A01))};
+            domain::PlaylistAlignment toOneLibrary;
+            toOneLibrary.format = "onelibrary";
+            toOneLibrary.add = {catalogRow("onelibrary", "1", file(A01))};
+            std::vector<domain::PlaylistAlignment> alignments{toPdb};
+            if (onelibrary) {
+                alignments.push_back(toOneLibrary);
+            }
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            const SaveLoopResult result = runSaveLoop(
+                {std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, path, "engine", alignments, 1)}, ctx);
+            assert(result.appliedIds.isEmpty() && !result.error.isEmpty() && "the save is refused");
+            std::cerr << "case 5: " << result.error.toStdString() << "\n";
+        };
+        const std::vector<uint32_t> twins = idsAt("Twin");
+        refused("Twin", true);
+        for (const uint32_t id : twins) {
+            assert(members(id).empty() && "neither rekordbox twin was written");
+        }
+        const auto oneLibraryTwinRows = [&] {
+            return infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Twin").size();
+        };
+        assert(oneLibraryTwinRows() == 0 && "nor the OneLibrary one");
+        // The OneLibrary twins alone make a refusal that leaves rekordbox
+        // (one "Solo" there) as it was.
+        {
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "3", file(A03))};
+            domain::PlaylistAlignment toOneLibrary;
+            toOneLibrary.format = "onelibrary";
+            toOneLibrary.add = {catalogRow("onelibrary", "3", file(A03))};
+            const auto before = pdbMembers(pioneer, "Solo");
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            // "Twin" in OneLibrary is ambiguous, "Solo" is not: the
+            // rekordbox half of a "Twin" align is never reached.
+            const SaveLoopResult result = runSaveLoop(
+                {std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Twin", "engine",
+                                                       std::vector<domain::PlaylistAlignment>{toPdb, toOneLibrary}, 1)},
+                ctx);
+            assert(result.appliedIds.isEmpty() && !result.error.isEmpty());
+            assert(pdbMembers(pioneer, "Solo") == before);
+        }
+        // The slash spelling: the folder's "Sub" and the top-level "F1/Sub".
+        const auto sub = pdbMembers(pioneer, "F1/Sub");
+        refused("F1/Sub", false);
+        assert(pdbMembers(pioneer, "F1/Sub") == sub);
+        assert(members(slashy).empty() && "the top-level F1/Sub is not written either");
+    }
+    std::cout << "case 5 (a path two playlists spell refuses the save, nothing written) OK\n";
 
     fs::remove_all(three);
     std::cout << "align_playlist_change_test: all cases passed\n";
