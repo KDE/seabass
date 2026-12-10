@@ -34,7 +34,7 @@ Item {
     readonly property color oldColor: Theme.textMuted
     readonly property color newColor: Theme.accent
 
-    implicitHeight: Theme.scaled(72)
+    implicitHeight: Theme.scaled(58) + root.topPad
 
     function xOf(ms) {
         return root.spanMs > 0 ? ms / root.spanMs * root.width : 0;
@@ -117,6 +117,7 @@ Item {
             target: root
             function onStripChanged() { marks.requestPaint(); }
             function onWidthChanged() { marks.requestPaint(); }
+            function onTopPadChanged() { marks.requestPaint(); }
             // The colours follow Theme (a light or dark scheme picked
             // while the review is open).
             function onOldColorChanged() { marks.requestPaint(); }
@@ -145,7 +146,7 @@ Item {
                 return row;
             }
         }
-        return 3;
+        return 0;
     }
     readonly property int oldRow: 0
     readonly property int newRow: firstFreeRow(newLabel, [{label: oldLabel, row: oldRow}])

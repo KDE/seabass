@@ -315,6 +315,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             if (!row.artworkPath.empty()) {
                 file->second.artworkPaths.emplace(library, row.artworkPath);
             }
+            // emplace keeps the first row of a library when it lists the file twice.
             file->second.sourceIds.emplace(library, row.sourceId);
             if (std::string(library) == "engine") {
                 file->second.inEngine = true;

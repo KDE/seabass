@@ -1576,6 +1576,34 @@ TestCase {
         review.close();
     }
 
+    // A track the browsed library does not list has no id: playing one
+    // review row does not mark the other as the current track (#304).
+    function test_reviewRowsWithoutAnIdAreNotMarkedCurrent() {
+        const page = makePage(true);
+        const strip = {spanMs: 2000, columns: [], oldBeats: [200], newBeats: [240], oldCueMs: 700, newCueMs: 740};
+        const make = function(id) {
+            return {id: id, title: id, artist: "Somebody", filePath: "/TESTSTICK/Contents/" + id + ".wav",
+                    sourceIds: {}, artworkPaths: {}, oldBpm: 120, newBpm: 120, moveCues: false,
+                    largestMoveMs: 40, offBeat: 0,
+                    rows: [{label: "Hot cue 1", name: "", color: "", isLoop: false, oldText: "0:01.000",
+                            newText: "0:01.040", diffMs: 40, strip: strip}]};
+        };
+        page.trackImportController.cueReview = [make("a"), make("b")];
+        const review = findChild(page, "cueReviewDialog");
+        review.open();
+        tryCompare(review, "opened", true);
+        verify(waitForPolish(page.Window.window), "the review is laid out");
+        const tracks = findChild(page, "cueReviewTracks");
+        compare(tracks.count, 2);
+        const first = findChild(tracks.itemAt(0), "cueReviewCover");
+        const second = findChild(tracks.itemAt(1), "cueReviewCover");
+        first.playRequested();
+        compare(first.isCurrentTrack, false, "an id-less row is never the current track");
+        compare(second.isCurrentTrack, false, "nor does playing one mark the other");
+        realPlayback.stop();
+        review.close();
+    }
+
     // A short loop puts its four labels within a few pixels of each
     // other: none of them overlaps another. A loop end outside the strip
     // has no marker, so it has no label either (#306).

@@ -1034,15 +1034,26 @@ Page {
                         source: reviewTrack.libraryCover !== "" ? reviewTrack.libraryCover : reviewTrack.otherCover
                         fallbackSource: reviewTrack.libraryCover !== "" ? reviewTrack.otherCover : ""
                         playbackController: root.playbackController
-                        playSource: ({format: root.format, libraryPath: root.currentPath(),
-                                      sourceId: reviewTrack.libraryId})
+                        // A track the browsed library does not list has no id:
+                        // it plays as a file, and with no format it is never
+                        // the current track (the rows would all share "").
+                        playSource: reviewTrack.libraryId === "" ? ({format: "", libraryPath: "", sourceId: ""})
+                            : ({format: root.format, libraryPath: root.currentPath(), sourceId: reviewTrack.libraryId})
                         playFilePath: reviewTrack.modelData.filePath ?? ""
                         trackFilePath: reviewTrack.modelData.filePath ?? ""
                         unavailableText: qsTr("No audio file for this track on the stick")
-                        onPlayRequested: root.playbackController.load(root.format, root.currentPath(),
-                            reviewTrack.libraryId, reviewTrack.modelData.filePath ?? "",
-                            reviewTrack.modelData.title ?? "", reviewTrack.modelData.artist ?? "",
-                            reviewTrack.libraryCover !== "" ? reviewTrack.libraryCover : reviewTrack.otherCover, [])
+                        onPlayRequested: {
+                            if (reviewTrack.libraryId === "") {
+                                root.playbackController.loadFile(root.format, root.currentPath(),
+                                    reviewTrack.modelData.filePath ?? "", reviewTrack.modelData.title ?? "",
+                                    reviewTrack.modelData.artist ?? "");
+                                return;
+                            }
+                            root.playbackController.load(root.format, root.currentPath(),
+                                reviewTrack.libraryId, reviewTrack.modelData.filePath ?? "",
+                                reviewTrack.modelData.title ?? "", reviewTrack.modelData.artist ?? "",
+                                reviewTrack.libraryCover !== "" ? reviewTrack.libraryCover : reviewTrack.otherCover, []);
+                        }
                     }
                     Label {
                         objectName: "cueReviewTrackTitle"
