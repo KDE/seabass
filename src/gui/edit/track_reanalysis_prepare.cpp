@@ -59,6 +59,9 @@ struct PlaylistFile
     // back); otherwise its analysis file was missing.
     bool cuesUnreadDamaged = false;
     bool cuesUnreadDamagedEngineOnly = true;
+    // Whether a library's analysis file was missing where its cues could
+    // have been: with or without a damaged list beside it.
+    bool cuesUnreadMissing = false;
     // Whether each library naming an analysis file of the file holds cues:
     // a library whose .DAT is not there keeps its files as they are, cues
     // with them, while another library would get a new grid (#288).
@@ -228,14 +231,20 @@ bool missingDatWithCues(const PlaylistFile &file, const fs::path &root)
 // pages give (unread_cues_text.hpp, #288).
 std::string unreadCuesWhy(const PlaylistFile &file)
 {
-    const std::string read = "its cue points could not be read";
     if (file.cuesUnreadDamaged && !file.cuesUnreadDamagedEngineOnly) {
-        return read + ". " + restoreMetadataBringsCuesBack().toStdString();
+        return "its cue points could not be read. " + restoreMetadataBringsCuesBack().toStdString();
     }
+    const std::string missing = "its analysis file is missing. " + exportFromRekordboxAgainBringsThemBack().toStdString();
     if (file.cuesUnreadDamaged) {
-        return read;
+        // Seabass has no way back for Engine's own damaged list, but a
+        // missing rekordbox file beside it still has one.
+        if (file.cuesUnreadMissing) {
+            return "its cue points could not be read, and its analysis file is missing. "
+                   + exportFromRekordboxAgainBringsThemBack().toStdString();
+        }
+        return "its cue points could not be read";
     }
-    return read + ". " + exportFromRekordboxAgainBringsThemBack().toStdString();
+    return missing;
 }
 
 // prepareReanalysis()'s work, on its bar.
@@ -346,11 +355,15 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 continue;
             }
             // With the .EXT gone the reader looks no further.
-            if (row.cuesDamaged
-                || (row.cueFileMissing && !row.analysisFile.empty()
-                    && (mayHoldCues(infrastructure::longPathSafe(root / pathFromUtf8(row.analysisFile.substr(1))))
-                        || (std::string(library) == "onelibrary" && cueTableHasCues(row.sourceId))))) {
+            const bool cuesMayBeInMissingFile =
+                row.cueFileMissing && !row.analysisFile.empty()
+                && (mayHoldCues(infrastructure::longPathSafe(root / pathFromUtf8(row.analysisFile.substr(1))))
+                    || (std::string(library) == "onelibrary" && cueTableHasCues(row.sourceId)));
+            if (row.cuesDamaged || cuesMayBeInMissingFile) {
                 file->second.cuesUnread = true;
+                if (cuesMayBeInMissingFile) {
+                    file->second.cuesUnreadMissing = true;
+                }
                 if (row.cuesDamaged) {
                     file->second.cuesUnreadDamaged = true;
                     file->second.cuesUnreadDamagedEngineOnly =

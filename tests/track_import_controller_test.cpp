@@ -4919,7 +4919,10 @@ int main(int argc, char **argv)
             //      in Engine. The cue goes to the new grid, or the track is
             //      left out by name with every library as it was.
             const QString cuesUnreadExport =
-                QStringLiteral("its cue points could not be read. ") + exportFromRekordboxAgainBringsThemBack();
+                QStringLiteral("its analysis file is missing. ") + exportFromRekordboxAgainBringsThemBack();
+            const QString engineDamagedAndMissing =
+                QStringLiteral("its cue points could not be read, and its analysis file is missing. ")
+                + exportFromRekordboxAgainBringsThemBack();
             const QString cuesUnreadRestore =
                 QStringLiteral("its cue points could not be read. ") + restoreMetadataBringsCuesBack();
             const QString datGone =
@@ -4941,6 +4944,7 @@ int main(int argc, char **argv)
                 fs::path ext;
                 std::string datWithoutCue;
                 domain::Track row;
+                std::string engineId;
             };
             struct Lost
             {
@@ -5026,6 +5030,15 @@ int main(int argc, char **argv)
                      put(f.ext, bytes);
                  },
                  cuesUnreadRestore},
+                // #288 follow-up: Engine's own loop list damaged and the
+                // .EXT gone: the export hint still says what helps.
+                {"the .EXT gone, Engine's loop list damaged", true,
+                 [&](const Files &f) {
+                     fs::remove(f.ext);
+                     assert(testing::sqlExec(pathToUtf8(stick.engine / "Database2" / "m.db"),
+                                             "UPDATE PerformanceData SET loops = X'00' WHERE trackId = " + f.engineId));
+                 },
+                 engineDamagedAndMissing},
                 {"an .EXT that cannot be read", false,
                  [](const Files &f) {
                      fs::remove(f.ext);
@@ -5047,6 +5060,7 @@ int main(int argc, char **argv)
                 files.ext = fs::path(files.dat).replace_extension("EXT");
                 files.datWithoutCue = bytesAt(files.dat);
                 const domain::Track engineRow = engineRowOf(name);
+                files.engineId = engineRow.sourceId;
                 const auto grid = infrastructure::engine::readBeatGrid(stick.engineUtf8(), engineRow.sourceId);
                 assert(grid.size() > 20);
                 const double cueAt = grid[8].timeMs + loss.offEngineBeat;
