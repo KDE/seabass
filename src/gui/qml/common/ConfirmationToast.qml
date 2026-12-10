@@ -225,6 +225,16 @@ Item {
                     objectName: "confirmationToastMark"
                     anchors.fill: parent
                     remaining: markBox.remaining
+                    // The thumbs-up inside says it; this draws the ring
+                    // and its countdown only.
+                    drawCheck: false
+                }
+                SeabassIcon {
+                    objectName: "confirmationToastIcon"
+                    anchors.centerIn: parent
+                    iconName: "thumbs-up"
+                    size: parent.width * 0.62
+                    color: Theme.good
                 }
             }
             Label {

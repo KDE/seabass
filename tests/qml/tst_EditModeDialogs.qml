@@ -45,6 +45,16 @@ TestCase {
     Component { id: unsavedComponent; UnsavedChangesDialog {} }
     Component { id: writeProgressComponent; WriteProgressDialog {} }
     Component { id: summaryComponent; OperationSummaryDialog {} }
+    // Stands in for the window's toast (Main.qml's sayDone): a clean
+    // result is said here instead of in the dialog (#316).
+    Component {
+        id: toastSinkComponent
+        QtObject {
+            property string text: ""
+            property int count: 0
+            function sayDone(t) { text = t; count++; }
+        }
+    }
     Component { id: lockedComponent; LockedLibraryDialog {} }
     // Stands in for EditSessionRegistry: only isLockedByOther() is asked.
     Component {
@@ -228,7 +238,7 @@ TestCase {
     // same slip sat in four more dialogs.
     function test_returnClosesTheSummary() {
         var dialog = createTemporaryObject(summaryComponent, testCase);
-        dialog.show({written: 3, total: 3, unit: "tracks", cancelled: false, error: ""});
+        dialog.show({written: 2, total: 3, skipped: 1, unit: "tracks", cancelled: false, error: ""});
         tryCompare(dialog, "opened", true);
         wait(350);  // the open animation, and the focus that follows it
         keyClick(Qt.Key_Return);
@@ -320,12 +330,51 @@ TestCase {
         compare(dialog.title, "Stopped with an error");
         dialog.close();
 
-        // None: nothing new appears, and a clean save is still just Done.
+        // None: nothing new appears, and a clean save is a toast, with
+        // no dialog waiting for an OK (#316).
+        const toast = createTemporaryObject(toastSinkComponent, testCase);
+        dialog.toastSink = toast;
         dialog.show({written: 3, total: 3, skipped: 0, unit: "tracks", verb: "repaired",
                      cancelled: false, error: ""});
+        compare(dialog.opened, false, "a clean save opens no dialog");
+        compare(toast.count, 1);
+        compare(toast.text, "3 tracks repaired.");
+    }
+
+    // A result with nothing to read -- everything written, nothing
+    // skipped, failed, cancelled or noted -- is said as a toast and the
+    // dialog stays shut (#316). Anything short of that keeps the dialog.
+    function test_summaryDialogToastsACleanResult() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+        const toast = createTemporaryObject(toastSinkComponent, testCase);
+        dialog.toastSink = toast;
+        dialog.show({written: 3, total: 3, unit: "tracks", verb: "repaired", cancelled: false, error: ""});
+        compare(dialog.opened, false, "no dialog for a clean result");
+        compare(toast.count, 1);
+        compare(toast.text, "3 tracks repaired.");
+        // A headline leads the toast instead of the count.
+        dialog.show({written: 2, total: 2, unit: "tracks", verb: "analysed again",
+                     headline: "All tracks analysed again.", cancelled: false, error: ""});
+        compare(dialog.opened, false);
+        compare(toast.count, 2);
+        compare(toast.text, "All tracks analysed again.");
+        // A note that needs action keeps the dialog, and no toast is said.
+        dialog.show({written: 16, total: 16, unit: "changes", verb: "made", cancelled: false, error: "",
+                     notes: "On one track a library was left as it was."});
         tryCompare(dialog, "opened", true);
-        compare(findByObjectName(dialog, "detailLabel").text, "");
+        compare(toast.count, 2, "no toast when there is something to read");
         compare(dialog.title, "Done");
+        dialog.close();
+        // So does a skip.
+        dialog.show({written: 2, total: 3, skipped: 1, unit: "tracks", verb: "repaired", cancelled: false,
+                     error: ""});
+        tryCompare(dialog, "opened", true);
+        compare(dialog.title, "Done, with some skipped");
+        dialog.close();
+        // And an error.
+        dialog.show({written: 2, total: 3, unit: "tracks", cancelled: false, error: "disk gone"});
+        tryCompare(dialog, "opened", true);
+        compare(dialog.title, "Stopped with an error");
         dialog.close();
     }
 

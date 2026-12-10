@@ -40,6 +40,19 @@ TestCase {
         tryCompare(toast, "visible", false, 3000, "faded out");
     }
 
+    // Every toast carries the thumbs-up (#316): the icon inside the
+    // countdown ring, drawn from the bundled Breeze-style drawing.
+    function test_itShowsTheThumbsUp() {
+        const toast = makeToast();
+        const icon = findChild(toast, "confirmationToastIcon");
+        verify(icon !== null, "the toast has its thumbs-up");
+        compare(icon.iconName, "thumbs-up");
+        verify(icon.source.toString().indexOf("thumbs-up.svg") > 0, String(icon.source));
+        toast.show("done");
+        tryCompare(toast, "visible", true);
+        verify(icon.width > 0 && icon.height > 0, "the icon has a size");
+    }
+
     // By the ring, not the wall clock: animations in this harness do not
     // keep step with wait().
     // A screen reader hears it: an alert, named by what it says, and

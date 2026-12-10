@@ -14,8 +14,13 @@ Canvas {
     id: mark
     property color ink: Theme.good
     property real remaining: -1
+    // False when the mark inside the ring is something else drawn over
+    // this canvas (the toast's thumbs-up): only the ring, and the
+    // countdown on it, are this canvas's.
+    property bool drawCheck: true
     onInkChanged: requestPaint()
     onRemainingChanged: requestPaint()
+    onDrawCheckChanged: requestPaint()
     onPaint: {
         const ctx = getContext("2d");
         ctx.reset();
@@ -34,12 +39,14 @@ Canvas {
             ctx.arc(w / 2, w / 2, w * 0.44, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * Math.min(1, mark.remaining));
             ctx.stroke();
         }
-        ctx.strokeStyle = String(mark.ink);
-        ctx.lineWidth = w * (counting ? 0.08 : 0.07);
-        ctx.beginPath();
-        ctx.moveTo(w * 0.29, w * 0.52);
-        ctx.lineTo(w * 0.44, w * 0.67);
-        ctx.lineTo(w * 0.72, w * 0.36);
-        ctx.stroke();
+        if (mark.drawCheck) {
+            ctx.strokeStyle = String(mark.ink);
+            ctx.lineWidth = w * (counting ? 0.08 : 0.07);
+            ctx.beginPath();
+            ctx.moveTo(w * 0.29, w * 0.52);
+            ctx.lineTo(w * 0.44, w * 0.67);
+            ctx.lineTo(w * 0.72, w * 0.36);
+            ctx.stroke();
+        }
     }
 }

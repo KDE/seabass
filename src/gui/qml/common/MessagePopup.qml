@@ -22,6 +22,12 @@ import SeabassGui
 // The title is the caller's when it knows the situation (a pulled stick
 // is something that happened, not something that went wrong); otherwise
 // the generic one for the severity.
+//
+// A plain success -- no error and no title of its own -- has nothing for
+// the person to read beyond "it worked", so it is said as a toast over
+// the window (#316) and no dialog waits for an OK. Errors, and messages
+// with a title of their own (something happened that is not the action's
+// outcome), keep the dialog.
 MessageDialog {
     id: popup
 
@@ -29,7 +35,18 @@ MessageDialog {
     showReject: false
     acceptText: "OK"
 
+    // Where a clean result is said as a toast: the window's toast, or an
+    // explicit sink a host or test sets.
+    property var toastSink: null
+
     function show(message, isError, title) {
+        if (!isError && (title === undefined || title.length === 0)) {
+            const sink = popup.toastSink !== null ? popup.toastSink : popup.Window.window;
+            if (sink !== null && typeof sink.sayDone === "function") {
+                sink.sayDone(message);
+                return;
+            }
+        }
         popup.headline = message;
         popup.severity = isError ? SeabassDialog.Error : SeabassDialog.Info;
         popup.title = (title !== undefined && title.length > 0) ? title : (isError ? "That did not work" : "Done");

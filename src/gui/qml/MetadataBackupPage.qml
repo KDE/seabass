@@ -371,8 +371,10 @@ Page {
             // Silently doing nothing reads as a broken button. The scan
             // is cancellable and the bar beside it says so, so this
             // points at that rather than inventing a second way out.
+            // Titled, so it stays a dialog: this is not the outcome of
+            // an action but what to do about one still running (#316).
             messagePopup.show("Still reading " + controller.sourceStickLabel
-                              + ". Cancel it first, or wait for it to finish.", false);
+                              + ". Cancel it first, or wait for it to finish.", false, qsTr("Still reading"));
             return;
         }
         if (controller.dirty) {

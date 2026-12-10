@@ -64,6 +64,17 @@ TestCase {
         EditSessionHost { width: 800; height: 600 }
     }
 
+    // Stands in for the window's toast (Main.qml's sayDone): a clean
+    // save's summary is said here instead of in the dialog (#316).
+    Component {
+        id: toastSinkComponent
+        QtObject {
+            property string text: ""
+            property int count: 0
+            function sayDone(t) { text = t; count++; }
+        }
+    }
+
     function findByObjectName(item, name) {
         if (!item) return null;
         if (item.objectName === name) return item;
@@ -87,8 +98,10 @@ TestCase {
         var registry = createTemporaryObject(registryComponent, testCase, {session: session});
         var host = createTemporaryObject(hostComponent, testCase,
                                          {registry: registry, libraryId: "EB9F-F032", stickLabel: "A3"});
+        var toast = createTemporaryObject(toastSinkComponent, testCase);
+        findByObjectName(host, "summaryDialog").toastSink = toast;
         waitForRendering(host);
-        return {session: session, registry: registry, host: host};
+        return {session: session, registry: registry, host: host, toast: toast};
     }
 
     function test_opensTheSessionAndLeavesAtOnceWhenClean() {
@@ -137,12 +150,11 @@ TestCase {
         t.session.state = "idle";
         t.session.saveFinished({written: 2, total: 2, unit: "tracks", cancelled: false, error: ""});
         var summary = findByObjectName(t.host, "summaryDialog");
-        tryCompare(summary, "opened", true);
-        // Everything staged went through, so no "of": see
-        // OperationSummaryDialog.countSentence.
-        compare(findByObjectName(summary, "countLabel").text, "2 tracks written.");
-        findByObjectName(summary, "okButton").clicked();
+        // A clean result is a toast, not a dialog (#316); the leave
+        // still runs, as if OK had been clicked.
         tryCompare(summary, "opened", false);
+        compare(t.toast.count, 1);
+        compare(t.toast.text, "2 tracks written.");
         compare(left, 1);
     }
 
@@ -170,7 +182,7 @@ TestCase {
         dialog.close();
     }
 
-    function test_plainSaveShowsTheSummaryAndStays() {
+    function test_plainSaveToastsACleanResultAndStays() {
         var t = makeHost();
         t.session.dirty = true;
         t.session.state = "editing";
@@ -180,25 +192,23 @@ TestCase {
         t.session.dirty = false;
         t.session.saveFinished({written: 1, total: 1, unit: "settings", cancelled: false, error: ""});
         var summary = findByObjectName(t.host, "summaryDialog");
-        tryCompare(summary, "opened", true);
-        findByObjectName(summary, "okButton").clicked();
         tryCompare(summary, "opened", false);
+        compare(t.toast.count, 1);
+        compare(t.toast.text, "1 setting written.");
     }
 
     // A page that shows its saves in the summary dialog (Device Profile,
     // Cover Art) says an undo that landed whole as every page does, with
     // no count (#98: it read "1 undo step written."). One that did not
     // land whole keeps the count and its error.
-    function test_aWholeUndoSaysChangesUndoneInTheSummary() {
+    function test_aWholeUndoToastsChangesUndone() {
         const t = makeHost();
         t.session.saveFinished({written: 1, total: 1, unit: "undo steps", verb: "written", undo: true,
                                 cancelled: false, error: ""});
         const summary = findByObjectName(t.host, "summaryDialog");
-        tryCompare(summary, "opened", true);
-        compare(findByObjectName(summary, "countLabel").text, "Changes undone.");
-        compare(summary.title, "Done");
-        findByObjectName(summary, "okButton").clicked();
         tryCompare(summary, "opened", false);
+        compare(t.toast.count, 1);
+        compare(t.toast.text, "Changes undone.");
 
         t.session.saveFinished({written: 0, total: 1, unit: "undo steps", verb: "written", undo: true,
                                 cancelled: false, error: "Undo Last Save stopped at backup 1: no room."});

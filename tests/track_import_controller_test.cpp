@@ -91,6 +91,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "application/path_key.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
@@ -1916,6 +1917,46 @@ int main(int argc, char **argv)
                        == engineGridBefore.front().timeMs);
                 std::cout << "case 16f (a grid locked on the player: Engine alone, nothing written and not counted; beside "
                              "rekordbox, the save names the library left) OK\n";
+            }
+
+            // 16h. A track that is in rekordbox's library on the stick but has
+            //      no row in Engine's: Analyse again writes rekordbox's side
+            //      and the log says "Engine: it has no row for the file", but
+            //      the summary gives no note for it (#316) -- a library with
+            //      no row for the track is normal, not a problem.
+            {
+                writeBeatChordWav(computer / "t noengine.wav", 39, 120.0, aMinor);
+                assert(offer(QVariantList{pathToQString(computer / "t noengine.wav")}, QStringLiteral("Differ"), true));
+                assert(saveNow().value("error").toString().isEmpty());
+                const std::vector<domain::Track> rows = rowsOf("t noengine.wav");
+                assert(rows.size() == 3);
+                // The track leaves Engine's library: no row there any more.
+                const std::string mdb = pathToUtf8(stick.engine / "Database2" / "m.db");
+                assert(testing::sqlExec(mdb, "DELETE FROM Track WHERE id = " + rows[2].sourceId));
+                writeBeatChordWav(onStick / "t noengine.wav", 39, 120.0, aMinor, 0.37);
+                const auto analysis = analyseForImport(pathToUtf8(onStick / "t noengine.wav"),
+                                                       application::CancellationToken{}, domain::TempoRange{88.0, 175.0});
+                const std::optional<std::string> datPath =
+                    infrastructure::rekordbox::findAnlzPathForTrackId(pathToUtf8(stick.pioneer),
+                                                                      static_cast<std::uint32_t>(std::stoul(rows[0].sourceId)));
+                assert(datPath && !datPath->empty());
+                auto change = std::make_unique<ReanalyseTrackChange>(
+                    pathToUtf8(onStick / "t noengine.wav"), "/Contents/UnknownArtist/UnknownAlbum/t noengine.wav",
+                    pathToQString(stick.root), pathToQString(stick.pioneer), engine,
+                    std::vector<ReanalyseTrackChange::AnalysisFileOf>{{QStringLiteral("rekordbox"), *datPath}}, analysis,
+                    std::string(), QStringLiteral("t noengine"), QString(), 1);
+                assert(session->stage(std::move(change)));
+                const std::size_t from = logSize();
+                const QVariantMap summary = saveNow();
+                std::cerr << "  notes: " << summary.value("notes").toString().toStdString() << std::endl;
+                assert(summary.value("error").toString().isEmpty());
+                assert(summary.value("written").toInt() == 1);
+                // The log still says which library was left and why.
+                assert(logSince(from).find("Engine: it has no row for the file") != std::string::npos);
+                // The summary does not: no row for the file is no note.
+                assert(!summary.value("notes").toString().contains(QLatin1String("a library was left as it was")));
+                std::cout << "case 16h (no Engine row for the file: rekordbox's side written, the log names Engine, "
+                             "the summary gives no note) OK\n";
             }
 
             // 16g. A save that fails after a change of Analyse again landed puts

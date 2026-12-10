@@ -281,6 +281,27 @@ HealthCheckPage {
         }
     }
 
+    // A merge that staged cleanly has nothing left for the popup to say:
+    // its status goes up as a toast and the popup closes (#316). An error
+    // keeps the popup, where it can be read.
+    ConfirmationToast {
+        id: mergeToast
+        objectName: "mergeToast"
+        anchors.centerIn: parent
+        z: 1100
+    }
+    Connections {
+        target: mergeController
+        function onStatusMessageChanged() {
+            if (conflictResolvePopup.opened && mergeController.statusMessage.length > 0
+                && mergeController.errorMessage.length === 0
+                && !mergeController.busy && !mergeController.writing) {
+                mergeToast.show(mergeController.statusMessage);
+                conflictResolvePopup.close();
+            }
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.rowSpacing

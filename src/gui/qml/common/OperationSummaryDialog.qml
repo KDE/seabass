@@ -138,8 +138,38 @@ SeabassDialog {
 
     function show(newSummary) {
         dialog.summary = newSummary;
+        // A result with nothing to read -- no error, no warning, no
+        // cancel, no rollback, nothing skipped or failed, no note, and
+        // everything staged written -- is said as a toast over the
+        // window and the dialog stays shut (#316). The toast goes to the
+        // window's sayDone (Main.qml's windowToast), or to `toastSink`
+        // when a host or test sets one.
+        if (dialog.cleanResult) {
+            const sink = dialog.toastSink !== null ? dialog.toastSink : dialog.Window.window;
+            if (sink !== null && typeof sink.sayDone === "function") {
+                sink.sayDone(dialog.toastText);
+                // As if OK had been clicked: a page leaving after its
+                // save still leaves.
+                dialog.accepted();
+                return;
+            }
+        }
         dialog.open();
     }
+
+    // Where a clean result is said as a toast: the window's toast, or an
+    // explicit sink a host or test sets.
+    property var toastSink: null
+    // Nothing conflicts, was skipped or failed, and no note needs action:
+    // the only thing left to say is that it worked.
+    readonly property bool cleanResult: dialog.error.length === 0 && dialog.warning.length === 0
+        && !dialog.cancelled && !dialog.rolledBack && dialog.skipped === 0
+        && dialog.notes.length === 0 && dialog.guidance.length === 0
+        && dialog.written === dialog.total
+    // What the toast says: the headline when there is one, else the count
+    // sentence, with the informational sentences after it.
+    readonly property string toastText: (dialog.headline.length > 0 ? dialog.headline : dialog.countSentence)
+        + (dialog.info.length > 0 ? " " + dialog.info : "")
 
     severity: dialog.error.length > 0 ? SeabassDialog.Error
         : ((dialog.warning.length > 0 || dialog.skipped > 0) && !dialog.cancelled) ? SeabassDialog.Warning

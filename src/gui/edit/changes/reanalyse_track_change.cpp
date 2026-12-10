@@ -943,6 +943,14 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
     std::vector<std::string> done;
     std::vector<std::string> same;
     std::vector<std::string> left;
+    // Indices into `left` of the "no row for the file" reasons: a library
+    // that simply has no row for the track is not a problem to read about
+    // in the summary (#316); the log says it, the note does not.
+    std::vector<std::size_t> leftNoRow;
+    const auto leftNoRowWhy = [&](const std::string &why) {
+        left.push_back(why);
+        leftNoRow.push_back(left.size() - 1);
+    };
     const auto leftAlone = [&](const std::string &why) {
         ctx.log().record(std::string(Label) + ": " + name + ": " + why);
     };
@@ -1146,7 +1154,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 engineRows.push_back(std::move(row));
             }
             if (engineRows.empty()) {
-                left.push_back("Engine: it has no row for the file");
+                leftNoRowWhy("Engine: it has no row for the file");
             }
         }
 
@@ -1888,7 +1896,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                                                  + " that named none"
                                            : ", keys left as they are"));
             } else {
-                left.push_back("DeviceLibrary: export.pdb has no row for it any more");
+                leftNoRowWhy("DeviceLibrary: export.pdb has no row for it any more");
             }
         }
         if (toOneLibrary) {
@@ -1904,7 +1912,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                                                  + " that named none"
                                            : ", keys left as they are"));
             } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
-                left.push_back("OneLibrary: exportLibrary.db has no row for it any more");
+                leftNoRowWhy("OneLibrary: exportLibrary.db has no row for it any more");
             }
         }
 
@@ -2127,7 +2135,18 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
     if (!left.empty()) {
-        saveNotesOf(ctx).librariesLeft[id()] = joined(left);
+        // The note names only the reasons worth reading about: a library
+        // with no row for the track is normal (the track is in another
+        // library's on the stick), so it gives no note (#316).
+        std::vector<std::string> noteworthy;
+        for (std::size_t i = 0; i < left.size(); ++i) {
+            if (std::find(leftNoRow.begin(), leftNoRow.end(), i) == leftNoRow.end()) {
+                noteworthy.push_back(left[i]);
+            }
+        }
+        if (!noteworthy.empty()) {
+            saveNotesOf(ctx).librariesLeft[id()] = joined(noteworthy);
+        }
     }
     ctx.log().record(std::string(Label) + ": analysed " + name + " again, " + QString::number(bpm, 'f', 2).toStdString()
                      + " BPM, analysed key " + (m_analysedKey.empty() ? std::string("none") : m_analysedKey) + ": "

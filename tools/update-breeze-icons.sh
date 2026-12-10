@@ -104,4 +104,8 @@ actions/22/list-add.svg
 status/22/dialog-warning.svg
 actions/22/waveform.svg
 actions/22/go-jump.svg
+# The confirmation toast's thumbs-up (#316): Sebastian's own drawing, not
+# one of breeze's, so there is nothing to copy from the source tree; the
+# line only keeps this list, the directory and CMakeLists in step.
+actions/22/thumbs-up.svg
 LIST
