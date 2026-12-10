@@ -4717,7 +4717,7 @@ int main(int argc, char **argv)
     if (runs(4)) {
         const std::vector<double> aMinor{110.0, 130.81, 164.81, 220.0, 261.63, 329.63};
         const fs::path dir = computer / "Old grids";
-        const QString unreadable = QStringLiteral("the beat grid its cue points were set on could not be read");
+        const QString unreadable = QStringLiteral("the beat grid its cue points were set on could not be read.");
         const auto saveOf = [&](LibraryEditSession *on) {
             QSignalSpy done(on, &LibraryEditSession::saveFinished);
             on->save();
@@ -4925,6 +4925,7 @@ int main(int argc, char **argv)
                 + exportFromRekordboxAgainBringsThemBack();
             const QString cuesUnreadRestore =
                 QStringLiteral("its cue points could not be read. ") + restoreMetadataBringsCuesBack();
+            const QString cuesUnreadRestoreAndExport = cuesUnreadRestore + QLatin1Char(' ') + exportFromRekordboxAgainBringsThemBack();
             const QString datGone =
                 QStringLiteral("its analysis file is missing, so its cue points cannot follow a new grid. ")
                 + exportFromRekordboxAgainBringsThemBack();
@@ -5030,6 +5031,23 @@ int main(int argc, char **argv)
                      put(f.ext, bytes);
                  },
                  cuesUnreadRestore},
+                // #288 follow-up 2: rekordbox's cue list damaged and
+                // OneLibrary's analysis file gone: both hints.
+                {"rekordbox's cue list damaged, OneLibrary's file gone", true,
+                 [&](const Files &f) {
+                     std::string bytes = bytesAt(f.ext);
+                     const std::size_t entry = bytes.find("PCP2");
+                     assert(entry != std::string::npos);
+                     bytes.replace(entry, 4, "XXXX");
+                     put(f.ext, bytes);
+                     const std::string db = pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db");
+                     infrastructure::onelibrary::SqlCipherLibrary lib;
+                     infrastructure::onelibrary::SqlCipherDb raw(lib, db, false);
+                     raw.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+                     raw.exec("UPDATE content SET analysisDataFilePath = '/PIONEER/USBANLZ/P07E/0000CCCC/ANLZ0000.DAT' "
+                              "WHERE analysisDataFilePath = '" + f.row.analysisFile + "';");
+                 },
+                 cuesUnreadRestoreAndExport},
                 // #288 follow-up: Engine's own loop list damaged and the
                 // .EXT gone: the export hint still says what helps.
                 {"the .EXT gone, Engine's loop list damaged", true,

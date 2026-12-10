@@ -56,9 +56,10 @@ inline QString restoreMetadataBringsCuesBack()
     return QStringLiteral("If you have a metadata backup, Restore Metadata can bring them back.");
 }
 
-inline QString exportFromRekordboxAgainBringsThemBack()
+inline QString exportFromRekordboxAgainBringsThemBack(bool many = false)
 {
-    return QStringLiteral("Exporting from rekordbox again brings it back.");
+    return many ? QStringLiteral("Exporting from rekordbox again brings them back.")
+                : QStringLiteral("Exporting from rekordbox again brings it back.");
 }
 
 // What a page says of the tracks it left alone because of their cues
@@ -92,9 +93,10 @@ inline QString unreadCuesText(const std::vector<domain::Track> &tracks)
         QStringLiteral(" ") + restoreMetadataBringsCuesBack());
     say(engine, QStringLiteral("The Engine cues of 1 track could not be read"),
         QStringLiteral("The Engine cues of %1 tracks could not be read"), {});
+    missing.removeDuplicates();
     say(missing, QStringLiteral("The analysis file for the cues of 1 track is missing"),
         QStringLiteral("The analysis files for the cues of %1 tracks are missing"),
-        QStringLiteral(" ") + exportFromRekordboxAgainBringsThemBack());
+        QStringLiteral(" ") + exportFromRekordboxAgainBringsThemBack(missing.size() > 1));
     return said.join(QLatin1Char(' '));
 }
 

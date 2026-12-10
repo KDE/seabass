@@ -232,7 +232,9 @@ bool missingDatWithCues(const PlaylistFile &file, const fs::path &root)
 std::string unreadCuesWhy(const PlaylistFile &file)
 {
     if (file.cuesUnreadDamaged && !file.cuesUnreadDamagedEngineOnly) {
-        return "its cue points could not be read. " + restoreMetadataBringsCuesBack().toStdString();
+        // Another library's missing file has its own way back.
+        return "its cue points could not be read. " + restoreMetadataBringsCuesBack().toStdString()
+               + (file.cuesUnreadMissing ? " " + exportFromRekordboxAgainBringsThemBack().toStdString() : std::string());
     }
     const std::string missing = "its analysis file is missing. " + exportFromRekordboxAgainBringsThemBack().toStdString();
     if (file.cuesUnreadDamaged) {
@@ -242,7 +244,7 @@ std::string unreadCuesWhy(const PlaylistFile &file)
             return "its cue points could not be read, and its analysis file is missing. "
                    + exportFromRekordboxAgainBringsThemBack().toStdString();
         }
-        return "its cue points could not be read";
+        return "its cue points could not be read.";
     }
     return missing;
 }
@@ -502,7 +504,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             if (analysing[i]->cuesUnread || datGone || (oldGrids[i].unreadable && analysing[i]->hasCues)) {
                 std::string why;
                 if (oldGrids[i].unreadable && analysing[i]->hasCues) {
-                    why = "the beat grid its cue points were set on could not be read";
+                    why = "the beat grid its cue points were set on could not be read.";
                 } else if (analysing[i]->cuesUnread) {
                     why = unreadCuesWhy(*analysing[i]);
                 } else {
