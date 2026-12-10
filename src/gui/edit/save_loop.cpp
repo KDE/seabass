@@ -184,12 +184,12 @@ std::vector<bool> changesACancelLetsLand(const QStringList &landedKeys,
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx)
 {
     SaveLoopResult result;
-    SaveContext::WaitWatch watch(ctx);
     // Awake from the first backup to the last finish hook: a suspend halfway
     // through a save leaves the stick half-written. See SleepInhibitor.
     qCInfo(lcSave) << "loop: start," << changes.size() << "change(s)";
     const auto keepAwake = SleepInhibitor::hold(QStringLiteral("Saving changes to a DJ library"));
     qCInfo(lcSave) << "loop: awake held";
+    SaveContext::WaitWatch watch(ctx);
 
     // Everything that can say what it will overwrite is backed up before
     // anything is applied, in one pass. Two reasons, and the ordering one
