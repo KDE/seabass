@@ -47,6 +47,20 @@ inline QString unreadCuesText(const domain::MetadataBackupPlan &plan)
     return said.join(QLatin1Char(' '));
 }
 
+// What to do next when cues could not be read, in one place so the pages
+// and the left-alone reasons say the same (#288): Restore Metadata where a
+// backup can bring them back, an export from rekordbox again where the
+// analysis file is missing.
+inline QString restoreMetadataBringsCuesBack()
+{
+    return QStringLiteral("If you have a metadata backup, Restore Metadata can bring them back.");
+}
+
+inline QString exportFromRekordboxAgainBringsThemBack()
+{
+    return QStringLiteral("Exporting from rekordbox again brings it back.");
+}
+
 // What a page says of the tracks it left alone because of their cues
 // (#263). Empty for none. Restore Metadata is named only where it can help:
 // nothing writes to an Engine row with a damaged blob.
@@ -75,12 +89,12 @@ inline QString unreadCuesText(const std::vector<domain::Track> &tracks)
     };
     say(rekordbox, QStringLiteral("The cues of 1 track could not be read"),
         QStringLiteral("The cues of %1 tracks could not be read"),
-        QStringLiteral(" If you have a metadata backup, Restore Metadata can bring them back."));
+        QStringLiteral(" ") + restoreMetadataBringsCuesBack());
     say(engine, QStringLiteral("The Engine cues of 1 track could not be read"),
         QStringLiteral("The Engine cues of %1 tracks could not be read"), {});
     say(missing, QStringLiteral("The analysis file for the cues of 1 track is missing"),
         QStringLiteral("The analysis files for the cues of %1 tracks are missing"),
-        QStringLiteral(" Exporting from rekordbox again brings it back."));
+        QStringLiteral(" ") + exportFromRekordboxAgainBringsThemBack());
     return said.join(QLatin1Char(' '));
 }
 

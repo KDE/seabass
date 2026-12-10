@@ -2332,7 +2332,28 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
     check.none("engine-cues-damaged:restore-leaves-them", last);
 
     app.analyseAgain(QStringLiteral("T73 Folder/T73 New"));
-    check.is("engine-cues-damaged:analysing-again-leaves-them-out", app.session->pendingCount() == 0);
+    // Not only pendingCount() == 0: a prepare that failed passes that too.
+    // Each damaged track is left out, named, with the cue reason (#288).
+    const QVariantMap again = app.importer.lastReanalysis();
+    QStringList left;
+    for (const QVariant &line : again.value("leftAloneTracks").toList()) {
+        left << line.toMap().value("name").toString() + QStringLiteral(": ") + line.toMap().value("why").toString();
+    }
+    left.sort();
+    for (const QString &line : std::as_const(left)) {
+        std::cout << "  left out: " << line.toStdString() << std::endl;
+    }
+    QStringList expected;
+    for (const StickTrack &track : damaged) {
+        // A damaged Engine row: Seabass has no way to bring those back, so
+        // the reason names no hint (unread_cues_text.hpp).
+        expected << QString::fromStdString(pathToUtf8(fs::path(track.path).filename()))
+                        + QStringLiteral(": its cue points could not be read");
+    }
+    expected.sort();
+    check.is("engine-cues-damaged:analysing-again-leaves-them-out",
+             app.session->pendingCount() == 0 && again.value("analysed").toInt() == 0
+                 && left.filter(QStringLiteral("its cue points could not be read")) == expected);
 }
 
 // ---- A10 ---------------------------------------------------------------------------

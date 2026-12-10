@@ -74,6 +74,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/track_import_analysis.hpp"
 #include "gui/track_import_controller.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #ifdef SEABASS_HAVE_FFMPEG_DECODER
@@ -4917,7 +4918,13 @@ int main(int argc, char **argv)
             //      and saved, with the same music 40 ms later and a hot cue
             //      in Engine. The cue goes to the new grid, or the track is
             //      left out by name with every library as it was.
-            const QString cuesUnread = QStringLiteral("its cue points could not be read");
+            const QString cuesUnreadExport =
+                QStringLiteral("its cue points could not be read. ") + exportFromRekordboxAgainBringsThemBack();
+            const QString cuesUnreadRestore =
+                QStringLiteral("its cue points could not be read. ") + restoreMetadataBringsCuesBack();
+            const QString datGone =
+                QStringLiteral("its analysis file is missing, so its cue points cannot follow a new grid. ")
+                + exportFromRekordboxAgainBringsThemBack();
             const auto bytesAt = [](const fs::path &file) {
                 std::ifstream in(file, std::ios::binary);
                 return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -4951,6 +4958,12 @@ int main(int argc, char **argv)
             };
             const std::vector<Lost> losses{
                 {"the .DAT gone", false, [](const Files &f) { fs::remove(f.dat); }, QString()},
+                // #288: the .DAT gone, the same hot cue in the .EXT and in
+                // Engine: the save would keep rekordbox's files as they are
+                // and still write Engine's new grid, leaving the cue off its
+                // beat. The track is left out, named, and untouched.
+                {"the .DAT gone, the same hot cue in the .EXT and in Engine", true,
+                 [](const Files &f) { fs::remove(f.dat); }, datGone},
                 // OneLibrary names a set of its own, whose grid is 10 ms
                 // later than Engine's, and the cue is on that one: off
                 // Engine's beat, where it would stay.
@@ -4997,13 +5010,13 @@ int main(int argc, char **argv)
                  unreadable},
                 {"the .EXT gone, the .DAT's lists empty", false, [](const Files &f) { fs::remove(f.ext); }, QString()},
                 {"the .EXT gone, no cue anywhere", false, [](const Files &f) { fs::remove(f.ext); }, QString(), 0.0, false},
-                {"the .EXT gone, a cue in the .DAT", true, [](const Files &f) { fs::remove(f.ext); }, cuesUnread},
+                {"the .EXT gone, a cue in the .DAT", true, [](const Files &f) { fs::remove(f.ext); }, cuesUnreadExport},
                 {"the .EXT gone, a cue in OneLibrary's table", true,
                  [&](const Files &f) {
                      fs::remove(f.ext);
                      put(f.dat, f.datWithoutCue);
                  },
-                 cuesUnread},
+                 cuesUnreadExport},
                 {"rekordbox's cue list damaged", true,
                  [&](const Files &f) {
                      std::string bytes = bytesAt(f.ext);
@@ -5012,13 +5025,13 @@ int main(int argc, char **argv)
                      bytes.replace(entry, 4, "XXXX");
                      put(f.ext, bytes);
                  },
-                 cuesUnread},
+                 cuesUnreadRestore},
                 {"an .EXT that cannot be read", false,
                  [](const Files &f) {
                      fs::remove(f.ext);
                      fs::create_directory(f.ext);
                  },
-                 cuesUnread},
+                 cuesUnreadExport},
             };
             QStringList wrong;
             int number = 0;

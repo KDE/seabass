@@ -20,6 +20,7 @@
 #include "gui/edit/damaged_audio.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
@@ -53,6 +54,15 @@ struct PlaylistFile
     // A library holds cues that could not be read, or may: they cannot
     // follow to a new grid.
     bool cuesUnread = false;
+    // Its cue points could not be read because a list would not parse, and
+    // whether that list is Engine's alone (Seabass has no way to bring those
+    // back); otherwise its analysis file was missing.
+    bool cuesUnreadDamaged = false;
+    bool cuesUnreadDamagedEngineOnly = true;
+    // Whether each library naming an analysis file of the file holds cues:
+    // a library whose .DAT is not there keeps its files as they are, cues
+    // with them, while another library would get a new grid (#288).
+    std::map<QString, bool> libraryHoldsCues;
     // A library holds cues for the file, or cuesUnread.
     bool hasCues = false;
     // The cues the review shows, from the first library that lists the
@@ -197,6 +207,37 @@ std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, 
     return grids;
 }
 
+// Whether one of the file's analysis files is not there while the library
+// naming it holds cues: the save keeps such a library's files as they are
+// (ReanalyseTrackChange::apply()), so a new grid written to another library
+// would leave those cue points off their beats (#288).
+bool missingDatWithCues(const PlaylistFile &file, const fs::path &root)
+{
+    for (const auto &analysisFile : file.analysisFiles) {
+        std::error_code ec;
+        if (!fs::is_regular_file(infrastructure::longPathSafe(root / pathFromUtf8(analysisFile.datPath.substr(1))), ec)
+            && file.libraryHoldsCues.count(analysisFile.library) > 0
+            && file.libraryHoldsCues.at(analysisFile.library)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Why its cue points could not be read, with what to do next: the hints the
+// pages give (unread_cues_text.hpp, #288).
+std::string unreadCuesWhy(const PlaylistFile &file)
+{
+    const std::string read = "its cue points could not be read";
+    if (file.cuesUnreadDamaged && !file.cuesUnreadDamagedEngineOnly) {
+        return read + ". " + restoreMetadataBringsCuesBack().toStdString();
+    }
+    if (file.cuesUnreadDamaged) {
+        return read;
+    }
+    return read + ". " + exportFromRekordboxAgainBringsThemBack().toStdString();
+}
+
 // prepareReanalysis()'s work, on its bar.
 PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const application::CancellationToken &cancel,
                                        ImportBar &bar);
@@ -310,6 +351,11 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                     && (mayHoldCues(infrastructure::longPathSafe(root / pathFromUtf8(row.analysisFile.substr(1))))
                         || (std::string(library) == "onelibrary" && cueTableHasCues(row.sourceId))))) {
                 file->second.cuesUnread = true;
+                if (row.cuesDamaged) {
+                    file->second.cuesUnreadDamaged = true;
+                    file->second.cuesUnreadDamagedEngineOnly =
+                        file->second.cuesUnreadDamagedEngineOnly && std::string(library) == "engine";
+                }
             }
             file->second.hasCues = file->second.hasCues || file->second.cuesUnread || !row.cues.empty();
             if (!row.artworkPath.empty()) {
@@ -317,6 +363,9 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             }
             // emplace keeps the first row of a library when it lists the file twice.
             file->second.sourceIds.emplace(library, row.sourceId);
+            if (!row.cues.empty()) {
+                file->second.libraryHoldsCues[QString::fromLatin1(library)] = true;
+            }
             if (std::string(library) == "engine") {
                 file->second.inEngine = true;
                 file->second.engineRows.push_back({row.sourceId, row.cues, row.engineCueWriteShiftMs});
@@ -428,16 +477,26 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     // meets this read is noticed, one that meets the analysis is not.
     // A track whose grid cannot be read would get a new one with its cues
     // left behind, and so would one whose cues cannot be read; one without
-    // cues loses nothing.
+    // cues loses nothing. So would one whose analysis file is missing while
+    // the library naming it holds cues: the save keeps that library's files
+    // as they are, and a new grid written to another library would leave
+    // those cue points off their beats (#288).
     std::vector<OldGrid> oldGrids = oldGridsOf(analysing, root, enginePath, cancel);
     {
         std::size_t kept = 0;
         for (std::size_t i = 0; i < analysing.size(); ++i) {
-            if (analysing[i]->cuesUnread || (oldGrids[i].unreadable && analysing[i]->hasCues)) {
-                prepared.leftAlone.push_back({analysing[i]->filePath,
-                                              oldGrids[i].unreadable
-                                                  ? "the beat grid its cue points were set on could not be read"
-                                                  : "its cue points could not be read"});
+            const bool datGone = missingDatWithCues(*analysing[i], root);
+            if (analysing[i]->cuesUnread || datGone || (oldGrids[i].unreadable && analysing[i]->hasCues)) {
+                std::string why;
+                if (oldGrids[i].unreadable && analysing[i]->hasCues) {
+                    why = "the beat grid its cue points were set on could not be read";
+                } else if (analysing[i]->cuesUnread) {
+                    why = unreadCuesWhy(*analysing[i]);
+                } else {
+                    why = "its analysis file is missing, so its cue points cannot follow a new grid. "
+                          + exportFromRekordboxAgainBringsThemBack().toStdString();
+                }
+                prepared.leftAlone.push_back({analysing[i]->filePath, std::move(why)});
                 continue;
             }
             if (kept != i) {

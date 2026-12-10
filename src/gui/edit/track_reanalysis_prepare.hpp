@@ -64,7 +64,10 @@ struct PreparedReanalysis
 // timeline), or has no analysis in any library to replace; and, before its
 // audio is analysed, when a row of another audio file in either rekordbox
 // library names one of its analysis files (#176, sharedWithAnotherTrack():
-// the reason names that track), as the save would leave it alone. The analyser's
+// the reason names that track), as the save would leave it alone, or when one
+// of its analysis files is missing while the library naming it holds cues
+// (#288: the save keeps that library as it is, and a new grid written to
+// another library would leave those cue points off their beats). The analyser's
 // key goes with the change, for the rows that name no key, and so does
 // the plan for its cues on the old grid, switched on when it follows on
 // its own under the request's threshold.
