@@ -13,6 +13,7 @@
 
 #include "application/path_key.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
+#include "domain/engine_cue_translation.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/local_restore.hpp"
 #include "domain/rekordbox_xml.hpp"
@@ -149,6 +150,73 @@ std::map<std::string, std::vector<domain::CuePoint>> rekordboxCuesByFile(const s
     return cues;
 }
 
+// Engine holds no memory cues: its import puts the other catalogs' memory
+// cues on hot-cue pads and keeps its own cue point as a main cue. In the
+// merged union those come out as extra hot cues and an extra memory cue,
+// though the cues they copy are already in it. domain::cuesFromEngine()
+// (the rule from #280) reads Engine's cues in the other catalogs' terms and
+// tells the copies from Engine's own, so they are left out here, the way a
+// sync onto rekordbox leaves them out. A cue the other catalogs hold
+// themselves stays, as their own; with their cues unreadable there is no
+// telling a copy from a cue of Engine's own, so nothing is dropped.
+void dropEngineCopiesOfOtherCatalogsCues(domain::Track &file)
+{
+    std::vector<domain::CuePoint> engineCues;
+    std::vector<domain::CuePoint> reference;
+    bool referenceReadable = false;
+    for (const auto &row : file.catalogRows) {
+        if (row.format == "engine") {
+            engineCues.insert(engineCues.end(), row.cues.begin(), row.cues.end());
+            continue;
+        }
+        if (!row.cuesDamaged) {
+            referenceReadable = true;
+            reference = domain::LocalRestorePlanner::mergeCues(reference, row.cues, CuePositionToleranceMs);
+        }
+    }
+    if (engineCues.empty() || !referenceReadable) {
+        return;
+    }
+    const domain::CuesFromEngine seen = domain::cuesFromEngine(engineCues, reference, CuePositionToleranceMs);
+    // A cue and a loop can share a pad on Engine, so isLoop is part of
+    // what makes two cues the same here.
+    const auto sameEngineCue = [](const domain::CuePoint &a, const domain::CuePoint &b) {
+        if (a.kind != b.kind || a.isLoop != b.isLoop) {
+            return false;
+        }
+        if (a.kind == domain::CuePoint::Kind::Hot && a.hotCueNumber != b.hotCueNumber) {
+            return false;
+        }
+        if (std::abs(a.positionMs - b.positionMs) > CuePositionToleranceMs) {
+            return false;
+        }
+        return !a.isLoop || std::abs(a.loopEndMs - b.loopEndMs) <= CuePositionToleranceMs;
+    };
+    file.cues.erase(std::remove_if(file.cues.begin(), file.cues.end(),
+                                   [&](const domain::CuePoint &cue) {
+                                       const bool fromEngine = std::any_of(engineCues.begin(), engineCues.end(),
+                                                                           [&](const domain::CuePoint &own) {
+                                                                               return sameEngineCue(cue, own);
+                                                                           });
+                                       if (!fromEngine) {
+                                           return false;
+                                       }
+                                       const bool engineOwn = std::any_of(seen.hotCues.begin(), seen.hotCues.end(),
+                                                                          [&](const domain::CuePoint &own) {
+                                                                              return sameEngineCue(cue, own);
+                                                                          });
+                                       if (engineOwn) {
+                                           return false;
+                                       }
+                                       const bool heldByOthers = std::any_of(reference.begin(), reference.end(),
+                                                                             [&](const domain::CuePoint &own) {
+                                                                                 return sameEngineCue(cue, own);
+                                                                             });
+                                       return !heldByOthers;
+                                   }),
+                    file.cues.end());
+}
+
 }  // namespace
 
 ExportRekordboxXmlResult ExportRekordboxXml::execute(const std::vector<domain::Track> &rowsAsRead,
@@ -191,6 +259,8 @@ ExportRekordboxXmlResult ExportRekordboxXml::execute(const std::vector<domain::T
             ++result.tracksExcludedByExtension;
             continue;
         }
+
+        dropEngineCopiesOfOtherCatalogsCues(file);
 
         if (options.dropJunkMemoryCues) {
             const std::size_t before = file.cues.size();

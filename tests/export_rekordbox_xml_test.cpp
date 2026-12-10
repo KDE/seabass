@@ -84,6 +84,65 @@ void testEngineCuesReachRekordbox()
     assert(countOf(result.xml, "<POSITION_MARK") == 4);
 }
 
+// Engine holds no memory cues: its import puts rekordbox's memory cues on
+// hot-cue pads and keeps its own cue point as a main cue. Those are copies
+// of cues the other catalogs already hold, not cues of their own, so the
+// XML carries each memory cue once, as a memory cue, with no hot cue for
+// the copies and no memory cue for the main cue (#283).
+void testEngineCopiesOfMemoryCuesStayOutOfTheXml()
+{
+    Track rb = row("rekordbox", "19", "/stick/Contents/e.mp3", "Copies");
+    rb.cues.push_back(CuePoint{CuePoint::Kind::Hot, 1, 30000.0, "#33FF00", "", false, 0.0});
+    rb.cues.push_back(CuePoint{CuePoint::Kind::Memory, 0, 60000.0, "#FF0017", "verse", false, 0.0});
+    rb.cues.push_back(CuePoint{CuePoint::Kind::Memory, 0, 120000.0, "#00C4FF", "", false, 0.0});
+    rb.cues.push_back(CuePoint{CuePoint::Kind::Memory, 0, 180000.0, "#FF8800", "outro", true, 190000.0});
+
+    Track engine = row("engine", "19", "/stick/Contents/e.mp3", "Copies");
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 1, 30000.0, "#33FF00", "", false, 0.0});
+    // Engine DJ's import put the memory cues on the free pads 2 and 3 and
+    // the memory loop on pad 5.
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 2, 60000.0, "#FF0017", "", false, 0.0});
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 3, 120000.0, "#00C4FF", "", false, 0.0});
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 5, 180000.0, "#FF8800", "", true, 190000.0});
+    // Engine's own: a loop on the same pad as the copy of the cue at 60 s,
+    // and two hot cues of its own, plus its main cue.
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 2, 60000.0, "#FFFFFF", "", true, 65000.0});
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 4, 75259.0, "#4D00FF", "", false, 0.0});
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 6, 200000.0, "#00FF00", "", false, 0.0});
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Memory, 0, 40000.0, "", "", false, 0.0});
+
+    const auto result = ExportRekordboxXml().execute({rb, engine});
+    assert(result.tracksWritten == 1);
+    // rekordbox's four cues plus Engine's own three: the loop beside the
+    // copy and the two hot cues. The copies and the main cue are out.
+    assert(result.cuesWritten == 7);
+    assert(countOf(result.xml, "<POSITION_MARK") == 7);
+    // Each memory cue once, as a memory cue, the loop with its end.
+    assert(countOf(result.xml, "Start=\"60.000\" Num=\"-1\"") == 1);
+    assert(countOf(result.xml, "Start=\"120.000\" Num=\"-1\"") == 1);
+    assert(countOf(result.xml, "Start=\"180.000\" End=\"190.000\" Num=\"-1\"") == 1);
+    // No hot cue or loop at a memory cue's or loop's place, no memory cue
+    // for Engine's main cue.
+    assert(!contains(result.xml, "Start=\"60.000\" Num=\"2\""));
+    assert(!contains(result.xml, "Start=\"120.000\" Num=\"3\""));
+    assert(!contains(result.xml, "Start=\"180.000\" End=\"190.000\" Num=\"5\""));
+    assert(!contains(result.xml, "Start=\"40.000\""));
+    // What is genuinely theirs stays: rekordbox's hot cue, Engine's own
+    // loop on the shared pad, its two hot cues.
+    assert(contains(result.xml, "Start=\"30.000\" Num=\"1\""));
+    assert(contains(result.xml, "Start=\"60.000\" End=\"65.000\" Num=\"2\""));
+    assert(contains(result.xml, "Start=\"75.259\" Num=\"4\""));
+    assert(contains(result.xml, "Start=\"200.000\" Num=\"6\""));
+
+    // With the other catalog's cues unreadable there is no telling a copy
+    // from a cue of Engine's own, so nothing is dropped (#263).
+    Track damaged = rb;
+    damaged.cuesDamaged = true;
+    const auto kept = ExportRekordboxXml().execute({damaged, engine});
+    assert(kept.cuesWritten == 11);
+    assert(countOf(kept.xml, "<POSITION_MARK") == 11);
+}
+
 // A cue in the first second is noise whatever kind it is -- the track
 // already starts there, so neither a memory cue nor a hot pad at 7 ms is
 // anything to navigate by. A loop is the exception, wherever it starts:
@@ -256,6 +315,7 @@ void testAgainstFixture(const fs::path &fixture)
 int main(int argc, char **argv)
 {
     testEngineCuesReachRekordbox();
+    testEngineCopiesOfMemoryCuesStayOutOfTheXml();
     testJunkCuesDroppedExceptLoops();
     testExtensionExclusionAndPathMapping();
     testLongestPrefixWins();
