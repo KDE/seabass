@@ -1243,7 +1243,7 @@ public:
     // track for "distinct" (distinctArtwork(i)); another one is a stick
     // whose covers changed.
     Q_INVOKABLE void holdCues(int trackCount, bool reversedPlaylist = false, bool withFiles = false,
-                              const QString &artwork = QString())
+                              const QString &artwork = QString(), const QString &extraPlaylist = QString())
     {
         restore();
         auto gate = std::make_shared<Gate>();
@@ -1256,7 +1256,8 @@ public:
                 distinct.push_back(distinctArtwork(i).toStdString());
             }
         }
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, present, missing, distinct](seabass::gui::LibraryCatalogCache::Detail detail,
+        const std::string extra = extraPlaylist.toStdString();
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, present, missing, distinct, extra](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
                                                           seabass::gui::LibraryCatalogCache::StageNotes &,
@@ -1278,6 +1279,10 @@ public:
                     track.playlists.push_back({"Held Playlist", i});
                     if (reversedPlaylist) {
                         track.playlists.push_back({"Held Reversed", trackCount - 1 - i});
+                    }
+                    // "A|B": one more playlist each.
+                    for (const QString &name : QString::fromStdString(extra).split(QLatin1Char('|'), Qt::SkipEmptyParts)) {
+                        track.playlists.push_back({name.toStdString(), i});
                     }
                     // Engine names art that is not on the stick; the
                     // rekordbox copy of the same song has a real one.

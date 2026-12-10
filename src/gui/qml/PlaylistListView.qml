@@ -228,7 +228,13 @@ ListView {
     model: root.searchQuery.length === 0
         ? allNames
         : allNames.filter((n, i) => i === 0 || n.toLowerCase().includes(root.searchQuery.toLowerCase()))
-    currentIndex: root.selectedIndex
+    currentIndex: {
+        // Read so this is taken again whenever the rows change: the view
+        // moves its current index itself when its model is replaced, as
+        // the reread after a Save does (#319).
+        const rowCount = root.model.length;
+        return rowCount > 0 ? root.selectedIndex : 0;
+    }
 
     delegate: PlaylistRowDelegate {
         // index isn't redeclared here -- PlaylistRowDelegate's own root
