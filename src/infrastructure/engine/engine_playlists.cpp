@@ -572,7 +572,7 @@ void collectPlaylists(const djinterop::playlist &pl, const std::string &prefix,
 {
     const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
     const auto children = pl.children();
-    out.push_back(domain::EnginePlaylistInfo{spelled, !children.empty(), 1});
+    out.push_back(domain::EnginePlaylistInfo{spelled, !children.empty(), 1, pl.name()});
     for (const auto &child : children) {
         collectPlaylists(child, spelled, out);
     }

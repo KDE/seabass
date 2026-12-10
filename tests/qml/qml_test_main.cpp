@@ -2396,6 +2396,13 @@ public:
     // track for "distinct" (distinctArtwork(i)); another one is a stick
     // whose covers changed. extraPlaylist: one more playlist of that
     // name, holding every track in scan order ("A|B": one each).
+    // The own titles of playlists the held scan lists, {path: title}: what
+    // the stick's tree would say, for a stick that is not there (#328).
+    Q_INVOKABLE void setPlaylistOwnNames(const QVariantMap &names)
+    {
+        seabass::gui::ScanController::setPlaylistOwnNamesForTesting(names);
+    }
+
     Q_INVOKABLE void holdCues(int trackCount, bool reversedPlaylist = false, bool withFiles = false,
                               const QString &artwork = QString(), const QString &extraPlaylist = QString())
     {
@@ -2650,6 +2657,7 @@ public:
         restoreKeeps();
         m_gate.reset();
         seabass::gui::ScanController::setCatalogCacheForTesting(nullptr);
+        seabass::gui::ScanController::setPlaylistOwnNamesForTesting({});
         if (!m_refusedPdb.empty()) {
             std::error_code ec;
             std::filesystem::permissions(seabass::pathFromUtf8(m_refusedPdb),

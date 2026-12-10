@@ -103,6 +103,9 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
 struct PlaylistPathsRead
 {
     std::vector<std::string> paths;
+    // Each playlist's own title, parallel to `paths` (a title may hold a
+    // "/": the path cannot be cut to find it, #328).
+    std::vector<std::string> ownNames;
     std::string error;
 };
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);

@@ -1524,7 +1524,9 @@ Page {
         headline: qsTr("It is renamed in every library on this stick.")
         detailText: qsTr("Nothing changes until you Save.")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        onAboutToShow: renamePlaylistNameField.text = playlist.substring(playlist.lastIndexOf("/") + 1)
+        // The playlist's own title, from its node: the text after the
+        // last "/" is wrong for a title that holds one (#328).
+        onAboutToShow: renamePlaylistNameField.text = scanController.playlistOwnName(playlist)
         // Later than SeabassDialog's own onOpened, which hands focus to a
         // footer button: here the name is what is being asked for. OK is
         // marked as the default, because Return in the field is OK.

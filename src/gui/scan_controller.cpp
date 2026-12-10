@@ -401,6 +401,7 @@ namespace
 {
 
 LibraryCatalogCache *s_catalogCacheForTesting = nullptr;
+QVariantMap s_playlistOwnNamesForTesting;
 
 // Engine rows' fallback art: the same song's rekordbox art, matched on
 // title and artist. Borrowed for every Engine row the rekordbox side has
@@ -515,6 +516,7 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         cancel.throwIfCancelled();
         PlaylistPathsRead playlists = playlistPathsIn(catalog, path.toStdString());
         tracksResult.playlistPaths = std::move(playlists.paths);
+        tracksResult.playlistOwnNames = std::move(playlists.ownNames);
         tracksResult.playlistReadError = QString::fromStdString(playlists.error);
         tracksResult.cuesPending = cuesOutsideCatalog;
         tracksResult.generation = generation;
@@ -572,6 +574,11 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
 void ScanController::setCatalogCacheForTesting(LibraryCatalogCache *cache)
 {
     s_catalogCacheForTesting = cache;
+}
+
+void ScanController::setPlaylistOwnNamesForTesting(const QVariantMap &names)
+{
+    s_playlistOwnNamesForTesting = names;
 }
 
 ScanController::ScanController(QObject *parent) : QObject(parent), m_mixFit(new MixFitController(this))
@@ -756,6 +763,14 @@ void ScanController::publishTracks(ScanTaskResult &result)
     for (const auto &path : result.playlistPaths) {
         uniquePlaylistNames.insert(path);
     }
+    m_scannedPlaylistOwnNames.clear();
+    for (size_t i = 0; i < result.playlistPaths.size() && i < result.playlistOwnNames.size(); ++i) {
+        m_scannedPlaylistOwnNames[QString::fromStdString(result.playlistPaths[i])] =
+            QString::fromStdString(result.playlistOwnNames[i]);
+    }
+    for (auto it = s_playlistOwnNamesForTesting.constBegin(); it != s_playlistOwnNamesForTesting.constEnd(); ++it) {
+        m_scannedPlaylistOwnNames[it.key()] = it.value();
+    }
     m_scannedPlaylistNames.clear();
     m_scannedPlaylistTrackCounts.clear();
     for (const auto &name : uniquePlaylistNames) {
@@ -834,6 +849,26 @@ void ScanController::rebuildPlaylistNames()
         m_playlistTrackCounts[shown] = m_scannedPlaylistTrackCounts.value(name);
         m_playlistThumbnails[shown] = m_scannedPlaylistThumbnails.value(name, QString());
     }
+}
+
+QString ScanController::playlistOwnName(const QString &shown) const
+{
+    for (auto it = m_scannedPlaylistOwnNames.constBegin(); it != m_scannedPlaylistOwnNames.constEnd(); ++it) {
+        const QString &scanned = it.key();
+        if (aliasedPlaylistName(m_playlistAliases, scanned) != shown) {
+            continue;
+        }
+        // Its parent part, as the scan spelled it, then as the staged
+        // renames spell it now: what is left of `shown` is the title.
+        const QString own = it.value().toString();
+        if (scanned.size() == own.size()) {
+            return shown;
+        }
+        const QString parent = scanned.left(scanned.size() - own.size() - 1);
+        const QString shownParent = aliasedPlaylistName(m_playlistAliases, parent) + QLatin1Char('/');
+        return shown.startsWith(shownParent) ? shown.mid(shownParent.size()) : shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);
+    }
+    return shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);
 }
 
 void ScanController::collectPlaylistThumbnails(const std::vector<domain::Track> &tracks)

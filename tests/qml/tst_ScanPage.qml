@@ -316,6 +316,31 @@ TestCase {
         cleanupExperimental();
     }
 
+    // A top-level playlist whose title holds a "/" (#328): its node says
+    // the title is "A / B"; the dialog opens on that, not on the text
+    // after the last slash, and a playlist inside it still on its own.
+    function test_renamingAPlaylistWhoseTitleHoldsASlashPrefillsTheWholeTitle() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        browseFixture.holdCues(0);
+        browseFixture.setPlaylistOwnNames({"A / B": "A / B", "A / B/Kid": "Kid"});
+        const page = makePage();
+        page.playlistEditController = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        const scan = findChild(page, "scanController");
+        tryCompare(scan, "busy", false);
+        verify(scan.playlistOwnName("A / B") === "A / B");
+        const dialog = findChild(page, "renamePlaylistDialog");
+        const field = findChild(page, "renamePlaylistNameField");
+        for (const [shown, title] of [["A / B", "A / B"], ["A / B/Kid", "Kid"]]) {
+            dialog.playlist = shown;
+            dialog.open();
+            tryCompare(dialog, "opened", true);
+            compare(field.text, title, "prefilled with the title of " + shown);
+            dialog.close();
+            tryCompare(dialog, "visible", false);
+        }
+        cleanupExperimental();
+    }
+
     Component {
         id: entranceComponent
         EntranceAct {}

@@ -195,6 +195,8 @@ struct ScanTaskResult
     // Only on the Tracks result: every playlist the catalog holds, by
     // full path, the empty ones among them, which no track names.
     std::vector<std::string> playlistPaths;
+    // Each of them playlistPaths' own title, parallel to it (#328).
+    std::vector<std::string> playlistOwnNames;
     // Only on the Tracks result: why the catalog's playlists could not be
     // read, empty when they could, or the catalog holds none: the sidebar
     // says so where the playlists would be, rather than listing none
@@ -321,6 +323,9 @@ public:
     // than LibraryCatalogCache::instance() while it is set. nullptr
     // restores the real one. Taken at scan() time.
     static void setCatalogCacheForTesting(LibraryCatalogCache *cache);
+    // Test seam: {scanned path: own title} added to what the scan read,
+    // for a stick that is not there. Cleared by an empty map.
+    static void setPlaylistOwnNamesForTesting(const QVariantMap &names);
 
     TrackListModel *tracksModel() { return &m_model; }
     MixFitController *mixFit() const { return m_mixFit; }
@@ -556,6 +561,11 @@ public:
     //     covers in the playlist's own order, as the list's rows serve
     //     them (TrackListModel::artworkFor)
     Q_INVOKABLE QVariantMap playlistSummary(const QString &playlist) const;
+    // The title of the playlist `shown` in playlistNames, as its own node
+    // has it: a title may hold a "/", so it is not the text after the
+    // path's last one. A staged rename counts. Where the scan knows no
+    // such playlist (one staged to be made), the text after the last "/".
+    Q_INVOKABLE QString playlistOwnName(const QString &shown) const;
 
     // The tracks of a playlist as the drag contract has them (TrackDragItem:
     // sourceId, filePath, title, artist, durationSeconds, bpm, key,
@@ -641,6 +651,7 @@ private:
     // The names and counts as scanned, before the aliases.
     QStringList m_scannedPlaylistNames;
     QVariantMap m_scannedPlaylistTrackCounts;
+    QVariantMap m_scannedPlaylistOwnNames;  // {scanned path: own title}
     // By the name the catalog has (m_scannedPlaylistThumbnails) and by
     // the name shown, renames applied (m_playlistThumbnails).
     QVariantMap m_scannedPlaylistThumbnails;

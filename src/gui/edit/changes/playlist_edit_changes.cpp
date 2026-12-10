@@ -437,6 +437,7 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
             for (const auto &[node, spelled] : spelledPaths(rows.playlistTree())) {
                 if (!node.isFolder) {
                     read.paths.push_back(spelled);
+                    read.ownNames.push_back(node.name);
                 }
             }
         } else if (catalog == "onelibrary") {
@@ -444,17 +445,20 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
             for (const auto &[node, spelled] : spelledPaths(w.playlistTree())) {
                 if (!node.isFolder) {
                     read.paths.push_back(spelled);
+                    read.ownNames.push_back(node.name);
                 }
             }
         } else if (catalog == "engine") {
             for (const auto &info : infrastructure::engine::listEnginePlaylists(path)) {
                 if (!info.folder) {
                     read.paths.push_back(info.path);
+                    read.ownNames.push_back(info.name);
                 }
             }
         }
     } catch (const std::exception &e) {
         read.paths.clear();
+        read.ownNames.clear();
         read.error = e.what();
     }
     return read;
