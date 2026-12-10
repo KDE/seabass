@@ -100,14 +100,14 @@ void testEngineCopiesOfMemoryCuesStayOutOfTheXml()
     Track engine = row("engine", "19", "/stick/Contents/e.mp3", "Copies");
     engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 1, 30000.0, "#33FF00", "", false, 0.0});
     // Engine DJ's import put the memory cues on the free pads 2 and 3 and
-    // the memory loop on pad 5.
+    // the memory loop on pad 4.
     engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 2, 60000.0, "#FF0017", "", false, 0.0});
     engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 3, 120000.0, "#00C4FF", "", false, 0.0});
-    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 5, 180000.0, "#FF8800", "", true, 190000.0});
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 4, 180000.0, "#FF8800", "", true, 190000.0});
     // Engine's own: a loop on the same pad as the copy of the cue at 60 s,
     // and two hot cues of its own, plus its main cue.
     engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 2, 60000.0, "#FFFFFF", "", true, 65000.0});
-    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 4, 75259.0, "#4D00FF", "", false, 0.0});
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 7, 75259.0, "#4D00FF", "", false, 0.0});
     engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 6, 200000.0, "#00FF00", "", false, 0.0});
     engine.cues.push_back(CuePoint{CuePoint::Kind::Memory, 0, 40000.0, "", "", false, 0.0});
 
@@ -125,13 +125,13 @@ void testEngineCopiesOfMemoryCuesStayOutOfTheXml()
     // for Engine's main cue.
     assert(!contains(result.xml, "Start=\"60.000\" Num=\"2\""));
     assert(!contains(result.xml, "Start=\"120.000\" Num=\"3\""));
-    assert(!contains(result.xml, "Start=\"180.000\" End=\"190.000\" Num=\"5\""));
+    assert(!contains(result.xml, "Start=\"180.000\" End=\"190.000\" Num=\"4\""));
     assert(!contains(result.xml, "Start=\"40.000\""));
     // What is genuinely theirs stays: rekordbox's hot cue, Engine's own
     // loop on the shared pad, its two hot cues.
     assert(contains(result.xml, "Start=\"30.000\" Num=\"1\""));
     assert(contains(result.xml, "Start=\"60.000\" End=\"65.000\" Num=\"2\""));
-    assert(contains(result.xml, "Start=\"75.259\" Num=\"4\""));
+    assert(contains(result.xml, "Start=\"75.259\" Num=\"7\""));
     assert(contains(result.xml, "Start=\"200.000\" Num=\"6\""));
 
     // With the other catalog's cues unreadable there is no telling a copy
@@ -141,6 +141,30 @@ void testEngineCopiesOfMemoryCuesStayOutOfTheXml()
     const auto kept = ExportRekordboxXml().execute({damaged, engine});
     assert(kept.cuesWritten == 11);
     assert(countOf(kept.xml, "<POSITION_MARK") == 11);
+}
+
+// Where Engine's pad could be a copy of a memory cue or a hot cue the DJ set
+// on the player, the sync asks. The export cannot ask, so it keeps the pad
+// (#283): a pad off the import's order, and a loop whose length differs.
+void testEnginePadsTheSyncWouldAskAboutStayInTheXml()
+{
+    Track rb = row("rekordbox", "20", "/stick/Contents/f.mp3", "Undecided");
+    rb.cues.push_back(CuePoint{CuePoint::Kind::Memory, 0, 60000.0, "#FF0017", "", false, 0.0});
+    rb.cues.push_back(CuePoint{CuePoint::Kind::Memory, 0, 180000.0, "#FF8800", "", true, 190000.0});
+
+    Track engine = row("engine", "20", "/stick/Contents/f.mp3", "Undecided");
+    // The import would put the memory cue on pad 1: pad 7 may be a hot cue.
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 7, 60000.0, "#FF0017", "", false, 0.0});
+    // The loop on its pad, ending 5 s later than the memory loop.
+    engine.cues.push_back(CuePoint{CuePoint::Kind::Hot, 2, 180000.0, "#FF8800", "", true, 195000.0});
+
+    const auto result = ExportRekordboxXml().execute({rb, engine});
+    assert(contains(result.xml, "Start=\"60.000\" Num=\"7\""));
+    assert(contains(result.xml, "Start=\"180.000\" End=\"195.000\" Num=\"2\""));
+    // rekordbox's own two memory cues stay as they were.
+    assert(contains(result.xml, "Start=\"60.000\" Num=\"-1\""));
+    assert(contains(result.xml, "Start=\"180.000\" End=\"190.000\" Num=\"-1\""));
+    assert(result.cuesWritten == 4);
 }
 
 // A cue in the first second is noise whatever kind it is -- the track
@@ -316,6 +340,7 @@ int main(int argc, char **argv)
 {
     testEngineCuesReachRekordbox();
     testEngineCopiesOfMemoryCuesStayOutOfTheXml();
+    testEnginePadsTheSyncWouldAskAboutStayInTheXml();
     testJunkCuesDroppedExceptLoops();
     testExtensionExclusionAndPathMapping();
     testLongestPrefixWins();

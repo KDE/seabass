@@ -208,6 +208,22 @@ void dropEngineCopiesOfOtherCatalogsCues(domain::Track &file)
                                        if (engineOwn) {
                                            return false;
                                        }
+                                       // A pad the sync would ask about (a pad that may be a
+                                       // hot cue set on the player, a loop whose length was
+                                       // changed) stays: the export cannot ask, and a cue
+                                       // dropped here is lost without a word.
+                                       const bool undecided =
+                                           std::any_of(seen.uncertain.begin(), seen.uncertain.end(),
+                                                       [&](const domain::CuesFromEngine::Uncertain &u) {
+                                                           return sameEngineCue(cue, u.pad);
+                                                       })
+                                           || std::any_of(seen.loopEnds.begin(), seen.loopEnds.end(),
+                                                          [&](const domain::CuesFromEngine::Uncertain &u) {
+                                                              return sameEngineCue(cue, u.pad);
+                                                          });
+                                       if (undecided) {
+                                           return false;
+                                       }
                                        const bool heldByOthers = std::any_of(reference.begin(), reference.end(),
                                                                              [&](const domain::CuePoint &own) {
                                                                                  return sameEngineCue(cue, own);
