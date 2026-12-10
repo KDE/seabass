@@ -435,6 +435,12 @@ bool LibraryEditSession::hasChange(const QString &changeId) const
 
 void LibraryEditSession::save()
 {
+    // Before anything is decided, so a page can note what this save
+    // creates. Not for Undo Last Save, which is staged alone.
+    const bool undoing = !m_changes.empty() && m_changes.front()->id() == QLatin1String("undo:last-save");
+    if (!m_writing && !undoing) {
+        emit aboutToSave();
+    }
     if (m_writing || m_changes.empty()) {
         return;
     }

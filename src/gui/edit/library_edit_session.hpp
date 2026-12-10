@@ -195,6 +195,9 @@ signals:
     void writeProgressChanged();
     void canUndoChanged();
     void stickPresenceChanged();
+    // save() was called: emitted first, before anything is read or
+    // refused.
+    void aboutToSave();
     // A change is fully on the stick; controllers update their models.
     void changeApplied(const QString &changeId);
     void saveFinished(const QVariantMap &summary);

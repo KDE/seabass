@@ -154,6 +154,7 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                     emit pendingChanged();
                 }
             });
+            connect(m_session, &LibraryEditSession::aboutToSave, this, &PlaylistEditController::aboutToSave);
             connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
                 // Worded first: the page shows it when it hears of the save.
                 const QString described = describeApplied();
@@ -771,6 +772,7 @@ void PlaylistEditController::renameNewPlaylist(const QString &playlist, const QS
         m_staged.insert(CreatePlaylistChange::idFor(name));
         record(CreatePlaylistChange::idFor(name), {QStringLiteral("create"), renamed});
         m_creates[renamed] = remakeCreate;
+        // A rename moves a staged create to the end of the list.
         m_newPlaylists << renamed;
         for (Edit e : edits) {
             auto change = e.remake(name);
