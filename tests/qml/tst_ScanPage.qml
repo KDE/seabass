@@ -65,6 +65,8 @@ TestCase {
             // The save finished and wrote the staged playlists: what the
             // real controller emits after a Save that wrote anything.
             signal playlistsSaved()
+            // The session is about to save: the page takes the staged creates now.
+            signal aboutToSave()
             property var queued: []
             property Timer stager: Timer {
                 interval: 250
@@ -1194,7 +1196,7 @@ TestCase {
         verify(playlists !== null);
         tryCompare(controller, "busy", false);
         tryCompare(playlists, "count", stickNames.length + 2, 20000, "All tracks, Held Playlist and the crates");
-        waitForRendering(page);
+        verify(waitForPolish(playlists));
 
         // Two creates staged, as the dialog's OK does; before the Save they
         // are listed at the top, above the stick's.
@@ -1209,6 +1211,7 @@ TestCase {
         // The Save writes them last on the stick: the reread lists them
         // last, and the controller's staged creates are gone.
         browseFixture.holdCues(3, false, false, "", stickNames.concat(["Fresh Set", "Last Set"]).join("|"));
+        fake.aboutToSave();
         fake.newPlaylists = [];
         fake.playlistsSaved();
         tryVerify(() => controller.playlistNames.indexOf("Last Set") >= 0, 20000, "the reread lists the created playlists");
@@ -1229,6 +1232,72 @@ TestCase {
             const y = row.mapToItem(playlists, 0, 0).y;
             return y >= -1 && y + row.height <= playlists.height + 1;
         }, 5000, "the row scrolled into view at y of " + playlists.height);
+        browseFixture.releaseCues();
+        cleanupExperimental();
+    }
+
+    // A create taken back, then an unrelated save whose reread happens to
+    // list a playlist of that name: the selection stays where it was.
+    function test_aTakenBackCreateIsNotRevealedByALaterSave() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        realAppSettings.lastPlaylistName = "";
+        browseFixture.holdCues(3, false, false, "", "Crate 1|Crate 2");
+        const page = makePage();
+        const controller = findChild(page, "scanController");
+        const playlists = findChild(page, "playlistList");
+        verify(playlists !== null);
+        tryCompare(controller, "busy", false);
+        tryCompare(playlists, "count", 4, 20000);
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Taken Back");
+        tryCompare(playlists, "count", 5);
+        fake.dropNewPlaylist("Taken Back");
+        tryCompare(playlists, "count", 4);
+
+        // An unrelated save: nothing staged at its start; its reread lists
+        // a playlist of the taken-back name.
+        browseFixture.holdCues(3, false, false, "", "Crate 1|Crate 2|Taken Back");
+        fake.aboutToSave();
+        fake.playlistsSaved();
+        tryVerify(() => controller.playlistNames.indexOf("Taken Back") >= 0, 20000);
+        tryCompare(controller, "busy", false);
+        compare(playlists.currentIndex, 0, "the selection did not jump");
+        compare(page.shownPlaylist, "");
+        browseFixture.releaseCues();
+        cleanupExperimental();
+    }
+
+    // A save whose reread does not list the created playlist (a failed
+    // scan ends alike) leaves no reveal pending: a later rescan does not
+    // jump to the name when it appears.
+    function test_aRereadWithoutTheCreatedPlaylistLeavesNoPendingReveal() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        realAppSettings.lastPlaylistName = "";
+        browseFixture.holdCues(3, false, false, "", "Crate 1|Crate 2");
+        const page = makePage();
+        const controller = findChild(page, "scanController");
+        const playlists = findChild(page, "playlistList");
+        verify(playlists !== null);
+        tryCompare(controller, "busy", false);
+        tryCompare(playlists, "count", 4, 20000);
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set");
+        tryCompare(playlists, "count", 5);
+        fake.aboutToSave();
+        fake.newPlaylists = [];
+        fake.playlistsSaved();
+        tryCompare(playlists, "count", 4, 20000);
+        tryCompare(controller, "busy", false);
+        compare(page.playlistToReveal, "", "nothing left pending after the scan");
+
+        // Format switch or any later rescan, the name now there.
+        browseFixture.holdCues(3, false, false, "", "Crate 1|Crate 2|Fresh Set");
+        page.rescan();
+        tryVerify(() => controller.playlistNames.indexOf("Fresh Set") >= 0, 20000);
+        tryCompare(controller, "busy", false);
+        compare(playlists.currentIndex, 0, "the selection did not jump");
         browseFixture.releaseCues();
         cleanupExperimental();
     }

@@ -79,8 +79,15 @@ Page {
         // finishes, so restoring the last-selected playlist has to wait
         // for this rather than happening at Component.onCompleted
         // alongside rescan() below.
+        // A scan that ends without the saved playlist in its list (a
+        // failed one) leaves no reveal for a later rescan to act on.
+        onBusyChanged: {
+            if (!scanController.busy) {
+                root.playlistToReveal = "";
+            }
+        }
         onPlaylistNamesChanged: {
-            root.restoreSelectedPlaylist();
+            root.restoreSelectedPlaylist(true);
             // The playlist menu's Restore original analysis is right the
             // first time it opens.
             root.originalAnalysisController.warmKeptCounts(root.rekordboxPath, root.enginePath);
@@ -245,9 +252,11 @@ Page {
         function onPlaylistsSaved() {
             // A playlist this Save created is written last on the stick, so
             // the reread lists it last: reveal it there (#319).
-            root.playlistToReveal = root.lastCreatedPlaylist;
-            root.lastCreatedPlaylist = "";
+            const created = root.createdBySave;
+            root.createdBySave = "";
             root.rescan();
+            // After rescan(), which drops any reveal still pending.
+            root.playlistToReveal = created;
         }
         function onErrorMessageChanged() {
             if (root.playlistEditController.errorMessage.length > 0) {
@@ -2101,18 +2110,24 @@ Page {
     readonly property var newPlaylistNames: (("newPlaylists" in root.playlistEditController)
             ? root.playlistEditController.newPlaylists : [])
         .concat(root.trackImportController.stagedPlaylistIsNew === true ? [root.trackImportController.stagedPlaylist] : [])
-    // The playlist staged to be created last, kept after the list of staged
-    // ones empties (a Save applies them): the reread after the Save reveals
-    // it (#319).
-    property string lastCreatedPlaylist: ""
-    onNewPlaylistNamesChanged: {
-        if (root.newPlaylistNames.length > 0) {
-            root.lastCreatedPlaylist = root.newPlaylistNames[root.newPlaylistNames.length - 1];
+    // The playlist staged to be created last, taken when a save starts
+    // (aboutToSave), so a create taken back or discarded before it, or a
+    // save of other edits, reveals nothing; the reread after this save
+    // reveals it (#319).
+    property string createdBySave: ""
+    Connections {
+        target: ("objectName" in root.playlistEditController) ? root.playlistEditController : null
+        ignoreUnknownSignals: true
+        function onAboutToSave() {
+            const names = root.newPlaylistNames;
+            root.createdBySave = names.length > 0 ? names[names.length - 1] : "";
         }
     }
     // Set when a Save finishes, to the playlist that Save created: the
     // reread of the stick then selects it where the stick lists it (last)
-    // and scrolls its row into view.
+    // and scrolls its row into view. Used only when the reread's list
+    // arrives (onPlaylistNamesChanged), dropped when a scan ends without
+    // listing it (a failed one) and by rescan().
     property string playlistToReveal: ""
     // The tracks staged into a playlist show in it, greyed, until Save.
     readonly property var pendingAdditions: ("pendingAdditions" in root.playlistEditController)
@@ -2584,27 +2599,26 @@ Page {
     // and keeps remembering it, since the next stick may well have it.
     // A staged rename lists it under its new name, and a take-back under
     // its old one again: currentPlaylistName follows it there.
-    function restoreSelectedPlaylist() {
+    function restoreSelectedPlaylist(revealSaved) {
         // A playlist the Save that just finished created: selected where
         // the reread list puts it, and its row scrolled into view, so a
         // playlist written last on the stick is not left below the fold
         // looking lost (#319).
-        if (root.playlistToReveal.length > 0) {
-            const created = root.playlistToReveal;
+        const created = root.playlistToReveal;
+        const createdIndex = (revealSaved === true && created.length > 0)
+            ? scanController.playlistNames.indexOf(created) : -1;
+        if (createdIndex >= 0) {
             root.playlistToReveal = "";
-            const createdIndex = scanController.playlistNames.indexOf(created);
-            if (createdIndex >= 0) {
-                root.selectPlaylist(createdIndex + 1, created);
-                // A moment later: the reread replaces the list's model, which
-                // puts contentY back, so the scroll has to land after it.
-                Qt.callLater(() => {
-                    const row = playlistSidebarList.model.indexOf(created, playlistSidebarList.fixedRowCount);
-                    if (row >= 0) {
-                        playlistSidebarList.positionViewAtIndex(row, ListView.Contain);
-                    }
-                });
-                return;
-            }
+            root.selectPlaylist(createdIndex + 1, created);
+            // A moment later: the reread replaces the list's model, which
+            // puts contentY back, so the scroll has to land after it.
+            Qt.callLater(() => {
+                const row = playlistSidebarList.model.indexOf(created, playlistSidebarList.fixedRowCount);
+                if (row >= 0) {
+                    playlistSidebarList.positionViewAtIndex(row, ListView.Contain);
+                }
+            });
+            return;
         }
         if (root.showingRecordings && root.ownRecordingsListed) {
             root.showOwnRecordings();
@@ -2856,6 +2870,8 @@ Page {
     }
 
     function rescan() {
+        // A reveal left from an earlier save is not this scan's.
+        root.playlistToReveal = "";
         selectedPlaylistIndex = 0;
         root.shownPlaylist = "";
         // Until the scan is done the list still holds the OLD library's

@@ -279,6 +279,9 @@ signals:
     void pendingChanged();
     // A save wrote at least one of these edits: the page should rescan.
     void playlistsSaved();
+    // The stick's session is about to save (LibraryEditSession::aboutToSave):
+    // the page takes what it needs of the staged edits before they apply.
+    void aboutToSave();
     // An add asked for is waiting: `missingLibraries` (display names:
     // "rekordbox", "OneLibrary", "Engine") hold the playlist but have no
     // row for the file; `addedLibraries` the ones the add would reach;
