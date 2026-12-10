@@ -322,47 +322,51 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
     return where;
 }
 
-std::vector<std::string> playlistPathsIn(const std::string &catalog, const std::string &path)
+PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path)
 {
-    std::vector<std::string> paths;
+    PlaylistPathsRead read;
     if (path.empty()) {
-        return paths;
+        return read;
     }
     try {
         if (catalog == "rekordbox") {
             if (!std::filesystem::exists(pathFromUtf8(exportPdbOf(path)))) {
-                return paths;
+                return read;
             }
             const infrastructure::rekordbox::PdbRowWriter rows(exportPdbOf(path));
             for (const auto &[node, spelled] : spelledPaths(rows.playlistTree())) {
                 if (!node.isFolder) {
-                    paths.push_back(spelled);
+                    read.paths.push_back(spelled);
+                    read.ownNames.push_back(node.name);
                 }
             }
         } else if (catalog == "onelibrary") {
             if (!infrastructure::onelibrary::OneLibraryCueWriter::existsFor(path)) {
-                return paths;
+                return read;
             }
             infrastructure::onelibrary::OneLibraryCueWriter w(path);
             for (const auto &[node, spelled] : spelledPaths(w.playlistTree())) {
                 if (!node.isFolder) {
-                    paths.push_back(spelled);
+                    read.paths.push_back(spelled);
+                    read.ownNames.push_back(node.name);
                 }
             }
         } else if (catalog == "engine") {
             if (!std::filesystem::exists(pathFromUtf8(engineDbOf(path)))) {
-                return paths;
+                return read;
             }
             for (const auto &info : infrastructure::engine::listEnginePlaylists(path)) {
                 if (!info.folder) {
-                    paths.push_back(info.path);
+                    read.paths.push_back(info.path);
+                    read.ownNames.push_back(info.name);
                 }
             }
         }
     } catch (const std::exception &) {
-        paths.clear();
+        read.paths.clear();
+        read.ownNames.clear();
     }
-    return paths;
+    return read;
 }
 
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,

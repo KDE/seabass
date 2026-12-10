@@ -66,7 +66,14 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
 // PIONEER folder, or "engine" with the Engine Library folder. What the
 // tracks' memberships cannot say: an empty playlist holds none. Nothing
 // when the library is missing or cannot be read.
-std::vector<std::string> playlistPathsIn(const std::string &catalog, const std::string &path);
+struct PlaylistPathsRead
+{
+    std::vector<std::string> paths;
+    // Each playlist's own title, parallel to `paths` (a title may hold a
+    // "/": the path cannot be cut to find it, #328).
+    std::vector<std::string> ownNames;
+};
+PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
 
 class SaveContext;
 
