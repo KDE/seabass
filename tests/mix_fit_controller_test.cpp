@@ -662,6 +662,14 @@ void aHeldInProcessRefusalStaysSilentHere(Fixture &f)
 {
     const Stick stick = makeStick("seabass_mix_fit_controller_held");
     auto controller = f.controller(stick, always(40.0));
+    // The last start was refused with a word of its own.
+    controller->setHoldAcquireForTesting([] {
+        return std::optional<seabass::gui::DirectWriteHold::Refusal>(
+            seabass::gui::DirectWriteHold::Refusal{
+                seabass::gui::DirectWriteHold::Refusal::Kind::NotTheStick, {}, QString()});
+    });
+    controller->listen();
+    check(!controller->problem().isEmpty(), "a refusal with its words");
     controller->setHoldAcquireForTesting([] {
         return std::optional<seabass::gui::DirectWriteHold::Refusal>(
             seabass::gui::DirectWriteHold::Refusal{
@@ -671,7 +679,8 @@ void aHeldInProcessRefusalStaysSilentHere(Fixture &f)
     });
     controller->listen();
     check(!controller->busy(), "no pass");
-    check(controller->problem().isEmpty(), "nothing said here: " + controller->problem().toStdString());
+    check(controller->problem().isEmpty(),
+          "nothing said here, and the earlier problem is gone: " + controller->problem().toStdString());
     check(!f.registry->anyWriting(), "nothing held");
     removeStick(stick.root);
 }

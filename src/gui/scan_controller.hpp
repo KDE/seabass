@@ -510,18 +510,6 @@ public:
                                                    const QString &targetPlaylistName,
                                                    const QVariantMap &mixFit = QVariantMap()) const;
 
-    // What the listen pass found of one scanned track, for Matching's
-    // anchor: {listened, error, steadyKick, kickLagMs, hasGroove}.
-    // listened false where it has not been listened to (yet).
-    Q_INVOKABLE QVariantMap mixMeasuresOf(const QString &sourceId) const;
-
-    // What the last findCompatibleTracks() with a `mixFit` could do:
-    // {kickFilterApplied, grooveOrderApplied, notListenedLeftOut (left
-    // out by the kick filter because never listened to),
-    // withoutGrooveAfter (put after the others for want of a picture)};
-    // empty after one without.
-    Q_INVOKABLE QVariantMap lastMixFitSummary() const { return m_lastMixFit; }
-
     // Thin QML-facing wrapper around domain::classifyKeyRelation() --
     // the track detail page's own prev/next transition panel uses this
     // rather than re-deriving key relationships itself. `relation` is a
@@ -701,7 +689,6 @@ private:
     QString m_scanFormat;
     QString m_scanPath;
     MixFitController *m_mixFit = nullptr;
-    mutable QVariantMap m_lastMixFit;
     void offerTracksForListening();
     QString m_sortField = "playlist";
     bool m_sortAscending = true;

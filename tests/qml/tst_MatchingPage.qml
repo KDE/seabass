@@ -351,14 +351,10 @@ TestCase {
             property int totalTrackCount: 0
             property var calls: []
             property var answer: []
-            property var anchorMeasures: ({ listened: false })
-            property var summary: ({})
             function findCompatibleTracks() {
                 calls.push(Array.prototype.slice.call(arguments));
                 return answer;
             }
-            function mixMeasuresOf(sourceId) { return anchorMeasures; }
-            function lastMixFitSummary() { return summary; }
         }
     }
     Component {
@@ -384,7 +380,16 @@ TestCase {
             property int measuresRevision: 0
             property int listenCalls: 0
             property int cancelCalls: 0
-            function listen() { ++listenCalls; }
+            // What a start refuses with, said as the real one does: the
+            // last problem goes first.
+            property string refuseWith: ""
+            function listen() {
+                ++listenCalls;
+                problem = "";
+                if (refuseWith.length > 0) {
+                    problem = refuseWith;
+                }
+            }
             function cancel() { ++cancelCalls; }
         }
     }
@@ -492,9 +497,12 @@ TestCase {
 
         const on = mixPage(true);
         const section = findChild(on.page, "mixFitSection");
-        verify(section.visible, "shown with Experimental on");
-        verify(findChild(section, "experimentalBadge").visible, "and says it is experimental");
-        verify(findChild(on.page, "kicksAlikeButton").visible);
+        verify(!section.visible, "nothing in it to say as shipped");
+        verify(findChild(on.page, "experimentalBadge") === null, "no badge or untested line on the page");
+        verify(findChild(on.page, "untestedNote") === null);
+        verify(findChild(on.page, "kicksAlikeButton").visible, "the kick filter shown with Experimental on");
+        compare(findChild(on.page, "kicksAlikeButton").text, "Kick: Alike");
+        verify(!findChild(off.page, "kicksAlikeButton").visible, "and not without it");
         verify(!findChild(on.page, "mixOrderCombo").visible, "the groove order is not offered as shipped");
         const asked = lastCall(on.scan);
         compare(asked.length, 7, "the mix fit is asked for");
@@ -503,6 +511,7 @@ TestCase {
 
         const offered = mixPage(true, {}, {}, true);
         verify(findChild(offered.page, "mixOrderCombo").visible, "offered once switched on");
+        verify(findChild(offered.page, "mixFitSection").visible);
     }
 
     // As shipped the order by groove fit is switched off (ten pairs listened
@@ -511,9 +520,7 @@ TestCase {
     // with mixOrder left at "groove".
     function test_theGrooveOrderIsSwitchedOff() {
         const words = "Too little above its kick and bass to compare a groove.";
-        const t = mixPage(true, {answer: [mixCandidate("2", 3, "Same swing.", 0), mixCandidate("3", 0, words, 0)],
-                                 summary: {grooveOrderApplied: true, withoutGrooveAfter: 1},
-                                 anchorMeasures: { listened: true, error: "", steadyKick: true, hasGroove: false }});
+        const t = mixPage(true, {answer: [mixCandidate("2", 3, "Same swing.", 0), mixCandidate("3", 0, words, 0)]});
         const list = findChild(t.page, "candidatesList");
         tryVerify(() => list.count === 2, 2000, "two candidates");
         verify(!findChild(t.page, "mixOrderCombo").visible, "no Sort choice");
@@ -527,16 +534,6 @@ TestCase {
         verify(!none.visible, "nor the no groove words");
         compare(mark.Accessible.name, "", "nothing of the groove read out");
         compare(none.Accessible.name, "", "nor of its absence");
-        compare(findChild(t.page, "listenButton").ToolTip.text,
-                "Reads the audio of each track once to measure its kick. What is done is kept on the stick.");
-        // The hidden combo leaves the badge at the row's right edge.
-        const section = findChild(t.page, "mixFitSection");
-        const badge = findChild(section, "experimentalBadge");
-        waitForPolish(badge.parent);
-        compare(Math.round(badge.mapToItem(section, 0, 0).x + badge.width), Math.round(section.width),
-                "the badge at the right edge");
-        compare(findChild(t.page, "anchorMixNote").text, "", "nothing said of the anchor's groove");
-        compare(findChild(t.page, "mixFitLeftOutNote").text, "", "nor of tracks without one");
         verify(findChild(t.page, "kicksAlikeButton").visible, "the kick filter stays");
         compare(t.page.grooveOrderOffered, false, "switched off as shipped");
     }
@@ -572,11 +569,9 @@ TestCase {
     function test_theListenedLineAndTheProgress() {
         const t = mixPage(true, {}, {measuredCount: 2, unmeasuredCount: 3});
         verify(t.fit.activateCalls >= 1, "the panel shown with Experimental on asks for the stick's cache");
-        const label = findChild(t.page, "listenedLabel");
-        compare(label.text, "2 of 5 tracks listened to.");
         const listen = findChild(t.page, "listenButton");
         verify(listen.visible);
-        compare(listen.text, "Listen to the rest");
+        compare(listen.text, "Listen (3 min)");
         mouseClick(listen);
         compare(t.fit.listenCalls, 1, "the button starts the pass");
         const popup = findChild(t.page, "listenPopup");
@@ -629,7 +624,6 @@ TestCase {
         tryVerify(() => !popup.opened, 3000, "the panel goes when the pass has ended");
         t.fit.measuredCount = 5;
         t.fit.unmeasuredCount = 0;
-        compare(label.text, "5 of 5 tracks listened to.");
         verify(!listen.visible, "nothing left to listen to: no button");
         verify(t.fit.listenCalls === 1, "and it never started by itself");
     }
@@ -667,43 +661,6 @@ TestCase {
         return null;
     }
 
-    // Before it starts the panel says what listening costs: the time, and
-    // the stick taken for it.
-    function test_theCostIsSaidBeforeListening() {
-        const t = mixPage(true, {}, {measuredCount: 2, unmeasuredCount: 300, minutesToListen: 5});
-        const note = findChild(t.page, "listenCostNote");
-        verify(note.visible);
-        compare(note.text, "Listening takes about 5 minutes for these tracks, and the stick is taken for that time: "
-                + "no other stick task can run meanwhile. Playback stops after the current track, and closing the "
-                + "window asks whether to cancel listening. With rekordbox or Engine DJ running, a second warning "
-                + "appears; it can be ignored while Seabass listens.");
-        t.fit.minutesToListen = 1;
-        verify(note.text.indexOf("about 1 minute for") >= 0, note.text);
-        const dashes = [String.fromCharCode(0x2014), String.fromCharCode(0x2013), "--"];
-        verify(dashes.every(d => note.text.indexOf(d) < 0), note.text);
-        t.fit.unmeasuredCount = 0;
-        verify(!note.visible, "nothing to listen to: nothing said");
-    }
-
-    function test_theAnchorSaysWhatIsKnownOfIt() {
-        const t = mixPage(true);
-        const note = findChild(t.page, "anchorMixNote");
-        verify(note.visible);
-        compare(note.text, "This track has not been listened to yet.");
-        t.scan.anchorMeasures = { listened: true, error: "", steadyKick: false, hasGroove: true };
-        t.fit.measuresRevision = 1;
-        compare(note.text, "", "listened to, nothing asked of it: nothing to say");
-        verify(!note.visible);
-        mouseClick(findChild(t.page, "kicksAlikeButton"));
-        compare(note.text, "No steady kick was found in this track, so every kick is kept.");
-        t.scan.anchorMeasures = { listened: true, error: "too short", steadyKick: false, hasGroove: false };
-        t.fit.measuresRevision = 2;
-        compare(note.text, "This track could not be measured: it is too short to measure.");
-        t.scan.anchorMeasures = { listened: true, error: "grid does not fit", steadyKick: false, hasGroove: false };
-        t.fit.measuresRevision = 3;
-        compare(note.text, "This track could not be measured: its beat grid does not fit its audio.");
-    }
-
     function test_aRowShowsItsGrooveAndItsKick() {
         const words = "Same swing. Bass sits between the picked track's kicks.";
         const t = mixPage(true, {answer: [mixCandidate("2", 3, words, 3.2), mixCandidate("3", 1, "Another swing.", -2)]},
@@ -737,7 +694,7 @@ TestCase {
         compare(strong.Accessible.name, strong.words, "the groove mark too");
 
         // No dashes in anything the section or the marks say.
-        const texts = [findChild(t.page, "listenedLabel").text, strong.words, t.page.kickWords(3), t.page.kickWords(0)];
+        const texts = [findChild(t.page, "listenButton").ToolTip.text, findChild(t.page, "listenButton").text, strong.words, t.page.kickWords(3), t.page.kickWords(0)];
         for (const text of texts) {
             const dashes = [String.fromCharCode(0x2014), String.fromCharCode(0x2013), "--"];
             verify(dashes.every(d => text.indexOf(d) < 0), text);
@@ -747,45 +704,95 @@ TestCase {
         verify(!marks()[0].groove.visible && !marks()[0].kick.visible, "Experimental off: no marks");
     }
 
-    // Tracks that cannot be listened to are counted and said, never left
-    // out of the count.
-    function test_whatCannotBeListenedToIsSaid() {
-        const t = mixPage(true, {}, {measuredCount: 3, unmeasuredCount: 0, noGridCount: 1, unreadableCount: 1});
-        compare(findChild(t.page, "listenedLabel").text,
-                "3 of 5 tracks listened to. 2 could not be listened to: 1 has no beat grid, 1 could not be read.");
-        t.fit.noGridCount = 2;
-        t.fit.unreadableCount = 0;
-        compare(findChild(t.page, "listenedLabel").text,
-                "3 of 5 tracks listened to. 2 could not be listened to: 2 have no beat grid.");
-    }
-
     function test_listeningWaitsForTheCacheAndSaysWhatWentWrong() {
         const t = mixPage(true, {}, {measuredCount: 0, unmeasuredCount: 4, ready: false});
         const button = findChild(t.page, "listenButton");
         verify(button.visible && !button.enabled, "not before the stick's cache is read");
+        verify(button.ToolTip.text.indexOf("reading") > 0, "and the tooltip says why");
+        mouseMove(button, 5, 5);
+        tryVerify(() => button.ToolTip.visible, 2000, "shown on hover though the button is disabled");
+        mouseMove(t.page, 2, 2);
+        tryVerify(() => !button.ToolTip.visible, 2000, "gone with the pointer");
         t.fit.ready = true;
         verify(button.enabled, "once it is");
-        verify(!findChild(t.page, "listenProblem").visible, "no problem to say");
+        compare(button.text, "Listen (3 min)");
+        verify(!findChild(button, "listenWarnIcon").visible, "no warning icon");
+        // A refusal at the start: told at once, and nothing "again" about it.
+        t.fit.problem = "Another task is writing to a stick. Listen when it is done.";
+        tryVerify(() => button.ToolTip.visible, 2000, "a refusal is shown at once");
+        verify(button.ToolTip.text.indexOf(t.fit.problem) > 0, "with its reason");
+        compare(button.text, "Listen (3 min)", "the pass never started: not Listen again");
+        t.fit.problem = "";
+        t.fit.busy = true;
+        t.fit.busy = false;
         t.fit.problem = "Listening stopped: the stick was removed. What was measured before is kept.";
-        verify(findChild(t.page, "listenProblem").visible, "a pass that stopped early says why");
-        compare(findChild(t.page, "listenProblem").text, t.fit.problem);
+        compare(button.text, "Listen again", "a pass that stopped early offers another");
+        verify(findChild(button, "listenWarnIcon").visible, "with the warning icon");
+        verify(button.ToolTip.text.indexOf(t.fit.problem) > 0, "and the tooltip says why");
         t.fit.available = false;
         t.fit.unavailableReason = "This is a backup being browsed: its tracks are not here to listen to.";
         verify(findChild(t.page, "listenUnavailable").visible, "a library that cannot be listened to says why");
-        verify(!findChild(t.page, "listenedLabel").visible && !button.visible, "and offers nothing");
-        verify(findChild(t.page, "untestedNote").visible, "and the panel says it is untested");
+        verify(!button.visible, "and offers nothing");
+        verify(findChild(t.page, "mixFitSection").visible, "the section is there for the reason");
     }
 
-    function test_whatTheFilterLeftOutIsSaid() {
-        const t = mixPage(true, {summary: {kickFilterApplied: true, grooveOrderApplied: true, notListenedLeftOut: 37,
-                                           withoutGrooveAfter: 1}}, {}, true);
-        const note = findChild(t.page, "mixFitLeftOutNote");
-        verify(!note.visible, "nothing said while neither is asked for");
-        mouseClick(findChild(t.page, "kicksAlikeButton"));
-        tryCompare(note, "text", "37 tracks that may fit were left out: not measured, for want of listening or of a "
-                                 + "beat grid.");
-        findChild(t.page, "mixOrderCombo").activated(1);
-        tryCompare(note, "text", "37 tracks that may fit were left out: not measured, for want of listening or of a "
-                                 + "beat grid. 1 track without a groove come after the others.");
+    // A start that refuses says so once, and one that does not says nothing
+    // of the refusal before it.
+    function test_aRefusalIsToldOnceAndNotRepeatedAfterwards() {
+        const t = mixPage(true, {}, {measuredCount: 0, unmeasuredCount: 4, refuseWith: "Another task is writing to a stick. Listen when it is done."});
+        const button = findChild(t.page, "listenButton");
+        mouseClick(button);
+        compare(t.fit.listenCalls, 1);
+        tryVerify(() => button.ToolTip.visible, 2000, "told at once");
+        verify(button.ToolTip.text.indexOf(t.fit.problem) > 0);
+        t.fit.refuseWith = "";
+        mouseMove(t.page, 2, 2);
+        button.ToolTip.hide();
+        mouseClick(button);
+        compare(t.fit.listenCalls, 2);
+        compare(t.fit.problem, "", "the old problem went with the new start");
+        verify(button.ToolTip.text.indexOf("Another task") < 0, "and is not said again");
+    }
+
+    // The listen button says the minutes, its tooltip the counts and the minutes.
+    function test_theListenButtonSaysMinutesAndCounts() {
+        const t = mixPage(true, {}, {measuredCount: 43, unmeasuredCount: 1573, minutesToListen: 35});
+        const button = findChild(t.page, "listenButton");
+        verify(button.visible);
+        compare(button.text, "Listen (35 min)");
+        const count = n => Number(n).toLocaleString(Qt.locale(), "f", 0);
+        compare(button.ToolTip.text, "Seabass needs to \"listen\" to your library first to use this feature. "
+                + count(43) + " of " + count(1616) + " tracks done; " + count(1573)
+                + " still to do, about 35 minutes. The stick is busy meanwhile.");
+        t.fit.noGridCount = 2;
+        t.fit.unreadableCount = 1;
+        t.fit.unmeasuredCount = 1570;
+        compare(button.ToolTip.text, "Seabass needs to \"listen\" to your library first to use this feature. "
+                + count(43) + " of " + count(1616) + " tracks done; " + count(1570)
+                + " still to do, about 35 minutes. 3 cannot be listened to. The stick is busy meanwhile.");
+        t.fit.noGridCount = 0;
+        t.fit.unreadableCount = 0;
+        t.fit.unmeasuredCount = 1573;
+        t.fit.minutesToListen = 1;
+        verify(button.ToolTip.text.indexOf("about 1 minute.") > 0, button.ToolTip.text);
+        compare(button.text, "Listen (1 min)");
+        const dashes = [String.fromCharCode(0x2014), String.fromCharCode(0x2013), "--"];
+        verify(dashes.every(d => button.ToolTip.text.indexOf(d) < 0), button.ToolTip.text);
+        for (const gone of ["listenedLabel", "listenCostNote", "anchorMixNote", "mixFitLeftOutNote", "listenProblem"]) {
+            verify(findChild(t.page, gone) === null, gone + " is gone");
+        }
+        t.fit.unmeasuredCount = 0;
+        verify(!button.visible, "nothing left: no button");
+    }
+
+    // Genre, Kick: Alike and the listen button share a row, Rating at its right end.
+    function test_theKickAndListenButtonsSitOnTheGenreRow() {
+        const t = mixPage(true, {}, {measuredCount: 2, unmeasuredCount: 3});
+        const kick = findChild(t.page, "kicksAlikeButton");
+        const listen = findChild(t.page, "listenButton");
+        compare(kick.parent, listen.parent.parent, "one row");
+        verify(kick.x < listen.parent.x, "kick, then listen");
+        verify(kick.visible && listen.visible);
+        verify(kick.ToolTip.text.indexOf("no steady kick") > 0, "the kick tooltip says when nothing is filtered");
     }
 }

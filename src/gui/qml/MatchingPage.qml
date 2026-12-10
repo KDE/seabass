@@ -68,9 +68,6 @@ ColumnLayout {
         }
     }
     property bool kicksAlike: false
-    // What the last search could do of the kick filter and the groove
-    // order (ScanController::lastMixFitSummary()).
-    property var mixFitSummary: ({})
     // "keyAndTempo" (the order the page always had) or "groove".
     property string mixOrder: "keyAndTempo"
     // The order by groove fit is built and tested but not offered: on ten
@@ -82,12 +79,6 @@ ColumnLayout {
     // The order actually asked for and shown: key and tempo while the groove
     // order is not offered, whatever mixOrder holds.
     readonly property string shownMixOrder: root.grooveOrderOffered ? root.mixOrder : "keyAndTempo"
-    // What the listen pass found of the anchor; read again whenever
-    // measures arrive.
-    readonly property var anchorMix: root.mixFitShown && root.hasAnchor
-        ? (root.mixFitController.measuresRevision, root.scanController.mixMeasuresOf(root.anchorSourceId))
-        : ({ listened: false })
-
     spacing: 0
 
     // This panel's own target playlist -- follows whatever Browse is
@@ -222,12 +213,33 @@ ColumnLayout {
         return Number(n).toLocaleString(Qt.locale(), "f", 0);
     }
 
-    // Said before listening starts: it takes the stick for its whole time,
-    // and what that means elsewhere in the app.
-    function listenCostWords(minutes) {
-        return "Listening takes about " + root.formatCount(minutes) + (minutes === 1 ? " minute" : " minutes")
-            + " for these tracks, and the stick is taken for that time: no other stick task can run meanwhile. "
-            + root.listenMeanwhileWords;
+    // False when this library cannot be listened to at all.
+    readonly property bool listenAvailable: root.mixFitController !== null && root.mixFitController.available
+
+    // What the listen button says on hover: why listening is needed, how far
+    // it is, what the rest costs; and why the last try failed, if it did.
+    function listenTooltip() {
+        const fit = root.mixFitController;
+        if (fit === null) {
+            return "";
+        }
+        if (!fit.ready) {
+            return "Seabass is reading what it has already listened to.";
+        }
+        const total = fit.measuredCount + fit.unmeasuredCount + fit.noGridCount + fit.unreadableCount;
+        const minutes = fit.minutesToListen;
+        const cannot = fit.noGridCount + fit.unreadableCount;
+        let words = "Seabass needs to \"listen\" to your library first to use this feature. "
+            + root.formatCount(fit.measuredCount) + " of " + root.formatCount(total) + " tracks done; "
+            + root.formatCount(fit.unmeasuredCount) + " still to do, about " + root.formatCount(minutes)
+            + (minutes === 1 ? " minute" : " minutes") + "."
+            + (cannot > 0 ? " " + root.formatCount(cannot) + " cannot be listened to." : "")
+            + " The stick is busy meanwhile.";
+        const problem = fit.problem ?? "";
+        if (problem.length > 0) {
+            words += " " + problem + (/[.!?]$/.test(problem) ? "" : ".");
+        }
+        return words;
     }
     readonly property string listenMeanwhileWords: "Playback stops after the current track, and closing the window "
         + "asks whether to cancel listening. With rekordbox or Engine DJ running, a second warning appears; "
@@ -246,42 +258,6 @@ ColumnLayout {
             return "Its kick lands with the picked track's.";
         }
         return "Its kick lands " + ms + " ms " + (diffMs > 0 ? "later" : "sooner") + " than the picked track's.";
-    }
-
-    // Why a track could not be measured, as a sentence; the library's
-    // reasons are short words.
-    function measureErrorWords(error) {
-        switch (error) {
-        case "too short":
-            return "it is too short to measure";
-        case "too long":
-            return "it is longer than half an hour";
-        case "unsupported sample rate":
-            return "its sample rate is not one that can be measured";
-        case "grid not usable":
-        case "grid does not fit":
-            return "its beat grid does not fit its audio";
-        default:
-            return "it could not be measured";
-        }
-    }
-
-    // The listened line: how many were listened to, and what could not be.
-    function listenedWords(fit) {
-        const total = fit.measuredCount + fit.unmeasuredCount + fit.noGridCount + fit.unreadableCount;
-        let words = root.formatCount(fit.measuredCount) + " of " + root.formatCount(total) + " tracks listened to.";
-        const cannot = fit.noGridCount + fit.unreadableCount;
-        if (cannot > 0) {
-            const parts = [];
-            if (fit.noGridCount > 0) {
-                parts.push(root.formatCount(fit.noGridCount) + (fit.noGridCount === 1 ? " has" : " have") + " no beat grid");
-            }
-            if (fit.unreadableCount > 0) {
-                parts.push(root.formatCount(fit.unreadableCount) + " could not be read");
-            }
-            words += " " + root.formatCount(cannot) + " could not be listened to: " + parts.join(", ") + ".";
-        }
-        return words;
     }
 
     // Recomputed whenever any filter input -- or the anchor/target
@@ -324,7 +300,6 @@ ColumnLayout {
             root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
                 root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName,
                 { kicksAlike: root.kicksAlike, order: root.shownMixOrder });
-            root.mixFitSummary = root.scanController.lastMixFitSummary();
         } else {
             root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
                 root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName);
@@ -600,11 +575,90 @@ ColumnLayout {
             spacing: 8
             Button {
                 Layout.fillWidth: true
-                Layout.minimumWidth: 80
+                Layout.minimumWidth: 40
                 text: "Genre: Ignore"
                 enabled: false
                 ToolTip.visible: hovered
                 ToolTip.text: "Genre isn't read from your library yet"
+            }
+            Button {
+                objectName: "kicksAlikeButton"
+                visible: root.mixFitShown
+                text: "Kick: Alike"
+                checkable: true
+                checked: root.kicksAlike
+                onClicked: root.kicksAlike = checked
+                ToolTip.visible: hovered
+                ToolTip.text: "Only tracks whose kick body comes as late after its attack as the picked track's, "
+                    + "within a few ms, so the two can be laid over each other. "
+                    + "Nothing is filtered when the picked track has no steady kick."
+            }
+            Item {
+                id: listenHolder
+                visible: root.mixFitShown && root.listenAvailable && root.mixFitController.unmeasuredCount > 0
+                implicitWidth: listenButton.implicitWidth
+                implicitHeight: listenButton.implicitHeight
+                // Hovered even while the button is disabled, so a tooltip
+                // can say why it is.
+                HoverHandler { id: listenHover }
+                Button {
+                    id: listenButton
+                    objectName: "listenButton"
+                    anchors.fill: parent
+                    // Not before the stick's cache is read: what it holds
+                    // would be listened to again.
+                    enabled: root.mixFitController !== null && root.mixFitController.ready
+                        && !root.mixFitController.busy
+                    // Only after a pass that started: a refusal at the
+                    // start leaves the button as it was.
+                    property bool passRan: false
+                    readonly property bool failed: passRan && (root.mixFitController?.problem ?? "").length > 0
+                    text: listenButton.failed ? "Listen again"
+                        : "Listen (" + root.formatCount(root.mixFitController?.minutesToListen ?? 0) + " min)"
+                    // The warning is an icon: the label's colour is the
+                    // style's, not the palette's, under Plasma.
+                    contentItem: RowLayout {
+                        spacing: Theme.tightSpacing
+                        Item { Layout.fillWidth: true }
+                        SeabassIcon {
+                            objectName: "listenWarnIcon"
+                            visible: listenButton.failed
+                            iconName: "dialog-warning"
+                            size: Theme.iconSizeSmall * 0.5
+                            color: Theme.warnText
+                        }
+                        Label {
+                            text: listenButton.text
+                            color: Theme.text
+                            elide: Text.ElideRight
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                    onClicked: {
+                        listenButton.passRan = false;
+                        // A refusal is told at once, by onProblemChanged:
+                        // listen() clears the last problem first.
+                        root.mixFitController.listen();
+                    }
+                    ToolTip.visible: listenHover.hovered
+                    ToolTip.text: root.listenTooltip()
+                    Connections {
+                        target: root.mixFitController
+                        function onBusyChanged() {
+                            if (root.mixFitController.busy) {
+                                listenButton.passRan = true;
+                            }
+                        }
+                        function onProblemChanged() {
+                            const problem = root.mixFitController.problem ?? "";
+                            if (problem.length === 0) {
+                                listenButton.passRan = false;
+                            } else {
+                                listenButton.ToolTip.show(root.listenTooltip(), 8000);
+                            }
+                        }
+                    }
+                }
             }
             Label {
                 text: "Rating:"
@@ -623,7 +677,6 @@ ColumnLayout {
                     : "Rating: Ignore; click a star to only show tracks rated at least that high"
                 onRatingPicked: (rating) => root.minRating = (rating === root.minRating ? 0 : rating)
             }
-            Item { Layout.fillWidth: true }
         }
 
         RowLayout {
@@ -673,34 +726,20 @@ ColumnLayout {
             }
         }
 
-        // Experimental: a kick filter, a groove order, and the listen pass
-        // that measures the tracks for both.
+        // Experimental: the groove order (not offered) and why listening is
+        // not possible. The kick filter and the listen button are on the
+        // Genre row above.
         ColumnLayout {
             objectName: "mixFitSection"
-            visible: root.mixFitShown
+            visible: root.mixFitShown && (root.grooveOrderOffered || !root.listenAvailable)
             Layout.fillWidth: true
             spacing: Theme.scaled(8)
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing
+                visible: root.grooveOrderOffered
                 Label {
-                    text: "Kick:"
-                    color: Theme.textMuted
-                    font.pointSize: Theme.fontSmall
-                }
-                Button {
-                    objectName: "kicksAlikeButton"
-                    text: "Alike"
-                    checkable: true
-                    checked: root.kicksAlike
-                    onClicked: root.kicksAlike = checked
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Only tracks whose kick body comes as late after its attack as the picked track's, "
-                        + "within a few ms, so the two can be laid over each other"
-                }
-                Label {
-                    visible: root.grooveOrderOffered
                     text: "Sort:"
                     color: Theme.textMuted
                     font.pointSize: Theme.fontSmall
@@ -708,7 +747,6 @@ ColumnLayout {
                 ComboBox {
                     id: mixOrderCombo
                     objectName: "mixOrderCombo"
-                    visible: root.grooveOrderOffered
                     Layout.fillWidth: true
                     Layout.minimumWidth: Theme.scaled(110)
                     model: [
@@ -723,25 +761,6 @@ ColumnLayout {
                     ToolTip.text: "Groove puts first the tracks whose rhythm fits the picked track's: "
                         + "the same swing, the bass between its kicks"
                 }
-                // Takes the room the combo fills while it is hidden, so the
-                // badge stays at the row's right edge.
-                Item {
-                    objectName: "mixFitRowFiller"
-                    visible: !root.grooveOrderOffered
-                    Layout.fillWidth: true
-                }
-                ExperimentalBadge {}
-            }
-
-            // The match is measured, not heard: nobody has yet said these
-            // picks sound right (docs/experimental-features.md).
-            Label {
-                objectName: "untestedNote"
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
-                text: "Untested: tell us whether the matches sound right."
             }
 
             Label {
@@ -750,110 +769,8 @@ ColumnLayout {
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
-                visible: root.mixFitController !== null && !root.mixFitController.available
+                visible: !root.listenAvailable
                 text: root.mixFitController?.unavailableReason ?? ""
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.rowSpacing
-                visible: root.mixFitController !== null && root.mixFitController.available
-                Label {
-                    objectName: "listenedLabel"
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    color: Theme.textMuted
-                    font.pointSize: Theme.fontSmall
-                    text: root.mixFitController === null ? "" : root.listenedWords(root.mixFitController)
-                }
-                Button {
-                    objectName: "listenButton"
-                    visible: root.mixFitController !== null && root.mixFitController.unmeasuredCount > 0
-                    // Not before the stick's cache is read: what it holds
-                    // would be listened to again.
-                    enabled: root.mixFitController !== null && root.mixFitController.ready
-                        && !root.mixFitController.busy
-                    text: "Listen to the rest"
-                    onClicked: root.mixFitController.listen()
-                    ToolTip.visible: hovered
-                    ToolTip.text: (root.grooveOrderOffered
-                        ? "Reads the audio of each track once to measure its kick and its groove. "
-                        : "Reads the audio of each track once to measure its kick. ")
-                        + "What is done is kept on the stick."
-                }
-            }
-
-            // What listening costs, said before it starts.
-            Label {
-                objectName: "listenCostNote"
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
-                visible: root.mixFitController !== null && root.mixFitController.available
-                    && root.mixFitController.unmeasuredCount > 0
-                text: root.mixFitController === null ? "" : root.listenCostWords(root.mixFitController.minutesToListen)
-            }
-
-            Label {
-                objectName: "listenProblem"
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.warnText
-                font.pointSize: Theme.fontSmall
-                visible: text.length > 0
-                text: root.mixFitController?.problem ?? ""
-            }
-
-            Label {
-                objectName: "anchorMixNote"
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
-                visible: root.hasAnchor && text.length > 0
-                text: {
-                    const m = root.anchorMix;
-                    if (!m.listened) {
-                        return "This track has not been listened to yet.";
-                    }
-                    if ((m.error ?? "").length > 0) {
-                        return "This track could not be measured: " + root.measureErrorWords(m.error) + ".";
-                    }
-                    if (root.kicksAlike && !m.steadyKick) {
-                        return "No steady kick was found in this track, so every kick is kept.";
-                    }
-                    if (root.shownMixOrder === "groove" && !m.hasGroove) {
-                        return "No groove was found in this track, so the order is by key and tempo.";
-                    }
-                    return "";
-                }
-            }
-
-            // What the filter and the order left aside for want of a
-            // measure, so a short list is not taken for all that fits.
-            Label {
-                objectName: "mixFitLeftOutNote"
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
-                visible: root.hasAnchor && text.length > 0
-                text: {
-                    const summary = root.mixFitSummary;
-                    const parts = [];
-                    if (root.kicksAlike && summary.kickFilterApplied && summary.notListenedLeftOut > 0) {
-                        parts.push(root.formatCount(summary.notListenedLeftOut)
-                            + (summary.notListenedLeftOut === 1 ? " track that may fit was" : " tracks that may fit were")
-                            + " left out: not measured, for want of listening or of a beat grid.");
-                    }
-                    if (root.shownMixOrder === "groove" && summary.grooveOrderApplied && summary.withoutGrooveAfter > 0) {
-                        parts.push(root.formatCount(summary.withoutGrooveAfter)
-                            + (summary.withoutGrooveAfter === 1 ? " track without" : " tracks without")
-                            + " a groove come after the others.");
-                    }
-                    return parts.join(" ");
-                }
             }
         }
 

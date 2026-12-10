@@ -701,6 +701,9 @@ void MixFitController::listen()
     if (m_running || !m_ready || !available()) {
         return;
     }
+    // Every start begins with no problem: an early return below (nothing
+    // to do, a hold refused silently) must not leave the last one in place.
+    setProblem({});
     std::vector<Candidate> toDo;
     for (const Candidate &c : m_candidates) {
         if (m_measures.count(c.filePath) == 0 && m_noGrid.count(c.filePath) == 0
@@ -741,7 +744,6 @@ void MixFitController::listen()
         }
         return;
     }
-    setProblem({});
     m_progressDone = 0;
     m_progressTotal = static_cast<int>(toDo.size());
     m_currentTrack.clear();

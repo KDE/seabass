@@ -487,12 +487,12 @@ from day one.
 - **Matching: kicks alike and groove fit** (added 2026-11-29) — two
   helpers in the Matching panel for finding a track that mixes well with
   the picked one, both shown only with Experimental on and both still
-  **needing testing** (the panel says so). "Kick: Alike" is one more
-  filter: only tracks whose kick body (30 to 150 Hz) comes as late after
+  **needing testing** (shown only with Experimental on; the panel carries
+  no badge or note of it). "Kick: Alike" sits on the Genre row and is one
+  more filter: only tracks whose kick body (30 to 150 Hz) comes as late after
   its attack (2 to 8 kHz) as the picked track's, within 5 ms
   (`KickAlikeToleranceMs`), are kept; a row then says how many ms later
-  or sooner, and the panel says how many that might fit were left out
-  for want of a measure. Kicks of one lag but different decay read a few
+  or sooner. Kicks of one lag but different decay read a few
   ms apart (a fast rise is read later the slower it dies), so kicks alike
   are kicks of a like shape. "Sort: Groove" orders the candidates by how
   their groove fits the picked track's: the same swing in the upper
@@ -543,17 +543,18 @@ from day one.
   left out; and the check that the stick is the one read runs as a pass
   starts, not before each save.
 
-  Both read measures the panel's "Listen to the rest" button takes: a
+  Both read measures the panel's "Listen (N min)" button takes (next to "Kick: Alike" on the Genre row; "Listen again" in the warning colour after a failed pass): a
   pass (`MixFitController`) that reads the tracks' beat grids from their
   library, a batch at a time, decodes each track that has one, measures
   it on that grid (`lib/musicanalyze`, mix.hpp) and keeps the result on
-  the stick (`Seabass/caches/mix.jsonl`). Before it starts the panel says
-  about how long it takes (2.6 s a track with one job, about half that
+  the stick (`Seabass/caches/mix.jsonl`). Before it starts the button's tooltip says
+  how many tracks are done and about how long the rest takes (2.6 s a track with one job, about half that
   with the three jobs it runs at most; more did not help) and that the
-  stick is taken for that time; that playback stops after the current
-  track; that closing the window asks whether to cancel listening; and
-  that with rekordbox or Engine DJ running a second warning appears,
-  which can be ignored for a listen pass. It is a stick operation like a
+  stick is taken for that time; the shared progress panel, while it
+  runs, adds that playback stops after the current track, that closing
+  the window asks whether to cancel listening, and that with rekordbox or
+  Engine DJ running a second warning appears, which can be ignored for a
+  listen pass. It is a stick operation like a
   restore: it does not start beside another write to a stick, nor on a
   stick known to be another than the one read (where either has no
   strong id, that check gives way); it holds the stick's direct-write hold

@@ -1707,31 +1707,6 @@ void ScanController::offerTracksForListening()
     m_mixFit->setLibrary(std::move(library), std::move(candidates));
 }
 
-QVariantMap ScanController::mixMeasuresOf(const QString &sourceId) const
-{
-    QVariantMap out;
-    out["listened"] = false;
-    const std::string id = sourceId.toStdString();
-    const auto track = std::find_if(m_allTracks.begin(), m_allTracks.end(),
-                                    [&id](const domain::Track &t) { return t.sourceId == id; });
-    if (track == m_allTracks.end()) {
-        return out;
-    }
-    const musicanalyze::MixMeasures *m = m_mixFit->measuresFor(track->filePath);
-    if (m == nullptr) {
-        return out;
-    }
-    out["listened"] = true;
-    out["error"] = QString::fromStdString(m->error);
-    const bool steady = m->error.empty() && m->kickSteady && m->kickLagMs.has_value();
-    out["steadyKick"] = steady;
-    if (steady) {
-        out["kickLagMs"] = *m->kickLagMs;
-    }
-    out["hasGroove"] = m->error.empty() && m->hasGroove;
-    return out;
-}
-
 QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId, const QStringList &keyTiers,
                                                     int minRating, double bpmTolerancePct, const QString &textQuery,
                                                     const QString &targetPlaylistName, const QVariantMap &mixFit) const
@@ -1835,12 +1810,7 @@ QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId,
         domain::MixFit fit = domain::fitForMixing(m_mixFit->measuresFor(anchor->filePath), measures,
                                                   mixFit.value(QStringLiteral("kicksAlike")).toBool(), order);
         fitRows = std::move(fit.rows);
-        m_lastMixFit = QVariantMap{{QStringLiteral("kickFilterApplied"), fit.kickFilterApplied},
-                                   {QStringLiteral("grooveOrderApplied"), fit.grooveOrderApplied},
-                                   {QStringLiteral("notListenedLeftOut"), fit.notListenedLeftOut},
-                                   {QStringLiteral("withoutGrooveAfter"), fit.withoutGrooveAfter}};
     } else {
-        m_lastMixFit.clear();
         fitRows.reserve(ranked.size());
         for (std::size_t i = 0; i < ranked.size(); ++i) {
             domain::MixFitRow row;
