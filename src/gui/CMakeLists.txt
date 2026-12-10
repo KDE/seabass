@@ -156,6 +156,7 @@ set(SEABASS_GUI_QML_FILES
     qml/CamelotWheelPosition.qml
     qml/Main.qml
     qml/MetronomeWindow.qml
+    qml/PlaylistPopupWindow.qml
     qml/StickListPage.qml
     qml/ScanPage.qml
     qml/TrackDetailPage.qml

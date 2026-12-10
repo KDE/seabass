@@ -128,13 +128,28 @@ Rectangle {
     }
 
     // The press became a drag: the card plops into existence.
-    function start() {
+    // `remote`: the pointer is in another window (the playlist popup),
+    // which keeps its own grab and reports where it is (followGlobal).
+    function start(remote) {
         internal.droppedOn = "";
         internal.phase = "dragging";
         card.opacity = 0;
         plopIn.restart();
         card.Drag.active = true;
-        carrier.carry();
+        if (remote !== true) {
+            carrier.carry();
+        }
+    }
+
+    // The pointer of a drag begun in another window is at this screen
+    // position: the card is under it, if that is over this window.
+    function followGlobal(globalX, globalY) {
+        if (!card.parent) {
+            return;
+        }
+        const at = card.parent.mapFromGlobal(globalX, globalY);
+        card.x = at.x - card.Drag.hotSpot.x;
+        card.y = at.y - card.Drag.hotSpot.y;
     }
 
     // A playlist row took the drop (its DropArea, through the page), or a

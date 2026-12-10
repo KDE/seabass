@@ -1917,6 +1917,45 @@ QVariantMap ScanController::keyRelation(const QString &keyA, const QString &keyB
     return m;
 }
 
+QVariantList ScanController::playlistTracks(const QString &playlist) const
+{
+    QVariantList result;
+    if (playlist.isEmpty()) {
+        return result;
+    }
+    const std::string name = scannedPlaylistName(playlist).toStdString();
+    std::vector<std::pair<int, const domain::Track *>> entries;
+    for (const auto &track : m_allTracks) {
+        for (const auto &membership : track.playlists) {
+            if (membership.name == name) {
+                entries.emplace_back(membership.position, &track);
+            }
+        }
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    for (const auto &entry : entries) {
+        const domain::Track &track = *entry.second;
+        QVariantMap m;
+        m["sourceId"] = QString::fromStdString(track.sourceId);
+        m["filePath"] = QString::fromStdString(track.filePath);
+        m["title"] = QString::fromStdString(track.title);
+        m["artist"] = QString::fromStdString(track.artist);
+        m["durationSeconds"] = track.durationSeconds;
+        m["bpm"] = track.bpm;
+        m["key"] = QString::fromStdString(track.key);
+        m["artworkPath"] = m_model.artworkFor(track);
+        m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
+        m["streamingSource"] = QString::fromStdString(track.streamingSource);
+        QStringList playlists;
+        for (const auto &membership : track.playlists) {
+            playlists << aliasedPlaylistName(m_playlistAliases, QString::fromStdString(membership.name));
+        }
+        m["playlistNames"] = playlists;
+        result.append(m);
+    }
+    return result;
+}
+
 QVariantMap ScanController::playlistSummary(const QString &playlist) const
 {
     // Covers a summary shows: the popup's mosaic has room for four.

@@ -557,6 +557,13 @@ public:
     //     them (TrackListModel::artworkFor)
     Q_INVOKABLE QVariantMap playlistSummary(const QString &playlist) const;
 
+    // The tracks of a playlist as the drag contract has them (TrackDragItem:
+    // sourceId, filePath, title, artist, durationSeconds, bpm, key,
+    // artworkPath, fallbackArtworkPath, streamingSource, playlistNames), in
+    // the playlist's own order, whatever Browse shows: the playlist popup's
+    // rows. "" or an unknown name gives none.
+    Q_INVOKABLE QVariantList playlistTracks(const QString &playlist) const;
+
     // Backs Settings' "Hide tracks from streaming services" toggle.
     // Streaming tracks (Engine/TIDAL) still show up in m_allTracks (they
     // came from a real scan), this just excludes them from what

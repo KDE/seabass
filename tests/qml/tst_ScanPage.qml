@@ -2627,6 +2627,105 @@ TestCase {
         cleanupExperimental();
     }
 
+    // ---- Open playlist as popup (#322) ----
+
+    // The menu offers the popup for a playlist on the stick, not for one
+    // staged to be created or to be deleted.
+    function test_thePopupItemIsOfferedForSavedPlaylistsOnly() {
+        const page = makeEditingPage();
+        const menu = findChild(page, "playlistMenu");
+        const item = findChild(page, "openPlaylistPopupItem");
+        page.openPlaylistMenu("Crate/Peak", page);
+        tryCompare(menu, "opened", true);
+        compare(item.visible, true);
+        compare(item.text, "Open playlist as popup");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        page.playlistEditController.newPlaylists = ["Fresh"];
+        page.playlistEditController.createPlaylist("/x", "/y", "Fresh");
+        page.openPlaylistMenu("Fresh", page);
+        tryCompare(menu, "opened", true);
+        compare(menu.isNew, true);
+        compare(item.visible, false, "not for a playlist not created yet");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        page.playlistEditController.deletePlaylist("/x", "/y", "Crate/Peak");
+        page.openPlaylistMenu("Crate/Peak", page);
+        tryCompare(menu, "opened", true);
+        compare(menu.staged, true);
+        compare(item.visible, false, "nor for one staged to be deleted");
+        cleanupExperimental();
+    }
+
+    // The popup lists the playlist's tracks in its order, and asking for
+    // the same playlist again raises the window it has.
+    function test_thePopupListsTheTracksAndOpensOnce() {
+        const t = makeDragPage();
+        const popup = t.page.openPlaylistPopup("Held Playlist");
+        verify(popup !== null);
+        tryCompare(popup, "visible", true);
+        compare(popup.title, "Held Playlist");
+        compare(popup.trackCount, 6);
+        const list = findChild(popup, "playlistPopupList");
+        tryCompare(list, "count", 6);
+        waitForRendering(list);
+        tryVerify(() => list.itemAtIndex(0) !== null);
+        compare(list.itemAtIndex(0).modelData.title, "Held Track 1000");
+        compare(t.page.openPlaylistPopup("Held Playlist"), popup, "the same window");
+        compare(t.page.playlistPopupCount, 1);
+        const other = t.page.openPlaylistPopup("Held Reversed");
+        verify(other !== popup);
+        compare(t.page.playlistPopupCount, 2);
+        compare(other.tracks[0].title, "Held Track 1005", "its own order");
+        popup.close();
+        tryCompare(t.page, "playlistPopupCount", 1);
+        other.close();
+        cleanupExperimental();
+    }
+
+    // Dragged from the popup onto a playlist of the sidebar, the track
+    // comes to the same question and the same staged edit as a drag from
+    // a Browse row.
+    function test_aDropFromThePopupStagesTheSameEdit() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const popup = t.page.openPlaylistPopup("Held Playlist");
+        tryCompare(popup, "visible", true);
+        const list = findChild(popup, "playlistPopupList");
+        tryCompare(list, "count", 6);
+        waitForRendering(list);
+        const row = list.itemAtIndex(0);
+        const area = findChild(row, "playlistPopupRowArea");
+        const target = playlistRow(t, "Fresh");
+        const at = target.mapToGlobal(target.width / 2, target.height / 2);
+        const to = area.mapFromGlobal(at.x, at.y);
+        mousePress(area, 30, 20, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(area, 30 - 6 * i, 20 + 2 * i, 0, Qt.LeftButton);
+        }
+        tryCompare(t.page, "dragging", true);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(area, to.x + (4 - i) * 12, to.y + (4 - i) * 6, 0, Qt.LeftButton);
+        }
+        mouseMove(area, to.x + 1, to.y, 0, Qt.LeftButton);
+        tryCompare(target, "dropTarget", true);
+        compare(t.page.draggedTrack.title, "Held Track 1000");
+        mouseRelease(area, to.x + 1, to.y, Qt.LeftButton);
+        compare(t.page.dragging, false);
+        compare(t.card.confirming, true, "the card asks");
+        compare(t.card.targetPlaylist, "Fresh");
+        compare(t.fake.calls.length, 0, "nothing staged on the drop");
+        const move = findChild(t.card, "dropMoveButton");
+        compare(move.visible, true, "picked up in Held Playlist: a Move is offered");
+        mouseClick(move);
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh",
+             "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"],
+            ["remove", "Held Playlist", "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"]]));
+        popup.close();
+        cleanupExperimental();
+    }
+
     // With a playlist shown that the track is in, the card also offers
     // Move: the add to the target and the removal from the shown one, in
     // that order. The shown playlist itself is no target.

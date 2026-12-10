@@ -1307,6 +1307,20 @@ Page {
         // is shown: the keys of a menu pass over a disabled item, not over
         // one that is merely hidden, and Return would trigger it.
         MenuItem {
+            id: openPopupItem
+            objectName: "openPlaylistPopupItem"
+            visible: playlistMenu.playlist.length > 0 && !playlistMenu.isNew && !playlistMenu.staged
+            enabled: visible
+            height: visible ? implicitHeight : 0
+            text: qsTr("Open playlist as popup")
+            onTriggered: root.openPlaylistPopup(playlistMenu.playlist)
+        }
+        MenuSeparator {
+            objectName: "playlistPopupSeparator"
+            visible: openPopupItem.visible
+            height: visible ? implicitHeight : 0
+        }
+        MenuItem {
             id: importTracksItem
             objectName: "importTracksItem"
             visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
@@ -2489,6 +2503,72 @@ Page {
     // up, unless that is the target itself.
     function dropSourceFor(target) {
         return root.dragSource.length > 0 && root.dragSource !== target ? root.dragSource : "";
+    }
+
+    // ---- Playlist popups ("Open playlist as popup") ----
+    // One window per playlist; asking again raises it. The popup's drag is
+    // this page's card, driven by the popup with screen coordinates.
+    property var playlistPopups: ({})
+    readonly property int playlistPopupCount: Object.keys(root.playlistPopups).length
+    Component {
+        id: playlistPopupComponent
+        PlaylistPopupWindow {}
+    }
+    function openPlaylistPopup(name) {
+        const have = root.playlistPopups[name];
+        if (have) {
+            have.show();
+            have.raise();
+            have.requestActivate();
+            return have;
+        }
+        const popup = playlistPopupComponent.createObject(root, {
+            playlist: name, host: root, controller: scanController, keyNotation: root.appSettingsController.keyNotation,
+            transientParent: root.Window.window});
+        if (popup === null) {
+            return null;
+        }
+        popup.closing.connect(() => {
+            const rest = Object.assign({}, root.playlistPopups);
+            delete rest[name];
+            root.playlistPopups = rest;
+            popup.destroy(100);
+        });
+        const all = Object.assign({}, root.playlistPopups);
+        all[name] = popup;
+        root.playlistPopups = all;
+        return popup;
+    }
+    function popupDragStart(track, playlist, globalX, globalY) {
+        if (!trackDrag.canDrag(track)) {
+            return false;
+        }
+        const at = trackDrag.parent.mapFromGlobal(globalX, globalY);
+        trackDrag.arm(track, trackDrag.parent, at.x, at.y);
+        trackDrag.start(true);
+        // Where it was picked up: a Move takes it out of that playlist.
+        root.dragSource = playlist;
+        return true;
+    }
+    function popupDragMove(globalX, globalY) {
+        if (trackDrag.dragging) {
+            trackDrag.followGlobal(globalX, globalY);
+        }
+    }
+    function popupDragEnd(globalX, globalY) {
+        if (!trackDrag.dragging) {
+            return;
+        }
+        trackDrag.followGlobal(globalX, globalY);
+        trackDrag.release();
+        // The question, if the drop asked one, is in this window.
+        if (trackDrag.confirming && root.Window.window) {
+            root.Window.window.raise();
+            root.Window.window.requestActivate();
+        }
+    }
+    function popupDragCancel() {
+        trackDrag.close();
     }
 
     // A dragged track held over a playlist opens it, as a click on the row
