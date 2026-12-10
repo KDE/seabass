@@ -419,8 +419,8 @@ std::vector<CuePoint> MetadataRestoreProposal::cuesKeptOutOfEngine() const
     for (const CuePoint &cue : cues) {
         // Engine holding anything on the pad (a loop beside the backup's
         // cue, say) means the pad is not empty. One note per pad.
-        const auto onPad = [&](const CuePoint &other) { return isOnPad(other, cue.hotCueNumber); };
-        const bool engineHasSomething = std::any_of(enginesNow.begin(), enginesNow.end(), onPad);
+        const auto engineOnPad = [&](const CuePoint &other) { return isOnPad(other, cue.hotCueNumber); };
+        const bool engineHasSomething = std::any_of(enginesNow.begin(), enginesNow.end(), engineOnPad);
         const bool noted = std::any_of(keptOut.begin(), keptOut.end(), [&](const CuePoint &other) {
             return other.hotCueNumber == cue.hotCueNumber;
         });

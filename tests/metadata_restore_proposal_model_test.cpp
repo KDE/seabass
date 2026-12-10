@@ -409,6 +409,7 @@ int main(int argc, char **argv)
         // Review follow-up: the backup's pad 3 is a loop, Engine already holds
         // the cue rekordbox has there: the pad is not empty, so no note.
         MetadataRestoreProposal loopBesideCue = case13;
+        // Backup older than the stick: keeps rekordboxTakesCues() false once the two libraries agree.
         loopBesideCue.storedAt = 1000;
         loopBesideCue.stickModifiedAt = 2000;
         loopBesideCue.cues = {hot(3, 10'000.0)};
@@ -420,6 +421,7 @@ int main(int argc, char **argv)
 
         // A backup with a cue and a loop on one pad gives one sentence.
         MetadataRestoreProposal cueAndLoop = case13;
+        // Backup older than the stick: keeps rekordboxTakesCues() false once the two libraries agree.
         cueAndLoop.storedAt = 1000;
         cueAndLoop.stickModifiedAt = 2000;
         auto loop3 = hot(3, 40'000.0);
