@@ -81,19 +81,15 @@ std::vector<std::pair<Node, std::string>> spelledPaths(const std::vector<Node> &
 template<typename Node>
 std::string renamedPathOf(const std::vector<Node> &tree, const std::string &path, const std::string &newName)
 {
-    std::map<decltype(Node::id), const Node *> byId;
-    for (const auto &n : tree) {
-        byId[n.id] = &n;
-    }
+    // The parent part is what spelledPaths() spelled before the node's own
+    // name, so the walk up the parents is the one that has a guard against
+    // a corrupt parent loop.
     for (const auto &[node, spelled] : spelledPaths(tree)) {
         if (spelled != path) {
             continue;
         }
-        std::string parent;
-        for (decltype(Node::id) p = node.parentId; p != 0 && byId.count(p); p = byId.at(p)->parentId) {
-            parent = byId.at(p)->name + (parent.empty() ? std::string() : "/" + parent);
-        }
-        return parent.empty() ? newName : parent + "/" + newName;
+        const bool hasParent = spelled.size() > node.name.size();
+        return hasParent ? spelled.substr(0, spelled.size() - node.name.size()) + newName : newName;
     }
     return RenamePlaylistChange::renamedPath(path, newName);
 }
@@ -1496,14 +1492,12 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                                           .arg(QString::fromStdString(m_newName)));
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
-    // The new path as the string alone spells it; each library below
-    // recomputes it from its own tree, whose parent links say where the
-    // last segment really starts (#317).
-    std::string renamed = renamedPath(m_playlist, m_newName);
-    if (renamed == m_playlist) {
-        ctx.log().record("playlist-rename: \"" + m_playlist + "\" has that name already, skipped");
-        return ChangeOutcome::skip();
-    }
+    // No early "same name" skip from the string alone: renaming the top
+    // level "Techno/House" to "House" spells "Techno/" + "House", the old
+    // path, though the leaf really changes. Each library below computes the
+    // new path from its own tree, whose parent links say where the last
+    // segment starts (#317), and leaves a playlist whose name is the new
+    // one alone.
     // Why a library with `atOld` playlists at the old path and `atNew` at
     // the new one is left alone, or nothing when it is renamed.
     const auto refusal = [&](const std::string &library, const std::string &at, int atOld,
@@ -1529,7 +1523,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto ids = pdbPlaylistIds(rows, m_playlist);
-            renamed = renamedPathOf(rows.playlistTree(), m_playlist, m_newName);
+            const std::string renamed = renamedPathOf(rows.playlistTree(), m_playlist, m_newName);
             if (const auto why = refusal("rekordbox", renamed, static_cast<int>(ids.size()),
                                          static_cast<int>(pdbPlaylistIds(rows, renamed).size()))) {
                 leftAlone.push_back(*why);
@@ -1545,7 +1539,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), RenameLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-            renamed = renamedPathOf(writer.playlistTree(), m_playlist, m_newName);
+            const std::string renamed = renamedPathOf(writer.playlistTree(), m_playlist, m_newName);
             if (const auto why = refusal("OneLibrary", renamed, writer.playlistCountAtPath(m_playlist),
                                          writer.playlistCountAtPath(renamed))) {
                 leftAlone.push_back(*why);
@@ -1561,12 +1555,12 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RenameLabel);
             const std::string root = session.writeRoot();
             const int atOld = infrastructure::engine::enginePlaylistCountAtPath(root, m_playlist);
-            if (atOld > 0) {
-                // From the tree's own parent links, not from the last '/'
-                // of the string, which a "/" inside the name would turn
-                // into a cut inside the name (#317).
-                renamed = infrastructure::engine::engineRenamedPathOf(root, m_playlist, m_newName);
-            }
+            // From the tree's own parent links, not from the last '/' of the
+            // string, which a "/" inside the name would turn into a cut
+            // inside the name (#317).
+            const std::string renamed = atOld == 0
+                ? renamedPath(m_playlist, m_newName)
+                : infrastructure::engine::engineRenamedPathOf(root, m_playlist, m_newName);
             if (const auto why = refusal("Engine", renamed, atOld,
                                          infrastructure::engine::enginePlaylistCountAtPath(root, renamed))) {
                 leftAlone.push_back(*why);
@@ -1594,7 +1588,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         ctx.log().record("playlist-rename: \"" + m_playlist + "\" renamed nowhere, skipped");
         return ChangeOutcome::skip();
     }
-    ctx.log().record("playlist-rename: renamed \"" + m_playlist + "\" to \"" + renamed + "\" in " + std::to_string(done)
+    ctx.log().record("playlist-rename: renamed \"" + m_playlist + "\" to \"" + m_newName + "\" in " + std::to_string(done)
                      + " libraries");
     return ChangeOutcome::success();
 }

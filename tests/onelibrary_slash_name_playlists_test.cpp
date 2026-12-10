@@ -149,17 +149,22 @@ int main(int argc, char **argv)
     }
     std::cout << "creating inside a folder whose name holds a '/' OK\n";
 
-    // 4. Deleting "C / D": the lookup takes the top-level one (id 5); the
-    // other node spelling the same path (id 7) is a different playlist and
-    // stays.
-    assert(w.deletePlaylist("C / D") == 1);
+    // 4. Deleting "C / D": two nodes spell it (ids 5 and 7), so which one
+    // is meant is not known: the writer refuses and deletes neither.
     {
+        bool refused = false;
+        try {
+            w.deletePlaylist("C / D");
+        } catch (const std::runtime_error &) {
+            refused = true;
+        }
+        assert(refused);
         const auto tree = w.playlistTree();
-        assert(nodeWithId(tree, 5) == nullptr);
+        assert(nodeWithId(tree, 5) != nullptr);
         assert(nodeWithId(tree, 7) != nullptr);
     }
-    assert(w.playlistCountAtPath("C / D") == 1);
-    std::cout << "deleting one of two playlists spelling one path OK\n";
+    assert(w.playlistCountAtPath("C / D") == 2);
+    std::cout << "deleting by a path two playlists spell is refused, neither deleted OK\n";
 
     // 5. Deleting the playlist inside the folder.
     assert(w.deletePlaylist("F/Inside") == 1);

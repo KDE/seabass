@@ -1360,6 +1360,77 @@ int main(int argc, char **argv)
     }
     std::cout << "case 19 (playlistPathsIn says when a library could not be read, not listing no playlists) OK\n";
 
+    // 20. Renaming playlists whose names hold a "/" (#317), through the
+    //     change. The top-level "Techno/House" renamed to "House" spells
+    //     "Techno/" + "House": the old path as a string, though the leaf
+    //     changes; it must be renamed in OneLibrary (a row rekordbox made,
+    //     the writer refuses such a name) and in Engine. Then a corrupt
+    //     parent loop in OneLibrary must not hang the save.
+    {
+        const std::string oneLibraryDb = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+        const auto oneLibraryExec = [&](const std::string &sql) {
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb db(lib, oneLibraryDb, /*readOnly=*/false);
+            db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(oneLibraryDb));
+            db.exec(sql);
+        };
+        oneLibraryExec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
+                       "VALUES (9001, 900, 'Techno/House', NULL, 0, 0)");
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(library));
+            db.create_root_playlist("Techno/House");
+        }
+        const QStringList both{QStringLiteral("onelibrary"), QStringLiteral("engine")};
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Techno/House").having == both);
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "House").having.isEmpty());
+        const auto result = save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "Techno/House", "House", both));
+        assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty() && "renamed, not skipped as unchanged");
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Techno/House").having.isEmpty());
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "House").having == both && "renamed in OneLibrary and Engine");
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            bool found = false;
+            for (const auto &n : w.playlistTree()) {
+                found = found || (n.id == 9001 && n.name == "House" && n.parentId == 0);
+            }
+            assert(found && "OneLibrary's row 9001 is now \"House\" at the top level");
+        }
+        assert(infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(library), "House") == 1);
+
+        // The same name again: nothing to rename, a skip, no error.
+        const auto again = save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "House", "House", both));
+        assert(again.skippedIds.size() == 1 && "a skip is in appliedIds too");
+
+        // A rename inside a folder whose name holds a "/": "A / B" holds
+        // "Kid" in OneLibrary, renamed to "Kid2".
+        oneLibraryExec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) VALUES "
+                       "(9010, 901, 'A / B', NULL, 1, 0), (9011, 0, 'Kid', NULL, 0, 9010)");
+        const QStringList oneOnly{QStringLiteral("onelibrary")};
+        const auto inFolder = save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "A / B/Kid", "Kid2", oneOnly));
+        assert(inFolder.appliedIds.size() == 1 && "renamed inside the folder, not cut at the slash in its name");
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "A / B/Kid2").having == oneOnly);
+
+        // Two rows naming each other as parent: a path the guarded walk
+        // spells (64 parents up) is the one asked for; the walk up the
+        // parents must end, not loop for ever. Nothing can be renamed by
+        // that path, and the save says so.
+        oneLibraryExec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) VALUES "
+                       "(9101, 902, 'LA', NULL, 0, 9102), (9102, 903, 'LB', NULL, 0, 9101)");
+        std::string loopPath = "LA";
+        for (int i = 0; i < 64; ++i) {
+            loopPath = (i % 2 == 0 ? "LB/" : "LA/") + loopPath;
+        }
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+        const SaveLoopResult looped = runSaveLoop({std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, loopPath, "LX", oneOnly)}, ctx);
+        assert(looped.appliedIds.isEmpty() && looped.skippedIds.isEmpty() && "a parent loop renames nothing, and the save returns");
+        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+        for (const auto &n : w.playlistTree()) {
+            assert(!(n.id == 9101 && n.name != "LA"));
+        }
+    }
+    std::cout << "case 20 (a playlist whose name holds a \"/\" renamed through the change in OneLibrary and Engine; a parent "
+                 "loop does not hang) OK\n";
+
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
     return 0;

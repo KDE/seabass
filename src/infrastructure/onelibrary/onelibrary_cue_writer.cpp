@@ -2607,6 +2607,11 @@ size_t OneLibraryCueWriter::deletePlaylist(const std::string &path)
     if (!id) {
         return 0;
     }
+    // Two nodes spelling one path (a "/" inside a name reads as a folder
+    // separator): which one is meant is not known, so none is deleted.
+    if (playlistCountAtPath(path) > 1) {
+        throw std::runtime_error("onelibrary: \"" + path + "\" names more than one playlist, nothing deleted");
+    }
     const auto rows = playlistRows(db);
     std::set<int64_t> doomed{*id};
     for (bool grew = true; grew;) {
