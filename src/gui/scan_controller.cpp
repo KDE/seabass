@@ -1709,7 +1709,9 @@ void ScanController::offerTracksForListening()
 
 QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId, const QStringList &keyTiers,
                                                     int minRating, double bpmTolerancePct, const QString &textQuery,
-                                                    const QString &targetPlaylistName, const QVariantMap &mixFit) const
+                                                    const QString &targetPlaylistName, const QVariantMap &mixFit,
+                                                    const QString &excludePlaylistName,
+                                                    const QVariantMap &stagedRemovals) const
 {
     QVariantList result;
     std::string anchorId = anchorSourceId.toStdString();
@@ -1731,6 +1733,24 @@ QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId,
     }
     bool keyFilterActive = !tiers.empty();
     std::string targetPlaylist = scannedPlaylistName(targetPlaylistName).toStdString();
+    // The excluded playlist: its saved members are in track.playlists, the
+    // staged ones are file paths in m_pendingAdditions, under the name it
+    // has now or the name it was scanned with.
+    const QString excludeScanned = scannedPlaylistName(excludePlaylistName);
+    const std::string excludePlaylist = excludeScanned.toStdString();
+    std::set<std::string> excludeStaged;
+    // Saved members staged out of it: not members any more, so they show.
+    std::set<std::string> excludeUnstaged;
+    if (!excludePlaylistName.isEmpty()) {
+        for (const QString &name : {excludeScanned, excludePlaylistName}) {
+            for (const QString &path : m_pendingAdditions.value(name).toStringList()) {
+                excludeStaged.insert(path.toStdString());
+            }
+            for (const QString &path : stagedRemovals.value(name).toStringList()) {
+                excludeUnstaged.insert(path.toStdString());
+            }
+        }
+    }
     QString lowerQuery = textQuery.toLower();
     double bpmLow = anchor->bpm * (1.0 - bpmTolerancePct / 100.0);
     double bpmHigh = anchor->bpm * (1.0 + bpmTolerancePct / 100.0);
@@ -1782,6 +1802,11 @@ QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId,
         // (targetPlaylist empty) does the search range over the whole
         // library.
         if (!targetPlaylist.empty() && !playlistPosition(track, targetPlaylist).has_value()) {
+            continue;
+        }
+        if (!excludePlaylistName.isEmpty()
+            && ((playlistPosition(track, excludePlaylist).has_value() && excludeUnstaged.count(track.filePath) == 0)
+                || excludeStaged.count(track.filePath) > 0)) {
             continue;
         }
         ranked.emplace_back(relation, &track);

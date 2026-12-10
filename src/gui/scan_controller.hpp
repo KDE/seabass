@@ -505,10 +505,20 @@ public:
     // result then also carries kickLagMs and kickDiffMs (where its kick
     // is steady), grooveScore, grooveStep (0 none, 1 weak, 2 fair, 3
     // strong) and grooveWords.
+    // `excludePlaylistName` (as playlistNames spells it; empty for none)
+    // leaves out every track already in that playlist, the ones staged into
+    // it and not yet saved too (those came with setPendingEdits, which
+    // Browse also shows from); `stagedRemovals` ({playlist: [file paths]})
+    // are tracks staged out of it, which then show again. Removals are an
+    // argument, not a setPendingEdits one: Browse shows a removed track
+    // until Save, so setPendingEdits has no use for them and passing them
+    // there would change what Browse draws.
     Q_INVOKABLE QVariantList findCompatibleTracks(const QString &anchorSourceId, const QStringList &keyTiers,
                                                    int minRating, double bpmTolerancePct, const QString &textQuery,
                                                    const QString &targetPlaylistName,
-                                                   const QVariantMap &mixFit = QVariantMap()) const;
+                                                   const QVariantMap &mixFit = QVariantMap(),
+                                                   const QString &excludePlaylistName = QString(),
+                                                   const QVariantMap &stagedRemovals = QVariantMap()) const;
 
     // Thin QML-facing wrapper around domain::classifyKeyRelation() --
     // the track detail page's own prev/next transition panel uses this

@@ -4622,6 +4622,9 @@ Page {
             scanController: scanController
             keyNotation: root.appSettingsController.keyNotation
             browseSelectedPlaylistIndex: root.selectedPlaylistIndex
+            pendingAdditions: root.pendingAdditions
+            pendingRemovals: ("pendingRemovals" in root.playlistEditController) ? root.playlistEditController.pendingRemovals : ({})
+            lastAddPlaylist: ("lastAddPlaylist" in root.playlistEditController) ? root.playlistEditController.lastAddPlaylist : ""
             anchorSourceId: root.anchorSourceId
             anchorTitle: root.anchorTitle
             anchorArtist: root.anchorArtist

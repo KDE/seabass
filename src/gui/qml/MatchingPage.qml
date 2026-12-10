@@ -90,8 +90,69 @@ ColumnLayout {
     // meanwhile; it writes to this only, never back to Browse's own
     // selectedPlaylistIndex.
     property int targetPlaylistIndex: 0
-    onAnchorSourceIdChanged: root.targetPlaylistIndex = root.browseSelectedPlaylistIndex
-    onBrowseSelectedPlaylistIndexChanged: root.targetPlaylistIndex = root.browseSelectedPlaylistIndex
+    // "Exclude tracks already in [playlist]": the checkbox, and the playlist
+    // it names, by name (an index into playlistNames would point at another
+    // playlist once one is staged to be made or deleted). Seeded with This
+    // Playlist, from Browse's playlist: checked when Browse has a playlist
+    // open, and then This Playlist starts at All tracks, since searching a
+    // playlist for tracks not in it finds nothing.
+    property bool excludeChecked: false
+    property string excludePick: ""
+    // The playlist the last track was added to, if any (ScanPage hands it over).
+    property string lastAddPlaylist: ""
+    // The playlist the box names: the pick while it still exists, else the
+    // one the playlist edits last used, else the anchor's first playlist,
+    // else the first one. Never blank while there is any playlist.
+    readonly property string excludeShownName: {
+        const names = root.scanController.playlistNames;
+        if (names.indexOf(root.excludePick) >= 0) {
+            return root.excludePick;
+        }
+        for (const name of [root.lastAddPlaylist].concat(root.anchorPlaylistNames)) {
+            if (names.indexOf(name) >= 0) {
+                return name;
+            }
+        }
+        return names.length > 0 ? names[0] : "";
+    }
+    // Not a playlist that is gone: see onPlaylistNamesChanged below.
+    readonly property string excludePlaylistName: root.excludeChecked
+        && root.scanController.playlistNames.indexOf(root.excludePick) >= 0 ? root.excludeShownName : ""
+    // The playlist picked is deleted or renamed (staged): the exclusion
+    // goes with it rather than moving to another playlist.
+    Connections {
+        target: root.scanController
+        function onPlaylistNamesChanged() {
+            if (root.excludeChecked && root.excludePick.length > 0
+                && root.scanController.playlistNames.indexOf(root.excludePick) < 0) {
+                root.excludeChecked = false;
+            }
+        }
+    }
+    // The playlist edits staged but not saved ({playlist: [file paths]}): a
+    // match added to the excluded playlist leaves the results at once, and
+    // a track staged out of it shows again.
+    property var pendingAdditions: ({})
+    property var pendingRemovals: ({})
+    function seedPlaylists() {
+        const browse = root.browseSelectedPlaylistIndex;
+        // Not before the controller is there: the first seed is Component.onCompleted.
+        const browsed = browse > 0 ? (root.scanController?.playlistNames[browse - 1] ?? "") : "";
+        root.excludePick = browsed;
+        root.excludeChecked = browsed.length > 0;
+        root.targetPlaylistIndex = root.excludeChecked ? 0 : Math.max(0, browse);
+    }
+    // This Playlist picked: searching the playlist that is left out would
+    // find nothing, so the exclusion goes.
+    function pickTargetPlaylist(canonicalIndex) {
+        root.targetPlaylistIndex = canonicalIndex;
+        if (canonicalIndex > 0 && root.excludeChecked
+            && root.scanController.playlistNames[canonicalIndex - 1] === root.excludePlaylistName) {
+            root.excludeChecked = false;
+        }
+    }
+    onAnchorSourceIdChanged: root.seedPlaylists()
+    onBrowseSelectedPlaylistIndexChanged: root.seedPlaylists()
 
     // "" if "All tracks" is the target: there's no real playlist to
     // write into.
@@ -205,6 +266,7 @@ ColumnLayout {
         root.minRating = 0;
         root.bpmStepIndex = 4;
         root.resultQuery = "";
+        root.seedPlaylists();
         root.targetPlaylistIndex = 0;
         root.kicksAlike = false;
     }
@@ -268,6 +330,7 @@ ColumnLayout {
     // doesn't re-run findCompatibleTracks() on every intermediate value.
     readonly property string refreshKeySignature: root.anchorSourceId + "|" + root.selectedKeyTiers.join(",")
         + "|" + root.minRating + "|" + root.bpmTolerancePct + "|" + root.resultQuery + "|" + root.targetPlaylistName
+        + "|" + root.excludePlaylistName + "|" + (root.excludePlaylistName.length > 0 ? JSON.stringify(root.pendingAdditions) + JSON.stringify(root.pendingRemovals) : "")
         + (root.mixFitShown
             ? "|" + root.kicksAlike + "|" + root.shownMixOrder + "|" + root.mixFitController.measuresRevision : "")
     onRefreshKeySignatureChanged: {
@@ -281,7 +344,7 @@ ColumnLayout {
         refreshDebounce.restart();
     }
     Component.onCompleted: {
-        root.targetPlaylistIndex = root.browseSelectedPlaylistIndex;
+        root.seedPlaylists();
         root.activateMixFit();
         root.refresh();
     }
@@ -296,13 +359,11 @@ ColumnLayout {
     function refresh() {
         if (!root.hasAnchor) {
             root.candidates = [];
-        } else if (root.mixFitShown) {
-            root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
-                root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName,
-                { kicksAlike: root.kicksAlike, order: root.shownMixOrder });
         } else {
             root.candidates = root.scanController.findCompatibleTracks(root.anchorSourceId, root.selectedKeyTiers,
-                root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName);
+                root.minRating, root.bpmTolerancePct, root.resultQuery, root.targetPlaylistName,
+                root.mixFitShown ? { kicksAlike: root.kicksAlike, order: root.shownMixOrder } : {},
+                root.excludePlaylistName, root.pendingRemovals);
         }
     }
 
@@ -443,7 +504,7 @@ ColumnLayout {
                     // never touches Browse's own playlist filter (see
                     // root.targetPlaylistIndex's own doc comment above).
                     onPicked: {
-                        root.targetPlaylistIndex = modelData.canonicalIndex;
+                        root.pickTargetPlaylist(modelData.canonicalIndex);
                         playlistCombo.popup.close();
                     }
                 }
@@ -510,6 +571,53 @@ ColumnLayout {
                 }
                 ToolTip.visible: hovered
                 ToolTip.text: "Which playlist to search within. Changing it here does not change Browse."
+            }
+        }
+
+        // Tracks already in a playlist are left out of the matches: the
+        // playlist being built wants tracks it does not have yet.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            CheckBox {
+                objectName: "excludeCheckBox"
+                text: "Exclude tracks already in"
+                enabled: root.scanController.playlistNames.length > 0
+                checked: root.excludeChecked
+                onToggled: {
+                    root.excludeChecked = checked;
+                    if (checked && root.excludePick === "") {
+                        root.excludePick = root.excludeShownName;
+                    }
+                }
+            }
+            ComboBox {
+                id: excludeCombo
+                objectName: "excludeCombo"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 70
+                // This Playlist's rows without "All tracks": a playlist is
+                // named by its canonicalIndex into playlistNames.
+                model: root.playlistComboModel.filter(item => item.canonicalIndex > 0)
+                textRole: "name"
+                currentIndex: {
+                    for (let i = 0; i < model.length; i++) {
+                        if (model[i].name === root.excludeShownName) {
+                            return i;
+                        }
+                    }
+                    return -1;
+                }
+                onActivated: index => {
+                    root.excludePick = model[index].name;
+                    root.excludeChecked = true;
+                    // The playlist searched is not the one left out.
+                    if (root.targetPlaylistName === root.excludePick) {
+                        root.targetPlaylistIndex = 0;
+                    }
+                }
+                ToolTip.visible: hovered
+                ToolTip.text: "Matches already in this playlist are not shown. Changing it here does not change Browse."
             }
         }
 

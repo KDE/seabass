@@ -179,17 +179,24 @@ TestCase {
         namesFor(scan, 5, "Playlist ");
         const page = createTemporaryObject(fakeScanPageComponent, testCase,
                                            {scanController: scan, browseSelectedPlaylistIndex: 2});
-        compare(page.targetPlaylistIndex, 2, "seeded from Browse's playlist");
-        compare(page.targetPlaylistName, "Playlist 002");
+        // With the exclusion on, this playlist starts at All tracks (#323);
+        // the playlist Browse shows is the one excluded.
+        compare(page.targetPlaylistIndex, 0, "starts at All tracks");
+        compare(page.excludePick, "Playlist 002", "the exclusion is seeded from Browse's playlist, by name");
+        compare(page.excludePlaylistName, "Playlist 002");
         page.browseSelectedPlaylistIndex = 3;
-        compare(page.targetPlaylistIndex, 3, "follows Browse while open");
+        compare(page.excludePlaylistName, "Playlist 003", "follows Browse while open");
         page.targetPlaylistIndex = 1;  // the combo's own pick
         compare(page.targetPlaylistName, "Playlist 001");
         page.browseSelectedPlaylistIndex = 4;
-        compare(page.targetPlaylistIndex, 4, "Browse moving again wins over the pick");
+        compare(page.targetPlaylistIndex, 0, "Browse moving again wins over the pick");
         page.anchorSourceId = "2";
-        compare(page.targetPlaylistIndex, 4, "a new anchor seeds from Browse too");
+        compare(page.excludePlaylistName, "Playlist 004", "a new anchor seeds from Browse too");
+        page.excludeChecked = false;
+        page.anchorSourceId = "3";
+        compare(page.excludePlaylistName, "Playlist 004", "seeded checked again");
         page.browseSelectedPlaylistIndex = 0;
+        compare(page.excludeChecked, false, "All tracks in Browse: not excluding");
         compare(page.targetPlaylistName, "", "All tracks: no target");
     }
 
@@ -493,7 +500,8 @@ TestCase {
         const off = mixPage(false);
         compare(findChild(off.page, "mixFitSection").visible, false, "not shown by default");
         verify(off.scan.calls.length > 0, "the page asked for candidates");
-        compare(lastCall(off.scan).length, 6, "and asked as it always did, nothing of the mix fit");
+        compare(lastCall(off.scan).length, 9, "asked with the exclusion and the staged removals");
+        compare(Object.keys(lastCall(off.scan)[6]).length, 0, "nothing of the mix fit");
 
         const on = mixPage(true);
         const section = findChild(on.page, "mixFitSection");
@@ -505,7 +513,7 @@ TestCase {
         verify(!findChild(off.page, "kicksAlikeButton").visible, "and not without it");
         verify(!findChild(on.page, "mixOrderCombo").visible, "the groove order is not offered as shipped");
         const asked = lastCall(on.scan);
-        compare(asked.length, 7, "the mix fit is asked for");
+        compare(asked.length, 9, "the mix fit is asked for");
         compare(asked[6].kicksAlike, false, "the kick filter off by default");
         compare(asked[6].order, "keyAndTempo", "and today's order");
 
@@ -794,5 +802,192 @@ TestCase {
         verify(kick.x < listen.parent.x, "kick, then listen");
         verify(kick.visible && listen.visible);
         verify(kick.ToolTip.text.indexOf("no steady kick") > 0, "the kick tooltip says when nothing is filtered");
+    }
+
+    // ---- Exclude tracks already in [playlist] (#323) ----
+
+    function excludePage(browseIndex) {
+        const scan = createTemporaryObject(mixScanComponent, testCase);
+        namesFor(scan, 4, "Mix ");
+        const page = createTemporaryObject(fakeScanPageComponent, testCase,
+                                           {scanController: scan, browseSelectedPlaylistIndex: browseIndex, height: 900});
+        waitForRendering(page);
+        return {page: page, scan: scan};
+    }
+
+    function test_theExcludedPlaylistIsPreselectedFromBrowse() {
+        const t = excludePage(3);
+        const box = findChild(t.page, "excludeCheckBox");
+        const combo = findChild(t.page, "excludeCombo");
+        verify(box.checked, "checked when Browse has a playlist open");
+        compare(box.text, "Exclude tracks already in");
+        compare(combo.currentText, "Mix 003", "on Browse's playlist");
+        compare(t.page.targetPlaylistIndex, 0, "This Playlist starts at All tracks, never the excluded one");
+        compare(lastCall(t.scan)[7], "Mix 003", "and the search leaves it out");
+        compare(lastCall(t.scan)[5], "");
+
+        const all = excludePage(0);
+        verify(!findChild(all.page, "excludeCheckBox").checked, "unchecked when Browse shows all tracks");
+        compare(lastCall(all.scan)[7], "");
+    }
+
+    function test_theExclusionCheckboxAndComboChangeTheSearch() {
+        const t = excludePage(2);
+        const box = findChild(t.page, "excludeCheckBox");
+        const combo = findChild(t.page, "excludeCombo");
+        mouseClick(box);
+        verify(!box.checked);
+        tryVerify(() => lastCall(t.scan)[7] === "", 2000, "off: nothing excluded");
+        mouseClick(box);
+        tryVerify(() => lastCall(t.scan)[7] === "Mix 002", 2000, "on: the playlist is left out");
+        combo.activated(3);
+        compare(t.page.excludePlaylistName, "Mix 004");
+        tryVerify(() => lastCall(t.scan)[7] === "Mix 004", 2000, "another pick");
+        t.page.excludeChecked = false;
+        combo.activated(0);
+        verify(box.checked, "picking a playlist turns the exclusion on");
+
+        // Reset puts it back to what Browse had open.
+        t.page.clearAllFilters();
+        compare(t.page.excludePlaylistName, "Mix 002");
+        compare(t.page.targetPlaylistIndex, 0);
+
+        const all = excludePage(0);
+        mouseClick(findChild(all.page, "excludeCheckBox"));
+        compare(findChild(all.page, "excludeCombo").currentText, "Mix 001", "checking it picks a playlist");
+        tryVerify(() => lastCall(all.scan)[7] === "Mix 001", 2000);
+    }
+
+    // Browse on All tracks: the combo is never blank, and ticking picks
+    // the playlist last added to, else the anchor's first, else the first.
+    function test_theExclusionNeverStartsBlank() {
+        const t = excludePage(0);
+        const box = findChild(t.page, "excludeCheckBox");
+        const combo = findChild(t.page, "excludeCombo");
+        compare(combo.currentText, "Mix 001", "never blank");
+        t.page.anchorPlaylistNames = ["Mix 003"];
+        compare(combo.currentText, "Mix 003", "the anchor's first playlist");
+        t.page.lastAddPlaylist = "Mix 004";
+        compare(combo.currentText, "Mix 004", "the playlist last added to wins");
+        mouseClick(box);
+        compare(t.page.excludePlaylistName, "Mix 004", "ticking takes what the combo shows");
+        tryVerify(() => lastCall(t.scan)[7] === "Mix 004", 2000);
+        const other = excludePage(0);
+        other.page.anchorPlaylistNames = ["Mix 003"];
+        other.page.lastAddPlaylist = "Gone";
+        compare(findChild(other.page, "excludeCombo").currentText, "Mix 003", "a playlist that is not there is not offered");
+    }
+
+    // The exclusion holds a name: a playlist staged away does not move it
+    // onto another one.
+    function test_theExclusionFollowsTheNameNotTheIndex() {
+        const t = excludePage(3);
+        compare(t.page.excludePlaylistName, "Mix 003");
+        t.scan.playlistNames = ["Mix 001", "Mix 003", "Mix 004"];
+        compare(t.page.excludePlaylistName, "Mix 003", "still the same playlist after another went");
+        compare(findChild(t.page, "excludeCombo").currentText, "Mix 003");
+        t.scan.playlistNames = ["New", "Mix 001", "Mix 002", "Mix 003", "Mix 004"];
+        compare(t.page.excludePlaylistName, "Mix 003", "and after one was added in front");
+    }
+
+    // The exclusion comes off where This Playlist is picked to the same one.
+    function test_pickingTheExcludedPlaylistAsThisPlaylistUnticksTheExclusion() {
+        const t = excludePage(2);
+        compare(t.page.excludePlaylistName, "Mix 002");
+        t.page.pickTargetPlaylist(1);
+        verify(t.page.excludeChecked, "another playlist leaves it on");
+        t.page.pickTargetPlaylist(2);
+        verify(!t.page.excludeChecked, "the same playlist takes it off");
+        compare(t.page.targetPlaylistName, "Mix 002");
+        verify(!findChild(t.page, "excludeCheckBox").checked);
+        tryVerify(() => lastCall(t.scan)[7] === "" && lastCall(t.scan)[5] === "Mix 002", 2000, "nothing left out of it");
+    }
+
+    // The playlist left out is deleted or renamed: the exclusion goes, it
+    // does not move to another playlist.
+    function test_theExcludedPlaylistGoingAwayEndsTheExclusion() {
+        const t = excludePage(2);
+        compare(t.page.excludePlaylistName, "Mix 002");
+        t.scan.playlistNames = ["Mix 001", "Mix 003", "Mix 004"];
+        verify(!t.page.excludeChecked, "unticked");
+        compare(t.page.excludePlaylistName, "", "nothing is left out");
+        verify(!findChild(t.page, "excludeCheckBox").checked);
+        tryVerify(() => lastCall(t.scan)[7] === "", 2000, "and the search is not narrowed");
+    }
+
+    // Picking, in the exclude combo, the playlist searched: the search goes
+    // back to All tracks rather than turning up nothing.
+    function test_excludingTheSearchedPlaylistSearchesAllTracks() {
+        const t = excludePage(0);
+        t.page.pickTargetPlaylist(2);
+        compare(t.page.targetPlaylistName, "Mix 002");
+        findChild(t.page, "excludeCombo").activated(1);
+        compare(t.page.excludePlaylistName, "Mix 002");
+        compare(t.page.targetPlaylistIndex, 0, "All tracks");
+        t.page.pickTargetPlaylist(3);
+        findChild(t.page, "excludeCombo").activated(1);
+        compare(t.page.targetPlaylistIndex, 3, "another playlist stays");
+    }
+
+    function test_aStagedRemovalAsksAgain() {
+        const t = excludePage(2);
+        const before = t.scan.calls.length;
+        t.page.pendingRemovals = {"Mix 002": ["/stick/a.mp3"]};
+        tryVerify(() => t.scan.calls.length > before, 2000, "a track staged out of the excluded playlist asks again");
+        compare(lastCall(t.scan)[8]["Mix 002"][0], "/stick/a.mp3", "and hands the removal over");
+    }
+
+    function test_aStagedAddAsksAgain() {
+        const t = excludePage(2);
+        const before = t.scan.calls.length;
+        t.page.pendingAdditions = {"Mix 002": ["/stick/a.mp3"]};
+        tryVerify(() => t.scan.calls.length > before, 2000, "a match staged into the excluded playlist asks again");
+        const other = t.scan.calls.length;
+        t.page.pendingAdditions = {"Mix 002": ["/stick/a.mp3"], "Mix 003": ["/stick/b.mp3"]};
+        tryVerify(() => t.scan.calls.length > other, 2000);
+    }
+
+    // The real filter, on the fixture library: members of the excluded
+    // playlist are gone, and so is a track staged into it.
+    Component {
+        id: realScanComponent
+        ScanController {}
+    }
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/anonymized_library").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+    function test_theFilterLeavesOutSavedAndStagedMembers() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const scan = createTemporaryObject(realScanComponent, testCase);
+        scan.scan("rekordbox", stick + "/PIONEER");
+        tryVerify(() => !scan.busy && !scan.cuesPending && scan.playlistNames.length > 0, 120000, "scanned");
+        scan.filterByPlaylist("");
+        const anchor = scan.tracks.trackAt(0).sourceId;
+        const ask = exclude => scan.findCompatibleTracks(anchor, [], 0, 100000, "", "", {}, exclude);
+        const everyone = ask("");
+        // A playlist the nearest matches are in, and one of them that is not.
+        const member = everyone.find(c => c.playlistNames.length > 0);
+        verify(member !== undefined, "a match with a playlist");
+        const full = member.playlistNames[0];
+        const without = ask(full);
+        verify(without.length > 0, "something is left");
+        verify(without.every(c => c.playlistNames.indexOf(full) < 0), "none of what is left is in " + full);
+        verify(without.every(c => c.sourceId !== member.sourceId), "the member is gone");
+        compare(ask("No Such Playlist").length, everyone.length, "an unknown playlist leaves nothing out");
+
+        // A track staged into it leaves too, saved or not.
+        const staged = without[0];
+        scan.setPendingEdits({[full]: [staged.filePath]}, {});
+        verify(ask(full).every(c => c.sourceId !== staged.sourceId), "the staged add is gone");
+        scan.setPendingEdits({}, {});
+        verify(ask(full).some(c => c.sourceId === staged.sourceId), "and back when it is not staged");
+
+        // A saved member staged out of it shows again.
+        const askStaged = removals => scan.findCompatibleTracks(anchor, [], 0, 100000, "", "", {}, full, removals);
+        verify(askStaged({}).every(c => c.sourceId !== member.sourceId), "a saved member stays out");
+        verify(askStaged({[full]: [member.filePath]}).some(c => c.sourceId === member.sourceId),
+               "a member staged out of the playlist is shown again");
     }
 }

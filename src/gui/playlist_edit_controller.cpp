@@ -829,6 +829,19 @@ QVariantMap PlaylistEditController::pendingAdditions() const
     return additions;
 }
 
+QVariantMap PlaylistEditController::pendingRemovals() const
+{
+    QVariantMap removals;
+    for (const Edit &r : m_removals) {
+        if (m_staged.count(r.id) > 0) {
+            QStringList files = removals.value(r.playlist).toStringList();
+            files << r.file;
+            removals[r.playlist] = files;
+        }
+    }
+    return removals;
+}
+
 int PlaylistEditController::trackCountChange(const QString &playlist) const
 {
     const QStringList names = namesOf(playlist);

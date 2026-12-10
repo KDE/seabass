@@ -49,6 +49,9 @@ class PlaylistEditController : public QObject
     // list in the order they were added: Browse shows them in their
     // playlist until Save writes them.
     Q_PROPERTY(QVariantMap pendingAdditions READ pendingAdditions NOTIFY pendingChanged)
+    // The tracks staged to be removed, in the same shape: Matching shows
+    // them again when their playlist is the one it leaves out.
+    Q_PROPERTY(QVariantMap pendingRemovals READ pendingRemovals NOTIFY pendingChanged)
     // The tracks staged to move within a playlist, as {playlist:
     // [{filePath, toIndex}]}, each list in the order they were moved (a
     // track moved again counts as moved last): Browse shows them at their
@@ -81,6 +84,7 @@ public:
     int pendingRevision() const { return m_pendingRevision; }
     QStringList newPlaylists() const { return m_newPlaylists; }
     QVariantMap pendingAdditions() const;
+    QVariantMap pendingRemovals() const;
     QVariantMap pendingMoves() const;
     QVariantMap pendingRenames() const;
     QString lastAddPlaylist() const;
