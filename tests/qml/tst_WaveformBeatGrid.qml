@@ -12,7 +12,8 @@ import "PixelScale.js" as PixelScale
 // each mark and a tall, numbered one at each stronger mark, and lines
 // behind the bars, only as many as the width has room for. The bars are
 // translucent (#206), so the lines behind them show through even loud
-// passages; nothing of the grid is drawn over the bars. Seabass draws a
+// passages; only over bars drawn at full strength (Engine's lanes) do the
+// lines go on top. Seabass draws a
 // grid here and never makes one up.
 TestCase {
     id: testCase
@@ -452,6 +453,38 @@ TestCase {
             verify(distance(PixelScale.pixel(image, host, 70, 4), offLine) > 0.3, "the lane is not a bar");
             if (progress === 1 && screenshotDir && screenshotDir.length > 0) {
                 image.save(screenshotDir + "/waveform-beat-grid-through-bars.png");
+            }
+        }
+    }
+
+    // Engine's lanes draw its bars at full strength (unplayedOpacity 1):
+    // translucent over the lines, they would leave a line a fifth of its
+    // strength, too faint to see (Engine's grid was missing on the Beat
+    // Grids page while rekordbox's showed). There the lines are drawn over
+    // the bars, as visible as through the dimmer ones, and still only
+    // where a mark is.
+    function test_theGridShowsOverFullStrengthBars() {
+        for (const progress of [1, -1]) {
+            const host = makeView({trackDurationMs: 60000, beatData: grid(500, 0, 60000), progress: progress,
+                                   look: "engine", unplayedOpacity: 1,
+                                   waveformData: columns(600, {low: 1, mid: 0, high: 0})});
+            verify(host.view.linesOverBars);
+            const image = grabImage(host);
+            const y = 48;
+            const offLine = PixelScale.pixel(image, host, 165, y);
+            verify(distance(PixelScale.pixel(image, host, 70, 4), offLine) > 0.3,
+                   "progress " + progress + ": a bar at y 48: " + offLine);
+            const strong = distance(PixelScale.pixel(image, host, 160, y), offLine);
+            const faint = distance(PixelScale.pixel(image, host, 180, y), offLine);
+            // Under the bars this line would be off by about 0.14, over them
+            // by about 0.44.
+            verify(strong > 0.3, "progress " + progress + ": the stronger line shows over the bar, off by " + strong);
+            verify(faint > 0.015 && faint < strong,
+                   "progress " + progress + ": the ordinary one fainter, off by " + faint);
+            verify(distance(PixelScale.pixel(image, host, 170, y), offLine) < 0.02,
+                   "progress " + progress + ": no line at 170");
+            if (progress === -1 && screenshotDir && screenshotDir.length > 0) {
+                image.save(screenshotDir + "/waveform-beat-grid-over-engine-bars.png");
             }
         }
     }

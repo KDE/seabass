@@ -226,6 +226,11 @@ Canvas {
     // alpha (Theme.waveformBarOpacity, #206); a played bar is drawn at
     // that alpha in full.
     property real unplayedOpacity: 0.62
+    // Where unplayed bars are drawn at the bars' full alpha (unplayedOpacity 1: the
+    // Engine lanes), translucent bars over the grid's lines would leave
+    // them a fifth of their strength, too faint to see: the lines are
+    // drawn over the bars there instead.
+    readonly property bool linesOverBars: root.unplayedOpacity >= 1
     // The waveform's own band, under the lane.
     readonly property real waveTop: root.rulerHeight
     readonly property real waveHeight: Math.max(0, root.height - root.rulerHeight)
@@ -401,24 +406,30 @@ Canvas {
         // The grid's lines first, so that the translucent bars drawn over
         // them let them show through (#206): a faint one at every mark, a
         // stronger one at every stronger mark. Whole pixels, so a line is
-        // one sharp pixel and not two half-lit ones.
+        // one sharp pixel and not two half-lit ones. Over the bars where
+        // those are drawn at full strength (linesOverBars).
         const ticks = root.beatTicks;
-        if (root.drawsLines && ticks && ticks.length > 0 && w > 0 && h > 0) {
-            ctx.fillStyle = String(root.lineColor);
-            for (let pass = 0; pass < 2; ++pass) {
-                const strong = pass === 1;
-                ctx.globalAlpha = strong ? Theme.beatGridStrongLineOpacity : Theme.beatGridLineOpacity;
-                for (let k = 0; k < ticks.length; ++k) {
-                    if ((ticks[k].strong === true) !== strong) {
-                        continue;
-                    }
-                    const x = root.markX(ticks[k], w);
-                    if (x >= 0 && x < w) {
-                        ctx.fillRect(x, top, root.thick(1), h);
+        const drawLines = () => {
+            if (root.drawsLines && ticks && ticks.length > 0 && w > 0 && h > 0) {
+                ctx.fillStyle = String(root.lineColor);
+                for (let pass = 0; pass < 2; ++pass) {
+                    const strong = pass === 1;
+                    ctx.globalAlpha = strong ? Theme.beatGridStrongLineOpacity : Theme.beatGridLineOpacity;
+                    for (let k = 0; k < ticks.length; ++k) {
+                        if ((ticks[k].strong === true) !== strong) {
+                            continue;
+                        }
+                        const x = root.markX(ticks[k], w);
+                        if (x >= 0 && x < w) {
+                            ctx.fillRect(x, top, root.thick(1), h);
+                        }
                     }
                 }
+                ctx.globalAlpha = 1;
             }
-            ctx.globalAlpha = 1;
+        };
+        if (!root.linesOverBars || !root.drawsBars) {
+            drawLines();
         }
 
         if (!root.drawsBars) {
@@ -456,7 +467,7 @@ Canvas {
         // all are known (below).
         const layerBars = [];
         // A bar is drawn translucent over the grid's lines (#206), so they
-        // show through it; the played part at the bars' full alpha, the
+        // show through it (under linesOverBars the lines go on top instead); the played part at the bars' full alpha, the
         // rest dimmed by unplayedOpacity on top of it.
         const bar = (x, width, low, mid, high, played) => {
             // Both edges on the device grid, so neighbouring bars meet
@@ -543,8 +554,8 @@ Canvas {
         // it steps up straight at the column's own left edge (on the
         // device grid), so an attack is never drawn earlier than the
         // column it is in. The bands are drawn opaque into barBuffer and
-        // composited over the grid's lines as one translucent picture
-        // (#206): where bands overlap, the colour is the band on top's and
+        // composited over the grid's lines (under them with linesOverBars) as
+        // one translucent picture (#206): where bands overlap, the colour is the band on top's and
         // not a blend of them, and the lines show through the whole bar.
         // With a progress (the player bar), what has played is drawn at the
         // bars' full alpha, left of where the music is; the popup has none
@@ -625,6 +636,10 @@ Canvas {
             }
         }
 
+        if (root.linesOverBars) {
+            drawLines();
+        }
+
         // The sliced grid: cut out of the bars, then a short mark at the
         // top and bottom edge of each cut. Sizes scale with the height
         // the design was drawn at (Theme.beatSliced*).
@@ -667,7 +682,8 @@ Canvas {
     }
 
     // The layered looks' bands are drawn into this buffer opaque, then
-    // composited over the grid's lines as one translucent picture (#206),
+    // composited over the grid's lines (under them with linesOverBars) as
+    // one translucent picture (#206),
     // so that where bands overlap the colour is the band on top's and the
     // grid shows through the whole bar. Never rendered itself.
     Canvas {
