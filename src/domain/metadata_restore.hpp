@@ -210,6 +210,10 @@ struct MetadataRestoreProposal
         bool fromRekordbox = false;  // `rekordbox` is known to be rekordbox's
     };
     std::vector<PadDifference> padsThatDiffer() const;
+    // The backup's hot cues that stay out of Engine because rekordbox keeps
+    // another cue on their pad and Engine has none there, so the row can
+    // say "Pad 3 stays empty in Engine: rekordbox has another cue there".
+    std::vector<CuePoint> cuesKeptOutOfEngine() const;
     bool padsOpen() const;
     // Whether the backup's cues win over those rekordbox's libraries have
     // themselves; Engine's do not count for them (#280).

@@ -359,5 +359,58 @@ int main(int argc, char **argv)
         assert(note(59980.0, 60010.0, false) == "Pad 3: 0:59.98 in the backup, 1:00.01 in Engine.");
     }
 
+    // ---- case 8 (#289): a pad Engine keeps empty because rekordbox has
+    //      another cue there says so on the row
+    {
+        const auto hot = [](int pad, double ms) {
+            seabass::domain::CuePoint cue;
+            cue.kind = seabass::domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = pad;
+            cue.positionMs = ms;
+            return cue;
+        };
+        const auto padsNoteOf = [](const MetadataRestoreProposal &p) {
+            RestoreProposalListModel model;
+            model.setProposals({p});
+            const int role = model.roleNames().key("padsNote");
+            return model.data(model.index(0, 0), role).toString();
+        };
+
+        // Case 13 of the ticket: rekordbox and OneLibrary differ from each
+        // other, rekordbox has another cue on pad 3, Engine's pad 3 is
+        // empty, and the backup has a cue there: it stays out of Engine.
+        MetadataRestoreProposal case13 = proposal("50", "Case13.mp3", {"rekordbox", "onelibrary", "engine"});
+        case13.cuesOffered = true;
+        case13.cuesToleranceMs = 10.0;
+        case13.storedAt = 2000;
+        case13.stickModifiedAt = 1000;
+        case13.cues = {hot(3, 10'000.0)};
+        case13.stickTrack.catalogRows[0].cues = {hot(3, 70'000.0), hot(5, 20'000.0)};
+        case13.stickTrack.catalogRows[1].cues = {hot(3, 65'000.0)};
+        case13.stickTrack.catalogRows[2].cues = {};
+        const auto engineGets = case13.cuesFor("engine");
+        assert(std::none_of(engineGets.begin(), engineGets.end(), [](const seabass::domain::CuePoint &cue) {
+            return cue.kind == seabass::domain::CuePoint::Kind::Hot && cue.hotCueNumber == 3;
+        }) && "the backup's pad 3 cue really stays out of Engine");
+        const QString note13 = padsNoteOf(case13);
+        std::cout << "  " << note13.toStdString() << std::endl;
+        assert(note13 == QStringLiteral("Pad 3 stays empty in Engine: rekordbox has another cue there."));
+
+        // Without the case: Engine has its own cue on the pad, or rekordbox
+        // has the backup's one there, or no cues are offered: no such note.
+        MetadataRestoreProposal engineHas = case13;
+        engineHas.stickTrack.catalogRows[2].cues = {hot(3, 30'000.0)};
+        assert(!padsNoteOf(engineHas).contains(QStringLiteral("stays empty")));
+
+        MetadataRestoreProposal sameCue = case13;
+        sameCue.stickTrack.catalogRows[0].cues = {hot(3, 10'000.0), hot(5, 20'000.0)};
+        assert(!padsNoteOf(sameCue).contains(QStringLiteral("stays empty")));
+
+        MetadataRestoreProposal notOffered = case13;
+        notOffered.cuesOffered = false;
+        assert(padsNoteOf(notOffered).isEmpty());
+        std::cout << "case 8 (a pad Engine keeps empty says so on the row) OK\n";
+    }
+
     return 0;
 }

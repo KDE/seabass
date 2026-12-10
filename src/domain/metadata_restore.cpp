@@ -376,6 +376,47 @@ std::vector<MetadataRestoreProposal::PadDifference> MetadataRestoreProposal::pad
     return differ;
 }
 
+std::vector<CuePoint> MetadataRestoreProposal::cuesKeptOutOfEngine() const
+{
+    if (!cuesOffered || rekordboxTakesCues()) {
+        return {};
+    }
+    const auto &rows = stickTrack.catalogRows;
+    const auto engineRow = std::find_if(rows.begin(), rows.end(), [](const CatalogRowRef &row) { return row.format == "engine"; });
+    if (engineRow == rows.end()) {
+        return {};
+    }
+    const std::vector<CuePoint> enginesNow = cuesNow(*engineRow);
+    std::vector<CuePoint> rekordboxNow;
+    for (const CatalogRowRef &row : rows) {
+        if (row.format == "engine") {
+            continue;
+        }
+        const std::vector<CuePoint> now = cuesNow(row);
+        rekordboxNow.insert(rekordboxNow.end(), now.begin(), now.end());
+    }
+    const double close = closeMs(cuesToleranceMs);
+    // A pad still in question is the DJ's to answer, not one that stays empty.
+    const std::vector<PadDifference> asked = padsThatDiffer();
+    std::vector<CuePoint> keptOut;
+    for (const CuePoint &cue : cues) {
+        if (cue.kind != CuePoint::Kind::Hot) {
+            continue;
+        }
+        const auto onPad = [&](const CuePoint &other) { return isOnPad(other, cue.hotCueNumber); };
+        if (std::any_of(rekordboxNow.begin(), rekordboxNow.end(), onPad)
+            && std::none_of(enginesNow.begin(), enginesNow.end(),
+                            [&](const CuePoint &other) { return onPad(other) && other.isLoop == cue.isLoop; })
+            && std::none_of(asked.begin(), asked.end(), [&](const PadDifference &pad) { return onPad(pad.engine); })
+            && std::none_of(rekordboxNow.begin(), rekordboxNow.end(), [&](const CuePoint &other) {
+                   return everyCueIn({cue}, {other}, cuesToleranceMs) || loopAndItsStart(cue, other, close);
+               })) {
+            keptOut.push_back(cue);
+        }
+    }
+    return keptOut;
+}
+
 bool MetadataRestoreProposal::padsOpen() const
 {
     return cuesOffered && answer == PadAnswer::Open && !padsThatDiffer().empty();

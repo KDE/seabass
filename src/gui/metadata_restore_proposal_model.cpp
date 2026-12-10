@@ -155,6 +155,9 @@ QString padsNote(const MetadataRestoreProposal &proposal)
                     .arg(pad.rekordbox.hotCueNumber)
                     .arg(cuePlaceText(pad.rekordbox, decimals), from, cuePlaceText(pad.engine, decimals));
     }
+    for (const domain::CuePoint &cue : proposal.cuesKeptOutOfEngine()) {
+        pads << QStringLiteral("Pad %1 stays empty in Engine: rekordbox has another cue there.").arg(cue.hotCueNumber);
+    }
     return pads.join(QLatin1Char(' '));
 }
 
