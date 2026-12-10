@@ -55,6 +55,24 @@ bool loopTakesItsPlace(const CuePoint &cue, const std::vector<CuePoint> &in, dou
     });
 }
 
+// The backup's hot cue stays out of Engine: rekordbox keeps another cue on
+// its pad, Engine has none of that kind there, no pad is still in question
+// (`askedEngineCues` are Engine's cues on the pads that are) and rekordbox
+// does not hold the backup's cue itself. The one rule for cuesFor("engine")
+// and for the note that says so.
+bool staysOutOfEngine(const CuePoint &cue, const std::vector<CuePoint> &rekordboxNow, const std::vector<CuePoint> &enginesNow,
+                      const std::vector<CuePoint> &askedEngineCues, double toleranceMs)
+{
+    const auto onPad = [&](const CuePoint &other) { return cue.kind == CuePoint::Kind::Hot && isOnPad(other, cue.hotCueNumber); };
+    return std::any_of(rekordboxNow.begin(), rekordboxNow.end(), onPad)
+        && std::none_of(enginesNow.begin(), enginesNow.end(),
+                        [&](const CuePoint &other) { return onPad(other) && other.isLoop == cue.isLoop; })
+        && std::none_of(askedEngineCues.begin(), askedEngineCues.end(), onPad)
+        && std::none_of(rekordboxNow.begin(), rekordboxNow.end(), [&](const CuePoint &other) {
+               return everyCueIn({cue}, {other}, toleranceMs) || loopAndItsStart(cue, other, closeMs(toleranceMs));
+           });
+}
+
 // `cues` with those of `now` they have no entry for: on a pad, or for a
 // memory cue at that place. A cue both have stays where the library has it,
 // a loop as long as it is there. Of a loop and a cue at its start the loop
@@ -283,15 +301,12 @@ std::vector<CuePoint> MetadataRestoreProposal::cuesFor(const std::string &format
             const std::vector<CuePoint> now = row.format == "engine" ? std::vector<CuePoint>{} : cuesNow(row);
             rekordboxNow.insert(rekordboxNow.end(), now.begin(), now.end());
         }
+        std::vector<CuePoint> askedEngine;
+        for (const PadDifference &pad : answered) {
+            askedEngine.push_back(pad.engine);
+        }
         std::erase_if(out, [&](const CuePoint &cue) {
-            const auto onPad = [&](const CuePoint &other) { return cue.kind == CuePoint::Kind::Hot && isOnPad(other, cue.hotCueNumber); };
-            return std::any_of(rekordboxNow.begin(), rekordboxNow.end(), onPad)
-                && std::none_of(enginesNow.begin(), enginesNow.end(),
-                                [&](const CuePoint &other) { return onPad(other) && other.isLoop == cue.isLoop; })
-                && std::none_of(answered.begin(), answered.end(), [&](const PadDifference &pad) { return onPad(pad.engine); })
-                && std::none_of(rekordboxNow.begin(), rekordboxNow.end(), [&](const CuePoint &other) {
-                       return everyCueIn({cue}, {other}, cuesToleranceMs) || loopAndItsStart(cue, other, close);
-                   });
+            return staysOutOfEngine(cue, rekordboxNow, enginesNow, askedEngine, cuesToleranceMs);
         });
     }
     // What the libraries have now and the backup has no cue for stays.
@@ -395,22 +410,22 @@ std::vector<CuePoint> MetadataRestoreProposal::cuesKeptOutOfEngine() const
         const std::vector<CuePoint> now = cuesNow(row);
         rekordboxNow.insert(rekordboxNow.end(), now.begin(), now.end());
     }
-    const double close = closeMs(cuesToleranceMs);
     // A pad still in question is the DJ's to answer, not one that stays empty.
-    const std::vector<PadDifference> asked = padsThatDiffer();
+    std::vector<CuePoint> askedEngine;
+    for (const PadDifference &pad : padsThatDiffer()) {
+        askedEngine.push_back(pad.engine);
+    }
     std::vector<CuePoint> keptOut;
     for (const CuePoint &cue : cues) {
-        if (cue.kind != CuePoint::Kind::Hot) {
-            continue;
-        }
+        // Engine holding anything on the pad (a loop beside the backup's
+        // cue, say) means the pad is not empty. One note per pad.
         const auto onPad = [&](const CuePoint &other) { return isOnPad(other, cue.hotCueNumber); };
-        if (std::any_of(rekordboxNow.begin(), rekordboxNow.end(), onPad)
-            && std::none_of(enginesNow.begin(), enginesNow.end(),
-                            [&](const CuePoint &other) { return onPad(other) && other.isLoop == cue.isLoop; })
-            && std::none_of(asked.begin(), asked.end(), [&](const PadDifference &pad) { return onPad(pad.engine); })
-            && std::none_of(rekordboxNow.begin(), rekordboxNow.end(), [&](const CuePoint &other) {
-                   return everyCueIn({cue}, {other}, cuesToleranceMs) || loopAndItsStart(cue, other, close);
-               })) {
+        const bool engineHasSomething = std::any_of(enginesNow.begin(), enginesNow.end(), onPad);
+        const bool noted = std::any_of(keptOut.begin(), keptOut.end(), [&](const CuePoint &other) {
+            return other.hotCueNumber == cue.hotCueNumber;
+        });
+        if (cue.kind == CuePoint::Kind::Hot && !engineHasSomething && !noted
+            && staysOutOfEngine(cue, rekordboxNow, enginesNow, askedEngine, cuesToleranceMs)) {
             keptOut.push_back(cue);
         }
     }

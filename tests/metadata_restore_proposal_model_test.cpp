@@ -406,6 +406,30 @@ int main(int argc, char **argv)
         sameCue.stickTrack.catalogRows[0].cues = {hot(3, 10'000.0), hot(5, 20'000.0)};
         assert(!padsNoteOf(sameCue).contains(QStringLiteral("stays empty")));
 
+        // Review follow-up: the backup's pad 3 is a loop, Engine already holds
+        // the cue rekordbox has there: the pad is not empty, so no note.
+        MetadataRestoreProposal loopBesideCue = case13;
+        loopBesideCue.storedAt = 1000;
+        loopBesideCue.stickModifiedAt = 2000;
+        loopBesideCue.cues = {hot(3, 10'000.0)};
+        loopBesideCue.cues[0].isLoop = true;
+        loopBesideCue.cues[0].loopEndMs = 12'000.0;
+        loopBesideCue.stickTrack.catalogRows[1].cues = {hot(3, 70'000.0), hot(5, 20'000.0)};
+        loopBesideCue.stickTrack.catalogRows[2].cues = {hot(3, 70'000.0)};
+        assert(!padsNoteOf(loopBesideCue).contains(QStringLiteral("stays empty")));
+
+        // A backup with a cue and a loop on one pad gives one sentence.
+        MetadataRestoreProposal cueAndLoop = case13;
+        cueAndLoop.storedAt = 1000;
+        cueAndLoop.stickModifiedAt = 2000;
+        auto loop3 = hot(3, 40'000.0);
+        loop3.isLoop = true;
+        loop3.loopEndMs = 42'000.0;
+        cueAndLoop.cues = {hot(3, 10'000.0), loop3};
+        cueAndLoop.stickTrack.catalogRows[1].cues = {hot(3, 70'000.0), hot(5, 20'000.0)};
+        assert(padsNoteOf(cueAndLoop) == QStringLiteral("Pad 3 stays empty in Engine: rekordbox has another cue there."));
+        assert(cueAndLoop.cuesKeptOutOfEngine().size() == 1);
+
         MetadataRestoreProposal notOffered = case13;
         notOffered.cuesOffered = false;
         assert(padsNoteOf(notOffered).isEmpty());
