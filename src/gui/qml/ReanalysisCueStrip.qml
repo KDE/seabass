@@ -124,19 +124,37 @@ Item {
         }
     }
 
-    // The words beside the markers, so neither depends on colour. When
-    // the old and the new place sit a few pixels apart, the second
-    // label stacks in a row of its own instead of overlapping the
-    // first; a loop's ends are labelled like the cue's own places.
+    // The words beside the markers, so neither depends on colour. A label
+    // that would overlap one already placed stacks in a row of its own
+    // (the four are checked against each other: on a short loop the end
+    // labels sit by the start labels), and a loop end outside the strip
+    // has no label, as it has no marker; a loop's ends are labelled like
+    // the cue's own places.
     readonly property real labelGap: Theme.scaled(8)
-    readonly property bool startLabelsOverlap: oldLabel.x < newLabel.x + newLabel.width
-                                                && newLabel.x < oldLabel.x + oldLabel.width
-    readonly property bool endLabelsOverlap: root.isLoop
-                                              && oldEndLabel.x < newEndLabel.x + newEndLabel.width
-                                              && newEndLabel.x < oldEndLabel.x + oldEndLabel.width
+    readonly property bool oldEndShown: root.isLoop && root.oldEndMs >= 0 && root.oldEndMs <= root.spanMs
+    readonly property bool newEndShown: root.isLoop && root.newEndMs >= 0 && root.newEndMs <= root.spanMs
+
+    function clash(a, b) {
+        return a.x < b.x + b.width && b.x < a.x + a.width;
+    }
+    // The first row where `label` overlaps none of the shown labels
+    // already placed there ({label, row}).
+    function firstFreeRow(label, placed) {
+        for (let row = 0; row < 4; ++row) {
+            if (!placed.some(p => p.label.visible && p.row === row && root.clash(label, p.label))) {
+                return row;
+            }
+        }
+        return 3;
+    }
+    readonly property int oldRow: 0
+    readonly property int newRow: firstFreeRow(newLabel, [{label: oldLabel, row: oldRow}])
+    readonly property int oldEndRow: firstFreeRow(oldEndLabel, [{label: oldLabel, row: oldRow}, {label: newLabel, row: newRow}])
+    readonly property int newEndRow: firstFreeRow(newEndLabel, [{label: oldLabel, row: oldRow}, {label: newLabel, row: newRow},
+                                                               {label: oldEndLabel, row: oldEndRow}])
     // The waveform and the grid lines start below the label rows.
     readonly property real topPad: Theme.scaled(14)
-                                   + ((startLabelsOverlap || endLabelsOverlap) ? oldLabel.height : 0)
+        + Math.max(newRow, oldEndShown ? oldEndRow : 0, newEndShown ? newEndRow : 0) * oldLabel.height
 
     function sideAway(ms, otherMs, labelWidth) {
         // On the side away from the other place, kept inside the strip.
@@ -160,28 +178,28 @@ Item {
         color: Theme.text
         font.bold: true
         font.pointSize: Theme.fontSmall
-        y: root.startLabelsOverlap ? oldLabel.height : 0
+        y: root.newRow * height
         x: root.sideAway(root.newCueMs, root.oldCueMs, width)
     }
     Label {
         id: oldEndLabel
         objectName: "cueStripOldEndLabel"
-        visible: root.isLoop
+        visible: root.oldEndShown
         text: qsTr("old end")
         color: Theme.textMuted
         font.pointSize: Theme.fontSmall
-        y: 0
+        y: root.oldEndRow * height
         x: root.sideAway(root.oldEndMs, root.newEndMs, width)
     }
     Label {
         id: newEndLabel
         objectName: "cueStripNewEndLabel"
-        visible: root.isLoop
+        visible: root.newEndShown
         text: qsTr("new end")
         color: Theme.text
         font.bold: true
         font.pointSize: Theme.fontSmall
-        y: root.endLabelsOverlap ? oldEndLabel.height : 0
+        y: root.newEndRow * height
         x: root.sideAway(root.newEndMs, root.oldEndMs, width)
     }
 }

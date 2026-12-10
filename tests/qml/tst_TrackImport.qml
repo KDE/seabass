@@ -1576,6 +1576,63 @@ TestCase {
         review.close();
     }
 
+    // A short loop puts its four labels within a few pixels of each
+    // other: none of them overlaps another. A loop end outside the strip
+    // has no marker, so it has no label either (#306).
+    function test_theCueReviewStripKeepsAllFourLabelsApartAndHidesEndsOutside() {
+        const page = makePage(true);
+        const columns = [{low: 0.2, mid: 0.1, high: 0.05}, {low: 0.9, mid: 0.3, high: 0.1}];
+        const beats = [200, 700, 1200, 1700];
+        const shortLoop = {spanMs: 2000, columns: columns, oldBeats: beats, newBeats: beats,
+                           oldCueMs: 700, newCueMs: 720, oldEndMs: 740, newEndMs: 760};
+        const endOutside = {spanMs: 2000, columns: columns, oldBeats: beats, newBeats: beats,
+                            oldCueMs: 700, newCueMs: 740, oldEndMs: 2400, newEndMs: 2440};
+        const row = function(strip) {
+            return {label: "Loop", name: "", color: "#00FF00", isLoop: true, oldText: "0:00.700", newText: "0:00.720",
+                    diffMs: 20, oldEndText: "0:00.740", newEndText: "0:00.760", strip: strip};
+        };
+        page.trackImportController.cueReview = [
+            {id: "short", title: "Short", gridShiftMs: 20, oldBpm: 120, newBpm: 120, moveCues: false,
+             largestMoveMs: 20, offBeat: 0, rows: [row(shortLoop)]},
+            {id: "outside", title: "Outside", gridShiftMs: 40, oldBpm: 120, newBpm: 120, moveCues: false,
+             largestMoveMs: 40, offBeat: 0, rows: [row(endOutside)]}
+        ];
+        const review = findChild(page, "cueReviewDialog");
+        review.open();
+        tryCompare(review, "opened", true);
+        tryVerify(() => review.opacity === 1 && review.scale === 1);
+        const tracks = findChild(page, "cueReviewTracks");
+        compare(tracks.count, 2);
+        verify(waitForPolish(testCase.Window.window), "the review is laid out");
+        waitForRendering(page);
+
+        const names = ["cueStripOldLabel", "cueStripNewLabel", "cueStripOldEndLabel", "cueStripNewEndLabel"];
+        const shortStrip = findChild(tracks.itemAt(0), "cueReviewStrip");
+        verify(shortStrip.width > 100, "the strip has room: " + shortStrip.width);
+        const labels = names.map(name => findChild(shortStrip, name));
+        for (let i = 0; i < labels.length; ++i) {
+            verify(labels[i] !== null && labels[i].visible, names[i] + " is shown");
+        }
+        for (let i = 0; i < labels.length; ++i) {
+            for (let j = i + 1; j < labels.length; ++j) {
+                const a = labels[i];
+                const b = labels[j];
+                const overlap = a.x < b.x + b.width && b.x < a.x + a.width
+                    && a.y < b.y + b.height && b.y < a.y + a.height;
+                verify(!overlap, names[i] + " and " + names[j] + " overlap: "
+                       + JSON.stringify([a.x, a.y, a.width, a.height]) + " "
+                       + JSON.stringify([b.x, b.y, b.width, b.height]));
+            }
+        }
+
+        const outsideStrip = findChild(tracks.itemAt(1), "cueReviewStrip");
+        verify(findChild(outsideStrip, "cueStripOldLabel").visible, "the start labels stay");
+        verify(findChild(outsideStrip, "cueStripNewLabel").visible, "the start labels stay");
+        verify(!findChild(outsideStrip, "cueStripOldEndLabel").visible, "no old end label for an end outside the strip");
+        verify(!findChild(outsideStrip, "cueStripNewEndLabel").visible, "no new end label for an end outside the strip");
+        review.close();
+    }
+
     // The picture's marker labels: when the old and the new place sit a
     // few pixels apart, their labels stack instead of overlapping, and a
     // loop's end markers carry labels like the cue's own.
