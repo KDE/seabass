@@ -1220,66 +1220,53 @@ ColumnLayout {
         }
     }
 
-    // The listen pass takes the stick like any stick operation: shown over
-    // the page for as long as it runs, Cancel stopping it after the tracks
-    // in hand.
-    SeabassDialog {
-        id: listenDialog
-        objectName: "listenDialog"
-        readonly property bool listening: root.mixFitController !== null && root.mixFitController.busy === true
-        showBadge: false
+    // The listen pass takes the stick like any stick operation: the shared
+    // progress panel shows it for as long as it runs, Cancel ending it after
+    // the tracks in hand. In a modal popup over the whole window, so no key
+    // (Ctrl+S included) and no click reaches the page meanwhile, and neither
+    // Escape nor a click outside closes it.
+    Popup {
+        id: listenPopup
+        objectName: "listenPopup"
+        parent: Overlay.overlay
+        x: 0
+        y: 0
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        padding: 0
         modal: true
+        dim: false
+        focus: true
         closePolicy: Popup.NoAutoClose
-        title: "Listening to the tracks"
-        function sync() {
-            if (listenDialog.listening && !listenDialog.opened) {
-                listenDialog.open();
-            } else if (!listenDialog.listening && listenDialog.opened) {
-                listenDialog.close();
+        visible: root.mixFitController !== null && root.mixFitController.busy === true
+        background: null
+        // What had the focus before the panel took it gets it back, so a
+        // field being typed in goes on taking keys.
+        property Item focusBefore: null
+        onAboutToShow: listenPopup.focusBefore = root.Window.activeFocusItem
+        onClosed: {
+            if (listenPopup.focusBefore !== null) {
+                listenPopup.focusBefore.forceActiveFocus();
+                listenPopup.focusBefore = null;
             }
         }
-        onListeningChanged: sync()
-        onOpenedChanged: sync()
-
-        footer: DialogButtonBox {
-            Button {
-                objectName: "listenCancelButton"
-                text: root.mixFitController !== null && root.mixFitController.stopping ? "Stopping" : "Cancel"
-                enabled: root.mixFitController !== null && !root.mixFitController.stopping
-                // Not the rejecting button: the dialog stays open while the
-                // pass stops, and closes when it has.
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                onClicked: root.mixFitController.cancel()
-            }
-        }
-
-        ColumnLayout {
-            spacing: Theme.sectionSpacing
-            Label {
-                objectName: "listenProgressLabel"
-                Layout.fillWidth: true
-                text: root.mixFitController === null ? ""
-                    : root.mixFitController.stopping ? "Stopping after the tracks in hand"
-                    : root.mixFitController.readingGrids ? "Reading beat grids"
-                    : "Listening: " + root.formatCount(root.mixFitController.progressDone) + " of "
-                        + root.formatCount(root.mixFitController.progressTotal)
-            }
-            ProgressBar {
-                objectName: "listenProgress"
-                Layout.fillWidth: true
-                indeterminate: root.mixFitController === null || root.mixFitController.readingGrids
-                from: 0
-                to: Math.max(1, root.mixFitController?.progressTotal ?? 1)
-                value: root.mixFitController?.progressDone ?? 0
-            }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
-                text: "The stick is taken while Seabass listens: no other stick task can run meanwhile. "
-                    + root.listenMeanwhileWords
-            }
+        contentItem: BusyOverlay {
+            objectName: "listenOverlay"
+            busy: listenPopup.visible
+            label: root.mixFitController?.stopping ? "Stopping after the tracks in hand" : "Listening to the tracks"
+            phases: ["reading", "listening"]
+            phase: root.mixFitController?.readingGrids ? "reading" : "listening"
+            phaseLabel: function(id) { return id === "reading" ? "Reading beat grids" : "Listening"; }
+            determinatePhases: ["listening"]
+            current: root.mixFitController?.progressDone ?? 0
+            total: root.mixFitController?.progressTotal ?? 0
+            unitName: "tracks"
+            currentItem: root.mixFitController?.currentTrack ?? ""
+            cancellable: true
+            cancelEnabled: root.mixFitController !== null && !root.mixFitController.stopping
+            onCancelRequested: root.mixFitController.cancel()
+            note: "The stick is taken while Seabass listens: no other stick task can run meanwhile. "
+                + root.listenMeanwhileWords
         }
     }
 }

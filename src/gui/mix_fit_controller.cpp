@@ -4,6 +4,7 @@
 
 #include "gui/mix_fit_controller.hpp"
 
+#include <QFileInfo>
 #include <QPointer>
 #include <QThread>
 #include <QtConcurrent/QtConcurrentRun>
@@ -76,6 +77,7 @@ using Landing = MixFitController::Landing;
 using Ended = MixFitController::Ended;
 using Tell = std::function<void(const std::string &, Landing, std::optional<musicanalyze::MixMeasures>)>;
 using TellPhase = std::function<void(bool)>;
+using TellStart = std::function<void(const std::string &)>;
 
 struct PassInput
 {
@@ -90,7 +92,7 @@ struct PassInput
 
 // The pass itself, on the writes' pool. Owns all it uses.
 Ended runPass(const PassInput &in, const std::shared_ptr<MixFitController::Shared> &shared, const Tell &tell,
-              const TellPhase &tellPhase)
+              const TellPhase &tellPhase, const TellStart &tellStart)
 {
     using Clock = std::chrono::steady_clock;
     application::CancellationToken cancel = shared->cancel;
@@ -163,6 +165,7 @@ Ended runPass(const PassInput &in, const std::shared_ptr<MixFitController::Share
                     // ends the process. One track's trouble is that track's.
                     try {
                         const Candidate &c = batch[index];
+                        tellStart(c.filePath);
                         std::optional<musicanalyze::MixMeasures> measures;
                         {
                             const std::lock_guard<std::mutex> lock(keeping);
@@ -468,6 +471,7 @@ void MixFitController::setLibrary(Library library, std::vector<Candidate> candid
         }
         m_progressDone = 0;
         m_progressTotal = 0;
+        m_currentTrack.clear();
         m_readingGrids = false;
         emit progressChanged();
         setProblem({});
@@ -614,6 +618,16 @@ void MixFitController::landed(std::uint64_t generation, const std::string &fileP
     recount();
 }
 
+void MixFitController::started(std::uint64_t generation, const std::string &filePath)
+{
+    if (generation != m_generation) {
+        return;
+    }
+    // The track being worked on, from the moment it is handed out.
+    m_currentTrack = QFileInfo(QString::fromUtf8(filePath.data(), static_cast<qsizetype>(filePath.size()))).fileName();
+    emit progressChanged();
+}
+
 void MixFitController::phase(std::uint64_t generation, bool readingGrids)
 {
     if (generation == m_generation && readingGrids != m_readingGrids) {
@@ -730,6 +744,7 @@ void MixFitController::listen()
     setProblem({});
     m_progressDone = 0;
     m_progressTotal = static_cast<int>(toDo.size());
+    m_currentTrack.clear();
     m_readingGrids = true;
     emit progressChanged();
     m_passGeneration = m_generation;
@@ -762,11 +777,21 @@ void MixFitController::listen()
             },
             Qt::QueuedConnection);
     };
+    const TellStart tellStart = [relay, self, generation](const std::string &file) {
+        QMetaObject::invokeMethod(
+            relay.get(),
+            [self, generation, file]() {
+                if (self) {
+                    self->started(generation, file);
+                }
+            },
+            Qt::QueuedConnection);
+    };
     PassInput input{m_library, std::move(toDo), m_grids, m_listener, m_saver, m_saveInterval, m_jobs};
     m_running = true;
     m_passKey = ListenPasses::instance()->add([this]() { cancel(); });
-    m_passWatcher.setFuture(QtConcurrent::run([input = std::move(input), shared = m_shared, tell, tellPhase]() {
-        return runPass(input, shared, tell, tellPhase);
+    m_passWatcher.setFuture(QtConcurrent::run([input = std::move(input), shared = m_shared, tell, tellPhase, tellStart]() {
+        return runPass(input, shared, tell, tellPhase, tellStart);
     }));
     emit busyChanged();
 }

@@ -40,6 +40,11 @@ Item {
     property var phaseLabel: function(id) { return id; }
     property string unitName: ""
     property string currentItem: ""
+    // Phases whose total is known; the bar sweeps in any other.
+    property var determinatePhases: []
+    property bool cancelEnabled: true
+    // A quiet line under the report, for what the person should know while it runs.
+    property string note: ""
 
     visible: root.busy
     z: 1000
@@ -265,8 +270,21 @@ Item {
             // nothing in this centred column (#118).
             remainingText: root.etaText
             reserveRemainingLine: true
+            determinatePhases: root.determinatePhases
             cancellable: root.cancellable
+            cancelEnabled: root.cancelEnabled
             onCancelRequested: root.cancelRequested()
+        }
+
+        SelectableText {
+            objectName: "busyOverlayNote"
+            Layout.fillWidth: true
+            visible: root.note.length > 0
+            horizontalAlignment: TextEdit.AlignHCenter
+            wrapMode: TextEdit.WordWrap
+            color: Theme.textMuted
+            font.pointSize: Theme.fontSmall
+            text: root.note
         }
     }
 }

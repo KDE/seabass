@@ -376,6 +376,7 @@ TestCase {
             property string problem: ""
             property int progressDone: 0
             property int progressTotal: 0
+            property string currentTrack: ""
             property int measuredCount: 0
             property int unmeasuredCount: 0
             property int noGridCount: 0
@@ -466,9 +467,9 @@ TestCase {
         keySequence(StandardKey.Save);
         compare(session.saves, 1, "Ctrl+S saves while nothing listens");
         t.fit.busy = true;
-        const dialog = findChild(t.page, "listenDialog");
-        tryVerify(() => dialog.opened, 3000, "the dialog while it runs");
-        verify(dialog.modal, "modal");
+        const popup = findChild(t.page, "listenPopup");
+        tryVerify(() => popup.opened, 3000, "the panel while it runs");
+        verify(popup.modal, "modal");
         keySequence(StandardKey.Save);
         compare(session.saves, 1, "Ctrl+S does nothing while it runs");
         mouseClick(findChild(save, "saveButton"));
@@ -480,7 +481,7 @@ TestCase {
         mouseClick(kicks);
         compare(kicks.checked, wasChecked, "nor the page's own buttons");
         t.fit.busy = false;
-        tryVerify(() => !dialog.opened, 3000);
+        tryVerify(() => !popup.opened, 3000);
     }
 
     function test_mixFitIsExperimental() {
@@ -578,56 +579,92 @@ TestCase {
         compare(listen.text, "Listen to the rest");
         mouseClick(listen);
         compare(t.fit.listenCalls, 1, "the button starts the pass");
-        const dialog = findChild(t.page, "listenDialog");
-        verify(dialog !== null && !dialog.opened, "no dialog while nothing runs");
+        const popup = findChild(t.page, "listenPopup");
+        verify(popup !== null && !popup.opened, "no panel while nothing runs");
+        verify(popup.modal && popup.closePolicy === Popup.NoAutoClose, "modal, and nothing closes it");
+        const overlay = popup.contentItem;
+        verify(findChild(t.page, "listenDialog") === null, "the old dialog is gone");
+        verify(findChild(t.page, "listenProgress") === null && findChild(t.page, "listenProgressLabel") === null,
+               "so are its own bar and label");
 
-        // The pass is shown in a modal dialog over the page.
+        // The pass is shown in the shared progress panel.
         t.fit.busy = true;
         t.fit.readingGrids = true;
         t.fit.progressTotal = 3;
-        tryVerify(() => dialog.opened, 3000, "the dialog while it runs");
-        verify(dialog.modal, "over the page");
-        const progressLabel = findChild(dialog.contentItem, "listenProgressLabel");
-        compare(progressLabel.text, "Reading beat grids");
+        tryVerify(() => popup.opened, 3000, "the panel while it runs");
+        const report = findChild(overlay, "progressReport");
+        verify(report.indeterminate, "reading beat grids has no known total: the bar sweeps");
+        compare(report.phase, "reading");
         t.fit.readingGrids = false;
         t.fit.progressDone = 1;
-        compare(progressLabel.text, "Listening: 1 of 3");
+        t.fit.currentTrack = "Isfahan.mp3";
+        compare(report.phase, "listening");
+        verify(!report.indeterminate);
+        compare(report.unitsDone, 1);
+        compare(report.unitsTotal, 3);
+        compare(findChild(report, "currentItemLabel").text, "Isfahan.mp3");
+        verify(findChild(overlay, "busyOverlayNote").text.indexOf("The stick is taken") === 0,
+               "the stick note stays inside the panel");
         verify(!listen.enabled, "no second pass from the page meanwhile");
-        // Neither Escape nor a click outside closes it, not even for a
-        // moment (the dialog would open again at once while the pass runs:
-        // watched on `opened`, which a close clears at once).
-        compare(dialog.closePolicy, Popup.NoAutoClose, "no key and no click outside closes it");
         let closedMeanwhile = false;
-        const watch = () => { if (!dialog.opened) closedMeanwhile = true; };
-        dialog.openedChanged.connect(watch);
+        const watch = () => { if (!popup.opened) closedMeanwhile = true; };
+        popup.openedChanged.connect(watch);
         keyClick(Qt.Key_Escape);
-        wait(50);
-        verify(!closedMeanwhile && dialog.opened, "Escape does not close it");
         mouseClick(t.page, 2, 2);
         wait(50);
-        verify(!closedMeanwhile && dialog.opened, "a click outside does not close it");
+        verify(!closedMeanwhile && popup.opened, "neither Escape nor a click outside closes it");
+        const cancel = findChild(report, "cancelButton");
         compare(t.fit.cancelCalls, 0, "and neither cancels");
-        const cancel = findChild(dialog.footer, "listenCancelButton");
-        // Not the rejecting button, which would close the dialog for a
-        // moment before it opened again.
-        compare(cancel.DialogButtonBox.buttonRole, DialogButtonBox.ActionRole, "Cancel does not reject the dialog");
         mouseClick(cancel);
         compare(t.fit.cancelCalls, 1, "Cancel cancels");
-        wait(50);
-        verify(!closedMeanwhile && dialog.opened, "the dialog stays open while the pass stops");
-        dialog.openedChanged.disconnect(watch);
         t.fit.stopping = true;
-        compare(progressLabel.text, "Stopping after the tracks in hand");
+        compare(findChild(overlay, "busyOverlayTitle").text, "Stopping after the tracks in hand");
         verify(!cancel.enabled, "Cancel once");
         t.fit.stopping = false;
 
+        verify(!closedMeanwhile && popup.opened, "the panel stays while the pass stops");
+        popup.openedChanged.disconnect(watch);
+
         t.fit.busy = false;
-        tryVerify(() => !dialog.opened, 3000, "the dialog goes when the pass has ended");
+        tryVerify(() => !popup.opened, 3000, "the panel goes when the pass has ended");
         t.fit.measuredCount = 5;
         t.fit.unmeasuredCount = 0;
         compare(label.text, "5 of 5 tracks listened to.");
         verify(!listen.visible, "nothing left to listen to: no button");
         verify(t.fit.listenCalls === 1, "and it never started by itself");
+    }
+
+    function test_noKeyReachesThePageDuringThePass() {
+        const t = mixPage(true, {}, {measuredCount: 2, unmeasuredCount: 3}, true);
+        const field = findChildByPlaceholder(t.page, "Filter results by title or artist…");
+        verify(field !== null, "the filter field");
+        field.forceActiveFocus();
+        keyClick(Qt.Key_A);
+        compare(field.text, "a", "typing reaches the field while nothing runs");
+        t.fit.busy = true;
+        const popup = findChild(t.page, "listenPopup");
+        tryVerify(() => popup.opened, 3000, "the panel while it runs");
+        keyClick(Qt.Key_B);
+        keyClick(Qt.Key_C);
+        compare(field.text, "a", "no key reaches the field during the pass");
+        t.fit.busy = false;
+        tryVerify(() => !popup.visible, 3000, "the panel goes");
+        tryVerify(() => field.activeFocus, 2000, "the field has its focus back");
+        keyClick(Qt.Key_D);
+        compare(field.text, "ad", "and the keys reach the field again");
+    }
+
+    function findChildByPlaceholder(item, placeholder) {
+        if (item.placeholderText === placeholder) {
+            return item;
+        }
+        for (let i = 0; i < item.children.length; ++i) {
+            const found = findChildByPlaceholder(item.children[i], placeholder);
+            if (found) {
+                return found;
+            }
+        }
+        return null;
     }
 
     // Before it starts the panel says what listening costs: the time, and

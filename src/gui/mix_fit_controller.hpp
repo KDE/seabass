@@ -93,6 +93,8 @@ class MixFitController : public QObject
     Q_PROPERTY(QString unavailableReason READ unavailableReason NOTIFY readyChanged)
     Q_PROPERTY(int progressDone READ progressDone NOTIFY progressChanged)
     Q_PROPERTY(int progressTotal READ progressTotal NOTIFY progressChanged)
+    // The file name of the track listened to last; empty before the first.
+    Q_PROPERTY(QString currentTrack READ currentTrack NOTIFY progressChanged)
     // Listened to (measured, or found too short and so on), not yet, and
     // the two kinds that cannot be: no beat grid, a file that could not
     // be read. Together they are every track.
@@ -189,6 +191,7 @@ public:
     QString unavailableReason() const;
     int progressDone() const { return m_progressDone; }
     int progressTotal() const { return m_progressTotal; }
+    QString currentTrack() const { return m_currentTrack; }
     int measuredCount() const { return m_measuredCount; }
     int unmeasuredCount() const { return m_unmeasuredCount; }
     int noGridCount() const { return m_noGridCount; }
@@ -264,6 +267,7 @@ private:
     void recount();
     void landed(std::uint64_t generation, const std::string &filePath, Landing landing,
                 const std::optional<musicanalyze::MixMeasures> &measures);
+    void started(std::uint64_t generation, const std::string &filePath);
     void phase(std::uint64_t generation, bool readingGrids);
     void passEnded();
     void setProblem(const QString &problem);
@@ -280,6 +284,7 @@ private:
     bool m_ready = false;
     int m_progressDone = 0;
     int m_progressTotal = 0;
+    QString m_currentTrack;
     int m_measuredCount = 0;
     int m_unmeasuredCount = 0;
     int m_noGridCount = 0;

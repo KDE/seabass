@@ -517,6 +517,24 @@ void aControllerGoingAwayDoesNotWait(Fixture &f)
     removeStick(stick.root);
 }
 
+// The track named is the one in hand, from the moment it is handed out:
+// not empty through the first, not the one that finished last.
+void theCurrentTrackIsTheOneInHand(Fixture &f)
+{
+    const Stick stick = makeStick("seabass_mix_fit_controller_current_track");
+    Holding holding;
+    holding.quick = 0;
+    auto controller = f.controller(stick, holding.listener());
+    controller->listen();
+    check(waitFor([&] { return holding.started >= 1 && !controller->currentTrack().isEmpty(); }),
+          "the first track is named while it is being listened to");
+    check(controller->progressDone() == 0, "though none has finished");
+    check(controller->currentTrack().startsWith(QStringLiteral("track")), "by its file name");
+    controller->cancel();
+    check(waitFor([&] { return !controller->busy(); }), "the pass ends");
+    removeStick(stick.root);
+}
+
 // Another stick at the same mount: nothing of the first is kept, and its
 // pass is heard no more.
 void anotherStickAtTheSameMount(Fixture &f)
@@ -797,6 +815,7 @@ int main(int argc, char **argv)
     gridsThatCannotBeReadEndThePass(f);
     aControllerGoingAwayDoesNotWait(f);
     anotherStickAtTheSameMount(f);
+    theCurrentTrackIsTheOneInHand(f);
     memoryIsBookedBeforeTheDecoderOpens();
     aFileChangedDuringItsDecodeIsNotKept(f);
     noLibraryIdIsRefused(f);
