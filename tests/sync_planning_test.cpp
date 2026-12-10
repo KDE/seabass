@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cctype>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <random>
 #include <string>
@@ -2007,37 +2008,200 @@ int main()
                 return c.kind == kind && c.hotCueNumber == pad && c.positionMs == ms;
             });
         };
+        // Two cue lists hold exactly the same cues (kind, pad, place, end).
+        const auto sameCues = [](const std::vector<CuePoint> &x, const std::vector<CuePoint> &y) {
+            if (x.size() != y.size()) {
+                return false;
+            }
+            std::vector<bool> used(y.size(), false);
+            for (const CuePoint &c : x) {
+                bool found = false;
+                for (std::size_t i = 0; i < y.size() && !found; ++i) {
+                    const CuePoint &d = y[i];
+                    if (!used[i] && c.kind == d.kind && c.isLoop == d.isLoop
+                        && (c.kind == CuePoint::Kind::Memory || c.hotCueNumber == d.hotCueNumber)
+                        && std::abs(c.positionMs - d.positionMs) < 0.5
+                        && (!c.isLoop || std::abs(c.loopEndMs - d.loopEndMs) < 0.5)) {
+                        used[i] = found = true;
+                    }
+                }
+                if (!found) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        // Two cues at the same place, whatever their kind.
+        const auto samePlaceExactly = [](const CuePoint &x, const CuePoint &y) {
+            return x.isLoop == y.isLoop && std::abs(x.positionMs - y.positionMs) < 0.5
+                && (!x.isLoop || std::abs(x.loopEndMs - y.loopEndMs) < 0.5);
+        };
+        // The DJ picks one side (or the plan's own direction decides) and
+        // saves up to `saves` times. Empty when all holds:
+        // - every save changes the side it writes,
+        // - no write carries a cue twice,
+        // - the track is consistent after the saves (or, with
+        //   plainConflictEnds, the plan is a conflict that writes nothing:
+        //   the DJ is asked, nothing loops),
+        // - no cue is gone from both sides unless the winner held a cue it
+        //   was matched to one to one (a cue that is the same on both
+        //   sides, or Engine's cue point beside a pad at its place, counts
+        //   once). Only with checkLosses: a plain choice's write is the
+        //   winner's cues, whatever the loser held.
+        const auto runSaves = [&](const Track &a, const Track &b, bool aWins, int saves, bool plainConflictEnds,
+                                  bool checkLosses) -> std::string {
+            Track ontoA = a;
+            Track ontoB = b;
+            SyncPlan plan = SyncPlanner::plan(SyncMatch{a, b}, now, now);
+            const bool asked = plan.needsChoice;
+            bool winnerIsA = aWins;
+            if (!plan.needsChoice && plan.direction != SyncPlan::Direction::None) {
+                winnerIsA = plan.direction == SyncPlan::Direction::ToB;
+            }
+            int save = 0;
+            for (; plan.kind != SyncPlan::Kind::AlreadyConsistent; ++save) {
+                if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
+                    if (plainConflictEnds) {
+                        break;
+                    }
+                    return "a conflict that writes nothing: " + plan.reasonText;
+                }
+                if (save == saves) {
+                    return "still planned after " + std::to_string(saves) + " saves: " + plan.reasonText;
+                }
+                const bool toB = plan.needsChoice ? aWins : plan.direction == SyncPlan::Direction::ToB;
+                const std::vector<CuePoint> &written =
+                    plan.needsChoice ? (aWins ? plan.cuesIfAWins : plan.cuesIfBWins) : plan.cuesToApply;
+                Track &target = toB ? ontoB : ontoA;
+                if (hasDuplicates(written)) {
+                    return "save " + std::to_string(save + 1) + " wrote a cue twice:" + describe(written);
+                }
+                if (sameCues(written, target.cues)) {
+                    return "save " + std::to_string(save + 1) + " changes nothing (" + plan.reasonText + ")";
+                }
+                target.cues = written;
+                plan = SyncPlanner::plan(SyncMatch{ontoA, ontoB}, now, now);
+            }
+            if (!checkLosses) {
+                return {};
+            }
+            // Nothing gone that the winner did not hold one to one.
+            // Engine's cue point beside a memory pad at its place (a pad the
+            // other side holds no hot cue on) is one memory cue. On the
+            // loser's side it goes with any pad at its place.
+            const auto collapse = [&](const Track &t, const Track &other, bool losing) {
+                std::vector<CuePoint> out;
+                for (const CuePoint &c : t.cues) {
+                    const bool cuePointBesidePad = t.format == "engine" && c.kind == CuePoint::Kind::Memory
+                        && std::any_of(t.cues.begin(), t.cues.end(), [&](const CuePoint &pad) {
+                               const bool beside = losing ? !pad.isLoop && std::abs(pad.positionMs - c.positionMs) <= 60.0
+                                                          : samePlaceExactly(pad, c);
+                               return pad.kind == CuePoint::Kind::Hot && beside
+                                   && (losing || std::none_of(other.cues.begin(), other.cues.end(), [&](const CuePoint &o) {
+                                          return o.kind == CuePoint::Kind::Hot && o.hotCueNumber == pad.hotCueNumber;
+                                      }));
+                           });
+                    if (!cuePointBesidePad) {
+                        out.push_back(c);
+                    }
+                }
+                return out;
+            };
+            std::vector<CuePoint> winner = collapse(winnerIsA ? a : b, winnerIsA ? b : a, false);
+            // Engine holds the winner's memory cue twice over (a pad and its
+            // cue point): each may take its place.
+            if ((winnerIsA ? b : a).format == "engine" && (winnerIsA ? a : b).format != "engine") {
+                for (std::size_t i = 0, n = winner.size(); i < n; ++i) {
+                    if (winner[i].kind == CuePoint::Kind::Memory && !winner[i].isLoop) {
+                        winner.push_back(winner[i]);
+                    }
+                }
+            }
+            const std::vector<CuePoint> loser = collapse(winnerIsA ? b : a, winnerIsA ? a : b, true);
+            std::vector<CuePoint> after = ontoA.cues;
+            after.insert(after.end(), ontoB.cues.begin(), ontoB.cues.end());
+            const auto kept = [&](const CuePoint &c) {
+                return std::any_of(after.begin(), after.end(), [&](const CuePoint &d) { return samePlaceExactly(c, d); });
+            };
+            for (const CuePoint &w : winner) {
+                if (!kept(w)) {
+                    return "the winner's cue at " + std::to_string(static_cast<long>(w.positionMs)) + " is gone";
+                }
+            }
+            std::vector<int> owner(winner.size(), -1);  // loser cue matched to each winner cue
+            std::vector<std::size_t> gone;
+            for (std::size_t i = 0; i < loser.size(); ++i) {
+                if (!kept(loser[i])) {
+                    gone.push_back(i);
+                    continue;
+                }
+                // A cue of its own kind (and pad) first, then one of
+                // another kind, but only if the loser's side does not hold
+                // that winner cue itself as well (then it was written beside
+                // the loser's cue, not matched to it).
+                const auto sameKindAs = [](const CuePoint &x, const CuePoint &y) {
+                    return x.kind == y.kind && (x.kind == CuePoint::Kind::Memory || x.hotCueNumber == y.hotCueNumber);
+                };
+                const std::vector<CuePoint> &loserAfter = winnerIsA ? ontoB.cues : ontoA.cues;
+                for (const bool sameKind : {true, false}) {
+                    const auto j = std::find_if(winner.begin(), winner.end(), [&](const CuePoint &w) {
+                        return owner[static_cast<std::size_t>(&w - winner.data())] < 0
+                            && samePlaceExactly(loser[i], w)
+                            && (sameKind ? sameKindAs(w, loser[i])
+                                         : std::none_of(loserAfter.begin(), loserAfter.end(), [&](const CuePoint &d) {
+                                               return sameKindAs(d, w) && samePlaceExactly(d, w);
+                                           }));
+                    });
+                    if (j != winner.end()) {
+                        owner[static_cast<std::size_t>(j - winner.begin())] = static_cast<int>(i);
+                        break;
+                    }
+                }
+            }
+            // One to one: augmenting paths over the few cues there are.
+            std::function<bool(std::size_t, std::vector<bool> &)> assign = [&](std::size_t i, std::vector<bool> &seen) {
+                for (std::size_t j = 0; j < winner.size(); ++j) {
+                    if (seen[j] || winner[j].isLoop != loser[i].isLoop) {
+                        continue;
+                    }
+                    seen[j] = true;
+                    const int had = owner[j];
+                    const bool movable = had < 0
+                        || (std::find(gone.begin(), gone.end(), static_cast<std::size_t>(had)) != gone.end()
+                            && assign(static_cast<std::size_t>(had), seen));
+                    if (movable) {
+                        owner[j] = static_cast<int>(i);
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for (const std::size_t i : gone) {
+                std::vector<bool> seen(winner.size(), false);
+                if (!assign(i, seen)) {
+                    return std::string("the loser's cue at ") + std::to_string(static_cast<long>(loser[i].positionMs))
+                        + " is gone, matched to nothing of the winner's" + (asked ? "" : " (no choice)");
+                }
+            }
+            return {};
+        };
         // Either answer settles the track within `saves` saves (one, but
-        // for a plan that also has a write the other way): no write carries
-        // a cue twice, and then planning again with the written cues finds
-        // nothing to do. Returns the first plan for further checks.
+        // for a plan that also has a write the other way; never more than
+        // two): see runSaves. Returns the first plan for further checks.
         const auto settlesEitherWay = [&](const char *name, const Track &a, const Track &b, bool mustAsk,
                                           int saves = 1) {
+            assert(saves <= 2);
             const SyncPlan first = SyncPlanner::plan(SyncMatch{a, b}, now, now);
             if (mustAsk && !(first.needsChoice && first.reason == SyncPlan::Reason::TempoUnsure)) {
                 std::cerr << name << ": not a TempoUnsure choice: " << first.reasonText << "\n";
                 assert(false && "the shape is a TempoUnsure choice");
             }
             for (const bool aWins : {true, false}) {
-                Track ontoA = a;
-                Track ontoB = b;
-                SyncPlan plan = first;
-                for (int save = 0; save < saves && plan.kind != SyncPlan::Kind::AlreadyConsistent; ++save) {
-                    const bool toB = plan.needsChoice ? aWins : plan.direction == SyncPlan::Direction::ToB;
-                    const std::vector<CuePoint> &written =
-                        plan.needsChoice ? (aWins ? plan.cuesIfAWins : plan.cuesIfBWins) : plan.cuesToApply;
-                    if (hasDuplicates(written)) {
-                        std::cerr << name << (aWins ? ": A wins" : ": B wins") << ", wrote" << describe(written) << "\n";
-                    }
-                    assert(!hasDuplicates(written) && "the write carries no cue twice");
-                    (toB ? ontoB : ontoA).cues = written;
-                    plan = SyncPlanner::plan(SyncMatch{ontoA, ontoB}, now, now);
+                const std::string failure = runSaves(a, b, aWins, saves, false, true);
+                if (!failure.empty()) {
+                    std::cerr << name << (aWins ? ": A wins, " : ": B wins, ") << failure << "\n";
                 }
-                if (plan.kind != SyncPlan::Kind::AlreadyConsistent) {
-                    std::cerr << name << (aWins ? ": A wins" : ": B wins") << ", still planned: " << plan.reasonText
-                              << "\n";
-                }
-                assert(plan.kind == SyncPlan::Kind::AlreadyConsistent && "the saves settle the track");
+                assert(failure.empty() && "every save changes its side, settles the track and loses no cue");
             }
             return first;
         };
@@ -2142,6 +2306,152 @@ int main()
             Track e3 = side("engine", 0.0, {memory(10100.0), hot(1, 10500.0)});
             settlesEitherWay("(i two)", r3, e3, true);
             std::cout << "case (a TempoUnsure write against Engine settles) OK\n";
+        }
+        // (j) Review of #267: two memory cues 300 ms apart against Engine's
+        // pad at the first. Both match the pad; the nearer takes it and the
+        // other stays. Engine winning wrote rekordbox's own cues back, so
+        // the track was offered again after every save: a choice whose write
+        // changes nothing is no choice, Engine gains a pad and it settles.
+        {
+            Track r = side("rekordbox", 0.0, {memory(10000.0), memory(10300.0)});
+            Track e = side("engine", 0.0, {hot(1, 10000.0)});
+            const SyncPlan pj = settlesEitherWay("(j)", r, e, false);
+            assert(!pj.needsChoice && pj.direction == SyncPlan::Direction::ToB
+                   && hasCueAt(pj.cuesToApply, CuePoint::Kind::Hot, 2, 10300.0)
+                   && "Engine gains a pad for the second memory cue");
+            settlesEitherWay("(j reversed)", e, r, false);
+            std::cout << "case (a TempoUnsure choice that changes nothing is not offered) OK\n";
+        }
+        // (k) The same with Engine's cue point beside the pad: rekordbox's
+        // memory cue at 10000 is that cue point, so the one at 10300 is
+        // rekordbox's alone and stays whoever wins. It was erased when
+        // Engine won.
+        {
+            Track r = side("rekordbox", 0.0, {memory(10000.0), memory(10300.0)});
+            Track e = side("engine", 0.0, {hot(1, 10000.0), memory(10000.0)});
+            const SyncPlan plan = settlesEitherWay("(k)", r, e, false);
+            assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToB
+                   && hasCueAt(plan.cuesToApply, CuePoint::Kind::Hot, 2, 10300.0)
+                   && "Engine gains a pad for the memory cue only rekordbox holds");
+            settlesEitherWay("(k reversed)", e, r, false);
+            std::cout << "case (a TempoUnsure write keeps a cue the winner never held) OK\n";
+        }
+        // (l) Two saves, not a loop: Engine's pad 3 and cue point 300 ms
+        // after rekordbox's memory cue. A plan has one direction, so the
+        // second save takes what goes the other way.
+        {
+            Track e = side("engine", 0.0, {hot(3, 10300.0), memory(10300.0)});
+            Track r = side("rekordbox", 0.0, {memory(10000.0)});
+            settlesEitherWay("(l)", e, r, false, 2);
+            settlesEitherWay("(l reversed)", r, e, false, 2);
+            std::cout << "case (a TempoUnsure write onto a pad settles in two saves) OK\n";
+        }
+        // (m) A memory loop under Engine's pad 2 hot loop, where rekordbox's
+        // own pad 2 holds a hot loop elsewhere (300 ms on): the pad does not
+        // hold the memory loop, so the widest half beat does not call the
+        // two sides the same and Engine's cue point keeps its place when
+        // rekordbox wins. Held by pad number alone, the write moved it.
+        {
+            Track r = side("rekordbox", 0.0, {loop(hot(2, 10300.0), 14300.0), loop(memory(10000.0), 14000.0),
+                                              memory(10000.0)});
+            Track e = side("engine", 0.0, {loop(hot(2, 10000.0), 14000.0), memory(10300.0)});
+            const SyncPlan plan = settlesEitherWay("(m)", r, e, true, 2);
+            assert(memoryPositions(plan.cuesIfAWins) == std::vector<double>{10300.0}
+                   && "Engine's cue point keeps its place: the memory loop is not held by pad 2");
+            std::cout << "case (a memory loop is held only by a hot loop on the catalog's own pad, no tempo) OK\n";
+        }
+        // (n) Found by the enumeration below: rekordbox's pad 1 with a memory
+        // cue beside it, 1 ms after another memory cue; Engine's pad 1 is
+        // 299 ms later. If Engine wins, rekordbox's pad is matched to
+        // Engine's pad, so its memory cue beside it is not matched to that
+        // pad as well: it stays.
+        {
+            Track r = side("rekordbox", 0.0, {memory(10000.0), memory(10001.0), hot(1, 10001.0)});
+            Track e = side("engine", 0.0, {memory(10000.0), hot(1, 10300.0)});
+            const SyncPlan plan = settlesEitherWay("(n)", r, e, true, 2);
+            assert(memoryPositions(plan.cuesIfBWins) == (std::vector<double>{10000.0, 10001.0})
+                   && "rekordbox's memory cue beside its own pad stays where it is");
+            std::cout << "case (a memory cue beside the loser's own pad stays, no tempo) OK\n";
+        }
+        // Every shape of up to three cues a side (a memory cue, pads 1 and 2
+        // and a loop, at 10000 and 10300 ms; Engine with at most its
+        // one cue point and its loop on a pad), without a tempo (TempoUnsure
+        // needs that): whoever wins, every save changes its side, no write
+        // carries a cue twice, and the track settles within three saves, or
+        // the plan is a conflict that writes nothing (the DJ is asked).
+        // Some shapes take three saves: a second plain choice after the
+        // first (a loop only Engine holds, say), as on master. Cues are not
+        // checked here: a plain choice writes the winner's cues by design.
+        // Kept small for a Debug build; the same check over 10000, 10001 and
+        // 10300 ms, pads 1 to 3 and both tempos (342912 shapes) held too.
+        {
+            const std::vector<double> places{10000.0, 10300.0};
+            const auto atoms = [&](bool engine) {
+                std::vector<CuePoint> out;
+                for (const double at : places) {
+                    out.push_back(memory(at));
+                    for (int pad = 1; pad <= 2; ++pad) {
+                        out.push_back(hot(pad, at));
+                    }
+                    out.push_back(engine ? loop(hot(4, at), at + 4000.0) : loop(memory(at), at + 4000.0));
+                }
+                return out;
+            };
+            const auto shapes = [&](bool engine) {
+                const std::vector<CuePoint> all = atoms(engine);
+                std::vector<std::vector<CuePoint>> out{{}};
+                const auto fits = [&](const std::vector<CuePoint> &cues) {
+                    int cuePoints = 0;
+                    for (std::size_t i = 0; i < cues.size(); ++i) {
+                        cuePoints += cues[i].kind == CuePoint::Kind::Memory && !cues[i].isLoop;
+                        for (std::size_t j = 0; j < i; ++j) {
+                            if (cues[i].kind == CuePoint::Kind::Hot && cues[j].kind == CuePoint::Kind::Hot
+                                && cues[i].hotCueNumber == cues[j].hotCueNumber) {
+                                return false;
+                            }
+                        }
+                    }
+                    return !engine || cuePoints <= 1;
+                };
+                for (std::size_t i = 0; i < all.size(); ++i) {
+                    out.push_back({all[i]});
+                    for (std::size_t j = i + 1; j < all.size(); ++j) {
+                        if (fits({all[i], all[j]})) {
+                            out.push_back({all[i], all[j]});
+                        }
+                        for (std::size_t k = j + 1; k < all.size(); ++k) {
+                            if (fits({all[i], all[j], all[k]})) {
+                                out.push_back({all[i], all[j], all[k]});
+                            }
+                        }
+                    }
+                }
+                return out;
+            };
+            const auto rekordboxShapes = shapes(false);
+            const auto engineShapes = shapes(true);
+            std::size_t count = 0;
+            std::size_t failures = 0;
+            for (const double bpm : {0.0}) {
+                for (const auto &rc : rekordboxShapes) {
+                    for (const auto &ec : engineShapes) {
+                        const Track r = side("rekordbox", bpm, rc);
+                        const Track e = side("engine", bpm, ec);
+                        ++count;
+                        for (const bool aWins : {true, false}) {
+                            const std::string failure = runSaves(r, e, aWins, 3, true, false);
+                            if (!failure.empty() && ++failures <= 20) {
+                                std::cerr << "enumerated bpm " << bpm << " rekordbox{" << describe(rc) << "} engine{"
+                                          << describe(ec) << "} " << (aWins ? "rekordbox" : "Engine")
+                                          << " wins: " << failure << "\n";
+                            }
+                        }
+                    }
+                }
+            }
+            std::cerr << "enumerated " << count << " shapes, " << failures << " failures\n";
+            assert(failures == 0 && "every enumerated shape settles within three saves, each save a change");
+            std::cout << "case (every small shape without a tempo settles, each save a change) OK\n";
         }
     }
 

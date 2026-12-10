@@ -62,8 +62,8 @@ bool samePlace(const CuePoint &a, const CuePoint &b, double toleranceMs)
 // (a memory cue to a pad only where no memory cue is left), nearest first:
 // matched to a winner cue the write already carries, it goes; to one the
 // write lacks, it takes that cue's place. Unmatched loser cues stay.
-void takeWinnersPlace(std::vector<CuePoint> &written, const std::vector<CuePoint> &winner, double withinMs,
-                      double exactMs)
+void takeWinnersPlace(std::vector<CuePoint> &written, const std::vector<CuePoint> &winner,
+                      const std::vector<CuePoint> &loser, double withinMs, double exactMs)
 {
     const auto sameKind = [](const CuePoint &x, const CuePoint &y) {
         return x.kind == y.kind && x.isLoop == y.isLoop
@@ -72,11 +72,23 @@ void takeWinnersPlace(std::vector<CuePoint> &written, const std::vector<CuePoint
     enum class Held { No, InWrite, Matched };
     std::vector<Held> held(winner.size(), Held::No);
     std::vector<bool> own(written.size(), false);
+    std::vector<bool> loserHas(loser.size(), false);
     for (std::size_t i = 0; i < written.size(); ++i) {
         for (std::size_t j = 0; j < winner.size(); ++j) {
             if (held[j] == Held::No && sameKind(written[i], winner[j]) && samePlace(written[i], winner[j], exactMs)) {
                 own[i] = true;
-                held[j] = Held::InWrite;
+                // The loser holds that cue itself: it is that cue's match,
+                // so no other loser cue is matched to it and dropped.
+                const auto same = std::find_if(loser.begin(), loser.end(), [&](const CuePoint &c) {
+                    return !loserHas[static_cast<std::size_t>(&c - loser.data())] && sameKind(c, winner[j])
+                        && samePlace(c, winner[j], exactMs);
+                });
+                if (same != loser.end()) {
+                    loserHas[static_cast<std::size_t>(same - loser.begin())] = true;
+                    held[j] = Held::Matched;
+                } else {
+                    held[j] = Held::InWrite;
+                }
                 break;
             }
         }
@@ -96,8 +108,19 @@ void takeWinnersPlace(std::vector<CuePoint> &written, const std::vector<CuePoint
         const CuePoint &cue = written[i];
         for (std::size_t j = 0; j < winner.size(); ++j) {
             const CuePoint &have = winner[j];
+            // Not onto a pad beside the winner's own memory cue at its
+            // place: that is one memory cue held twice (Engine's pad and
+            // cue point), matched once already. Nor onto a pad the loser
+            // holds too: the loser's pad is that pad's match.
             const bool memoryOnPad = cue.kind == CuePoint::Kind::Memory && have.kind == CuePoint::Kind::Hot
-                && cue.isLoop == have.isLoop;
+                && cue.isLoop == have.isLoop
+                && std::none_of(winner.begin(), winner.end(),
+                                [&](const CuePoint &m) {
+                                    return m.kind == CuePoint::Kind::Memory && samePlace(m, have, exactMs);
+                                })
+                && std::none_of(loser.begin(), loser.end(), [&](const CuePoint &l) {
+                       return l.kind == CuePoint::Kind::Hot && l.hotCueNumber == have.hotCueNumber;
+                   });
             if (!sameKind(cue, have) && !memoryOnPad) {
                 continue;
             }
@@ -1198,8 +1221,11 @@ std::vector<CuePoint> copiedCuesOf(const SyncPlan &plan)
     return copied;
 }
 
-SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
-                            std::chrono::system_clock::time_point /*mtimeB*/)
+namespace
+{
+
+// askWhenTempoUnsure off: the plan the fallback tolerance alone makes.
+SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
 {
     // Preferences -> "Ignore cues at 0:00": a cue the preference
     // ignores is not part of a sync. It is not compared, so a track whose
@@ -1296,7 +1322,8 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
     // Without an agreed tempo the fallback is a guess at what half a beat
     // would have been. Where half a beat of either side's tempo would have
     // decided otherwise, the DJ is asked, and told why.
-    if (!tolerance.fromTempo && result.kind == SyncPlan::Kind::Conflict && tolerance.unsureUpToMs > tolerance.ms) {
+    if (askWhenTempoUnsure && !tolerance.fromTempo && result.kind == SyncPlan::Kind::Conflict
+        && tolerance.unsureUpToMs > tolerance.ms) {
         const SyncPlan wide = planBetween(original, match, tolerance.unsureUpToMs, tolerance);
         const bool decidedOtherwise = wide.kind != result.kind || wide.direction != result.direction
             || wide.needsChoice != result.needsChoice || wide.reason != result.reason;
@@ -1315,8 +1342,10 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
             // winner's is that cue, so the save settles the track instead
             // of offering it again after every save (#267).
             if (wide.kind == SyncPlan::Kind::AlreadyConsistent) {
-                takeWinnersPlace(result.cuesIfAWins, match.trackA.cues, tolerance.unsureUpToMs, tolerance.ms);
-                takeWinnersPlace(result.cuesIfBWins, match.trackB.cues, tolerance.unsureUpToMs, tolerance.ms);
+                takeWinnersPlace(result.cuesIfAWins, match.trackA.cues, match.trackB.cues, tolerance.unsureUpToMs,
+                                 tolerance.ms);
+                takeWinnersPlace(result.cuesIfBWins, match.trackB.cues, match.trackA.cues, tolerance.unsureUpToMs,
+                                 tolerance.ms);
             }
             // Memory cues off the import's pads, beside cues in the first
             // second: without those it is a choice from the start, whose two
@@ -1393,6 +1422,31 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
                 }
             }
         }
+    }
+    return result;
+}
+
+// The write leaves the track it goes onto as it is, to the millisecond.
+bool changesNothing(const std::vector<CuePoint> &onto, const std::vector<CuePoint> &written)
+{
+    const CueChange change = describeCueChange(onto, written, 0.5);
+    return onto.size() == written.size() && change.gainedHot == 0 && change.gainedMemory == 0
+        && change.droppedHot == 0 && change.droppedMemory == 0;
+}
+
+}  // namespace
+
+SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
+                           std::chrono::system_clock::time_point /*mtimeB*/)
+{
+    SyncPlan result = planOnce(original, true);
+    // A TempoUnsure choice one of whose answers writes nothing new would
+    // be offered again after that save, every time (#267). Not offered:
+    // the plan the fallback tolerance makes stands instead.
+    if (result.needsChoice && result.reason == SyncPlan::Reason::TempoUnsure
+        && (changesNothing(original.trackB.cues, result.cuesIfAWins)
+            || changesNothing(original.trackA.cues, result.cuesIfBWins))) {
+        return planOnce(original, false);
     }
     return result;
 }
