@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
 //
-// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+// SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 // The library's own test, with nothing but the library and audio made
 // here: the interface (the one call gives what the parts give, pieces

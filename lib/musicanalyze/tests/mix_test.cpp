@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
 //
-// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+// SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 // The mix measures (mix.hpp) on audio made here: a kick whose body
 // trails its click by a known time, hats between the beats, a bass on

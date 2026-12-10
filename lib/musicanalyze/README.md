@@ -155,7 +155,8 @@ because they use Seabass's generator of synthetic tracks.
 
 ## License
 
-GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL, as Seabass.
+LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL,
+unlike the rest of Seabass (GPL).
 Every file names its license in its first lines; the texts are in
 `LICENSES/` at the top of the Seabass repository and belong with a copy
 of this directory.
