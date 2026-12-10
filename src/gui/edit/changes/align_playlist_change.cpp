@@ -110,7 +110,38 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
     int added = 0;
     int removed = 0;
     QStringList created;
+    const auto several = [this](const char *library, int n) {
+        return ChangeOutcome::failure(QStringLiteral("%1 has %2 playlists named \"%3\", so nothing was changed. "
+                                                     "Rename one of them first.")
+                                          .arg(QString::fromLatin1(library))
+                                          .arg(n)
+                                          .arg(QString::fromStdString(m_playlist)));
+    };
     try {
+        // Every library is asked before the first write: a path two
+        // playlists spell in any of them refuses the whole save, so no
+        // library is left changed while another is not.
+        for (const auto &a : m_alignments) {
+            if (a.create) {
+                continue;
+            }
+            if (a.format == "rekordbox" && (!a.remove.empty() || !a.add.empty())) {
+                FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, m_itemCountHint, Label);
+                ctx.landHeldWrites();
+                const infrastructure::rekordbox::PdbRowWriter rows(
+                    pathToUtf8(pathFromUtf8(session.writeRoot()) / "rekordbox" / "export.pdb"));
+                pdbPlaylistAt(rows, m_playlist);
+            } else if (a.format == "onelibrary") {
+                if (const int n = sharedOneLibraryWriter(ctx, pioneer).playlistCountAtPath(m_playlist); n > 1) {
+                    return several("OneLibrary", n);
+                }
+            } else if (a.format == "engine") {
+                if (const int n = infrastructure::engine::enginePlaylistCountAtPath(m_enginePath.toStdString(), m_playlist);
+                    n > 1) {
+                    return several("Engine", n);
+                }
+            }
+        }
         for (const auto &a : m_alignments) {
             if (a.create) {
                 // Made empty, then filled below like any other copy.
@@ -130,13 +161,14 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 // of export.pdb; the file this opens has to have it.
                 ctx.landHeldWrites();
                 const std::string root = session.writeRoot();
-                const auto ids = infrastructure::rekordbox::rekordboxPlaylistIdsByPath(root);
-                const auto playlist = ids.find(m_playlist);
-                if (playlist == ids.end()) {
+                infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pathFromUtf8(root) / "rekordbox" / "export.pdb"));
+                // The one playlist at the path; two spelling it refuse
+                // the save (caught below), since editing would guess.
+                const auto playlist = pdbPlaylistAt(rows, m_playlist);
+                if (!playlist) {
                     return ChangeOutcome::failure(QStringLiteral("rekordbox has no playlist \"%1\" any more")
                                                       .arg(QString::fromStdString(m_playlist)));
                 }
-                infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pathFromUtf8(root) / "rekordbox" / "export.pdb"));
                 size_t cleared = 0;
                 size_t appended = 0;
                 try {
@@ -145,14 +177,14 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                         for (const auto &track : a.remove) {
                             ids.insert(static_cast<uint32_t>(std::stoul(track.sourceId)));
                         }
-                        cleared = rows.removePlaylistEntries(playlist->second, ids);
+                        cleared = rows.removePlaylistEntries(*playlist, ids);
                     }
                     if (!a.add.empty()) {
                         std::vector<uint32_t> ids;
                         for (const auto &track : a.add) {
                             ids.push_back(static_cast<uint32_t>(std::stoul(track.sourceId)));
                         }
-                        appended = rows.appendPlaylistEntries(playlist->second, ids);
+                        appended = rows.appendPlaylistEntries(*playlist, ids);
                     }
                 } catch (const infrastructure::rekordbox::PdbPageFull &e) {
                     return ChangeOutcome::failure(
@@ -169,6 +201,9 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             } else if (a.format == "onelibrary") {
                 ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+                if (const int n = writer.playlistCountAtPath(m_playlist); n > 1) {
+                    return several("OneLibrary", n);
+                }
                 // A row gone since the scan (the leftover repair in the
                 // same save removes it) has nothing to add or take out.
                 for (const auto &track : a.add) {
