@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -325,14 +326,19 @@ public:
     const std::shared_ptr<const ImportAnalysis> &analysis() const { return m_analysis; }
     const std::string &analysedKey() const { return m_analysedKey; }
     const QString &artist() const { return m_artist; }
-    // The track's cover art file and its id in the library the page
-    // browses, for the cue review to show the track's cover and play it
-    // as the track list does (#304). Set by whoever staged the change,
-    // from the library row that lists the file.
-    void setArtworkPath(std::string artworkPath) { m_artworkPath = std::move(artworkPath); }
-    const std::string &artworkPath() const { return m_artworkPath; }
-    void setSourceId(std::string sourceId) { m_sourceId = std::move(sourceId); }
-    const std::string &sourceId() const { return m_sourceId; }
+    // The track's cover art file and its id in each library that lists it,
+    // by library ("rekordbox", "onelibrary", "engine"), for the cue review
+    // to show the track's cover and play it as the track list does (#304).
+    // The ids of the libraries are not one space: the page picks the one
+    // of the library it browses. Set by whoever staged the change, from the
+    // library rows that list the file.
+    void setLibraryRows(std::map<std::string, std::string> artworkPaths, std::map<std::string, std::string> sourceIds)
+    {
+        m_artworkPaths = std::move(artworkPaths);
+        m_sourceIds = std::move(sourceIds);
+    }
+    const std::map<std::string, std::string> &artworkPaths() const { return m_artworkPaths; }
+    const std::map<std::string, std::string> &sourceIds() const { return m_sourceIds; }
 
 private:
     // The three files of a .DAT path, absolute, on the stick.
@@ -352,8 +358,8 @@ private:
     std::string m_analysedKey;
     QString m_title;
     QString m_artist;
-    std::string m_artworkPath;
-    std::string m_sourceId;
+    std::map<std::string, std::string> m_artworkPaths;
+    std::map<std::string, std::string> m_sourceIds;
     int m_itemCountHint = 1;
     CueReview m_cueReview;
     // The switch: OffByRule, OnByPerson, OffByPerson, or a threshold in

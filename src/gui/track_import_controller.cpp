@@ -4,6 +4,7 @@
 
 #include "track_import_controller.hpp"
 
+#include <map>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDate>
@@ -85,6 +86,25 @@ int nextStagedImportRevision()
 {
     static int revision = 0;
     return ++revision;
+}
+
+// A library-keyed map as the page reads it: {library: value}.
+QVariantMap idsByLibrary(const std::map<std::string, std::string> &byLibrary)
+{
+    QVariantMap out;
+    for (const auto &[library, value] : byLibrary) {
+        out.insert(QString::fromStdString(library), QString::fromStdString(value));
+    }
+    return out;
+}
+
+QVariantMap urlsByLibrary(const std::map<std::string, std::string> &byLibrary)
+{
+    QVariantMap out;
+    for (const auto &[library, path] : byLibrary) {
+        out.insert(QString::fromStdString(library), toLocalFileUrl(path));
+    }
+    return out;
 }
 
 }  // namespace
@@ -1320,12 +1340,14 @@ QVariantList TrackImportController::cueReview() const
             {QStringLiteral("id"), change->id()},
             {QStringLiteral("title"), change->subject()},
             {QStringLiteral("artist"), change->artist()},
-            // The track's cover and file, as the review's cover and play
-            // key work from (#304): the cover as a URL, drawn through the
-            // same provider the track list's rows draw it through.
-            {QStringLiteral("artworkPath"), toLocalFileUrl(change->artworkPath())},
+            // The track's covers and file, as the review's cover and play
+            // key work from (#304): the covers as URLs, drawn through the
+            // same provider the track list's rows draw them through, and
+            // the ids, each by the library it belongs to (the page picks
+            // the one of the library it browses).
+            {QStringLiteral("artworkPaths"), urlsByLibrary(change->artworkPaths())},
             {QStringLiteral("filePath"), QString::fromStdString(change->audioFile())},
-            {QStringLiteral("sourceId"), QString::fromStdString(change->sourceId())},
+            {QStringLiteral("sourceIds"), idsByLibrary(change->sourceIds())},
             {QStringLiteral("oldBpm"), review.oldBpm},
             {QStringLiteral("newBpm"), change->analysis()->bpm},
             {QStringLiteral("moveCues"), change->moveCues()},

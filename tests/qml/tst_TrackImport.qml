@@ -1537,7 +1537,8 @@ TestCase {
         const artwork = browseFixture.presentArtworkUrl();
         const strip = {spanMs: 2000, columns: [], oldBeats: [200], newBeats: [240], oldCueMs: 700, newCueMs: 740};
         const track = {id: "a", title: "Opener", artist: "Somebody", filePath: "/TESTSTICK/Contents/a.wav",
-                       sourceId: "42", artworkPath: artwork, oldBpm: 120, newBpm: 120, moveCues: false,
+                       sourceIds: {rekordbox: "42", onelibrary: "77", engine: "900"},
+                       artworkPaths: {rekordbox: artwork}, oldBpm: 120, newBpm: 120, moveCues: false,
                        largestMoveMs: 40, offBeat: 0,
                        rows: [{label: "Hot cue 1", name: "", color: "", isLoop: false, oldText: "0:01.000",
                                newText: "0:01.040", diffMs: 40, strip: strip}]};
@@ -1565,6 +1566,13 @@ TestCase {
         tryVerify(() => key.visible, 2000, "the play key while the pointer is on the cover");
         mouseMove(testCase, 2, 2);
         tryVerify(() => !key.visible, 2000, "and gone once the pointer has left");
+        // The id belongs to the library the page browses: rekordbox's here,
+        // Engine's once the page browses Engine (the ids are not one space).
+        compare(cover.playSource.sourceId, "42");
+        page.format = "engine";
+        compare(cover.playSource.sourceId, "900");
+        // The other library's cover stands in when this one has none.
+        compare(image.source.toString(), "image://cover/" + encodeURIComponent(artwork));
         review.close();
     }
 

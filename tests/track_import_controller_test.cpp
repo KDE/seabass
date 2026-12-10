@@ -1509,6 +1509,32 @@ int main(int argc, char **argv)
             const auto &[onBeat, offBeat] = placed[isOn ? "r on.wav" : "r off.wav"];
             std::cerr << "  " << track.value("title").toString().toStdString() << std::endl;
             assert(!track.value("moveCues").toBool() && track.value("offBeat").toInt() == 1);
+            // The review names the track's id in each library, each its
+            // own (the ids are not one space), and its audio file, for the
+            // cover and the play key (#304).
+            {
+                const std::string fileName = isOn ? "r on.wav" : "r off.wav";
+                const auto idIn = [&](const std::vector<domain::Track> &rows) {
+                    for (const domain::Track &row : rows) {
+                        if (row.filePath.size() >= fileName.size()
+                            && row.filePath.compare(row.filePath.size() - fileName.size(), fileName.size(), fileName) == 0) {
+                            return QString::fromStdString(row.sourceId);
+                        }
+                    }
+                    return QString();
+                };
+                const QString pdbId = idIn(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll());
+                const QString oneId = idIn(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll());
+                const QString engineId = idIn(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll());
+                std::cerr << "  ids " << pdbId.toStdString() << " | " << oneId.toStdString() << " | "
+                          << engineId.toStdString() << std::endl;
+                assert(!pdbId.isEmpty() && !oneId.isEmpty() && !engineId.isEmpty());
+                const QVariantMap ids = track.value("sourceIds").toMap();
+                assert(ids.value("rekordbox").toString() == pdbId);
+                assert(ids.value("onelibrary").toString() == oneId);
+                assert(ids.value("engine").toString() == engineId);
+                assert(track.value("filePath").toString().endsWith(QString::fromStdString(fileName)));
+            }
             const QVariantList rows = track.value("rows").toList();
             assert(rows.size() == 1);
             const QVariantMap row = rows[0].toMap();

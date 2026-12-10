@@ -1004,6 +1004,21 @@ Page {
             ColumnLayout {
                 id: reviewTrack
                 required property var modelData
+                // The id and the cover in the library this page browses
+                // (the ids of the libraries are not one space), and the
+                // other library's cover as the fallback, as Browse's rows
+                // have it.
+                readonly property string libraryId: (modelData.sourceIds ?? {})[root.format] ?? ""
+                readonly property string libraryCover: (modelData.artworkPaths ?? {})[root.format] ?? ""
+                readonly property string otherCover: {
+                    const covers = modelData.artworkPaths ?? {};
+                    for (const library in covers) {
+                        if (library !== root.format && covers[library] !== "") {
+                            return covers[library];
+                        }
+                    }
+                    return "";
+                }
                 Layout.fillWidth: true
                 spacing: Theme.tightSpacing
                 RowLayout {
@@ -1016,17 +1031,18 @@ Page {
                         objectName: "cueReviewCover"
                         Layout.preferredWidth: Theme.iconSizeNormal
                         Layout.preferredHeight: Theme.iconSizeNormal
-                        source: reviewTrack.modelData.artworkPath ?? ""
+                        source: reviewTrack.libraryCover !== "" ? reviewTrack.libraryCover : reviewTrack.otherCover
+                        fallbackSource: reviewTrack.libraryCover !== "" ? reviewTrack.otherCover : ""
                         playbackController: root.playbackController
                         playSource: ({format: root.format, libraryPath: root.currentPath(),
-                                      sourceId: reviewTrack.modelData.sourceId ?? ""})
+                                      sourceId: reviewTrack.libraryId})
                         playFilePath: reviewTrack.modelData.filePath ?? ""
                         trackFilePath: reviewTrack.modelData.filePath ?? ""
                         unavailableText: qsTr("No audio file for this track on the stick")
                         onPlayRequested: root.playbackController.load(root.format, root.currentPath(),
-                            reviewTrack.modelData.sourceId ?? "", reviewTrack.modelData.filePath ?? "",
+                            reviewTrack.libraryId, reviewTrack.modelData.filePath ?? "",
                             reviewTrack.modelData.title ?? "", reviewTrack.modelData.artist ?? "",
-                            reviewTrack.modelData.artworkPath ?? "", [])
+                            reviewTrack.libraryCover !== "" ? reviewTrack.libraryCover : reviewTrack.otherCover, [])
                     }
                     Label {
                         objectName: "cueReviewTrackTitle"
