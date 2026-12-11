@@ -279,6 +279,10 @@ signals:
     void pendingChanged();
     // A save wrote at least one of these edits: the page should rescan.
     void playlistsSaved();
+    // A save finished without writing (or the stick changed): what the page
+    // took for a reveal at aboutToSave must not outlive it, or a later Undo
+    // Last Save (which emits playlistsSaved, not aboutToSave) would reveal it.
+    void saveWroteNothing();
     // The stick's session is about to save (LibraryEditSession::aboutToSave):
     // the page takes what it needs of the staged edits before they apply.
     void aboutToSave();

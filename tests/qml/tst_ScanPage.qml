@@ -65,6 +65,8 @@ TestCase {
             // The save finished and wrote the staged playlists: what the
             // real controller emits after a Save that wrote anything.
             signal playlistsSaved()
+            // A save that wrote nothing, or a change of stick.
+            signal saveWroteNothing()
             // The session is about to save: the page takes the staged creates now.
             signal aboutToSave()
             property var queued: []
@@ -1294,10 +1296,44 @@ TestCase {
 
         // Format switch or any later rescan, the name now there.
         browseFixture.holdCues(3, false, false, "", "Crate 1|Crate 2|Fresh Set");
+        // (rescan() drops a pending reveal itself, so this half does not
+        // exercise the page's busy handling; the half above does.)
         page.rescan();
         tryVerify(() => controller.playlistNames.indexOf("Fresh Set") >= 0, 20000);
         tryCompare(controller, "busy", false);
         compare(playlists.currentIndex, 0, "the selection did not jump");
+        browseFixture.releaseCues();
+        cleanupExperimental();
+    }
+
+    // A create taken at a save that then wrote nothing, then an Undo Last
+    // Save (playlistsSaved without aboutToSave) whose reread lists that
+    // name: the selection stays where it was.
+    function test_aSaveThatWroteNothingLeavesNoRevealForALaterUndo() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        realAppSettings.lastPlaylistName = "";
+        browseFixture.holdCues(3, false, false, "", "Crate 1|Crate 2");
+        const page = makePage();
+        const controller = findChild(page, "scanController");
+        const playlists = findChild(page, "playlistList");
+        verify(playlists !== null);
+        tryCompare(controller, "busy", false);
+        tryCompare(playlists, "count", 4, 20000);
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set");
+        tryCompare(playlists, "count", 5);
+        fake.aboutToSave();
+        fake.newPlaylists = [];
+        fake.saveWroteNothing();
+        compare(page.createdBySave, "");
+
+        browseFixture.holdCues(3, false, false, "", "Crate 1|Crate 2|Fresh Set");
+        fake.playlistsSaved();
+        tryVerify(() => controller.playlistNames.indexOf("Fresh Set") >= 0, 20000);
+        tryCompare(controller, "busy", false);
+        compare(playlists.currentIndex, 0, "the selection did not jump");
+        compare(page.shownPlaylist, "");
         browseFixture.releaseCues();
         cleanupExperimental();
     }

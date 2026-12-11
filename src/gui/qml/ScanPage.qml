@@ -2122,6 +2122,10 @@ Page {
             const names = root.newPlaylistNames;
             root.createdBySave = names.length > 0 ? names[names.length - 1] : "";
         }
+        // A save that wrote nothing, or another stick: no reveal to keep.
+        function onSaveWroteNothing() {
+            root.createdBySave = "";
+        }
     }
     // Set when a Save finishes, to the playlist that Save created: the
     // reread of the stick then selects it where the stick lists it (last)

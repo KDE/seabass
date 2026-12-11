@@ -224,6 +224,8 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
             emit waitingAdditionsDropped();
         }
         m_session = session;
+        // Whatever the page took at the other stick's save is not this one's.
+        emit saveWroteNothing();
         if (m_session) {
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (m_staged.erase(changeId) > 0) {
@@ -265,6 +267,8 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                 }
                 if (summary.value("written").toInt() > 0) {
                     emit playlistsSaved();
+                } else {
+                    emit saveWroteNothing();
                 }
             });
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
