@@ -396,6 +396,10 @@ Canvas {
         return typeof col === "number" ? {low: col, mid: col, high: col} : col;
     }
 
+    // Internal: set by a paint after a size change, so that the view
+    // paints once more (see onPaint).
+    property bool bufferStale: false
+
     onPaint: {
         const ctx = getContext("2d");
         ctx.reset();
@@ -596,6 +600,15 @@ Canvas {
             const regions = [[0, splitX, 1], [splitX, w, unplayed]];
             const buffer = barBuffer.available ? barBuffer.getContext("2d") : null;
             if (buffer) {
+                // A hidden Canvas with no onPaint of its own is never
+                // polished on a resize, so its image keeps the size it
+                // first had; binding canvasSize polishes it again. Which
+                // of the two is polished first is not fixed, so after a
+                // size change the view paints once more: drawImage()
+                // below then copies a buffer at the new size, not just
+                // what the old size held (the lower half of a tile grown
+                // by a second lane).
+                root.bufferStale = barBuffer.paintedWidth !== width || barBuffer.paintedHeight !== height;
                 buffer.reset();
                 for (const [band, fill] of [["low", layerFills[0]], ["mid", layerFills[1]], ["high", layerFills[2]]]) {
                     buffer.fillStyle = fill + "1)";
@@ -690,7 +703,19 @@ Canvas {
         id: barBuffer
         objectName: "waveformBarBuffer"
         anchors.fill: parent
+        canvasSize: Qt.size(root.width, root.height)
         visible: false
+        // The view's size at this buffer's last paint (see the view's onPaint).
+        property real paintedWidth: -1
+        property real paintedHeight: -1
+        onPainted: {
+            paintedWidth = width;
+            paintedHeight = height;
+            if (root.bufferStale && width === root.width && height === root.height) {
+                root.bufferStale = false;
+                Qt.callLater(root.requestPaint);
+            }
+        }
         onAvailableChanged: if (available) root.requestPaint()
     }
 

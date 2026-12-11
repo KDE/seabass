@@ -1120,4 +1120,29 @@ TestCase {
             grabImage(page).save(screenshotDir + "/track-detail-beat-grid.png");
         }
     }
+
+    // A view that grows after its first paint (a tile of the zoom popup
+    // when the second lane is laid out): the mirrored lower half must
+    // follow, as the upper half does. The hidden buffer the bands are
+    // drawn into kept the size it was first given, so the part of the
+    // bars below that size (the lower half) came out empty.
+    function test_aGrownViewDrawsItsLowerHalfToo() {
+        const host = makeView({trackDurationMs: 60000, gridStyle: "lines", progress: -1,
+                               look: "rekordbox-3band", overview: false,
+                               waveformData: columns(600, {low: 0.9, mid: 0.6, high: 0.3})});
+        repaintedAfter(host, () => host.height = 20);
+        repaintedAfter(host, () => host.height = 200);
+        const view = host.view;
+        const centre = view.waveTop + view.waveHeight / 2;
+        // The follow-up paint comes a frame after the resize's own.
+        for (const dy of [0.2, 0.35]) {
+            tryVerify(() => inkAt(host, 300, centre + dy * view.waveHeight) > 0.04, 5000,
+                      "bars below the centre line at " + dy);
+            verify(inkAt(host, 300, centre - dy * view.waveHeight) > 0.04, "bars above the centre line at " + dy);
+        }
+        const image = grabImage(host);
+        if (screenshotDir && screenshotDir.length > 0) {
+            image.save(screenshotDir + "/waveform-grown-view.png");
+        }
+    }
 }
