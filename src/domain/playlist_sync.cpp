@@ -4,7 +4,9 @@
 
 #include "domain/playlist_sync.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -22,7 +24,32 @@ struct Indexed
     std::string format;
     std::map<std::string, const Track *> byKey;
     std::map<std::string, std::map<std::string, const Track *>> membersByPlaylist;
+    // Where the library lists each member within the playlist (the first
+    // row seen for a file, as membersByPlaylist keeps), -1 when its reader
+    // could not say. Only used to put additions in the reference's order.
+    std::map<std::string, std::map<std::string, int>> positionByPlaylist;
 };
+
+// A playlist's members in the library's own order: by position, unknown
+// positions last, ties and unknowns by file key (the order before #334).
+std::vector<std::pair<std::string, const Track *>> inListOrder(const Indexed &index, const std::string &playlist)
+{
+    std::vector<std::pair<std::string, const Track *>> out;
+    const auto members = index.membersByPlaylist.find(playlist);
+    if (members == index.membersByPlaylist.end()) {
+        return out;
+    }
+    const auto &positions = index.positionByPlaylist.at(playlist);
+    for (const auto &[k, track] : members->second) {
+        out.emplace_back(k, track);
+    }
+    const auto rank = [&](const std::string &k) {
+        const int position = positions.at(k);
+        return position < 0 ? std::numeric_limits<int>::max() : position;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const auto &a, const auto &b) { return rank(a.first) < rank(b.first); });
+    return out;
+}
 
 std::vector<Indexed> indexAll(const std::vector<PlaylistCatalog> &catalogs,
                               const std::function<std::string(const std::string &)> &key)
@@ -38,7 +65,9 @@ std::vector<Indexed> indexAll(const std::vector<PlaylistCatalog> &catalogs,
             const std::string k = key(track.filePath);
             index.byKey.emplace(k, &track);
             for (const auto &membership : track.playlists) {
-                index.membersByPlaylist[membership.name].emplace(k, &track);
+                if (index.membersByPlaylist[membership.name].emplace(k, &track).second) {
+                    index.positionByPlaylist[membership.name].emplace(k, membership.position);
+                }
             }
         }
         out.push_back(std::move(index));
@@ -237,7 +266,8 @@ std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, con
             PlaylistAlignment alignment;
             alignment.format = target.format;
             alignment.create = true;
-            for (const auto &[k, track] : refMembers->second) {
+            // In the reference playlist's order (#334).
+            for (const auto &[k, track] : inListOrder(*ref, difference.name)) {
                 if (const auto row = target.byKey.find(k); row != target.byKey.end()) {
                     alignment.add.push_back(*row->second);
                 }
@@ -257,7 +287,13 @@ std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, con
                 unlisted.push_back(track);
             }
         }
-        for (const auto &[k, track] : refMembers->second) {
+        // Added in the reference's relative order. Where they land in an
+        // existing playlist is the writers' business: all three append at
+        // the end (appendPlaylistEntries, addToPlaylist,
+        // addToEnginePlaylist); existing members are never moved.
+        // A file the reference lists twice is one member, at its first
+        // position (unchanged).
+        for (const auto &[k, track] : inListOrder(*ref, difference.name)) {
             const auto row = target.byKey.find(k);
             if (row != target.byKey.end() && !mine->second.contains(k)) {
                 alignment.add.push_back(*row->second);
