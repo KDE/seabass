@@ -28,8 +28,9 @@ std::vector<BackupTarget> engineDatabaseTarget(const QString &enginePath)
 
 }  // namespace
 
-CreateEnginePlaylistChange::CreateEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint)
-    : m_enginePath(std::move(enginePath)), m_path(std::move(path)), m_itemCountHint(itemCountHint)
+CreateEnginePlaylistChange::CreateEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint,
+                                                       std::vector<std::string> titles)
+    : m_enginePath(std::move(enginePath)), m_path(std::move(path)), m_titles(std::move(titles)), m_itemCountHint(itemCountHint)
 {
 }
 
@@ -98,7 +99,8 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
                                               .arg(existing)
                                               .arg(quotedPath(m_path)));
         }
-        const std::int64_t id = infrastructure::engine::createEnginePlaylist(root, m_path);
+        const std::int64_t id = m_titles.empty() ? infrastructure::engine::createEnginePlaylist(root, m_path)
+                                                 : infrastructure::engine::createEnginePlaylist(root, m_titles);
         if (infrastructure::engine::enginePlaylistCountAtPath(root, m_path) != 1) {
             return ChangeOutcome::failure(
                 QStringLiteral("Engine does not name exactly one playlist %1 after creating it.").arg(quotedPath(m_path)));

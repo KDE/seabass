@@ -700,7 +700,7 @@ void RekordboxExportSyncController::stageSelected()
         }
         createdAt.emplace(e.path, planned.size());
         planned.push_back({{i}, true, [enginePath, e](int hint) -> std::unique_ptr<PendingChange> {
-                               return std::make_unique<CreateEnginePlaylistChange>(enginePath, e.path, hint);
+                               return std::make_unique<CreateEnginePlaylistChange>(enginePath, e.path, hint, e.titles);
                            }});
     }
     const auto probe = metadataProbe();
