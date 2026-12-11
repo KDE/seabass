@@ -2359,8 +2359,19 @@ TestCase {
         mouseClick(button);
     }
 
-    // The sidebar's row for a playlist, a new one included.
-    function playlistRow(t, name) {
+    // The track list's delegate at `index`, once it exists and has a size:
+    // a ListView makes its delegates a polish after the model fills, which a
+    // slow machine can stretch. A press on null is a TypeError.
+    function trackRow(t, index) {
+        tryVerify(() => {
+            const item = t.list.itemAtIndex(index);
+            return item !== null && item !== undefined && item.width > 0 && item.height > 0;
+        }, 5000, "the track list has a laid out row " + index);
+        return t.list.itemAtIndex(index);
+    }
+
+    // The sidebar's row for a playlist, a new one included, once it exists.
+    function findPlaylistRow(t, name) {
         let found = null;
         function walk(item) {
             if (found !== null) {
@@ -2375,8 +2386,14 @@ TestCase {
             }
         }
         walk(t.sidebar.contentItem);
-        verify(found !== null, "a sidebar row for " + name);
         return found;
+    }
+    function playlistRow(t, name) {
+        tryVerify(() => {
+            const item = findPlaylistRow(t, name);
+            return item !== null && item.width > 0 && item.height > 0;
+        }, 5000, "a laid out sidebar row for " + name);
+        return findPlaylistRow(t, name);
     }
 
     // A press held on a row shows the closed hand before anything moves,
@@ -2384,7 +2401,7 @@ TestCase {
     // (shorter) and a release do not.
     function test_aHeldPressShowsTheClosedHand() {
         const t = makeDragPage();
-        const row = t.list.itemAtIndex(1);
+        const row = trackRow(t, 1);
         const area = findChild(row, "rowMouseArea");
         verify(area !== null);
         compare(area.cursorShape, Qt.ArrowCursor);
@@ -2422,7 +2439,7 @@ TestCase {
         const t = makeDragPage();
         t.fake.newPlaylists = ["Fresh"];
         const target = playlistRow(t, "Fresh");
-        const row = t.list.itemAtIndex(1);
+        const row = trackRow(t, 1);
         dragOnto(row, target);
         tryCompare(target, "dropTarget", true, 3000, "the new playlist wears the outline");
         tryCompare(findChild(t.card, "dragHint"), "text", "Drop to add to \"Fresh\"");
@@ -2486,7 +2503,7 @@ TestCase {
     function test_noSummaryWhileATrackIsDraggedOverAPlaylist() {
         const t = makeDragPage();
         t.sidebar.summaryDelay = 300;
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         const target = playlistRow(t, "Held Playlist");
         dragOnto(row, target);
         tryCompare(target, "dropTarget", true);
@@ -2620,7 +2637,7 @@ TestCase {
         // A playlist the track is not in yet.
         t.fake.newPlaylists = ["Fresh"];
         waitForRendering(t.page);
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         compare(row.title, "Held Track 1000");
         const all = playlistRow(t, "All tracks");
         const target = playlistRow(t, "Fresh");
@@ -2755,7 +2772,9 @@ TestCase {
     // The payload a drag of row `index` of the popup carries, by pressing
     // and moving on the row as the person would.
     function popupPayload(p, index) {
+        tryVerify(() => p.list.itemAtIndex(index) !== null, 5000, "the popup has row " + index);
         const area = findChild(p.list.itemAtIndex(index), "playlistPopupRowArea");
+        verify(area !== null, "the popup row has its press area");
         const before = p.popup.lastDragPayload;
         p.popup.lastDragPayload = "";
         mousePress(area, 30, 10, Qt.LeftButton);
@@ -2795,6 +2814,7 @@ TestCase {
         compare(p.popup.transientParent, t.page.Window.window);
         compare(p.popup.flags & Qt.WindowStaysOnTopHint, 0, "no stays-on-top hint");
         const source = findChild(p.list.itemAtIndex(0), "playlistPopupDragSource");
+        verify(source !== null, "the popup row has its drag source");
         compare(source.Drag.dragType, Drag.Automatic);
         compare(source.Drag.supportedActions, Qt.CopyAction | Qt.MoveAction);
         compare(JSON.stringify(Object.keys(source.Drag.mimeData)), JSON.stringify(["seabass/track"]),
@@ -3084,7 +3104,7 @@ TestCase {
         const reversed = t.controller.playlistNames.indexOf("Held Reversed");
         t.page.selectPlaylist(reversed + 1, "Held Reversed", false);
         waitForRendering(t.page);
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         compare(row.title, "Held Track 1005", "the reversed playlist's first");
         const shown = playlistRow(t, "Held Reversed");
         const target = playlistRow(t, "Fresh");
@@ -3124,7 +3144,7 @@ TestCase {
     // was.
     function test_aTrackAlreadyInThePlaylistAsksToMoveIt() {
         const t = makeDragPage();
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         compare(row.title, "Held Track 1000");
         const target = playlistRow(t, "Held Reversed");
         compare(t.controller.playlistTrackCounts["Held Reversed"], 6);
@@ -3178,7 +3198,7 @@ TestCase {
         const t = makeDragPage();
         // A row the card, put down on the playlist, does not reach over:
         // a press under the card is the card's.
-        const row = t.list.itemAtIndex(4);
+        const row = trackRow(t, 4);
         const target = playlistRow(t, "Held Playlist");
         const confirmDrop = () => {
             dragOnto(row, target);
@@ -3193,7 +3213,7 @@ TestCase {
         tryCompare(t.card, "visible", false);
 
         confirmDrop();
-        mouseClick(t.list.itemAtIndex(3), grabPoint(row).x, row.height / 2);
+        mouseClick(trackRow(t, 3), grabPoint(row).x, row.height / 2);
         tryCompare(t.card, "visible", false);
         compare(t.page.trackPanelOpen, false, "the click only let the card go");
 
@@ -3204,7 +3224,7 @@ TestCase {
         tryCompare(t.card, "visible", false);
 
         // Let go over the list, not a playlist: the card goes at once.
-        dragOnto(row, t.list.itemAtIndex(4));
+        dragOnto(row, trackRow(t, 4));
         mouseRelease(row, grabPoint(row).x, row.height / 2 + row.height * 3);
         compare(t.card.confirming, false);
         tryCompare(t.card, "visible", false);
@@ -3220,7 +3240,7 @@ TestCase {
         t.fake.pendingRevision++;
         t.fake.newPlaylists = ["Fresh"];
         waitForRendering(t.page);
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         const deleted = playlistRow(t, "Held Playlist");
         dragOnto(row, deleted);
         compare(t.page.dragging, true);
@@ -3248,7 +3268,7 @@ TestCase {
         const t = makeDragPage();
         t.fake.newPlaylists = ["Fresh"];
         waitForRendering(t.page);
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         const fresh = playlistRow(t, "Fresh");
         dragOnto(row, fresh);
         tryCompare(fresh, "dropTarget", true);
@@ -3257,7 +3277,7 @@ TestCase {
         keyClick(Qt.Key_Escape);
         tryCompare(t.card, "visible", false);
         compare(t.fake.calls.length, 0, "nothing staged");
-        const cover = findChild(t.list.itemAtIndex(2), "rowCell_artwork");
+        const cover = findChild(trackRow(t, 2), "rowCell_artwork");
         mouseMove(cover, cover.width / 2, cover.height / 2);
         mouseClick(cover);
         compare(realPlayback.currentSourceId, "3", "the cover plays");
@@ -3285,7 +3305,7 @@ TestCase {
     // on: neither loads it again (#133).
     function test_theLoadedTracksCoverPausesAndResumes() {
         const t = makeDragPage();
-        const row = t.list.itemAtIndex(2);
+        const row = trackRow(t, 2);
         const cover = findChild(row, "rowCell_artwork");
         // The row's track loaded and playing, from a file that plays (the
         // fixture's rows name files that are not there).
@@ -3313,7 +3333,7 @@ TestCase {
     function test_aCoverWithoutAFileSaysWhyAndOpensTheDetails() {
         realPlayback.stop();
         const t = makeDragPage(false);
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         compare(row.filePath, "");
         compare(row.streamingSource, "");
         const cover = findChild(row, "rowCell_artwork");
@@ -3335,7 +3355,7 @@ TestCase {
     // menu on a right click or a press and hold, and its cover still plays.
     function test_aDraggableRowStillClicks() {
         const t = makeDragPage();
-        const row = t.list.itemAtIndex(2);
+        const row = trackRow(t, 2);
         const at = grabPoint(row);
         mouseClick(row, at.x, at.y);
         compare(t.page.trackPanelOpen, true, "a click opens the details pane");
@@ -3366,7 +3386,7 @@ TestCase {
     function test_nothingDragsWithoutAFile() {
         const t = makeDragPage(false);
         compare(t.page.trackDragCard, t.card, "the drag card is there with Experimental off");
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         compare(row.filePath, "");
         dragOnto(row, playlistRow(t, "Held Playlist"));
         compare(t.page.dragging, false, "no file");
@@ -3393,7 +3413,7 @@ TestCase {
         const gap = findChild(t.page, "playlistDropGap");
         verify(gap.orderShown);
         gap.hoverDelay = 400;
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         compare(row.title, "Held Track 1000");
         const rowsY = [];
         for (let i = 0; i < 6; ++i) {
@@ -3412,7 +3432,7 @@ TestCase {
         compare(findChild(t.card, "dragHint").text, "Already in \"Held Reversed\"", "the card says what a drop does");
 
         // Then over the line between the third and fourth rows.
-        const line = t.list.itemAtIndex(3);
+        const line = trackRow(t, 3);
         const at = line.mapToItem(row, grabPoint(line).x, 0);
         for (let i = 1; i <= 3; ++i) {
             mouseMove(row, at.x - 40 * (3 - i), at.y, 0, Qt.LeftButton);
@@ -3477,7 +3497,7 @@ TestCase {
         t.fake.newPlaylists = ["Fresh"];
         showPlaylist(t, "Held Playlist");
         t.sidebar.springLoadDelay = 600;
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         compare(row.title, "Held Track 1000");
         const reversed = playlistRow(t, "Held Reversed");
         const fresh = playlistRow(t, "Fresh");
@@ -3485,7 +3505,7 @@ TestCase {
         // Over a row and off the sidebar again before the delay: nothing.
         dragOnto(row, reversed);
         tryCompare(reversed, "dropTarget", true);
-        moveOnto(row, t.list.itemAtIndex(3));
+        moveOnto(row, trackRow(t, 3));
         tryVerify(() => !reversed.dropTarget, 2000);
         wait(t.sidebar.springLoadDelay + 300);
         compare(t.page.shownPlaylist, "Held Playlist", "left before the delay: not opened");
@@ -3583,7 +3603,7 @@ TestCase {
         for (let i = 1; i <= 4; ++i) {
             mouseMove(area, start.x - 8 * i, start.y, 0, Qt.LeftButton);
         }
-        const at = moveOntoLine(area, t.list.itemAtIndex(2));
+        const at = moveOntoLine(area, trackRow(t, 2));
         tryCompare(gap, "gapIndex", 2, 3000);
         compare(gap.addsTrack, true);
         compare(findChild(t.page, "dropGapLabel").text, "Add track here");
@@ -3615,9 +3635,9 @@ TestCase {
         for (let i = 1; i <= 4; ++i) {
             mouseMove(area, start.x - 8 * i, start.y, 0, Qt.LeftButton);
         }
-        moveOntoLine(area, t.list.itemAtIndex(4));
+        moveOntoLine(area, trackRow(t, 4));
         tryCompare(gap, "gapIndex", 4, 3000);
-        const at4 = t.list.itemAtIndex(4).mapToItem(area, grabPoint(t.list.itemAtIndex(4)).x, 1);
+        const at4 = trackRow(t, 4).mapToItem(area, grabPoint(trackRow(t, 4)).x, 1);
         mouseRelease(area, at4.x, at4.y, Qt.LeftButton);
         compare(t.card.confirming, true);
         clickDropChoice(t, findChild(t.card, "dropAddButton"));
@@ -3645,7 +3665,7 @@ TestCase {
         compare(findChild(t.card, "dragHint").text, "Opened \"Held Reversed\": drop it where it goes");
         tryCompare(t.list, "count", 6);
         waitForRendering(t.page);
-        const at = moveOntoLine(area, t.list.itemAtIndex(1));
+        const at = moveOntoLine(area, trackRow(t, 1));
         tryCompare(gap, "gapIndex", 1, 3000);
         compare(findChild(t.page, "dropGapLabel").text, "Add track here");
         mouseRelease(area, at.x, at.y + 1, Qt.LeftButton);
@@ -3702,15 +3722,15 @@ TestCase {
         t.fake.asyncStaging = true;
         showPlaylist(t, "Held Playlist");
         const gap = findChild(t.page, "playlistDropGap");
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         const rowHeight = gap.rowHeight;
         // "Held Track 1003" is the fourth row: below the gap before it.
-        const below = t.list.itemAtIndex(3);
+        const below = trackRow(t, 3);
         compare(below.title, "Held Track 1003");
         const oldY = below.mapToItem(t.list, 0, 0).y;
 
-        dragOnto(row, t.list.itemAtIndex(1));
-        const at = moveOntoLine(row, t.list.itemAtIndex(3));
+        dragOnto(row, trackRow(t, 1));
+        const at = moveOntoLine(row, trackRow(t, 3));
         tryCompare(gap, "gapIndex", 3, 3000);
         tryVerify(() => below.mapToItem(t.list, 0, 0).y >= oldY + rowHeight - 0.5, 2000, "room made");
         const watch = createTemporaryObject(rowWatchComponent, testCase, {list: t.list, title: "Held Track 1003",
@@ -3759,14 +3779,14 @@ TestCase {
         const matching = showResults(t, [{title: "Stranger", filePath: "/nonexistent/x.mp3", playlistNames: ["Other"]}]);
         const area = resultDragArea(matching, "Stranger");
         const gap = findChild(t.page, "playlistDropGap");
-        const below = t.list.itemAtIndex(2);
+        const below = trackRow(t, 2);
         const oldY = below.mapToItem(t.list, 0, 0).y;
         const start = Qt.point(area.width / 2, area.height / 2);
         mousePress(area, start.x, start.y, Qt.LeftButton);
         for (let i = 1; i <= 4; ++i) {
             mouseMove(area, start.x - 8 * i, start.y, 0, Qt.LeftButton);
         }
-        const at = moveOntoLine(area, t.list.itemAtIndex(2));
+        const at = moveOntoLine(area, trackRow(t, 2));
         tryCompare(gap, "gapIndex", 2, 3000);
         mouseRelease(area, at.x, at.y + 1, Qt.LeftButton);
         compare(t.card.confirming, true);
@@ -3790,7 +3810,7 @@ TestCase {
     function test_theTrackListScrollsAtItsEdgeDuringADrag() {
         const t = makeDragPage(true, 30);
         const scroller = findChild(t.page, "trackListAutoScroller");
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         verify(t.list.contentHeight > t.list.height, "more rows than fit");
         compare(t.list.contentY, scroller.minContentY);
         const start = grabPoint(row);
@@ -3838,7 +3858,7 @@ TestCase {
         const scroller = findChild(t.page, "sidebarAutoScroller");
         verify(t.sidebar.contentHeight > t.sidebar.height, "more playlists than fit");
         const before = t.sidebar.contentY;
-        const row = t.list.itemAtIndex(0);
+        const row = trackRow(t, 0);
         const start = grabPoint(row);
         mousePress(row, start.x, start.y, Qt.LeftButton);
         for (let i = 1; i <= 4; ++i) {
