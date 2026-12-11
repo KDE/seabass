@@ -53,7 +53,11 @@ seabass_macos_dmg_signed() {
     fi
     # The certificate's name, "Developer ID Application: <name> (<team>)",
     # as tools/macos-bundle-check.sh reads it, so the team override is real.
-    if ! grep -a -q -E "Developer ID Application: [^()]* \($team\)" "$exe"; then
+    # One match per architecture slice: the universal binary carries the
+    # signature twice, and a slice without it is a slice Gatekeeper refuses.
+    local hits
+    hits="$(grep -a -o -E "Developer ID Application: [^()]* \($team\)" "$exe" | wc -l)"
+    if [ "$hits" -lt 2 ]; then
         echo "  macos: $dmg" >&2
         echo "         is NOT signed for distribution (no \"$want\" in its main executable)." >&2
         echo "         Gatekeeper would refuse it on users' Macs. A tag pipeline's macos:universal" >&2
@@ -65,14 +69,21 @@ seabass_macos_dmg_signed() {
         echo "         be at the tag's commit; if it has moved on, cut a new tag from the branch head." >&2
         return 1
     fi
-    rm -rf "$tmp"
     return 0
 }
 
-# <pe file>: prints the subjects of the certificates in the file's
-# Authenticode signature (the PE "security" directory, a PKCS#7 blob), one
-# per line; nothing when the file is not signed or not a PE file.
-seabass_pe_signers() {
+# <pe file>: prints the subject of the certificate that SIGNED the file,
+# the one the PKCS#7 SignerInfo names by issuer and serial in the file's
+# Authenticode signature (the PE "security" directory); nothing when the
+# file is not signed, not a PE file, or the signer's certificate is not
+# among the certificates the signature carries. Any other certificate in
+# the blob (the chain, the timestamp authority) does not count.
+#
+# This reads the NAME, not the chain: nothing here verifies the signature
+# or that it chains to a trusted root (the system store has no
+# code-signing roots), so it catches an unsigned or wrongly signed
+# package, not a forged one.
+seabass_pe_signer_subject() {
     python3 -I - "$1" <<'PY'
 import struct, subprocess, sys
 d = open(sys.argv[1], "rb").read()
@@ -83,31 +94,52 @@ try:
     magic = struct.unpack_from("<H", d, o + 24)[0]
     dd = o + 24 + (112 if magic == 0x20B else 96)
     off, size = struct.unpack_from("<II", d, dd + 4 * 8)
+    if not off or size < 9 or off + size > len(d):
+        sys.exit(0)
+    # WIN_CERTIFICATE: dwLength, wRevision, wCertificateType (2 is PKCS#7),
+    # then the DER.
+    length, _rev, ctype = struct.unpack_from("<IHH", d, off)
 except struct.error:
     sys.exit(0)
-if not off or size < 9 or off + size > len(d):
+if ctype != 2 or length < 9 or length > size:
     sys.exit(0)
-# WIN_CERTIFICATE: 8 bytes of header, then the PKCS#7 DER.
-r = subprocess.run(["openssl", "pkcs7", "-inform", "DER", "-print_certs"],
-                   input=d[off + 8:off + size], capture_output=True)
-for line in r.stdout.decode("utf-8", "replace").splitlines():
-    if line.startswith("subject="):
-        print(line)
+r = subprocess.run(["openssl", "pkcs7", "-inform", "DER", "-print"],
+                   input=d[off + 8:off + length], capture_output=True)
+lines = [l.strip() for l in r.stdout.decode("utf-8", "replace").splitlines()]
+certs, cur = [], {}
+signer = None
+for i, l in enumerate(lines):
+    if l.startswith("serialNumber:") and "issuer" not in cur:
+        cur = {"serial": l.split(":", 1)[1].strip()}
+    elif l.startswith("issuer:") and "serial" in cur and "issuer" not in cur:
+        cur["issuer"] = l.split(":", 1)[1].strip()
+    elif l.startswith("subject:") and "issuer" in cur:
+        cur["subject"] = l.split(":", 1)[1].strip()
+        certs.append(cur)
+        cur = {}
+    elif l.startswith("issuer_and_serial:") and signer is None:
+        signer = (lines[i + 1].split(":", 1)[1].strip(),
+                  lines[i + 2].split(":", 1)[1].strip())
+if signer:
+    for c in certs:
+        if (c["issuer"], c["serial"]) == signer:
+            print(c["subject"])
+            break
 PY
 }
 
-# <pe file>: signed by KDE e.V. (the organisation named in the signing
-# certificate; the team there is a name, not an Apple-style id).
+# <pe file>: signed by KDE e.V.: the signer's certificate names the
+# organisation, ending there (not "K Desktop Environment e.V. Fake").
 seabass_pe_signed_by_kde() {
-    seabass_pe_signers "$1" | grep -q 'O = K Desktop Environment e\.V\.'
+    seabass_pe_signer_subject "$1" | grep -q -E 'O ?= ?K Desktop Environment e\.V\.(,|$)'
 }
 
 # The check proves the signature, not notarisation: the branch job fails
 # when notarising fails, so a signed .dmg from it has been notarised.
 #
 # <exe> <channel>: the Windows installer is Authenticode-signed by KDE
-# e.V., and so is the seabass.exe inside it when 7z can get at it (the
-# installer carries the application as one nested .7z). An installer that
+# e.V., and so is the seabass.exe inside it (the installer carries the
+# application as one nested .7z; if that cannot be opened the check fails). An installer that
 # is signed while its seabass.exe is not is refused too: SmartScreen and
 # the first run both look at the program.
 #
@@ -121,17 +153,23 @@ seabass_windows_exe_signed() {
         why="the installer itself carries no Authenticode signature from K Desktop Environment e.V"
     else
         tmp="$(mktemp -d)" || return 1
-        local inner
-        7z x -y -bd -o"$tmp/outer" "$exe" '*.7z' >/dev/null 2>&1 || true
+        # shellcheck disable=SC2064
+        trap "rm -rf '$tmp'; trap - RETURN" RETURN
+        local inner app
+        7z x -y -bd -o"$tmp/outer" "$exe" '*.7z' >/dev/null 2>&1
         inner="$(find "$tmp/outer" -type f -name '*.7z' 2>/dev/null | head -n 1)"
         if [ -n "$inner" ]; then
-            7z x -y -bd -o"$tmp/app" "$inner" '*seabass.exe' >/dev/null 2>&1 || true
-            local app; app="$(find "$tmp/app" -type f -name seabass.exe 2>/dev/null | head -n 1)"
-            if [ -n "$app" ] && ! seabass_pe_signed_by_kde "$app"; then
-                why="the installer is signed but the seabass.exe inside it is not"
-            fi
+            # The program is bin/seabass.exe in the nested archive. 7z
+            # exits 0 when a pattern matches nothing, so the file is looked
+            # for afterwards, and a miss is a failure, not a pass.
+            7z x -y -bd -o"$tmp/app" "$inner" 'bin/seabass.exe' >/dev/null 2>&1
+            app="$(find "$tmp/app" -type f -name seabass.exe 2>/dev/null | head -n 1)"
         fi
-        rm -rf "$tmp"
+        if [ -z "${inner:-}" ] || [ -z "${app:-}" ]; then
+            why="the installer is signed, but its nested archive or the bin/seabass.exe in it could not be read, so the program's signature is unknown"
+        elif ! seabass_pe_signed_by_kde "$app"; then
+            why="the installer is signed but the seabass.exe inside it is not"
+        fi
     fi
     if [ -n "$why" ]; then
         echo "  windows: $exe" >&2

@@ -218,9 +218,18 @@ check proves the signature, not notarisation: the branch job fails when
 notarising fails. The channel inside the binary is not checked;
 "Verifying a build" covers it.
 
+Like the `.dmg`, a Windows installer already in place is kept and not
+fetched over, so the branch job's signed one is never replaced by the
+tag job's unsigned one.
+
 The Windows installer gets the same treatment: its Authenticode
-signature must name K Desktop Environment e.V., and so must the
-`seabass.exe` inside it. KDE signs by branch, so the installer to publish
+signature must be made by a certificate for K Desktop Environment e.V.
+(the SignerInfo's certificate, not any certificate in the chain), and so
+must the `bin/seabass.exe` inside its nested archive; a nested archive
+that cannot be read fails the check. The macOS check wants the
+signature in every architecture slice (twice in the universal binary).
+Both read names and not the chain of trust, so they catch an unsigned or
+wrongly signed package, not a forged one. KDE signs by branch, so the installer to publish
 is `craft_windows_qt6_x86_64` of the `Seabass/X.Y` branch pipeline, with
 `SEABASS_RELEASE_CHANNEL` set.
 

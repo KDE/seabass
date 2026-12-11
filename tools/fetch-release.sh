@@ -147,7 +147,15 @@ fetch_job() {  # <job name> <os> <extension>
 echo "into $dest:"
 missing=0
 fetch_job "$want_linux" linux tar.gz || missing=1
-fetch_job "$want_windows" windows exe || missing=1
+# An installer already in place (the branch job's, signed) is kept, as the
+# .dmg is: fetching the tag job's would overwrite it with an unsigned one.
+winexe="$dest/$(seabass_package_name "$version" "$channel" windows exe)"
+if [ -f "$winexe" ]; then
+    echo "  windows: $winexe (already here, kept)"
+    echo "           $(sha256sum "$winexe" | cut -d" " -f1)"
+else
+    fetch_job "$want_windows" windows exe || missing=1
+fi
 universal="$dest/$(seabass_package_name "$version" "$channel" macos dmg)"
 # A universal package already in place (built by hand on a Mac with
 # tools/macos-monterey-dmg.sh, or taken on an earlier run) is kept.
@@ -170,7 +178,6 @@ if [ -f "$universal" ] && ! seabass_macos_dmg_signed "$universal" "$channel"; th
     missing=1
 fi
 # The same for the Windows installer, wherever it came from.
-winexe="$dest/$(seabass_package_name "$version" "$channel" windows exe)"
 if [ -f "$winexe" ] && ! seabass_windows_exe_signed "$winexe" "$channel"; then
     missing=1
 fi
