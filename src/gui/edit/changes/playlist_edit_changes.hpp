@@ -103,9 +103,17 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
 struct PlaylistPathsRead
 {
     std::vector<std::string> paths;
-    // Each playlist's own title, parallel to `paths` (a title may hold a
-    // "/": the path cannot be cut to find it, #328).
-    std::vector<std::string> ownNames;
+    // Every node, folders included (Engine counts any playlist with
+    // children as a folder, and the Rename dialog wants its title too),
+    // as its spelled path and its titles from the top level down. A title
+    // may hold a "/", so the path cannot be cut back into them (#327,
+    // #328). A stopgap for #324's playlist path type.
+    struct Node
+    {
+        std::string path;
+        std::vector<std::string> titles;
+    };
+    std::vector<Node> nodes;
     std::string error;
 };
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
@@ -117,7 +125,11 @@ class SaveContext;
 // by now, during a save, each through its own writer (#62's reference
 // export for the two rekordbox ones), last in its level. A path with a
 // folder goes into that folder, which export.pdb and OneLibrary must
-// already have (Engine makes it). Returns the libraries it was created in;
+// already have. Engine builds the folders it lacks only from `titles`:
+// the playlist's titles from the top level down, as the library it is
+// followed from has them, used when they spell `playlist` (a title may
+// hold a "/", #327; a stopgap for #324). Without them Engine, too, needs
+// the folder. Returns the libraries it was created in;
 // throws when one cannot be written or holds the path more than once.
 // CreatePlaylistChange and AlignPlaylistChange (a playlist only some
 // libraries have, followed from one that has it) both create through it.
@@ -126,7 +138,7 @@ class SaveContext;
 // (SaveContext::landHeldWrites()).
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
-                             const char *label);
+                             const char *label, const std::vector<std::string> &titles = {});
 
 // Creates an empty playlist at the top level, last there, in every
 // library on the stick named, each through its own writer (#62's

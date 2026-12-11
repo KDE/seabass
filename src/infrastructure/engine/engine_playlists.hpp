@@ -313,6 +313,12 @@ int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string
 // the new playlist's id.
 std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath);
 
+// The same, given the titles from the top level down instead of a path:
+// a title may hold a "/" and stays one playlist ({"A / B"} is one
+// playlist at the top, never "A " holding " B"). Each level is found by
+// its parent and its own title. A stopgap for #324's playlist path type.
+std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
+
 // Renames the playlist at fromPath to toPath: a new title within the same
 // parent, or a move into the existing playlist named by toPath's parent
 // path (moved last among its new siblings). The playlist keeps its id,

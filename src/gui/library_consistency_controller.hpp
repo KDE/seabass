@@ -209,6 +209,11 @@ struct PlaylistFinding
     // them (twinnedPlaylistPaths): the change refuses on them even when an
     // earlier change of the save leaves one.
     std::map<std::string, int> twinsAtScan;
+    // The playlist's titles from the top level down in each reference
+    // whose alignments create it somewhere, when exactly one node there
+    // spells it: what a library lacking its folder builds that folder
+    // from (#327; a stopgap for #324's playlist path type).
+    std::map<std::string, std::vector<std::string>> titlesByReference;
 };
 
 // One bar for the whole scan (#58): what each leg will announce, counted

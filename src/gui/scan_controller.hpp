@@ -18,6 +18,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 
 #include "application/ports/cancellation_token.hpp"
 #include "domain/track.hpp"
@@ -195,8 +196,10 @@ struct ScanTaskResult
     // Only on the Tracks result: every playlist the catalog holds, by
     // full path, the empty ones among them, which no track names.
     std::vector<std::string> playlistPaths;
-    // Each of them playlistPaths' own title, parallel to it (#328).
-    std::vector<std::string> playlistOwnNames;
+    // Every node's own title by its full path, folders included: Engine
+    // counts any playlist with children as a folder, and it can still be
+    // renamed (#328).
+    std::vector<std::pair<std::string, std::string>> playlistOwnNames;
     // Only on the Tracks result: why the catalog's playlists could not be
     // read, empty when they could, or the catalog holds none: the sidebar
     // says so where the playlists would be, rather than listing none
@@ -651,7 +654,10 @@ private:
     // The names and counts as scanned, before the aliases.
     QStringList m_scannedPlaylistNames;
     QVariantMap m_scannedPlaylistTrackCounts;
-    QVariantMap m_scannedPlaylistOwnNames;  // {scanned path: own title}
+    // {scanned path: own title}. Keyed by path, so twins (two nodes
+    // spelling one path) collapse and the last one read wins: harmless,
+    // since a rename of twins is refused at Save.
+    QVariantMap m_scannedPlaylistOwnNames;
     // By the name the catalog has (m_scannedPlaylistThumbnails) and by
     // the name shown, renames applied (m_playlistThumbnails).
     QVariantMap m_scannedPlaylistThumbnails;

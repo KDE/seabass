@@ -442,9 +442,11 @@ struct EnginePlaylistInfo
     // enginePlaylistCountAtPath(path): more than one is ambiguous and
     // nothing at that path is edited.
     int countAtPath = 1;
-    // The node's own title: `path` ends with it, but cutting `path` at its
-    // last "/" gives it only when the title holds none (#328).
-    std::string name;
+    // The titles of the node and of every folder above it, top level
+    // first: `path` is them joined with "/", but a title may itself hold
+    // a "/", so `path` cannot be cut back into them (#327, #328). A stopgap
+    // for #324's playlist path type.
+    std::vector<std::string> titles;
 };
 
 struct EngineUpdateInput

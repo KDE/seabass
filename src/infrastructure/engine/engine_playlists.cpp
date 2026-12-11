@@ -57,12 +57,18 @@ void collectAtPath(const djinterop::playlist &pl, const std::string &prefix, con
 
 // The one playlist at `path`, nothing when there is none; throws when
 // several are spelled that way, since editing by path would have to guess.
-std::optional<djinterop::playlist> playlistAtPath(djinterop::database &db, const std::string &path)
+std::vector<djinterop::playlist> playlistsAtPath(djinterop::database &db, const std::string &path)
 {
     std::vector<djinterop::playlist> found;
     for (const auto &root : db.root_playlists()) {
         collectAtPath(root, "", path, found);
     }
+    return found;
+}
+
+std::optional<djinterop::playlist> playlistAtPath(djinterop::database &db, const std::string &path)
+{
+    const std::vector<djinterop::playlist> found = playlistsAtPath(db, path);
     if (found.size() > 1) {
         throw std::runtime_error("engine: " + std::to_string(found.size()) + " playlists are spelled \"" + path + "\"");
     }
@@ -139,11 +145,7 @@ bool enginePlaylistExists(const std::string &engineLibraryPath, const std::strin
     try {
         const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
         auto db = openEngineForReading(read);
-        std::vector<djinterop::playlist> found;
-        for (const auto &root : db.root_playlists()) {
-            collectAtPath(root, "", playlistPath, found);
-        }
-        return !found.empty();
+        return !playlistsAtPath(db, playlistPath).empty();
     } catch (const std::exception &) {
         return false;
     }
@@ -575,14 +577,15 @@ std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std:
 namespace
 {
 
-void collectPlaylists(const djinterop::playlist &pl, const std::string &prefix,
+void collectPlaylists(const djinterop::playlist &pl, const std::string &prefix, std::vector<std::string> titles,
                       std::vector<domain::EnginePlaylistInfo> &out)
 {
     const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
     const auto children = pl.children();
-    out.push_back(domain::EnginePlaylistInfo{spelled, !children.empty(), 1, pl.name()});
+    titles.push_back(pl.name());
+    out.push_back(domain::EnginePlaylistInfo{spelled, !children.empty(), 1, titles});
     for (const auto &child : children) {
-        collectPlaylists(child, spelled, out);
+        collectPlaylists(child, spelled, titles, out);
     }
 }
 
@@ -595,7 +598,7 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
     auto db = openEngineForReading(read);
     std::vector<domain::EnginePlaylistInfo> out;
     for (const auto &root : db.root_playlists()) {
-        collectPlaylists(root, "", out);
+        collectPlaylists(root, "", {}, out);
     }
     std::map<std::string, int> spellings;
     for (const auto &playlist : out) {
@@ -1041,35 +1044,59 @@ std::string engineEditTime()
 
 std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath)
 {
-    const auto parts = splitPlaylistPath(playlistPath);
+    return createEnginePlaylist(engineLibraryPath, splitPlaylistPath(playlistPath));
+}
+
+std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::vector<std::string> &parts)
+{
+    const std::string playlistPath = joinPlaylistPath(parts, parts.size());
+    if (parts.empty()) {
+        throw std::runtime_error("engine: no playlist titles to create");
+    }
     for (const auto &title : parts) {
+        if (title.empty()) {
+            throw std::runtime_error("engine: \"" + playlistPath + "\" is not a playlist path (an empty title)");
+        }
         refuseUnwritableTitle(title, playlistPath);
     }
     PlaylistWriter db(engineLibraryPath);
     const PlaylistTree tree = readPlaylistTree(db);
 
-    // Everything checked before the first row is written.
+    // Everything checked before the first row is written. Each level is
+    // found by its parent and its own title, never by cutting a spelling
+    // at its slashes: a title may hold a "/" (#327). The spelling still
+    // has to stay unique, since every other edit finds playlists by it.
     std::int64_t parent = 0;
     size_t firstMissing = parts.size();
     for (size_t i = 0; i < parts.size(); ++i) {
         const std::string prefix = joinPlaylistPath(parts, i + 1);
-        const auto ids = tree.at(prefix);
-        if (i + 1 == parts.size() && !ids.empty()) {
+        const auto spelled = tree.at(prefix);
+        if (i + 1 == parts.size() && !spelled.empty()) {
             throw std::runtime_error("engine: \"" + playlistPath + "\" already exists");
         }
         if (firstMissing < parts.size()) {
             // An ancestor is about to be created, yet something already
             // reads as this prefix (a title with a "/" in it): afterwards
             // two playlists would spell it.
-            if (!ids.empty()) {
+            if (!spelled.empty()) {
                 throw std::runtime_error("engine: creating \"" + playlistPath + "\" would make \"" + prefix
                                          + "\" name two playlists");
             }
             continue;
         }
-        if (ids.size() > 1) {
-            throw std::runtime_error("engine: " + std::to_string(ids.size()) + " playlists spell \"" + prefix
-                                     + "\"; refusing to create below it");
+        std::vector<std::int64_t> ids;
+        for (const auto &[id, row] : tree.rows) {
+            if (row.parent == parent && row.title == parts[i]) {
+                ids.push_back(id);
+            }
+        }
+        if (ids.size() > 1 || spelled.size() > 1) {
+            throw std::runtime_error("engine: " + std::to_string(std::max(ids.size(), spelled.size()))
+                                     + " playlists spell \"" + prefix + "\"; refusing to create below it");
+        }
+        if (ids.empty() && !spelled.empty()) {
+            throw std::runtime_error("engine: creating \"" + playlistPath + "\" would make \"" + prefix
+                                     + "\" name two playlists");
         }
         if (ids.empty()) {
             firstMissing = i;

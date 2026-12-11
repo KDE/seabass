@@ -386,6 +386,25 @@ int main(int argc, char **argv)
     assert(throws([&] { createEnginePlaylist(library, "Ghost/Child/Leaf"); }, "missing prefix spelled below"));
     unchangedApartFrom({}, {});
 
+    // By titles (#327, a stopgap until #324): each title is one node, a
+    // "/" in it included, and missing folders are built from them.
+    using Titles = std::vector<std::string>;
+    const std::int64_t slashTop = createEnginePlaylist(library, Titles{"A / B"});
+    assert(slashTop == playlistId(db, "A / B", 0) && "one top-level playlist, no folder \"A \"");
+    unchangedApartFrom({}, {0});
+    const std::int64_t kid = createEnginePlaylist(library, Titles{"Fold / er", "Kid"});
+    const std::int64_t slashFolder = playlistId(db, "Fold / er", 0);
+    assert(kid == playlistId(db, "Kid", slashFolder));
+    unchangedApartFrom({}, {0, slashFolder});
+    assert(createEnginePlaylist(library, Titles{"Fold / er", "Kid 2"}) == playlistId(db, "Kid 2", slashFolder));
+    unchangedApartFrom({}, {slashFolder});
+    assert(throws([&] { createEnginePlaylist(library, Titles{"A / B"}); }, "titles: exists"));
+    assert(throws([&] { createEnginePlaylist(library, Titles{}); }, "titles: none"));
+    assert(throws([&] { createEnginePlaylist(library, Titles{"X", ""}); }, "titles: empty title"));
+    assert(throws([&] { createEnginePlaylist(library, Titles{"New Folder/New List", "Deeper"}); }, "titles: two spell it"));
+    assert(throws([&] { createEnginePlaylist(library, Titles{"Ghost", "Child", "Leaf"}); }, "titles: spelled below"));
+    unchangedApartFrom({}, {});
+
     // --- rename ---------------------------------------------------------
     std::cout << "rename\n";
     const auto list231 = entries.at(231);

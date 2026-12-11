@@ -516,7 +516,11 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         cancel.throwIfCancelled();
         PlaylistPathsRead playlists = playlistPathsIn(catalog, path.toStdString());
         tracksResult.playlistPaths = std::move(playlists.paths);
-        tracksResult.playlistOwnNames = std::move(playlists.ownNames);
+        for (auto &node : playlists.nodes) {
+            if (!node.titles.empty()) {
+                tracksResult.playlistOwnNames.emplace_back(std::move(node.path), std::move(node.titles.back()));
+            }
+        }
         tracksResult.playlistReadError = QString::fromStdString(playlists.error);
         tracksResult.cuesPending = cuesOutsideCatalog;
         tracksResult.generation = generation;
@@ -764,9 +768,9 @@ void ScanController::publishTracks(ScanTaskResult &result)
         uniquePlaylistNames.insert(path);
     }
     m_scannedPlaylistOwnNames.clear();
-    for (size_t i = 0; i < result.playlistPaths.size() && i < result.playlistOwnNames.size(); ++i) {
-        m_scannedPlaylistOwnNames[QString::fromStdString(result.playlistPaths[i])] =
-            QString::fromStdString(result.playlistOwnNames[i]);
+    // Twins collapse here, the last one wins (see the member).
+    for (const auto &[path, own] : result.playlistOwnNames) {
+        m_scannedPlaylistOwnNames[QString::fromStdString(path)] = QString::fromStdString(own);
     }
     for (auto it = s_playlistOwnNamesForTesting.constBegin(); it != s_playlistOwnNamesForTesting.constEnd(); ++it) {
         m_scannedPlaylistOwnNames[it.key()] = it.value();

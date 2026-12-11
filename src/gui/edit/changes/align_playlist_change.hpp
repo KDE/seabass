@@ -32,13 +32,17 @@ PlaylistTwins twinnedPlaylistPaths(const QString &pioneerRoot, const QString &en
 // only what rekordbox's copy will hold, so the two stay level. A library
 // that lacks the playlist (an alignment with `create`) gets it made first,
 // through the same code as Browse's CreatePlaylistChange, unless it has
-// one by Save.
+// one by Save. `referenceTitles` are the playlist's titles from the top
+// level down as the reference library has them: Engine builds a folder it
+// lacks from them, so a title with a "/" stays one playlist (#327; a
+// stopgap for #324's playlist path type). Without them a library that
+// lacks the folder refuses the create.
 class AlignPlaylistChange : public PendingChange
 {
 public:
     AlignPlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, std::string reference,
                         std::vector<domain::PlaylistAlignment> alignments, int itemCountHint,
-                        std::map<std::string, int> twinsAtScan = {});
+                        std::map<std::string, int> twinsAtScan = {}, std::vector<std::string> referenceTitles = {});
 
     static QString idFor(const std::string &playlist);
 
@@ -64,6 +68,7 @@ private:
     // computed the alignments (twinnedPlaylistPaths): their members may be
     // the union of both, whatever an earlier change of the save left.
     std::map<std::string, int> m_twinsAtScan;
+    std::vector<std::string> m_referenceTitles;
 };
 
 }  // namespace seabass::gui

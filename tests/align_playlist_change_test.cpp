@@ -25,6 +25,9 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include <djinterop/djinterop.hpp>
 
@@ -810,6 +813,90 @@ int main(int argc, char **argv)
         }
         std::cout << "case 7d (counting leaves the stick as it was) OK\n";
     }
+    // 8. Compare Playlists makes a playlist in Engine that only the
+    //    reference has (#327): it carries the reference's own node titles,
+    //    so a missing folder is built with the reference's title and a
+    //    title holding "/" stays one node. Never a split of the joined
+    //    path (#324 replaces the joined paths).
+    {
+        using Titles = std::vector<std::string>;
+        const auto engineNodes = [&] {
+            std::vector<Titles> out;
+            for (const auto &info : infrastructure::engine::listEnginePlaylists(pathToUtf8(engine))) {
+                out.push_back(info.titles);
+            }
+            return out;
+        };
+        const auto has = [&](const Titles &titles) {
+            const auto all = engineNodes();
+            return std::count(all.begin(), all.end(), titles);
+        };
+        const auto engineMembers = [&](const Titles &titles) {
+            auto db = djinterop::engine::load_database(pathToUtf8(engine));
+            std::optional<djinterop::playlist> at;
+            for (const auto &title : titles) {
+                std::optional<djinterop::playlist> next;
+                for (const auto &pl : at ? at->children() : db.root_playlists()) {
+                    next = pl.name() == title ? std::optional<djinterop::playlist>(pl) : next;
+                }
+                if (!next) {
+                    return std::vector<std::int64_t>{-1};
+                }
+                at = next;
+            }
+            std::vector<std::int64_t> ids;
+            for (const auto &t : at->tracks()) {
+                ids.push_back(t.id());
+            }
+            return ids;
+        };
+        domain::PlaylistAlignment toEngine;
+        toEngine.format = "engine";
+        toEngine.create = true;
+        toEngine.add = {engineRow(engineId[A01])};
+        const auto align = [&](const std::string &path, const Titles &titles) {
+            return std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, path, "rekordbox",
+                                                         std::vector<domain::PlaylistAlignment>{toEngine}, 1, std::map<std::string, int>{}, titles);
+        };
+        // a. Inside a folder Engine has.
+        {
+            const auto result = save(align("F1/New", {"F1", "New"}));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            assert(has({"F1", "New"}) == 1 && has({"F1"}) == 1 && "made in the folder F1, no second F1");
+            assert((engineMembers({"F1", "New"}) == std::vector<std::int64_t>{engineId[A01]}));
+        }
+        // b. Inside a folder Engine lacks: built, with the reference's title.
+        {
+            const auto result = save(align("Missing/Inner", {"Missing", "Inner"}));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            assert(has({"Missing"}) == 1 && has({"Missing", "Inner"}) == 1 && "the folder is built");
+            assert((engineMembers({"Missing", "Inner"}) == std::vector<std::int64_t>{engineId[A01]}));
+        }
+        // c. A top-level title holding "/": one node, no folder "X ".
+        {
+            const auto result = save(align("X / Y", {"X / Y"}));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            assert(has({"X / Y"}) == 1 && has({"X "}) == 0 && has({"X ", " Y"}) == 0 && "one node, no chain");
+            assert((engineMembers({"X / Y"}) == std::vector<std::int64_t>{engineId[A01]}));
+        }
+        // d. "/" in the folder's title and in the playlist's: one node each.
+        {
+            const auto result = save(align("Fold / er/Li / st", {"Fold / er", "Li / st"}));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            assert(has({"Fold / er"}) == 1 && has({"Fold / er", "Li / st"}) == 1);
+            assert(has({"Fold "}) == 0 && has({"Fold / er", "Li "}) == 0 && "no chain from a split");
+            assert((engineMembers({"Fold / er", "Li / st"}) == std::vector<std::int64_t>{engineId[A01]}));
+        }
+        // e. Without the reference's titles a missing folder is still
+        //    refused (the editor and the import never need one).
+        {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            const SaveLoopResult result = runSaveLoop({align("Absent/Kid", {})}, ctx);
+            assert(!result.error.isEmpty() && "refused without titles");
+            assert(has({"Absent"}) == 0 && has({"Absent", "Kid"}) == 0);
+        }
+    }
+    std::cout << "case 8 (Compare Playlists makes a nested playlist in Engine from the reference's own titles) OK\n";
 
     fs::remove_all(three);
     std::cout << "align_playlist_change_test: all cases passed\n";

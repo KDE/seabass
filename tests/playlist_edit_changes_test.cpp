@@ -11,6 +11,7 @@
 // three, by path; DeletePlaylistChange deletes F1A from the folder F1 in
 // all three, tracks kept, and never the folder.
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <filesystem>
@@ -1484,6 +1485,50 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 21 (a top-level Engine playlist named \"C / D\": found, deleted, not built as a folder chain) OK\n";
+
+    // 22. The own title of every node, folders included (#328): Engine
+    //     counts any playlist with children as a folder, so "A / B"
+    //     holding a track and a playlist "Kid" is one, and Rename still
+    //     needs its title. Read from the libraries' own files.
+    {
+        const std::string enginePath = pathToUtf8(library);
+        {
+            auto db = djinterop::engine::load_database(enginePath);
+            djinterop::track_snapshot s;
+            s.relative_path = "../Contents/ab.mp3";
+            auto t = db.create_track(s);
+            auto ab = db.create_root_playlist("A / B");
+            ab.add_track_back(t);
+            ab.create_sub_playlist("Kid");
+        }
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "Fold22", true);
+            w.createPlaylist("Fold22", "In", false);
+        }
+        using Titles = std::vector<std::string>;
+        const auto titlesOf = [](const PlaylistPathsRead &read, const std::string &path) {
+            std::vector<Titles> found;
+            for (const auto &node : read.nodes) {
+                if (node.path == path) {
+                    found.push_back(node.titles);
+                }
+            }
+            return found;
+        };
+        const PlaylistPathsRead engine = playlistPathsIn("engine", enginePath);
+        assert(engine.error.empty());
+        assert((titlesOf(engine, "A / B") == std::vector<Titles>{{"A / B"}}) && "the folder holding tracks has its title");
+        assert((titlesOf(engine, "A / B/Kid") == std::vector<Titles>{{"A / B", "Kid"}}));
+        assert(std::find(engine.paths.begin(), engine.paths.end(), "A / B/Kid") != engine.paths.end());
+        const PlaylistPathsRead oneLibrary = playlistPathsIn("onelibrary", pathToUtf8(pioneer));
+        assert(oneLibrary.error.empty());
+        assert((titlesOf(oneLibrary, "Fold22") == std::vector<Titles>{{"Fold22"}}) && "a folder has its title");
+        assert((titlesOf(oneLibrary, "Fold22/In") == std::vector<Titles>{{"Fold22", "In"}}));
+        assert(std::find(oneLibrary.paths.begin(), oneLibrary.paths.end(), "Fold22") == oneLibrary.paths.end()
+               && "a folder is still no playlist to list");
+    }
+    std::cout << "case 22 (every node's own titles, folders included, from Engine and OneLibrary) OK\n";
 
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";

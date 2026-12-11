@@ -123,10 +123,11 @@ PlaylistTwins twinnedPlaylistPaths(const QString &pioneerRoot, const QString &en
 
 AlignPlaylistChange::AlignPlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist,
                                          std::string reference, std::vector<domain::PlaylistAlignment> alignments,
-                                         int itemCountHint, std::map<std::string, int> twinsAtScan)
+                                         int itemCountHint, std::map<std::string, int> twinsAtScan,
+                                         std::vector<std::string> referenceTitles)
     : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_playlist(std::move(playlist)),
       m_reference(std::move(reference)), m_alignments(std::move(alignments)), m_itemCountHint(itemCountHint),
-      m_twinsAtScan(std::move(twinsAtScan))
+      m_twinsAtScan(std::move(twinsAtScan)), m_referenceTitles(std::move(referenceTitles))
 {
 }
 
@@ -283,7 +284,8 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             if (a.create) {
                 // Made empty, then filled below like any other copy.
                 created << createPlaylistIn(ctx, m_pioneerRoot, m_enginePath, m_playlist,
-                                            QStringList{QString::fromStdString(a.format)}, m_itemCountHint, Label);
+                                            QStringList{QString::fromStdString(a.format)}, m_itemCountHint, Label,
+                                            m_referenceTitles);
             }
             if (a.format == "rekordbox") {
                 // Removals and additions the way rekordbox makes them
