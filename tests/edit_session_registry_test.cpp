@@ -803,6 +803,40 @@ int main(int argc, char **argv)
         std::cout << "case 17 (an opened folder no longer listed is unknown, not another stick) OK\n";
     }
 
+    // Case 17b (#290): a session that holds no stick id of its own (the stick
+    // was weak when it opened) says nothing about the stick, so the page's
+    // own scan id still decides: another stick at the scanned path, with a
+    // strong id that differs, is refused. Without an expected id, or with an
+    // unknown one at the path, nothing is refused (fails open). On Windows
+    // tst_LibraryHealthHub reached the same state by path spelling (the
+    // test probe missed the backslashed session root), not by a weak stick.
+    {
+        const auto probed = std::make_shared<QString>(QStringLiteral("weak:w"));
+        EditSessionRegistry::setStickIdentityProbeForTesting([probed](const QString &) {
+            return EditSessionRegistry::ProbedIdentity{probed->section(QLatin1Char(':'), 1),
+                                                       probed->startsWith(QStringLiteral("strong:"))};
+        });
+        const fs::path mount = scratch / "order-290";
+        fs::remove_all(mount);
+        fs::create_directories(mount / "PIONEER");
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-order-290");
+        const QString pioneer = seabass::gui::pathToQString(mount / "PIONEER");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("O"), pioneer);
+        assert(session->notTheStickReason().isEmpty() && "precondition: the session has no verdict of its own");
+        *probed = QStringLiteral("strong:B");
+        assert(!registry.writeRefusalFor(id, pioneer, QStringLiteral("A")).isEmpty()
+               && "a session with no verdict must not hide another stick at the scanned path");
+        assert(registry.writeRefusalFor(id, pioneer, QStringLiteral("B")).isEmpty() && "the same stick");
+        assert(registry.writeRefusalFor(id, pioneer, QString()).isEmpty() && "no expected id refuses nothing");
+        *probed = QStringLiteral("weak:w");
+        assert(registry.writeRefusalFor(id, pioneer, QStringLiteral("A")).isEmpty() && "an unknown id refuses nothing");
+        registry.closeSession(id);
+        fs::remove_all(mount);
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        std::cout << "case 17b (#290: a session without a verdict still checks the page's scan id) OK\n";
+    }
+
     // Case 18 (#155): a change left alone is a skip, counted in "skipped"
     // as every skip is, and counted again in "leftAlone", so the summary
     // dialog says the changed-after-the-scan reason only for the others.

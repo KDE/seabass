@@ -377,7 +377,13 @@ QString EditSessionRegistry::writeRefusalFor(const QString &lockId, const QStrin
         return {};
     }
     if (LibraryEditSession *session = findSession(lockId)) {
-        return session->notTheStickReason();
+        // The session's own verdict wins. A session with no stick id of its
+        // own fails open and says nothing, so the page's scan id below still
+        // decides (#290).
+        const QString reason = session->notTheStickReason();
+        if (!reason.isEmpty()) {
+            return reason;
+        }
     }
     if (expectedStrongId.isEmpty()) {
         return {};

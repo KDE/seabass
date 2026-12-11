@@ -229,11 +229,12 @@ public:
     // folder on the developer's disk. Empty restores the real one.
     static void setStickIdentityProbeForTesting(StickIdentityProbe probe);
     // Why a direct write for the library locked as `lockId` under `path`
-    // must not go ahead, or empty. With a session on that library, the
-    // session decides (LibraryEditSession::notTheStickReason). Without one,
-    // `expectedStrongId` (strongStickIdentityAt when the page read the
-    // stick) and the strong id at `path` now have to agree when both are
-    // known.
+    // must not go ahead, or empty. A session on that library that refuses
+    // (LibraryEditSession::notTheStickReason) wins. Otherwise, with a
+    // session or without, `expectedStrongId` (strongStickIdentityAt when
+    // the page read the stick) and the strong id at `path` now have to
+    // agree when both are known: a session that holds no stick id says
+    // nothing about the stick (#290).
     QString writeRefusalFor(const QString &lockId, const QString &path, const QString &expectedStrongId);
     Q_INVOKABLE bool tryEnterDirectWrite(const QString &libraryId, const QString &stickLabel);
     // Whether the listed library with this id is a stick backup being
