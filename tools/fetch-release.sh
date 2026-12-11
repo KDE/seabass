@@ -23,6 +23,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 . "$here/release-version.sh"
+. "$here/release-signatures.sh"
 
 API="https://invent.kde.org/api/v4"
 PROJECT="multimedia%2Fseabass"
@@ -55,46 +56,6 @@ pipeline_id() {
 
 pipeline_status() {  # <id>
     api "$API/projects/$PROJECT/pipelines/$1" | jq -r '.status'
-}
-
-# <dmg> <channel>: the macOS package's main executable carries KDE e.V.'s
-# Developer ID signature. Checked on Linux, without a Mac: only the main
-# executable is pulled out of the image (7z reads a .dmg) and searched for
-# the certificate's name, as `grep -a -c 'Developer ID Application'` shows
-# it (2 in a good one, 0 in an unsigned one). The frameworks inside are
-# signed even in a package Gatekeeper refuses, so they prove nothing; the
-# main executable is the one that counts. The team is 5433B4KXM8 unless
-# SEABASS_SIGN_TEAM_ID says otherwise, as in tools/macos-bundle-check.sh.
-#
-# The channel is NOT checked: it is only a string constant in the binary
-# (seabass_version.hpp.in), not a field anything can be read from
-# reliably, so a wrong channel is caught by "Verifying a build" (Settings
-# shows it), not here.
-seabass_macos_dmg_signed() {
-    local dmg="$1" channel="$2"
-    local team="${SEABASS_SIGN_TEAM_ID:-5433B4KXM8}" tmp
-    local want="Developer ID Application: K Desktop Environment e.V. ($team)"
-    command -v 7z >/dev/null || { echo "  macos: 7z is needed to check $dmg" >&2; return 1; }
-    tmp="$(mktemp -d)"
-    if ! 7z x -y -bd -o"$tmp" "$dmg" '*/seabass.app/Contents/MacOS/seabass' >/dev/null 2>&1; then
-        echo "  macos: could not read $dmg" >&2
-        rm -rf "$tmp"
-        return 1
-    fi
-    local exe; exe="$(find "$tmp" -type f -path '*/seabass.app/Contents/MacOS/seabass' | head -n 1)"
-    if [ -z "$exe" ] || ! grep -a -q -F "$want" "$exe"; then
-        rm -rf "$tmp"
-        echo "  macos: $dmg" >&2
-        echo "         is NOT signed for distribution (no \"$want\" in its main executable)." >&2
-        echo "         Gatekeeper would refuse it on users' Macs. A tag pipeline's macos:universal" >&2
-        echo "         is never signed; KDE's signing service only clears the Seabass/X.Y branches." >&2
-        echo "         Fix: press macos:universal in the Seabass/X.Y branch pipeline at the tag's" >&2
-        echo "         commit, with the variable SEABASS_RELEASE_CHANNEL=$channel, put that .dmg" >&2
-        echo "         here as $(basename "$dmg") and run this again." >&2
-        return 1
-    fi
-    rm -rf "$tmp"
-    return 0
 }
 
 id="$(pipeline_id || true)"
@@ -195,9 +156,9 @@ if [ ! -f "$universal" ]; then
         missing=1
         echo "         press $want_macos_universal in the Seabass/X.Y branch pipeline at the tag's"
         echo "         commit with SEABASS_RELEASE_CHANNEL=$channel (signed; the tag's job is not),"
-        echo "         or build it on a Mac (docs/releasing.md, \"A universal macOS package\")"
-        echo "         and put it here as:"
+        echo "         and put the .dmg here as:"
         echo "           $(seabass_package_name "$version" "$channel" macos dmg)"
+        echo "         (a hand build is refused too, unless signed with KDE e.V.'s Developer ID)"
     fi
 else
     echo "  macos:   $universal (already here, kept)"
@@ -208,6 +169,11 @@ fi
 if [ -f "$universal" ] && ! seabass_macos_dmg_signed "$universal" "$channel"; then
     missing=1
 fi
+# The same for the Windows installer, wherever it came from.
+winexe="$dest/$(seabass_package_name "$version" "$channel" windows exe)"
+if [ -f "$winexe" ] && ! seabass_windows_exe_signed "$winexe" "$channel"; then
+    missing=1
+fi
 
 echo
 if [ "$missing" -eq 1 ]; then
@@ -215,5 +181,5 @@ if [ "$missing" -eq 1 ]; then
     echo "one is a decision to take deliberately, not by not noticing."
     exit 1
 fi
-echo "All three are here. Install and run each one before publishing:"
+echo "All three are here and the macOS and Windows ones are signed. Install and run each one before publishing:"
 echo "  docs/releasing.md, \"Verifying a build\""

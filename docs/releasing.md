@@ -99,6 +99,7 @@ tools/release.sh alpha 0.7.9 --go
 
 # 4. Wait for CI and bring the packages down.
 tools/fetch-release.sh alpha 0.7.9 --watch
+tools/release-signatures.sh alpha 0.7.9   # the gate: both packages signed
 
 # 5. Publish them. This uploads and writes the entry with
 #    "released": false, so the packages are on the server and nothing
@@ -195,23 +196,43 @@ commit, pressed with the variable `SEABASS_RELEASE_CHANNEL=<stable|beta|alpha>`
 |---|---|---|
 | Linux | `linux:package` | `seabass-<version>_<channel>_linux.tar.gz` |
 | Windows | `craft_windows_qt6_x86_64` (Craft; the MSYS2 `windows:package` only once a Windows runner exists) | `seabass-<version>_<channel>_windows.exe` |
-| macOS | `macos:universal` (a button on a tag, see above) | `seabass-<version>_<channel>_macos.dmg` |
+| macOS | `macos:universal` of the `Seabass/X.Y` branch pipeline, pressed with `SEABASS_RELEASE_CHANNEL` (never the tag job's) | `seabass-<version>_<channel>_macos.dmg` |
 
 The `<channel>` in a filename is the build channel, which is what the
 binary reports in its own Settings. The directory it is served from is the
 website channel.
 
 `fetch-release.sh` takes the macOS package already in place (the branch
-job's, or one built by hand on a Mac) and otherwise tries the tag
-pipeline's `macos:universal`. Either way it checks the main executable
-for KDE e.V.'s Developer ID signature (`7z x` of
-`seabass.app/Contents/MacOS/seabass`, then the string `Developer ID
-Application: K Desktop Environment e.V. (5433B4KXM8)`; team overridable
-with `SEABASS_SIGN_TEAM_ID`) and refuses to call the release complete
+job's) and otherwise tries the tag pipeline's `macos:universal`. Either
+way it checks the main executable for KDE e.V.'s Developer ID signature
+(`7z x` of `seabass.app/Contents/MacOS/seabass`, then `Developer ID
+Application: <name> (5433B4KXM8)`; the team is overridable with
+`SEABASS_SIGN_TEAM_ID`) and refuses to call the release complete
 without it. The tag job's `.dmg` always fails that check, which is
-intended: the frameworks inside are signed even then, only the main
-executable shows it, and Gatekeeper refuses such a package (#340). The
-channel inside the binary is not checked; "Verifying a build" covers it.
+intended (#340): Qt's frameworks keep The Qt Company's Developer ID even
+in the tag job's package, so only the main executable shows whether
+KDE e.V. signed it, and Gatekeeper refuses an unsigned one. A `.dmg`
+built by hand is refused as well unless it is signed with KDE e.V.'s
+Developer ID; without `SEABASS_SIGN_COMMAND` it is signed ad hoc. The
+check proves the signature, not notarisation: the branch job fails when
+notarising fails. The channel inside the binary is not checked;
+"Verifying a build" covers it.
+
+The Windows installer gets the same treatment: its Authenticode
+signature must name K Desktop Environment e.V., and so must the
+`seabass.exe` inside it. KDE signs by branch, so the installer to publish
+is `craft_windows_qt6_x86_64` of the `Seabass/X.Y` branch pipeline, with
+`SEABASS_RELEASE_CHANNEL` set.
+
+The branch pipeline has to run at the tag's commit. If the branch has
+moved past the tag, a pipeline cannot be started at the old commit (the
+ref name is what is cleared, and a tag is not): cut a new tag from the
+branch head instead.
+
+**Gate before publishing.** `tools/release-signatures.sh <channel>
+<version>` runs both signature checks on the files in
+`~/Seabass/releases/<channel>/`. Run it, and have it say both are signed,
+before `publish-release.py`; `fetch-release.sh` runs the same functions.
 
 `tools/fetch-release.sh` puts them in
 `~/Seabass/releases/<channel>/` under exactly those names, which are also
@@ -383,7 +404,8 @@ the download directory.
   what goes in it carries both architectures. `tools/macos-monterey-dmg.sh`
   builds both into one package; see "A universal macOS package" above. A
   `.dmg` built by hand is not the build CI tested, and the release notes
-  have to say so.
+  have to say so; `fetch-release.sh` refuses it anyway unless it is signed
+  with KDE e.V.'s Developer ID.
 - **The release text.** `publish-release.py` proposes one from the
   commits on the tag, grouped and trimmed, and will not publish until a
   person has edited it. A changelog nobody read is a changelog nobody
