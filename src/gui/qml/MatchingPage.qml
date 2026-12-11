@@ -579,7 +579,7 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            CheckBox {
+            SeabassCheckBox {
                 objectName: "excludeCheckBox"
                 text: "Exclude tracks already in"
                 enabled: root.scanController.playlistNames.length > 0

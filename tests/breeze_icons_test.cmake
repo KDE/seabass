@@ -41,6 +41,9 @@ foreach(line IN LISTS scriptLines)
     string(REGEX REPLACE "^.*/([a-z0-9-]+)\\.svg$" "\\1" name "${line}")
     list(APPEND scriptNames "${name}")
 endforeach()
+# Seabass's own drawings in the same directory: no upstream to copy from,
+# so the script does not list them.
+list(APPEND scriptNames "thumbs-up")
 list(SORT scriptNames)
 
 # What CMake compiles in.
