@@ -66,6 +66,8 @@ class subinfo(info.infoclass):
         self.runtimeDependencies["libs/zlib"] = None
         # The Unix build generates sources with tclsh; nothing uses Tcl at
         # runtime. Makefile.msc builds its own jimsh for that instead.
+        # libs/tcl is our own copy (craft-blueprint/libs/tcl/tcl.py), since
+        # craft-blueprints-kde removed it on 2026-12-04.
         if not _isMSVC():
             self.buildDependencies["libs/tcl"] = None
 
@@ -103,8 +105,9 @@ class PackageAutotools(AutoToolsPackageBase):
         # The same set Homebrew uses.
         opts.configure.cflags += " " + " ".join(FEATURE_DEFINES)
         opts.configure.ldflags += " -lcrypto"
-        # --disable-tcl leaves the Makefile's TCLSH_CMD at "false", which
-        # the code generation steps still call.
+        # --disable-tcl leaves the Makefile's TCLSH_CMD at "false". With
+        # 4.19 the build itself generates its sources with jimsh and does
+        # not call it; this stays because it is what the green builds ran.
         opts.make.args += [f"TCLSH_CMD={self._tclsh()}"]
         # -j1: the install step races on mkdir (Homebrew serialises it too);
         # the last -j on make's command line wins.
