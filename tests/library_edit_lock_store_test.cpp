@@ -21,6 +21,7 @@
 
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/flat_json.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 
 #if !defined(_WIN32)
@@ -34,6 +35,7 @@
 using namespace seabass::infrastructure::local;
 using seabass::application::EditLockStatus;
 using seabass::application::LibraryEditLock;
+using seabass::pathToUtf8;
 namespace fs = std::filesystem;
 namespace sys = seabass::infrastructure::system;
 
@@ -263,7 +265,7 @@ int main()
         };
         for (const auto &[one, two] : {std::pair<std::string, std::string>{"Main-32000", "MAIN-32000"},
                                        std::pair<std::string, std::string>{"A B-32000", "A_B-32000"}}) {
-            assert(lower(store.pathFor(one).filename().string()) != lower(store.pathFor(two).filename().string()));
+            assert(lower(pathToUtf8(store.pathFor(one).filename())) != lower(pathToUtf8(store.pathFor(two).filename())));
             LibraryEditLock a = lockFor("A", 100);
             a.libraryId = one;
             LibraryEditLock b = lockFor("B", 200);
