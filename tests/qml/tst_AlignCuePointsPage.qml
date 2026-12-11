@@ -760,7 +760,7 @@ TestCase {
         const row = rowItem(o, keys[0]);
         mouseClick(findChild(row, "rowExpander"));
         compare(row.expanded, true);
-        const tiles = row.currentBoxes().length - 1;
+        const tiles = row.cuePoints.length;
         verify(tiles >= 1, "an open row offers its tiles to Tab");
         const expected = [{row: 0, name: "rowTick"}];
         for (let i = 0; i < tiles; ++i) {
@@ -769,6 +769,85 @@ TestCase {
         expected.push({row: 1, name: "rowTick"});
         TabWalk.walkSequence(testCase, o.list, expected, 1);
         TabWalk.walkSequence(testCase, o.list, expected.slice().reverse(), -1);
+    }
+
+    // Right on a row's tick opens the row, Left closes it.
+    function test_rightAndLeftOnTheTickOpenAndCloseTheRow() {
+        const o = openOn(freshStick());
+        o.c.toleranceMs = 100;
+        const row = rowItem(o, rows(o.c)[0].key);
+        const tick = findChild(row, "rowTick");
+        tick.forceActiveFocus(Qt.TabFocusReason);
+        verify(tick.activeFocus, "the tick has the focus");
+        compare(row.expanded, false);
+        keyClick(Qt.Key_Right);
+        compare(row.expanded, true, "Right on the tick opens the row");
+        verify(tick.activeFocus, "and the tick keeps the focus");
+        keyClick(Qt.Key_Left);
+        compare(row.expanded, false, "Left on the tick closes it");
+        verify(tick.activeFocus, "and the tick keeps the focus");
+    }
+
+    // The last row open: Tab passes its tiles and then leaves the list (a same-offset last row is skipped),
+    // Shift+Tab from below lands on the last tile.
+    function test_tabOutOfTheListPassesTheTilesOfAnOpenLastRow() {
+        const o = openOn(freshStick());
+        o.c.toleranceMs = 100;
+        // The last row with a usable tick (a same-offset row is passed over).
+        const all = rows(o.c);
+        let last = all.length - 1;
+        while (last >= 0 && all[last].sameOffset) {
+            --last;
+        }
+        verify(last >= 1, "two usable rows");
+        showRow(o, all[last].key);
+        const row = rowItem(o, all[last].key);
+        verify(row !== null);
+        mouseClick(findChild(row, "rowExpander"));
+        compare(row.expanded, true);
+        verify(waitForPolish(testCase.Window.window));
+        const tiles = row.cuePoints.length;
+        verify(tiles >= 1, "the last row offers tiles");
+        const expected = [{row: last, name: "rowTick"}];
+        for (let i = 0; i < tiles; ++i) {
+            expected.push({row: last, name: "cueTile_" + i});
+        }
+        TabWalk.walkSequence(testCase, o.list, expected, 1);
+        TabWalk.tabOut(testCase, o.list, 1, "Tab after the last tile of the last row leaves the list");
+
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+        below.forceActiveFocus(Qt.OtherFocusReason);
+        keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+        const lastTile = findChild(row, "cueTile_" + (tiles - 1));
+        verify(lastTile !== null);
+        verify(lastTile.activeFocus, "Shift+Tab from below lands on the last tile");
+    }
+
+    // Closing a row with the arrow while one of its tiles has the focus
+    // must not drop the focus to the window: the row's tick takes it.
+    function test_closingARowWithAFocusedTileKeepsTheFocus() {
+        const o = openOn(freshStick());
+        o.c.toleranceMs = 100;
+        const keys = rows(o.c).map(r => r.key);
+        verify(keys.length >= 2, "two rows");
+        showRow(o, keys[0]);
+        const row = rowItem(o, keys[0]);
+        const expander = findChild(row, "rowExpander");
+        mouseClick(expander);
+        compare(row.expanded, true);
+        const tile = findChild(row, "cueTile_0");
+        verify(tile !== null);
+        tile.forceActiveFocus(Qt.TabFocusReason);
+        verify(tile.activeFocus, "a tile has the focus");
+        verify(waitForPolish(testCase.Window.window));
+        mouseClick(expander);
+        compare(row.expanded, false, "the arrow closed the row");
+        const tick = findChild(row, "rowTick");
+        verify(tick.activeFocus, "the focus went to the row's tick");
+        keyClick(Qt.Key_Tab);
+        const next = findChild(o.list.itemAtIndex(1), "rowTick");
+        verify(next !== null && next.activeFocus, "Tab goes on to the next row's tick");
     }
 
     function test_rowsOpenByArrowAndKeys() {

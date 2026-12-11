@@ -15,8 +15,9 @@ import SeabassGui
 //
 // The keyboard, while the tile has the focus: Left and Right pick a beat,
 // Enter places the cue on it, Delete takes the placement back, Z zooms,
-// Escape gives the focus back to the row (backRequested), Tab and
-// Shift+Tab go to the next or previous tile (tabRequested).
+// Escape gives the focus back to the row (backRequested). Tab goes to
+// the next tile, or from the last one to the next row's tick; Shift+Tab goes
+// back, from the first tile to the row's tick (tabRequested).
 FocusScope {
     id: tile
     // One entry of the row's cuePoints (CueAlignmentListModel).

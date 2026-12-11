@@ -10,9 +10,10 @@ import SeabassGui
 // Maintain's "Align Cue Points": the tracks with a cue point that is a
 // little off the beat grid of its own library. How little is the slider's
 // word: a cue point further from its beat than that was put there on
-// purpose, and is neither listed nor moved. Ticked tracks are staged with
-// "Stage Selected", and the page's Save moves their listed cue points onto
-// their beats (CueAlignmentController, AlignCuesChange).
+// purpose, and is neither listed nor moved. Ticking a track stages its
+// listed cue points, unticking unstages them, and the page's Save moves the
+// staged cue points onto their beats (CueAlignmentController,
+// AlignCuesChange).
 //
 // A track whose cue points are all off by one amount is listed and cannot
 // be ticked: its grid is more likely shifted than its cues misplaced, and
@@ -28,10 +29,12 @@ import SeabassGui
 // the rest. The focus, and so what the arrow keys do, is in one of two
 // places. On a row: Space opens or closes it, Right opens it, Left closes
 // it, Up and Down go to the row before or after (Shift extends the
-// highlight, Ctrl+Space toggles it), Tab goes into its first
-// tile when it is open. In a tile: Left and Right pick a beat, Enter
-// places the cue on it, Delete takes that back, Tab and Shift+Tab go from
-// tile to tile, Escape goes back to the row.
+// highlight, Ctrl+Space toggles it). Tab walks the row's tick, then the
+// tiles of an open row, then the next row's tick; Shift+Tab walks back.
+// On the tick, Right and Left open and close the row too. In a tile: Left
+// and Right pick a beat, Enter places the cue on it, Delete takes that
+// back, Escape goes back to the row. The first tile's Shift+Tab goes to
+// the row's tick, the last tile's Tab to the next row's tick.
 Page {
     id: root
     required property string stickLabel
@@ -431,6 +434,16 @@ Page {
                     return boxes;
                 }
 
+                function tileHasFocus() {
+                    for (let i = 0; i < tileRepeater.count; ++i) {
+                        const tile = tileRepeater.itemAt(i);
+                        if (tile && tile.activeFocus) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
                 function focusTile(i) {
                     const tile = tileRepeater.itemAt(i);
                     if (tile) {
@@ -519,7 +532,14 @@ Page {
                             ToolTip.visible: hovered
                             ToolTip.text: alignRow.expanded ? "Hide the beat grid (Left)"
                                                             : "Show the cue points on the beat grid (Right)"
-                            onClicked: root.setExpanded(alignRow.key, !alignRow.expanded)
+                            onClicked: {
+                                // Closing destroys the tiles: a focused tile
+                                // hands the focus to the row's tick first.
+                                if (alignRow.expanded && alignRow.tileHasFocus()) {
+                                    (rowTickBox.enabled ? rowTickBox : alignRow).forceActiveFocus(Qt.TabFocusReason);
+                                }
+                                root.setExpanded(alignRow.key, !alignRow.expanded);
+                            }
                         }
 
                         SeabassCheckBox {
