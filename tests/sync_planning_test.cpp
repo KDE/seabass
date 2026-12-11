@@ -31,8 +31,11 @@ Track makeTrack(std::string id, std::string filename, double duration, std::vect
     return t;
 }
 
-int main()
+// With --enumerate (ctest sync_planning_enumeration_test) the #267
+// enumeration of small no-tempo shapes runs as well, in a test of its own.
+int main(int argc, char **argv)
 {
+    const bool enumerate = argc > 1 && std::string(argv[1]) == "--enumerate";
     auto now = system_clock::now();
 
     // One pad differs and the DJ is asked: whichever side wins, a cue that
@@ -2036,121 +2039,88 @@ int main()
             return x.isLoop == y.isLoop && std::abs(x.positionMs - y.positionMs) < 0.5
                 && (!x.isLoop || std::abs(x.loopEndMs - y.loopEndMs) < 0.5);
         };
-        // The DJ picks one side (or the plan's own direction decides) and
-        // saves up to `saves` times. Empty when all holds:
-        // - every save changes the side it writes,
-        // - no write carries a cue twice,
-        // - the track is consistent after the saves (or, with
-        //   plainConflictEnds, the plan is a conflict that writes nothing:
-        //   the DJ is asked, nothing loops),
-        // - no cue is gone from both sides unless the winner held a cue it
-        //   was matched to one to one (a cue that is the same on both
-        //   sides, or Engine's cue point beside a pad at its place, counts
-        //   once). Only with checkLosses: a plain choice's write is the
-        //   winner's cues, whatever the loser held.
-        const auto runSaves = [&](const Track &a, const Track &b, bool aWins, int saves, bool plainConflictEnds,
-                                  bool checkLosses) -> std::string {
-            Track ontoA = a;
-            Track ontoB = b;
-            SyncPlan plan = SyncPlanner::plan(SyncMatch{a, b}, now, now);
-            const bool asked = plan.needsChoice;
-            bool winnerIsA = aWins;
-            if (!plan.needsChoice && plan.direction != SyncPlan::Direction::None) {
-                winnerIsA = plan.direction == SyncPlan::Direction::ToB;
-            }
-            int save = 0;
-            for (; plan.kind != SyncPlan::Kind::AlreadyConsistent; ++save) {
-                if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
-                    if (plainConflictEnds) {
-                        break;
-                    }
-                    return "a conflict that writes nothing: " + plan.reasonText;
-                }
-                if (save == saves) {
-                    return "still planned after " + std::to_string(saves) + " saves: " + plan.reasonText;
-                }
-                const bool toB = plan.needsChoice ? aWins : plan.direction == SyncPlan::Direction::ToB;
-                const std::vector<CuePoint> &written =
-                    plan.needsChoice ? (aWins ? plan.cuesIfAWins : plan.cuesIfBWins) : plan.cuesToApply;
-                Track &target = toB ? ontoB : ontoA;
-                if (hasDuplicates(written)) {
-                    return "save " + std::to_string(save + 1) + " wrote a cue twice:" + describe(written);
-                }
-                if (sameCues(written, target.cues)) {
-                    return "save " + std::to_string(save + 1) + " changes nothing (" + plan.reasonText + ")";
-                }
-                target.cues = written;
-                plan = SyncPlanner::plan(SyncMatch{ontoA, ontoB}, now, now);
-            }
-            if (!checkLosses) {
-                return {};
-            }
-            // Nothing gone that the winner did not hold one to one.
-            // Engine's cue point beside a memory pad at its place (a pad the
-            // other side holds no hot cue on) is one memory cue. On the
-            // loser's side it goes with any pad at its place.
-            const auto collapse = [&](const Track &t, const Track &other, bool losing) {
-                std::vector<CuePoint> out;
-                for (const CuePoint &c : t.cues) {
-                    const bool cuePointBesidePad = t.format == "engine" && c.kind == CuePoint::Kind::Memory
-                        && std::any_of(t.cues.begin(), t.cues.end(), [&](const CuePoint &pad) {
-                               const bool beside = losing ? !pad.isLoop && std::abs(pad.positionMs - c.positionMs) <= 60.0
-                                                          : samePlaceExactly(pad, c);
-                               return pad.kind == CuePoint::Kind::Hot && beside
-                                   && (losing || std::none_of(other.cues.begin(), other.cues.end(), [&](const CuePoint &o) {
-                                          return o.kind == CuePoint::Kind::Hot && o.hotCueNumber == pad.hotCueNumber;
-                                      }));
-                           });
-                    if (!cuePointBesidePad) {
-                        out.push_back(c);
-                    }
-                }
-                return out;
-            };
-            std::vector<CuePoint> winner = collapse(winnerIsA ? a : b, winnerIsA ? b : a, false);
-            // Engine holds the winner's memory cue twice over (a pad and its
-            // cue point): each may take its place.
-            if ((winnerIsA ? b : a).format == "engine" && (winnerIsA ? a : b).format != "engine") {
-                for (std::size_t i = 0, n = winner.size(); i < n; ++i) {
-                    if (winner[i].kind == CuePoint::Kind::Memory && !winner[i].isLoop) {
-                        winner.push_back(winner[i]);
-                    }
+        // Engine's cue point beside its own pad at the same place, on a pad
+        // number the other side holds no hot cue on, is one memory cue held
+        // twice: counted once, as the pad.
+        const auto collapse = [&](const Track &t, const Track &other) {
+            std::vector<CuePoint> out;
+            for (const CuePoint &c : t.cues) {
+                const bool cuePointBesidePad = t.format == "engine" && c.kind == CuePoint::Kind::Memory && !c.isLoop
+                    && std::any_of(t.cues.begin(), t.cues.end(), [&](const CuePoint &pad) {
+                           return pad.kind == CuePoint::Kind::Hot && samePlaceExactly(pad, c)
+                               && std::none_of(other.cues.begin(), other.cues.end(), [&](const CuePoint &o) {
+                                      return o.kind == CuePoint::Kind::Hot && o.hotCueNumber == pad.hotCueNumber;
+                                  });
+                       });
+                if (!cuePointBesidePad) {
+                    out.push_back(c);
                 }
             }
-            const std::vector<CuePoint> loser = collapse(winnerIsA ? b : a, winnerIsA ? a : b, true);
-            std::vector<CuePoint> after = ontoA.cues;
-            after.insert(after.end(), ontoB.cues.begin(), ontoB.cues.end());
+            return out;
+        };
+        // Two cues that may stand for each other: the same kind (a hot cue
+        // on the same pad), or a memory cue and an Engine pad (Engine holds
+        // a memory cue on a pad); a loop only for a loop.
+        const auto mayBe = [](const CuePoint &x, bool xEngine, const CuePoint &y, bool yEngine) {
+            if (x.isLoop != y.isLoop) {
+                return false;
+            }
+            if (x.kind == y.kind) {
+                return x.kind == CuePoint::Kind::Memory || x.hotCueNumber == y.hotCueNumber;
+            }
+            const bool xPad = x.kind == CuePoint::Kind::Hot;
+            return xPad ? xEngine : yEngine;
+        };
+        // What one save loses, empty if nothing: a cue of the loser's
+        // (the side written) that neither the write nor the winner holds at
+        // its place any more, and that is matched one to one to none of the
+        // winner's cues of a kind that may be it (mayBe), within withinMs
+        // (start and end). A winner cue the loser still holds at its place
+        // is that cue's match already, so it takes no lost cue.
+        const auto lostCue = [&](const Track &winnerSide, const Track &loserSide, const std::vector<CuePoint> &written,
+                                 double withinMs, bool chosen) -> std::string {
+            const bool winnerEngine = winnerSide.format == "engine";
+            const bool loserEngine = loserSide.format == "engine";
+            const std::vector<CuePoint> winner = collapse(winnerSide, loserSide);
+            const std::vector<CuePoint> loser = collapse(loserSide, winnerSide);
             const auto kept = [&](const CuePoint &c) {
-                return std::any_of(after.begin(), after.end(), [&](const CuePoint &d) { return samePlaceExactly(c, d); });
+                return std::any_of(written.begin(), written.end(),
+                                   [&](const CuePoint &d) {
+                                       return samePlaceExactly(c, d) && mayBe(c, loserEngine, d, loserEngine);
+                                   })
+                    || std::any_of(winnerSide.cues.begin(), winnerSide.cues.end(), [&](const CuePoint &d) {
+                           return samePlaceExactly(c, d) && mayBe(c, loserEngine, d, winnerEngine);
+                       });
             };
-            for (const CuePoint &w : winner) {
-                if (!kept(w)) {
-                    return "the winner's cue at " + std::to_string(static_cast<long>(w.positionMs)) + " is gone";
+            // A memory cue is matched to an Engine pad only where its own
+            // side holds no hot cue on that pad: that one is the pad's match.
+            const auto holdsPad = [](const Track &t, int pad) {
+                return std::any_of(t.cues.begin(), t.cues.end(), [&](const CuePoint &c) {
+                    return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad;
+                });
+            };
+            const auto pairs = [&](const CuePoint &l, const CuePoint &w) {
+                if (!mayBe(l, loserEngine, w, winnerEngine)) {
+                    return false;
                 }
-            }
-            std::vector<int> owner(winner.size(), -1);  // loser cue matched to each winner cue
+                if (l.kind == w.kind) {
+                    return true;
+                }
+                return l.kind == CuePoint::Kind::Memory ? !holdsPad(loserSide, w.hotCueNumber)
+                                                        : !holdsPad(winnerSide, l.hotCueNumber);
+            };
+            std::vector<int> owner(winner.size(), -1);  // the loser cue matched to each winner cue
             std::vector<std::size_t> gone;
             for (std::size_t i = 0; i < loser.size(); ++i) {
                 if (!kept(loser[i])) {
                     gone.push_back(i);
                     continue;
                 }
-                // A cue of its own kind (and pad) first, then one of
-                // another kind, but only if the loser's side does not hold
-                // that winner cue itself as well (then it was written beside
-                // the loser's cue, not matched to it).
-                const auto sameKindAs = [](const CuePoint &x, const CuePoint &y) {
-                    return x.kind == y.kind && (x.kind == CuePoint::Kind::Memory || x.hotCueNumber == y.hotCueNumber);
-                };
-                const std::vector<CuePoint> &loserAfter = winnerIsA ? ontoB.cues : ontoA.cues;
+                // Its own kind first, then a memory cue for a pad.
                 for (const bool sameKind : {true, false}) {
                     const auto j = std::find_if(winner.begin(), winner.end(), [&](const CuePoint &w) {
-                        return owner[static_cast<std::size_t>(&w - winner.data())] < 0
-                            && samePlaceExactly(loser[i], w)
-                            && (sameKind ? sameKindAs(w, loser[i])
-                                         : std::none_of(loserAfter.begin(), loserAfter.end(), [&](const CuePoint &d) {
-                                               return sameKindAs(d, w) && samePlaceExactly(d, w);
-                                           }));
+                        return owner[static_cast<std::size_t>(&w - winner.data())] < 0 && samePlaceExactly(loser[i], w)
+                            && (w.kind == loser[i].kind) == sameKind && pairs(loser[i], w);
                     });
                     if (j != winner.end()) {
                         owner[static_cast<std::size_t>(j - winner.begin())] = static_cast<int>(i);
@@ -2158,10 +2128,15 @@ int main()
                     }
                 }
             }
-            // One to one: augmenting paths over the few cues there are.
+            const auto near = [&](const CuePoint &x, const CuePoint &y) {
+                return std::abs(x.positionMs - y.positionMs) < withinMs
+                    && (!x.isLoop || std::abs(x.loopEndMs - y.loopEndMs) < withinMs);
+            };
+            // One to one: augmenting paths over the few cues there are; a
+            // winner cue a kept loser cue owns stays its own.
             std::function<bool(std::size_t, std::vector<bool> &)> assign = [&](std::size_t i, std::vector<bool> &seen) {
                 for (std::size_t j = 0; j < winner.size(); ++j) {
-                    if (seen[j] || winner[j].isLoop != loser[i].isLoop) {
+                    if (seen[j] || !pairs(loser[i], winner[j]) || !near(loser[i], winner[j])) {
                         continue;
                     }
                     seen[j] = true;
@@ -2177,11 +2152,81 @@ int main()
                 return false;
             };
             for (const std::size_t i : gone) {
+                // A choice writes the winner's pads: a pad the winner holds
+                // (or its write does, as Engine DJ's import places memory
+                // cues on pads) takes the loser's place there, and
+                // rekordbox's pad goes where Engine, the winner, holds none
+                // (only an Engine cue outlasts an empty pad).
+                const int pad = loser[i].hotCueNumber;
+                const bool padTaken = holdsPad(winnerSide, pad)
+                    || std::any_of(written.begin(), written.end(), [&](const CuePoint &c) {
+                           return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad;
+                       });
+                if (chosen && loser[i].kind == CuePoint::Kind::Hot && (!loserEngine || padTaken)) {
+                    continue;
+                }
                 std::vector<bool> seen(winner.size(), false);
                 if (!assign(i, seen)) {
-                    return std::string("the loser's cue at ") + std::to_string(static_cast<long>(loser[i].positionMs))
-                        + " is gone, matched to nothing of the winner's" + (asked ? "" : " (no choice)");
+                    return catalogDisplayName(loserSide.format) + "'s" + describe({loser[i]})
+                        + " is gone, matched to nothing of " + catalogDisplayName(winnerSide.format) + "'s";
                 }
+            }
+            return {};
+        };
+        // How the losses of a run are checked.
+        enum class Losses {
+            // Every save but a plain choice's: its write is the winner's
+            // cues, whatever the loser held.
+            Checked,
+            // The same, where the first plan is a TempoUnsure choice.
+            IfTempoUnsure,
+        };
+        // The DJ picks one side (or the plan's own direction decides) and
+        // saves up to `saves` times. Empty when all holds:
+        // - every save changes the side it writes,
+        // - no write carries a cue twice,
+        // - no save loses a cue (lostCue), each checked against its own
+        //   winner, the side it writes from,
+        // - the track is consistent after the saves (or, with
+        //   plainConflictEnds, the plan is a conflict that writes nothing:
+        //   the DJ is asked, nothing loops).
+        const auto runSaves = [&](const Track &a, const Track &b, bool aWins, int saves, bool plainConflictEnds,
+                                  Losses losses) -> std::string {
+            Track ontoA = a;
+            Track ontoB = b;
+            SyncPlan plan = SyncPlanner::plan(SyncMatch{a, b}, now, now);
+            const double withinMs = cueToleranceFor(a.bpm, b.bpm).unsureUpToMs;
+            const bool checkLosses = losses == Losses::Checked
+                || (plan.needsChoice && plan.reason == SyncPlan::Reason::TempoUnsure);
+            for (int save = 0; plan.kind != SyncPlan::Kind::AlreadyConsistent; ++save) {
+                if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
+                    if (plainConflictEnds) {
+                        break;
+                    }
+                    return "a conflict that writes nothing: " + plan.reasonText;
+                }
+                if (save == saves) {
+                    return "still planned after " + std::to_string(saves) + " saves: " + plan.reasonText;
+                }
+                const bool toB = plan.needsChoice ? aWins : plan.direction == SyncPlan::Direction::ToB;
+                const std::vector<CuePoint> &written =
+                    plan.needsChoice ? (aWins ? plan.cuesIfAWins : plan.cuesIfBWins) : plan.cuesToApply;
+                Track &target = toB ? ontoB : ontoA;
+                const std::string saveName = "save " + std::to_string(save + 1);
+                if (hasDuplicates(written)) {
+                    return saveName + " wrote a cue twice:" + describe(written);
+                }
+                if (sameCues(written, target.cues)) {
+                    return saveName + " changes nothing (" + plan.reasonText + ")";
+                }
+                if (checkLosses && (!plan.needsChoice || plan.reason == SyncPlan::Reason::TempoUnsure)) {
+                    const std::string lost = lostCue(toB ? ontoA : ontoB, target, written, withinMs, plan.needsChoice);
+                    if (!lost.empty()) {
+                        return saveName + (plan.needsChoice ? "" : " (no choice)") + ": " + lost;
+                    }
+                }
+                target.cues = written;
+                plan = SyncPlanner::plan(SyncMatch{ontoA, ontoB}, now, now);
             }
             return {};
         };
@@ -2197,7 +2242,7 @@ int main()
                 assert(false && "the shape is a TempoUnsure choice");
             }
             for (const bool aWins : {true, false}) {
-                const std::string failure = runSaves(a, b, aWins, saves, false, true);
+                const std::string failure = runSaves(a, b, aWins, saves, false, Losses::Checked);
                 if (!failure.empty()) {
                     std::cerr << name << (aWins ? ": A wins, " : ": B wins, ") << failure << "\n";
                 }
@@ -2319,6 +2364,8 @@ int main()
             assert(!pj.needsChoice && pj.direction == SyncPlan::Direction::ToB
                    && hasCueAt(pj.cuesToApply, CuePoint::Kind::Hot, 2, 10300.0)
                    && "Engine gains a pad for the second memory cue");
+            assert(pj.reasonText.find("both kept") != std::string::npos
+                   && "the write says why: without a tempo both cues are kept");
             settlesEitherWay("(j reversed)", e, r, false);
             std::cout << "case (a TempoUnsure choice that changes nothing is not offered) OK\n";
         }
@@ -2380,11 +2427,12 @@ int main()
         // carries a cue twice, and the track settles within three saves, or
         // the plan is a conflict that writes nothing (the DJ is asked).
         // Some shapes take three saves: a second plain choice after the
-        // first (a loop only Engine holds, say), as on master. Cues are not
-        // checked here: a plain choice writes the winner's cues by design.
+        // first (a loop only Engine holds, say), as on master. Where the
+        // first plan is a TempoUnsure choice, no save loses a cue
+        // (lostCue); after a plain choice the winner's cues stand by design.
         // Kept small for a Debug build; the same check over 10000, 10001 and
         // 10300 ms, pads 1 to 3 and both tempos (342912 shapes) held too.
-        {
+        if (enumerate) {
             const std::vector<double> places{10000.0, 10300.0};
             const auto atoms = [&](bool engine) {
                 std::vector<CuePoint> out;
@@ -2432,25 +2480,42 @@ int main()
             const auto engineShapes = shapes(true);
             std::size_t count = 0;
             std::size_t failures = 0;
-            for (const double bpm : {0.0}) {
-                for (const auto &rc : rekordboxShapes) {
-                    for (const auto &ec : engineShapes) {
-                        const Track r = side("rekordbox", bpm, rc);
-                        const Track e = side("engine", bpm, ec);
-                        ++count;
-                        for (const bool aWins : {true, false}) {
-                            const std::string failure = runSaves(r, e, aWins, 3, true, false);
-                            if (!failure.empty() && ++failures <= 20) {
-                                std::cerr << "enumerated bpm " << bpm << " rekordbox{" << describe(rc) << "} engine{"
-                                          << describe(ec) << "} " << (aWins ? "rekordbox" : "Engine")
-                                          << " wins: " << failure << "\n";
-                            }
+            // Until #332: rekordbox wins and Engine's pad goes where
+            // rekordbox holds none.
+            std::size_t known332 = 0;
+            std::size_t losses = 0;
+            std::size_t noOps = 0;
+            std::size_t unsettled = 0;
+            for (const auto &rc : rekordboxShapes) {
+                for (const auto &ec : engineShapes) {
+                    const Track r = side("rekordbox", 0.0, rc);
+                    const Track e = side("engine", 0.0, ec);
+                    ++count;
+                    for (const bool aWins : {true, false}) {
+                        const std::string failure = runSaves(r, e, aWins, 3, true, Losses::IfTempoUnsure);
+                        if (failure.empty()) {
+                            continue;
+                        }
+                        if (aWins && failure.find("Engine's hot") != std::string::npos
+                            && failure.find(" is gone") != std::string::npos) {
+                            ++known332;
+                            continue;
+                        }
+                        ++failures;
+                        losses += failure.find(" is gone") != std::string::npos;
+                        noOps += failure.find(" changes nothing") != std::string::npos;
+                        unsettled += failure.find("still planned") != std::string::npos;
+                        if (failures <= 20) {
+                            std::cerr << "enumerated rekordbox{" << describe(rc) << "} engine{" << describe(ec) << "} "
+                                      << (aWins ? "rekordbox" : "Engine") << " wins: " << failure << "\n";
                         }
                     }
                 }
             }
-            std::cerr << "enumerated " << count << " shapes, " << failures << " failures\n";
-            assert(failures == 0 && "every enumerated shape settles within three saves, each save a change");
+            std::cerr << "enumerated " << count << " shapes, " << failures << " failures: " << losses << " losses, "
+                      << noOps << " saves that change nothing, " << unsettled << " unsettled; " << known332
+                      << " known (#332)\n";
+            assert(failures == 0 && "every enumerated shape settles within three saves, each a change, losing nothing");
             std::cout << "case (every small shape without a tempo settles, each save a change) OK\n";
         }
     }

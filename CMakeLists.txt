@@ -3012,6 +3012,8 @@ add_executable(sync_planning_test
 target_link_libraries(sync_planning_test PRIVATE seabass_core_testing)
 target_include_directories(sync_planning_test PRIVATE src)
 add_test(NAME sync_planning_test COMMAND sync_planning_test)
+# Every small no-tempo shape settles and loses nothing (#267), on its own.
+add_test(NAME sync_planning_enumeration_test COMMAND sync_planning_test --enumerate)
 
 # Sync after Rekordbox Export's planner: the three-way merge of baseline,
 # rekordbox and Engine for tracks, playlists, membership and metadata.

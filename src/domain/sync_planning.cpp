@@ -1442,11 +1442,17 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
     SyncPlan result = planOnce(original, true);
     // A TempoUnsure choice one of whose answers writes nothing new would
     // be offered again after that save, every time (#267). Not offered:
-    // the plan the fallback tolerance makes stands instead.
+    // the plan the fallback tolerance makes stands instead, and says why
+    // it writes.
     if (result.needsChoice && result.reason == SyncPlan::Reason::TempoUnsure
         && (changesNothing(original.trackB.cues, result.cuesIfAWins)
             || changesNothing(original.trackA.cues, result.cuesIfBWins))) {
-        return planOnce(original, false);
+        SyncPlan fallback = planOnce(original, false);
+        if (fallback.kind == SyncPlan::Kind::Conflict && fallback.reasonText.empty()) {
+            fallback.reasonText = describeTempoUnsure(original.trackA, original.trackB)
+                + ". Cues farther apart than that are both kept";
+        }
+        return fallback;
     }
     return result;
 }
