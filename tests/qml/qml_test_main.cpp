@@ -2044,6 +2044,67 @@ public:
         return added;
     }
 
+    // A Track row in the Engine library of a stick copy for each of
+    // `files` (absolute, on the stick), in no playlist: the fixture's
+    // Engine was anonymized apart from the other two libraries, so this is
+    // how a playlist of theirs can be followed into Engine. The new rows'
+    // ids in the order of `files`, or nothing on failure.
+    Q_INVOKABLE QVariantList shareWithEngine(const QString &stickRoot, const QStringList &files)
+    {
+        const std::filesystem::path library = seabass::gui::pathFromQString(stickRoot + QStringLiteral("/Engine Library"));
+        QVariantList ids;
+        try {
+            auto db = djinterop::engine::load_database(seabass::pathToUtf8(library));
+            for (const QString &file : files) {
+                djinterop::track_snapshot s;
+                s.relative_path =
+                    seabass::pathToGenericUtf8(seabass::gui::pathFromQString(file).lexically_relative(library));
+                ids << QVariant::fromValue(static_cast<qint64>(db.create_track(s).id()));
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "shareWithEngine:" << e.what();
+            return {};
+        }
+        return ids;
+    }
+
+    // Every playlist and folder of the Engine library of a stick copy as
+    // its node titles, top level first (EnginePlaylistInfo::titles), read
+    // from the file; nothing when it cannot be read.
+    Q_INVOKABLE QVariantList engineNodeTitles(const QString &stickRoot) const
+    {
+        QVariantList out;
+        try {
+            for (const auto &info : seabass::infrastructure::engine::listEnginePlaylists(
+                     (stickRoot + QStringLiteral("/Engine Library")).toStdString())) {
+                QStringList titles;
+                for (const auto &t : info.titles) {
+                    titles << QString::fromStdString(t);
+                }
+                out << titles;
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "engineNodeTitles:" << e.what();
+        }
+        return out;
+    }
+
+    // The track ids of the Engine playlist at `path` on a stick copy, in
+    // its order; nothing when no one playlist spells it.
+    Q_INVOKABLE QVariantList enginePlaylistTrackIds(const QString &stickRoot, const QString &path) const
+    {
+        QVariantList out;
+        try {
+            for (const std::int64_t id : seabass::infrastructure::engine::engineTrackIdsInPlaylist(
+                     (stickRoot + QStringLiteral("/Engine Library")).toStdString(), path.toStdString())) {
+                out << QVariant::fromValue(static_cast<qint64>(id));
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "enginePlaylistTrackIds:" << e.what();
+        }
+        return out;
+    }
+
     // The folders at the top level of export.pdb ("rekordbox") or
     // OneLibrary ("onelibrary") on a stick copy, by name, read from the
     // file; nothing when it cannot be read.

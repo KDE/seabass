@@ -1071,6 +1071,24 @@ LibraryConsistencyController::~LibraryConsistencyController()
     awaitQuietly(m_deleteLookupWatcher);
 }
 
+QStringList LibraryConsistencyController::playlistTitlesForTesting(const QString &playlist,
+                                                                   const QString &reference) const
+{
+    QStringList out;
+    for (const auto &f : m_playlistFindings) {
+        if (f.difference.name != playlist.toStdString()) {
+            continue;
+        }
+        const auto titles = f.titlesByReference.find(reference.toStdString());
+        if (titles != f.titlesByReference.end()) {
+            for (const auto &t : titles->second) {
+                out << QString::fromStdString(t);
+            }
+        }
+    }
+    return out;
+}
+
 int LibraryConsistencyController::runningScanTasksForTesting()
 {
     return runningScanTasks().load();

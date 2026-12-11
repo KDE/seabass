@@ -542,6 +542,10 @@ public:
     // share their one file.
     void setMovedFilesForTesting(const QString &rekordboxPath, const QString &enginePath,
                                  std::vector<MovedFileEntry> entries);
+    // The node titles the last scan found in `reference` for `playlist`
+    // (PlaylistFinding::titlesByReference), which Follow hands Engine to
+    // build a missing folder by (#327). Empty when there are none.
+    Q_INVOKABLE QStringList playlistTitlesForTesting(const QString &playlist, const QString &reference) const;
 
     LibraryConsistencyIssueListModel *issuesModel() { return &m_model; }
     JunkCueIssueListModel *junkCuesModel() { return &m_junkCueModel; }

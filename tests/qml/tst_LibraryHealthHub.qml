@@ -1006,6 +1006,64 @@ TestCase {
                "with its three tracks: " + JSON.stringify(after));
     }
 
+    // #327 with Engine as the target: rekordbox and OneLibrary hold
+    // "Folder/X", Engine has no "Folder". The playlist's three tracks get
+    // Engine rows (shareWithEngine), so the full scan finds X missing in
+    // Engine only, with rekordbox's own node titles; following rekordbox
+    // builds the folder in Engine from them and X inside it with the
+    // three tracks, and leaves export.pdb as it was. A wiring that lost the titles is
+    // refused at save ("Engine has no folder ..."). OneLibrary as the
+    // reference with a "/" inside a title is not here: OneLibrary's
+    // writer refuses to create such a name (align_playlist_change_test
+    // case 5d covers that title on the change itself).
+    function test_aPlaylistInAFolderIsFollowedIntoEngine() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.plantFolder(stick, "Folder", "rekordbox"), "rekordbox's Folder");
+        verify(stickFixture.plantFolder(stick, "Folder", "onelibrary"), "OneLibrary's Folder");
+        const files = stickFixture.plantPlaylist(stick, "Folder/X", ["rekordbox", "onelibrary"], 3);
+        compare(files.length, 3, "Folder/X in rekordbox and OneLibrary");
+        const ids = stickFixture.shareWithEngine(stick, files);
+        compare(ids.length, 3, "Engine lists the three tracks");
+        const hasNode = (titles) => stickFixture.engineNodeTitles(stick).filter(
+            (t) => JSON.stringify(t) === JSON.stringify(titles)).length;
+        compare(hasNode(["Folder"]), 0, "precondition: Engine has no Folder");
+        const pdb = stick + "/PIONEER/rekordbox/export.pdb";
+        const pdbBefore = stickFixture.sha256(pdb);
+        verify(pdbBefore.length > 0);
+
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        compare(controller.playlistsError, "");
+        const row = controller.playlistDifferences.find((d) => d.name === "Folder/X");
+        verify(row !== undefined && row.missingSomewhere, "listed, missing in Engine: " + JSON.stringify(row));
+        compare(controller.playlistTitlesForTesting("Folder/X", "rekordbox"), ["Folder", "X"],
+                "the finding carries rekordbox's node titles");
+        controller.alignPlaylist("Folder/X", "rekordbox");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        verify(session !== null && session.pendingCount === 1);
+        let summary = null;
+        session.saveFinished.connect((result) => { summary = result; });
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        compare(summary.error, "", "the save wrote it: " + JSON.stringify(summary));
+        tryVerify(() => !controller.busy && controller.playlistsChecked, 300000, "the rescan finishes");
+
+        compare(hasNode(["Folder"]), 1, "Engine has the folder, once");
+        compare(hasNode(["Folder", "X"]), 1, "and X inside it");
+        // The three tracks. Not in rekordbox's order: domain::alignTo
+        // fills a created playlist in the order of its file keys, not the
+        // reference's positions, for every library alike.
+        const byId = (a, b) => Number(a) - Number(b);
+        compare(stickFixture.enginePlaylistTrackIds(stick, "Folder/X").slice().sort(byId), ids.slice().sort(byId),
+                "the three tracks");
+        compare(stickFixture.sha256(pdb), pdbBefore, "export.pdb untouched");
+        const after = controller.playlistDifferences.find((d) => d.name === "Folder/X");
+        verify(after === undefined, "nothing left to compare: " + JSON.stringify(after));
+    }
+
     // A playlist only some libraries have, on a real scan of a fixture
     // copy (Sebastian 2026-10-17: it came back after every save). Planted
     // in rekordbox only, following rekordbox creates it in OneLibrary with
