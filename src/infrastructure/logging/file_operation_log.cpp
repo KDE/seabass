@@ -7,11 +7,11 @@
 #include "infrastructure/utc_timestamp.hpp"
 #include "seabass_version.hpp"
 
-#include <string>
-
 #include <chrono>
 #include <filesystem>
+#include <string>
 #include <system_error>
+#include <utility>
 
 namespace seabass::infrastructure::logging
 {

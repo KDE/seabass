@@ -11,9 +11,10 @@ the source tree after a build, not the describe the directory was
 configured with. Skip-free: with no git or no .git, the expected text is
 the empty string, which is also what the header must say. Any other
 channel is configured from the tag it releases, so its header keeps the
-configure-time value passed in as the fourth argument.
+configure-time value passed in as --describe.
 """
 
+import argparse
 import re
 import shutil
 import subprocess
@@ -22,18 +23,22 @@ import unittest
 from pathlib import Path
 
 
+ARGS = None
+
+
 class DevBuildCommitTest(unittest.TestCase):
     def test_generated_commit_matches_the_source_tree(self):
-        source_dir = Path(sys.argv[1])
-        generated_dir = Path(sys.argv[2])
-        channel = sys.argv[3]
-        configure_describe = sys.argv[4] if len(sys.argv) > 4 else ""
-        cmake = sys.argv[5] if len(sys.argv) > 5 else ""
-        build_dir = sys.argv[6] if len(sys.argv) > 6 else ""
+        source_dir = Path(ARGS.source_dir)
+        generated_dir = Path(ARGS.generated_dir)
+        channel = ARGS.channel
+        configure_describe = ARGS.describe
+        cmake = ARGS.cmake
+        build_dir = ARGS.build_dir
 
         # ctest never builds: after a commit made since the last build the
         # header is stale. Run the refresh a build would run, and only that
-        # (the target depends on nothing).
+        # (the target depends on nothing). This can reconfigure a stale build
+        # directory, hence RUN_SERIAL on the test.
         if channel == "dev" and cmake and build_dir:
             subprocess.run([cmake, "--build", build_dir, "--target", "seabass_git_describe"],
                            check=True, capture_output=True)
@@ -65,4 +70,12 @@ class DevBuildCommitTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source-dir", required=True)
+    parser.add_argument("--generated-dir", required=True)
+    parser.add_argument("--channel", required=True)
+    parser.add_argument("--describe", default="")
+    parser.add_argument("--cmake", default="")
+    parser.add_argument("--build-dir", default="")
+    ARGS = parser.parse_args()
     unittest.main(argv=[sys.argv[0]])

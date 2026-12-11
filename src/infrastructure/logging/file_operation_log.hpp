@@ -23,7 +23,9 @@ std::string writerLine();
 
 // The commit writerLine() names, given by main() (version::buildCommit());
 // empty, the default, names none. It is a call and not a header include so
-// that moving HEAD does not rebuild this library.
+// that moving HEAD does not rebuild this library. Tools linking only
+// seabass_core (the rig_* helpers, pdb_playlist_edit, track_import_tool)
+// never call it, so their log lines say "(dev)" without a commit.
 void setWriterCommit(std::string commit);
 
 // Appends timestamped lines to a plain text log file.

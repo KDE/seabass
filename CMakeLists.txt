@@ -2314,12 +2314,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME dev_build_commit_test
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/dev_build_commit_test.py
-            ${CMAKE_SOURCE_DIR}
-            ${CMAKE_BINARY_DIR}/generated
-            ${SEABASS_RELEASE_CHANNEL}
-            ${SEABASS_GIT_DESCRIBE}
-            ${CMAKE_COMMAND}
-            ${CMAKE_BINARY_DIR})
+            --source-dir=${CMAKE_SOURCE_DIR}
+            --generated-dir=${CMAKE_BINARY_DIR}/generated
+            --channel=${SEABASS_RELEASE_CHANNEL}
+            # Named, so an empty describe (no .git) is still an argument.
+            --describe=${SEABASS_GIT_DESCRIBE}
+            --cmake=${CMAKE_COMMAND}
+            --build-dir=${CMAKE_BINARY_DIR})
+    # The test runs a build step that may reconfigure a stale build
+    # directory: not while other tests run in it.
+    set_tests_properties(dev_build_commit_test PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 add_executable(alignment_cache_test tests/alignment_cache_test.cpp)
