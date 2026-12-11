@@ -2420,6 +2420,26 @@ int main(int argc, char **argv)
                    && "rekordbox's memory cue beside its own pad stays where it is");
             std::cout << "case (a memory cue beside the loser's own pad stays, no tempo) OK\n";
         }
+        // (o) #332: rekordbox holds one memory cue; Engine holds it (cue
+        // point and pad 1), a hot loop on pad 4 and pad 2 300 ms later, all
+        // without a tempo. rekordbox holds nothing on pads 2 and 4, and an
+        // empty pad never beats an Engine cue: whichever side wins, Engine
+        // keeps both.
+        {
+            Track r = side("rekordbox", 0.0, {memory(10000.0)});
+            Track e = side("engine", 0.0, {memory(10000.0), loop(hot(4, 10000.0), 14000.0), hot(2, 10300.0)});
+            const SyncPlan plan = settlesEitherWay("(o)", r, e, true, 2);
+            for (const auto *onto : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
+                assert(hasCueAt(*onto, CuePoint::Kind::Hot, 2, 10300.0) && "Engine's pad 2 stays");
+                assert(std::any_of(onto->begin(), onto->end(),
+                                   [](const CuePoint &c) {
+                                       return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == 4 && c.isLoop
+                                           && c.positionMs == 10000.0 && c.loopEndMs == 14000.0;
+                                   })
+                       && "Engine's hot loop on pad 4 stays");
+            }
+            std::cout << "case (Engine's pads stay where rekordbox holds none, whoever wins, no tempo) OK\n";
+        }
         // Every shape of up to three cues a side (a memory cue, pads 1 and 2
         // and a loop, at 10000 and 10300 ms; Engine with at most its
         // one cue point and its loop on a pad), without a tempo (TempoUnsure
@@ -2480,9 +2500,6 @@ int main(int argc, char **argv)
             const auto engineShapes = shapes(true);
             std::size_t count = 0;
             std::size_t failures = 0;
-            // Until #332: rekordbox wins and Engine's pad goes where
-            // rekordbox holds none.
-            std::size_t known332 = 0;
             std::size_t losses = 0;
             std::size_t noOps = 0;
             std::size_t unsettled = 0;
@@ -2494,11 +2511,6 @@ int main(int argc, char **argv)
                     for (const bool aWins : {true, false}) {
                         const std::string failure = runSaves(r, e, aWins, 3, true, Losses::IfTempoUnsure);
                         if (failure.empty()) {
-                            continue;
-                        }
-                        if (aWins && failure.find("Engine's hot") != std::string::npos
-                            && failure.find(" is gone") != std::string::npos) {
-                            ++known332;
                             continue;
                         }
                         ++failures;
@@ -2513,8 +2525,7 @@ int main(int argc, char **argv)
                 }
             }
             std::cerr << "enumerated " << count << " shapes, " << failures << " failures: " << losses << " losses, "
-                      << noOps << " saves that change nothing, " << unsettled << " unsettled; " << known332
-                      << " known (#332)\n";
+                      << noOps << " saves that change nothing, " << unsettled << " unsettled\n";
             assert(failures == 0 && "every enumerated shape settles within three saves, each a change, losing nothing");
             std::cout << "case (every small shape without a tempo settles, each save a change) OK\n";
         }
