@@ -179,6 +179,27 @@ int main()
         std::cout << "case 2d (additions come in the reference playlist's order) OK\n";
     }
 
+    // A file listed twice in the reference keeps its lowest position, whatever
+    // order its rows arrive in: "Set" lists a at 5 and then at 0, z at 3. The
+    // first row seen would put z before a; the lowest position puts a first.
+    {
+        auto at = [](Track t, int first, int second) {
+            t.playlists[0].position = first;
+            t.playlists.push_back({"Set", second});
+            return t;
+        };
+        const std::vector<PlaylistCatalog> twice = {
+            {"rekordbox", {at(row("rekordbox", "1", "z.mp3", {"Set"}), 3, 3), at(row("rekordbox", "3", "a.mp3", {"Set"}), 5, 0)}},
+            {"engine", {row("engine", "21", "a.mp3", {}), row("engine", "23", "z.mp3", {})}},
+        };
+        const auto diff = findPlaylistDifferences(twice, key);
+        assert(diff.size() == 1);
+        const auto made = alignTo(diff[0], "rekordbox", twice, key);
+        assert(made.size() == 1 && made[0].create && made[0].add.size() == 2);
+        assert(made[0].add[0].sourceId == "21" && made[0].add[1].sourceId == "23" && "a (lowest position 0) before z (3)");
+        std::cout << "case 2e (a file listed twice keeps its lowest position) OK\n";
+    }
+
     // Agreeing libraries, and one library alone: nothing.
     const std::vector<PlaylistCatalog> agreeing = {
         {"rekordbox", {row("rekordbox", "1", "a.mp3", {"Peak"})}},
