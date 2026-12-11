@@ -396,7 +396,10 @@ int main(int argc, char **argv)
     const std::int64_t slashFolder = playlistId(db, "Fold / er", 0);
     assert(kid == playlistId(db, "Kid", slashFolder));
     unchangedApartFrom({}, {0, slashFolder});
-    assert(createEnginePlaylist(library, Titles{"Fold / er", "Kid 2"}) == playlistId(db, "Kid 2", slashFolder));
+    // Created first: the operands of == are unsequenced, and MSVC looks the
+    // playlist up before it exists.
+    const std::int64_t kid2 = createEnginePlaylist(library, Titles{"Fold / er", "Kid 2"});
+    assert(kid2 == playlistId(db, "Kid 2", slashFolder));
     unchangedApartFrom({}, {slashFolder});
     assert(throws([&] { createEnginePlaylist(library, Titles{"A / B"}); }, "titles: exists"));
     assert(throws([&] { createEnginePlaylist(library, Titles{}); }, "titles: none"));
