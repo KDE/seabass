@@ -295,6 +295,21 @@ void stoppedWhileTheLibraryIsRead(const fs::path &root)
     assert(bytesOf(archive) == before);
 }
 
+// #330: a stick without an identifier, on a later name, library not
+// comparable: the files would call an identifier-less archive this stick's,
+// but one recording another label (exact compare) is another stick's.
+void anotherLabelWithoutIdentifierIsAnotherStick(const fs::path &root)
+{
+    const fs::path archive = firstBackup(root, "", "");  // label "SANDISK", no identifier
+    const fs::path stick = root / "stick-one";           // the very files in it
+    BackupStickOptions same = optionsFor(stick, archive, "", "");
+    same.laterName = true;
+    assert(!BackupStick::preview(same).identifierMismatch);
+    BackupStickOptions other = same;
+    other.stickLabel = "Sandisk";
+    refusedAndUntouched(other, archive);
+}
+
 }  // namespace
 
 int main()
@@ -317,6 +332,7 @@ int main()
         {"label and size never replace a UUID", labelAndSizeNeverReplaceAUuid},
         {"a (2) without a usable library", aSecondBackupWithoutAUsableLibrary},
         {"a kept partial goes on", aKeptPartialGoesOn},
+        {"another label, no identifier: another stick", anotherLabelWithoutIdentifierIsAnotherStick},
         {"stopped while the library is read", stoppedWhileTheLibraryIsRead},
     };
     for (const Case &c : cases) {

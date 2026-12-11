@@ -24,7 +24,7 @@
 #include <unistd.h>
 #endif
 
-#include "application/stick_identity.hpp"
+#include "application/library_file_name.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/local/flat_json.hpp"
@@ -114,7 +114,24 @@ fs::path FileLibraryEditLockStore::defaultDirectory()
 
 fs::path FileLibraryEditLockStore::pathFor(const std::string &libraryId) const
 {
-    return m_directory / pathFromUtf8(application::StickIdentity::sanitizeForFileName(libraryId) + CookieExtension);
+    return m_directory / pathFromUtf8(application::libraryFileStem(libraryId) + CookieExtension);
+}
+
+std::optional<fs::path> FileLibraryEditLockStore::legacyCookieFor(const std::string &libraryId) const
+{
+    const std::string stem = application::legacyLibraryFileStem(libraryId);
+    if (stem.empty()) {
+        return std::nullopt;
+    }
+    const fs::path path = m_directory / pathFromUtf8(stem + CookieExtension);
+    // The old names flattened characters to '_', and a case-insensitive
+    // file system matches the name in any case: only a cookie that names
+    // this library is this library's.
+    const auto lock = readCookie(path);
+    if (!lock || lock->libraryId != libraryId) {
+        return std::nullopt;
+    }
+    return path;
 }
 
 std::string FileLibraryEditLockStore::serialize(const LibraryEditLock &lock)
@@ -180,7 +197,12 @@ EditLockProbe FileLibraryEditLockStore::probe(const std::string &libraryId, cons
     fs::path path = pathFor(libraryId);
     std::error_code ec;
     if (!fs::exists(path, ec)) {
-        return result;
+        // One an older build wrote under the name it used (#330).
+        const auto legacy = legacyCookieFor(libraryId);
+        if (!legacy) {
+            return result;
+        }
+        path = *legacy;
     }
     auto lock = readCookie(path);
     if (!lock) {
@@ -252,6 +274,18 @@ bool FileLibraryEditLockStore::tryAcquire(const LibraryEditLock &lockIn)
     fs::path path = pathFor(lock.libraryId);
     std::string body = serialize(lock);
 
+    // An older build names its cookie differently (#330): a live one there
+    // still holds the library, a stale one goes. Looking at the old name and
+    // creating the new cookie are not atomic: an older build may take the
+    // lock in between, and older builds cannot be made to cooperate.
+    if (const auto legacy = legacyCookieFor(lock.libraryId)) {
+        const auto held = readCookie(*legacy);
+        if (held && held->instanceId != lock.instanceId && !isStale(*held)) {
+            return false;
+        }
+        fs::remove(*legacy, ec);
+    }
+
     // Two attempts: the first may lose to an existing cookie that turns
     // out to be stale (or our own), which is removed before the second.
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -304,6 +338,13 @@ void FileLibraryEditLockStore::forceRemove(const std::string &libraryId)
 {
     std::error_code ec;
     fs::remove(pathFor(libraryId), ec);
+    // An older build's cookie goes only when it is stale: it may be live.
+    if (const auto legacy = legacyCookieFor(libraryId)) {
+        const auto held = readCookie(*legacy);
+        if (!held || isStale(*held)) {
+            fs::remove(*legacy, ec);
+        }
+    }
 }
 
 std::vector<LibraryEditLock> FileLibraryEditLockStore::listAll()

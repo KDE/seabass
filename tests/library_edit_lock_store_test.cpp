@@ -9,6 +9,7 @@
 // thing a fake cannot prove.
 
 #include <cassert>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include <iostream>
 #include <set>
 #include <thread>
+#include <utility>
 
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/flat_json.hpp"
@@ -237,6 +239,89 @@ int main()
         std::cout << "case 11 (forked holder, killed) OK\n";
     }
 #endif
+
+    // 12. Ids with an identity of their own keep the cookie names they have
+    //     always had (#330): a filesystem UUID, a FAT serial, a Windows
+    //     volume serial, a folder id.
+    {
+        for (const std::string id : {"3f2504e0-4f89-11d3-9a0c-0305e82c3301", "EB9F-F032", "1A2B3C4D",
+                                     "folder-0123456789abcdef", "CHILD-LIB"}) {
+            assert(store.pathFor(id) == root / "edit-locks" / (id + ".json"));
+        }
+        std::cout << "case 12 (UUID-keyed cookies keep their names) OK\n";
+    }
+
+    // 13. Sticks keyed by label and capacity: labels that differ only in
+    //     case, or in a character the old names flattened to '_', keep
+    //     their cookies apart, on a case-insensitive file system too (#330).
+    {
+        const auto lower = [](std::string text) {
+            for (char &c : text) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            return text;
+        };
+        for (const auto &[one, two] : {std::pair<std::string, std::string>{"Main-32000", "MAIN-32000"},
+                                       std::pair<std::string, std::string>{"A B-32000", "A_B-32000"}}) {
+            assert(lower(store.pathFor(one).filename().string()) != lower(store.pathFor(two).filename().string()));
+            LibraryEditLock a = lockFor("A", 100);
+            a.libraryId = one;
+            LibraryEditLock b = lockFor("B", 200);
+            b.libraryId = two;
+            assert(store.tryAcquire(a));
+            assert(store.probe(two, "B").status == EditLockStatus::Free);
+            assert(store.tryAcquire(b));
+            store.release(one, "A");
+            assert(store.probe(two, "A").status == EditLockStatus::HeldByOther);
+            store.release(two, "B");
+        }
+        std::cout << "case 13 (label-keyed sticks keep their cookies apart) OK\n";
+    }
+
+    // 14. A cookie an older build wrote under the old name ('_' for every
+    //     other character): found, held while its owner lives, removed once
+    //     it is stale. One that names another stick is left alone (#330).
+    {
+        const fs::path old = root / "edit-locks" / "A_B-32000.json";
+        LibraryEditLock older = lockFor("OLD", 300);
+        older.libraryId = "A B-32000";
+        alivePids.insert(300);
+        { std::ofstream(old) << FileLibraryEditLockStore::serialize(older); }
+        assert(store.probe("A B-32000", "A").status == EditLockStatus::HeldByOther);
+        LibraryEditLock mine = lockFor("A", 100);
+        mine.libraryId = "A B-32000";
+        assert(!store.tryAcquire(mine));
+        alivePids.erase(300);
+        assert(store.probe("A B-32000", "A").status == EditLockStatus::Stale);
+        store.forceRemove("A B-32000");
+        assert(!fs::exists(old));
+        assert(store.probe("A B-32000", "A").status == EditLockStatus::Free);
+
+        // A stale one is also cleared by taking the lock.
+        { std::ofstream(old) << FileLibraryEditLockStore::serialize(older); }
+        assert(store.tryAcquire(mine));
+        assert(!fs::exists(old));
+        store.release("A B-32000", "A");
+
+        // forceRemove keeps an older build's live cookie.
+        alivePids.insert(300);
+        { std::ofstream(old) << FileLibraryEditLockStore::serialize(older); }
+        store.forceRemove("A B-32000");
+        assert(fs::exists(old));
+        alivePids.erase(300);
+        store.forceRemove("A B-32000");
+        assert(!fs::exists(old));
+
+        // Another stick's, under the name this one's would have had.
+        LibraryEditLock foreign = lockFor("OLD", 300);
+        foreign.libraryId = "A_B-32000";
+        { std::ofstream(old) << FileLibraryEditLockStore::serialize(foreign); }
+        assert(store.probe("A B-32000", "A").status == EditLockStatus::Free);
+        store.forceRemove("A B-32000");
+        assert(fs::exists(old));
+        fs::remove(old);
+        std::cout << "case 14 (old-named cookies) OK\n";
+    }
 
     fs::remove_all(root);
     std::cout << "library_edit_lock_store_test: all cases passed\n";

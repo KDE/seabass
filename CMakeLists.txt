@@ -588,6 +588,7 @@ add_library(seabass_core STATIC
     src/domain/duplicate_cleanup.cpp
     src/domain/library_fingerprint.cpp
     src/application/catalog_digest.cpp
+    src/application/library_file_name.cpp
     src/application/phased_progress.cpp
     src/application/use_cases/advise_stick_backup.cpp
     src/domain/duplicate_cue_consolidation.cpp
@@ -895,6 +896,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/hashing/sha1.cpp
     src/infrastructure/local/app_data_directory.cpp
+    src/application/library_file_name.cpp
     src/infrastructure/local/browsed_backup_root.cpp
     src/infrastructure/local/browsed_backup_file.cpp
     src/infrastructure/local/rekordbox_baseline_file.cpp

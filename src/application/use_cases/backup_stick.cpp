@@ -731,6 +731,12 @@ bool sameFilesOnStick(const BackupStickOptions &options, const BackupManifest &m
 // first backup that was stopped and kept has none yet, and goes on. Unsure
 // is another stick's: wrongly saying "another" costs one more backup, wrongly saying
 // "same" drops another stick's files (#243).
+//
+// A backup without an identifier that records another label (exact compare)
+// is another stick's as well, where the files would otherwise call it this
+// stick's: on a case-insensitive backup folder, a stick labelled "MAIN" opens
+// the "Main.zip" of a stick labelled "Main" (#330). The same label, or one
+// not known on either side, says nothing.
 bool belongsToAnotherStick(const BackupStickOptions &options, const BackupManifest &manifest)
 {
     if (const auto same = identifiersDecide(options, manifest.stickIdentifier, manifest.stickLabel)) {
@@ -740,6 +746,9 @@ bool belongsToAnotherStick(const BackupStickOptions &options, const BackupManife
         return !*same;
     }
     const std::string &stored = manifest.stickIdentifier;
+    if (stored.empty() && !manifest.stickLabel.empty() && !options.stickLabel.empty() && manifest.stickLabel != options.stickLabel) {
+        return true;
+    }
     const bool agree = stored.empty() ? options.laterName && options.stickIdentifier.empty()
                                       : stored == options.stickIdentifier || stored == options.legacyStickIdentifier;
     const bool whole = manifest.status == BackupStatus::Complete || manifest.wholeLibraryFrom().has_value();

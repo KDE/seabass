@@ -929,6 +929,64 @@ int main(int argc, char **argv)
                "a clone onto another stick's backup: refused, with what helps");
         fs::rename(usual, dir / "SPARE.zip");
         expect(clone() && identifierOf(usual) == mine, "a clone after that: done");
+
+        // A backup without an identifier is this stick's only under this
+        // stick's label (#330). On a case-insensitive backup folder,
+        // "MYSTICK.zip" opens the "Mystick.zip" of a stick labelled
+        // "Mystick"; kept here under MYSTICK.zip to show that on any folder.
+        const auto keptBy = [&](const std::string &label) {
+            fs::remove_all(dir, ec);
+            BackupStickOptions options;
+            options.stickRoot = other;
+            options.archivePath = usual;
+            options.stickLabel = label;
+            options.userName = label;
+            assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+        };
+        keptBy("Mystick");
+        {
+            const QByteArray before = sha(usual);
+            const auto v = visit();
+            expect(endsWith(v->page.archivePath(), "MYSTICK (2).zip")
+                       && v->page.nameCollidedWith() == QStringLiteral("Mystick"),
+                   "no identifier, another label: the next name is taken");
+            backUp(*v);
+            expect(sha(usual) == before && identifierOf(dir / "MYSTICK (2).zip") == mine,
+                   "no identifier, another label: not updated, this stick has its own backup");
+        }
+        // The same label, a stick WITHOUT an identifier of its own: the label
+        // adds no refusal. Where the batch's rule (#243) takes an archive
+        // without an identifier as this stick's (a later name, step 4), it is
+        // still taken and updated; on the plain name it is not, as before.
+        {
+            // This stick's own files, taken without an identifier.
+            fs::remove_all(dir, ec);
+            BackupStickOptions first;
+            first.stickRoot = stick;
+            first.archivePath = usual;
+            first.stickLabel = "MYSTICK";
+            first.userName = "MYSTICK";
+            assert(BackupStick::execute(first).status == BackupOutcomeStatus::Complete);
+            BackupStickOptions options;
+            options.stickRoot = stick;
+            options.archivePath = usual;
+            options.stickLabel = "MYSTICK";
+            options.userName = "MYSTICK";
+            options.laterName = true;
+            const auto result = BackupStick::execute(options);
+            expect(result.status == BackupOutcomeStatus::NothingToDo && archives() == 1 && identifierOf(usual).empty(),
+                   "no identifier, this label, a stick without one, a later name: still this stick's, taken and nothing to add");
+        }
+        // The same label, a stick WITH its own identifier: the batch's rule
+        // (#243) decides, not the label: an archive without an identifier is
+        // not taken as this stick's, whatever its label says.
+        {
+            keptBy("MYSTICK");
+            const auto v = visit();
+            expect(endsWith(v->page.archivePath(), "MYSTICK (2).zip") && v->page.nameCollidedWith() == QStringLiteral("MYSTICK"),
+                   "no identifier, this label, a stick with one (#243): the next name is taken");
+        }
+        fs::remove_all(dir, ec);
         StickBackupController::setStickReaderForTesting({});
         seabass::gui::CloneStickController::setStickReaderForTesting({});
         assert(failures == 0);

@@ -59,7 +59,9 @@ struct StagedEdits
 // removed when nothing is staged. Local, never on the stick: staging
 // never writes the stick, which may be a browsed backup, read-only, or
 // pulled. Next to the edit-lock cookies (appDataDirectory()), named
-// after the sanitised library id.
+// after the library id (application::libraryFileStem). A file an older
+// build kept under the name it used is taken over when it holds this
+// library's id.
 //
 // File paths are kept relative to the stick's mount point and re-rooted
 // on the mount point of the day when read: the same stick mounts
@@ -94,6 +96,10 @@ public:
     static QString reroot(const QString &mountPoint, const QString &relative);
 
 private:
+    // The file an older build kept for `libraryId`, when there is one and
+    // it holds that id; otherwise empty.
+    QString legacyFileFor(const QString &libraryId) const;
+
     QString m_directory;
 };
 

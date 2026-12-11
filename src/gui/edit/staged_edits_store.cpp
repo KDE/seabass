@@ -11,7 +11,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 
-#include "application/stick_identity.hpp"
+#include "application/library_file_name.hpp"
 #include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -39,9 +39,40 @@ StagedEditsStore::StagedEditsStore(QString directory) : m_directory(std::move(di
 
 QString StagedEditsStore::pathFor(const QString &libraryId) const
 {
-    return m_directory + QLatin1Char('/')
-        + QString::fromStdString(application::StickIdentity::sanitizeForFileName(libraryId.toStdString()))
+    return m_directory + QLatin1Char('/') + QString::fromStdString(application::libraryFileStem(libraryId.toStdString()))
         + QStringLiteral(".json");
+}
+
+QString StagedEditsStore::legacyFileFor(const QString &libraryId) const
+{
+    const std::string stem = application::legacyLibraryFileStem(libraryId.toStdString());
+    if (stem.empty()) {
+        return {};
+    }
+    const QString path = m_directory + QLatin1Char('/') + QString::fromStdString(stem) + QStringLiteral(".json");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    // The old names flattened characters to '_', and a case-insensitive
+    // file system matches the name in any case: this may be another
+    // stick's file, which stays where it is.
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    return root.value(QStringLiteral("libraryId")).toString() == libraryId ? path : QString();
+}
+
+// Removes an older build's file; when that fails, empties it, so the old
+// edits cannot come back at the next read(), which treats an empty file as
+// absent.
+static void removeOrEmpty(const QString &path)
+{
+    if (QFile::remove(path)) {
+        return;
+    }
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.close();
+    }
 }
 
 QString StagedEditsStore::relativeTo(const QString &mountPoint, const QString &path)
@@ -98,7 +129,15 @@ bool StagedEditsStore::write(const StagedEdits &edits, const QString &mountPoint
         return false;
     }
     file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return file.commit();
+    if (!file.commit()) {
+        return false;
+    }
+    // Written under the new name: one kept by an older build is out of
+    // date now, and must not come back once these are done.
+    if (const QString legacy = legacyFileFor(edits.libraryId); !legacy.isEmpty()) {
+        removeOrEmpty(legacy);
+    }
+    return true;
 }
 
 std::optional<StagedEdits> StagedEditsStore::read(const QString &libraryId, const QString &mountPoint) const
@@ -106,7 +145,17 @@ std::optional<StagedEdits> StagedEditsStore::read(const QString &libraryId, cons
     if (libraryId.isEmpty()) {
         return std::nullopt;
     }
-    QFile file(pathFor(libraryId));
+    QString path = pathFor(libraryId);
+    if (!QFile::exists(path)) {
+        // Kept by a build from before the names changed (#330): moved to
+        // the new name, or read where it is when it cannot be moved.
+        if (const QString legacy = legacyFileFor(libraryId); !legacy.isEmpty()) {
+            if (!QFile::rename(legacy, path)) {
+                path = legacy;
+            }
+        }
+    }
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return std::nullopt;
     }
@@ -142,6 +191,9 @@ void StagedEditsStore::remove(const QString &libraryId) const
 {
     if (!libraryId.isEmpty()) {
         QFile::remove(pathFor(libraryId));
+        if (const QString legacy = legacyFileFor(libraryId); !legacy.isEmpty()) {
+            removeOrEmpty(legacy);
+        }
     }
 }
 

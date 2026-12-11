@@ -60,6 +60,9 @@ public:
 
 private:
     std::optional<application::LibraryEditLock> readCookie(const std::filesystem::path &path) const;
+    // The cookie an older build wrote for `libraryId` under the name it
+    // used, when there is one and it names that library.
+    std::optional<std::filesystem::path> legacyCookieFor(const std::string &libraryId) const;
     bool isStale(const application::LibraryEditLock &lock) const;
     bool createExclusive(const std::filesystem::path &path, const std::string &body) const;
 

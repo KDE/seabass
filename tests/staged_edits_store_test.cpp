@@ -16,6 +16,7 @@
 #include <cassert>
 #include <filesystem>
 #include <iostream>
+#include <utility>
 
 #include "gui/edit/staged_edits_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -158,6 +159,109 @@ int main()
         store.remove(other.libraryId);
         assert(!QFile::exists(store.pathFor(other.libraryId)));
         std::cout << "case 6 (a torn or foreign file is not offered) OK\n";
+    }
+
+    // Staged edits kept under `name`, the way a build before #330 named
+    // the file.
+    const auto keptUnder = [&](const QString &libraryId, const QString &name) {
+        StagedEdits edits = batch(mount);
+        edits.libraryId = libraryId;
+        assert(store.write(edits, mount));
+        const QString old = directory + QLatin1Char('/') + name;
+        if (store.pathFor(libraryId) != old) {
+            QFile::remove(old);
+            assert(QFile::rename(store.pathFor(libraryId), old));
+        }
+        return old;
+    };
+
+    {
+        // Ids with an identity of their own keep the file names they have
+        // always had (#330): a filesystem UUID, a FAT serial, a Windows
+        // volume serial, a folder id.
+        for (const QString id : {QStringLiteral("3f2504e0-4f89-11d3-9a0c-0305e82c3301"), QStringLiteral("EB9F-F032"),
+                                 QStringLiteral("1A2B3C4D"), QStringLiteral("folder-0123456789abcdef")}) {
+            assert(store.pathFor(id) == directory + QLatin1Char('/') + id + QStringLiteral(".json"));
+        }
+        assert(store.pathFor(QStringLiteral("uuid:1234-ABCD/odd:name"))
+               == directory + QStringLiteral("/uuid_1234-ABCD_odd_name.json"));
+        std::cout << "case 7 (UUID-keyed files keep their names) OK\n";
+    }
+
+    {
+        // Sticks keyed by label and capacity: labels that differ only in
+        // case, or in a character the old names flattened to '_', keep
+        // their staged edits apart, on a case-insensitive file system too.
+        for (const auto &[one, two] : {std::pair{QStringLiteral("Main-32000"), QStringLiteral("MAIN-32000")},
+                                       std::pair{QStringLiteral("A B-32000"), QStringLiteral("A_B-32000")}}) {
+            assert(store.pathFor(one).toLower() != store.pathFor(two).toLower());
+            StagedEdits a = batch(mount);
+            a.libraryId = one;
+            StagedEdits b = batch(mount);
+            b.libraryId = two;
+            b.requests.resize(1);
+            assert(store.write(a, mount));
+            assert(store.write(b, mount));
+            assert(store.read(one, mount)->requests.size() == a.requests.size());
+            assert(store.read(two, mount)->requests.size() == 1);
+            a.requests.clear();
+            assert(store.write(a, mount));
+            assert(!store.read(one, mount).has_value());
+            assert(store.read(two, mount).has_value());
+            store.remove(two);
+        }
+        std::cout << "case 8 (label-keyed sticks keep their staged edits apart) OK\n";
+    }
+
+    {
+        // Kept by an older build under the old name: offered, and moved to
+        // the new name.
+        const QString old = keptUnder(QStringLiteral("A B-32000"), QStringLiteral("A_B-32000.json"));
+        const auto read = store.read(QStringLiteral("A B-32000"), mount);
+        assert(read.has_value() && read->libraryId == QStringLiteral("A B-32000"));
+        assert(QFile::exists(store.pathFor(QStringLiteral("A B-32000"))));
+        assert(!QFile::exists(old));
+        assert(store.read(QStringLiteral("A B-32000"), mount).has_value());
+        store.remove(QStringLiteral("A B-32000"));
+        assert(!store.read(QStringLiteral("A B-32000"), mount).has_value());
+        std::cout << "case 9 (an old-named file is taken over) OK\n";
+    }
+
+    {
+        // Another stick's under the old name this one's would have had:
+        // never offered, never moved, never removed. The second is what a
+        // case-insensitive file system shows a stick labelled "MAIN" when
+        // only "Main" has edits kept.
+        const QString foreign = keptUnder(QStringLiteral("A_B-32000"), QStringLiteral("A_B-32000.json"));
+        const QString cased = keptUnder(QStringLiteral("Main-32000"), QStringLiteral("MAIN-32000.json"));
+        const QByteArray before = [&] {
+            QFile f(foreign);
+            assert(f.open(QIODevice::ReadOnly));
+            return f.readAll();
+        }();
+        assert(!store.read(QStringLiteral("A B-32000"), mount).has_value());
+        assert(!store.read(QStringLiteral("MAIN-32000"), mount).has_value());
+        store.remove(QStringLiteral("A B-32000"));
+        store.remove(QStringLiteral("MAIN-32000"));
+        assert(QFile::exists(foreign) && QFile::exists(cased));
+        QFile after(foreign);
+        assert(after.open(QIODevice::ReadOnly) && after.readAll() == before);
+        std::cout << "case 10 (another stick's old-named file is left alone) OK\n";
+
+    {
+        // An empty old-named file (an older file that could not be removed
+        // is emptied) is absent: not offered, not moved.
+        const QString old = directory + QStringLiteral("/A_B-32000.json");
+        QFile::remove(store.pathFor(QStringLiteral("A B-32000")));
+        QFile empty(old);
+        assert(empty.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        empty.close();
+        assert(!store.read(QStringLiteral("A B-32000"), mount).has_value());
+        assert(QFile::exists(old));
+        assert(!QFile::exists(store.pathFor(QStringLiteral("A B-32000"))));
+        QFile::remove(old);
+        std::cout << "case 10b (an empty old-named file is absent) OK\n";
+    }
     }
 
     fs::remove_all(scratch);

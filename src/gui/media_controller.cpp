@@ -34,7 +34,7 @@
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "gui/local_file_url.hpp"
-#include "infrastructure/hashing/sha256.hpp"
+#include "application/library_file_name.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/media/stick_root_scan.hpp"
@@ -778,12 +778,10 @@ void MediaController::detect()
 std::string MediaController::folderLibraryId(const std::string &canonicalPath)
 {
     // Hashed rather than sanitized: the id becomes a lock-cookie filename
-    // (see StickIdentity::sanitizeForFileName) and a full path is both too
+    // (see application::libraryFileStem) and a full path is both too
     // long for that and lossy once the separators are stripped -- two
-    // different folders could sanitize to the same name. 16 hex digits of
-    // SHA-256 is far more than enough to keep a person's folders apart.
-    const std::string hex = infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(canonicalPath));
-    return "folder-" + hex.substr(0, 16);
+    // different folders could sanitize to the same name.
+    return "folder-" + application::shortSha256Hex(canonicalPath);
 }
 
 QString MediaController::openFolder(const QString &path)
