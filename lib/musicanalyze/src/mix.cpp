@@ -233,11 +233,6 @@ StepMask awayFromTheKicks(int lastStep)
     return away;
 }
 
-constexpr StepMask EveryStep = [] {
-    StepMask all{};
-    all.fill(true);
-    return all;
-}();
 
 // Whether swing leaves out the step before each beat, the beat and the
 // one after, where a kick's click sits in the upper bands: every four on

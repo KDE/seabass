@@ -61,7 +61,24 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(src/grid.cpp src/mix.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 
+# The library compiles without a warning under -Wall -Wextra; keep it so.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(musicanalyze PRIVATE -Wall -Wextra)
+endif()
+
 get_directory_property(_musicanalyze_has_parent PARENT_DIRECTORY)
+
+# A small program that analyzes a WAV file (or a made-up track with
+# --demo) and prints tempo, key and beats. Off unless asked for.
+option(MUSICANALYZE_EXAMPLES "Build musicanalyze's example program" OFF)
+if(MUSICANALYZE_EXAMPLES)
+    add_executable(musicanalyze_example examples/analyze_wav.cpp)
+    target_link_libraries(musicanalyze_example PRIVATE musicanalyze)
+    set_target_properties(musicanalyze_example PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(musicanalyze_example PRIVATE -Wall -Wextra)
+    endif()
+endif()
 
 # The library's own test: built where this is the project being built,
 # and where a project that carries the library asks for it. Such a project

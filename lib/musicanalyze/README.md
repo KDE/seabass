@@ -97,6 +97,38 @@ minute of music on top. Four minutes: 62 MB. An hour: 308 MB. Two hours:
 track in one piece, the samples themselves come on top of that, 10 MB a
 minute at 44.1 kHz.
 
+## Example program
+
+`examples/analyze_wav.cpp` reads a WAV file (16-bit or 32-bit float PCM,
+plain or WAVE_FORMAT_EXTENSIBLE),
+calls `analyze()` and prints the tempo, the key and the first beats.
+Decoding other formats is the caller's, so it is the part to swap for a
+decoder of your own. Off by default:
+
+```sh
+cmake -S . -B build -DMUSICANALYZE_EXAMPLES=ON && cmake --build build
+build/musicanalyze_example track.wav
+build/musicanalyze_example --demo     # a made-up track at 128 BPM
+```
+
+## Units, threads and ownership
+
+Sample rates are in Hz, the times in a result in milliseconds from the
+first sample, tempo in beats per minute; the mixing measures give their
+lengths in seconds (see mix.hpp). The functions that take a whole track
+(`analyze()` and the `...FromSamples()` family) keep no shared state and
+may be called from several threads at once. An analyzer or meter object
+is used from one thread at a time; the pieces fed to it are copied from,
+not kept. Everything the library returns is a plain value owned by the
+caller. Only what is in `include/musicanalyze/` is public; `src/` is not.
+
+## Documentation
+
+Every public declaration carries a doxygen comment, and
+`include/musicanalyze/mainpage.dox` is the front page: run `doxygen` with
+`INPUT = include/musicanalyze` (or `INPUT = include` and `RECURSIVE = YES`)
+to read it as pages.
+
 ## Building it into a project
 
 Any of:
@@ -107,8 +139,12 @@ Any of:
 - Build and install it on its own (`cmake -S . -B build && cmake --build
   build && cmake --install build`), then `find_package(musicanalyze)`.
 
-It is a static library for now. It compiles as strict C++20 whatever the
-project around it uses.
+Standalone it needs CMake 3.16, a C++20 compiler and nothing else (no Qt,
+no ECM); `-DMUSICANALYZE_TESTS=OFF` skips the two tests. Inside Seabass
+it is built by the top-level `CMakeLists.txt` and linked into
+`seabass_core`; Seabass is its first user and reference, and the library
+does not depend on it. It is a static library for now. It compiles as
+strict C++20 whatever the project around it uses.
 
 ## Versions and revisions
 
