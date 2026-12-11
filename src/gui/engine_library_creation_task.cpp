@@ -24,6 +24,7 @@
 #include "infrastructure/local/rekordbox_analysis_source.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
@@ -178,6 +179,10 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         // the new library so a player does not offer to import it all
         // over again on first insert (issue #42).
         const auto rekordbox = infrastructure::engine::readRekordboxImportState({}, rekordboxPath.toStdString());
+        // The source's own playlist tree, by id and parent id: the new
+        // library's tree is built from these nodes, never from the joined
+        // paths in the tracks' memberships (#326).
+        const auto playlistTree = infrastructure::rekordbox::rekordboxPlaylistTree(rekordboxPath.toStdString());
         // Engine counts cues in the file's own samples. The creator reads
         // an MP3's rate from its header; any other file's comes from the
         // stick's metadata cache, probed once and cached when it is not
@@ -209,7 +214,7 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
                 engineLibraryPath, tracks, schemaFromInt(schemaGeneration), progress, cancel,
                 rekordbox.hasRekordboxLibrary ? std::optional<std::uint64_t>(rekordbox.librarySequence)
                                               : std::nullopt,
-                [&rates](const std::string &file) { return rates.rateOf(file); }, step);
+                [&rates](const std::string &file) { return rates.rateOf(file); }, step, playlistTree);
         } catch (...) {
             // What was probed before it ended is still true.
             rates.save();
@@ -225,6 +230,9 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         result.importNotRecorded = rekordbox.hasRekordboxLibrary && !creation.rekordboxImportRecorded;
         result.memoryCuesDroppedByLeadInShift = creation.memoryCuesDroppedByLeadInShift;
         result.loopsDroppedByLeadInShift = creation.loopsDroppedByLeadInShift;
+        for (const std::string &name : creation.playlistsNotCreated) {
+            result.playlistsNotCreated << QString::fromStdString(name);
+        }
         if (!creation.errorMessage.empty()) {
             result.errorMessage = QString::fromStdString(creation.errorMessage);
         }

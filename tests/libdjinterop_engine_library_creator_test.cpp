@@ -246,13 +246,22 @@ int main()
         Track third = makeTrack("r3", "Middle", "Artist Three", pathToUtf8(root / "song3.mp3"));
         // Deliberately out of order in the input, and in two playlists
         // that share one folder, so both the ordering and the folder
-        // reuse are actually exercised.
-        first.playlists = {{"Techno/Peak Time", 0}};
-        third.playlists = {{"Techno/Peak Time", 1}};
-        second.playlists = {{"Techno/Peak Time", 2}, {"Techno/Warm Up", 0}};
+        // reuse are actually exercised. Memberships name their playlist
+        // by its id in the source tree, not by its spelled path.
+        first.playlists = {{"Techno/Peak Time", 0, 2}};
+        third.playlists = {{"Techno/Peak Time", 1, 2}};
+        second.playlists = {{"Techno/Peak Time", 2, 2}, {"Techno/Warm Up", 0, 3}};
         std::vector<Track> tracks = {second, third, first};
+        const std::vector<seabass::domain::PlaylistInfo> tree = {
+            {"Techno", true, 1, 0, "Techno"},
+            {"Techno/Peak Time", false, 2, 1, "Peak Time"},
+            {"Techno/Warm Up", false, 3, 1, "Warm Up"},
+        };
 
-        auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2);
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2,
+                                                   seabass::application::NullProgressReporter::instance(),
+                                                   seabass::application::CancellationToken::none(), std::nullopt, {}, {},
+                                                   tree);
         assert(result.errorMessage.empty());
         assert(result.tracksCreated == 3);
         // Two playlists plus the "Techno" folder they share.
@@ -280,6 +289,83 @@ int main()
         assert(peakTime[2] == "Closer");
         assert(warmUpHasCloser);
         std::cout << "case 5 (playlists, their folders and their order) OK\n";
+    }
+
+    // Case 6 (issue #326): the new library's tree is built from the source
+    // tree's nodes (ids and parents), never from joined path strings, and
+    // whatever cannot be created is counted and named in the result.
+    {
+        fs::path path = root / "Engine Library shapes";
+        Track twin1 = makeTrack("s1", "Twin One", "Artist", pathToUtf8(root / "song1.mp3"));
+        Track twin2 = makeTrack("s2", "Twin Two", "Artist", pathToUtf8(root / "song2.mp3"));
+        Track slash = makeTrack("s3", "Slashy", "Artist", pathToUtf8(root / "song3.mp3"));
+        Track semi = makeTrack("s4", "Semicolon", "Artist", pathToUtf8(root / "song4.mp3"));
+        Track child = makeTrack("s5", "Child", "Artist", pathToUtf8(root / "song5.mp3"));
+        twin1.playlists = {{"Twin", 0, 10}};
+        twin2.playlists = {{"Twin", 0, 11}};            // same path as id 10, another playlist
+        slash.playlists = {{"A/B", 0, 20}};              // a "/" inside the name
+        semi.playlists = {{"Bad;Name", 0, 30}};          // a ";" inside the name
+        child.playlists = {{"No;Folder/Child", 0, 41}};  // under a folder that cannot be created
+        const std::vector<seabass::domain::PlaylistInfo> tree = {
+            {"Twin", false, 10, 0, "Twin"},
+            {"Twin", false, 11, 0, "Twin"},
+            {"A/B", false, 20, 0, "A/B"},
+            {"Bad;Name", false, 30, 0, "Bad;Name"},
+            {"No;Folder", true, 40, 0, "No;Folder"},
+            {"No;Folder/Child", false, 41, 40, "Child"},
+        };
+        std::vector<Track> tracks = {twin1, twin2, slash, semi, child};
+
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2,
+                                                   seabass::application::NullProgressReporter::instance(),
+                                                   seabass::application::CancellationToken::none(), std::nullopt, {}, {},
+                                                   tree);
+        assert(result.errorMessage.empty());
+        assert(result.tracksCreated == 5);
+        // Created: the first "Twin" and "A/B". Engine allows only one
+        // sibling of a given name, so the second "Twin" cannot be created;
+        // Engine refuses a ";" in a title, so "Bad;Name" and the "No;Folder"
+        // folder cannot either, and with the folder gone its child has no
+        // place to go.
+        assert(result.playlistsCreated == 2);
+        assert(result.playlistsNotCreated.size() == 4);
+        assert(result.playlistsNotCreated[0] == "Twin" && "the uncreatable twin is named, not merged");
+        assert(result.playlistsNotCreated[1] == "Bad;Name");
+        assert(result.playlistsNotCreated[2] == "No;Folder");
+        assert(result.playlistsNotCreated[3] == "No;Folder/Child" && "the child is named, not moved to the top");
+
+        sqlite3 *db = nullptr;
+        const std::string dbPath = pathToUtf8(path / "Database2" / "m.db");
+        assert(sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        const auto countOf = [db](const std::string &sql) {
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(stmt) == SQLITE_ROW);
+            const int value = sqlite3_column_int(stmt, 0);
+            sqlite3_finalize(stmt);
+            return value;
+        };
+        // A "/" in a name is part of the name: one root playlist titled
+        // "A/B", not a folder "A" with a child "B".
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'A/B' AND parentListId = 0;") == 1);
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'A';") == 0);
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'B';") == 0);
+        // Its track landed in it.
+        assert(countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title = "
+                       "'A/B' AND parentListId = 0);")
+               == 1);
+        // Twin paths: one Engine playlist, holding only the first twin's
+        // track -- the second was reported, not merged in.
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Twin' AND parentListId = 0;") == 1);
+        assert(countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title = "
+                       "'Twin' AND parentListId = 0);")
+               == 1);
+        // A ";" in a name: no such playlist, and it is in the result.
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Bad;Name';") == 0);
+        // The child of an uncreatable folder did not land at the top level.
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Child';") == 0);
+        sqlite3_close(db);
+        std::cout << "case 6 (the tree is built from ids and parents; uncreatable nodes are named) OK\n";
     }
 
     // The player is asked to do the analysis itself. This project has no
@@ -470,12 +556,17 @@ int main()
         fs::create_directories(cancelledPath.parent_path());
         Track first = makeTrack("r1", "Song One", "Artist One", pathToUtf8(root / "song1.mp3"));
         Track second = makeTrack("r2", "Song Two", "Artist Two", pathToUtf8(root / "song2.mp3"), 140.0, "Gbm", 200.0);
-        first.playlists = {{"Set/Opening", 0}};
-        second.playlists = {{"Set/Opening", 1}};
+        first.playlists = {{"Set/Opening", 0, 7}};
+        second.playlists = {{"Set/Opening", 1, 7}};
+        const std::vector<seabass::domain::PlaylistInfo> tree = {
+            {"Set", true, 6, 0, "Set"},
+            {"Set/Opening", false, 7, 6, "Opening"},
+        };
         seabass::application::CancellationToken cancel;
         CancelAtPlaylists reporter(cancel);
-        auto result = EngineLibraryCreator::create(pathToUtf8(cancelledPath), {first, second}, EngineSchemaGeneration::V2,
-                                                   reporter, cancel);
+        auto result = EngineLibraryCreator::create(pathToUtf8(cancelledPath), {first, second},
+                                                   EngineSchemaGeneration::V2, reporter, cancel, std::nullopt, {}, {},
+                                                   tree);
         assert(reporter.sawPlaylistPass && "the cancel really landed in the playlist pass");
         assert(result.tracksCreated == 2 && "every track was built before it");
         assert(result.cancelled && "a cancel during the playlists is still a cancel");

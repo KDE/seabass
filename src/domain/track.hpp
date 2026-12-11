@@ -109,6 +109,29 @@ struct PlaylistMembership
     std::uint32_t playlistId = 0;
 };
 
+// One node of a source library's playlist tree, as a reader gives it:
+// what Track::playlists cannot say (folders, empty playlists, and which
+// of two same-named playlists a membership means).
+//
+// The id and parentId are the node's identity: a spelled path is an
+// ambiguous identifier (two nodes can share one, and a name can itself
+// contain a "/"), the ids are not. Anything that rebuilds a tree copies
+// from these fields, never from the joined path.
+struct PlaylistInfo
+{
+    std::string path;  // "Folder/List", spelled for display only
+    bool folder = false;
+    std::uint32_t id = 0;
+    std::uint32_t parentId = 0;  // 0 at the top level, as export.pdb has it
+    std::string name;            // the node's own name, not the joined path
+    // The titles of the node and of every folder above it, top level
+    // first, when the reader knows them: `path` is them joined with "/",
+    // but a title may itself hold a "/", so `path` cannot be cut back into
+    // them (#327). Empty: not known, the path is cut at its slashes. A
+    // stopgap for #324's playlist path type, as EnginePlaylistInfo::titles.
+    std::vector<std::string> titles;
+};
+
 // One format's row for a file: which format wrote it, and its row id
 // there. Not "which library" -- see Track::catalogRows.
 struct CatalogRowRef

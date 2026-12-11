@@ -185,6 +185,14 @@ void EngineLibraryCreatorController::onCreateFinished()
         if (!leftOut.empty()) {
             detailLines << QString::fromStdString(leftOut) + QStringLiteral(".");
         }
+        if (!result.playlistsNotCreated.isEmpty()) {
+            // Named, not dropped quietly (#326): Engine cannot hold every
+            // name a rekordbox playlist can have.
+            detailLines << QStringLiteral("%1 could not be created in the new library: %2.")
+                               .arg(result.playlistsNotCreated.size() == 1 ? QStringLiteral("One playlist")
+                                                                            : QStringLiteral("Some playlists"))
+                               .arg(result.playlistsNotCreated.join(QStringLiteral(", ")));
+        }
         if (!result.analysisWarning.isEmpty()) {
             detailLines << result.analysisWarning;
         }

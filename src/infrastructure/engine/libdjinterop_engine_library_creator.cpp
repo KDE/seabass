@@ -21,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <span>
 #include <string>
@@ -172,15 +173,27 @@ struct PlaylistMember
     djinterop::track track;
 };
 
-using PlaylistMembers = std::map<std::string, std::vector<PlaylistMember>>;
+// Keyed by the source playlist's own id (PlaylistMembership::playlistId),
+// never by a spelled path: two source playlists can share one path, and
+// only the id says which of them a membership means.
+using PlaylistMembers = std::map<std::uint32_t, std::vector<PlaylistMember>>;
 
-// Rebuilds the source's playlists, folders and all.
+// Rebuilds the source's playlist tree in the new library, from the source
+// tree's own nodes (ids and parents) rather than from joined path strings:
+// a path is an ambiguous identifier -- two nodes can share one, and a "/"
+// inside a name is part of the name, not a folder chain -- while the id
+// and parentId are not.
 //
-// A membership's name is a full path ("Techno/Peak Time"), so each
-// segment but the last is a folder. Engine models both with the same
-// Playlist table, which is why a folder here is simply a playlist with
-// children -- created once and reused, so two playlists under the same
-// folder share it rather than producing two folders of the same name.
+// Each node is created once, keyed by its source id, under the Engine
+// playlist made for its parent node; names are copied as they are, where
+// Engine allows them. Engine models folders and playlists with the same
+// Playlist table, so a folder is simply a playlist with children.
+//
+// Whatever cannot be created -- a name Engine refuses (a ";" in it), a
+// second sibling of the same name, a node whose parent could not be
+// created and so has no place to go -- is not created, not moved to the
+// top level, and is spelled into result.playlistsNotCreated: no silent
+// drop. The tracks themselves are already in and playable regardless.
 //
 // Order matters to a DJ: a playlist is not a set. Tracks go in by the
 // position the source recorded, and anything the reader could not place
@@ -188,56 +201,107 @@ using PlaylistMembers = std::map<std::string, std::vector<PlaylistMember>>;
 // dropped or silently sorted somewhere arbitrary.
 //
 // Returns how many playlists were created, folders included.
-int createPlaylists(djinterop::database &db, const PlaylistMembers &members,
-                     application::ProgressReporter &reporter, const application::CancellationToken &cancel)
+int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistInfo> &tree,
+                    const PlaylistMembers &members, application::ProgressReporter &reporter,
+                    const application::CancellationToken &cancel, EngineLibraryCreationResult &result)
 {
-    if (members.empty()) {
+    if (tree.empty() && members.empty()) {
         return 0;
     }
-    reporter.start("Creating playlists", members.size());
+    reporter.start("Creating playlists", tree.size() + members.size());
 
-    std::map<std::string, djinterop::playlist> byPath;
-    int created = 0;
-    size_t done = 0;
+    std::map<std::uint32_t, const domain::PlaylistInfo *> nodeById;
+    for (const domain::PlaylistInfo &node : tree) {
+        nodeById.emplace(node.id, &node);
+    }
 
-    // Creates the playlist at `path`, and every folder above it, once.
-    const std::function<std::optional<djinterop::playlist>(const std::string &)> ensure =
-        [&](const std::string &path) -> std::optional<djinterop::playlist> {
-        if (auto existing = byPath.find(path); existing != byPath.end()) {
-            return existing->second;
+    // The node's spelled path, for the report only -- never used to build
+    // anything. Walks the parents like the reader's own playlistPath.
+    const std::function<std::string(std::uint32_t)> spelled = [&](std::uint32_t id) {
+        std::vector<std::string> parts;
+        std::uint32_t current = id;
+        for (int guard = 0; current != 0 && guard < 64; ++guard) {
+            const auto it = nodeById.find(current);
+            if (it == nodeById.end()) {
+                break;
+            }
+            parts.push_back(it->second->name);
+            current = it->second->parentId;
         }
-        const size_t cut = path.rfind('/');
-        const std::string leaf = cut == std::string::npos ? path : path.substr(cut + 1);
-        if (leaf.empty()) {
+        std::reverse(parts.begin(), parts.end());
+        std::string path;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (i != 0) {
+                path += "/";
+            }
+            path += parts[i];
+        }
+        return path;
+    };
+
+    std::map<std::uint32_t, djinterop::playlist> made;    // source id -> Engine playlist
+    std::map<std::uint32_t, std::string> refused;         // source id -> spelled path
+    std::set<std::uint32_t> visiting;                     // guards a parent cycle
+
+    // Creates the node `id`, and every ancestor above it, once.
+    const std::function<std::optional<djinterop::playlist>(std::uint32_t)> ensure =
+        [&](std::uint32_t id) -> std::optional<djinterop::playlist> {
+        if (const auto it = made.find(id); it != made.end()) {
+            return it->second;
+        }
+        if (refused.count(id) != 0 || !visiting.insert(id).second) {
             return std::nullopt;
         }
+        const auto refuse = [&]() -> std::optional<djinterop::playlist> {
+            visiting.erase(id);
+            refused.emplace(id, spelled(id));
+            return std::nullopt;
+        };
+        const auto nodeIt = nodeById.find(id);
+        if (nodeIt == nodeById.end()) {
+            return refuse();
+        }
+        const domain::PlaylistInfo &node = *nodeIt->second;
         try {
-            djinterop::playlist playlist = cut == std::string::npos
-                                                ? db.create_root_playlist(leaf)
-                                                : [&]() -> djinterop::playlist {
-                auto parent = ensure(path.substr(0, cut));
+            std::optional<djinterop::playlist> playlist;
+            if (node.parentId == 0) {
+                playlist = db.create_root_playlist(node.name);
+            } else {
+                auto parent = ensure(node.parentId);
                 if (!parent) {
-                    return db.create_root_playlist(leaf);
+                    // The parent could not be created, so this node has no
+                    // place to go: not created, and not silently moved to
+                    // the top level either.
+                    return refuse();
                 }
-                return parent->create_sub_playlist(leaf);
-            }();
-            ++created;
-            byPath.insert({path, playlist});
+                playlist = parent->create_sub_playlist(node.name);
+            }
+            visiting.erase(id);
+            made.emplace(id, *playlist);
             return playlist;
         } catch (const std::exception &) {
-            // A name Engine will not take (a duplicate, or characters it
-            // rejects) costs that one playlist, not the whole library:
-            // the tracks themselves are already in and playable.
-            return std::nullopt;
+            // A name Engine will not take (a ";" in it, an empty name), or
+            // a sibling that already has this name, costs that one node,
+            // not the whole library.
+            return refuse();
         }
     };
 
-    for (const auto &[path, entries] : members) {
+    size_t done = 0;
+    for (const domain::PlaylistInfo &node : tree) {
         if (cancel.cancelled()) {
             break;
         }
-        auto playlist = ensure(path);
-        if (playlist) {
+        ensure(node.id);
+        reporter.tick(++done);
+    }
+
+    for (const auto &[id, entries] : members) {
+        if (cancel.cancelled()) {
+            break;
+        }
+        const auto playlist = made.find(id);
+        if (playlist != made.end()) {
             std::vector<PlaylistMember> ordered = entries;
             std::stable_sort(ordered.begin(), ordered.end(), [](const PlaylistMember &a, const PlaylistMember &b) {
                 const bool aPlaced = a.position >= 0;
@@ -249,16 +313,22 @@ int createPlaylists(djinterop::database &db, const PlaylistMembers &members,
             });
             for (const PlaylistMember &member : ordered) {
                 try {
-                    playlist->add_track_back(member.track);
+                    playlist->second.add_track_back(member.track);
                 } catch (const std::exception &) {
-                    // Same reasoning: one missing entry, not a failed build.
+                    // One missing entry, not a failed build.
                 }
             }
         }
+        // A membership whose playlist was not created is covered by
+        // playlistsNotCreated; its track stays in the library itself.
         reporter.tick(++done);
     }
     reporter.finish();
-    return created;
+
+    for (const auto &[id, path] : refused) {
+        result.playlistsNotCreated.push_back(path);
+    }
+    return static_cast<int>(made.size());
 }
 
 // Where libdjinterop put the database: the 1.x generation keeps m.db at
@@ -698,7 +768,8 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                                                            const application::CancellationToken &cancel,
                                                            std::optional<std::uint64_t> rekordboxLibrarySequence,
                                                            const SampleRateSource &sampleRateSource,
-                                                           const ScratchLibraryStep &beforeCopy)
+                                                           const ScratchLibraryStep &beforeCopy,
+                                                           const std::vector<domain::PlaylistInfo> &playlistTree)
 {
     EngineLibraryCreationResult result;
     result.tracksTotal = static_cast<int>(tracks.size());
@@ -853,15 +924,15 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                     }
                 }
                 for (const domain::PlaylistMembership &membership : track.playlists) {
-                    if (!membership.name.empty()) {
-                        playlistMembers[membership.name].push_back({membership.position, created});
+                    if (membership.playlistId != 0) {
+                        playlistMembers[membership.playlistId].push_back({membership.position, created});
                     }
                 }
                 reporter.tick(++processed);
             }
             reporter.finish();
 
-            result.playlistsCreated = createPlaylists(db, playlistMembers, reporter, cancel);
+            result.playlistsCreated = createPlaylists(db, playlistTree, playlistMembers, reporter, cancel, result);
             // Cancelling during the playlist pass is still cancelling.
             // createPlaylists() stops on the flag and returns what it
             // managed, but nothing here looked -- so the library went on

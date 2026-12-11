@@ -32,6 +32,11 @@ struct EngineLibraryCreationTaskResult
     // EngineLibraryCreationResult): said, not lost quietly.
     int memoryCuesDroppedByLeadInShift = 0;
     int loopsDroppedByLeadInShift = 0;
+    // Source playlists/folders the new library could not hold (Engine
+    // refuses a ";" in a name, allows one sibling of a name, and a node
+    // whose parent failed has no place to go), spelled by their paths
+    // (#326): said, not dropped quietly.
+    QStringList playlistsNotCreated;
     // With "Copy beat grids/waveforms from rekordbox to Engine" on in
     // Preferences: what the copy of rekordbox's analysis did, in the
     // sentence the syncs say (analysisSummaryNote()); empty when the

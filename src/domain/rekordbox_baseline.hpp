@@ -152,21 +152,6 @@ struct RekordboxBaseline
     const BaselinePlaylist *findPlaylistByPath(const std::string &path) const;
 };
 
-// One export.pdb playlist tree row, as a reader gives it: what
-// Track::playlists cannot say (folders, ids, empty playlists).
-struct PlaylistInfo
-{
-    std::string path;  // "Folder/List"
-    bool folder = false;
-    std::uint32_t id = 0;
-    // The titles of the node and of every folder above it, top level
-    // first, when the reader knows them: `path` is them joined with "/",
-    // but a title may itself hold a "/", so `path` cannot be cut back into
-    // them (#327). Empty: not known, the path is cut at its slashes. A
-    // stopgap for #324's playlist path type, as EnginePlaylistInfo::titles.
-    std::vector<std::string> titles;
-};
-
 // What baselineFrom could not place, so a caller can say so rather than
 // record a baseline that silently lacks it.
 struct BaselineGaps

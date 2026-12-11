@@ -940,7 +940,8 @@ std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pione
     std::vector<domain::PlaylistInfo> out;
     out.reserve(tree.size());
     for (const auto &[id, info] : tree) {
-        out.push_back(domain::PlaylistInfo{playlistPath(id, tree), info.isFolder, id, playlistTitles(id, tree)});
+        out.push_back(domain::PlaylistInfo{playlistPath(id, tree), info.isFolder, id, info.parentId, info.name,
+                                           playlistTitles(id, tree)});
     }
     std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) { return a.id < b.id; });
     return out;

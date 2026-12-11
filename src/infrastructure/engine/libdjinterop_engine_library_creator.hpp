@@ -43,6 +43,12 @@ struct EngineLibraryCreationResult
     int memoryCuesDroppedByLeadInShift = 0;
     int loopsDroppedByLeadInShift = 0;
     int playlistsCreated = 0;  // folders included; they are playlists too
+    // Source playlists and folders that could NOT be created in the new
+    // library, spelled by their paths: Engine refuses a ";" in a name and
+    // allows only one sibling of a given name, and a node whose parent
+    // could not be created has no place to go. Counted and named here,
+    // never dropped or silently moved to the top level (#326).
+    std::vector<std::string> playlistsNotCreated;
     int artworkCopied = 0;     // tracks that ended up with a cover
     int tracksLeftForDeviceAnalysis = 0;  // tracks the player is asked to analyse itself
     int tracksTotal = 0;       // what was asked for, created or not
@@ -74,8 +80,9 @@ struct EngineLibraryCreationResult
 // always true, but a reasonable approximation absent a real per-beat
 // grid read from rekordbox's own analysis data, which this project
 // doesn't parse yet despite the underlying Kaitai spec already defining
-// that section), and the source's playlists, rebuilt with their folder
-// structure and each track at the position the source recorded.
+// that section), and the source's playlists, rebuilt from the source
+// tree's own nodes (see the playlistTree parameter) with each track at
+// the position the source recorded.
 //
 // Cover art comes across too, written the way Engine stores it rather
 // than through libdjinterop, whose album_art API is unfinished (its
@@ -170,7 +177,20 @@ public:
                                                    application::CancellationToken::none(),
                                                std::optional<std::uint64_t> rekordboxLibrarySequence = std::nullopt,
                                                const SampleRateSource &sampleRateSource = {},
-                                               const ScratchLibraryStep &beforeCopy = {});
+                                               const ScratchLibraryStep &beforeCopy = {},
+                                               // The source's own playlist tree, one node per
+                                               // playlist/folder with its id, parent id and leaf
+                                               // name (rekordboxPlaylistTree). The new library's
+                                               // tree is built from these nodes, never from the
+                                               // joined paths in PlaylistMembership::name: two
+                                               // source playlists can share a path, and a "/" in
+                                               // a name is part of the name, not a folder chain.
+                                               // Memberships are placed by their playlistId
+                                               // against these nodes; one whose id is not a
+                                               // node of the tree is not placed. Nodes that
+                                               // cannot be created are named in
+                                               // EngineLibraryCreationResult::playlistsNotCreated.
+                                               const std::vector<domain::PlaylistInfo> &playlistTree = {});
 };
 
 }  // namespace seabass::infrastructure::engine
