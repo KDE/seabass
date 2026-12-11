@@ -283,6 +283,15 @@ void UpdateChecker::checkIfDue()
     checkNow();
 }
 
+void UpdateChecker::dismissUpdateBanner()
+{
+    if (m_updateBannerDismissed) {
+        return;
+    }
+    m_updateBannerDismissed = true;
+    Q_EMIT updateBannerDismissedChanged();
+}
+
 void UpdateChecker::checkNow()
 {
     if (m_state == QLatin1String("checking")) {
@@ -371,6 +380,13 @@ void UpdateChecker::applyFeed(const QByteArray &body)
 
     m_releases = releases;
     m_haveFeed = true;
+    // A new check result arrived, so a dismissed banner is shown again:
+    // the dismissal lasts until the next check, whichever of the three
+    // (checkNow, the daily timer, the start) produced this one.
+    if (m_updateBannerDismissed) {
+        m_updateBannerDismissed = false;
+        Q_EMIT updateBannerDismissedChanged();
+    }
     decide();
 }
 
