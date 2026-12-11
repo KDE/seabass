@@ -1526,6 +1526,35 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::
     return filed;
 }
 
+std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
+                                const std::string &toPath)
+{
+    const auto toParts = splitPlaylistPath(toPath);
+    if (toParts.back().find(';') != std::string::npos) {
+        return "does not take a ';' in a playlist name";
+    }
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    if (tree.at(fromPath).size() != 1) {
+        return {};
+    }
+    const std::int64_t subject = tree.at(fromPath).front();
+    // The same walk renameEnginePlaylist makes: each child's new spelling
+    // may not already belong to a playlist outside the renamed one.
+    for (const auto &[id, spelled] : tree.spelled) {
+        if (id == subject || !tree.within(id, subject)) {
+            continue;
+        }
+        const std::string respelled = toPath + spelled.substr(fromPath.size());
+        for (const std::int64_t other : tree.at(respelled)) {
+            if (!tree.within(other, subject)) {
+                return "would then have two playlists named \"" + respelled + "\"; rename or move the other one first";
+            }
+        }
+    }
+    return {};
+}
+
 int reassignEnginePlaylistEntries(const std::string &engineLibraryPath, std::int64_t doomedTrackId,
                                   std::int64_t survivorTrackId)
 {

@@ -340,6 +340,16 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 // alone instead. 0 for a library with no Smartlist table.
 int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::string &playlistPath);
 
+// What renameEnginePlaylist(fromPath, toPath) would refuse that a caller can
+// know before writing anything: a title Engine cannot store, or a child of
+// the renamed playlist whose new spelling would already belong to a playlist
+// outside it (a nested name clash). Empty when it would not refuse for those
+// reasons, else a plain reason that follows "Engine DJ" in a sentence ("would
+// then have two playlists named ..."). A path that spells no single playlist
+// is left to the caller's own counts: empty.
+std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
+                                const std::string &toPath);
+
 // Puts the track into the playlist at playlistPath right after the entry
 // for afterTrackId. With no anchor, or an anchor that is not in the list
 // (the plan's rule: a writer appends when its anchor is missing), it goes

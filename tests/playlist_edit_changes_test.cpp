@@ -1648,15 +1648,19 @@ int main(int argc, char **argv)
                    "same path: renamed in OneLibrary and Engine");
         }
 
-        // A throw while writing Engine, after rekordbox and OneLibrary were
-        // written: Engine's "W23" holds "Kid", and a top-level playlist
-        // titled "V23/Kid" makes the child's new spelling name two.
+        // A nested name clash in Engine, found before anything is written:
+        // Engine's "W23" holds "Kid", and a top-level playlist titled
+        // "V23/Kid" makes the child's new spelling name two. The save says
+        // so in plain words and rekordbox and OneLibrary are not renamed.
         {
             everywhere("W23");
             infrastructure::engine::createEnginePlaylist(enginePath, "W23/Kid");
             djinterop::engine::load_database(enginePath).create_root_playlist("V23/Kid");
             const SaveLoopResult result = saveRename("W23", "V23");
-            expect(!result.error.isEmpty(), "write-time throw: the save reports a failure");
+            expect(!result.error.isEmpty() && result.error.contains(QStringLiteral("\"W23\" is not renamed: Engine DJ would "
+                                                                                  "then have two playlists named "
+                                                                                  "\"V23/Kid\"")),
+                   "write-time throw: the save says why, before writing (got \"" + result.error.toStdString() + "\")");
             expect(having("W23") == all, "write-time throw: all three keep the old name, it is in "
                                              + having("W23").join(QStringLiteral(", ")).toStdString());
             expect(having("V23").isEmpty(), "write-time throw: the new name nowhere");
@@ -1671,9 +1675,41 @@ int main(int argc, char **argv)
             expect(result.error.isEmpty() && result.appliedIds.size() == 1, "ordinary rename: the save goes through");
             expect(having("G23 New") == all && having("G23").isEmpty(), "ordinary rename: renamed in all three");
         }
+        // A title Engine cannot store is said by the check, not thrown by the write.
+        expect(infrastructure::engine::engineRenameRefusal(enginePath, "G23 New", "G23 New;x")
+                   == "does not take a ';' in a playlist name",
+               "unwritable title: the check names it");
         assert(ok && "case 23: see above");
     }
-    std::cout << "case 23 (a rename one library refuses is made nowhere; a write-time throw is taken back) OK\n";
+    std::cout << "case 23 (a rename one library refuses is made nowhere, saying why before any write) OK\n";
+
+    // 24. A folder is called a folder: the new path held by a folder in
+    //     rekordbox refuses the rename, saying "a folder", and nothing is
+    //     written anywhere.
+    {
+        const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const std::string enginePath = pathToUtf8(library);
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            rows.createPlaylist(0, "P24", false);
+            rows.createPlaylist(0, "P24 New", true);
+            assert(rows.commit());
+        }
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "P24", false);
+        }
+        infrastructure::engine::createEnginePlaylist(enginePath, "P24");
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+        const SaveLoopResult result =
+            runSaveLoop({std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "P24", "P24 New", all)}, ctx);
+        if (!result.error.contains(QStringLiteral("rekordbox has a folder \"P24 New\" already"))) {
+            std::cerr << "case 24: the folder is called a folder (got \"" << result.error.toStdString() << "\")\n";
+            assert(false);
+        }
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "P24").having == all && "case 24: nothing renamed anywhere");
+    }
+    std::cout << "case 24 (a folder is worded as a folder) OK\n";
 
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
