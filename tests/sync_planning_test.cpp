@@ -2152,17 +2152,25 @@ int main(int argc, char **argv)
                 return false;
             };
             for (const std::size_t i : gone) {
-                // A choice writes the winner's pads: a pad the winner holds
-                // (or its write does, as Engine DJ's import places memory
-                // cues on pads) takes the loser's place there, and
-                // rekordbox's pad goes where Engine, the winner, holds none
-                // (only an Engine cue outlasts an empty pad).
+                // A choice writes the winner's pads. Two cases lose a pad by
+                // design:
+                // - Engine wins and rekordbox's pad goes where Engine holds
+                //   none (only an Engine cue outlasts an empty pad). Until
+                //   #333 the question does not always name that pad.
+                // - rekordbox wins and holds that pad itself, or its write
+                //   puts a cue of the same kind there within reach (a
+                //   memory cue the import numbers onto the pad, the answer
+                //   saying the two are one cue). Anything else on a pad
+                //   only the write holds is no excuse (a memory loop over
+                //   Engine's cue, say): an empty pad never beats an Engine
+                //   cue (#332).
                 const int pad = loser[i].hotCueNumber;
-                const bool padTaken = holdsPad(winnerSide, pad)
+                const bool replaced = holdsPad(winnerSide, pad)
                     || std::any_of(written.begin(), written.end(), [&](const CuePoint &c) {
-                           return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad;
+                           return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad && c.isLoop == loser[i].isLoop
+                               && near(loser[i], c);
                        });
-                if (chosen && loser[i].kind == CuePoint::Kind::Hot && (!loserEngine || padTaken)) {
+                if (chosen && loser[i].kind == CuePoint::Kind::Hot && (!loserEngine || replaced)) {
                     continue;
                 }
                 std::vector<bool> seen(winner.size(), false);
@@ -2440,6 +2448,48 @@ int main(int argc, char **argv)
             }
             std::cout << "case (Engine's pads stay where rekordbox holds none, whoever wins, no tempo) OK\n";
         }
+        // (p) #332 review: rekordbox holds a memory cue and a memory loop
+        // at one place; Engine holds the cue (cue point and pad 1) and pad
+        // 2 300 ms later, without a tempo. rekordbox holds nothing on pad
+        // 2, so Engine's pad 2 stays whoever wins; rekordbox's memory loop
+        // takes another pad, not that one.
+        {
+            Track r = side("rekordbox", 0.0, {memory(10000.0), loop(memory(10000.0), 14000.0)});
+            Track e = side("engine", 0.0, {memory(10000.0), hot(1, 10000.0), hot(2, 10300.0)});
+            const SyncPlan plan = settlesEitherWay("(p)", r, e, true, 2);
+            for (const auto *onto : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
+                assert(hasCueAt(*onto, CuePoint::Kind::Hot, 2, 10300.0) && "Engine's pad 2 stays");
+            }
+            assert(std::any_of(plan.cuesIfAWins.begin(), plan.cuesIfAWins.end(),
+                               [](const CuePoint &c) {
+                                   return c.kind == CuePoint::Kind::Hot && c.hotCueNumber != 2 && c.isLoop
+                                       && c.positionMs == 10000.0 && c.loopEndMs == 14000.0;
+                               })
+                   && "rekordbox's memory loop goes onto a free pad");
+            std::cout << "case (an imported memory loop takes a free pad, not Engine's, no tempo) OK\n";
+        }
+        // (q) As (p), with pads 3 to 8 on both sides, 200 ms apart: no pad is
+        // left for rekordbox's memory loop. Engine's pad 2 still stays; the
+        // loop stays off Engine and the question names it, never a silent
+        // loss.
+        {
+            std::vector<CuePoint> rc{memory(10000.0), loop(memory(10000.0), 14000.0)};
+            std::vector<CuePoint> ec{memory(10000.0), hot(1, 10000.0), hot(2, 10300.0)};
+            for (int pad = 3; pad <= 8; ++pad) {
+                rc.push_back(hot(pad, 20000.0 + 1000.0 * pad));
+                ec.push_back(hot(pad, 20200.0 + 1000.0 * pad));
+            }
+            const SyncPlan plan = SyncPlanner::plan(SyncMatch{side("rekordbox", 0.0, rc), side("engine", 0.0, ec)},
+                                                    std::chrono::system_clock::now(), std::chrono::system_clock::now());
+            assert(plan.needsChoice && "the DJ is asked");
+            assert(hasCueAt(plan.cuesIfAWins, CuePoint::Kind::Hot, 2, 10300.0) && "Engine's pad 2 stays");
+            assert(std::none_of(plan.cuesIfAWins.begin(), plan.cuesIfAWins.end(),
+                                [](const CuePoint &c) { return c.kind == CuePoint::Kind::Hot && c.isLoop; })
+                   && "no pad is taken from Engine for the loop");
+            assert(plan.reasonText.find("no pad is left for its memory loop at 0:10.000") != std::string::npos
+                   && "the question names the loop that stays off Engine");
+            std::cout << "case (no pad left for an imported memory loop: said, no tempo) OK\n";
+        }
         // Every shape of up to three cues a side (a memory cue, pads 1 and 2
         // and a loop, at 10000 and 10300 ms; Engine with at most its
         // one cue point and its loop on a pad), without a tempo (TempoUnsure
@@ -2528,6 +2578,9 @@ int main(int argc, char **argv)
                       << noOps << " saves that change nothing, " << unsettled << " unsettled\n";
             assert(failures == 0 && "every enumerated shape settles within three saves, each a change, losing nothing");
             std::cout << "case (every small shape without a tempo settles, each save a change) OK\n";
+            // The enumeration has a ctest of its own; the plain cases run
+            // in sync_planning_test.
+            return 0;
         }
     }
 

@@ -1224,6 +1224,114 @@ std::vector<CuePoint> copiedCuesOf(const SyncPlan &plan)
 namespace
 {
 
+// A write onto Engine keeps Engine's cues on the pads the other side holds
+// nothing on (emptyPads): an empty pad never beats an Engine cue (#332).
+// Those pads are Engine's before any of the other side's memory cues the
+// import numbered onto them: such a memory cue or loop moves to the lowest
+// pad the write leaves free, as the import gives one (not a pad of
+// `startPads` for a cue). Returns the ones no pad is left for, which the
+// write leaves out; a free pad is never taken from Engine for them.
+std::vector<CuePoint> keepEngineCuesOverEmptyPads(std::vector<CuePoint> &written, const std::vector<CuePoint> &ownCues,
+                                                  const std::vector<EngineCuesOverEmptyPad> &emptyPads,
+                                                  const std::vector<int> &startPads, double toleranceMs,
+                                                  double sameCueMs)
+{
+    const auto isHotOn = [](const CuePoint &cue, int pad) {
+        return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad;
+    };
+    std::vector<CuePoint> moving;
+    for (const EngineCuesOverEmptyPad &over : emptyPads) {
+        // What is on the pad and stays: the other side's own hot cues there,
+        // and a cue of the same kind within `sameCueMs` of Engine's there
+        // (the answer says the two are one cue, the winner's place wins).
+        const auto stays = [&](const CuePoint &cue) {
+            const auto at = [&](double withinMs) {
+                return [&cue, &isHotOn, &over, withinMs](const CuePoint &other) {
+                    return isHotOn(other, over.pad) && other.isLoop == cue.isLoop && samePlace(other, cue, withinMs);
+                };
+            };
+            return std::any_of(ownCues.begin(), ownCues.end(), at(toleranceMs))
+                || std::any_of(over.engineCues.begin(), over.engineCues.end(), at(sameCueMs));
+        };
+        for (auto it = written.begin(); it != written.end();) {
+            if (isHotOn(*it, over.pad) && !stays(*it)) {
+                moving.push_back(*it);
+                it = written.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const CuePoint &cue : over.engineCues) {
+            const bool there = std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
+                return isHotOn(w, over.pad) && w.isLoop == cue.isLoop && samePlace(w, cue, sameCueMs);
+            });
+            if (!there) {
+                written.push_back(cue);
+            }
+        }
+    }
+    // Memory cues first, then loops, each in time order, as the import does.
+    std::stable_sort(moving.begin(), moving.end(), [](const CuePoint &a, const CuePoint &b) {
+        if (a.isLoop != b.isLoop) {
+            return !a.isLoop;
+        }
+        return a.positionMs < b.positionMs;
+    });
+    std::vector<CuePoint> noPad;
+    for (CuePoint cue : moving) {
+        int pad = 0;
+        for (int candidate = 1; pad == 0 && candidate <= EngineHotCuePads; ++candidate) {
+            const bool used = std::any_of(written.begin(), written.end(),
+                                          [&](const CuePoint &w) { return isHotOn(w, candidate); })
+                || std::any_of(emptyPads.begin(), emptyPads.end(),
+                               [&](const EngineCuesOverEmptyPad &over) { return over.pad == candidate; })
+                || (!cue.isLoop && std::find(startPads.begin(), startPads.end(), candidate) != startPads.end());
+            if (!used) {
+                pad = candidate;
+            }
+        }
+        if (pad == 0) {
+            noPad.push_back(cue);
+            continue;
+        }
+        cue.hotCueNumber = pad;
+        written.push_back(cue);
+    }
+    return noPad;
+}
+
+// "If rekordbox wins, Engine pad 2 stays, and no pad is left for its
+// memory loop at 0:10.000": what that answer leaves off Engine, said.
+std::string describeNoPadLeft(const std::vector<CuePoint> &noPad, const std::vector<EngineCuesOverEmptyPad> &emptyPads,
+                              const std::vector<CuePoint> &written, const std::string &label)
+{
+    std::vector<int> pads;
+    for (const EngineCuesOverEmptyPad &over : emptyPads) {
+        const bool engines = std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
+            return w.kind == CuePoint::Kind::Hot && w.hotCueNumber == over.pad;
+        });
+        if (engines) {
+            pads.push_back(over.pad);
+        }
+    }
+    std::string named;
+    for (std::size_t i = 0; i < pads.size(); ++i) {
+        named += (i == 0 ? "" : (i + 1 == pads.size() ? " and " : ", ")) + std::to_string(pads[i]);
+    }
+    std::string what;
+    if (noPad.size() == 1) {
+        what = std::string(noPad.front().isLoop ? "its memory loop" : "its memory cue") + " at "
+            + formatCuePosition(noPad.front().positionMs);
+    } else {
+        what = std::to_string(noPad.size()) + " of its memory cues";
+    }
+    if (pads.empty()) {
+        return "If " + label + " wins, no pad is left for " + what + ".";
+    }
+    return "If " + label + " wins, Engine " + (pads.size() == 1 ? "pad " + named + " stays" : "pads " + named + " stay")
+        + ", and no pad is left for " + what + ".";
+}
+
 // askWhenTempoUnsure off: the plan the fallback tolerance alone makes.
 SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
 {
@@ -1350,16 +1458,41 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             // pad never beats an Engine cue, whoever wins (#332). Where the
             // plan before the question already wrote onto that side, its
             // pads were not read as Engine's, so the write onto Engine
-            // takes them here.
-            if (!emptyPadsDecide) {
+            // takes them here, before the import's memory cues: one the
+            // import numbered onto such a pad moves to a free pad. A cue no
+            // pad is left for stays off Engine, and the question says so.
+            if (aIsEngine != bIsEngine) {
                 std::vector<CuePoint> &ontoEngine = aIsEngine ? result.cuesIfBWins : result.cuesIfAWins;
-                for (const EngineCuesOverEmptyPad &over : emptyPads) {
-                    const bool padFree = std::none_of(ontoEngine.begin(), ontoEngine.end(), [&](const CuePoint &cue) {
-                        return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == over.pad;
-                    });
-                    if (padFree) {
-                        ontoEngine = withEngineCuesOverEmptyPads(ontoEngine, {over});
+                const Track &x = aIsEngine ? match.trackB : match.trackA;
+                std::vector<CuePoint> noPad;
+                if (!emptyPadsDecide && !emptyPads.empty()) {
+                    std::vector<int> startPads;
+                    for (const CuePoint &cue : startCuesOf((aIsEngine ? original.trackA : original.trackB).cues)) {
+                        if (cue.kind == CuePoint::Kind::Hot) {
+                            startPads.push_back(cue.hotCueNumber);
+                        }
                     }
+                    noPad = keepEngineCuesOverEmptyPads(ontoEngine, x.cues, emptyPads, startPads, tolerance.ms,
+                                                        tolerance.unsureUpToMs);
+                }
+                // The import may have found no pad for one already, Engine's
+                // pad being written before it: the question names those too.
+                for (const CuePoint &out : result.cuesLeftOut) {
+                    const bool listed = std::any_of(noPad.begin(), noPad.end(), [&](const CuePoint &cue) {
+                        return cue.isLoop == out.isLoop && cue.positionMs == out.positionMs;
+                    });
+                    if (!listed) {
+                        noPad.push_back(out);
+                    }
+                }
+                std::sort(noPad.begin(), noPad.end(), [](const CuePoint &a, const CuePoint &b) {
+                    return a.isLoop != b.isLoop ? !a.isLoop : a.positionMs < b.positionMs;
+                });
+                result.cuesLeftOut = noPad;
+                if (!noPad.empty()) {
+                    const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
+                    result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ")
+                        + describeNoPadLeft(noPad, emptyPads, ontoEngine, catalogDisplayName(x.format));
                 }
             }
         }
