@@ -364,6 +364,34 @@ SeabassDialog {
         root.attach();
     }
 
+    // A seek from the overview strip: that moment goes to the line.
+    function seekToMs(ms) {
+        if (root.durationMs <= 0 || !root.controller) {
+            return;
+        }
+        const target = Math.round(root.clampTime(ms));
+        root.controller.seek(target);
+        root.resync(target);
+        root.attach();
+    }
+    // The lane the strip's cues and look come from: the side picked in
+    // the box (the loaded one while both are shown).
+    readonly property var minimapLane: root.lanes[root.showingBoth ? Math.max(0, root.loadedSide) : 0] || ({})
+
+    readonly property var minimapShown: {
+        const viewed = root.viewingSide >= 0 && !root.showingBoth ? root.sides[root.viewingSide] : null;
+        if (viewed && viewed.waveform && viewed.waveform.length > 0) {
+            return {waveform: viewed.waveform, look: viewed.look || root.minimapLane.look || root.look};
+        }
+        const lane = root.minimapLane;
+        if (lane.waveform && lane.waveform.length > 0) {
+            return {waveform: lane.waveform, look: lane.look || root.look};
+        }
+        const c = root.controller;
+        return {waveform: c && c.waveform ? c.waveform : [],
+                look: c && c.waveformLook !== undefined && c.waveformLook !== "" ? c.waveformLook : root.look};
+    }
+
     // The frames. frameClock false stops the clock on the wall, so that a
     // test can hand it frames of its own through advanceClock().
     property bool frameClock: true
@@ -867,6 +895,25 @@ SeabassDialog {
                 iconName: "window-close"
                 onClicked: root.close()
             }
+        }
+
+        // The whole track above the zoomed view, with the stretch shown, the
+        // hot cues of the side picked, and a click or drag that seeks.
+        WaveformMinimap {
+            Layout.fillWidth: true
+            // Bars and look are chosen as one pair: the side's own overview
+            // with the side's look, else the lane's with the lane's, else
+            // the player's with the look it hands over (the "Original" kept
+            // analysis has no overview of its own).
+            waveform: root.minimapShown.waveform
+            look: root.minimapShown.look
+            cues: root.minimapLane.cues || []
+            durationMs: root.durationMs
+            positionMs: root.controller ? root.controller.position || 0 : 0
+            lineOffsetMs: root.pxPerMs > 0 ? root.lineX / root.pxPerMs : 0
+            windowStartMs: root.pxPerMs > 0 ? root.centerMs - root.lineX / root.pxPerMs : 0
+            windowSpanMs: root.shownSpanMs
+            onSeekRequested: (ms) => root.seekToMs(ms)
         }
 
         Item {

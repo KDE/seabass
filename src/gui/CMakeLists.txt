@@ -214,6 +214,7 @@ set(SEABASS_GUI_QML_FILES
     qml/KeptAnalysisSection.qml
     qml/WaveformZoomPopup.qml
     qml/StickZoomSides.qml
+    qml/WaveformMinimap.qml
     qml/TrackTimeLabel.qml
     qml/SettingsPage.qml
     qml/AppSettingsPage.qml
