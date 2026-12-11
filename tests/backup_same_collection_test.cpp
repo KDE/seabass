@@ -16,6 +16,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "application/use_cases/backup_stick.hpp"
@@ -336,7 +337,13 @@ int main()
         {"stopped while the library is read", stoppedWhileTheLibraryIsRead},
     };
     for (const Case &c : cases) {
-        const fs::path here = scratch / c.name;
+        // A case's name says what it checks, with a ":" now and then, which
+        // Windows refuses in a folder name; the folder gets a tamer spelling.
+        std::string folder = c.name;
+        for (char &ch : folder)
+            if (std::string_view("<>:\"/\\|?*").find(ch) != std::string_view::npos)
+                ch = '_';
+        const fs::path here = scratch / folder;
         fs::remove_all(here);
         fs::create_directories(here);
         c.run(here);

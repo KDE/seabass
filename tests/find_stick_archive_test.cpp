@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 
 #include <vector>
 
@@ -267,7 +268,13 @@ int main()
         {"label and size: found by the library", labelAndSizeFindItByTheLibrary},
     };
     for (const Case &c : cases) {
-        const fs::path here = scratch / c.name;
+        // A case's name says what it checks, with a ":" now and then, which
+        // Windows refuses in a folder name; the folder gets a tamer spelling.
+        std::string folder = c.name;
+        for (char &ch : folder)
+            if (std::string_view("<>:\"/\\|?*").find(ch) != std::string_view::npos)
+                ch = '_';
+        const fs::path here = scratch / folder;
         fs::create_directories(here);
         std::cout << c.name << "\n";
         c.run(here);
