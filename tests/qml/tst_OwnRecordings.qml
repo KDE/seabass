@@ -2307,6 +2307,47 @@ TestCase {
         compare(edits.isNewPlaylistStaged("Own Recordings"), false);
     }
 
+    // A "|" in one playlist's name must not make another playlist look
+    // still needed (#329): a waiting add for "X|Y" used to count as one
+    // for "X", so the create of "X" stayed staged and Save made an empty
+    // "X".
+    Component {
+        id: firstAskOnlyComponent
+        PlaylistEditController {
+            property int asks: 0
+            onAdditionNeedsLibraries: (playlist, filePath) => {
+                asks++;
+                if (asks === 1) {
+                    addAnyway(playlist, filePath);
+                }
+            }
+        }
+    }
+    function test_aPipeInAPlaylistNameDoesNotKeepAnotherCreateAlive() {
+        const t = ownStick(["rekordbox", "onelibrary"]);
+        const edits = createTemporaryObject(firstAskOnlyComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        const asked = signalSpy.createObject(testCase, {target: edits, signalName: "additionNeedsLibraries"});
+
+        // "X" made where missing, its add answered "add anyway".
+        compare(edited(edits, edits.addToPlaylistMakingItWhereMissing(t.pioneer, t.engine, "X", t.file, "Picked")), "");
+        compare(asked.count, 1);
+        verify(edits.isNewPlaylistStaged("X"), "the create of X is staged with the answered add");
+        compare(t.session.pendingCount, 2, "the create and the add");
+
+        // An add to "X|Y", asked and left waiting.
+        compare(edited(edits, edits.addToPlaylistMakingItWhereMissing(t.pioneer, t.engine, "X|Y", t.file, "Picked")), "");
+        compare(asked.count, 2, "the second add is asked and left waiting");
+
+        // Keeping the track out of "X" takes the create of "X" back: no
+        // waiting add is for "X" itself, only for "X|Y".
+        edits.keepOutOfPlaylist("X", t.file);
+        compare(edits.isNewPlaylistStaged("X"), false, "the create of X goes with the add kept out of it");
+        compare(t.session.pendingCount, 0, "nothing staged for X any more");
+        asked.destroy();
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
     // What would leave the playlist split, under two names or only in
     // some libraries, is refused before anything is staged, saying why:
     // a delete or a rename while the playlist waits to be made where it

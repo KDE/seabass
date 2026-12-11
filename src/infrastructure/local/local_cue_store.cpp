@@ -359,6 +359,39 @@ LocalCueStore::LocalCueStore(std::string path)
     addColumnIfMissing(m_db, "ALTER TABLE backup_sessions ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1");
     addColumnIfMissing(m_db, "ALTER TABLE cues ADD COLUMN is_loop INTEGER NOT NULL DEFAULT 0");
     addColumnIfMissing(m_db, "ALTER TABLE cues ADD COLUMN loop_end_ms REAL NOT NULL DEFAULT 0");
+
+    // Keys stored before the separator changed (#329): title_artist_key
+    // was packed with "|", which a title or artist can contain. Recompute
+    // every stored key from the stored title and artist, so the next
+    // upsert finds the row instead of adding a second one beside it.
+    // Idempotent: rows already keyed the new way come out unchanged.
+    {
+        Stmt select(m_db, "SELECT id, title, artist, title_artist_key FROM tracks");
+        std::vector<std::pair<sqlite3_int64, std::optional<std::string>>> rekey;
+        while (select.step()) {
+            Track row;
+            row.title = select.columnText(1);
+            row.artist = select.columnText(2);
+            auto key = domain::titleArtistKey(row);
+            std::optional<std::string> stored;
+            if (!select.columnIsNull(3)) {
+                stored = select.columnText(3);
+            }
+            if (key != stored) {
+                rekey.emplace_back(select.columnInt64(0), std::move(key));
+            }
+        }
+        for (const auto &[id, key] : rekey) {
+            Stmt update(m_db, "UPDATE tracks SET title_artist_key = ? WHERE id = ?");
+            if (key) {
+                update.bind(1, *key);
+            } else {
+                update.bindNull(1);
+            }
+            update.bindInt64(2, id);
+            update.run();
+        }
+    }
     closeOnThrow.armed = false;
 }
 

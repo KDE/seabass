@@ -126,6 +126,72 @@ int main()
         std::cout << "case 3b (an empty filename matches nothing, a shared one still does) OK\n";
     }
 
+    // A "|" in a title or artist must not make two tracks share the upsert
+    // key (#329): title "A|B" by "C" and title "A" by "B|C" used to pack to
+    // one key, so the second upsert overwrote the first track's cues.
+    {
+        const fs::path pipePath = seabass::testing::scratchRoot() / "seabass_local_cue_store_pipe_test.db";
+        fs::remove(pipePath);
+        {
+            LocalCueStore store(seabass::pathToUtf8(pipePath));
+            CuePoint first{CuePoint::Kind::Hot, 1, 1000.0, "#FF0000", "first"};
+            CuePoint second{CuePoint::Kind::Hot, 2, 2000.0, "#00FF00", "second"};
+            store.upsert({makeTrack("p1", "one.mp3", "A|B", "C", 200.0, {first})}, "engine", "STICK");
+            store.upsert({makeTrack("p2", "two.mp3", "A", "B|C", 200.0, {second})}, "engine", "STICK");
+
+            auto all = store.readAll();
+            assert(all.size() == 2 && "two tracks with a '|' in a field, not one row overwritten");
+            for (const auto &t : all) {
+                if (t.title == "A|B") {
+                    assert(t.cues.size() == 1 && t.cues[0].positionMs == 1000.0
+                           && "the first track's cues survived the second upsert");
+                } else {
+                    assert(t.title == "A" && t.artist == "B|C");
+                    assert(t.cues.size() == 1 && t.cues[0].positionMs == 2000.0);
+                }
+            }
+
+            // Upserting both again still finds each row: no duplicates.
+            store.upsert({makeTrack("p1b", "one.mp3", "A|B", "C", 200.1, {first})}, "engine", "STICK");
+            store.upsert({makeTrack("p2b", "two.mp3", "A", "B|C", 200.1, {second})}, "engine", "STICK");
+            assert(store.readAll().size() == 2 && "re-upserting the same two tracks adds no row");
+        }
+        fs::remove(pipePath);
+        std::cout << "case 3c (a '|' in a title or artist does not collide the upsert key, #329) OK\n";
+    }
+
+    // A store written before the key's separator changed (#329) keeps its
+    // rows findable: opening it recomputes the stored key from the stored
+    // title and artist, so the next upsert replaces the row instead of
+    // adding a second one beside it.
+    {
+        const fs::path oldKeyPath = seabass::testing::scratchRoot() / "seabass_local_cue_store_oldkey_test.db";
+        fs::remove(oldKeyPath);
+        {
+            LocalCueStore store(seabass::pathToUtf8(oldKeyPath));
+            store.upsert({makeTrack("o1", "song.mp3", "Song", "Artist", 200.0, {hotCue})}, "engine", "STICK");
+        }
+        // The key as the old build packed it, title + "|" + artist.
+        {
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(seabass::pathToUtf8(oldKeyPath).c_str(), &db) == SQLITE_OK);
+            char *err = nullptr;
+            assert(sqlite3_exec(db, "UPDATE tracks SET title_artist_key = 'song|artist'", nullptr, nullptr, &err)
+                       == SQLITE_OK);
+            sqlite3_close(db);
+        }
+        {
+            LocalCueStore store(seabass::pathToUtf8(oldKeyPath));
+            CuePoint newCue{CuePoint::Kind::Hot, 3, 3000.0, "#0000FF", "new"};
+            store.upsert({makeTrack("o2", "song.mp3", "Song", "Artist", 200.0, {newCue})}, "engine", "STICK");
+            auto all = store.readAll();
+            assert(all.size() == 1 && "the migrated row is found, not duplicated");
+            assert(all[0].cues.size() == 1 && all[0].cues[0].positionMs == 3000.0 && "its cues were replaced");
+        }
+        fs::remove(oldKeyPath);
+        std::cout << "case 3d (a store's old '|' keys are recomputed on open, #329) OK\n";
+    }
+
     // Snapshots: independent of upsert()'s merged state, each createSnapshot()
     // call freezes its own restorable copy, with an editable description and
     // its own lifecycle (list/read/delete).

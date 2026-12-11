@@ -136,6 +136,40 @@ int main()
         std::cout << "case 6 (titleArtistKey normalization and missing-field handling) OK\n";
     }
 
+    // A "|" in a title or artist must not make two tracks share a key
+    // (#329): title "A|B" by "C" and title "A" by "B|C" are different
+    // tracks, so their keys differ and matchTracks pairs neither.
+    {
+        Track pipeInTitle;
+        pipeInTitle.filename = "one.mp3";
+        pipeInTitle.title = "A|B";
+        pipeInTitle.artist = "C";
+        pipeInTitle.durationSeconds = 200.0;
+
+        Track pipeInArtist;
+        pipeInArtist.filename = "two.mp3";
+        pipeInArtist.title = "A";
+        pipeInArtist.artist = "B|C";
+        pipeInArtist.durationSeconds = 200.0;
+
+        assert(titleArtistKey(pipeInTitle) != titleArtistKey(pipeInArtist)
+               && "a '|' in either field is not a key separator");
+
+        Track samePipeInTitle;
+        samePipeInTitle.filename = "other-name.mp3";
+        samePipeInTitle.title = "A|B";
+        samePipeInTitle.artist = "C";
+        samePipeInTitle.durationSeconds = 200.0;
+        assert(titleArtistKey(pipeInTitle) == titleArtistKey(samePipeInTitle)
+               && "the same title and artist still match, separator included");
+
+        const auto matches = matchTracks({pipeInTitle}, {pipeInArtist});
+        assert(matches.empty() && "the two do not pair by title+artist");
+        const auto selfMatches = matchTracks({pipeInTitle}, {samePipeInTitle});
+        assert(selfMatches.size() == 1 && "a track still matches itself across spellings");
+        std::cout << "case 6b (a '|' in a title or artist does not collide keys, #329) OK\n";
+    }
+
     // matchTracks: title+artist is primary (filenames may legitimately
     // differ), filename is only a fallback when metadata is missing.
     {

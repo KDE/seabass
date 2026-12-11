@@ -29,7 +29,9 @@ std::string normalizeFilename(const std::string &filename);
 // filename that embeds a playlist index), so this is the primary signal
 // for matching the same underlying song across libraries. Empty
 // title/artist is too weak to match on, so those return nullopt rather
-// than colliding on an empty key.
+// than colliding on an empty key. The two fields are joined with \x1f,
+// which cannot be typed, so a "|" in a title or artist cannot make two
+// different tracks share a key (#329).
 std::optional<std::string> titleArtistKey(const Track &track);
 
 // Pairs up tracks from two lists believed to be the same underlying song.

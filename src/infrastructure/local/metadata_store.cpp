@@ -798,6 +798,30 @@ void MetadataStore::openAndMigrate()
         insert.bind(1, SchemaVersion);
         insert.run();
     }
+
+    // Match keys stored before the separator changed (#329): a "ta:" key
+    // was packed with "|", which a title or artist can contain. Recompute
+    // every such key from the stored title and artist, so the next backup
+    // finds the row instead of adding a second one beside it. Idempotent:
+    // keys already in the new form come out unchanged.
+    {
+        Stmt select(m_db, "SELECT id, title, artist, match_key FROM tracks WHERE match_key LIKE 'ta:%'");
+        std::vector<std::pair<sqlite3_int64, std::string>> rekey;
+        while (select.step()) {
+            Track row;
+            row.title = select.columnText(1);
+            row.artist = select.columnText(2);
+            if (const auto key = titleArtistMatchKey(row); !key.empty() && key != select.columnText(3)) {
+                rekey.emplace_back(select.columnInt64(0), key);
+            }
+        }
+        for (const auto &[id, key] : rekey) {
+            Stmt update(m_db, "UPDATE tracks SET match_key = ? WHERE id = ?");
+            update.bind(1, key);
+            update.bindInt64(2, id);
+            update.run();
+        }
+    }
     closeOnThrow.armed = false;
 }
 

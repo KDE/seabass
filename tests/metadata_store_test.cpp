@@ -461,6 +461,69 @@ int main()
         std::cout << "case 5b (same title, different length, two tracks) OK\n";
     }
 
+    // ---- case 5c: a "|" in a title or artist, two tracks (#329) -------
+    //
+    // Title "A|B" by "C" and title "A" by "B|C" used to pack into one
+    // match key, so the second track took the first's row for itself and
+    // overwrote its cues.
+    {
+        const fs::path pipeDb = root / "pipes" / "metadata.db";
+        MetadataStore metadata(pipeDb);
+        Track pipeInTitle = sampleTrack(stick, "Contents/A/pipe-title.mp3", "A|B");
+        pipeInTitle.artist = "C";
+        pipeInTitle.cues = {hotCue(1, 1000.0)};
+        Track pipeInArtist = sampleTrack(stick, "Contents/A/pipe-artist.mp3", "A");
+        pipeInArtist.artist = "B|C";
+        pipeInArtist.cues = {hotCue(2, 2000.0, "#00FF00")};
+
+        store(metadata, {pipeInTitle, pipeInArtist}, sourceFor(stick));
+        assert(metadata.trackCount() == 2 && "two rows, not one row overwritten");
+
+        // A re-read of both finds each its own row, cues intact.
+        const auto again = store(metadata, {pipeInTitle, pipeInArtist}, sourceFor(stick, "RV2", CatalogNew));
+        assert(again.tracksAdded == 0 && "neither re-read adds a row");
+        assert(metadata.trackCount() == 2);
+        for (const Track &t : metadata.readAll()) {
+            if (t.title == "A|B") {
+                assert(t.cues.size() == 1 && t.cues[0].positionMs == 1000.0 && "its cues were not overwritten");
+            } else {
+                assert(t.title == "A" && t.artist == "B|C");
+                assert(t.cues.size() == 1 && t.cues[0].positionMs == 2000.0);
+            }
+        }
+        std::cout << "case 5c (a '|' in a title or artist does not collide the match key, #329) OK\n";
+    }
+
+    // ---- case 5d: a row keyed before the separator changed (#329) -----
+    //
+    // The match key a past build stored packed title + "|" + artist.
+    // Opening the store recomputes it from the stored title and artist,
+    // so the next backup finds that row instead of adding a second one.
+    {
+        const fs::path oldKeyDb = root / "oldkey" / "metadata.db";
+        Track song = sampleTrack(stick, "Contents/Kalte Nacht/Erste.mp3", "Erste");
+        song.cues = {hotCue(1, 32000.0)};
+        {
+            MetadataStore metadata(oldKeyDb);
+            store(metadata, {song}, sourceFor(stick));
+            assert(metadata.trackCount() == 1);
+        }
+        // The key as the old build packed it, "ta:" + title + "|" + artist.
+        {
+            sqlite3 *raw = nullptr;
+            assert(sqlite3_open(pathToUtf8(oldKeyDb).c_str(), &raw) == SQLITE_OK);
+            char *err = nullptr;
+            assert(sqlite3_exec(raw, "UPDATE tracks SET match_key = 'ta:erste|kalte nacht' WHERE title = 'Erste'",
+                                nullptr, nullptr, &err) == SQLITE_OK);
+            sqlite3_close(raw);
+        }
+        MetadataStore reopened(oldKeyDb);
+        const auto summary = store(reopened, {song}, sourceFor(stick, "RV2", CatalogNew));
+        assert(summary.tracksAdded == 0 && "the migrated row is found, not duplicated");
+        assert(reopened.trackCount() == 1);
+        std::cout << "case 5d (a store's old '|' match keys are recomputed on open, #329) OK\n";
+    }
+
     // ---- case 6: rows with no file on this stick --------------------
     {
         MetadataStore metadata(db);

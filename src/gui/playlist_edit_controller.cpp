@@ -743,7 +743,7 @@ void PlaylistEditController::askAbout(const PendingAdd &add, const QStringList &
 {
     // One ask, one answer: the same track asked into the same playlist
     // again while the page still has the first ask is not asked twice.
-    const QString key = add.playlist + QLatin1Char('|') + add.filePath;
+    const std::pair<QString, QString> key{add.playlist, add.filePath};
     if (m_waitingAdds.count(key) > 0) {
         m_replayNothingNeeded = true;  // a kept add whose ask is already out
         return;
@@ -772,7 +772,7 @@ void PlaylistEditController::dropWaitingAdditions()
 
 void PlaylistEditController::addAnyway(const QString &playlist, const QString &filePath)
 {
-    const auto it = m_waitingAdds.find(playlist + QLatin1Char('|') + filePath);
+    const auto it = m_waitingAdds.find({playlist, filePath});
     if (it == m_waitingAdds.end()) {
         return;
     }
@@ -787,7 +787,7 @@ void PlaylistEditController::addAnyway(const QString &playlist, const QString &f
 
 void PlaylistEditController::dropAddition(const QString &playlist, const QString &filePath)
 {
-    m_waitingAdds.erase(playlist + QLatin1Char('|') + filePath);
+    m_waitingAdds.erase({playlist, filePath});
     // A create kept over a restart is staged before its add asks again:
     // the add not made, the create goes with it.
     takeBackUnneededCreate(playlist);
@@ -807,9 +807,8 @@ void PlaylistEditController::takeBackUnneededCreate(const QString &playlist)
         || !editsAddressing(playlist).empty()) {
         return;
     }
-    const QString waiting = playlist + QLatin1Char('|');
     for (const auto &[key, add] : m_waitingAdds) {
-        if (key.startsWith(waiting)) {
+        if (key.first == playlist) {
             return;  // an add still asking may yet be made
         }
     }

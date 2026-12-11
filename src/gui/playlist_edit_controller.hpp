@@ -421,8 +421,10 @@ private:
     // The create of `playlist` made where missing, when nothing staged or
     // asked for goes into it any more.
     void takeBackUnneededCreate(const QString &playlist);
-    // Adds waiting for the page's answer, by playlist + "|" + file.
-    std::map<QString, PendingAdd> m_waitingAdds;
+    // Adds waiting for the page's answer, keyed by the playlist and the
+    // file as a pair: packed into one string with "|", a playlist "X|Y"
+    // made "X" look still needed (#329).
+    std::map<std::pair<QString, QString>, PendingAdd> m_waitingAdds;
 
     QPointer<LibraryEditSession> m_session;
     struct Lookup
