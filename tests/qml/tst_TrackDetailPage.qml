@@ -182,8 +182,7 @@ TestCase {
             rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
         tryVerify(() => align.controller.checked && !align.controller.busy, 120000, "the stick is measured");
         align.controller.toleranceMs = 100;
-        align.controller.tickAll(true);
-        align.controller.stage();
+        align.controller.tickAll(true);  // the tick stages (#225)
         compare(saveAndWait(libraryId).written, 3);
         align.destroy();
 

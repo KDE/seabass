@@ -100,8 +100,7 @@ TestCase {
         tryVerify(() => align.controller.checked && !align.controller.busy, 120000, "the stick is measured");
         align.controller.toleranceMs = 100;
         align.controller.tickAll(true);
-        compare(align.controller.tickedCount, 3);
-        align.controller.stage();
+        compare(align.controller.tickedCount, 3);  // the tick stages (#225)
         compare(align.controller.stagedCount, 3);
         const summary = saveAndWait(libraryId);
         compare(summary.written, 3, JSON.stringify(summary));
