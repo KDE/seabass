@@ -1084,6 +1084,8 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
             }
             continue;
         }
+        // A node with this title that also holds tracks is reused as the
+        // parent, as before: Engine allows a playlist to be both.
         std::vector<std::int64_t> ids;
         for (const auto &[id, row] : tree.rows) {
             if (row.parent == parent && row.title == parts[i]) {

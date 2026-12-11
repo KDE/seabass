@@ -971,6 +971,41 @@ TestCase {
         }
     }
 
+    // #327/#328: a playlist inside a folder, followed from rekordbox, is
+    // made inside that folder in OneLibrary. Only Engine builds folders it
+    // lacks, and the fixture's Engine shares no tracks with the other two,
+    // so it cannot be the target here; rekordbox's writer refuses a "/"
+    // inside a title, so no slash title either. This covers the titles'
+    // wiring only as far as the create path takes them.
+    function test_aPlaylistInAFolderIsCreatedInThatFolder() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.plantFolder(stick, "Folder", "rekordbox"), "rekordbox's Folder");
+        verify(stickFixture.plantFolder(stick, "Folder", "onelibrary"), "OneLibrary's Folder");
+        compare(stickFixture.plantPlaylist(stick, "Folder/X", ["rekordbox"], 3).length, 3, "Folder/X in rekordbox");
+        verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Folder/X") < 0, "precondition");
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        compare(controller.playlistsError, "");
+        const row = controller.playlistDifferences.find((d) => d.name === "Folder/X");
+        verify(row !== undefined && row.missingSomewhere, "listed, missing in OneLibrary");
+        controller.alignPlaylist("Folder/X", "rekordbox");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        verify(session !== null && session.pendingCount === 1);
+        let summary = null;
+        session.saveFinished.connect((result) => { summary = result; });
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        compare(summary.error, "", "the save wrote it: " + JSON.stringify(summary));
+        tryVerify(() => !controller.busy && controller.playlistsChecked, 300000, "the rescan finishes");
+        verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Folder/X") >= 0, "OneLibrary has Folder/X");
+        const after = controller.playlistDifferences.find((d) => d.name === "Folder/X");
+        verify(after === undefined || after.sides.find((x) => x.format === "onelibrary").members === 3,
+               "with its three tracks: " + JSON.stringify(after));
+    }
+
     // A playlist only some libraries have, on a real scan of a fixture
     // copy (Sebastian 2026-10-17: it came back after every save). Planted
     // in rekordbox only, following rekordbox creates it in OneLibrary with
