@@ -1624,6 +1624,37 @@ int main()
         std::cout << "case (cues left off Engine are described) OK\n";
     }
 
+    // #332: rekordbox holds one memory cue; Engine holds it (cue point and
+    // pad 1), a hot loop on pad 4 and pad 2 300 ms later, all without a
+    // tempo. rekordbox holds nothing on pads 2 and 4, and an empty pad
+    // never beats an Engine cue: whichever side wins, Engine keeps both.
+    {
+        CuePoint loop4{CuePoint::Kind::Hot, 4, 10000.0, "", ""};
+        loop4.isLoop = true;
+        loop4.loopEndMs = 14000.0;
+        Track r = side("rekordbox", 0.0, {memory(10000.0)});
+        Track e = side("engine", 0.0, {memory(10000.0), loop4, hot(2, 10300.0)});
+        const auto keepsEnginePads = [](const std::vector<CuePoint> &onto) {
+            const bool pad2 = std::any_of(onto.begin(), onto.end(), [](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == 2 && c.positionMs == 10300.0;
+            });
+            const bool pad4 = std::any_of(onto.begin(), onto.end(), [](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == 4 && c.isLoop && c.positionMs == 10000.0
+                    && c.loopEndMs == 14000.0;
+            });
+            return pad2 && pad4;
+        };
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        if (plan.needsChoice) {
+            // Engine is side B: "rekordbox wins" writes onto Engine.
+            assert(keepsEnginePads(plan.cuesIfAWins) && "rekordbox winning keeps Engine's pads 2 and 4");
+            assert(keepsEnginePads(plan.cuesIfBWins) && "Engine winning keeps its pads 2 and 4");
+        } else if (plan.direction == SyncPlan::Direction::ToB) {
+            assert(keepsEnginePads(plan.cuesToApply) && "the write onto Engine keeps its pads 2 and 4");
+        }
+        std::cout << "case (Engine's pads stay where rekordbox holds none, whoever wins, no tempo, #332) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

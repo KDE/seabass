@@ -1036,14 +1036,12 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
     // a write of Engine's onto it.
     std::vector<StartCueOverEngine> startCues;
     std::vector<EngineCuesOverEmptyPad> emptyPads;
-    bool notOnImportsPads = false;
     if (aIsEngine != bIsEngine) {
         const Track &scannedX = aIsEngine ? original.trackB : original.trackA;
         const Track &x = aIsEngine ? match.trackB : match.trackA;
         const Track &e = aIsEngine ? match.trackA : match.trackB;
         const CuesFromEngine asImported = cuesFromEngine(e.cues, x.cues, tolerance.ms);
         const std::vector<CuePoint> &engineHot = asImported.hotCues;
-        notOnImportsPads = !asImported.uncertain.empty();
         startCues = startCuesOverEngine(scannedX.cues, engineHot);
         emptyPads = engineCuesOverEmptyPads(scannedX.cues, engineHot, tolerance.ms);
     }
@@ -1077,11 +1075,13 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
                 text = result.reasonText + (last == '?' || last == '.' ? " " : ". ") + text;
             }
             makeChoice(result, SyncPlan::Reason::TempoUnsure, std::move(text));
-            // Memory cues off the import's pads, beside cues in the first
-            // second: without those it is a choice from the start, whose two
-            // writes both keep Engine's cues on the other side's empty pads.
-            // So here.
-            if (!emptyPadsDecide && notOnImportsPads) {
+            // Both writes keep Engine's cues on the pads the other side
+            // holds nothing on, as a choice from the start does: an empty
+            // pad never beats an Engine cue, whoever wins (#332). Where the
+            // plan before the question already wrote onto that side, its
+            // pads were not read as Engine's, so the write onto Engine
+            // takes them here.
+            if (!emptyPadsDecide) {
                 std::vector<CuePoint> &ontoEngine = aIsEngine ? result.cuesIfBWins : result.cuesIfAWins;
                 for (const EngineCuesOverEmptyPad &over : emptyPads) {
                     const bool padFree = std::none_of(ontoEngine.begin(), ontoEngine.end(), [&](const CuePoint &cue) {
