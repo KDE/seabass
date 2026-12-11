@@ -1545,10 +1545,13 @@ int main(int argc, char **argv)
     //     smart playlists filed under the old one, leaves all three with
     //     the old name and the save fails with a text naming the playlist.
     //     A library where the new path is the old one has nothing to do and
-    //     refuses nothing. A throw while writing Engine, after rekordbox
-    //     and OneLibrary were written, is taken back by the save loop.
-    //     Each step on playlists of its own, every failure said, so one
-    //     run shows them all.
+    //     refuses nothing. A nested name clash in Engine is refused by the
+    //     check, before any write. A rename in place keeps Engine's own
+    //     parent even where another playlist spells the parent's path. A
+    //     real failure while writing Engine, after rekordbox and OneLibrary
+    //     were written, is taken back by the save loop. Each step on
+    //     playlists of its own, every failure said, so one run shows them
+    //     all.
     {
         const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
         const std::string enginePath = pathToUtf8(library);
@@ -1660,12 +1663,92 @@ int main(int argc, char **argv)
             expect(!result.error.isEmpty() && result.error.contains(QStringLiteral("\"W23\" is not renamed: Engine DJ would "
                                                                                   "then have two playlists named "
                                                                                   "\"V23/Kid\"")),
-                   "write-time throw: the save says why, before writing (got \"" + result.error.toStdString() + "\")");
-            expect(having("W23") == all, "write-time throw: all three keep the old name, it is in "
+                   "nested clash: the save says why, before writing (got \"" + result.error.toStdString() + "\")");
+            expect(having("W23") == all, "nested clash: all three keep the old name, it is in "
                                              + having("W23").join(QStringLiteral(", ")).toStdString());
-            expect(having("V23").isEmpty(), "write-time throw: the new name nowhere");
+            expect(having("V23").isEmpty(), "nested clash: the new name nowhere");
             expect(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "W23/Kid") == 1,
-                   "write-time throw: Engine's child where it was");
+                   "nested clash: Engine's child where it was");
+        }
+
+        // A rename in place keeps Engine's own parent: Engine's "P23" holds
+        // "Q23" holding "K23", and a top-level playlist titled "P23/Q23"
+        // spells the parent's path too. Renaming "P23/Q23/K23" to "L23"
+        // goes through in all three; Engine does not look the parent up by
+        // a path that names two playlists there.
+        {
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+                const uint32_t p = rows.createPlaylist(0, "P23", true);
+                const uint32_t q = rows.createPlaylist(p, "Q23", true);
+                rows.createPlaylist(q, "K23", false);
+                assert(rows.commit());
+            }
+            {
+                infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+                w.createPlaylist("", "P23", true);
+                w.createPlaylist("P23", "Q23", true);
+                w.createPlaylist("P23/Q23", "K23", false);
+            }
+            infrastructure::engine::createEnginePlaylist(enginePath, "P23/Q23/K23");
+            djinterop::engine::load_database(enginePath).create_root_playlist("P23/Q23");
+            assert(having("P23/Q23/K23") == all);
+            assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "P23/Q23") == 2);
+            const SaveLoopResult result = saveRename("P23/Q23/K23", "L23");
+            expect(result.error.isEmpty() && result.appliedIds.size() == 1,
+                   "in place beside a look-alike parent: the save goes through (got \"" + result.error.toStdString()
+                       + "\")");
+            expect(having("P23/Q23/L23") == all, "in place beside a look-alike parent: renamed in all three, it is in "
+                                                     + having("P23/Q23/L23").join(QStringLiteral(", ")).toStdString());
+            expect(having("P23/Q23/K23").isEmpty(), "in place beside a look-alike parent: the old name nowhere");
+            expect(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "P23/Q23/L23") == 1
+                       && infrastructure::engine::enginePlaylistCountAtPath(enginePath, "L23") == 0,
+                   "in place beside a look-alike parent: Engine's playlist stays in its folder");
+        }
+
+        // A real failure while writing Engine, after rekordbox and
+        // OneLibrary were written, is taken back by the save loop. Engine's
+        // "F23" holds "X23", "Y23" and "Z23"; X23's nextListId is then
+        // pointed at no row, so the sibling chain has two heads. The checks
+        // before writing do not walk that chain (libdjinterop's reads still
+        // find Y23 and Z23 from the end of it); the read back after Engine's
+        // write does, and throws. All three keep the old name.
+        {
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+                const uint32_t f = rows.createPlaylist(0, "F23", true);
+                rows.createPlaylist(f, "Z23", false);
+                assert(rows.commit());
+            }
+            {
+                infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+                w.createPlaylist("", "F23", true);
+                w.createPlaylist("F23", "Z23", false);
+            }
+            infrastructure::engine::createEnginePlaylist(enginePath, "F23/X23");
+            infrastructure::engine::createEnginePlaylist(enginePath, "F23/Y23");
+            infrastructure::engine::createEnginePlaylist(enginePath, "F23/Z23");
+            const auto engineExec = [&](const char *sql) {
+                sqlite3 *db = nullptr;
+                assert(sqlite3_open(mdb.c_str(), &db) == SQLITE_OK);
+                const int rc = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+                sqlite3_close(db);
+                assert(rc == SQLITE_OK);
+            };
+            engineExec("UPDATE Playlist SET nextListId = 999999 WHERE title = 'X23';");
+            assert(having("F23/Z23") == all);
+            const SaveLoopResult result = saveRename("F23/Z23", "Z23 New");
+            expect(!result.error.isEmpty() && result.error.contains(QStringLiteral("do not form one chain")),
+                   "Engine write fails: the save fails on the planted chain (got \"" + result.error.toStdString() + "\")");
+            expect(having("F23/Z23") == all, "Engine write fails: all three keep the old name, it is in "
+                                                 + having("F23/Z23").join(QStringLiteral(", ")).toStdString());
+            expect(having("F23/Z23 New").isEmpty(), "Engine write fails: the new name nowhere, it is in "
+                                                        + having("F23/Z23 New").join(QStringLiteral(", ")).toStdString());
+            expect(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "F23/Z23") == 1
+                       && infrastructure::engine::enginePlaylistCountAtPath(enginePath, "Z23 New") == 0,
+                   "Engine write fails: Engine's playlist where it was");
+            engineExec("UPDATE Playlist SET nextListId = (SELECT id FROM Playlist WHERE title = 'Y23') "
+                       "WHERE title = 'X23';");
         }
 
         // An ordinary rename still goes through in all three.
@@ -1708,6 +1791,33 @@ int main(int argc, char **argv)
             assert(false);
         }
         assert(playlistWhereabouts(pioneerQ, libraryQ, "P24").having == all && "case 24: nothing renamed anywhere");
+        assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "P24 New") == 0
+               && "case 24: no \"P24 New\" made in Engine");
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            assert(w.playlistCountAtPath("P24 New") == 0 && "case 24: no \"P24 New\" made in OneLibrary");
+        }
+
+        // Two at the old path, one of them a folder: worded as "folders or
+        // playlists", nothing written.
+        {
+            // Written straight into OneLibrary's table: rekordbox's writer
+            // refuses a second "D24" at one level.
+            const std::string dbPath = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+            db.exec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
+                    "VALUES (9241, 924, 'D24', NULL, 1, 0), (9242, 925, 'D24', NULL, 0, 0)");
+        }
+        SaveContext twoCtx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+        const SaveLoopResult two =
+            runSaveLoop({std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "D24", "D24 New", all)}, twoCtx);
+        if (!two.error.contains(QStringLiteral("OneLibrary has 2 folders or playlists named \"D24\""))) {
+            std::cerr << "case 24: two at the old path, one a folder (got \"" << two.error.toStdString() << "\")\n";
+            assert(false);
+        }
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "D24 New").having.isEmpty() && "case 24: \"D24 New\" nowhere");
     }
     std::cout << "case 24 (a folder is worded as a folder) OK\n";
 

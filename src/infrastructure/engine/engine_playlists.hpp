@@ -324,10 +324,12 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
 // path (moved last among its new siblings). The playlist keeps its id,
 // its entries in their order, and its own children, which move with it.
 // Refuses a fromPath that does not name exactly one playlist, a toPath
-// that already names one, a new parent that does not exist or is
-// ambiguous (the sync creates parents first, through create rows the
+// that already names one, for a move a new parent that does not exist or
+// is ambiguous (the sync creates parents first, through create rows the
 // rename depends on), a move into the playlist itself or below it, and a
-// rename that would make one of its children's paths ambiguous. Returns
+// rename that would make one of its children's paths ambiguous. A toPath
+// that only changes the last title is a rename in place: the playlist
+// keeps its own parent, whatever else spells that parent's path. Returns
 // false when fromPath and toPath are the same, true when it renamed.
 bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath, const std::string &toPath);
 
@@ -346,7 +348,9 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::
 // outside it (a nested name clash). Empty when it would not refuse for those
 // reasons, else a plain reason that follows "Engine DJ" in a sentence ("would
 // then have two playlists named ..."). A path that spells no single playlist
-// is left to the caller's own counts: empty.
+// is left to the caller's own counts: empty. RenamePlaylistChange::apply
+// refuses a new name holding a ';' before it gets here, so from there the
+// ';' answer is never reached; it is for other callers.
 std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
                                 const std::string &toPath);
 

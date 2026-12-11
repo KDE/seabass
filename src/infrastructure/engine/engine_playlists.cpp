@@ -1151,11 +1151,26 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
     if (!tree.at(toPath).empty()) {
         throw std::runtime_error("engine: cannot rename \"" + fromPath + "\": \"" + toPath + "\" already exists");
     }
-    std::int64_t newParent = 0;
-    if (toParts.size() > 1) {
-        newParent = uniquePlaylist(tree, joinPlaylistPath(toParts, toParts.size() - 1));
-        if (tree.within(newParent, subject)) {
-            throw std::runtime_error("engine: cannot move \"" + fromPath + "\" into itself (\"" + toPath + "\")");
+    // A new path that only swaps the last title keeps the playlist in its
+    // own parent, found by the row's parent link. Resolving that parent
+    // again by its path would throw where another playlist spells the
+    // same path, a root playlist titled "P/Q" beside the folder chain
+    // P, Q (#331); a rename never moves, so it has no need to.
+    const std::int64_t oldParent = tree.rows.at(subject).parent;
+    const auto oldParentSpelled = tree.spelled.find(oldParent);
+    const std::string inPlace = oldParent == 0 ? toParts.back()
+                                : oldParentSpelled == tree.spelled.end()
+                                    ? std::string()
+                                    : oldParentSpelled->second + "/" + toParts.back();
+    std::int64_t newParent = oldParent;
+    if (toPath != inPlace) {
+        // A move: the new parent is the one playlist its path spells.
+        newParent = 0;
+        if (toParts.size() > 1) {
+            newParent = uniquePlaylist(tree, joinPlaylistPath(toParts, toParts.size() - 1));
+            if (tree.within(newParent, subject)) {
+                throw std::runtime_error("engine: cannot move \"" + fromPath + "\" into itself (\"" + toPath + "\")");
+            }
         }
     }
     // Its children are respelled under the new path; none of those
@@ -1174,7 +1189,6 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
     }
 
     const auto entriesBefore = listInOrder(listEntries(db, subject));
-    const std::int64_t oldParent = tree.rows.at(subject).parent;
     const std::int64_t oldNext = tree.rows.at(subject).next;
     const std::string editTime = engineEditTime();
     if (newParent == oldParent) {
