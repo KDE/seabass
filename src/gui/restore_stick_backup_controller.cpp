@@ -696,10 +696,13 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
             // colour: the headline reads as the success it was (#305), and
             // the report on the overlay carries the findings behind one
             // quiet "Show details" line.
-            setStatusMessage(QStringLiteral("Backup restored! %1 (%2 already up to date).")
+            // The bracket only when something was already up to date: "(0
+            // already up to date)" is a count of nothing.
+            setStatusMessage(QStringLiteral("Backup restored. %1%2.")
                                  .arg(s.filesWritten == 1 ? QStringLiteral("1 file written")
-                                                          : QStringLiteral("%1 files written").arg(s.filesWritten))
-                                 .arg(s.filesUnchanged)
+                                                          : QStringLiteral("%1 files written").arg(s.filesWritten),
+                                      s.filesUnchanged == 0 ? QString()
+                                                            : QStringLiteral(" (%1 already up to date)").arg(s.filesUnchanged))
                              + coversAfter);
             break;
         }

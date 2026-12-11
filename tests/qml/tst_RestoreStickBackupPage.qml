@@ -223,7 +223,7 @@ TestCase {
                          "/media/sebas/A1/Contents/2 Unlimited/Unlimited Hits & Remixes/2 Unlimited - No Limit.mp3.missing",
                          "/media/sebas/A1/Contents/2 Unlimited/Unlimited Hits & Remixes/2 Unlimited - No Limit-1.mp3 ",
                          "/media/sebas/A1/Engine Library/..\\Contents\\AREA ØNE\\Back To The Oldschool\\AREA ØNE - Back To The Oldschool.mp3"]},
-            statusMessage: "Backup restored! 1 file written (760 already up to date)."
+            statusMessage: "Backup restored. 1 file written (760 already up to date)."
             })).save(screenshotDir + "/restore-page-result-missing-tracks.png");
     }
 
@@ -1269,7 +1269,7 @@ TestCase {
     function test_aLibraryIssueAloneIsNotAFailedRestore_data() {
         return [
             {tag: "missing-tracks-only", kind: "missingTracksOnly", popups: 0,
-             status: "Backup restored! 15402 files written (0 already up to date)."},
+             status: "Backup restored. 15402 files written."},
             {tag: "write-error-too", kind: "writeErrorAndMissingTracks", popups: 1,
              status: "Restored 15402 files, but with problems."},
         ];
@@ -1278,7 +1278,30 @@ TestCase {
         const controller = createTemporaryObject(realControllerComponent, testCase);
         controller.defaultBackupDirectory = "/nonexistent/seabass-restore-test";
         verify(controllerFixture.finishRestoreWith(controller, "oneFileMissingTracksOnly"));
-        compare(controller.statusMessage, "Backup restored! 1 file written (0 already up to date).");
+        compare(controller.statusMessage, "Backup restored. 1 file written.");
+    }
+    // "(0 already up to date)" is a count of nothing: the bracket is said
+    // only when something was, and the line has no exclamation mark.
+    function test_theBracketIsSaidOnlyWhenSomethingWasUpToDate() {
+        const controller = createTemporaryObject(realControllerComponent, testCase);
+        controller.defaultBackupDirectory = "/nonexistent/seabass-restore-test";
+        verify(controllerFixture.finishRestoreWith(controller, "someUpToDateMissingTracksOnly"));
+        compare(controller.statusMessage, "Backup restored. 12 files written (7 already up to date).");
+        verify(controller.statusMessage.indexOf("!") < 0);
+    }
+    // The quiet line counts the tracks it is about, in the right number.
+    function test_theFindingsNoteCountsTheTracks() {
+        const frame = findChild(makePage([makeDisk({})], {
+            result: {filesWritten: 5, filesUnchanged: 0, directoriesCreated: 0, extrasRemoved: 0,
+                     rejected: [], writeErrors: [], warnings: [], partial: [], databaseChecked: true,
+                     missingTracks: ["a.mp3"]},
+            statusMessage: "Backup restored. 5 files written.",
+        }), "restoreResultFrame");
+        compare(frame.findingsNote(1),
+                "1 track in the backup points at a file that is not there. Library Health can tidy it up.");
+        compare(frame.findingsNote(3),
+                "3 tracks in the backup point at files that are not there. Library Health can tidy them up.");
+        compare(findChild(frame, "findingsNote").text, frame.findingsNote(1));
     }
     function test_aLibraryIssueAloneIsNotAFailedRestore(data) {
         const controller = createTemporaryObject(realControllerComponent, testCase);
@@ -1356,7 +1379,7 @@ TestCase {
                      rejected: data.rejected, writeErrors: data.writeErrors, warnings: data.warnings, partial: [],
                      databaseChecked: true,
                      missingTracks: ["Engine Library/Music/10_Too Little Too Late.mp3"]},
-            statusMessage: "Backup restored! 15402 files written (0 already up to date).",
+            statusMessage: "Backup restored. 15402 files written.",
         });
         const frame = findChild(page, "restoreResultFrame");
         compare(frame.libraryIssueOnly, data.tag === "missing-tracks-only");

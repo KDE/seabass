@@ -3343,7 +3343,8 @@ public:
 
     // Hands a RestoreStickBackupController the summary of a restore that
     // just finished, without running one: `kind` is "missingTracksOnly"
-    // ("oneFileMissingTracksOnly" for a single file written),
+    // ("oneFileMissingTracksOnly" for a single file written,
+    // "someUpToDateMissingTracksOnly" for 12 written beside 7 unchanged),
     // (everything written, the database check found rows whose file is
     // not on the drive), "writeErrorAndMissingTracks" (the same, plus a
     // file that could not be written) or "driveRemoved" (the stick pulled
@@ -3370,6 +3371,9 @@ public:
                         "restore again to continue where this left off.";
         } else if (kind == QLatin1String("oneFileMissingTracksOnly")) {
             s.filesWritten = 1;
+        } else if (kind == QLatin1String("someUpToDateMissingTracksOnly")) {
+            s.filesWritten = 12;
+            s.filesUnchanged = 7;
         } else if (kind != QLatin1String("missingTracksOnly")) {
             return false;
         }

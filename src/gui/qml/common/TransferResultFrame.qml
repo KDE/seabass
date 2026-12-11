@@ -56,6 +56,14 @@ Card {
     // restore itself succeeded (libraryIssueOnly): a restore that did
     // less than asked shows them at once, in the warning colour.
     property bool showFindings: false
+
+    // The quiet line under a restore whose only finding is the library's
+    // own: how many tracks it is about, one or many.
+    function findingsNote(count) {
+        return count === 1
+            ? "1 track in the backup points at a file that is not there. Library Health can tidy it up."
+            : count + " tracks in the backup point at files that are not there. Library Health can tidy them up.";
+    }
     readonly property bool findingsShown: !resultFrame.libraryIssueOnly
         || (resultFrame.result.missingTracks || []).length === 0 || resultFrame.showFindings
 
@@ -122,7 +130,7 @@ Card {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
-                text: "Seabass noticed a few small inconsistencies in the backup itself. Library Health can tidy them up."
+                text: resultFrame.findingsNote(resultFrame.result.missingTracks.length)
             }
             Button {
                 objectName: "findingsToggle"
