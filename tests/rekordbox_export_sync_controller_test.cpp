@@ -74,9 +74,11 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -3037,6 +3039,100 @@ void testAnalysisOffSaid(const fs::path &fixture)
                  "rest said) OK\n";
 }
 
+// 18. #327: a rekordbox playlist whose name holds a "/" is created in
+//     Engine as ONE playlist of that name, at the top level and inside a
+//     folder, never as a folder cut at the slash holding the rest.
+//     export.pdb refuses such a name from Seabass's writer (rekordbox
+//     itself writes one), so the rows are made with a stand-in character
+//     and the name's bytes changed afterwards (short ASCII, same length).
+void testSlashNameCreate(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_slash_name");
+    const std::string pdbPath = pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb");
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter pdb(pdbPath);
+        const std::uint32_t folder = pdb.createPlaylist(0, "Q327 Folder", true);
+        pdb.createPlaylist(0, "Q327 Top _ Level", false);
+        pdb.createPlaylist(folder, "Q327 Inner _ List", false);
+        assert(pdb.commit());
+    }
+    {
+        std::string bytes;
+        {
+            std::ifstream in(pdbPath, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        int replaced = 0;
+        for (const auto &[from, to] : std::vector<std::pair<std::string, std::string>>{
+                 {"Q327 Top _ Level", "Q327 Top / Level"}, {"Q327 Inner _ List", "Q327 Inner / List"}}) {
+            for (auto at = bytes.find(from); at != std::string::npos; at = bytes.find(from, at + 1)) {
+                bytes.replace(at, from.size(), to);
+                ++replaced;
+            }
+        }
+        assert(replaced >= 2);
+        std::ofstream out(pdbPath, std::ios::binary | std::ios::trunc);
+        out << bytes;
+    }
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    const std::set<std::string> wanted{"Q327 Folder", "Q327 Top / Level", "Q327 Folder/Q327 Inner / List"};
+    std::set<std::string> offered;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        if ((row.kind != QStringLiteral("createPlaylist") && row.kind != QStringLiteral("createFolder")) || !row.edit
+            || !std::holds_alternative<seabass::domain::PlaylistCreate>(*row.edit)) {
+            continue;
+        }
+        const auto &create = std::get<seabass::domain::PlaylistCreate>(*row.edit);
+        if (wanted.count(create.path)) {
+            offered.insert(create.path);
+            controller.setIncluded(static_cast<int>(i), true);
+        }
+    }
+    if (offered != wanted) {
+        for (const Row &row : rowsOf(controller)) {
+            std::cerr << "row " << row.kind.toStdString() << ": " << row.header.reasonText << "\n";
+        }
+    }
+    assert(offered == wanted);
+    controller.stageSelected();
+    if (!controller.errorMessage().isEmpty()) {
+        std::cerr << controller.errorMessage().toStdString() << "\n";
+    }
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
+        s->save();
+    });
+    std::cout << "  summary: " << summary.value("written").toInt() << " of " << summary.value("total").toInt()
+              << "; error \"" << summary.value("error").toString().toStdString() << "\"\n";
+    assert(summary.value("error").toString().isEmpty());
+
+    std::set<std::vector<std::string>> engineHas;
+    for (const auto &info : seabass::infrastructure::engine::listEnginePlaylists(stick.engineUtf8())) {
+        if (info.titles.front().rfind("Q327", 0) == 0) {
+            std::string joined;
+            for (const auto &t : info.titles) {
+                joined += "[" + t + "]";
+            }
+            std::cout << "  Engine: " << joined << "\n";
+            engineHas.insert(info.titles);
+        }
+    }
+    const std::set<std::vector<std::string>> expected{
+        {"Q327 Folder"}, {"Q327 Top / Level"}, {"Q327 Folder", "Q327 Inner / List"}};
+    assert(engineHas == expected);
+    std::cout << "case 18 (#327: a rekordbox name with a \"/\" is one Engine playlist, at the top and in a folder) "
+                 "OK\n";
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -3067,6 +3163,10 @@ int main(int argc, char **argv)
         }
         if (which == "damaged") {
             testDamagedEngineRow(fixture);
+            return 0;
+        }
+        if (which == "slash") {
+            testSlashNameCreate(fixture);
             return 0;
         }
         const std::map<std::string, UnsureSave> cases{{"a", UnsureSave::Rekordbox},
@@ -3114,6 +3214,7 @@ int main(int argc, char **argv)
     testUnsureReuse(fixture, UnsureSave::EngineAddedCancel);
     testAnalysisOffSaid(fixture);
     testDamagedEngineRow(fixture);
+    testSlashNameCreate(fixture);
     std::cout << "rekordbox_export_sync_controller_test: all cases OK\n";
     return 0;
 }
