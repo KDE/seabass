@@ -676,15 +676,18 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
         // restored whole is not up to date -- it is the backup's copy
         // withheld -- and counting it here told the user the opposite of
         // the warning printed beside it.
-        setStatusMessage((s.filesHeldBack == 0
-                              ? QStringLiteral("Restored %1 files (%2 already up to date).")
-                                    .arg(s.filesWritten)
-                                    .arg(s.filesUnchanged)
-                              : QStringLiteral("Restored %1 files (%2 already up to date, %3 held back).")
-                                    .arg(s.filesWritten)
-                                    .arg(s.filesUnchanged)
-                                    .arg(s.filesHeldBack))
-                         + coversAfter);
+        {
+            // "1 file", not "1 files": this line is now said as a toast.
+            const QString written = s.filesWritten == 1 ? QStringLiteral("Restored 1 file")
+                                                        : QStringLiteral("Restored %1 files").arg(s.filesWritten);
+            setStatusMessage((s.filesHeldBack == 0
+                                  ? QStringLiteral("%1 (%2 already up to date).").arg(written).arg(s.filesUnchanged)
+                                  : QStringLiteral("%1 (%2 already up to date, %3 held back).")
+                                        .arg(written)
+                                        .arg(s.filesUnchanged)
+                                        .arg(s.filesHeldBack))
+                             + coversAfter);
+        }
         emit actionFeedback(m_statusMessage, false, QString());
         break;
     case RestoreSummary::Status::RestoredWithProblems:

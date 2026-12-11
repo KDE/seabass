@@ -161,6 +161,7 @@ HealthCheckPage {
     // step needed, both tracks are already known).
     PanelPopup {
         id: conflictResolvePopup
+        objectName: "conflictResolvePopup"
         modal: true
         focus: true
         // Centred on the window, like every dialog.
@@ -284,21 +285,26 @@ HealthCheckPage {
     // A merge that staged cleanly has nothing left for the popup to say:
     // its status goes up as a toast and the popup closes (#316). An error
     // keeps the popup, where it can be read.
+    // The popup closes first, so the toast is not said under a modal.
     function mergeDone(text) {
         const win = root.Window.window;
         if (win && typeof win.sayDone === "function") {
-            win.sayDone(text);
             conflictResolvePopup.close();
+            win.sayDone(text);
+        }
+    }
+    // The merge controller's state when its status changed: a staged merge
+    // with nothing wrong and nothing still running is the toast.
+    function mergeStatusSettled(status, error, busy, writing) {
+        if (conflictResolvePopup.opened && status.length > 0 && error.length === 0 && !busy && !writing) {
+            root.mergeDone(status);
         }
     }
     Connections {
         target: mergeController
         function onStatusMessageChanged() {
-            if (conflictResolvePopup.opened && mergeController.statusMessage.length > 0
-                && mergeController.errorMessage.length === 0
-                && !mergeController.busy && !mergeController.writing) {
-                root.mergeDone(mergeController.statusMessage);
-            }
+            root.mergeStatusSettled(mergeController.statusMessage, mergeController.errorMessage,
+                                    mergeController.busy, mergeController.writing);
         }
     }
 

@@ -319,6 +319,17 @@ Page {
             root.controller.retryLockedAction();
         }
     }
+    // A restore that leaves something to read after the counts (files held
+    // back, covers that now name another drive, #316) is titled, so it
+    // stays a dialog; a plain "restored" is a toast.
+    function feedbackTitle(isError, title) {
+        if (title && title.length > 0) {
+            return title;
+        }
+        const result = root.controller.result || {};
+        const toRead = (result.coverLinks && result.coverLinks.length > 0) || result.filesHeldBack > 0;
+        return !isError && toRead ? qsTr("Restored") : "";
+    }
     Connections {
         // A plain JS stand-in (tests) has no signals and is not a QObject.
         target: ("objectName" in root.controller) ? root.controller : null
@@ -327,7 +338,7 @@ Page {
             lockedDialog.openFor(libraryId, holder);
         }
         function onActionFeedback(message, isError, title) {
-            messagePopup.show(message, isError, title);
+            messagePopup.show(message, isError, root.feedbackTitle(isError, title));
         }
         function onTargetChangedSinceAnalysis(targetRoot, exact) {
             targetChangedDialog.targetRoot = targetRoot;

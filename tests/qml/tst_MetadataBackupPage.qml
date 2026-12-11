@@ -1046,20 +1046,67 @@ TestCase {
         compare(summary.total, 10);
         verify(summary.detail.indexOf("3 newly stored.") === 0, summary.detail);
         verify(summary.detail.indexOf("Beat grids and waveforms: 4 tracks kept (5 new)") > 0, summary.detail);
-        verify(summary.detail.indexOf("1 problem with beat grids and waveforms:\nengine 7 (a.mp3)") > 0, summary.detail);
-        verify(summary.detail.indexOf("The beat grids and waveforms were not kept: cannot write the part") > 0,
-               summary.detail);
+        verify(summary.notes.indexOf("1 problem with beat grids and waveforms:\nengine 7 (a.mp3)") === 0, summary.notes);
+        verify(summary.notes.indexOf("The beat grids and waveforms were not kept: cannot write the part") > 0,
+               summary.notes);
 
         // An Engine 1.x library is said once, as no problem; not elsewhere.
         const engine1x = /The Engine library on this stick is Engine 1\.x: its beat grids and waveforms are not backed up\./;
-        verify(!engine1x.test(summary.detail), summary.detail);
+        verify(!engine1x.test(summary.notes), summary.notes);
         run.analysisEngine1xNotKept = true;
-        verify(engine1x.test(page.runSummary(run).detail), page.runSummary(run).detail);
+        verify(engine1x.test(page.runSummary(run).notes), page.runSummary(run).notes);
 
         // Alone, the failure is the dialog's error.
         const alone = page.runSummary({tracksSeen: 0, analysisTracksKept: 0, analysesAdded: 0, analysesUnchanged: 0,
                                        analysisProblemCount: 0, analysisProblems: [],
                                        analysisError: "cannot write the part", cancelled: false});
         compare(alone.error, "cannot write the part");
+    }
+
+    function cleanRun() {
+        return {
+            tracksSeen: 5, tracksAdded: 5, tracksUpdated: 0, tracksSkipped: 0, tracksUnchanged: 0,
+            tracksWithoutIdentity: 0, cuesStored: 12, cuesAtStartLeftOut: 0, artworkFilesAdded: 0, cancelled: false,
+            analysisTracksKept: 0, analysesAdded: 0, analysesUnchanged: 0, analysisProblemCount: 0,
+            analysisProblems: [], analysisError: ""
+        };
+    }
+
+    // Anything the user has to read is never only a toast (#316): a clean
+    // run is the toast, and each of these keeps the dialog and says its line.
+    function test_aRunWithSomethingToReadIsNotOnlyAToast_data() {
+        return [
+            {tag: "clean", change: {}, said: 1, line: ""},
+            {tag: "engine1x", change: {analysisEngine1xNotKept: true}, said: 0, line: "Engine 1.x"},
+            {tag: "problems", change: {analysisProblemCount: 2, analysisProblems: ["a (x.mp3): left out", "b (y.mp3): left out"]},
+             said: 0, line: "2 problems with beat grids and waveforms"},
+            {tag: "notKept", change: {analysisError: "cannot write the part"}, said: 0, line: "were not kept: cannot write the part"},
+            {tag: "tooLittle", change: {tracksWithoutIdentity: 1}, said: 0, line: "1 track with too little to go on."},
+            {tag: "tooLittleMany", change: {tracksWithoutIdentity: 3}, said: 0, line: "3 tracks with too little to go on."},
+            {tag: "cuesLeftOut", change: {cuesAtStartLeftOut: 2}, said: 0, line: "2 cues in the first second left out"},
+            {tag: "storedCopyWon", change: {tracksSkipped: 1}, said: 0, line: "1 where the stored copy won"},
+        ];
+    }
+    function test_aRunWithSomethingToReadIsNotOnlyAToast(data) {
+        const page = make();
+        const dialog = findChild(page, "summaryDialog");
+        const said = [];
+        dialog.toastSink = {sayDone: function(text) { said.push(text); }};
+        const run = cleanRun();
+        for (const key in data.change) {
+            run[key] = data.change[key];
+        }
+        dialog.show(page.runSummary(run));
+        compare(said.length, data.said);
+        if (data.said === 0) {
+            tryCompare(dialog, "opened", true);
+            const text = findByObjectName(dialog, "detailLabel").text;
+            verify(text.indexOf(data.line) >= 0, text);
+            verify(text.indexOf("--") < 0 && text.indexOf("\u2014") < 0, "no dashes on screen");
+            dialog.close();
+        } else {
+            compare(said[0], "5 tracks stored");
+            compare(dialog.opened, false);
+        }
     }
 }

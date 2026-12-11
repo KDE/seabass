@@ -273,10 +273,8 @@ Page {
             + root.formatBytes(bytesInBackup) + " in the backup now.";
     }
 
-    // What a run did to the beat grids and waveforms (#149), a line each:
-    // what was kept, the problems counted with the first twenty named
-    // (the log names every one), and a failure after the rows.
-    function analysisLines(run) {
+    // What a run kept of the beat grids and waveforms (#149), a line each.
+    function analysisKeptLines(run) {
         const lines = [];
         const kept = run.analysisTracksKept || 0;
         const added = run.analysesAdded || 0;
@@ -289,6 +287,16 @@ Page {
         if (origins > 0) {
             lines.push("Kept where the cue points of " + origins + (origins === 1 ? " track" : " tracks") + " were first.");
         }
+        return lines;
+    }
+
+    // What a run could not keep of them: lines the user has to read, so a
+    // run that has any is never said as a toast alone (#316). The problems
+    // are counted with the first twenty named (the log names every one),
+    // and a failure after the rows closes them (not when withError is false:
+    // alone, the failure is the dialog's error).
+    function analysisNotes(run, withError) {
+        const lines = [];
         if (run.analysisEngine1xNotKept) {
             lines.push("The Engine library on this stick is Engine 1.x: its beat grids and waveforms are not backed up.");
         }
@@ -302,20 +310,28 @@ Page {
                 lines.push(named[i]);
             }
         }
-        if (run.analysisError && run.analysisError.length > 0) {
+        if (withError !== false && run.analysisError && run.analysisError.length > 0) {
             lines.push("The beat grids and waveforms were not kept: " + run.analysisError);
         }
         return lines;
     }
 
+    function analysisLines(run) {
+        return root.analysisKeptLines(run).concat(root.analysisNotes(run));
+    }
+
     // The summary dialog's contents for a run (lastRun). A run that stored
     // no rows (only beat grids and waveforms were staged) is summed up by
-    // those, not as "0 of 0 tracks stored".
+    // those, not as "0 of 0 tracks stored". What the user has to read goes
+    // in `notes`, and the counts in `detail` only beside it: a run with
+    // nothing to read is a toast of its headline (#316).
     function runSummary(run) {
         if (!(run.tracksSeen > 0)) {
             const kept = run.analysisTracksKept || 0;
             const onlyOrigins = kept === 0 && run.cueOriginsKept > 0;
             const counted = onlyOrigins ? run.cueOriginsKept : kept;
+            // The failure itself is the dialog's error below.
+            const notes = root.analysisNotes(run, false);
             return {
                 headline: onlyOrigins ? "First places of cue points kept" : "Beat grids and waveforms kept",
                 written: counted,
@@ -324,7 +340,8 @@ Page {
                 verb: "backed up",
                 cancelled: run.cancelled === true,
                 error: run.analysisError || "",
-                detail: root.analysisLines(run).join("\n")
+                detail: notes.length > 0 ? root.analysisKeptLines(run).join("\n") : "",
+                notes: notes.join("\n")
             };
         }
         const detail = [];
@@ -332,7 +349,6 @@ Page {
         if (run.tracksUpdated > 0) detail.push(run.tracksUpdated + " brought up to date");
         if (run.tracksSkipped > 0) detail.push(run.tracksSkipped + " where the stored copy won");
         if (run.tracksUnchanged > 0) detail.push(run.tracksUnchanged + " already current");
-        if (run.tracksWithoutIdentity > 0) detail.push(run.tracksWithoutIdentity + " with too little to go on");
         const lines = [];
         if (detail.length > 0) {
             lines.push(detail.join(", ") + ".");
@@ -342,17 +358,26 @@ Page {
                        ? ", " + run.artworkFilesAdded + " new cover "
                          + (run.artworkFilesAdded === 1 ? "image" : "images")
                        : "") + ".");
+        const notes = [];
+        if (run.tracksWithoutIdentity > 0) {
+            notes.push(run.tracksWithoutIdentity + (run.tracksWithoutIdentity === 1 ? " track" : " tracks")
+                       + " with too little to go on.");
+        }
         if (run.cuesAtStartLeftOut > 0) {
-            lines.push(run.cuesAtStartLeftOut + (run.cuesAtStartLeftOut === 1 ? " cue" : " cues")
+            notes.push(run.cuesAtStartLeftOut + (run.cuesAtStartLeftOut === 1 ? " cue" : " cues")
                        + " in the first second left out, as Preferences asks (Treat cues in the first second as accidental).");
         }
+        const problems = root.analysisNotes(run);
+        // Counts that say a choice went the stored copy's way are read too.
+        const mustRead = notes.length > 0 || problems.length > 0 || run.tracksSkipped > 0;
         return {
             written: run.tracksAdded + run.tracksUpdated,
             total: run.tracksSeen,
             unit: "tracks",
             verb: "stored",
             cancelled: run.cancelled,
-            detail: lines.concat(root.analysisLines(run)).join("\n")
+            detail: mustRead ? lines.concat(root.analysisKeptLines(run)).join("\n") : "",
+            notes: notes.concat(problems).join("\n")
         };
     }
 

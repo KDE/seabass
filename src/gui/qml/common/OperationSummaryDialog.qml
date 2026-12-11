@@ -139,7 +139,7 @@ SeabassDialog {
     function show(newSummary) {
         dialog.summary = newSummary;
         // A result with nothing to read -- no error, no warning, no
-        // cancel, no rollback, nothing skipped or failed, no note, and
+        // cancel, no rollback, nothing skipped or failed, no note or detail, and
         // everything staged written -- is said as a toast over the
         // window and the dialog stays shut (#316). The toast goes to the
         // window's sayDone (Main.qml's windowToast), or to `toastSink`
@@ -161,10 +161,13 @@ SeabassDialog {
     // explicit sink a host or test sets.
     property var toastSink: null
     // Nothing conflicts, was skipped or failed, and no note needs action:
-    // the only thing left to say is that it worked.
+    // the only thing left to say is that it worked. A detail line is
+    // something to read (what a backup did not keep, what a created
+    // library left out), so it keeps the dialog.
     readonly property bool cleanResult: dialog.error.length === 0 && dialog.warning.length === 0
         && !dialog.cancelled && !dialog.rolledBack && dialog.skipped === 0
         && dialog.notes.length === 0 && dialog.guidance.length === 0
+        && dialog.detail.length === 0
         && dialog.written === dialog.total
     // What the toast says: the headline when there is one, else what every
     // page's toast says for a whole save (SaveSummary.wholeSaveText), with

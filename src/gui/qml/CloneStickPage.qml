@@ -83,6 +83,13 @@ Page {
             root.controller.retryLockedAction();
         }
     }
+    // A clone that leaves a sentence to read after the counts (covers that
+    // now name another drive, #316) is titled, so it stays a dialog; a
+    // plain "done" is a toast.
+    function feedbackTitle(isError) {
+        const links = root.controller.result ? root.controller.result.coverLinks : "";
+        return !isError && links && links.length > 0 ? qsTr("Cloned") : "";
+    }
     Connections {
         // A plain JS stand-in (tests) has no signals and is not a QObject.
         target: ("objectName" in root.controller) ? root.controller : null
@@ -91,7 +98,7 @@ Page {
             lockedDialog.openFor(libraryId, holder);
         }
         function onActionFeedback(message, isError) {
-            messagePopup.show(message, isError);
+            messagePopup.show(message, isError, root.feedbackTitle(isError));
         }
     }
 

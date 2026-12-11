@@ -109,4 +109,41 @@ TestCase {
         compare(win.said.length, 1);
         compare(win.said[0], "Staged 1 group. Press Save to clean it up on the stick.");
     }
+
+    // A detail line is something to read (what a backup did not keep, what
+    // a created library left out): never only a toast, however clean the
+    // count (#316 review).
+    function test_aDetailLineKeepsTheDialog() {
+        const win = makeWindow();
+        win.summary.show({written: 4, total: 4, unit: "tracks", verb: "stored", cancelled: false, error: "",
+                          detail: "The Engine library on this stick is Engine 1.x: its beat grids and waveforms are not backed up."});
+        tryCompare(win.summary, "opened", true);
+        compare(win.said.length, 0, "not toasted");
+        const text = findChild(win.summary, "detailLabel").text;
+        verify(text.indexOf("Engine 1.x") >= 0, text);
+        win.summary.close();
+        win.summary.show({written: 4, total: 4, unit: "tracks", verb: "stored", cancelled: false, error: ""});
+        compare(win.said.length, 1, "no detail, a toast");
+    }
+
+    // The merge popup closes before the toast is said, and only a finished,
+    // error-free status is a toast: driven through the page's own handler.
+    function test_aMergeStatusIsAToastOnlyWhenSettled() {
+        const win = createTemporaryObject(pageWindowComponent, null);
+        const page = createTemporaryObject(pageComponent, win.contentItem);
+        verify(page !== null);
+        page.mergeStatusSettled("Staged 1 group.", "", false, false);
+        compare(win.said.length, 0, "nothing opened, nothing said");
+        const popup = findChild(page, "conflictResolvePopup");
+        verify(popup !== null, "the merge popup exists");
+        popup.open();
+        tryCompare(popup, "opened", true);
+        page.mergeStatusSettled("Staged 1 group.", "It broke", false, false);
+        page.mergeStatusSettled("Staged 1 group.", "", true, false);
+        page.mergeStatusSettled("", "", false, false);
+        compare(win.said.length, 0);
+        page.mergeStatusSettled("Staged 1 group.", "", false, false);
+        compare(win.said.length, 1);
+        compare(popup.opened, false, "closed first");
+    }
 }

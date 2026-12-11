@@ -240,4 +240,15 @@ TestCase {
         compare(findChild(page, "startOverButton").visible, false);
         compare(findChild(page, "backupOutcomeLabel").visible, true);
     }
+
+    // A clone with a sentence about covers after the counts stays a dialog
+    // (titled); a plain one is a toast (#316).
+    function test_aCloneWithCoverLinksIsTitled() {
+        const plain = makePage({result: {}});
+        compare(plain.feedbackTitle(false), "");
+        compare(plain.feedbackTitle(true), "");
+        const links = makePage({result: {coverLinks: "3 covers now name another drive."}});
+        compare(links.feedbackTitle(false), "Cloned");
+        compare(links.feedbackTitle(true), "", "an error has its own title");
+    }
 }

@@ -131,7 +131,9 @@ ApplicationWindow {
     ConfirmationToast {
         id: windowToast
         objectName: "windowToast"
-        parent: window.contentItem
+        // In the overlay, so a modal popup still open when the toast is
+        // said does not cover it.
+        parent: window.Overlay.overlay
         z: 1100
         anchors.centerIn: parent
     }

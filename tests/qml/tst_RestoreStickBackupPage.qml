@@ -1481,4 +1481,25 @@ TestCase {
         compare(crumb.title, "Restore a Stick Backup");
         saveCrumbShot(page, "restore-" + data.tag);
     }
+
+    // A restore that leaves something to read after its counts stays a
+    // dialog (titled); a plain one is a toast (#316).
+    function test_aRestoreWithSomethingToReadIsTitled() {
+        const controller = createTemporaryObject(liveDisksControllerComponent, testCase, {disks: [makeDisk({})]});
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controller: controller, appSettingsController: fakeAppSettings()});
+        controller.result = {};
+        compare(page.feedbackTitle(false, ""), "");
+        controller.result = {coverLinks: "2 covers now name another drive."};
+        compare(page.feedbackTitle(false, ""), "Restored");
+        controller.result = {filesHeldBack: 1};
+        compare(page.feedbackTitle(false, ""), "Restored");
+        compare(page.feedbackTitle(true, ""), "", "an error has its own title");
+        compare(page.feedbackTitle(true, "The drive was removed"), "The drive was removed");
+        const popup = findChild(page, "messagePopup");
+        controller.actionFeedback("Restored 3 files (0 already up to date, 1 held back).", false, "");
+        tryVerify(() => popup.opened, 2000);
+        compare(popup.title, "Restored");
+        popup.close();
+    }
 }
