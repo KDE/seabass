@@ -1155,7 +1155,7 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
     // own parent, found by the row's parent link. Resolving that parent
     // again by its path would throw where another playlist spells the
     // same path, a root playlist titled "P/Q" beside the folder chain
-    // P, Q (#331); a rename never moves, so it has no need to.
+    // P, Q (#331); renaming in place keeps the parent, so it has no need to.
     const std::int64_t oldParent = tree.rows.at(subject).parent;
     const auto oldParentSpelled = tree.spelled.find(oldParent);
     const std::string inPlace = oldParent == 0 ? toParts.back()
@@ -1164,6 +1164,9 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
                                     : oldParentSpelled->second + "/" + toParts.back();
     std::int64_t newParent = oldParent;
     if (toPath != inPlace) {
+        // A move whose new parent path is spelled like the old parent is
+        // taken as staying in place (above), not thrown at, because
+        // Engine's paths cannot say which parent was meant.
         // A move: the new parent is the one playlist its path spells.
         newParent = 0;
         if (toParts.size() > 1) {

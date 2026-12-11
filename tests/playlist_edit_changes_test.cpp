@@ -1738,7 +1738,7 @@ int main(int argc, char **argv)
             engineExec("UPDATE Playlist SET nextListId = 999999 WHERE title = 'X23';");
             assert(having("F23/Z23") == all);
             const SaveLoopResult result = saveRename("F23/Z23", "Z23 New");
-            expect(!result.error.isEmpty() && result.error.contains(QStringLiteral("do not form one chain")),
+            expect(!result.error.isEmpty() && result.error.contains(QStringLiteral("the playlists under parent id=")),
                    "Engine write fails: the save fails on the planted chain (got \"" + result.error.toStdString() + "\")");
             expect(having("F23/Z23") == all, "Engine write fails: all three keep the old name, it is in "
                                                  + having("F23/Z23").join(QStringLiteral(", ")).toStdString());
