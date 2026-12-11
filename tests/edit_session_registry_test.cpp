@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -41,6 +42,8 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -128,6 +131,39 @@ public:
 private:
     QString m_id;
     QStringList m_keys;
+};
+
+// Declares one file for the save's backup, writes it, then runs `after`
+// and fails: the save goes back. `after` can leave something in the way
+// of that.
+class WritesThenFailsChange : public seabass::gui::PendingChange
+{
+public:
+    WritesThenFailsChange(QString id, fs::path file, std::function<void()> after)
+        : m_id(std::move(id)), m_file(std::move(file)), m_after(std::move(after))
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return m_id; }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        return {{seabass::pathToUtf8(m_file), "Cue edit"}};
+    }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        std::ofstream(m_file, std::ios::binary | std::ios::trunc) << "written by the save";
+        if (m_after) {
+            m_after();
+        }
+        return seabass::gui::ChangeOutcome::failure(QStringLiteral("the catalog refused"));
+    }
+
+private:
+    QString m_id;
+    fs::path m_file;
+    std::function<void()> m_after;
 };
 
 std::unique_ptr<FileLibraryEditLockStore> lockStoreIn(const fs::path &dir,
@@ -1060,6 +1096,79 @@ int main(int argc, char **argv)
         assert(!cookieThere() && "and goes with it");
         fs::remove_all(stick);
         std::cout << "case 22 (#231: a shared hold reads: no write, keeps its cookie, keeps exclusive ones out) OK\n";
+    }
+
+    // Case 23 (#278): a save that failed after its backup was made. When
+    // the stick could not be put back either, the stick's note of the save
+    // stays, so a session opened later (the next start of Seabass) still
+    // offers Undo Last Save. When it went back whole, the stick is as it
+    // was: its backups are discarded and the note goes with them.
+    {
+        const auto failedSave = [&](const char *name, bool blockTheRollback) {
+            const fs::path stick = scratch / name;
+            fs::remove_all(stick);
+            const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P001" / "ANLZ0000.EXT";
+            fs::create_directories(anlz.parent_path());
+            std::ofstream(anlz, std::ios::binary) << "before the save";
+            const std::string backupDir =
+                seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick));
+            EditSessionRegistry registry(lockStoreIn(locks));
+            const QString id = QString::fromLatin1(name);
+            LibraryEditSession *session =
+                registry.openSession(id, QStringLiteral("NB"), seabass::gui::pathToQString(stick / "PIONEER"));
+            // A non-empty folder where the file was: no rollback can put
+            // the file back over it, root or not.
+            const auto block = [&] {
+                fs::remove(anlz);
+                fs::create_directories(anlz);
+                std::ofstream(anlz / "in-the-way") << "x";
+            };
+            assert(session->stage(std::make_unique<WritesThenFailsChange>(
+                QStringLiteral("test:fails"), anlz, blockTheRollback ? std::function<void()>(block) : nullptr)));
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            if (finished.count() == 0) {
+                finished.wait(60000);
+            }
+            assert(finished.count() == 1);
+            const QVariantMap summary = finished.takeFirst().at(0).toMap();
+            assert(!summary.value("error").toString().isEmpty() && "the save failed");
+            assert(session->canUndo() == blockTheRollback
+                   && "only a save that could not go back keeps a backup to offer in this run");
+            const bool noted = !seabass::infrastructure::backup::interruptedSaveRecords(backupDir).empty();
+            const bool interrupted = session->interruptedSave();
+            session->discard();
+            registry.closeSession(id);
+            assert(!registry.hasSession(id));
+
+            LibraryEditSession *later =
+                registry.openSession(id, QStringLiteral("NB"), seabass::gui::pathToQString(stick / "PIONEER"));
+            const bool offeredLater = later->canUndo();
+            const bool interruptedLater = later->interruptedSave();
+            registry.closeSession(id);
+            std::error_code ec;
+            fs::remove_all(stick, ec);
+            struct Seen
+            {
+                bool noted, interrupted, offeredLater, interruptedLater;
+            };
+            return Seen{noted, interrupted, offeredLater, interruptedLater};
+        };
+
+        const auto stuck = failedSave("stick-278-stuck", true);
+        if (!stuck.noted) {
+            std::cerr << "case 23: the note of a save that could not go back was removed\n";
+        }
+        assert(stuck.noted && "the note of a save that could not go back stays on the stick");
+        assert(stuck.interrupted && "and the page can say the save did not finish");
+        assert(stuck.offeredLater && "so a session opened later still offers Undo Last Save");
+        assert(stuck.interruptedLater);
+
+        const auto back = failedSave("stick-278-back", false);
+        assert(!back.noted && "a save that went back whole is not an interrupted one");
+        assert(!back.interrupted);
+        assert(!back.offeredLater && !back.interruptedLater);
+        std::cout << "case 23 (#278: a save that could not go back is still offered for undo later) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";
