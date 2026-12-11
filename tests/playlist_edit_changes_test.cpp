@@ -469,7 +469,7 @@ int main(int argc, char **argv)
             assert(targets[0].file == pdbPath && targets[0].label == "playlist-move");
             assert(targets[1].file == infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer)));
             assert(targets[2].file == pathToUtf8(library / "Database2" / "m.db") && targets[2].label == "playlist-move");
-            assert(move(A03, 0)->id() == QStringLiteral("addcue:move-in-playlist:Q1|") + QString::fromStdString(file(A03)));
+            assert(move(A03, 0)->id() == QStringLiteral("addcue:move-in-playlist:Q1") + PlaylistFileSeparator + QString::fromStdString(file(A03)));
             assert(move(A03, 0)->id() == move(A03, 3)->id() && "a second move of the file replaces the first");
         }
 

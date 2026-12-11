@@ -412,18 +412,22 @@ std::shared_ptr<const FallbackArtwork> borrowRekordboxArt(const std::vector<doma
                                                           const std::vector<domain::Track> &rekordboxTracks)
 {
     std::unordered_map<std::string, std::string> artworkByTitleArtist;
+    // Keyed as the rest of matching keys a song (#329): packed with "|",
+    // title "A|B" by "C" borrowed the art of title "A" by "B|C".
     for (const auto &rbTrack : rekordboxTracks) {
-        if (rbTrack.artworkPath.empty() || rbTrack.title.empty() || rbTrack.artist.empty()) {
+        const auto key = domain::titleArtistKey(rbTrack);
+        if (rbTrack.artworkPath.empty() || !key) {
             continue;
         }
-        artworkByTitleArtist[domain::normalizeFilename(rbTrack.title + "|" + rbTrack.artist)] = rbTrack.artworkPath;
+        artworkByTitleArtist[*key] = rbTrack.artworkPath;
     }
     auto fallback = std::make_shared<FallbackArtwork>();
     for (const auto &track : engineTracks) {
-        if (track.title.empty() || track.artist.empty()) {
+        const auto key = domain::titleArtistKey(track);
+        if (!key) {
             continue;
         }
-        auto it = artworkByTitleArtist.find(domain::normalizeFilename(track.title + "|" + track.artist));
+        auto it = artworkByTitleArtist.find(*key);
         if (it != artworkByTitleArtist.end() && it->second != track.artworkPath) {
             (*fallback)[track.sourceId] = it->second;
         }

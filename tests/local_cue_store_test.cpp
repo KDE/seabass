@@ -25,6 +25,33 @@ namespace fs = std::filesystem;
 namespace
 {
 
+// Raw SQL on a closed store file: how a store written by an older build
+// is made, and how what the open did to it is read back.
+void rawExec(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *raw = nullptr;
+    assert(sqlite3_open(seabass::pathToUtf8(db).c_str(), &raw) == SQLITE_OK);
+    const int rc = sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr);
+    sqlite3_close(raw);
+    assert(rc == SQLITE_OK);
+}
+
+std::string rawText(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *raw = nullptr;
+    assert(sqlite3_open(seabass::pathToUtf8(db).c_str(), &raw) == SQLITE_OK);
+    sqlite3_stmt *stmt = nullptr;
+    assert(sqlite3_prepare_v2(raw, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK);
+    std::string text = "<no row>";
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto *value = sqlite3_column_text(stmt, 0);
+        text = value ? reinterpret_cast<const char *>(value) : "<null>";
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(raw);
+    return text;
+}
+
 // Open file descriptors, where the platform lists them (-1 elsewhere):
 // how a connection left open by a constructor that threw is seen.
 long openDescriptors()
@@ -161,9 +188,10 @@ int main()
     }
 
     // A store written before the key's separator changed (#329) keeps its
-    // rows findable: opening it recomputes the stored key from the stored
-    // title and artist, so the next upsert replaces the row instead of
-    // adding a second one beside it.
+    // rows findable: the first open moves a key packed the old way to the
+    // new one, so the next upsert replaces the row instead of adding a
+    // second one beside it. Upserted under another filename, so only the
+    // title and artist key can find the row.
     {
         const fs::path oldKeyPath = seabass::testing::scratchRoot() / "seabass_local_cue_store_oldkey_test.db";
         fs::remove(oldKeyPath);
@@ -171,25 +199,67 @@ int main()
             LocalCueStore store(seabass::pathToUtf8(oldKeyPath));
             store.upsert({makeTrack("o1", "song.mp3", "Song", "Artist", 200.0, {hotCue})}, "engine", "STICK");
         }
-        // The key as the old build packed it, title + "|" + artist.
-        {
-            sqlite3 *db = nullptr;
-            assert(sqlite3_open(seabass::pathToUtf8(oldKeyPath).c_str(), &db) == SQLITE_OK);
-            char *err = nullptr;
-            assert(sqlite3_exec(db, "UPDATE tracks SET title_artist_key = 'song|artist'", nullptr, nullptr, &err)
-                       == SQLITE_OK);
-            sqlite3_close(db);
-        }
+        // The store as an older build left it: the key packed with "|",
+        // and no record of the key's format.
+        rawExec(oldKeyPath, "UPDATE tracks SET title_artist_key = 'song|artist';"
+                            "DROP TABLE IF EXISTS title_artist_key_version;");
         {
             LocalCueStore store(seabass::pathToUtf8(oldKeyPath));
             CuePoint newCue{CuePoint::Kind::Hot, 3, 3000.0, "#0000FF", "new"};
-            store.upsert({makeTrack("o2", "song.mp3", "Song", "Artist", 200.0, {newCue})}, "engine", "STICK");
+            store.upsert({makeTrack("o2", "song (1).mp3", "Song", "Artist", 200.0, {newCue})}, "engine", "STICK");
             auto all = store.readAll();
-            assert(all.size() == 1 && "the migrated row is found, not duplicated");
+            assert(all.size() == 1 && "the migrated row is found by its key, not duplicated");
             assert(all[0].cues.size() == 1 && all[0].cues[0].positionMs == 3000.0 && "its cues were replaced");
         }
         fs::remove(oldKeyPath);
-        std::cout << "case 3d (a store's old '|' keys are recomputed on open, #329) OK\n";
+        std::cout << "case 3d (a store's old '|' keys are moved on open, #329) OK\n";
+    }
+
+    // A key that is not the old packing of the row's own title and artist
+    // was built from something else: it is left as it is, and the row is
+    // still found the way it was before (by its filename).
+    {
+        const fs::path otherKeyPath = seabass::testing::scratchRoot() / "seabass_local_cue_store_otherkey_test.db";
+        fs::remove(otherKeyPath);
+        {
+            LocalCueStore store(seabass::pathToUtf8(otherKeyPath));
+            store.upsert({makeTrack("k1", "song.mp3", "Song", "Artist", 200.0, {hotCue})}, "engine", "STICK");
+        }
+        rawExec(otherKeyPath, "UPDATE tracks SET title_artist_key = 'other|values';"
+                              "DROP TABLE IF EXISTS title_artist_key_version;");
+        {
+            LocalCueStore store(seabass::pathToUtf8(otherKeyPath));
+            assert(rawText(otherKeyPath, "SELECT title_artist_key FROM tracks") == "other|values"
+                   && "a key not built from the row's own fields is not rekeyed");
+            CuePoint newCue{CuePoint::Kind::Hot, 4, 4000.0, "#0000FF", "again"};
+            store.upsert({makeTrack("k2", "song.mp3", "Song", "Artist", 200.0, {newCue})}, "engine", "STICK");
+            auto all = store.readAll();
+            assert(all.size() == 1 && "the row is still found by its filename");
+            assert(all[0].cues.size() == 1 && all[0].cues[0].positionMs == 4000.0);
+        }
+        fs::remove(otherKeyPath);
+        std::cout << "case 3e (a key built from other values is left alone, #329) OK\n";
+    }
+
+    // The move runs once per store: the open that did it records the
+    // key's format, and a later open does no rekey work. An old key
+    // planted after that stays as it is.
+    {
+        const fs::path oncePath = seabass::testing::scratchRoot() / "seabass_local_cue_store_once_test.db";
+        fs::remove(oncePath);
+        {
+            LocalCueStore store(seabass::pathToUtf8(oncePath));
+            store.upsert({makeTrack("n1", "song.mp3", "Song", "Artist", 200.0, {hotCue})}, "engine", "STICK");
+        }
+        assert(rawText(oncePath, "SELECT version FROM title_artist_key_version") == "2");
+        rawExec(oncePath, "UPDATE tracks SET title_artist_key = 'song|artist';");
+        {
+            LocalCueStore store(seabass::pathToUtf8(oncePath));
+        }
+        assert(rawText(oncePath, "SELECT title_artist_key FROM tracks") == "song|artist"
+               && "the second open did not rekey");
+        fs::remove(oncePath);
+        std::cout << "case 3f (the move runs on one open only, #329) OK\n";
     }
 
     // Snapshots: independent of upsert()'s merged state, each createSnapshot()

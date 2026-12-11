@@ -2348,6 +2348,21 @@ TestCase {
         edits.discardLeftOverEdits(t.pioneer, t.engine);
     }
 
+    // The line after a save names the playlist whole, a "|" in its name
+    // too (#329): the changes' ids used to be cut at the first "|", so
+    // "X|Y" was said as "X".
+    function test_aPipeInAPlaylistNameIsSaidWhole() {
+        const t = ownStick([]);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.addToPlaylistMakingItWhereMissing(t.pioneer, t.engine, "X|Y", t.file, "Picked")), "");
+        compare(t.session.pendingCount, 2, JSON.stringify(t.session.pendingDescriptions));
+        const summary = saveStick(t.stick);
+        compare(summary.error, "", JSON.stringify(summary));
+        tryCompare(edits, "lastSavedSummary", "\"X|Y\" saved: created, 1 track added", 10000);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
     // What would leave the playlist split, under two names or only in
     // some libraries, is refused before anything is staged, saying why:
     // a delete or a rename while the playlist waits to be made where it

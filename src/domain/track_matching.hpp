@@ -30,9 +30,15 @@ std::string normalizeFilename(const std::string &filename);
 // for matching the same underlying song across libraries. Empty
 // title/artist is too weak to match on, so those return nullopt rather
 // than colliding on an empty key. The two fields are joined with \x1f,
-// which cannot be typed, so a "|" in a title or artist cannot make two
-// different tracks share a key (#329).
+// which cannot be typed (and is taken out of both fields first), so a
+// "|" in a title or artist cannot make two different tracks share a key
+// (#329).
 std::optional<std::string> titleArtistKey(const Track &track);
+
+// The key as builds before #329 packed it, with "|" between the fields.
+// Only for the local stores' one time rekey: a stored key is moved to
+// titleArtistKey() only when it equals this one, built from the same row.
+std::optional<std::string> pipeJoinedTitleArtistKey(const Track &track);
 
 // Pairs up tracks from two lists believed to be the same underlying song.
 // Exact resolved file path is checked first and, when both sides have

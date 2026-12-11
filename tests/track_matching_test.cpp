@@ -170,6 +170,27 @@ int main()
         std::cout << "case 6b (a '|' in a title or artist does not collide keys, #329) OK\n";
     }
 
+    // A tag can carry the new separator itself: it is taken out of both
+    // fields, so it cannot collide two tracks the way "|" did.
+    {
+        Track unitInTitle;
+        unitInTitle.filename = "one.mp3";
+        unitInTitle.title = std::string("A") + '\x1f' + "B";
+        unitInTitle.artist = "C";
+        Track unitInArtist;
+        unitInArtist.filename = "two.mp3";
+        unitInArtist.title = "A";
+        unitInArtist.artist = std::string("B") + '\x1f' + "C";
+        assert(titleArtistKey(unitInTitle) && titleArtistKey(unitInArtist));
+        assert(titleArtistKey(unitInTitle) != titleArtistKey(unitInArtist)
+               && "a separator inside a field is not a key separator");
+        Track onlySeparator;
+        onlySeparator.title = std::string(1, '\x1f');
+        onlySeparator.artist = "C";
+        assert(!titleArtistKey(onlySeparator) && "a field that is only the separator counts as empty");
+        std::cout << "case 6c (the key separator inside a title or artist is taken out, #329) OK\n";
+    }
+
     // matchTracks: title+artist is primary (filenames may legitimately
     // differ), filename is only a fallback when metadata is missing.
     {

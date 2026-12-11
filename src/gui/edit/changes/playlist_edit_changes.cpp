@@ -757,7 +757,7 @@ QStringList AddToPlaylistChange::unitKeys() const
 
 QString AddToPlaylistChange::idFor(const std::string &playlist, const std::string &filePath)
 {
-    return QStringLiteral("addcue:add-to-playlist:") + QString::fromStdString(playlist) + QLatin1Char('|')
+    return QStringLiteral("addcue:add-to-playlist:") + QString::fromStdString(playlist) + PlaylistFileSeparator
            + QString::fromStdString(filePath);
 }
 
@@ -958,7 +958,7 @@ RemoveFromPlaylistChange::RemoveFromPlaylistChange(QString pioneerRoot, QString 
 
 QString RemoveFromPlaylistChange::idFor(const std::string &playlist, const std::string &filePath)
 {
-    return QStringLiteral("addcue:remove-from-playlist:") + QString::fromStdString(playlist) + QLatin1Char('|')
+    return QStringLiteral("addcue:remove-from-playlist:") + QString::fromStdString(playlist) + PlaylistFileSeparator
            + QString::fromStdString(filePath);
 }
 
@@ -1068,7 +1068,7 @@ MoveInPlaylistChange::MoveInPlaylistChange(QString pioneerRoot, QString enginePa
 
 QString MoveInPlaylistChange::idFor(const std::string &playlist, const std::string &filePath)
 {
-    return QStringLiteral("addcue:move-in-playlist:") + QString::fromStdString(playlist) + QLatin1Char('|')
+    return QStringLiteral("addcue:move-in-playlist:") + QString::fromStdString(playlist) + PlaylistFileSeparator
            + QString::fromStdString(filePath);
 }
 

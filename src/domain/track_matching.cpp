@@ -58,14 +58,29 @@ std::string normalizeFilename(const std::string &filename)
 
 std::optional<std::string> titleArtistKey(const Track &track)
 {
+    // \x1f (unit separator), not "|": a "|" is typeable, so title "A|B"
+    // by "C" and title "A" by "B|C" packed to one key and one overwrote
+    // the other's cue backup (#329). \x1f cannot be typed, but a tag can
+    // still carry one, so it is taken out of both fields first: then the
+    // two fields can never trade places across it.
+    const auto withoutSeparator = [](std::string field) {
+        field.erase(std::remove(field.begin(), field.end(), '\x1f'), field.end());
+        return field;
+    };
+    const std::string title = withoutSeparator(track.title);
+    const std::string artist = withoutSeparator(track.artist);
+    if (title.empty() || artist.empty()) {
+        return std::nullopt;
+    }
+    return normalizeFilename(title + "\x1f" + artist);
+}
+
+std::optional<std::string> pipeJoinedTitleArtistKey(const Track &track)
+{
     if (track.title.empty() || track.artist.empty()) {
         return std::nullopt;
     }
-    // \x1f (unit separator), not "|": a "|" is typeable, so title "A|B"
-    // by "C" and title "A" by "B|C" packed to one key and one overwrote
-    // the other's cue backup (#329). \x1f cannot be typed, so the two
-    // fields can never trade places across it.
-    return normalizeFilename(track.title + "\x1f" + track.artist);
+    return normalizeFilename(track.title + "|" + track.artist);
 }
 
 std::vector<std::pair<const Track *, const Track *>> matchTracks(const std::vector<Track> &a,

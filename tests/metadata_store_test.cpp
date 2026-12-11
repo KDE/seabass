@@ -64,6 +64,33 @@ long openDescriptors()
 #endif
 }
 
+// Raw SQL on a closed store file: how a store written by an older build
+// is made, and how what the open did to it is read back.
+void rawExec(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *raw = nullptr;
+    assert(sqlite3_open(pathToUtf8(db).c_str(), &raw) == SQLITE_OK);
+    const int rc = sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr);
+    sqlite3_close(raw);
+    assert(rc == SQLITE_OK);
+}
+
+std::string rawText(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *raw = nullptr;
+    assert(sqlite3_open(pathToUtf8(db).c_str(), &raw) == SQLITE_OK);
+    sqlite3_stmt *stmt = nullptr;
+    assert(sqlite3_prepare_v2(raw, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK);
+    std::string text = "<no row>";
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto *value = sqlite3_column_text(stmt, 0);
+        text = value ? reinterpret_cast<const char *>(value) : "<null>";
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(raw);
+    return text;
+}
+
 void writeFile(const fs::path &path, const std::string &data)
 {
     fs::create_directories(path.parent_path());
@@ -497,8 +524,10 @@ int main()
     // ---- case 5d: a row keyed before the separator changed (#329) -----
     //
     // The match key a past build stored packed title + "|" + artist.
-    // Opening the store recomputes it from the stored title and artist,
-    // so the next backup finds that row instead of adding a second one.
+    // The first open moves such a key to the new packing, so the next
+    // backup finds that row instead of adding a second one. Stored again
+    // under another path and filename, so only the match key can find it
+    // (the "fn:" fallback names no row).
     {
         const fs::path oldKeyDb = root / "oldkey" / "metadata.db";
         Track song = sampleTrack(stick, "Contents/Kalte Nacht/Erste.mp3", "Erste");
@@ -508,20 +537,67 @@ int main()
             store(metadata, {song}, sourceFor(stick));
             assert(metadata.trackCount() == 1);
         }
-        // The key as the old build packed it, "ta:" + title + "|" + artist.
+        // The store as an older build left it: "ta:" + normalizeFilename(
+        // title + "|" + artist), and no record of the key's format.
+        rawExec(oldKeyDb, "UPDATE tracks SET match_key = 'ta:erste|kaltenacht';"
+                          "DROP TABLE IF EXISTS title_artist_key_version;");
         {
-            sqlite3 *raw = nullptr;
-            assert(sqlite3_open(pathToUtf8(oldKeyDb).c_str(), &raw) == SQLITE_OK);
-            char *err = nullptr;
-            assert(sqlite3_exec(raw, "UPDATE tracks SET match_key = 'ta:erste|kalte nacht' WHERE title = 'Erste'",
-                                nullptr, nullptr, &err) == SQLITE_OK);
-            sqlite3_close(raw);
+            MetadataStore reopened(oldKeyDb);
+            Track moved = sampleTrack(stick, "Contents/Kalte Nacht/Erste (1).mp3", "Erste");
+            moved.cues = {hotCue(1, 32000.0)};
+            const auto summary = store(reopened, {moved}, sourceFor(stick, "RV2", CatalogNew));
+            assert(summary.tracksAdded == 0 && "the migrated row is found by its key, not duplicated");
+            assert(reopened.trackCount() == 1);
         }
-        MetadataStore reopened(oldKeyDb);
-        const auto summary = store(reopened, {song}, sourceFor(stick, "RV2", CatalogNew));
-        assert(summary.tracksAdded == 0 && "the migrated row is found, not duplicated");
-        assert(reopened.trackCount() == 1);
-        std::cout << "case 5d (a store's old '|' match keys are recomputed on open, #329) OK\n";
+        std::cout << "case 5d (a store's old '|' match keys are moved on open, #329) OK\n";
+    }
+
+    // ---- case 5e: a match key built from other values (#329) ----------
+    //
+    // A row's title can change while its match key stays (an update that
+    // brings no artist keeps the key). Such a key is not the old packing
+    // of the row's own title and artist, so the open leaves it alone, and
+    // the row is still found the way it was before, by its filename.
+    {
+        const fs::path otherKeyDb = root / "otherkey" / "metadata.db";
+        Track song = sampleTrack(stick, "Contents/Kalte Nacht/Erste.mp3", "Erste");
+        song.cues = {hotCue(1, 32000.0)};
+        {
+            MetadataStore metadata(otherKeyDb);
+            store(metadata, {song}, sourceFor(stick));
+        }
+        rawExec(otherKeyDb, "UPDATE tracks SET title = 'Erste (Edit)', match_key = 'ta:erste|kaltenacht';"
+                            "DROP TABLE IF EXISTS title_artist_key_version;");
+        {
+            MetadataStore reopened(otherKeyDb);
+            assert(rawText(otherKeyDb, "SELECT match_key FROM tracks") == "ta:erste|kaltenacht"
+                   && "a key not built from the row's own fields is not rekeyed");
+            const auto summary = store(reopened, {song}, sourceFor(stick, "RV2", CatalogNew));
+            assert(summary.tracksAdded == 0 && "the row is still found by its filename");
+            assert(reopened.trackCount() == 1);
+        }
+        std::cout << "case 5e (a match key built from other values is left alone, #329) OK\n";
+    }
+
+    // ---- case 5f: the move runs once per store (#329) -----------------
+    //
+    // The open that did it records the key's format; a later open does
+    // no rekey work, so an old key planted after that stays as it is.
+    {
+        const fs::path onceDb = root / "oncekey" / "metadata.db";
+        Track song = sampleTrack(stick, "Contents/Kalte Nacht/Erste.mp3", "Erste");
+        {
+            MetadataStore metadata(onceDb);
+            store(metadata, {song}, sourceFor(stick));
+        }
+        assert(rawText(onceDb, "SELECT version FROM title_artist_key_version") == "2");
+        rawExec(onceDb, "UPDATE tracks SET match_key = 'ta:erste|kaltenacht';");
+        {
+            MetadataStore again(onceDb);
+        }
+        assert(rawText(onceDb, "SELECT match_key FROM tracks") == "ta:erste|kaltenacht"
+               && "the second open did not rekey");
+        std::cout << "case 5f (the move runs on one open only, #329) OK\n";
     }
 
     // ---- case 6: rows with no file on this stick --------------------

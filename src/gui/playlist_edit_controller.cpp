@@ -1726,7 +1726,8 @@ void PlaylistEditController::onLookupFinished()
 
 void PlaylistEditController::noteApplied(const QString &changeId)
 {
-    // "addcue:<kind>:<playlist>" or "addcue:<kind>:<playlist>|<file>".
+    // "addcue:<kind>:<playlist>" or "addcue:<kind>:<playlist>" \x1f "<file>"
+    // (PlaylistFileSeparator: a "|" may be in the playlist's name, #329).
     const QStringList parts = changeId.split(QLatin1Char(':'));
     if (parts.size() < 3) {
         return;
@@ -1739,7 +1740,7 @@ void PlaylistEditController::noteApplied(const QString &changeId)
         return;
     }
     ++m_appliedKinds[kind];
-    QString playlist = rest.section(QLatin1Char('|'), 0, 0);
+    QString playlist = rest.section(PlaylistFileSeparator, 0, 0);
     if (kind == QLatin1String("rename-playlist")) {
         for (const Rename &r : m_renames) {
             if (r.id == changeId) {

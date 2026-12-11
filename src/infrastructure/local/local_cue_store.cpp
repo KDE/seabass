@@ -15,6 +15,8 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "domain/track_matching.hpp"
 #include "infrastructure/compression/zlib_compressor.hpp"
@@ -43,6 +45,12 @@ double durationToleranceSeconds()
 }
 
 constexpr const char *Context = "local cue store";
+
+// How tracks.title_artist_key joins title and artist (#329): 1 (or no
+// title_artist_key_version row) with "|", 2 with \x1f. Its own small
+// table, not a column, so a build that does not know it opens the store
+// as before.
+constexpr int TitleArtistKeyVersion = 2;
 
 // The shared RAII statement and exec() (sqlite_statement.hpp) with this
 // store's error-message context bound in, so every call site below stays
@@ -361,35 +369,60 @@ LocalCueStore::LocalCueStore(std::string path)
     addColumnIfMissing(m_db, "ALTER TABLE cues ADD COLUMN loop_end_ms REAL NOT NULL DEFAULT 0");
 
     // Keys stored before the separator changed (#329): title_artist_key
-    // was packed with "|", which a title or artist can contain. Recompute
-    // every stored key from the stored title and artist, so the next
-    // upsert finds the row instead of adding a second one beside it.
-    // Idempotent: rows already keyed the new way come out unchanged.
-    {
-        Stmt select(m_db, "SELECT id, title, artist, title_artist_key FROM tracks");
-        std::vector<std::pair<sqlite3_int64, std::optional<std::string>>> rekey;
-        while (select.step()) {
-            Track row;
-            row.title = select.columnText(1);
-            row.artist = select.columnText(2);
-            auto key = domain::titleArtistKey(row);
-            std::optional<std::string> stored;
-            if (!select.columnIsNull(3)) {
-                stored = select.columnText(3);
+    // was packed with "|", which a title or artist can contain. Once per
+    // store (title_artist_key_version records it), a row whose stored key
+    // is exactly the old packing of its own stored title and artist gets
+    // the new key, so the next upsert finds it instead of adding a second
+    // row beside it. A key that is anything else was not built from these
+    // fields and is left as it is: it is still found the way it was.
+    // One transaction, so a store is rekeyed whole or not at all.
+    exec(m_db, "CREATE TABLE IF NOT EXISTS title_artist_key_version (version INTEGER NOT NULL);");
+    const auto keyVersion = [&]() {
+        Stmt v(m_db, "SELECT version FROM title_artist_key_version");
+        return v.step() ? v.columnInt(0) : 0;
+    };
+    if (keyVersion() < TitleArtistKeyVersion) {
+        exec(m_db, "BEGIN IMMEDIATE");
+        try {
+            // Asked again under the write lock: another handle may have
+            // rekeyed the store meanwhile.
+            if (keyVersion() < TitleArtistKeyVersion) {
+                std::vector<std::pair<sqlite3_int64, std::optional<std::string>>> rekey;
+                {
+                    Stmt select(m_db, "SELECT id, title, artist, title_artist_key FROM tracks");
+                    while (select.step()) {
+                        Track row;
+                        row.title = select.columnText(1);
+                        row.artist = select.columnText(2);
+                        std::optional<std::string> stored;
+                        if (!select.columnIsNull(3)) {
+                            stored = select.columnText(3);
+                        }
+                        auto key = domain::titleArtistKey(row);
+                        if (stored == domain::pipeJoinedTitleArtistKey(row) && key != stored) {
+                            rekey.emplace_back(select.columnInt64(0), std::move(key));
+                        }
+                    }
+                }
+                for (const auto &[id, key] : rekey) {
+                    Stmt update(m_db, "UPDATE tracks SET title_artist_key = ? WHERE id = ?");
+                    if (key) {
+                        update.bind(1, *key);
+                    } else {
+                        update.bindNull(1);
+                    }
+                    update.bindInt64(2, id);
+                    update.run();
+                }
+                exec(m_db, "DELETE FROM title_artist_key_version;");
+                Stmt insert(m_db, "INSERT INTO title_artist_key_version (version) VALUES (?)");
+                insert.bind(1, TitleArtistKeyVersion);
+                insert.run();
             }
-            if (key != stored) {
-                rekey.emplace_back(select.columnInt64(0), std::move(key));
-            }
-        }
-        for (const auto &[id, key] : rekey) {
-            Stmt update(m_db, "UPDATE tracks SET title_artist_key = ? WHERE id = ?");
-            if (key) {
-                update.bind(1, *key);
-            } else {
-                update.bindNull(1);
-            }
-            update.bindInt64(2, id);
-            update.run();
+            exec(m_db, "COMMIT");
+        } catch (...) {
+            sqlite3_exec(m_db, "ROLLBACK", nullptr, nullptr, nullptr);
+            throw;
         }
     }
     closeOnThrow.armed = false;

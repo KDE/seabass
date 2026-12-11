@@ -30,6 +30,8 @@
 #include <map>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "domain/junk_cue.hpp"
@@ -86,6 +88,11 @@ constexpr int SchemaVersion = 4;
 // stick_label, with the stick in what makes a record unique; tables of
 // version 1 are made anew with their records kept.
 constexpr int AnalysisTablesVersion = 2;
+// How a "ta:" match key joins title and artist (#329): 1 (or no
+// title_artist_key_version row) with "|", 2 with \x1f. A version of its
+// own for the reason the analysis tables have one: SchemaVersion moving
+// would have every shipped Seabass move the store aside.
+constexpr int TitleArtistKeyVersion = 2;
 constexpr const char *AnalysesTable = R"sql(
     CREATE TABLE IF NOT EXISTS analyses (
         id INTEGER PRIMARY KEY,
@@ -800,26 +807,56 @@ void MetadataStore::openAndMigrate()
     }
 
     // Match keys stored before the separator changed (#329): a "ta:" key
-    // was packed with "|", which a title or artist can contain. Recompute
-    // every such key from the stored title and artist, so the next backup
-    // finds the row instead of adding a second one beside it. Idempotent:
-    // keys already in the new form come out unchanged.
-    {
-        Stmt select(m_db, "SELECT id, title, artist, match_key FROM tracks WHERE match_key LIKE 'ta:%'");
-        std::vector<std::pair<sqlite3_int64, std::string>> rekey;
-        while (select.step()) {
-            Track row;
-            row.title = select.columnText(1);
-            row.artist = select.columnText(2);
-            if (const auto key = titleArtistMatchKey(row); !key.empty() && key != select.columnText(3)) {
-                rekey.emplace_back(select.columnInt64(0), key);
+    // was packed with "|", which a title or artist can contain. Once per
+    // store (title_artist_key_version records it, beside the tables'
+    // other versions), a row whose match_key is exactly the old packing
+    // of its own stored title and artist gets the new key, so the next
+    // backup finds it instead of adding a second row beside it. Any other
+    // "ta:" key was built from values the row no longer holds (the title
+    // refreshed while the artist read empty keeps the key, see store())
+    // and is left as it is: it is still found the way it was before.
+    // One transaction, like the migrations above.
+    exec(m_db, "CREATE TABLE IF NOT EXISTS title_artist_key_version (version INTEGER NOT NULL);");
+    const auto keyVersion = [&]() {
+        Stmt v(m_db, "SELECT version FROM title_artist_key_version");
+        return v.step() ? v.columnInt(0) : 0;
+    };
+    if (keyVersion() < TitleArtistKeyVersion) {
+        exec(m_db, "BEGIN IMMEDIATE");
+        try {
+            // Asked again under the write lock: another handle may have
+            // rekeyed the store meanwhile.
+            if (keyVersion() < TitleArtistKeyVersion) {
+                std::vector<std::pair<sqlite3_int64, std::string>> rekey;
+                {
+                    Stmt select(m_db, "SELECT id, title, artist, match_key FROM tracks WHERE match_key LIKE 'ta:%'");
+                    while (select.step()) {
+                        Track row;
+                        row.title = select.columnText(1);
+                        row.artist = select.columnText(2);
+                        const std::string stored = select.columnText(3);
+                        const auto old = domain::pipeJoinedTitleArtistKey(row);
+                        const std::string key = titleArtistMatchKey(row);
+                        if (old && stored == "ta:" + *old && !key.empty() && key != stored) {
+                            rekey.emplace_back(select.columnInt64(0), key);
+                        }
+                    }
+                }
+                for (const auto &[id, key] : rekey) {
+                    Stmt update(m_db, "UPDATE tracks SET match_key = ? WHERE id = ?");
+                    update.bind(1, key);
+                    update.bindInt64(2, id);
+                    update.run();
+                }
+                exec(m_db, "DELETE FROM title_artist_key_version;");
+                Stmt insert(m_db, "INSERT INTO title_artist_key_version (version) VALUES (?)");
+                insert.bind(1, TitleArtistKeyVersion);
+                insert.run();
             }
-        }
-        for (const auto &[id, key] : rekey) {
-            Stmt update(m_db, "UPDATE tracks SET match_key = ? WHERE id = ?");
-            update.bind(1, key);
-            update.bindInt64(2, id);
-            update.run();
+            exec(m_db, "COMMIT");
+        } catch (...) {
+            sqlite3_exec(m_db, "ROLLBACK", nullptr, nullptr, nullptr);
+            throw;
         }
     }
     closeOnThrow.armed = false;

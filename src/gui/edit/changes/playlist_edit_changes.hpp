@@ -25,6 +25,11 @@ class PdbRowWriter;
 namespace seabass::gui
 {
 
+// Between the playlist and the file in the ids of a track's add, remove
+// and move ("addcue:add-to-playlist:<playlist>" \x1f "<file>"): \x1f, not
+// "|", which a playlist name can hold (#329).
+inline constexpr QChar PlaylistFileSeparator{u'\x1f'};
+
 // A playlist's tracks across every library on the stick, with what
 // deleting them would come to, when the asker wanted them (Browse's
 // "Delete playlist and its tracks"). playlistWhereabouts() never reads
