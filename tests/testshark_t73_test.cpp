@@ -3594,7 +3594,8 @@ void testCreateOffAndOneSwitch()
         seabass::infrastructure::local::CachedSampleRates rates(
             seabass::infrastructure::paths::stickRootForCatalogPath(pathToUtf8(plain / "PIONEER")), probe);
         const auto made = seabass::infrastructure::engine::EngineLibraryCreator::create(
-            pathToUtf8(plain / "Engine Library"), tracks, seabass::infrastructure::engine::EngineSchemaGeneration::V3, {},
+            pathToUtf8(plain / "Engine Library"), tracks, seabass::infrastructure::engine::EngineSchemaGeneration::V3,
+            seabass::infrastructure::rekordbox::rekordboxPlaylistTree(pathToUtf8(plain / "PIONEER")),
             seabass::application::NullProgressReporter::instance(), seabass::application::CancellationToken::none(),
             seabass::infrastructure::engine::readRekordboxImportState({}, pathToUtf8(plain / "PIONEER")).librarySequence,
             [&rates](const std::string &file) { return rates.rateOf(file); });
