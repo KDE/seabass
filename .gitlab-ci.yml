@@ -841,6 +841,9 @@ craft_appimage_qt6_x86_64:
 .linux_test_user: &linux_test_user
   - useradd -m runner
   - chown -R runner build
+  # The checkout stays root's, and git refuses a repository another user
+  # owns: dev_build_commit_test runs git describe as runner.
+  - git config --system --add safe.directory "$CI_PROJECT_DIR"
 
 # The Ubuntu-Qt jobs share everything up to their script.
 #
@@ -1145,6 +1148,7 @@ linux:coverage:
     - ccache --show-stats
     - useradd -m runner
     - chown -R runner build-cov
+    - git config --system --add safe.directory "$CI_PROJECT_DIR"
     - |
       if su runner -c "cd build-cov && ctest -j$JOBS --output-on-failure"; then
         echo "ctest: every test passed"
