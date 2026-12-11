@@ -576,6 +576,9 @@ int main()
         // A twin at the top level is not "in that folder".
         assert(describePlaylistRenamed({"Twin", "", "Twin (2)", false, true, false, false})
                == "Twin was renamed to Twin (2), because another playlist at the top level has the same name");
+        // A twin inside a folder is "in that folder".
+        assert(describePlaylistRenamed({"F/Twin", "F", "Twin (2)", false, true, false, false})
+               == "F/Twin was renamed to Twin (2), because another playlist in that folder has the same name");
         std::cout << "case 8 (reasons for playlists not created are plain) OK\n";
     }
 
