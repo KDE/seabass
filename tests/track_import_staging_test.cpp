@@ -291,7 +291,7 @@ int main(int argc, char **argv)
             return result.refusal;
         };
         assert(refusalOf(target, {"Never Made", false, std::nullopt}).find("is not in every library") != std::string::npos);
-        assert(refusalOf(target, {"A Folder/New", true, std::nullopt}).find("names a folder") != std::string::npos);
+        assert(refusalOf(target, {"A Folder/New", true, std::nullopt}).find("cannot hold a \"/\"") != std::string::npos);
         ImportTarget two = target;
         two.libraries = QStringList{QStringLiteral("rekordbox"), QStringLiteral("engine")};
         assert(refusalOf(two, {"Staged Import", false, std::nullopt}).find("are not the ones") != std::string::npos);

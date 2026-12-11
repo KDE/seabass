@@ -102,7 +102,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         }
         const bool makes = playlist->create || (playlist->createWhereMissing && !lacking.isEmpty());
         if (makes && playlist->path.find('/') != std::string::npos) {
-            staged.refusal = "A new playlist is made at the top level; \"" + playlist->path + "\" names a folder.";
+            staged.refusal = "A new playlist is made at the top level, and its name cannot hold a \"/\": \"" + playlist->path + "\".";
             return staged;
         }
         if (makes) {

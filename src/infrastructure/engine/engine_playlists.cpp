@@ -37,35 +37,39 @@ constexpr const char *DanglingWhere =
     "FROM PlaylistEntity e JOIN Playlist p ON p.id = e.listId "
     "LEFT JOIN Track t ON t.id = e.trackId WHERE t.id IS NULL AND e.trackId > 0";
 
+// Every node the reader spells as `path`, found by walking the tree and
+// joining titles, never by cutting `path` at its slashes: a top-level
+// playlist titled "A / B" is one node, spelled "A / B" (#327).
+void collectAtPath(const djinterop::playlist &pl, const std::string &prefix, const std::string &path,
+                   std::vector<djinterop::playlist> &found)
+{
+    const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
+    if (spelled == path) {
+        found.push_back(pl);
+    }
+    // Only a node whose spelling starts the path can have it below.
+    if (path.size() > spelled.size() && path.compare(0, spelled.size(), spelled) == 0 && path[spelled.size()] == '/') {
+        for (const auto &child : pl.children()) {
+            collectAtPath(child, spelled, path, found);
+        }
+    }
+}
+
+// The one playlist at `path`, nothing when there is none; throws when
+// several are spelled that way, since editing by path would have to guess.
 std::optional<djinterop::playlist> playlistAtPath(djinterop::database &db, const std::string &path)
 {
-    std::optional<djinterop::playlist> current;
-    size_t start = 0;
-    while (start <= path.size()) {
-        const size_t slash = path.find('/', start);
-        const std::string part = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
-        if (!current) {
-            for (const auto &root : db.root_playlists()) {
-                if (root.name() == part) {
-                    current = root;
-                    break;
-                }
-            }
-            if (!current) {
-                return std::nullopt;
-            }
-        } else {
-            current = current->sub_playlist_by_name(part);
-            if (!current) {
-                return std::nullopt;
-            }
-        }
-        if (slash == std::string::npos) {
-            break;
-        }
-        start = slash + 1;
+    std::vector<djinterop::playlist> found;
+    for (const auto &root : db.root_playlists()) {
+        collectAtPath(root, "", path, found);
     }
-    return current;
+    if (found.size() > 1) {
+        throw std::runtime_error("engine: " + std::to_string(found.size()) + " playlists are spelled \"" + path + "\"");
+    }
+    if (found.empty()) {
+        return std::nullopt;
+    }
+    return found.front();
 }
 
 }  // namespace
@@ -135,7 +139,11 @@ bool enginePlaylistExists(const std::string &engineLibraryPath, const std::strin
     try {
         const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
         auto db = openEngineForReading(read);
-        return playlistAtPath(db, playlistPath).has_value();
+        std::vector<djinterop::playlist> found;
+        for (const auto &root : db.root_playlists()) {
+            collectAtPath(root, "", playlistPath, found);
+        }
+        return !found.empty();
     } catch (const std::exception &) {
         return false;
     }

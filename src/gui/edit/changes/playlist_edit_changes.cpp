@@ -507,6 +507,18 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
             sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), itemCountHint, label);
         requireOneEnginePlaylist(session.writeRoot(), playlist);
         if (infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), playlist) == 0) {
+            // As rekordbox and OneLibrary do: inside a folder that is
+            // there, never a chain of folders made out of a "/" in a name
+            // (#327: a top-level "A / B" is not the folder "A " holding " B").
+            if (!parent.empty()) {
+                const int folders = infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), parent);
+                if (folders != 1) {
+                    throw std::runtime_error(folders == 0 ? "Engine has no folder \"" + parent + "\" to create \"" + name
+                                                                + "\" in"
+                                                          : "Engine has " + std::to_string(folders) + " playlists named \""
+                                                                + parent + "\"");
+                }
+            }
             infrastructure::engine::createEnginePlaylist(session.writeRoot(), playlist);
             session.noteItemApplied();
             created << QStringLiteral("engine");
@@ -713,7 +725,14 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                 && enginePlaylistsBelow(session.writeRoot(), m_playlist)) {
                 leftAlone.push_back("Engine's \"" + m_playlist + "\" holds other playlists");
                 holding << QStringLiteral("engine");
-            } else if (infrastructure::engine::deleteEnginePlaylist(session.writeRoot(), m_playlist) > 0) {
+            } else if (const int there = infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist);
+                       there > 0) {
+                // Engine spells it, so the delete must take it: a delete
+                // that removed nothing is not "nothing to do" but a save
+                // that would say done over a playlist still there (#327).
+                if (infrastructure::engine::deleteEnginePlaylist(session.writeRoot(), m_playlist) <= 0) {
+                    throw std::runtime_error("Engine did not delete the playlist \"" + m_playlist + "\"");
+                }
                 session.noteItemApplied();
                 ++deleted;
             }

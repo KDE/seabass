@@ -1431,6 +1431,60 @@ int main(int argc, char **argv)
     std::cout << "case 20 (a playlist whose name holds a \"/\" renamed through the change in OneLibrary and Engine; a parent "
                  "loop does not hang) OK\n";
 
+    // 21. A top-level playlist whose name holds a "/" in Engine (#327):
+    //     "C / D" is one playlist there, not the folder "C " holding " D".
+    //     Delete, create and the import's whereabouts must address it by
+    //     its node, not by splitting the path at the slash.
+    {
+        const std::string oneLibraryDb = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+        {
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb db(lib, oneLibraryDb, /*readOnly=*/false);
+            db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(oneLibraryDb));
+            db.exec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
+                    "VALUES (9301, 930, 'C / D', NULL, 0, 0)");
+        }
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(library));
+            db.create_root_playlist("C / D");
+        }
+        const std::string enginePath = pathToUtf8(library);
+        const QStringList engineOnly{QStringLiteral("engine")};
+        const QStringList oneAndEngine{QStringLiteral("onelibrary"), QStringLiteral("engine")};
+        // The import's question: which libraries have it.
+        assert(infrastructure::engine::enginePlaylistExists(enginePath, "C / D") && "Engine has the playlist");
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "C / D").having == oneAndEngine);
+        // Delete in Engine alone: gone, and the save says it did it.
+        {
+            const auto result = save(std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "C / D", engineOnly));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty() && "deleted, not skipped");
+            assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "C / D") == 0);
+        }
+        // Delete in both: Engine's copy goes with OneLibrary's, never left
+        // behind under a save that reads as done.
+        {
+            auto db = djinterop::engine::load_database(enginePath);
+            db.create_root_playlist("C / D");
+        }
+        {
+            const auto result = save(std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "C / D", oneAndEngine));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "C / D") == 0 && "Engine's copy is gone");
+            assert(playlistWhereabouts(pioneerQ, libraryQ, "C / D").having.isEmpty());
+        }
+        // Create: no folder "C " exists to put " D" in, as in the other
+        // libraries; Engine builds no folder chain for it.
+        {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult made =
+                runSaveLoop({std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, "C / D", engineOnly)}, ctx);
+            assert(!made.error.isEmpty() && "refused, not made as a folder chain");
+            assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "C ") == 0 && "no folder \"C \" made");
+            assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "C / D") == 0);
+        }
+    }
+    std::cout << "case 21 (a top-level Engine playlist named \"C / D\": found, deleted, not built as a folder chain) OK\n";
+
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
     return 0;
