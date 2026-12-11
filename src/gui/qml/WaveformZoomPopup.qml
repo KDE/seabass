@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import SeabassGui
+import "PlayheadClock.js" as PlayheadClock
 
 // The loaded track's waveform zoomed in, the way a player shows it while
 // it plays (#104): from the whole track down to a few bars across, with
@@ -284,11 +285,15 @@ SeabassDialog {
     // The time under the line while it does not follow.
     property real manualMs: 0
     // The playhead carried forward frame by frame between the player's
-    // reports, and nudged toward each report rather than snapped to it,
-    // as the ring's clock is (TrackRing.smoothPositionMs): the reports
-    // come a few times a second, and a waveform moved only then would
-    // move in steps.
+    // reports, which come a few times a second: a waveform moved only then
+    // would move in steps. Each frame advances it by the real time since the
+    // last, times clockRate; a report that finds it off slews that rate by
+    // at most 2 percent instead of jumping (PlayheadClock.js).
     property real smoothMs: 0
+    // How fast it is carried forward: 1 is the track's own speed; a report
+    // that finds it off the player's position slews this by at most 2
+    // percent for a while, so the speed never jumps (PlayheadClock.js).
+    property real clockRate: 1
     readonly property bool playing: root.controller ? root.controller.playing === true : false
     // Playing, or about to once the audio is out of a browsed backup.
     readonly property bool showsPause: root.playing
@@ -302,6 +307,7 @@ SeabassDialog {
     }
     function resync(ms) {
         root.smoothMs = ms;
+        root.clockRate = 1;
     }
     function detach() {
         if (root.attached) {
@@ -362,7 +368,7 @@ SeabassDialog {
     // test can hand it frames of its own through advanceClock().
     property bool frameClock: true
     function advanceClock(seconds) {
-        root.smoothMs = Math.min(root.durationMs, root.smoothMs + seconds * 1000);
+        root.smoothMs = PlayheadClock.advance(root.smoothMs, root.clockRate, seconds, root.durationMs);
     }
     FrameAnimation {
         objectName: "waveformClock"
@@ -378,10 +384,12 @@ SeabassDialog {
         function onPositionChanged() {
             const reported = root.controller.position;
             const error = reported - root.smoothMs;
-            if (!root.playing || Math.abs(error) > 200) {
+            if (!root.playing || PlayheadClock.mustResync(error)) {
                 root.resync(reported);
             } else {
-                root.smoothMs += error * 0.15;
+                // Small errors are the reports' jitter; bigger ones are
+                // worked off by a slightly faster or slower clock.
+                root.clockRate = PlayheadClock.rateFor(error, root.clockRate);
             }
         }
         function onPlayingChanged() {
@@ -460,8 +468,12 @@ SeabassDialog {
     readonly property real tileWidth: 512
     readonly property int tileCount: Math.ceil(area.width / root.tileWidth) + 1
     // The strip's left edge is 0:00; it is moved so that centerMs is
-    // under the line, to whole device pixels.
-    readonly property real stripX: Theme.snap(root.lineX - root.centerMs * root.pxPerMs)
+    // under the line. At rest it is on a whole device pixel, so the lines
+    // are sharp; while it is carried along by the clock it is not, because
+    // a position snapped every frame moves 0, 1, 0, 1 px at a slow zoom (#302).
+    readonly property bool carried: root.playing && root.attached
+    readonly property real stripX: root.carried ? root.lineX - root.centerMs * root.pxPerMs
+                                                : Theme.snap(root.lineX - root.centerMs * root.pxPerMs)
     readonly property int firstTile: root.tileWidth > 0 ? Math.floor(-root.stripX / root.tileWidth) : 0
     // The lane's height, the same on every tile.
     readonly property real laneHeight: root.ticks.length > 0 ? Theme.beatRulerMaximumHeight : 0

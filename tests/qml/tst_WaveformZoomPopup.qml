@@ -429,6 +429,99 @@ TestCase {
         player.playing = false;
     }
 
+    // The scroll speed does not wobble (#302). The player reports its
+    // position every 20 to 100 ms, jittering, and 120 ms ahead of the
+    // popup's own clock; frames come at about 60 Hz. Each frame must move
+    // the waveform by its own elapsed time within 3 percent, whatever the
+    // reports do, and the clock must still come to within 15 ms of the
+    // player (on average over the last second: each report itself is +-10 ms off, and a slew ends at 5).
+    // Deterministic pseudo-random jitter, no wall clock.
+    function test_scrollSpeedStaysSteadyWhileTheClockCatchesUp() {
+        const player = makeFakePlayer({position: 30000});
+        const popup = openLoaded(player);
+        popup.frameClock = false;
+        player.playing = true;
+        let seed = 12345;
+        const random = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 1) / 2147483648;
+        let truth = player.position + 120;     // the player is ahead
+        let sinceReport = 0;
+        let nextReport = 20 + random() * 80;
+        let worst = 0;
+        let worstFrame = 0;
+        const x0 = strip(popup).x;
+        let lastMs = popup.centerMs;
+        let lastX = x0;
+        let stalled = 0;
+        let fractional = 0;
+        let tailError = 0;      // the mean error over the last second
+        for (let frame = 0; frame < 600; ++frame) {
+            const dt = 14 + random() * 5;      // ms, about 16.7
+            truth += dt;
+            sinceReport += dt;
+            popup.advanceClock(dt / 1000);
+            if (sinceReport >= nextReport) {
+                sinceReport = 0;
+                nextReport = 20 + random() * 80;
+                player.position = truth + (random() - 0.5) * 20;   // +-10 ms of jitter
+            }
+            const moved = popup.centerMs - lastMs;
+            const deviation = Math.abs(moved / dt - 1);
+            if (deviation > worst) {
+                worst = deviation;
+                worstFrame = frame;
+            }
+            lastMs = popup.centerMs;
+            const x = strip(popup).x;
+            if (x >= lastX) {
+                ++stalled;
+            }
+            if (Math.abs(Theme.snap(x) - x) > 1e-6) {
+                ++fractional;
+            }
+            lastX = x;
+            if (frame >= 540) {
+                tailError += (truth - popup.centerMs) / 60;
+            }
+        }
+        console.log("scroll speed worst deviation " + (worst * 100).toFixed(2) + " % at frame " + worstFrame
+                    + ", final error " + (truth - popup.centerMs).toFixed(1) + " ms, mean over the last second " + tailError.toFixed(1) + " ms, frames with no movement "
+                    + stalled + ", frames on a fractional x " + fractional);
+        verify(worst <= 0.03, "a frame moved it " + (worst * 100).toFixed(1) + " % off nominal, frame " + worstFrame);
+        verify(Math.abs(tailError) <= 15, "ends " + tailError + " ms from the player, on average");
+        // Moving by whole pixels every frame is what made it step.
+        compare(stalled, 0, "every frame moves the strip");
+        verify(fractional > 0, "the strip is not snapped to pixels while it plays");
+        // A seek, and a report far off, are followed at once.
+        player.seek(120000);
+        compare(popup.centerMs, 120000, "a seek jumps");
+        player.position = 150000;
+        compare(popup.centerMs, 150000, "a report 30 s off jumps");
+        // At rest the strip is on a whole device pixel again.
+        player.playing = false;
+        popup.zoomIn();
+        waitForPolish(testCase.Window.window);
+        const x = strip(popup).x;
+        verify(Math.abs(Theme.snap(x) - x) < 1e-6, "paused, the strip is on the pixel grid: " + x);
+    }
+
+    // A resync (a seek, a report far off) ends a slew: the rate is back to
+    // 1, so the next frame moves the waveform by exactly its own time.
+    function test_aResyncEndsTheSlew() {
+        const player = makeFakePlayer({position: 30000});
+        const popup = openLoaded(player);
+        popup.frameClock = false;
+        player.playing = true;
+        // A report 100 ms ahead of the clock: slewing, 2 percent fast.
+        player.position = popup.centerMs + 100;
+        verify(popup.clockRate > 1, "slewing: " + popup.clockRate);
+        player.seek(120000);
+        compare(popup.centerMs, 120000, "a seek jumps");
+        compare(popup.clockRate, 1, "and the rate is nominal again");
+        popup.advanceClock(1 / 60);
+        fuzzyCompare(popup.centerMs - 120000, 1000 / 60, 1e-9, "a frame moves it by exactly its time");
+        player.playing = false;
+    }
+
     // ---- Zoom ----------------------------------------------------------
 
     // From four bars across to the whole track, by keys; the slider's

@@ -169,6 +169,7 @@ set(SEABASS_GUI_QML_FILES
     qml/KeepRecordingProgress.qml
     qml/RecordingSaveState.qml
     qml/RecordingSave.js
+    qml/PlayheadClock.js
     qml/JunkCuePage.qml
     qml/AlignCuePointsPage.qml
     qml/CueOriginsPage.qml
