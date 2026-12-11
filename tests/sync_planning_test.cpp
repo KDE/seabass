@@ -1272,7 +1272,7 @@ int main(int argc, char **argv)
         // (#333).
         assert(pad2.reasonText
                == "Engine pad 2 sits where rekordbox has a memory cue (0:09.904); a translated memory cue or a new "
-                  "hot cue? If Engine wins, rekordbox's pad 2 goes.");
+                  "hot cue? If Engine wins, rekordbox's pad 2 (2:20.000) goes.");
         // Either answer settles it: rekordbox's puts the memory cue on the
         // import's pad and pad 2 back; Engine's makes pad 2 a hot cue on
         // rekordbox too, and the next sync is a plain copy.
@@ -2094,19 +2094,36 @@ int main(int argc, char **argv)
                     }
                 }
             }
-            if (said.find("more pad") != std::string::npos) {
-                return true;
-            }
             for (const std::string &head : {std::string("'s pad "), std::string("'s pads ")}) {
                 for (std::size_t at = said.find(head); at != std::string::npos; at = said.find(head, at + 1)) {
                     const std::size_t end = said.find(" go", at);
                     if (end == std::string::npos) {
                         continue;
                     }
-                    const std::string list = said.substr(at + head.size(), end - at - head.size());
-                    if (list.find("more") != std::string::npos) {
-                        return true;
+                    // "2 (0:10.000), 5 (0:20.000) and 2 more": the places
+                    // are not pads, and "N more" counts the pads above the
+                    // last one named.
+                    std::string list = said.substr(at + head.size(), end - at - head.size());
+                    std::string pads;
+                    for (bool inPlace = false; const char c : list) {
+                        inPlace = c == '(' ? true : (c == ')' ? false : inPlace);
+                        pads += inPlace || c == ')' ? ' ' : c;
                     }
+                    const std::size_t more = pads.find(" more");
+                    if (more != std::string::npos) {
+                        std::size_t last = 0;
+                        for (std::size_t i = 0; i < more; ++i) {
+                            if (std::isdigit(static_cast<unsigned char>(pads[i]))) {
+                                const std::size_t j = pads.find_first_not_of("0123456789", i);
+                                last = std::max<std::size_t>(last, std::stoul(pads.substr(i, j - i)));
+                                i = j == std::string::npos ? more : j;
+                            }
+                        }
+                        if (static_cast<std::size_t>(std::stoi(n)) > last) {
+                            return true;
+                        }
+                    }
+                    list = pads;
                     std::size_t i = 0;
                     while (i < list.size()) {
                         if (std::isdigit(static_cast<unsigned char>(list[i]))) {
@@ -2230,7 +2247,11 @@ int main(int argc, char **argv)
             }
             return {};
         };
-        // How the losses of a run are checked.
+        // How the losses of a run are checked. EngineMemoryOrHotCue questions
+        // are not: their two answers differ by design (a translated memory
+        // cue or a new hot cue), so what each drops has no single rule to
+        // check against; the pads they take off the other side are named in
+        // the question (describePadsGone), tested in (r).
         enum class Losses {
             // Every save but a plain choice's: its write is the winner's
             // cues, whatever the loser held.
@@ -2536,8 +2557,13 @@ int main(int argc, char **argv)
             assert(std::none_of(plan.cuesIfAWins.begin(), plan.cuesIfAWins.end(),
                                 [](const CuePoint &c) { return c.kind == CuePoint::Kind::Hot && c.isLoop; })
                    && "no pad is taken from Engine for the loop");
-            assert(plan.reasonText.find("no pad is left for its memory loop at 0:10.000") != std::string::npos
+            assert(plan.reasonText.find("no pad is left for rekordbox's memory loop at 0:10.000") != std::string::npos
                    && "the question names the loop that stays off Engine");
+            assert(plan.reasonText.find("If rekordbox wins, Engine pad 2 stays, and no pad is left") != std::string::npos);
+            // What the page shows, once: the page adds the left-out cues only
+            // where the question does not name them.
+            assert(describeCuesLeftOut(plan.cuesLeftOut, plan.reasonText).empty()
+                   && "the cue is said once, in the question");
             std::cout << "case (no pad left for an imported memory loop: said, no tempo) OK\n";
         }
         // (r) #333: rekordbox holds pads 1 and 2 at one place and a memory
@@ -2549,9 +2575,37 @@ int main(int argc, char **argv)
             Track e = side("engine", 0.0, {hot(1, 10300.0), loop(hot(4, 10300.0), 14300.0)});
             const SyncPlan plan = settlesEitherWay("(r)", r, e, true, 2);
             assert(plan.reason == SyncPlan::Reason::TempoUnsure);
-            assert(plan.reasonText.find("If Engine wins, rekordbox's pad 2 goes.") != std::string::npos
+            assert(plan.reasonText.find("If Engine wins, rekordbox's pad 2 (0:10.000) goes.") != std::string::npos
                    && "the question names the pad Engine's answer takes off");
             std::cout << "case (the pad Engine's answer takes off rekordbox: said, no tempo) OK\n";
+        }
+        // (s) The no-free-pad path of keeping Engine's pads: Engine holds all
+        // eight pads, rekordbox holds a memory cue, a memory loop and pads 1 to 6
+        // only, so pads 7 and 8 are Engine's over an empty pad, and no pad is
+        // left for the memory cue and loop. Said once: pads 7 and 8 stay,
+        // the two do not fit.
+        {
+            std::vector<CuePoint> rc{memory(10000.0), loop(memory(10000.0), 14000.0)};
+            std::vector<CuePoint> ec{memory(10000.0)};
+            for (int pad = 1; pad <= 8; ++pad) {
+                ec.push_back(hot(pad, 20200.0 + 1000.0 * pad));
+                if (pad <= 6) {
+                    rc.push_back(hot(pad, 20000.0 + 1000.0 * pad));
+                }
+            }
+            const SyncPlan plan = SyncPlanner::plan(SyncMatch{side("rekordbox", 0.0, rc), side("engine", 0.0, ec)},
+                                                    std::chrono::system_clock::now(), std::chrono::system_clock::now());
+            assert(plan.needsChoice && plan.reason == SyncPlan::Reason::TempoUnsure);
+            for (const int pad : {7, 8}) {
+                assert(hasCueAt(plan.cuesIfAWins, CuePoint::Kind::Hot, pad, 20200.0 + 1000.0 * pad)
+                       && "Engine's pad stays over the empty one");
+            }
+            assert(plan.cuesLeftOut.size() == 2 && "the memory cue and the memory loop have no pad");
+            assert(plan.reasonText.find("If rekordbox wins, Engine pads 7 and 8 stay, and no pad is left for "
+                                        "2 of rekordbox's memory cues and loops.")
+                       != std::string::npos
+                   && "said with its pads");
+            std::cout << "case (all eight Engine pads taken: no pad left, said, no tempo) OK\n";
         }
         // Every shape of up to three cues a side (a memory cue, pads 1 and 2
         // and a loop, at 10000 and 10300 ms; Engine with at most its

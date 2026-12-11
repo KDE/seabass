@@ -151,7 +151,7 @@ std::string describeEngineCuesOverEmptyPads(const std::vector<EngineCuesOverEmpt
 
 // "2 cues stay off Engine: its eight pads are full (1:02.000, 3:10.500)",
 // or empty for none.
-std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut);
+std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut, const std::string &said = {});
 
 // The same cues the way the planner compares them: the same pads, each a
 // cue or a loop alike, the same memory cues and loops, positions and loop

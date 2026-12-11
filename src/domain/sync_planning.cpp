@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <tuple>
 
@@ -656,6 +657,7 @@ std::string describePadsGone(const std::vector<CuePoint> &written, const Track &
         return false;
     };
     std::vector<int> pads;
+    std::vector<double> places;
     for (const CuePoint &cue : target.cues) {
         if (cue.kind != CuePoint::Kind::Hot || named(cue.hotCueNumber)
             || std::find(pads.begin(), pads.end(), cue.hotCueNumber) != pads.end()) {
@@ -667,16 +669,22 @@ std::string describePadsGone(const std::vector<CuePoint> &written, const Track &
         });
         if (!stays) {
             pads.push_back(cue.hotCueNumber);
+            places.push_back(cue.positionMs);
         }
     }
     if (pads.empty()) {
         return {};
     }
-    std::sort(pads.begin(), pads.end());
+    // Sorted by pad, each with its place: Engine's pad 2 may be named in the
+    // question too, and this one is the other side's.
+    std::vector<std::size_t> order(pads.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return pads[a] < pads[b]; });
     const std::size_t shown = pads.size() > 3 ? 3 : pads.size();
     std::string list;
     for (std::size_t i = 0; i < shown; ++i) {
-        list += (i == 0 ? "" : (i + 1 == shown && shown == pads.size() ? " and " : ", ")) + std::to_string(pads[i]);
+        list += (i == 0 ? "" : (i + 1 == shown && shown == pads.size() ? " and " : ", "))
+            + std::to_string(pads[order[i]]) + " (" + formatCuePosition(places[order[i]]) + ")";
     }
     if (pads.size() > shown) {
         list += " and " + std::to_string(pads.size() - shown) + " more";
@@ -1241,9 +1249,11 @@ std::string describeEngineCuesOverEmptyPads(const std::vector<EngineCuesOverEmpt
     return text;
 }
 
-std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut)
+std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut, const std::string &said)
 {
-    if (cuesLeftOut.empty()) {
+    // A question that already says which cues no pad is left for (the
+    // tempo question, describeNoPadLeft) is not told twice.
+    if (cuesLeftOut.empty() || said.find("no pad is left for") != std::string::npos) {
         return {};
     }
     std::string places;
@@ -1350,36 +1360,49 @@ std::vector<CuePoint> keepEngineCuesOverEmptyPads(std::vector<CuePoint> &written
     return noPad;
 }
 
-// "If rekordbox wins, Engine pad 2 stays, and no pad is left for its
-// memory loop at 0:10.000": what that answer leaves off Engine, said.
+// "If rekordbox wins, Engine pad 2 stays, and no pad is left for
+// rekordbox's memory loop at 0:10.000": what that answer leaves of
+// Engine's pads and off Engine, said. A pad is said to stay when what is
+// written on it is Engine's own cue there, not the other side's.
 std::string describeNoPadLeft(const std::vector<CuePoint> &noPad, const std::vector<EngineCuesOverEmptyPad> &emptyPads,
-                              const std::vector<CuePoint> &written, const std::string &label)
+                              const std::vector<CuePoint> &written, const std::string &label, double sameCueMs)
 {
     std::vector<int> pads;
     for (const EngineCuesOverEmptyPad &over : emptyPads) {
-        const bool engines = std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
-            return w.kind == CuePoint::Kind::Hot && w.hotCueNumber == over.pad;
+        const bool engines = std::any_of(over.engineCues.begin(), over.engineCues.end(), [&](const CuePoint &cue) {
+            return std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
+                return w.kind == CuePoint::Kind::Hot && w.hotCueNumber == over.pad && w.isLoop == cue.isLoop
+                    && sameCuePlace(w, cue, sameCueMs);
+            });
         });
-        if (engines) {
+        if (engines && std::find(pads.begin(), pads.end(), over.pad) == pads.end()) {
             pads.push_back(over.pad);
         }
     }
+    std::sort(pads.begin(), pads.end());
     std::string named;
     for (std::size_t i = 0; i < pads.size(); ++i) {
         named += (i == 0 ? "" : (i + 1 == pads.size() ? " and " : ", ")) + std::to_string(pads[i]);
     }
+    std::string stays;
+    if (!pads.empty()) {
+        stays = std::string("Engine ") + (pads.size() == 1 ? "pad " + named + " stays" : "pads " + named + " stay");
+    }
     std::string what;
     if (noPad.size() == 1) {
-        what = std::string(noPad.front().isLoop ? "its memory loop" : "its memory cue") + " at "
+        what = label + "'s " + (noPad.front().isLoop ? "memory loop" : "memory cue") + " at "
             + formatCuePosition(noPad.front().positionMs);
-    } else {
-        what = std::to_string(noPad.size()) + " of its memory cues";
+    } else if (noPad.size() > 1) {
+        const std::size_t loops = static_cast<std::size_t>(
+            std::count_if(noPad.begin(), noPad.end(), [](const CuePoint &c) { return c.isLoop; }));
+        what = std::to_string(noPad.size()) + " of " + label + "'s memory "
+            + (loops == 0 ? "cues" : (loops == noPad.size() ? "loops" : "cues and loops"));
     }
-    if (pads.empty()) {
-        return "If " + label + " wins, no pad is left for " + what + ".";
+    const std::string head = "If " + label + " wins, ";
+    if (what.empty()) {
+        return stays.empty() ? std::string() : head + stays + ".";
     }
-    return "If " + label + " wins, Engine " + (pads.size() == 1 ? "pad " + named + " stays" : "pads " + named + " stay")
-        + ", and no pad is left for " + what + ".";
+    return head + (stays.empty() ? "" : stays + ", and ") + "no pad is left for " + what + ".";
 }
 
 // askWhenTempoUnsure off: the plan the fallback tolerance alone makes.
@@ -1539,10 +1562,14 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                     return a.isLoop != b.isLoop ? !a.isLoop : a.positionMs < b.positionMs;
                 });
                 result.cuesLeftOut = noPad;
-                if (!noPad.empty()) {
+                // One sentence says what stays on Engine's pads and what no
+                // pad is left for; the page and the CLI do not say the cues
+                // again (describeCuesLeftOut).
+                const std::string said = describeNoPadLeft(noPad, emptyPads, ontoEngine, catalogDisplayName(x.format),
+                                                           tolerance.unsureUpToMs);
+                if (!said.empty()) {
                     const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
-                    result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ")
-                        + describeNoPadLeft(noPad, emptyPads, ontoEngine, catalogDisplayName(x.format));
+                    result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ") + said;
                 }
             }
         }

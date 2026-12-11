@@ -563,7 +563,7 @@ QString SyncPlanListModel::cueSummary(const domain::SyncPlan &plan)
 QString SyncPlanListModel::reasonOf(const domain::CrossSourceSyncConflict &conflict)
 {
     QString text = QString::fromStdString(conflict.reasonText);
-    const std::string leftOut = domain::describeCuesLeftOut(conflict.cuesLeftOut);
+    const std::string leftOut = domain::describeCuesLeftOut(conflict.cuesLeftOut, conflict.reasonText);
     if (!leftOut.empty()) {
         text += (text.isEmpty() ? QString() : QStringLiteral("\n")) + QString::fromStdString(leftOut);
     }

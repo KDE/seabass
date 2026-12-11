@@ -1973,7 +1973,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                           + describeCues(choice.sourceA.cues) + "  vs  " + choice.sourceB.format + " "
                           + describeCues(choice.sourceB.cues));
             Console::info("  why: " + choice.reasonText);
-            const std::string leftOut = seabass::domain::describeCuesLeftOut(choice.cuesLeftOut);
+            const std::string leftOut = seabass::domain::describeCuesLeftOut(choice.cuesLeftOut, choice.reasonText);
             if (!leftOut.empty()) {
                 Console::info("  note: " + leftOut);
             }
