@@ -1935,6 +1935,8 @@ QVariantList ScanController::playlistTracks(const QString &playlist) const
     // The playlist as Browse shows it with nothing sorted or searched: its
     // rows, then what is staged into it and moved in it (Browse's own
     // applyStagedPlaylistEdits). Staged removals stay, marked by the page.
+    // A track listed twice in a playlist shows once, as Browse does, and the
+    // rows of a pending track import are not listed.
     // path-ok: #324, the sidebar and Browse know a playlist by its joined name only.
     const QString scanned = scannedPlaylistName(playlist);
     const std::string name = scanned.toStdString();

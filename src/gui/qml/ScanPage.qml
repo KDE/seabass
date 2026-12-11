@@ -2622,6 +2622,10 @@ Page {
         if (trackDrag.dragging) {
             return false;
         }
+        // Under the busy overlay its card and question cannot be reached.
+        if (scanController.busy) {
+            return false;
+        }
         // An answer still asked for: the new drag replaces the question,
         // as a press elsewhere would.
         if (trackDrag.confirming) {
@@ -2850,7 +2854,13 @@ Page {
     Connections {
         target: scanController
         function onBusyChanged() {
-            if (!scanController.busy) {
+            if (scanController.busy) {
+                // A drag from a popup is under the busy overlay now.
+                if (root.popupDragFrom !== "" && (trackDrag.dragging || trackDrag.confirming)) {
+                    root.popupDragFrom = "";
+                    trackDrag.close();
+                }
+            } else {
                 root.offerQueue();
             }
         }

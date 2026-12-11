@@ -2303,11 +2303,11 @@ TestCase {
                 sidebar: findChild(page, "playlistList"), card: findChild(page, "trackDragItem")};
     }
 
-    // A choice on the drag card, once its buttons are laid out: before
-    // that they are all at one place, and the click lands on whichever is
-    // on top.
-    // Only once the buttons stand side by side: laid out late, Add and Move
-    // sit on top of each other and the click lands on the wrong one.
+    // A choice on the drag card, once its buttons are laid out. The test
+    // waits for the buttons to stand side by side: a RowLayout places them
+    // in its polish step, before the first shown frame, and a click sooner
+    // than that lands on whichever button is on top. The app has no such
+    // gap for a user to hit.
     function clickDropChoice(t, button) {
         const row = findChild(t.card, "dropChoices");
         verify(waitForPolish(row), "the card's buttons are laid out");
@@ -2819,6 +2819,35 @@ TestCase {
              "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"],
             ["remove", "Held Playlist", "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"]]));
         tryCompare(t.card, "visible", false);
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // Under the busy overlay the card and its question cannot be clicked:
+    // a popup drag is not taken while the page scans, and one in progress
+    // goes when the scan starts.
+    function test_aPopupDragIsNotTakenWhileTheScanIsBusy() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        const payload = popupPayload(p, 0);
+        catalogGate.hold(6, true);
+        t.page.rescan();
+        tryVerify(() => t.controller.busy, 5000, "the rescan is reading");
+        compare(dropEnterOver(t, t.list, payload), false, "not taken under the busy overlay");
+        compare(t.page.dragging, false);
+        catalogGate.release();
+        tryCompare(t.controller, "busy", false, 10000);
+        verify(dropEnterOver(t, t.list, payload), "taken again once the scan is done");
+        compare(t.page.dragging, true);
+        catalogGate.hold(6, true);
+        t.page.rescan();
+        tryVerify(() => t.controller.busy, 5000, "the second rescan is reading");
+        compare(t.page.dragging, false, "the drag in progress goes when busy starts");
+        compare(t.card.confirming, false);
+        compare(t.page.popupDragFrom, "");
+        catalogGate.release();
+        tryCompare(t.controller, "busy", false, 10000);
+        catalogGate.restore();
         p.popup.close();
         cleanupExperimental();
     }
