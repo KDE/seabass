@@ -7,11 +7,18 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "gui/edit/pending_change.hpp"
+
+namespace seabass::infrastructure::rekordbox
+{
+class PdbRowWriter;
+}
 
 namespace seabass::gui
 {
@@ -265,6 +272,14 @@ private:
     int m_toIndex = 0;
     QStringList m_libraries;
 };
+
+// The one playlist export.pdb has at `path` ("Folder/List"), which is not
+// a folder; nothing when it has none, or a folder, there. Throws when
+// several rows spell the path.
+std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path);
+// How many of export.pdb's playlists and folders spell `path`: more than
+// one means an edit would have to guess which.
+std::size_t pdbPlaylistCountAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path);
 
 // Renames a playlist (the last segment of its path; the folders above it
 // stay, and an Engine playlist's children follow it) in every library on

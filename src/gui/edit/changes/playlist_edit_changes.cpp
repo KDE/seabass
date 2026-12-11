@@ -210,6 +210,29 @@ std::optional<std::vector<Id>> movedOrder(const std::vector<Id> &order, const st
 
 }  // namespace
 
+std::size_t pdbPlaylistCountAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path)
+{
+    return pdbPlaylistIds(rows, path).size();
+}
+
+std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path)
+{
+    std::optional<std::uint32_t> found;
+    for (const auto &[node, spelled] : spelledPaths(rows.playlistTree())) {
+        if (spelled != path) {
+            continue;
+        }
+        if (found) {
+            throw std::runtime_error("rekordbox has more than one playlist named \"" + path + "\"");
+        }
+        found = node.id;
+        if (node.isFolder) {
+            return std::nullopt;
+        }
+    }
+    return found;
+}
+
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath)
 {
