@@ -1076,7 +1076,17 @@ TestCase {
     // run is the toast, and each of these keeps the dialog and says its line.
     function test_aRunWithSomethingToReadIsNotOnlyAToast_data() {
         return [
-            {tag: "clean", change: {}, said: 1, line: ""},
+            {tag: "clean", change: {}, said: 1, line: "", text: "5 tracks stored"},
+            {tag: "rerun", change: {tracksAdded: 3, tracksUnchanged: 497, tracksSeen: 500}, said: 1, line: "",
+             text: "3 tracks stored, 497 already current"},
+            {tag: "rerunOne", change: {tracksAdded: 1, tracksUnchanged: 499, tracksSeen: 500}, said: 1, line: "",
+             text: "1 track stored, 499 already current"},
+            {tag: "allCurrent", change: {tracksAdded: 0, tracksUnchanged: 500, tracksSeen: 500}, said: 1, line: "",
+             text: "All 500 already current"},
+            {tag: "rerunWithLine", change: {tracksAdded: 3, tracksUnchanged: 497, tracksSeen: 500, tracksWithoutIdentity: 1},
+             said: 0, line: "3 newly stored, 497 already current.", also: "1 track with too little to go on."},
+            {tag: "cancelled", change: {tracksAdded: 3, tracksUnchanged: 100, tracksSeen: 500, cancelled: true},
+             said: 0, line: "3 newly stored, 100 already current."},
             {tag: "engine1x", change: {analysisEngine1xNotKept: true}, said: 0, line: "Engine 1.x"},
             {tag: "problems", change: {analysisProblemCount: 2, analysisProblems: ["a (x.mp3): left out", "b (y.mp3): left out"]},
              said: 0, line: "2 problems with beat grids and waveforms"},
@@ -1102,10 +1112,13 @@ TestCase {
             tryCompare(dialog, "opened", true);
             const text = findByObjectName(dialog, "detailLabel").text;
             verify(text.indexOf(data.line) >= 0, text);
+            if (data.also !== undefined) {
+                verify(dialog.summary.notes.indexOf(data.also) >= 0 || text.indexOf(data.also) >= 0, text);
+            }
             verify(text.indexOf("--") < 0 && text.indexOf("\u2014") < 0, "no dashes on screen");
             dialog.close();
         } else {
-            compare(said[0], "5 tracks stored");
+            compare(said[0], data.text);
             compare(dialog.opened, false);
         }
     }

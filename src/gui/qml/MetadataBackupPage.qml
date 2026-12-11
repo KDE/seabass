@@ -340,7 +340,8 @@ Page {
                 verb: "backed up",
                 cancelled: run.cancelled === true,
                 error: run.analysisError || "",
-                detail: notes.length > 0 ? root.analysisKeptLines(run).join("\n") : "",
+                detail: (notes.length > 0 || run.analysisError || run.cancelled)
+                        ? root.analysisKeptLines(run).join("\n") : "",
                 notes: notes.join("\n")
             };
         }
@@ -370,13 +371,32 @@ Page {
         const problems = root.analysisNotes(run);
         // Counts that say a choice went the stored copy's way are read too.
         const mustRead = notes.length > 0 || problems.length > 0 || run.tracksSkipped > 0;
+        const stored = run.tracksAdded + run.tracksUpdated;
+        if (!mustRead && run.cancelled !== true) {
+            // Nothing to read: a toast, with both counts so a re-run never
+            // looks like tracks failed.
+            const fresh = stored + (stored === 1 ? " track" : " tracks") + " stored";
+            const headline = stored === 0 && run.tracksUnchanged > 0
+                ? "All " + run.tracksUnchanged + " already current"
+                : run.tracksUnchanged > 0 ? fresh + ", " + run.tracksUnchanged + " already current" : fresh;
+            return {
+                headline: headline,
+                written: run.tracksSeen,
+                total: run.tracksSeen,
+                unit: "tracks",
+                verb: "stored",
+                cancelled: false,
+                detail: "",
+                notes: ""
+            };
+        }
         return {
-            written: run.tracksAdded + run.tracksUpdated,
+            written: stored,
             total: run.tracksSeen,
             unit: "tracks",
             verb: "stored",
             cancelled: run.cancelled,
-            detail: mustRead ? lines.concat(root.analysisKeptLines(run)).join("\n") : "",
+            detail: lines.concat(root.analysisKeptLines(run)).join("\n"),
             notes: notes.concat(problems).join("\n")
         };
     }

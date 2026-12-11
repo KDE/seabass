@@ -45,7 +45,14 @@ TestCase {
             height: 800
             visible: true
             property var said: []
-            function sayDone(text) { said = said.concat([text]); }
+            // The popup to watch, and whether it was still open at the
+            // moment each toast was said.
+            property var watched: null
+            property var openAtSay: []
+            function sayDone(text) {
+                openAtSay = openAtSay.concat([watched !== null && watched.opened]);
+                said = said.concat([text]);
+            }
         }
     }
 
@@ -138,6 +145,7 @@ TestCase {
         verify(popup !== null, "the merge popup exists");
         popup.open();
         tryCompare(popup, "opened", true);
+        win.watched = popup;
         page.mergeStatusSettled("Staged 1 group.", "It broke", false, false);
         page.mergeStatusSettled("Staged 1 group.", "", true, false);
         page.mergeStatusSettled("", "", false, false);
@@ -145,5 +153,7 @@ TestCase {
         page.mergeStatusSettled("Staged 1 group.", "", false, false);
         compare(win.said.length, 1);
         compare(popup.opened, false, "closed first");
+        compare(win.openAtSay.length, 1);
+        compare(win.openAtSay[0], false, "the popup was already closed when the toast was said");
     }
 }
