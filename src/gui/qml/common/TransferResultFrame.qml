@@ -38,6 +38,10 @@ Card {
     signal repairLibraryRequested()
 
     visible: resultFrame.result.filesWritten !== undefined
+    // The database check's findings. Absent until a result arrives (the
+    // page starts with an empty map), so every binding reads this list,
+    // never the raw field (#305).
+    readonly property var missingTracks: resultFrame.result.missingTracks || []
     readonly property var problems: (resultFrame.result.rejected || []).concat(resultFrame.result.writeErrors || []).concat(resultFrame.result.warnings || [])
     // Everything was written and the only finding is the database check's:
     // rows the library already had when the backup was taken, pointing at
@@ -48,7 +52,7 @@ Card {
     // RestoreStickBackupController decides the same from the summary.
     readonly property bool libraryIssueOnly: resultFrame.result.filesWritten !== undefined && resultFrame.errorMessage.length === 0
         && resultFrame.problems.length === 0 && (resultFrame.result.partial || []).length === 0
-        && (resultFrame.result.missingTracks || []).length > 0
+        && resultFrame.missingTracks.length > 0
     readonly property bool writeFailed: (resultFrame.result.rejected || []).length > 0
         || (resultFrame.result.writeErrors || []).length > 0
     property bool showProblems: false
@@ -65,7 +69,7 @@ Card {
             : count + " tracks in the backup point at files that are not there. Library Health can tidy them up.";
     }
     readonly property bool findingsShown: !resultFrame.libraryIssueOnly
-        || (resultFrame.result.missingTracks || []).length === 0 || resultFrame.showFindings
+        || resultFrame.missingTracks.length === 0 || resultFrame.showFindings
 
     ColumnLayout {
         anchors.fill: parent
@@ -122,7 +126,7 @@ Card {
         // was, and the list opens only on click. No warning colour, no
         // icon (#305).
         RowLayout {
-            visible: resultFrame.libraryIssueOnly && (resultFrame.result.missingTracks || []).length > 0
+            visible: resultFrame.libraryIssueOnly && resultFrame.missingTracks.length > 0
             Layout.fillWidth: true
             spacing: 8
             Label {
@@ -130,7 +134,7 @@ Card {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
-                text: resultFrame.findingsNote(resultFrame.result.missingTracks.length)
+                text: resultFrame.findingsNote(resultFrame.missingTracks.length)
             }
             Button {
                 objectName: "findingsToggle"
@@ -144,16 +148,16 @@ Card {
             visible: resultFrame.result.databaseChecked === true && resultFrame.findingsShown
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            color: (resultFrame.result.missingTracks || []).length === 0 ? Theme.good
+            color: resultFrame.missingTracks.length === 0 ? Theme.good
                  : resultFrame.libraryIssueOnly ? Theme.text : Theme.danger
-            text: (resultFrame.result.missingTracks || []).length === 0
+            text: resultFrame.missingTracks.length === 0
                 ? "Engine database opens and every track it references is present."
-                : "The Engine database opened, but it points at " + resultFrame.result.missingTracks.length
-                  + (resultFrame.result.missingTracks.length === 1 ? " file that is" : " files that are") + " not on this drive:"
+                : "The Engine database opened, but it points at " + resultFrame.missingTracks.length
+                  + (resultFrame.missingTracks.length === 1 ? " file that is" : " files that are") + " not on this drive:"
         }
         Repeater {
             objectName: "missingTrackList"
-            model: resultFrame.findingsShown ? (resultFrame.result.missingTracks || []).slice(0, 20) : []
+            model: resultFrame.findingsShown ? resultFrame.missingTracks.slice(0, 20) : []
             // Width-bound and elided in the middle: a path label with no
             // width limit widened the whole report past the overlay, and
             // the note and the button below it were cut off (round 8,
@@ -174,11 +178,11 @@ Card {
             }
         }
         Label {
-            visible: resultFrame.findingsShown && (resultFrame.result.missingTracks || []).length > 20
+            visible: resultFrame.findingsShown && resultFrame.missingTracks.length > 20
             Layout.leftMargin: 16
             color: Theme.textMuted
             font.pointSize: Theme.fontSmall
-            text: "and " + ((resultFrame.result.missingTracks || []).length - 20) + " more"
+            text: "and " + (resultFrame.missingTracks.length - 20) + " more"
         }
         // Said plainly, because the list above reads as "the restore
         // broke something": it did not. The rows pointed at those files
@@ -187,7 +191,7 @@ Card {
         // way out is Library Health, which finds a row whose file is
         // gone and offers the repair.
         Label {
-            visible: resultFrame.findingsShown && (resultFrame.result.missingTracks || []).length > 0
+            visible: resultFrame.findingsShown && resultFrame.missingTracks.length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: Theme.textMuted
@@ -201,7 +205,7 @@ Card {
             // Set directly (not inherited) so a test can read this
             // button's own visible property, the same convention every
             // other conditional button on this page follows.
-            visible: resultFrame.findingsShown && (resultFrame.result.missingTracks || []).length > 0
+            visible: resultFrame.findingsShown && resultFrame.missingTracks.length > 0
             Layout.alignment: Qt.AlignRight
             text: "Repair in Library Health"
             highlighted: true
