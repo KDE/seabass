@@ -956,6 +956,90 @@ int main(int argc, char **argv)
     }
     std::cout << "case 6 (a created playlist holds the reference's order in every library) OK\n";
 
+    // 7. Additions to a playlist that already exists (#334). The reference
+    //    lists a03, a02, a01 (z, m, a; by file key a, m, z); the target
+    //    already holds a02 (m). After the save the target keeps m in place
+    //    and appends the others in the reference's relative order: m, z, a.
+    {
+        const auto key = [](const std::string &f) { return f; };
+        const auto in = [](const char *name, domain::Track t, int position) {
+            t.playlists.push_back({name, position});
+            return t;
+        };
+        const auto findNamed = [&](const std::vector<domain::PlaylistCatalog> &catalogs, const char *name) {
+            for (const auto &d : domain::findPlaylistDifferences(catalogs, key)) {
+                if (d.name == name) {
+                    return d;
+                }
+            }
+            assert(false && "the playlist is listed");
+            return domain::PlaylistDifference{};
+        };
+        const std::vector<std::string> files{file(A01), file(A02), file(A03)};
+        // Following Engine: rekordbox and OneLibrary first get "Ex" holding m only.
+        {
+            const std::vector<domain::PlaylistCatalog> seed = {
+                {"rekordbox", {catalogRow("rekordbox", "1", file(A01)), catalogRow("rekordbox", "2", file(A02)),
+                               catalogRow("rekordbox", "3", file(A03))}},
+                {"onelibrary", {catalogRow("onelibrary", "101", file(A01)), catalogRow("onelibrary", "102", file(A02)),
+                                catalogRow("onelibrary", "103", file(A03))}},
+                {"engine", {catalogRow("engine", std::to_string(engineId[A01]), file(A01)),
+                            in("Ex", catalogRow("engine", std::to_string(engineId[A02]), file(A02)), 0),
+                            catalogRow("engine", std::to_string(engineId[A03]), file(A03))}},
+            };
+            const auto first = domain::alignTo(findNamed(seed, "Ex"), "engine", seed, key);
+            assert(first.size() == 2);
+            assert(save(std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Ex", "engine", first, 1))
+                       .appliedIds.size() == 1);
+            assert((pdbMembers(pioneer, "Ex") == std::vector<uint32_t>{2}));
+            const std::vector<domain::PlaylistCatalog> catalogs = {
+                {"rekordbox", {catalogRow("rekordbox", "1", file(A01)),
+                               in("Ex", catalogRow("rekordbox", "2", file(A02)), 0), catalogRow("rekordbox", "3", file(A03))}},
+                {"onelibrary", {catalogRow("onelibrary", "101", file(A01)),
+                                in("Ex", catalogRow("onelibrary", "102", file(A02)), 0),
+                                catalogRow("onelibrary", "103", file(A03))}},
+                {"engine", {in("Ex", catalogRow("engine", std::to_string(engineId[A01]), file(A01)), 2),
+                            in("Ex", catalogRow("engine", std::to_string(engineId[A02]), file(A02)), 1),
+                            in("Ex", catalogRow("engine", std::to_string(engineId[A03]), file(A03)), 0)}},
+            };
+            const auto alignments = domain::alignTo(findNamed(catalogs, "Ex"), "engine", catalogs, key);
+            assert(alignments.size() == 2 && !alignments[0].create && !alignments[1].create);
+            assert(save(std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Ex", "engine", alignments, 1))
+                       .appliedIds.size() == 1);
+            assert((pdbMembers(pioneer, "Ex") == std::vector<uint32_t>{2, 3, 1}) && "rekordbox: m kept, z then a");
+        }
+        // Following rekordbox: Engine first gets "Ex2" holding m only, then z and a.
+        {
+            const std::vector<domain::PlaylistCatalog> seed = {
+                {"rekordbox", {catalogRow("rekordbox", "1", file(A01)),
+                               in("Ex2", catalogRow("rekordbox", "2", file(A02)), 0), catalogRow("rekordbox", "3", file(A03))}},
+                {"engine", {catalogRow("engine", std::to_string(engineId[A01]), file(A01)),
+                            catalogRow("engine", std::to_string(engineId[A02]), file(A02)),
+                            catalogRow("engine", std::to_string(engineId[A03]), file(A03))}},
+            };
+            const auto first = domain::alignTo(findNamed(seed, "Ex2"), "rekordbox", seed, key);
+            assert(first.size() == 1);
+            assert(save(std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Ex2", "rekordbox", first, 1))
+                       .appliedIds.size() == 1);
+            assert((members(engine, "Ex2") == std::vector<std::int64_t>{engineId[A02]}));
+            const std::vector<domain::PlaylistCatalog> catalogs = {
+                {"rekordbox", {in("Ex2", catalogRow("rekordbox", "1", file(A01)), 2),
+                               in("Ex2", catalogRow("rekordbox", "2", file(A02)), 1),
+                               in("Ex2", catalogRow("rekordbox", "3", file(A03)), 0)}},
+                {"engine", {catalogRow("engine", std::to_string(engineId[A01]), file(A01)),
+                            in("Ex2", catalogRow("engine", std::to_string(engineId[A02]), file(A02)), 0),
+                            catalogRow("engine", std::to_string(engineId[A03]), file(A03))}},
+            };
+            const auto alignments = domain::alignTo(findNamed(catalogs, "Ex2"), "rekordbox", catalogs, key);
+            assert(alignments.size() == 1 && !alignments[0].create);
+            assert(save(std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Ex2", "rekordbox", alignments, 1))
+                       .appliedIds.size() == 1);
+            assert((members(engine, "Ex2") == std::vector<std::int64_t>{engineId[A02], engineId[A03], engineId[A01]})
+                   && "Engine: m kept, z then a");
+        }
+    }
+    std::cout << "case 7 (adds to an existing playlist go after its members, in the reference's order) OK\n";
+
     fs::remove_all(three);
     std::cout << "align_playlist_change_test: all cases passed\n";
     return 0;

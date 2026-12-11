@@ -24,14 +24,15 @@ struct Indexed
     std::string format;
     std::map<std::string, const Track *> byKey;
     std::map<std::string, std::map<std::string, const Track *>> membersByPlaylist;
-    // Where the library lists each member within the playlist (the first
-    // row seen for a file, as membersByPlaylist keeps), -1 when its reader
-    // could not say. Only used to put additions in the reference's order.
+    // Where the library lists each member within the playlist (the lowest
+    // position among a file's rows), -1 when its reader could not say. Only used to put additions in the reference's order.
     std::map<std::string, std::map<std::string, int>> positionByPlaylist;
 };
 
 // A playlist's members in the library's own order: by position, unknown
 // positions last, ties and unknowns by file key (the order before #334).
+// Two playlists sharing one name are already merged under that name, so their
+// positions mix in this one sort (the save refuses twins anyway, #325).
 std::vector<std::pair<std::string, const Track *>> inListOrder(const Indexed &index, const std::string &playlist)
 {
     std::vector<std::pair<std::string, const Track *>> out;
@@ -65,8 +66,12 @@ std::vector<Indexed> indexAll(const std::vector<PlaylistCatalog> &catalogs,
             const std::string k = key(track.filePath);
             index.byKey.emplace(k, &track);
             for (const auto &membership : track.playlists) {
-                if (index.membersByPlaylist[membership.name].emplace(k, &track).second) {
-                    index.positionByPlaylist[membership.name].emplace(k, membership.position);
+                index.membersByPlaylist[membership.name].emplace(k, &track);
+                // A file listed twice keeps its lowest known position (rows
+                // arrive in no particular order); a negative one is unknown.
+                const auto [it, inserted] = index.positionByPlaylist[membership.name].emplace(k, membership.position);
+                if (!inserted && membership.position >= 0 && (it->second < 0 || membership.position < it->second)) {
+                    it->second = membership.position;
                 }
             }
         }
