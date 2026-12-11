@@ -2879,4 +2879,248 @@ TestCase {
                    "a.mp3's lane over g.mp3's stretch position: no sentence");
         tryVerify(() => !a.ToolTip.visible, 3000, "no tooltip there either");
     }
+
+    // ---- Browse: the stick's two libraries in the popup --------------
+
+    // Stands in for the BeatGridsController the pane reads the stick with:
+    // `pairs` says which tracks both libraries have ("format|id" to the
+    // rekordbox id), the analyses are in at once, no audio is read.
+    Component {
+        id: fakeStick
+        QtObject {
+            id: stick
+            property var pairs: ({})
+            property var loads: []
+            property var detailAsks: []
+            property int releases: 0
+            signal libraryChanged()
+            signal rowAnalysisReady(string rekordboxId)
+            signal engineAnalysisReady(string rekordboxId)
+            signal zoomDetailReady(string rekordboxId)
+            signal rowAnalysesStale()
+            signal loadCancelled()
+            property string errorMessage: ""
+            property int staleChecks: 0
+            function load(rekordboxPath, enginePath) { loads.push([rekordboxPath, enginePath]); }
+            function reloadIfStale() { ++staleChecks; }
+            function rekordboxIdFor(format, sourceId) { return pairs[format + "|" + sourceId] || ""; }
+            function requestRowAnalysis(id) {}
+            function requestEngineAnalysis(id) {}
+            function requestZoomDetail(id, rekordbox, engine) { detailAsks.push([id, rekordbox, engine]); }
+            function releaseZoomDetail(id) { ++releases; }
+            function rowAnalysis(id) {
+                return {ready: true, playable: true, look: "rekordbox-3band", durationMs: testCase.trackMs,
+                        columns: testCase.columnsOf(230, 128, 51).columns};
+            }
+            function engineAnalysis(id) {
+                return {ready: true, hasEngineTrack: true, playable: true, durationMs: testCase.trackMs,
+                        columns: testCase.columnsOf(120, 90, 60).columns};
+            }
+            function rowGridFacts(id) { return {ready: true, shiftMs: 0}; }
+            function zoomDetail(id) { return {ready: false}; }
+            function comparisonBeatTicks(id, widthPx) { return []; }
+            function engineBeatTicks(id, widthPx) { return []; }
+            function zoomTrack(id) {
+                return {format: "rekordbox", libraryPath: "/fixture/PIONEER", sourceId: id,
+                        filePath: "/fixture/Contents/shown.mp3", title: "Shown Track", artist: "Someone"};
+            }
+            function engineZoomTrack(id) {
+                return {format: "engine", libraryPath: "/fixture/Engine Library", sourceId: "e" + id,
+                        filePath: "/fixture/Engine Library/Music/shown.mp3", title: "Shown Track", artist: "Someone"};
+            }
+        }
+    }
+    function openPaneOnStick(stick, format, sourceId, extra) {
+        const player = makeFakePlayer();
+        const panel = createTemporaryObject(panelComponent, testCase, Object.assign({
+            addCueController: {statusMessage: "", errorMessage: "", busy: false},
+            playbackController: player,
+            stickController: stick,
+            rekordboxPath: "/fixture/PIONEER",
+            enginePath: "/fixture/Engine Library",
+            format: format,
+            libraryPath: format === "engine" ? "/fixture/Engine Library" : "/fixture/PIONEER",
+        }, extra || {}));
+        verify(panel !== null);
+        player.waveformFor = function() { return []; };
+        player.beatTicksFor = function() { return []; };
+        panel.showFor({sourceId: sourceId, title: "Shown Track", artist: "Someone", cues: [], durationSeconds: 240,
+                       playlistNames: [], streamingSource: "", filePath: "/fixture/Contents/shown.mp3"});
+        waitForPolish(testCase.Window.window);
+        const waveform = findChild(panel, "trackDetailPanelWaveform");
+        mouseClick(waveform, waveform.width / 2, waveform.height / 2);
+        const popup = findChild(panel, "waveformZoomPopup");
+        verify(popup !== null);
+        tryCompare(popup, "opened", true);
+        return {popup: popup, player: player, panel: panel};
+    }
+
+    // A track both libraries of the stick have: the popup the Browse pane
+    // opens offers rekordbox, Engine or both, as the Beat Grids page's does,
+    // and opens on the library the pane is showing.
+    function test_browseOffersBothLibrariesWhenTheStickHasTheTrack_data() {
+        return [{tag: "rekordbox", format: "rekordbox", sourceId: "42", shown: "rekordbox", loaded: "42"},
+                {tag: "engine", format: "engine", sourceId: "e42", shown: "Engine", loaded: "e42"}];
+    }
+    function test_browseOffersBothLibrariesWhenTheStickHasTheTrack(data) {
+        const stick = createTemporaryObject(fakeStick, testCase, {pairs: {"rekordbox|42": "42", "engine|e42": "42"}});
+        const open = openPaneOnStick(stick, data.format, data.sourceId);
+        compare(stick.loads.length, 1, "the stick is read when a waveform is zoomed");
+        compare(stick.loads[0][0], "/fixture/PIONEER");
+        compare(stick.loads[0][1], "/fixture/Engine Library");
+        const box = findChild(open.popup.contentItem, "zoomSideBox");
+        tryCompare(box, "visible", true, 2000, "the box is offered");
+        compare(box.count, 3, "rekordbox, Engine and Both");
+        compare(open.popup.sides[0].label, "rekordbox");
+        compare(open.popup.sides[1].label, "Engine");
+        compare(box.currentText, data.shown, "on the copy the pane shows");
+        compare(open.player.currentSourceId, data.loaded);
+
+        box.activated(data.format === "engine" ? 0 : 1);
+        compare(open.player.currentFormat, data.format === "engine" ? "rekordbox" : "engine", "the other library's copy");
+        box.activated(2);
+        compare(open.popup.showingBoth, true, "Both");
+        compare(stick.detailAsks.length > 0, true, "the finer waveform of the other side is asked for");
+        const released = stick.releases;
+        open.popup.close();
+        tryVerify(() => stick.releases > released, 5000, "closed: the read lets go");
+    }
+
+    // A track only one library has: the popup is as it was, no box.
+    function test_browseOffersNoChoiceWhenOnlyOneLibraryHasTheTrack() {
+        const stick = createTemporaryObject(fakeStick, testCase);
+        const open = openPaneOnStick(stick, "rekordbox", "42");
+        compare(open.popup.sides.length, 0);
+        compare(findChild(open.popup.contentItem, "zoomSideBox").visible, false);
+        compare(open.player.currentSourceId, "42", "the track is playing as before");
+    }
+
+    // The stick's first read is not in when the popup opens: the box comes
+    // when it is, on the popup already open, nothing reloaded.
+    function test_browseOffersTheChoiceOnceTheStickIsRead() {
+        const stick = createTemporaryObject(fakeStick, testCase);
+        const open = openPaneOnStick(stick, "rekordbox", "42");
+        const box = findChild(open.popup.contentItem, "zoomSideBox");
+        compare(box.visible, false, "not read yet: no box");
+        const loads = open.player.loads.length;
+        stick.pairs = {"rekordbox|42": "42", "engine|e42": "42"};
+        stick.libraryChanged();
+        tryCompare(box, "visible", true, 2000);
+        compare(box.count, 3);
+        compare(box.currentText, "rekordbox");
+        compare(open.player.loads.length, loads, "the popup is not opened again");
+    }
+    // Zooms the pane's waveform again once its popup has been closed.
+    function zoomAgain(open) {
+        open.popup.close();
+        tryCompare(open.popup, "visible", false, 5000, "closed, after a style's exit transition");
+        waitForPolish(testCase.Window.window);
+        const waveform = findChild(open.panel, "trackDetailPanelWaveform");
+        mouseClick(waveform, waveform.width / 2, waveform.height / 2);
+        tryCompare(open.popup, "opened", true);
+    }
+
+    // A read of the stick that failed is asked for again on the next zoom,
+    // one that landed is not (a stale one is read again), and one under way
+    // is not asked twice.
+    function test_browseAsksTheStickAgainOnlyWhenTheReadFailed() {
+        const stick = createTemporaryObject(fakeStick, testCase, {pairs: {"rekordbox|42": "42"}});
+        const open = openPaneOnStick(stick, "rekordbox", "42");
+        compare(stick.loads.length, 1);
+        zoomAgain(open);
+        compare(stick.loads.length, 1, "the read is under way: not asked again");
+        stick.errorMessage = "the stick could not be read";
+        zoomAgain(open);
+        compare(stick.loads.length, 2, "the read failed: asked again");
+        stick.errorMessage = "";
+        stick.loadCancelled();
+        zoomAgain(open);
+        compare(stick.loads.length, 3, "the read was cancelled: asked again");
+        stick.libraryChanged();
+        const checks = stick.staleChecks;
+        zoomAgain(open);
+        compare(stick.loads.length, 3, "the read landed: not asked again");
+        verify(stick.staleChecks > checks, "but a save of another page's makes it read again");
+    }
+
+    // Experimental on and an original kept: a track both libraries hold has
+    // the original as a side beside rekordbox and Engine, viewable.
+    function test_browseKeepsTheOriginalOnAPairedTrack() {
+        const stick = createTemporaryObject(fakeStick, testCase, {pairs: {"rekordbox|42": "42", "engine|e42": "42"}});
+        const view = createTemporaryObject(fakeOriginalView, testCase, {available: true});
+        const settings = createTemporaryObject(fakeSettings, testCase, {experimentalFeaturesEnabled: true});
+        const open = openPaneOnStick(stick, "rekordbox", "42", {appSettingsController: settings, originalAnalysisView: view});
+        compare(view.requests.length, 1, "the original asked for");
+        const box = findChild(open.popup.contentItem, "zoomSideBox");
+        tryCompare(box, "visible", true, 2000);
+        compare(box.count, 4, "rekordbox, Engine, the original and Both");
+        compare(open.popup.sides[0].label, "rekordbox");
+        compare(open.popup.sides[1].label, "Engine");
+        compare(open.popup.sides[2].label, "Original (rekordbox)");
+        compare(open.popup.sides[2].viewOnly, true);
+        box.activated(2);
+        compare(open.popup.viewingSide, 2, "the original is viewed");
+        verify(onOriginalGrid(open.popup.lanes[0].ticks), "its grid is drawn");
+        compare(open.player.currentSourceId, "42", "the player stays on the track");
+        box.activated(1);
+        compare(open.player.currentFormat, "engine", "the other library's copy still loads");
+        compare(open.popup.viewingSide, -1);
+    }
+
+    // The stick is read after the user chose the original: the box is not
+    // swapped under that choice.
+    function test_browseDoesNotSwapSidesUnderAChosenOriginal() {
+        const stick = createTemporaryObject(fakeStick, testCase);
+        const view = createTemporaryObject(fakeOriginalView, testCase, {available: true});
+        const settings = createTemporaryObject(fakeSettings, testCase, {experimentalFeaturesEnabled: true});
+        const open = openPaneOnStick(stick, "rekordbox", "42", {appSettingsController: settings, originalAnalysisView: view});
+        const box = findChild(open.popup.contentItem, "zoomSideBox");
+        tryCompare(box, "visible", true, 2000);
+        compare(box.count, 3, "Now, the original and Both");
+        box.activated(1);
+        compare(open.popup.viewingSide, 1);
+        stick.pairs = {"rekordbox|42": "42", "engine|e42": "42"};
+        stick.libraryChanged();
+        compare(open.popup.sides.length, 2, "still Now and the original");
+        compare(open.popup.viewingSide, 1, "still viewing the original");
+        compare(open.popup.sides[1].viewOnly, true);
+    }
+
+    // A paired track whose kept original cannot be shown (the file changed
+    // since): Both of rekordbox and Engine stays available, the original
+    // being only a view of its own.
+    function test_browseBothSurvivesAnUnshowableOriginal() {
+        const stick = createTemporaryObject(fakeStick, testCase, {pairs: {"rekordbox|42": "42", "engine|e42": "42"}});
+        const view = createTemporaryObject(fakeOriginalView, testCase, {available: false, why: "of the file before it changed"});
+        const settings = createTemporaryObject(fakeSettings, testCase, {experimentalFeaturesEnabled: true});
+        const open = openPaneOnStick(stick, "rekordbox", "42", {appSettingsController: settings, originalAnalysisView: view});
+        const box = findChild(open.popup.contentItem, "zoomSideBox");
+        tryCompare(box, "visible", true, 2000);
+        compare(open.popup.sides.length, 3, "rekordbox, Engine and the original");
+        compare(open.popup.bothAvailable, true, "Both is on offer");
+        open.popup.chooseSide(open.popup.sides.length);
+        compare(open.popup.showingBoth, true);
+        compare(open.popup.lanes.length, 2, "Both stacks the two library sides");
+    }
+
+    // The original belongs to the copy it was kept of: once the user moves
+    // to the other library's copy it is not offered, nor viewed.
+    function test_browseOriginalGoesWithItsOwnCopy() {
+        const stick = createTemporaryObject(fakeStick, testCase, {pairs: {"rekordbox|42": "42", "engine|e42": "42"}});
+        const view = createTemporaryObject(fakeOriginalView, testCase, {available: true});
+        const settings = createTemporaryObject(fakeSettings, testCase, {experimentalFeaturesEnabled: true});
+        const open = openPaneOnStick(stick, "rekordbox", "42", {appSettingsController: settings, originalAnalysisView: view});
+        const box = findChild(open.popup.contentItem, "zoomSideBox");
+        tryCompare(box, "visible", true, 2000);
+        compare(open.popup.sides.length, 3);
+        box.activated(2);
+        compare(open.popup.viewingSide, 2, "the original is viewed on its own copy");
+        box.activated(1);
+        compare(open.player.currentFormat, "engine");
+        compare(open.popup.sides.length, 2, "the original is not offered over the Engine copy");
+        compare(open.popup.viewingSide, -1, "and no longer viewed");
+        box.activated(0);
+        compare(open.player.currentFormat, "rekordbox");
+        compare(open.popup.sides.length, 3, "offered again on its own copy");
+    }
 }

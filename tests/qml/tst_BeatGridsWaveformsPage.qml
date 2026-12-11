@@ -2674,4 +2674,63 @@ TestCase {
             grabImage(o.page).save(screenshotDir + "/BeatGridsWaveformsPage-damage-open.png");
         }
     }
+    // ---- The Browse pane's pairing-only controller --------------------
+
+    Component {
+        id: detailPanelComponent
+        TrackDetailPanel { width: 460; height: 700 }
+    }
+
+    // What the Browse pane's zoomed popup reads the stick with: no rows, no
+    // preview of the library's copies (it would read every analysis file
+    // and m.db), after the read or after a save; and rekordboxIdFor()
+    // pairs the two libraries' ids.
+    function test_theBrowsePanesControllerOnlyPairs() {
+        const stick = t73();
+        const panel = createTemporaryObject(detailPanelComponent, testCase, {
+            addCueController: {statusMessage: "", errorMessage: "", busy: false},
+            playbackController: realPlayback,
+            rekordboxPath: stick + "/PIONEER",
+            enginePath: stick + "/Engine Library",
+            format: "rekordbox",
+            libraryPath: stick + "/PIONEER",
+        });
+        verify(panel !== null);
+        panel.readStick();
+        const c = panel.stick;
+        verify(c !== null && c !== undefined, "the pane made its controller");
+        compare(c.pairingOnly, true);
+        tryVerify(() => c.loaded && !c.loading, 120000, "the stick is read " + c.errorMessage);
+        compare(c.errorMessage, "");
+        // Give a preview the turns of the event loop it would need.
+        wait(300);
+        compare(c.previewBusy, false, "no preview runs");
+        compare(c.previewTotal, 0, "none was started");
+        compare(c.tracks.count, 0, "no rows are built");
+
+        // A save (the page's own, or another's) asks no preview either.
+        c.grids = false;
+        c.grids = true;
+        wait(300);
+        compare(c.previewBusy, false);
+        compare(c.previewTotal, 0);
+
+        // The pairing, on the same read: B04 is in both libraries.
+        const engineId = c.engineZoomTrack(b04).sourceId;
+        verify(engineId.length > 0, "B04 has an Engine row");
+        compare(c.rekordboxIdFor("rekordbox", b04), b04);
+        compare(c.rekordboxIdFor("engine", engineId), b04, "Engine's id gives rekordbox's");
+        compare(c.rekordboxIdFor("rekordbox", "no-such-track"), "", "not in rekordbox");
+        compare(c.rekordboxIdFor("engine", "no-such-track"), "", "not in Engine");
+        compare(c.rekordboxIdFor("onelibrary", b04), "", "another format");
+        compare(c.rekordboxIdFor("rekordbox", ""), "");
+    }
+
+    // The page's own controller, for contrast, does work out its previews.
+    function test_theBeatGridsPagesControllerStillPreviews() {
+        const o = openOn(t73());
+        compare(o.c.pairingOnly, false);
+        waitSettled(o.c);
+        verify(o.c.tracks.count > 0);
+    }
 }

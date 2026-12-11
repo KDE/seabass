@@ -499,7 +499,15 @@ SeabassDialog {
     // opens it: shown only while every side has something to show.
     property bool wantBoth: false
     readonly property bool hasSides: root.sides.length >= 2
-    readonly property bool bothAvailable: root.hasSides && root.sides.every((side) => side.available === true)
+    // The sides Both stacks: the two library sides where there are two
+    // (a view-only original beside them is only for viewing alone, and
+    // an unavailable one must not take Both away), else every side.
+    function bothIndexes() {
+        const own = root.sides.map((side, i) => i).filter((i) => root.sides[i].viewOnly !== true);
+        return own.length >= 2 ? own : root.sides.map((side, i) => i);
+    }
+    readonly property bool bothAvailable: root.hasSides
+        && root.bothIndexes().every((i) => root.sides[i].available === true)
     // Only while the player has one of the copies: once it moves on to
     // another track (the queue, a media key), the popup follows it as a
     // single view, as it does anywhere else.
@@ -708,6 +716,7 @@ SeabassDialog {
         // The side the player has is drawn from the player's own detail,
         // as its single view draws it; the other from what the page read.
         const own = (i) => i === root.loadedSide && root.hasDetail;
+        const stacked = root.bothIndexes();
         return root.sides.map((side, i) => ({
             // The player's own columns in the look they came with.
             look: own(i) ? root.detail.look || side.look || "" : side.look || "",
@@ -725,7 +734,7 @@ SeabassDialog {
                 ? root.controller.cues : [],
             // Each side's own file, so its own marks.
             damage: root.marksOfTrack(side.track),
-        }));
+        })).filter((lane, i) => stacked.indexOf(i) >= 0);
     }
 
     ColumnLayout {

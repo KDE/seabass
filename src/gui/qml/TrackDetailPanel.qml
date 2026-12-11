@@ -99,6 +99,100 @@ Pane {
         }];
     }
 
+    // The stick's two sides, and the original kept of the track as a third
+    // (view only) where there is one: Experimental's Now / Original view
+    // stays reachable for a track both libraries hold.
+    readonly property var pairedSides: {
+        const kept = panel.zoomSides;
+        // The original is of one library's copy: offered only while that
+        // copy is the one the player has, not drawn over the other's.
+        const c = panel.playbackController;
+        const ownCopy = kept.length > 1 && !!c && c.currentFormat === panel.originalAnalysisView.library;
+        return ownCopy ? stickZoomSides.sides.concat([kept[1]]) : stickZoomSides.sides;
+    }
+    // The stick's two libraries read together, for the zoomed waveform's
+    // rekordbox / Engine / both choice (the Beat Grids & Waveforms page's
+    // popup, #131): only when the stick has both, and only once a waveform
+    // is zoomed, as reading both catalogs is the page's own work. A
+    // property, so a test can hand in its own; otherwise made on the first
+    // zoom.
+    property var stickController: null
+    readonly property bool stickHasBoth: panel.rekordboxPath.length > 0 && panel.enginePath.length > 0
+    readonly property var stick: panel.stickController !== null ? panel.stickController : stickLoader.item
+    Loader {
+        id: stickLoader
+        visible: false
+        active: false
+        // Pairing only: this controller is here to say which tracks both
+        // libraries have and to read their analyses for the popup, never to
+        // work out the Beat Grids page's copy previews over the library.
+        sourceComponent: BeatGridsController {
+            pairingOnly: true
+            objectName: "trackDetailStickController"
+        }
+    }
+    // The track's id in the stick's reading (rekordbox's), or empty when
+    // the stick is not read yet or only one library has the track.
+    function stickPairId(track) {
+        return panel.stick && panel.stickHasBoth ? panel.stick.rekordboxIdFor(track.format, track.sourceId) : "";
+    }
+    // Starts reading the stick the first time a waveform is zoomed, reads
+    // it again when another page's save made it stale, and asks again on
+    // the next zoom when a read failed or was cancelled.
+    function readStick() {
+        if (!panel.stickHasBoth) {
+            return;
+        }
+        if (panel.stickController === null) {
+            stickLoader.active = true;
+        }
+        const c = panel.stick;
+        if (!c) {
+            return;
+        }
+        const key = panel.rekordboxPath + "\n" + panel.enginePath;
+        if (panel.stickReadKey === key) {
+            c.reloadIfStale();
+        } else if (panel.stickAskedKey !== key) {
+            panel.stickAskedKey = key;
+            c.load(panel.rekordboxPath, panel.enginePath);
+        }
+    }
+    // The read asked for, and the one that landed (libraryChanged).
+    property string stickAskedKey: ""
+    property string stickReadKey: ""
+    // Gives the open popup the stick's two sides once they can be had.
+    function adoptStick() {
+        if (!zoomPopup.visible || panel.zoomTrack === null || stickZoomSides.zoomId.length > 0) {
+            return;
+        }
+        // The user chose a side of the box already (the original, or Both):
+        // the sides are not swapped under that choice.
+        if (zoomPopup.viewedSide >= 0 || zoomPopup.wantBoth) {
+            return;
+        }
+        const id = panel.stickPairId(panel.zoomTrack);
+        if (id.length > 0) {
+            stickZoomSides.adopt(id);
+        }
+    }
+    Connections {
+        target: panel.stick
+        ignoreUnknownSignals: true
+        function onLibraryChanged() {
+            panel.stickReadKey = panel.rekordboxPath + "\n" + panel.enginePath;
+            panel.adoptStick();
+        }
+        // A read that failed or was cancelled is asked for again on the
+        // next zoom; meanwhile the popup has no picker, nothing else.
+        function onErrorMessageChanged() {
+            if (panel.stick.errorMessage.length > 0) {
+                panel.stickAskedKey = "";
+            }
+        }
+        function onLoadCancelled() { panel.stickAskedKey = ""; }
+    }
+
     // Rating and comment editing (#105): staged into the stick's edit
     // session by this controller, written by the page's Save. Optional:
     // without it both are shown read-only.
@@ -837,7 +931,16 @@ Pane {
                     if (panel.offersOriginal) {
                         panel.originalAnalysisView.request(track.format, track.libraryPath, track.sourceId, track.filePath);
                     }
-                    zoomPopup.openFor(track);
+                    panel.readStick();
+                    const pair = panel.stickPairId(track);
+                    if (pair.length > 0) {
+                        // In both libraries: the box offers rekordbox, Engine or both.
+                        stickZoomSides.open(pair, track.format);
+                    } else {
+                        zoomPopup.openFor(track);
+                        // The stick not read yet: the box comes when it is.
+                        panel.adoptStick();
+                    }
                     return;
                 }
                 if (!panel.addCueEnabled || panel.trackStreamingSource.length > 0) {
@@ -862,13 +965,26 @@ Pane {
             id: zoomPopup
             playbackController: panel.playbackController
             settings: panel.appSettingsController
-            sides: panel.zoomSides
-            sidesToolTip: "Show the analysis the library holds now, the original one Seabass kept before it "
+            // The stick's two libraries where the track is in both; else the
+            // library's analysis now against the original kept (one pair of
+            // sides at a time: Both stacks every side the box has).
+            sides: stickZoomSides.zoomId.length > 0 ? panel.pairedSides : panel.zoomSides
+            sidesToolTip: stickZoomSides.zoomId.length > 0
+                ? "Show rekordbox's waveform and beat grid, Engine's, "
+                  + (panel.zoomSides.length > 1 ? "the original one Seabass kept, " : "")
+                  + "or both, one above the other"
+                : "Show the analysis the library holds now, the original one Seabass kept before it "
                 + "analysed the track again, or both, one above the other"
             onClosed: {
                 panel.originalAnalysisView.release();
-                zoomPopup.wantBoth = false;
+                stickZoomSides.close();
             }
+        }
+        StickZoomSides {
+            id: stickZoomSides
+            objectName: "trackDetailStickZoomSides"
+            controller: panel.stick
+            popup: zoomPopup
         }
 
         Label {

@@ -1290,6 +1290,31 @@ QVariantMap BeatGridsController::engineZoomTrack(const QString &rekordboxId) con
     };
 }
 
+QString BeatGridsController::rekordboxIdFor(const QString &format, const QString &sourceId) const
+{
+    if (!m_library || sourceId.isEmpty() || m_library->enginePath.isEmpty() || m_library->rekordboxPath.isEmpty()) {
+        return {};
+    }
+    const auto hasEngineRow = [this](const BeatGridLibrary::Track &track) {
+        return track.item >= 0
+            && !m_library->plan.items[static_cast<std::size_t>(track.item)].engineTrackId.empty();
+    };
+    if (format == QLatin1String("rekordbox")) {
+        const BeatGridLibrary::Track *track = libraryTrack(sourceId);
+        return track != nullptr && hasEngineRow(*track) ? sourceId : QString();
+    }
+    if (format != QLatin1String("engine")) {
+        return {};
+    }
+    const std::string wanted = sourceId.toStdString();
+    for (const BeatGridLibrary::Track &track : m_library->tracks) {
+        if (hasEngineRow(track) && m_library->plan.items[static_cast<std::size_t>(track.item)].engineTrackId == wanted) {
+            return QString::fromStdString(track.rekordboxId);
+        }
+    }
+    return {};
+}
+
 void BeatGridsController::requestZoomDetail(const QString &rekordboxId, bool rekordbox, bool engine)
 {
     if (libraryTrack(rekordboxId) == nullptr) {
@@ -1588,6 +1613,9 @@ void BeatGridsController::adoptLibrary(std::shared_ptr<BeatGridLibrary> library)
     // this one.
     forgetRowAnalyses();
     emit libraryChanged();
+    if (m_pairingOnly) {
+        return;
+    }
     rebuildRows();
     recount();
     schedulePreview();
@@ -1752,6 +1780,24 @@ void BeatGridsController::setShownPlaylist(const QString &name)
     schedulePreview();
 }
 
+void BeatGridsController::setPairingOnly(bool on)
+{
+    if (m_pairingOnly == on) {
+        return;
+    }
+    if (loaded()) {
+        // Documented as set before load(): the rows and previews of a
+        // library already read would be left as they were built.
+        qWarning("BeatGridsController: pairingOnly is set before load(); ignored");
+        return;
+    }
+    m_pairingOnly = on;
+    emit optionsChanged();
+    if (on && m_preview.busy()) {
+        m_preview.cancel();
+    }
+}
+
 void BeatGridsController::setGrids(bool on)
 {
     if (m_options.grids == on || !m_stagedIds.isEmpty()) {
@@ -1798,6 +1844,9 @@ void BeatGridsController::invalidateStates()
     m_states.clear();
     ++m_statesRevision;
     emit statesChanged();
+    if (m_pairingOnly) {
+        return;
+    }
     refreshRows();
     recount();
     schedulePreview();
@@ -1937,7 +1986,7 @@ void BeatGridsController::schedulePreview()
 
 void BeatGridsController::runPreview()
 {
-    if (!m_library || m_library->engineTooOld || (!m_options.grids && !m_options.waveforms)) {
+    if (!m_library || m_library->engineTooOld || m_pairingOnly || (!m_options.grids && !m_options.waveforms)) {
         if (m_preview.busy()) {
             m_preview.cancel();
         }

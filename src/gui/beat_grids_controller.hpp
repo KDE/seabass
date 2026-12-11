@@ -262,6 +262,11 @@ class BeatGridsController : public QObject
     // the player drew replaced too: rekordbox's analysis holds more than
     // Engine's (2026-11-27). A grid set on the player stays unless asked,
     // and its waveform stays with it (waveformFollowsKeptGrid).
+    // Only the pairing of the stick's two libraries is wanted (the Browse
+    // pane's zoomed popup, rekordboxIdFor() and the zoom reads): no rows are
+    // built and no preview of the whole library is ever worked out, not
+    // after the read and not after a save. Set before load().
+    Q_PROPERTY(bool pairingOnly READ pairingOnly WRITE setPairingOnly NOTIFY optionsChanged)
     Q_PROPERTY(bool grids READ grids WRITE setGrids NOTIFY optionsChanged)
     Q_PROPERTY(bool waveforms READ waveforms WRITE setWaveforms NOTIFY optionsChanged)
     Q_PROPERTY(bool replaceEngineEdits READ replaceEngineEdits WRITE setReplaceEngineEdits NOTIFY optionsChanged)
@@ -347,6 +352,8 @@ public:
     QString shownPlaylist() const { return m_shownPlaylist; }
     void setShownPlaylist(const QString &name);
     QAbstractListModel *tracks() { return &m_tracks; }
+    bool pairingOnly() const { return m_pairingOnly; }
+    void setPairingOnly(bool on);
     bool grids() const { return m_options.grids; }
     void setGrids(bool on);
     bool waveforms() const { return m_options.waveforms; }
@@ -449,6 +456,13 @@ public:
     // comparison's Engine lane: Engine's waveform, grid and cues. Empty
     // for a track with no Engine row.
     Q_INVOKABLE QVariantMap engineZoomTrack(const QString &rekordboxId) const;
+    // The id the page keys a track by (rekordbox's), for a track as another
+    // page knows it: `format` "rekordbox" with that id, or "engine" with
+    // Engine's own track id. Empty while the stick is not read, for any
+    // other format, and for a track the stick's two libraries do not both
+    // have (so the Browse page offers its zoomed popup's rekordbox / Engine
+    // / both choice only where there is one to make).
+    Q_INVOKABLE QString rekordboxIdFor(const QString &format, const QString &sourceId) const;
     // The zoomed popup's two lanes, for its Both (#131), at the detail
     // each side's own zoomed view draws: rekordbox's detailed waveform
     // from the track's analysis file (readDetailWaveform()), and Engine's
@@ -672,6 +686,7 @@ private:
     std::shared_ptr<const BeatGridLibrary> m_library;
     // Another page saved to this library since it was read.
     bool m_libraryStale = false;
+    bool m_pairingOnly = false;
     QStringList m_playlistNames;
     QVariantMap m_playlistTrackCounts;
     QString m_shownPlaylist;
