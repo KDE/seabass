@@ -41,6 +41,7 @@ enum class PlaylistNotCreatedWhy
     InParentCycle,      // the source lists it inside itself (a parent cycle)
     FolderNotCreated,   // its folder was not created, so it has no place
     NotInSourceTree,    // a track lists it, but the source's playlist list does not
+    NoFoldersInThisEngine,  // Engine 1.x holds no folders, so no sub-playlist
     CreateFailed,       // Engine refused it for a reason not foreseen here
 };
 

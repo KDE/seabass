@@ -351,10 +351,10 @@ int main()
             said.push_back(describePlaylistRenamed(entry));
         }
         const std::vector<std::string> expected = {
-            "Twin was renamed to Twin (3), because another playlist in that folder has the same name",
+            "Twin was renamed to Twin (3), because another playlist at the top level has the same name",
             "Bad;Name was renamed to Bad,Name, because Engine does not take a \";\" in a name",
             "No;Folder was renamed to No,Folder, because Engine does not take a \";\" in a name",
-            "Mix was renamed to Mix (2), because another playlist in that folder has the same name",
+            "Mix was renamed to Mix (2), because another playlist at the top level has the same name",
             "A playlist without a name in Deep is now called Untitled playlist, because Engine needs a name",
             "A playlist without a name is now called Untitled playlist, because Engine needs a name",
             "A playlist without a name is now called Untitled playlist (2), because Engine needs a name",
@@ -529,6 +529,54 @@ int main()
         }
         assert((order == std::vector<std::string>{"Zed", "Alpha", "Mid"}));
         std::cout << "case 7 (disagreements, orphans and parent cycles are named; siblings follow the source's order) OK\n";
+    }
+
+    // Case 8 (issue #326 follow-up): the reasons a playlist is not created
+    // are said plainly. Engine 1.x has no folders: the folder is created, a
+    // playlist inside it is listed with that reason (not flattened). An
+    // unnamed folder becomes "Untitled folder", and a membership that has
+    // no id and no name is listed as a playlist without a name.
+    {
+        using Why = seabass::infrastructure::engine::PlaylistNotCreatedWhy;
+        using seabass::infrastructure::engine::describePlaylistNotCreated;
+        using seabass::infrastructure::engine::describePlaylistRenamed;
+        Track one = makeTrack("t1", "One", "Artist", pathToUtf8(root / "song1.mp3"));
+        one.playlists = {{"", 0, 0}};
+        const std::vector<seabass::domain::PlaylistInfo> tree = {
+            {"Folder", true, 1, 0, "Folder", 0},
+            {"Folder/Child", false, 2, 1, "Child", 0},
+        };
+        fs::path v1 = root / "Engine Library no folders";
+        auto result = EngineLibraryCreator::create(pathToUtf8(v1), {one}, EngineSchemaGeneration::V1, tree);
+        assert(result.errorMessage.empty());
+        assert(result.playlistsCreated == 1);
+        std::map<std::string, Why> named;
+        for (const auto &entry : result.playlistsNotCreated) {
+            named[entry.path] = entry.why;
+        }
+        assert((named == std::map<std::string, Why>{{"Folder/Child", Why::NoFoldersInThisEngine},
+                                                    {"a playlist without a name", Why::NotInSourceTree}}));
+        assert(describePlaylistNotCreated({"Folder/Child", Why::NoFoldersInThisEngine})
+               == "Folder/Child (this Engine library version has no folders)");
+        assert(describePlaylistNotCreated({"a playlist without a name", Why::NotInSourceTree})
+               == "a playlist without a name (it is not in the source's playlist list)");
+
+        const std::vector<seabass::domain::PlaylistInfo> unnamedTree = {
+            {"", true, 1, 0, "", 0},
+            {"/Child", false, 2, 1, "Child", 0},
+        };
+        fs::path v2 = root / "Engine Library unnamed folder";
+        auto second = EngineLibraryCreator::create(pathToUtf8(v2), {one}, EngineSchemaGeneration::V2, unnamedTree);
+        assert(second.errorMessage.empty());
+        assert(second.playlistsCreated == 2);
+        assert(second.playlistsRenamed.size() == 1);
+        assert(second.playlistsRenamed[0].newName == "Untitled folder");
+        assert(describePlaylistRenamed(second.playlistsRenamed[0])
+               == "A folder without a name is now called Untitled folder, because Engine needs a name");
+        // A twin at the top level is not "in that folder".
+        assert(describePlaylistRenamed({"Twin", "", "Twin (2)", false, true, false, false})
+               == "Twin was renamed to Twin (2), because another playlist at the top level has the same name");
+        std::cout << "case 8 (reasons for playlists not created are plain) OK\n";
     }
 
     // The player is asked to do the analysis itself. This project has no

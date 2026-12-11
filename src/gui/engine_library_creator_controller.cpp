@@ -195,7 +195,7 @@ void EngineLibraryCreatorController::onCreateFinished()
             // is missing in the source has no place to go.
             detailLines << QStringLiteral("%1 could not be created in the new library: %2.")
                                .arg(result.playlistsNotCreated.size() == 1 ? QStringLiteral("One playlist")
-                                                                            : QStringLiteral("Some playlists"))
+                                                                            : QStringLiteral("%1 playlists").arg(result.playlistsNotCreated.size()))
                                .arg(result.playlistsNotCreated.join(QStringLiteral(", ")));
         }
         if (!result.analysisWarning.isEmpty()) {

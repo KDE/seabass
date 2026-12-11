@@ -368,6 +368,10 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
                 result.playlistsRenamed.push_back(std::move(renamed));
             }
             return playlist;
+        } catch (const djinterop::unsupported_operation &) {
+            // Engine 1.x has no folders: libdjinterop refuses every
+            // sub-playlist there. Said plainly, and not flattened.
+            return refuse(PlaylistNotCreatedWhy::NoFoldersInThisEngine);
         } catch (const std::exception &) {
             // Engine refused it for a reason not foreseen above: that costs
             // this one node (and its children), not the whole library.
@@ -905,6 +909,9 @@ std::string describePlaylistNotCreated(const PlaylistNotCreated &entry)
     case PlaylistNotCreatedWhy::NotInSourceTree:
         reason = "it is not in the source's playlist list";
         break;
+    case PlaylistNotCreatedWhy::NoFoldersInThisEngine:
+        reason = "this Engine library version has no folders";
+        break;
     case PlaylistNotCreatedWhy::CreateFailed:
         reason = "Engine did not accept it";
         break;
@@ -928,7 +935,8 @@ std::string describePlaylistRenamed(const PlaylistRenamed &entry)
         // Engine keeps folders as playlists, and one name per folder for
         // both: "another playlist" covers a folder of that name too.
         because += std::string(because.empty() ? "" : " and ")
-                   + "another playlist in that folder has the same name";
+                   + std::string(entry.folderPath.empty() ? "another playlist at the top level has the same name"
+                                                          : "another playlist in that folder has the same name");
     }
     return entry.path + " was renamed to " + entry.newName + ", because " + because;
 }
@@ -1105,7 +1113,8 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                         playlistMembers[membership.playlistId].push_back({membership.position, created});
                     } else {
                         // Not placeable, and not silent: named in the result.
-                        unplacedPlaylists.insert(membership.name);
+                        unplacedPlaylists.insert(membership.name.empty() ? std::string("a playlist without a name")
+                                                                         : membership.name);
                     }
                 }
                 reporter.tick(++processed);
