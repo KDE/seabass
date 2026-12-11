@@ -28,8 +28,11 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/playlist_sync.hpp"
 #include "gui/edit/changes/align_playlist_change.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/remove_dangling_playlist_entries_change.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
@@ -133,6 +136,36 @@ std::vector<std::string> oneLibraryMembers(const fs::path &pioneer, const std::s
     }
     return out;
 }
+
+// An earlier change of the save that makes a top-level Engine playlist
+// spelling `path` beside the folder that spells it already, through the
+// save's Engine session forced onto a scratch copy: the stick's m.db
+// does not have it until the save commits.
+class EngineSlashTwin : public PendingChange
+{
+public:
+    EngineSlashTwin(QString enginePath, std::string path) : m_enginePath(std::move(enginePath)), m_path(std::move(path)) {}
+    QString id() const override { return QStringLiteral("test:engine-slash-twin"); }
+    QString description() const override { return QStringLiteral("make an Engine twin"); }
+    QString unit() const override { return QStringLiteral("playlists"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        return {{pathToUtf8(pathFromUtf8(m_enginePath.toStdString()) / "Database2" / "m.db"), "test"}};
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 100000, "test");
+        assert(session.usesScratch() && "the case needs the save's writes off the stick");
+        djinterop::engine::load_database(session.writeRoot()).create_root_playlist(m_path);
+        session.noteItemApplied();
+        return ChangeOutcome::success();
+    }
+
+private:
+    QString m_enginePath;
+    std::string m_path;
+};
 
 }  // namespace
 
@@ -422,25 +455,41 @@ int main(int argc, char **argv)
             return infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Twin").size();
         };
         assert(oneLibraryTwinRows() == 0 && "nor the OneLibrary one");
-        // The OneLibrary twins alone make a refusal that leaves rekordbox
-        // (one "Solo" there) as it was.
+        // A name twinned in OneLibrary alone ("Pair"; rekordbox has one,
+        // Engine none) refuses the save too, and rekordbox's single copy,
+        // the only library written, is left as it was.
         {
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+                rows.createPlaylist(0, "Pair", false);
+                assert(rows.commit());
+            }
+            {
+                infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+                w.createPlaylist("", "Pair", false);
+                w.createPlaylist("", "Pairr", false);
+            }
+            {
+                const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+                infrastructure::onelibrary::SqlCipherLibrary lib;
+                infrastructure::onelibrary::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+                conn.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+                conn.exec("UPDATE playlist SET name = 'Pair' WHERE name = 'Pairr'");
+            }
+            assert(idsAt("Pair").size() == 1);
             domain::PlaylistAlignment toPdb;
             toPdb.format = "rekordbox";
             toPdb.add = {catalogRow("rekordbox", "3", file(A03))};
-            domain::PlaylistAlignment toOneLibrary;
-            toOneLibrary.format = "onelibrary";
-            toOneLibrary.add = {catalogRow("onelibrary", "3", file(A03))};
-            const auto before = pdbMembers(pioneer, "Solo");
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
-            // "Twin" in OneLibrary is ambiguous, "Solo" is not: the
-            // rekordbox half of a "Twin" align is never reached.
             const SaveLoopResult result = runSaveLoop(
-                {std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Twin", "engine",
-                                                       std::vector<domain::PlaylistAlignment>{toPdb, toOneLibrary}, 1)},
+                {std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Pair", "engine",
+                                                       std::vector<domain::PlaylistAlignment>{toPdb}, 1)},
                 ctx);
-            assert(result.appliedIds.isEmpty() && !result.error.isEmpty());
-            assert(pdbMembers(pioneer, "Solo") == before);
+            assert(result.appliedIds.isEmpty());
+            assert(result.error
+                   == QStringLiteral("OneLibrary has 2 playlists named \"Pair\", so nothing was changed. "
+                                     "Rename one of them first."));
+            assert(pdbMembers(pioneer, "Pair").empty() && "rekordbox's one Pair is not written");
         }
         // The slash spelling: the folder's "Sub" and the top-level "F1/Sub".
         const auto sub = pdbMembers(pioneer, "F1/Sub");
@@ -449,6 +498,154 @@ int main(int argc, char **argv)
         assert(members(slashy).empty() && "the top-level F1/Sub is not written either");
     }
     std::cout << "case 5 (a path two playlists spell refuses the save, nothing written) OK\n";
+
+
+    // 6. The REFERENCE library and every other library present are asked
+    //    too, not only the ones written: the reference's members are the
+    //    union of its twins (playlist_sync.cpp indexAll keys by name), so
+    //    a twinned reference would push both twins' tracks into a library
+    //    with one copy.
+    {
+        const std::string pdbFile = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const auto calm = [](const char *library, const char *path) {
+            return QStringLiteral("%1 has 2 playlists named \"%2\", so nothing was changed. Rename one of them first.")
+                .arg(QLatin1String(library), QString::fromUtf8(path));
+        };
+        // rekordbox: "Ref" twice, a01 in one and a02 in the other; a
+        // top-level "G/K" (one); a top-level playlist "F1" beside the
+        // folder F1.
+        uint32_t ref1 = 0, ref2 = 0, gk = 0, f1 = 0;
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            ref1 = rows.createPlaylist(0, "Ref", false);
+            ref2 = rows.createPlaylist(0, "Reff", false);
+            gk = rows.createPlaylist(0, "GxK", false);
+            f1 = rows.createPlaylist(0, "F1x", false);
+            assert(rows.commit());
+        }
+        {
+            infrastructure::rekordbox::PdbRowWriter named(pdbFile);
+            assert(named.overwritePlaylistName(ref2, "Ref"));
+            assert(named.overwritePlaylistName(gk, "G/K"));
+            assert(named.overwritePlaylistName(f1, "F1"));
+            assert(named.appendPlaylistEntries(ref1, {1}) == 1);
+            assert(named.appendPlaylistEntries(ref2, {2}) == 1);
+            assert(named.commit());
+        }
+        // Engine: one "Ref" (a01, x99); the folder "G" holding "K" beside a
+        // top-level "G/K"; the folder "H" holding "L".
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(engine));
+            auto ref = db.create_root_playlist("Ref");
+            ref.add_track_back(*db.track_by_id(engineId[A01]));
+            ref.add_track_back(*db.track_by_id(engineId[X99]));
+            db.create_root_playlist("G").create_sub_playlist("K");
+            db.create_root_playlist("G/K");
+            db.create_root_playlist("H").create_sub_playlist("L");
+        }
+        assert(infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(engine), "G/K") == 2);
+        const std::vector<std::int64_t> engineRef{engineId[A01], engineId[X99]};
+        const auto engineCount = [&](const std::string &path) {
+            return infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(engine), path);
+        };
+        const auto run = [&](std::vector<std::shared_ptr<PendingChange>> changes) {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            const SaveLoopResult result = runSaveLoop(changes, ctx);
+            std::cerr << "case 6: " << result.error.toStdString() << "\n";
+            return result;
+        };
+
+        // 6a. rekordbox (two "Ref") is the reference, Engine has one: the
+        //     domain's alignment carries both twins' tracks into Engine and
+        //     takes out x99, which rekordbox lists outside "Ref".
+        const std::vector<domain::PlaylistCatalog> catalogs = {
+            {"rekordbox", {catalogRow("rekordbox", "1", file(A01), {"Ref"}), catalogRow("rekordbox", "2", file(A02), {"Ref"}),
+                           catalogRow("rekordbox", "3", file(A03)), catalogRow("rekordbox", "9", file(X99))}},
+            {"onelibrary", {catalogRow("onelibrary", "101", file(A01)), catalogRow("onelibrary", "102", file(A02)),
+                            catalogRow("onelibrary", "103", file(A03))}},
+            {"engine", {catalogRow("engine", std::to_string(engineId[A01]), file(A01), {"Ref"}),
+                        catalogRow("engine", std::to_string(engineId[A02]), file(A02)),
+                        catalogRow("engine", std::to_string(engineId[A03]), file(A03)),
+                        catalogRow("engine", std::to_string(engineId[X99]), file(X99), {"Ref"})}},
+        };
+        const auto key = [](const std::string &f) { return f; };
+        const domain::PlaylistDifference *refDiff = nullptr;
+        const auto differences = domain::findPlaylistDifferences(catalogs, key);
+        for (const auto &d : differences) {
+            refDiff = d.name == "Ref" ? &d : refDiff;
+        }
+        assert(refDiff != nullptr);
+        const auto refAlignments = domain::alignTo(*refDiff, "rekordbox", catalogs, key);
+        bool unionReachesEngine = false;
+        for (const auto &a : refAlignments) {
+            unionReachesEngine = unionReachesEngine || (a.format == "engine" && a.add.size() == 1 && a.remove.size() == 1);
+        }
+        assert(unionReachesEngine && "the reference's union would add a02 and take x99 out of Engine");
+        const auto alignRef = [&] {
+            return std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Ref", "rekordbox", refAlignments, 1);
+        };
+        {
+            const auto result = run({alignRef()});
+            assert(result.appliedIds.isEmpty() && result.error == calm("rekordbox", "Ref"));
+            assert(members(engine, "Ref") == engineRef && "Engine's Ref untouched");
+            assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistCountAtPath("Ref") == 0
+                   && "OneLibrary gets no Ref");
+        }
+        std::cout << "case 6a (a twinned reference refuses the save) OK\n";
+
+        // 6b. Engine (two "G/K") is the reference; rekordbox, with one,
+        //     is the library written.
+        {
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "3", file(A03))};
+            const auto result = run({std::make_shared<AlignPlaylistChange>(
+                pioneerQ, engineQ, "G/K", "engine", std::vector<domain::PlaylistAlignment>{toPdb}, 1)});
+            assert(result.appliedIds.isEmpty() && result.error == calm("Engine", "G/K"));
+            assert(infrastructure::rekordbox::PdbRowWriter(pdbFile).playlistTrackIds(gk).empty()
+                   && "rekordbox's G/K untouched");
+        }
+        std::cout << "case 6b (Engine twins refuse the save) OK\n";
+
+        // 6c. A folder and a playlist at one path in rekordbox: two, not
+        //     the folder's "no playlist" and not the playlist alone.
+        {
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "1", file(A01))};
+            const auto result = run({std::make_shared<AlignPlaylistChange>(
+                pioneerQ, engineQ, "F1", "engine", std::vector<domain::PlaylistAlignment>{toPdb}, 1)});
+            assert(result.appliedIds.isEmpty() && result.error == calm("rekordbox", "F1"));
+        }
+        std::cout << "case 6c (a folder and a playlist at one path refuse the save) OK\n";
+
+        // 6d. A second, unrelated change staged in the same save is
+        //     rolled back with it.
+        {
+            const auto result =
+                run({std::make_shared<CreateEnginePlaylistChange>(engineQ, "Unrelated", 1), alignRef()});
+            assert(result.appliedIds.isEmpty() && !result.error.isEmpty());
+            assert(engineCount("Unrelated") == 0 && "the unrelated playlist is rolled back too");
+            assert(members(engine, "Ref") == engineRef);
+        }
+        std::cout << "case 6d (the whole save is rolled back, the unrelated change too) OK\n";
+
+        // 6e. A playlist an earlier change of the SAME save made at the
+        //     path: Engine is counted where the save writes it (its
+        //     scratch copy), not on the stick.
+        {
+            domain::PlaylistAlignment toEngine;
+            toEngine.format = "engine";
+            toEngine.add = {engineRow(engineId[A02])};
+            const auto result = run({std::make_shared<EngineSlashTwin>(engineQ, "H/L"),
+                                     std::make_shared<AlignPlaylistChange>(
+                                         QString(), engineQ, "H/L", "rekordbox",
+                                         std::vector<domain::PlaylistAlignment>{toEngine}, 1)});
+            assert(result.appliedIds.isEmpty() && result.error == calm("Engine", "H/L"));
+            assert(engineCount("H/L") == 1 && "the earlier change is rolled back");
+        }
+        std::cout << "case 6e (a twin made earlier in the same save is counted where the save writes) OK\n";
+    }
 
     fs::remove_all(three);
     std::cout << "align_playlist_change_test: all cases passed\n";

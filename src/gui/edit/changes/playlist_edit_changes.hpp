@@ -386,6 +386,9 @@ private:
 // several rows spell the path. For a caller rehearsing playlist entries
 // on a writer of its own (ImportRehearsal).
 std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path);
+// How many of export.pdb's playlists and folders spell `path`: more than
+// one means an edit would have to guess which.
+std::size_t pdbPlaylistCountAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path);
 
 // Moves a run of files already in a playlist to one place, in the order
 // given, in every library on the stick named: what a batch of imported

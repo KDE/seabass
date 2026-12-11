@@ -14,6 +14,9 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
+#include <algorithm>
+#include <filesystem>
+
 namespace seabass::gui
 {
 
@@ -118,28 +121,58 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                                           .arg(QString::fromStdString(m_playlist)));
     };
     try {
-        // Every library is asked before the first write: a path two
-        // playlists spell in any of them refuses the whole save, so no
-        // library is left changed while another is not.
-        for (const auto &a : m_alignments) {
-            if (a.create) {
-                continue;
+        // Every library on the stick is asked before the first write, the
+        // reference and any library this change does not write included:
+        // the alignment was computed from each library's members keyed by
+        // the path, so a path two playlists spell anywhere means the
+        // tracks to add or take out may be the union of both. Such a path
+        // refuses the whole save, so no library is left changed while
+        // another is not. Each is counted where this save writes it (the
+        // session's writeRoot(), the save's shared OneLibrary writer), so
+        // a playlist an earlier change of the save made is seen.
+        const auto written = [this](const char *format) {
+            return std::any_of(m_alignments.begin(), m_alignments.end(),
+                               [format](const auto &a) { return a.format == format; });
+        };
+        const auto present = [](const std::filesystem::path &file) { return std::filesystem::exists(file); };
+        const auto rootFor = [&](const char *format, const std::string &catalog) {
+            if (written(format)) {
+                return sharedFormatWriteSession(ctx, format, catalog, m_itemCountHint, Label).writeRoot();
             }
-            if (a.format == "rekordbox" && (!a.remove.empty() || !a.add.empty())) {
-                FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, m_itemCountHint, Label);
-                ctx.landHeldWrites();
-                const infrastructure::rekordbox::PdbRowWriter rows(
-                    pathToUtf8(pathFromUtf8(session.writeRoot()) / "rekordbox" / "export.pdb"));
-                pdbPlaylistAt(rows, m_playlist);
-            } else if (a.format == "onelibrary") {
-                if (const int n = sharedOneLibraryWriter(ctx, pioneer).playlistCountAtPath(m_playlist); n > 1) {
-                    return several("OneLibrary", n);
+            const FormatWriteSession *existing = existingFormatWriteSession(ctx, format, catalog);
+            return existing ? existing->writeRoot() : catalog;
+        };
+        if (!pioneer.empty() && present(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb")) {
+            const std::string root = rootFor("rekordbox", pioneer);
+            // A playlist created by an earlier change is in the save's
+            // shared buffer of export.pdb; the file read here has to have it.
+            ctx.landHeldWrites();
+            const infrastructure::rekordbox::PdbRowWriter rows(
+                pathToUtf8(pathFromUtf8(root) / "rekordbox" / "export.pdb"));
+            // Folders count: a folder and a playlist at one path are two.
+            if (const int n = static_cast<int>(pdbPlaylistCountAt(rows, m_playlist)); n > 1) {
+                return several("rekordbox", n);
+            }
+            for (const auto &a : m_alignments) {
+                if (a.format == "rekordbox" && !a.create && (!a.remove.empty() || !a.add.empty())
+                    && !pdbPlaylistAt(rows, m_playlist)) {
+                    return ChangeOutcome::failure(
+                        QStringLiteral("rekordbox has no playlist \"%1\" to change, so nothing was changed.")
+                            .arg(QString::fromStdString(m_playlist)));
                 }
-            } else if (a.format == "engine") {
-                if (const int n = infrastructure::engine::enginePlaylistCountAtPath(m_enginePath.toStdString(), m_playlist);
-                    n > 1) {
-                    return several("Engine", n);
-                }
+            }
+        }
+        if (!pioneer.empty()
+            && present(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)))) {
+            if (const int n = sharedOneLibraryWriter(ctx, pioneer).playlistCountAtPath(m_playlist); n > 1) {
+                return several("OneLibrary", n);
+            }
+        }
+        const std::string enginePath = m_enginePath.toStdString();
+        if (!enginePath.empty() && present(pathFromUtf8(enginePath) / "Database2" / "m.db")) {
+            if (const int n = infrastructure::engine::enginePlaylistCountAtPath(rootFor("engine", enginePath), m_playlist);
+                n > 1) {
+                return several("Engine", n);
             }
         }
         for (const auto &a : m_alignments) {
@@ -200,10 +233,8 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
             } else if (a.format == "onelibrary") {
                 ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
+                // Twins at the path were refused before the first write.
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-                if (const int n = writer.playlistCountAtPath(m_playlist); n > 1) {
-                    return several("OneLibrary", n);
-                }
                 // A row gone since the scan (the leftover repair in the
                 // same save removes it) has nothing to add or take out.
                 for (const auto &track : a.add) {

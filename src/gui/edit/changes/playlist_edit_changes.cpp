@@ -282,6 +282,11 @@ std::optional<std::vector<Id>> movedOrder(const std::vector<Id> &order, const st
 
 }  // namespace
 
+std::size_t pdbPlaylistCountAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path)
+{
+    return pdbPlaylistIds(rows, path).size();
+}
+
 std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path)
 {
     std::optional<std::uint32_t> found;
