@@ -1053,12 +1053,8 @@ TestCase {
 
         compare(hasNode(["Folder"]), 1, "Engine has the folder, once");
         compare(hasNode(["Folder", "X"]), 1, "and X inside it");
-        // The three tracks. Not in rekordbox's order: domain::alignTo
-        // fills a created playlist in the order of its file keys, not the
-        // reference's positions, for every library alike.
-        const byId = (a, b) => Number(a) - Number(b);
-        compare(stickFixture.enginePlaylistTrackIds(stick, "Folder/X").slice().sort(byId), ids.slice().sort(byId),
-                "the three tracks");
+        // The three tracks, in rekordbox's order (#334).
+        compare(stickFixture.enginePlaylistTrackIds(stick, "Folder/X"), ids, "the three tracks, in the reference's order");
         compare(stickFixture.sha256(pdb), pdbBefore, "export.pdb untouched");
         const after = controller.playlistDifferences.find((d) => d.name === "Folder/X");
         verify(after === undefined, "nothing left to compare: " + JSON.stringify(after));

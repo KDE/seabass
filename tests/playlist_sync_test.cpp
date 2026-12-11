@@ -145,6 +145,40 @@ int main()
         std::cout << "case 2c (a library lacking the playlist gets it made with what it lists) OK\n";
     }
 
+    // The reference's order (#334): "Set" lists z, m, a (positions 0, 1, 2);
+    // by file key that is a, m, z. A library without it gets it made in the
+    // reference's order, and one holding only m gets z and a added in the
+    // reference's relative order (z before a), not a before z.
+    {
+        auto at = [](Track t, int position) {
+            t.playlists[0].position = position;
+            return t;
+        };
+        const std::vector<PlaylistCatalog> ordered = {
+            {"rekordbox", {at(row("rekordbox", "1", "z.mp3", {"Set"}), 0), at(row("rekordbox", "2", "m.mp3", {"Set"}), 1),
+                           at(row("rekordbox", "3", "a.mp3", {"Set"}), 2)}},
+            {"onelibrary", {row("onelibrary", "11", "a.mp3", {}), row("onelibrary", "12", "m.mp3", {}),
+                            row("onelibrary", "13", "z.mp3", {})}},
+            {"engine", {row("engine", "21", "a.mp3", {}), row("engine", "22", "m.mp3", {"Set"}),
+                        row("engine", "23", "z.mp3", {})}},
+        };
+        const auto diff = findPlaylistDifferences(ordered, key);
+        assert(diff.size() == 1);
+        const auto toRekordbox = alignTo(diff[0], "rekordbox", ordered, key);
+        assert(toRekordbox.size() == 2);
+        for (const auto &alignment : toRekordbox) {
+            if (alignment.format == "onelibrary") {
+                assert(alignment.create && alignment.add.size() == 3);
+                assert(alignment.add[0].sourceId == "13" && alignment.add[1].sourceId == "12"
+                       && alignment.add[2].sourceId == "11" && "z, m, a: the reference's order");
+            } else {
+                assert(alignment.format == "engine" && !alignment.create && alignment.add.size() == 2);
+                assert(alignment.add[0].sourceId == "23" && alignment.add[1].sourceId == "21" && "z before a");
+            }
+        }
+        std::cout << "case 2d (additions come in the reference playlist's order) OK\n";
+    }
+
     // Agreeing libraries, and one library alone: nothing.
     const std::vector<PlaylistCatalog> agreeing = {
         {"rekordbox", {row("rekordbox", "1", "a.mp3", {"Peak"})}},

@@ -898,6 +898,64 @@ int main(int argc, char **argv)
     }
     std::cout << "case 8 (Compare Playlists makes a nested playlist in Engine from the reference's own titles) OK\n";
 
+    // 6. The order of the reference's playlist is the order written (#334).
+    //    "Ord" lists a03, a01, a02; by file key that is a01, a02, a03.
+    //    Following Engine creates it in rekordbox and OneLibrary, following
+    //    rekordbox creates it in Engine, each in the reference's order.
+    {
+        const auto key = [](const std::string &f) { return f; };
+        const auto positioned = [](domain::Track t, int position) {
+            t.playlists.push_back({"Ord", position});
+            return t;
+        };
+        const auto findOrd = [&](const std::vector<domain::PlaylistCatalog> &catalogs) {
+            for (const auto &d : domain::findPlaylistDifferences(catalogs, key)) {
+                if (d.name == "Ord") {
+                    return d;
+                }
+            }
+            assert(false && "Ord is listed");
+            return domain::PlaylistDifference{};
+        };
+        const std::vector<std::string> files{file(A01), file(A02), file(A03)};
+        {
+            const std::vector<domain::PlaylistCatalog> catalogs = {
+                {"rekordbox", {catalogRow("rekordbox", "1", file(A01)), catalogRow("rekordbox", "2", file(A02)),
+                               catalogRow("rekordbox", "3", file(A03))}},
+                {"onelibrary", {catalogRow("onelibrary", "101", file(A01)), catalogRow("onelibrary", "102", file(A02)),
+                                catalogRow("onelibrary", "103", file(A03))}},
+                {"engine", {positioned(catalogRow("engine", std::to_string(engineId[A01]), file(A01)), 1),
+                            positioned(catalogRow("engine", std::to_string(engineId[A02]), file(A02)), 2),
+                            positioned(catalogRow("engine", std::to_string(engineId[A03]), file(A03)), 0)}},
+            };
+            const auto alignments = domain::alignTo(findOrd(catalogs), "engine", catalogs, key);
+            assert(alignments.size() == 2);
+            const auto result = save(std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Ord", "engine", alignments, 1));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            assert((pdbMembers(pioneer, "Ord") == std::vector<uint32_t>{3, 1, 2}) && "rekordbox: the reference's order");
+            assert((oneLibraryMembers(pioneer, "Ord", files) == std::vector<std::string>{file(A03), file(A01), file(A02)})
+                   && "OneLibrary: the reference's order");
+        }
+        {
+            const std::vector<domain::PlaylistCatalog> catalogs = {
+                {"rekordbox", {positioned(catalogRow("rekordbox", "1", file(A01)), 1),
+                               positioned(catalogRow("rekordbox", "2", file(A02)), 2),
+                               positioned(catalogRow("rekordbox", "3", file(A03)), 0)}},
+                {"engine", {catalogRow("engine", std::to_string(engineId[A01]), file(A01)),
+                            catalogRow("engine", std::to_string(engineId[A02]), file(A02)),
+                            catalogRow("engine", std::to_string(engineId[A03]), file(A03))}},
+            };
+            const auto alignments = domain::alignTo(findOrd(catalogs), "rekordbox", catalogs, key);
+            assert(alignments.size() == 1 && alignments[0].format == "engine");
+            const auto result =
+                save(std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, "Ord", "rekordbox", alignments, 1));
+            assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            assert((members(engine, "Ord") == std::vector<std::int64_t>{engineId[A03], engineId[A01], engineId[A02]})
+                   && "Engine: the reference's order");
+        }
+    }
+    std::cout << "case 6 (a created playlist holds the reference's order in every library) OK\n";
+
     fs::remove_all(three);
     std::cout << "align_playlist_change_test: all cases passed\n";
     return 0;
