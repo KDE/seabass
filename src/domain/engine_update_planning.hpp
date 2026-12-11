@@ -208,6 +208,10 @@ struct PlaylistCreate
     EngineUpdateItemHeader header;
     std::uint32_t pdbId = 0;
     std::string path;  // "Folder/List", as rekordbox has it now
+    // The titles `path` joins, top level first, when known: a title may
+    // hold a "/", so the writer builds the playlist from these, never by
+    // cutting `path` (#327). Empty: not known. A stopgap for #324.
+    std::vector<std::string> titles;
     bool folder = false;
 };
 

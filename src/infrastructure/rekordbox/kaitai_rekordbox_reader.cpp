@@ -325,10 +325,10 @@ struct PlaylistTreeInfo
     bool isFolder = false;
 };
 
-// Builds the full path (e.g. "Techno/Peak Time") for a playlist id by
-// walking parent_id links up to the root. Guards against a malformed/
-// cyclic parent chain rather than looping forever.
-std::string playlistPath(uint32_t id, const std::unordered_map<uint32_t, PlaylistTreeInfo> &tree)
+// The titles of a playlist id and of every folder above it, top level
+// first, by walking parent_id links up to the root. Guards against a
+// malformed/cyclic parent chain rather than looping forever.
+std::vector<std::string> playlistTitles(uint32_t id, const std::unordered_map<uint32_t, PlaylistTreeInfo> &tree)
 {
     std::vector<std::string> parts;
     uint32_t current = id;
@@ -341,7 +341,13 @@ std::string playlistPath(uint32_t id, const std::unordered_map<uint32_t, Playlis
         current = it->second.parentId;
     }
     std::reverse(parts.begin(), parts.end());
+    return parts;
+}
 
+// The full path (e.g. "Techno/Peak Time"): playlistTitles joined with "/".
+std::string playlistPath(uint32_t id, const std::unordered_map<uint32_t, PlaylistTreeInfo> &tree)
+{
+    const std::vector<std::string> parts = playlistTitles(id, tree);
     std::string path;
     for (size_t i = 0; i < parts.size(); ++i) {
         if (i != 0) {
@@ -934,7 +940,7 @@ std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pione
     std::vector<domain::PlaylistInfo> out;
     out.reserve(tree.size());
     for (const auto &[id, info] : tree) {
-        out.push_back(domain::PlaylistInfo{playlistPath(id, tree), info.isFolder, id});
+        out.push_back(domain::PlaylistInfo{playlistPath(id, tree), info.isFolder, id, playlistTitles(id, tree)});
     }
     std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) { return a.id < b.id; });
     return out;

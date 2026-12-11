@@ -128,7 +128,21 @@ RekordboxBaseline baselineFrom(const std::vector<Track> &rekordbox, const std::v
     std::unordered_map<std::string, std::size_t> playlistIndexByPath;
     std::unordered_map<std::uint32_t, std::size_t> playlistIndexById;
     baseline.playlists.reserve(playlists.size());
+    // Each playlist's parent path: from the titles when the reader gave
+    // them, since a title may hold a "/" and cutting the path there finds
+    // no parent or the wrong one (#327).
+    std::vector<std::string> parentPaths;
+    parentPaths.reserve(playlists.size());
     for (const auto &info : playlists) {
+        std::string parent;
+        if (info.titles.size() > 1) {
+            for (std::size_t i = 0; i + 1 < info.titles.size(); ++i) {
+                parent += (i ? "/" : "") + info.titles[i];
+            }
+        } else if (info.titles.empty()) {
+            parent = parentPath(info.path);
+        }
+        parentPaths.push_back(std::move(parent));
         BaselinePlaylist playlist;
         playlist.id = info.id;
         playlist.folder = info.folder;
@@ -137,8 +151,9 @@ RekordboxBaseline baselineFrom(const std::vector<Track> &rekordbox, const std::v
         playlistIndexById.emplace(info.id, baseline.playlists.size());
         baseline.playlists.push_back(std::move(playlist));
     }
-    for (auto &playlist : baseline.playlists) {
-        const std::string parent = parentPath(playlist.path);
+    for (std::size_t p = 0; p < baseline.playlists.size(); ++p) {
+        auto &playlist = baseline.playlists[p];
+        const std::string &parent = parentPaths[p];
         if (parent.empty()) {
             continue;
         }

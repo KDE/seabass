@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "gui/edit/pending_change.hpp"
 
@@ -34,7 +35,11 @@ namespace seabass::gui
 class CreateEnginePlaylistChange : public PendingChange
 {
 public:
-    CreateEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint);
+    // `titles`: the titles `path` joins, top level first, when known. A
+    // title may hold a "/", so the playlist is built from these, never by
+    // cutting `path` (#327). Empty: cut `path` at "/". Stopgap for #324.
+    CreateEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint,
+                               std::vector<std::string> titles = {});
 
     static QString idFor(const std::string &path);
 
@@ -52,6 +57,7 @@ public:
 private:
     QString m_enginePath;
     std::string m_path;
+    std::vector<std::string> m_titles;
     int m_itemCountHint = 1;
 };
 

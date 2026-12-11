@@ -374,6 +374,8 @@ private:
     std::set<std::string> heldBack;
     // Cue items left out of their rows because the user declined them.
     std::set<std::string> cueSuppressed;
+    // titlesOf's map: spelled path to titles.
+    std::map<std::string, std::vector<std::string>> titlesAt;
 
     std::string relativeOf(const std::string &filePath) const
     {
@@ -410,6 +412,39 @@ private:
     std::string pathAfterRenames(std::string path) const
     {
         return domain::pathAfterRenames(std::move(path), renamesInOrder);
+    }
+
+    // The titles that spell a path, top level first: rekordbox's, and
+    // Engine's for a path rekordbox does not have. A title may hold a "/",
+    // so a path is never cut back into titles where these are known
+    // (#327). Empty when neither side gave them. A stopgap for #324.
+    std::vector<std::string> titlesOf(const std::string &path) const
+    {
+        const auto it = titlesAt.find(path);
+        return it == titlesAt.end() ? std::vector<std::string>() : it->second;
+    }
+
+    static std::string joined(const std::vector<std::string> &titles, std::size_t count)
+    {
+        std::string out;
+        for (std::size_t i = 0; i < count && i < titles.size(); ++i) {
+            out += (i ? "/" : "") + titles[i];
+        }
+        return out;
+    }
+
+    // The path of the folder holding `path`, and its own title: by the
+    // titles where they are known, else cut at the last "/".
+    std::string parentOf(const std::string &path) const
+    {
+        const auto titles = titlesOf(path);
+        return titles.empty() ? parentPath(path) : joined(titles, titles.size() - 1);
+    }
+
+    std::string leafOf(const std::string &path) const
+    {
+        const auto titles = titlesOf(path);
+        return titles.empty() ? leafName(path) : titles.back();
     }
 
     void index()
@@ -453,6 +488,18 @@ private:
         for (const auto &[key, rows] : eByKey) {
             if (rows.size() > 1) {
                 duplicateKeys.insert(key);
+            }
+        }
+
+        // rekordbox's titles first: a create spells rekordbox's path.
+        for (const auto &playlist : in.rekordboxPlaylists) {
+            if (!playlist.titles.empty() && joined(playlist.titles, playlist.titles.size()) == playlist.path) {
+                titlesAt.emplace(playlist.path, playlist.titles);
+            }
+        }
+        for (const auto &playlist : in.enginePlaylists) {
+            if (!playlist.titles.empty() && joined(playlist.titles, playlist.titles.size()) == playlist.path) {
+                titlesAt.emplace(playlist.path, playlist.titles);
             }
         }
 
@@ -749,7 +796,7 @@ private:
     // (kindChanged's answer that makes the folder with it).
     bool plainCreate(const BaselinePlaylist &r, bool parentCounts = true) const
     {
-        const std::string parent = parentPath(r.path);
+        const std::string parent = parentOf(r.path);
         if (parentCounts && !parent.empty() && countAt(parent) != 1) {
             return false;
         }
@@ -831,7 +878,7 @@ private:
     {
         const std::string engineName = catalogDisplayName("engine");
         const auto kind = [](const BaselinePlaylist &p) { return std::string(p.folder ? "folder" : "playlist"); };
-        const std::string parent = parentPath(r.path);
+        const std::string parent = parentOf(r.path);
         const auto parentSt = r.parentId != 0 ? status.find(r.parentId) : status.end();
         const bool parentMadeHere = parentSt != status.end() && parentSt->second.created;
         std::string why;
@@ -886,7 +933,7 @@ private:
     {
         const std::string engineName = catalogDisplayName("engine");
         const auto kind = [](const BaselinePlaylist &p) { return std::string(p.folder ? "folder" : "playlist"); };
-        const std::string parent = parentPath(r.path);
+        const std::string parent = parentOf(r.path);
         claimedEnginePaths.insert(b.path);
         madeByAnAnswer.emplace(r.id, r.path);
         EngineUpdateConflict conflict;
@@ -913,6 +960,7 @@ private:
         PlaylistCreate create;
         create.pdbId = r.id;
         create.path = r.path;
+        create.titles = titlesOf(r.path);
         create.folder = r.folder;
         create.header = makeHeader(playlistItemKey(r.id), true, false, EngineUpdateReason::RekordboxAdded,
                                    "Create " + quoted(r.path) + " in " + engineName, state, parentDeps);
@@ -1225,6 +1273,7 @@ private:
             PlaylistCreate create;
             create.pdbId = r.id;
             create.path = r.path;
+            create.titles = titlesOf(r.path);
             create.folder = false;
             create.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxAdded,
                                        "Create " + quoted(r.path) + " in " + engineName, state, parentDeps);
@@ -1287,7 +1336,7 @@ private:
         int candidates = 0;
         for (const auto &playlist : in.enginePlaylists) {
             if (playlist.folder || rekordboxPaths.count(playlist.path) || claimedEnginePaths.count(playlist.path)
-                || countAt(playlist.path) != 1 || parentPath(playlist.path) != parentPath(r.path)) {
+                || countAt(playlist.path) != 1 || parentOf(playlist.path) != parentOf(r.path)) {
                 continue;
             }
             const auto it = eMembers.find(playlist.path);
@@ -1340,7 +1389,7 @@ private:
                 status[p->id] = st;
             }
         };
-        const std::string parent = parentPath(path);
+        const std::string parent = parentOf(path);
         if (countAt(path) > 1 || (!parent.empty() && countAt(parent) > 1)) {
             const std::string at = countAt(path) > 1 ? path : parent;
             claimedEnginePaths.insert(at);
@@ -1388,6 +1437,7 @@ private:
             PlaylistCreate create;
             create.pdbId = first.id;
             create.path = path;
+            create.titles = titlesOf(path);
             create.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxPathShared,
                                        "Create " + quoted(path) + " in " + engineName + " for all " + count, state,
                                        parentDeps);
@@ -1424,7 +1474,7 @@ private:
 
         EngineUpdateConflict conflict;
         conflict.header = makeHeader(key, false, true, EngineUpdateReason::RekordboxPathShared,
-                                     "rekordbox has " + count + " playlists spelled " + quoted(leafName(path))
+                                     "rekordbox has " + count + " playlists spelled " + quoted(leafOf(path))
                                          + " here; " + engineName + " can hold one at this path",
                                      state, parentDeps);
         // Their tracks in rekordbox order, the first list's first: the
@@ -1570,7 +1620,7 @@ private:
                         + " is made by that save and this comes at the next sync; answered " + engineName
                         + "'s way, it does not come until " + quoted(folder) + " is in " + engineName;
                 } else {
-                    why = "Seabass does not make its folder " + quoted(parentPath(r.path))
+                    why = "Seabass does not make its folder " + quoted(parentOf(r.path))
                         + " in this save (see that row), so not this " + what + " either";
                 }
                 EngineUpdateConflict conflict;
@@ -1659,10 +1709,10 @@ private:
             // until the folder exists again, so that is what is asked.
             if (const auto parentSt = r.parentId != 0 ? status.find(r.parentId) : status.end();
                 b && b->path != r.path && countAt(b->path) == 1 && parentSt != status.end()
-                && parentSt->second.engineLacks && countAt(parentPath(r.path)) == 0
+                && parentSt->second.engineLacks && countAt(parentOf(r.path)) == 0
                 && std::find(parentSt->second.deps.begin(), parentSt->second.deps.end(), playlistItemKey(r.parentId))
                        == parentSt->second.deps.end()) {
-                const std::string parent = parentPath(r.path);
+                const std::string parent = parentOf(r.path);
                 const std::string from = pathAfterRenames(b->path);
                 const std::string what = r.folder ? "folder" : "playlist";
                 claimedEnginePaths.insert(b->path);
@@ -1675,11 +1725,12 @@ private:
                                                    "makes the folder again",
                                              state, parentDeps);
                 conflict.rekordboxSide = "Make " + quoted(parent) + " again and move " + quoted(from) + " into it"
-                    + (leafName(from) != leafName(r.path) ? " as " + quoted(leafName(r.path)) : std::string());
+                    + (leafOf(from) != leafOf(r.path) ? " as " + quoted(leafOf(r.path)) : std::string());
                 conflict.engineSide = "Leave " + quoted(from) + " where it is in " + engineName;
                 PlaylistCreate folder;
                 folder.pdbId = r.parentId;
                 folder.path = parent;
+                folder.titles = titlesOf(parent);
                 folder.folder = true;
                 folder.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxAdded,
                                            "Create " + quoted(parent) + " in " + engineName, state, parentDeps);
@@ -1710,7 +1761,7 @@ private:
             // exactly as recorded; otherwise the rename below, its reason
             // saying why nothing is asked.
             const bool unsureWhich = b && b->path != r.path && countAt(b->path) == 1 && !b->folder && !r.folder
-                && (leafName(b->path) != leafName(r.path) || b->parentId != r.parentId) && membersUnsure(*b, r);
+                && (leafOf(b->path) != leafOf(r.path) || b->parentId != r.parentId) && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
                 unsureReuse(*b, r, state, parentDeps);
                 st.deps.push_back(key);
@@ -1721,7 +1772,7 @@ private:
                 claimedEnginePaths.insert(b->path);
                 st.planMembers = true;
                 st.engineNow = b->path;
-                const bool ownChange = leafName(b->path) != leafName(r.path) || b->parentId != r.parentId;
+                const bool ownChange = leafOf(b->path) != leafOf(r.path) || b->parentId != r.parentId;
                 if (ownChange) {
                     PlaylistRename rename;
                     rename.pdbId = r.id;
@@ -1744,6 +1795,7 @@ private:
             PlaylistCreate create;
             create.pdbId = r.id;
             create.path = r.path;
+            create.titles = titlesOf(r.path);
             create.folder = r.folder;
 
             if (b) {
@@ -1816,7 +1868,7 @@ private:
                 }
             }
 
-            const std::string parent = parentPath(r.path);
+            const std::string parent = parentOf(r.path);
             if (!parent.empty() && countAt(parent) > 1) {
                 claimedEnginePaths.insert(parent);
                 ambiguous(r.id, parent, state);
