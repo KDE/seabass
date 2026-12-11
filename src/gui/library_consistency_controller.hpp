@@ -200,6 +200,11 @@ struct PlaylistFinding
     std::map<std::string, std::vector<domain::PlaylistAlignment>> byReference;
     // Additions left out per reference, for the page to say so.
     std::map<std::string, int> leftOutByReference;
+    // The playlist's titles from the top level down in each reference
+    // whose alignments create it somewhere, when exactly one node there
+    // spells it: what a library lacking its folder builds that folder
+    // from (#327; a stopgap for #324's playlist path type).
+    std::map<std::string, std::vector<std::string>> titlesByReference;
 };
 
 // One bar for the whole scan (#58): what each leg will announce, counted

@@ -21,12 +21,17 @@ namespace seabass::gui
 // only what rekordbox's copy will hold, so the two stay level. A library
 // that lacks the playlist (an alignment with `create`) gets it made first,
 // through the same code as Browse's CreatePlaylistChange, unless it has
-// one by Save.
+// one by Save. `referenceTitles` are the playlist's titles from the top
+// level down as the reference library has them: Engine builds a folder it
+// lacks from them, so a title with a "/" stays one playlist (#327; a
+// stopgap for #324's playlist path type). Without them a library that
+// lacks the folder refuses the create.
 class AlignPlaylistChange : public PendingChange
 {
 public:
     AlignPlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, std::string reference,
-                        std::vector<domain::PlaylistAlignment> alignments, int itemCountHint);
+                        std::vector<domain::PlaylistAlignment> alignments, int itemCountHint,
+                        std::vector<std::string> referenceTitles = {});
 
     static QString idFor(const std::string &playlist);
 
@@ -47,6 +52,9 @@ private:
     std::string m_reference;
     std::vector<domain::PlaylistAlignment> m_alignments;
     int m_itemCountHint = 1;
+    // The playlist's titles from the top level down in the reference
+    // library, for a library that lacks its folder (#327).
+    std::vector<std::string> m_referenceTitles;
 };
 
 }  // namespace seabass::gui

@@ -75,6 +75,37 @@ std::vector<std::pair<Node, std::string>> spelledPaths(const std::vector<Node> &
     return spelled;
 }
 
+// Each node's titles from the top level down, in the tree's order, with
+// the path they spell: a title may hold a "/", so the path alone cannot
+// be cut back into them (#327, #328).
+template<typename Node>
+std::vector<std::pair<Node, std::vector<std::string>>> titleChains(const std::vector<Node> &tree)
+{
+    std::map<decltype(Node::id), const Node *> byId;
+    for (const auto &n : tree) {
+        byId[n.id] = &n;
+    }
+    std::vector<std::pair<Node, std::vector<std::string>>> chains;
+    for (const auto &n : tree) {
+        std::vector<std::string> titles{n.name};
+        int guard = 0;
+        for (auto p = n.parentId; p != 0 && byId.count(p) && guard < 64; p = byId.at(p)->parentId, ++guard) {
+            titles.insert(titles.begin(), byId.at(p)->name);
+        }
+        chains.emplace_back(n, std::move(titles));
+    }
+    return chains;
+}
+
+std::string joinedTitles(const std::vector<std::string> &titles)
+{
+    std::string out;
+    for (size_t i = 0; i < titles.size(); ++i) {
+        out += (i ? "/" : "") + titles[i];
+    }
+    return out;
+}
+
 // export.pdb's playlists (and folders) spelling a full path, by walking
 // its tree. Two when a folder holds two of one name, or a name holds a
 // "/" that reads as a folder.
@@ -140,12 +171,14 @@ std::optional<uint32_t> pdbPlaylistId(const infrastructure::rekordbox::PdbRowWri
     return ids.empty() ? std::nullopt : std::optional<uint32_t>(ids.front());
 }
 
-void requireOneEnginePlaylist(const std::string &library, const std::string &path)
+// How many playlists Engine spells `path` (0 or 1); throws for more.
+int requireOneEnginePlaylist(const std::string &library, const std::string &path)
 {
     const int n = infrastructure::engine::enginePlaylistCountAtPath(library, path);
     if (n > 1) {
         throw std::runtime_error("Engine has " + std::to_string(n) + " playlists named \"" + path + "\"");
     }
+    return n;
 }
 
 void requireOneOneLibraryPlaylist(infrastructure::onelibrary::OneLibraryCueWriter &w, const std::string &path)
@@ -329,28 +362,27 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
         return read;
     }
     try {
+        const auto take = [&read](const auto &chains) {
+            for (const auto &[node, titles] : chains) {
+                const std::string spelled = joinedTitles(titles);
+                if (!node.isFolder) {
+                    read.paths.push_back(spelled);
+                }
+                read.nodes.push_back({spelled, titles});
+            }
+        };
         if (catalog == "rekordbox") {
             if (!std::filesystem::exists(pathFromUtf8(exportPdbOf(path)))) {
                 return read;
             }
             const infrastructure::rekordbox::PdbRowWriter rows(exportPdbOf(path));
-            for (const auto &[node, spelled] : spelledPaths(rows.playlistTree())) {
-                if (!node.isFolder) {
-                    read.paths.push_back(spelled);
-                    read.ownNames.push_back(node.name);
-                }
-            }
+            take(titleChains(rows.playlistTree()));
         } else if (catalog == "onelibrary") {
             if (!infrastructure::onelibrary::OneLibraryCueWriter::existsFor(path)) {
                 return read;
             }
             infrastructure::onelibrary::OneLibraryCueWriter w(path);
-            for (const auto &[node, spelled] : spelledPaths(w.playlistTree())) {
-                if (!node.isFolder) {
-                    read.paths.push_back(spelled);
-                    read.ownNames.push_back(node.name);
-                }
-            }
+            take(titleChains(w.playlistTree()));
         } else if (catalog == "engine") {
             if (!std::filesystem::exists(pathFromUtf8(engineDbOf(path)))) {
                 return read;
@@ -358,25 +390,33 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
             for (const auto &info : infrastructure::engine::listEnginePlaylists(path)) {
                 if (!info.folder) {
                     read.paths.push_back(info.path);
-                    read.ownNames.push_back(info.name);
                 }
+                read.nodes.push_back({info.path, info.titles});
             }
         }
     } catch (const std::exception &) {
         read.paths.clear();
-        read.ownNames.clear();
+        read.nodes.clear();
     }
     return read;
 }
 
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
-                             const char *label)
+                             const char *label, const std::vector<std::string> &titles)
 {
     const std::string pioneer = pioneerRoot.toStdString();
+    // The titles, when they are given and spell this playlist, tell the
+    // name from its folder; a "/" in a title would put the cut in the
+    // wrong place (#327).
+    const bool byTitles = !titles.empty() && joinedTitles(titles) == playlist;
     const size_t slash = playlist.rfind('/');
-    const std::string parent = slash == std::string::npos ? std::string() : playlist.substr(0, slash);
-    const std::string name = slash == std::string::npos ? playlist : playlist.substr(slash + 1);
+    const std::string parent = byTitles ? joinedTitles(std::vector<std::string>(titles.begin(), titles.end() - 1))
+                               : slash == std::string::npos ? std::string()
+                                                            : playlist.substr(0, slash);
+    const std::string name = byTitles ? titles.back()
+                             : slash == std::string::npos ? playlist
+                                                          : playlist.substr(slash + 1);
     QStringList created;
     if (libraries.contains(QStringLiteral("rekordbox"))) {
         FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, itemCountHint, label);
@@ -410,11 +450,19 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
     if (libraries.contains(QStringLiteral("engine"))) {
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), itemCountHint, label);
-        requireOneEnginePlaylist(session.writeRoot(), playlist);
-        if (infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), playlist) == 0) {
-            // As rekordbox and OneLibrary do: inside a folder that is
-            // there, never a chain of folders made out of a "/" in a name
-            // (#327: a top-level "A / B" is not the folder "A " holding " B").
+        const int there = requireOneEnginePlaylist(session.writeRoot(), playlist);
+        if (there == 0 && byTitles) {
+            // Engine builds the folders it lacks, each from its own title
+            // as the library this playlist is followed from has it, so a
+            // title with a "/" stays one playlist (#327).
+            infrastructure::engine::createEnginePlaylist(session.writeRoot(), titles);
+            session.noteItemApplied();
+            created << QStringLiteral("engine");
+        } else if (there == 0) {
+            // Without the titles, as rekordbox and OneLibrary do: inside a
+            // folder that is there, never a chain of folders made out of a
+            // "/" in a name (#327: a top-level "A / B" is not the folder
+            // "A " holding " B").
             if (!parent.empty()) {
                 const int folders = infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), parent);
                 if (folders != 1) {
@@ -598,13 +646,10 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, DeleteLabel);
-            requireOneEnginePlaylist(session.writeRoot(), m_playlist);
-            if (!m_takeAlongWhatIsBelow
-                && infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist) > 0
-                && enginePlaylistsBelow(session.writeRoot(), m_playlist)) {
+            const int there = requireOneEnginePlaylist(session.writeRoot(), m_playlist);
+            if (!m_takeAlongWhatIsBelow && there > 0 && enginePlaylistsBelow(session.writeRoot(), m_playlist)) {
                 leftAlone.push_back("Engine's \"" + m_playlist + "\" holds other playlists");
-            } else if (const int there = infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist);
-                       there > 0) {
+            } else if (there > 0) {
                 // Engine spells it, so the delete must take it: a delete
                 // that removed nothing is not "nothing to do" but a save
                 // that would say done over a playlist still there (#327).

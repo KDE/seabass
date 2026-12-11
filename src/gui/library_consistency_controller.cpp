@@ -625,7 +625,29 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     return key(file);
                 });
                 const auto stopBetween = [&cancel]() { cancel.throwIfCancelled(); };
-                for (auto &difference : domain::findPlaylistDifferences(index, stopBetween)) {
+                auto differences = domain::findPlaylistDifferences(index, stopBetween);
+                // Each library's playlist tree, read only when a repair
+                // would create a playlist somewhere (#327).
+                std::map<std::string, PlaylistPathsRead> trees;
+                const auto titlesIn = [&](const std::string &format,
+                                          const std::string &name) -> std::vector<std::string> {
+                    auto tree = trees.find(format);
+                    if (tree == trees.end()) {
+                        const QString at = format == "engine" ? enginePath : rekordboxPath;
+                        tree = trees.emplace(format, playlistPathsIn(format, at.toStdString())).first;
+                    }
+                    const std::vector<std::string> *found = nullptr;
+                    for (const auto &node : tree->second.nodes) {
+                        if (node.path == name) {
+                            if (found != nullptr) {
+                                return {};  // twins: no one node to follow
+                            }
+                            found = &node.titles;
+                        }
+                    }
+                    return found != nullptr ? *found : std::vector<std::string>{};
+                };
+                for (auto &difference : differences) {
                     cancel.throwIfCancelled();
                     PlaylistFinding finding;
                     std::set<std::string> inRekordbox;
@@ -682,6 +704,12 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                             }
                             if (!alignment.add.empty() || !alignment.remove.empty()) {
                                 kept.push_back(std::move(alignment));
+                            }
+                        }
+                        if (std::any_of(kept.begin(), kept.end(), [](const auto &a) { return a.create; })) {
+                            auto titles = titlesIn(side.format, difference.name);
+                            if (!titles.empty()) {
+                                finding.titlesByReference[side.format] = std::move(titles);
                             }
                         }
                         finding.byReference[side.format] = std::move(kept);
@@ -2209,8 +2237,10 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     }
     const QString id = AlignPlaylistChange::idFor(name);
     unstagePlaylistResolution(name);
-    if (!m_session->stage(std::make_unique<AlignPlaylistChange>(m_rekordboxPath, m_enginePath, name, ref,
-                                                                alignments->second, 1))) {
+    const auto titles = finding->titlesByReference.find(ref);
+    if (!m_session->stage(std::make_unique<AlignPlaylistChange>(
+            m_rekordboxPath, m_enginePath, name, ref, alignments->second, 1,
+            titles == finding->titlesByReference.end() ? std::vector<std::string>{} : titles->second))) {
         emit playlistsChanged();
         return;
     }
