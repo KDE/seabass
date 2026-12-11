@@ -636,9 +636,17 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     return key(file);
                 });
                 const auto stopBetween = [&cancel]() { cancel.throwIfCancelled(); };
-                for (auto &difference : domain::findPlaylistDifferences(index, stopBetween)) {
+                auto differences = domain::findPlaylistDifferences(index, stopBetween);
+                // Read once, and only when there is something to align:
+                // the paths several playlists spell in each library.
+                const PlaylistTwins twins =
+                    differences.empty() ? PlaylistTwins{} : twinnedPlaylistPaths(rekordboxPath, enginePath);
+                for (auto &difference : differences) {
                     cancel.throwIfCancelled();
                     PlaylistFinding finding;
+                    if (const auto twin = twins.find(difference.name); twin != twins.end()) {
+                        finding.twinsAtScan = twin->second;
+                    }
                     std::set<std::string> inRekordbox;
                     if (rekordbox != nullptr) {
                         for (const auto &t : rekordbox->tracks) {
@@ -2505,7 +2513,7 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     // Staged first (it replaces a match staged before): refused, the
     // choice made before, staged or being read, stays as it was.
     if (!m_session->stage(std::make_unique<AlignPlaylistChange>(m_rekordboxPath, m_enginePath, name, ref,
-                                                                alignments->second, 1))) {
+                                                                alignments->second, 1, finding->twinsAtScan))) {
         emit playlistsChanged();
         return;
     }

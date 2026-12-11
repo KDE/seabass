@@ -15,7 +15,11 @@
 // tracks they list, and Library Health's DeletePlaylistChange deletes a
 // playlist from every library that has it, tracks kept.
 
+#include <QByteArray>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QString>
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <iostream>
@@ -165,6 +169,38 @@ public:
 private:
     QString m_enginePath;
     std::string m_path;
+};
+
+// An earlier change of the save that renames an Engine playlist or
+// folder through the save's Engine session, forced onto a scratch copy.
+class EngineRename : public PendingChange
+{
+public:
+    EngineRename(QString enginePath, std::string from, std::string to)
+        : m_enginePath(std::move(enginePath)), m_from(std::move(from)), m_to(std::move(to))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:engine-rename"); }
+    QString description() const override { return QStringLiteral("rename in Engine"); }
+    QString unit() const override { return QStringLiteral("playlists"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        return {{pathToUtf8(pathFromUtf8(m_enginePath.toStdString()) / "Database2" / "m.db"), "test"}};
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 100000, "test");
+        assert(session.usesScratch() && "the case needs the save's writes off the stick");
+        assert(infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_from, m_to));
+        session.noteItemApplied();
+        return ChangeOutcome::success();
+    }
+
+private:
+    QString m_enginePath;
+    std::string m_from;
+    std::string m_to;
 };
 
 }  // namespace
@@ -645,6 +681,134 @@ int main(int argc, char **argv)
             assert(engineCount("H/L") == 1 && "the earlier change is rolled back");
         }
         std::cout << "case 6e (a twin made earlier in the same save is counted where the save writes) OK\n";
+
+        // 7. Review follow-up 2. The counts as the scan saw them: an
+        //    earlier change of the save renames Engine's folder "G", so
+        //    the stick now shows one "G/K", yet the alignment was computed
+        //    while there were two and may hold both twins' tracks.
+        {
+            const PlaylistTwins atScan = twinnedPlaylistPaths(pioneerQ, engineQ);
+            assert(atScan.contains("G/K") && atScan.at("G/K").at("engine") == 2 && !atScan.at("G/K").contains("rekordbox"));
+            assert(atScan.contains("Twin") && atScan.at("Twin").at("rekordbox") == 2
+                   && atScan.at("Twin").at("onelibrary") == 2 && !atScan.at("Twin").contains("engine"));
+            assert(!atScan.contains("Solo") && "a path one playlist spells is not a twin");
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "3", file(A03))};
+            const auto result = run({std::make_shared<EngineRename>(engineQ, "G", "G2"),
+                                     std::make_shared<AlignPlaylistChange>(
+                                         pioneerQ, engineQ, "G/K", "engine", std::vector<domain::PlaylistAlignment>{toPdb},
+                                         1, atScan.at("G/K"))});
+            assert(result.appliedIds.isEmpty() && result.error == calm("Engine", "G/K"));
+            assert(infrastructure::rekordbox::PdbRowWriter(pdbFile).playlistTrackIds(gk).empty()
+                   && "rekordbox's G/K untouched");
+            assert(engineCount("G/K") == 2 && engineCount("G2/K") == 0 && "the rename is rolled back");
+        }
+        std::cout << "case 7a (twins the scan saw refuse the save after an earlier change merged them) OK\n";
+
+        // 7b. Every library with twins is named, in one sentence.
+        {
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "1", file(A01))};
+            const std::vector<domain::PlaylistAlignment> alignments{toPdb};
+            const auto soloBefore = pdbMembers(pioneer, "Solo");
+            const auto refusal = [&](const std::string &path, std::map<std::string, int> atScan) {
+                const auto result = run({std::make_shared<AlignPlaylistChange>(pioneerQ, engineQ, path, "engine",
+                                                                               alignments, 1, std::move(atScan))});
+                assert(result.appliedIds.isEmpty());
+                return result.error;
+            };
+            assert(refusal("Twin", {})
+                   == QStringLiteral("rekordbox has 2 playlists named \"Twin\" and OneLibrary has 2, so nothing was "
+                                     "changed. Rename the extra ones first."));
+            assert(refusal("Solo", {{"rekordbox", 2}, {"onelibrary", 3}, {"engine", 2}})
+                   == QStringLiteral("rekordbox has 2 playlists named \"Solo\", OneLibrary has 3 and Engine has 2, "
+                                     "so nothing was changed. Rename the extra ones first."));
+            assert(refusal("Solo", {{"engine", 3}})
+                   == QStringLiteral("Engine has 3 playlists named \"Solo\", so nothing was changed. "
+                                     "Rename all but one of them first."));
+            assert(pdbMembers(pioneer, "Solo") == soloBefore && "rekordbox's Solo untouched");
+        }
+        std::cout << "case 7b (the refusal names every library with twins) OK\n";
+
+        // 7c. A rekordbox playlist gone since the scan.
+        {
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "1", file(A01))};
+            const auto result = run({std::make_shared<AlignPlaylistChange>(
+                pioneerQ, engineQ, "Nowhere", "engine", std::vector<domain::PlaylistAlignment>{toPdb}, 1)});
+            assert(result.appliedIds.isEmpty()
+                   && result.error == QStringLiteral("rekordbox has no playlist \"Nowhere\" any more, so nothing was changed."));
+        }
+        std::cout << "case 7c (a rekordbox playlist gone since the scan) OK\n";
+
+        // 7d. Counting never writes to the stick (#110): a refused save
+        //     and a save that writes Engine only leave rekordbox's folder
+        //     (export.pdb, exportLibrary.db, no -shm or -wal made beside
+        //     it) byte for byte as it was, and the refused one Engine's
+        //     folder too.
+        {
+            const fs::path rekordboxDir = pioneer / "rekordbox";
+            const std::string oneLibraryDb = pathToUtf8(rekordboxDir / "exportLibrary.db");
+            {
+                // Folds the fixture's WAL into the database; closing the
+                // last connection removes -wal and -shm.
+                infrastructure::onelibrary::SqlCipherLibrary lib;
+                infrastructure::onelibrary::SqlCipherDb conn(lib, oneLibraryDb, /*readOnly=*/false);
+                conn.exec(infrastructure::onelibrary::oneLibraryKeyPragma(oneLibraryDb));
+                conn.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+            }
+            const auto sidecars = [&] {
+                return fs::exists(oneLibraryDb + "-shm") || fs::exists(oneLibraryDb + "-wal");
+            };
+            assert(!sidecars() && "the case starts with no -shm or -wal");
+            // Relative name, size and SHA-256 of every file under `dir`.
+            const auto listing = [](const fs::path &dir) {
+                std::map<std::string, std::pair<std::uintmax_t, QByteArray>> out;
+                for (const auto &e : fs::recursive_directory_iterator(dir)) {
+                    if (!e.is_regular_file()) {
+                        continue;
+                    }
+                    QFile f(pathToQString(e.path()));
+                    assert(f.open(QIODevice::ReadOnly));
+                    out[pathToUtf8(fs::relative(e.path(), dir))] = {
+                        e.file_size(), QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256)};
+                }
+                return out;
+            };
+            const auto engineSolo = members(engine, "Solo");
+            assert(std::find(engineSolo.begin(), engineSolo.end(), engineId[A03]) == engineSolo.end());
+            const auto pioneerBefore = listing(pioneer);
+            const auto engineBefore = listing(engine);
+
+            // Refused by Engine's twins after rekordbox and OneLibrary
+            // were counted; the save writes rekordbox only.
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {catalogRow("rekordbox", "3", file(A03))};
+            const auto refused = run({std::make_shared<AlignPlaylistChange>(
+                pioneerQ, engineQ, "G/K", "engine", std::vector<domain::PlaylistAlignment>{toPdb}, 1)});
+            assert(refused.appliedIds.isEmpty() && refused.error == calm("Engine", "G/K"));
+            assert(!sidecars() && "the refused save made no -shm or -wal");
+            assert(listing(pioneer) == pioneerBefore && "the refused save left rekordbox's folder as it was");
+            assert(listing(engine) == engineBefore && "the refused save left Engine's folder as it was");
+
+            // Engine only: a03 into "Solo", counted in every library.
+            domain::PlaylistAlignment toEngine;
+            toEngine.format = "engine";
+            toEngine.add = {engineRow(engineId[A03])};
+            const auto saved = run({std::make_shared<AlignPlaylistChange>(
+                pioneerQ, engineQ, "Solo", "rekordbox", std::vector<domain::PlaylistAlignment>{toEngine}, 1)});
+            assert(saved.error.isEmpty() && saved.appliedIds.size() == 1);
+            auto expected = engineSolo;
+            expected.push_back(engineId[A03]);
+            assert(members(engine, "Solo") == expected && "Engine was written");
+            assert(!sidecars() && "the Engine save made no -shm or -wal");
+            assert(listing(pioneer) == pioneerBefore && "the Engine save left rekordbox's folder as it was");
+        }
+        std::cout << "case 7d (counting leaves the stick as it was) OK\n";
     }
 
     fs::remove_all(three);

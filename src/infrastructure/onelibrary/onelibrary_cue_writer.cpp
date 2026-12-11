@@ -1941,23 +1941,47 @@ std::vector<OneLibraryCueWriter::PlaylistNode> OneLibraryCueWriter::playlistTree
     return nodes;
 }
 
-int OneLibraryCueWriter::playlistCountAtPath(const std::string &path)
+namespace
 {
-    const auto rows = playlistRows(verifyConnection());
+
+// Every playlist's and folder's path ("Folder/List"), one per row, so a
+// path two rows spell is there twice.
+std::vector<std::string> spelledPlaylistPaths(const std::vector<PlaylistRow> &rows)
+{
     std::map<int64_t, const PlaylistRow *> byId;
     for (const auto &r : rows) {
         byId[r.id] = &r;
     }
-    int count = 0;
+    std::vector<std::string> paths;
     for (const auto &r : rows) {
         std::string spelled = r.name;
         int guard = 0;
         for (int64_t p = r.parentId; p != 0 && byId.count(p) && guard < 64; p = byId.at(p)->parentId, ++guard) {
             spelled = byId.at(p)->name + "/" + spelled;
         }
-        count += spelled == path ? 1 : 0;
+        paths.push_back(std::move(spelled));
     }
-    return count;
+    return paths;
+}
+
+}  // namespace
+
+int OneLibraryCueWriter::playlistCountAtPath(const std::string &path)
+{
+    const auto paths = spelledPlaylistPaths(playlistRows(verifyConnection()));
+    return static_cast<int>(std::count(paths.begin(), paths.end(), path));
+}
+
+std::vector<std::string> oneLibraryPlaylistPaths(const std::string &pioneerRoot)
+{
+    // From a copy (#110): a read-only open of the stick's WAL-mode
+    // exportLibrary.db writes its -shm, and a writer's verify connection
+    // leaves it behind when nothing is written.
+    const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);
+    SqlCipherLibrary lib;
+    SqlCipherDb opened(lib, read.pathUtf8(), /*readOnly=*/true);
+    opened.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    return spelledPlaylistPaths(playlistRows(opened));
 }
 
 std::vector<std::pair<int64_t, int64_t>> OneLibraryCueWriter::playlistContent(const std::string &playlistPath)

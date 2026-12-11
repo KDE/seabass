@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 
 namespace seabass::gui
 {
@@ -36,13 +37,96 @@ QString libraryName(const std::string &format)
     return QStringLiteral("Engine");
 }
 
+// The refusal for a path several playlists spell, naming every library
+// that has more than one in one sentence; empty when none has. A library
+// with one copy or none is not named.
+QString twinsRefusal(const std::map<std::string, int> &spellings, const std::string &playlist)
+{
+    QStringList parts;
+    int only = 0;
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        const auto it = spellings.find(format);
+        if (it == spellings.end() || it->second <= 1) {
+            continue;
+        }
+        only = it->second;
+        parts << (parts.isEmpty() ? QStringLiteral("%1 has %2 playlists named \"%3\"")
+                                        .arg(libraryName(format))
+                                        .arg(it->second)
+                                        .arg(QString::fromStdString(playlist))
+                                  : QStringLiteral("%1 has %2").arg(libraryName(format)).arg(it->second));
+    }
+    if (parts.isEmpty()) {
+        return {};
+    }
+    QString named = parts.takeLast();
+    if (!parts.isEmpty()) {
+        named = parts.join(QStringLiteral(", ")) + QStringLiteral(" and ") + named;
+    }
+    const QString rename = parts.isEmpty() && only == 2 ? QStringLiteral("Rename one of them first.")
+                           : parts.isEmpty()            ? QStringLiteral("Rename all but one of them first.")
+                                                        : QStringLiteral("Rename the extra ones first.");
+    return named + QStringLiteral(", so nothing was changed. ") + rename;
+}
+
 }  // namespace
+
+PlaylistTwins twinnedPlaylistPaths(const QString &pioneerRoot, const QString &enginePath)
+{
+    PlaylistTwins twins;
+    const auto tally = [&twins](const char *format, const std::vector<std::string> &paths) {
+        std::map<std::string, int> counts;
+        for (const auto &p : paths) {
+            ++counts[p];
+        }
+        for (const auto &[path, n] : counts) {
+            if (n > 1) {
+                twins[path][format] = n;
+            }
+        }
+    };
+    // Each library on its own: one that cannot be read is left to the
+    // save, which asks again before its first write.
+    const std::string pioneer = pioneerRoot.toStdString();
+    if (!pioneer.empty()) {
+        try {
+            std::vector<std::string> paths;
+            for (const auto &p : infrastructure::rekordbox::rekordboxPlaylistTree(pioneer)) {
+                paths.push_back(p.path);
+            }
+            tally("rekordbox", paths);
+        } catch (const std::exception &) {
+        }
+        try {
+            if (std::filesystem::exists(
+                    pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)))) {
+                tally("onelibrary", infrastructure::onelibrary::oneLibraryPlaylistPaths(pioneer));
+            }
+        } catch (const std::exception &) {
+        }
+    }
+    const std::string engine = enginePath.toStdString();
+    if (!engine.empty()) {
+        try {
+            if (std::filesystem::exists(pathFromUtf8(engine) / "Database2" / "m.db")) {
+                std::vector<std::string> paths;
+                for (const auto &p : infrastructure::engine::listEnginePlaylists(engine)) {
+                    paths.push_back(p.path);
+                }
+                tally("engine", paths);
+            }
+        } catch (const std::exception &) {
+        }
+    }
+    return twins;
+}
 
 AlignPlaylistChange::AlignPlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist,
                                          std::string reference, std::vector<domain::PlaylistAlignment> alignments,
-                                         int itemCountHint)
+                                         int itemCountHint, std::map<std::string, int> twinsAtScan)
     : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_playlist(std::move(playlist)),
-      m_reference(std::move(reference)), m_alignments(std::move(alignments)), m_itemCountHint(itemCountHint)
+      m_reference(std::move(reference)), m_alignments(std::move(alignments)), m_itemCountHint(itemCountHint),
+      m_twinsAtScan(std::move(twinsAtScan))
 {
 }
 
@@ -113,13 +197,6 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
     int added = 0;
     int removed = 0;
     QStringList created;
-    const auto several = [this](const char *library, int n) {
-        return ChangeOutcome::failure(QStringLiteral("%1 has %2 playlists named \"%3\", so nothing was changed. "
-                                                     "Rename one of them first.")
-                                          .arg(QString::fromLatin1(library))
-                                          .arg(n)
-                                          .arg(QString::fromStdString(m_playlist)));
-    };
     try {
         // Every library on the stick is asked before the first write, the
         // reference and any library this change does not write included:
@@ -127,53 +204,80 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         // the path, so a path two playlists spell anywhere means the
         // tracks to add or take out may be the union of both. Such a path
         // refuses the whole save, so no library is left changed while
-        // another is not. Each is counted where this save writes it (the
-        // session's writeRoot(), the save's shared OneLibrary writer), so
-        // a playlist an earlier change of the save made is seen.
+        // another is not. Asked twice: as the scan saw it (m_twinsAtScan,
+        // what the alignment was computed from, whatever an earlier change
+        // of this save renamed or deleted since), and as the save sees it
+        // now, where this save writes it (the session's writeRoot(), the
+        // save's shared OneLibrary writer), so a playlist an earlier
+        // change of the save made is seen. A library nothing in the save
+        // has opened yet is read without writing to the stick (#110):
+        // export.pdb is parsed, exportLibrary.db and m.db are read from
+        // copies.
         const auto written = [this](const char *format) {
             return std::any_of(m_alignments.begin(), m_alignments.end(),
                                [format](const auto &a) { return a.format == format; });
         };
         const auto present = [](const std::filesystem::path &file) { return std::filesystem::exists(file); };
-        const auto rootFor = [&](const char *format, const std::string &catalog) {
+        // Where the save reads `format`: its session's root when this
+        // change writes it or an earlier one opened it, else the stick.
+        const auto rootFor = [&](const char *format, const std::string &catalog) -> std::pair<std::string, bool> {
             if (written(format)) {
-                return sharedFormatWriteSession(ctx, format, catalog, m_itemCountHint, Label).writeRoot();
+                return {sharedFormatWriteSession(ctx, format, catalog, m_itemCountHint, Label).writeRoot(), true};
             }
             const FormatWriteSession *existing = existingFormatWriteSession(ctx, format, catalog);
-            return existing ? existing->writeRoot() : catalog;
+            return existing ? std::pair{existing->writeRoot(), true} : std::pair{catalog, false};
         };
+        std::map<std::string, int> spellings = m_twinsAtScan;
+        const auto count = [&spellings](const char *format, int now) {
+            spellings[format] = std::max(spellings[format], now);
+        };
+        bool rekordboxLacksIt = false;
         if (!pioneer.empty() && present(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb")) {
-            const std::string root = rootFor("rekordbox", pioneer);
+            // Parsed into memory, never opened for writing: reading
+            // export.pdb leaves the stick as it was.
+            const std::string root = rootFor("rekordbox", pioneer).first;
             // A playlist created by an earlier change is in the save's
             // shared buffer of export.pdb; the file read here has to have it.
             ctx.landHeldWrites();
             const infrastructure::rekordbox::PdbRowWriter rows(
                 pathToUtf8(pathFromUtf8(root) / "rekordbox" / "export.pdb"));
             // Folders count: a folder and a playlist at one path are two.
-            if (const int n = static_cast<int>(pdbPlaylistCountAt(rows, m_playlist)); n > 1) {
-                return several("rekordbox", n);
-            }
+            const int n = static_cast<int>(pdbPlaylistCountAt(rows, m_playlist));
+            count("rekordbox", n);
             for (const auto &a : m_alignments) {
-                if (a.format == "rekordbox" && !a.create && (!a.remove.empty() || !a.add.empty())
+                if (n <= 1 && a.format == "rekordbox" && !a.create && (!a.remove.empty() || !a.add.empty())
                     && !pdbPlaylistAt(rows, m_playlist)) {
-                    return ChangeOutcome::failure(
-                        QStringLiteral("rekordbox has no playlist \"%1\" to change, so nothing was changed.")
-                            .arg(QString::fromStdString(m_playlist)));
+                    rekordboxLacksIt = true;
                 }
             }
         }
         if (!pioneer.empty()
             && present(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)))) {
-            if (const int n = sharedOneLibraryWriter(ctx, pioneer).playlistCountAtPath(m_playlist); n > 1) {
-                return several("OneLibrary", n);
+            // The save's writer when one is open (it sees this save's
+            // writes). Otherwise a copy, never the live database: a
+            // read-only connection to it writes the -shm, and a writer
+            // that writes nothing leaves it on the stick.
+            if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
+                count("onelibrary", writer->playlistCountAtPath(m_playlist));
+            } else {
+                const auto paths = infrastructure::onelibrary::oneLibraryPlaylistPaths(pioneer);
+                count("onelibrary", static_cast<int>(std::count(paths.begin(), paths.end(), m_playlist)));
             }
         }
         const std::string enginePath = m_enginePath.toStdString();
         if (!enginePath.empty() && present(pathFromUtf8(enginePath) / "Database2" / "m.db")) {
-            if (const int n = infrastructure::engine::enginePlaylistCountAtPath(rootFor("engine", enginePath), m_playlist);
-                n > 1) {
-                return several("Engine", n);
-            }
+            const auto [root, saving] = rootFor("engine", enginePath);
+            // The stick's m.db, when nothing in the save writes it, from
+            // a copy whenever a read would write beside it.
+            count("engine", infrastructure::engine::enginePlaylistCountAtPath(
+                                root, m_playlist, saving ? infrastructure::ReadFor::Writing : infrastructure::ReadFor::Reading));
+        }
+        if (const QString why = twinsRefusal(spellings, m_playlist); !why.isEmpty()) {
+            return ChangeOutcome::failure(why);
+        }
+        if (rekordboxLacksIt) {
+            return ChangeOutcome::failure(QStringLiteral("rekordbox has no playlist \"%1\" any more, so nothing was changed.")
+                                              .arg(QString::fromStdString(m_playlist)));
         }
         for (const auto &a : m_alignments) {
             if (a.create) {

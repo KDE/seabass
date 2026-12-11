@@ -486,6 +486,20 @@ const infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndex(SaveContext 
     return shared.index.get();
 }
 
+namespace
+{
+std::string oneLibraryWriterKey(const std::string &pioneerRoot)
+{
+    return "onelibrary-writer:" + application::normalizedPathKey(pioneerRoot);
+}
+}  // namespace
+
+infrastructure::onelibrary::OneLibraryCueWriter *existingOneLibraryWriter(SaveContext &ctx,
+                                                                           const std::string &pioneerRoot)
+{
+    return ctx.sharedIfPresent<infrastructure::onelibrary::OneLibraryCueWriter>(oneLibraryWriterKey(pioneerRoot));
+}
+
 infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
     SaveContext &ctx, const std::string &pioneerRoot, const std::optional<std::string> &realStickRoot)
 {
@@ -497,7 +511,7 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
     // trailing slash or any other spelling would open a second writer
     // against one exportLibrary.db -- the staleness abort this exists to
     // prevent, on somebody else's machine.
-    const std::string key = "onelibrary-writer:" + application::normalizedPathKey(pioneerRoot);
+    const std::string key = oneLibraryWriterKey(pioneerRoot);
     // The checkpoint hangs off creation, not off FormatWriteSession: this
     // format never gets a scratch copy (hint = 0, see below), so that
     // session's commit() returns before it could do anything, and it

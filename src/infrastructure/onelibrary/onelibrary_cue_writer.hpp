@@ -191,6 +191,12 @@ struct OneLibraryContentRow
 };
 std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pioneerRoot);
 
+// Every playlist's and folder's path ("Folder/List") in the stick's
+// exportLibrary.db, one per row (a path two rows spell is there twice),
+// read from a copy as oneLibraryContentPaths() reads, so the stick is left
+// byte for byte as it was. Throws when the database cannot be read.
+std::vector<std::string> oneLibraryPlaylistPaths(const std::string &pioneerRoot);
+
 class OneLibraryCueWriter
 {
 public:

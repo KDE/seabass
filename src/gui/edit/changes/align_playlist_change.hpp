@@ -7,11 +7,22 @@
 #include <QString>
 #include <QStringList>
 
+#include <map>
+#include <string>
+
 #include "domain/playlist_sync.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
 {
+
+// Every path more than one playlist or folder spells, per library on the
+// stick, as the scan saw it: path -> library ("rekordbox", "onelibrary",
+// "engine") -> how many spell it. Read without writing to the stick
+// (export.pdb parsed, exportLibrary.db and m.db from copies, #110). A
+// library whose catalog is missing or cannot be read is left out.
+using PlaylistTwins = std::map<std::string, std::map<std::string, int>>;
+PlaylistTwins twinnedPlaylistPaths(const QString &pioneerRoot, const QString &enginePath);
 
 // Makes one playlist hold the same tracks in every library on the stick
 // as it does in the library the user chose (domain::alignTo): rows added
@@ -26,7 +37,8 @@ class AlignPlaylistChange : public PendingChange
 {
 public:
     AlignPlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, std::string reference,
-                        std::vector<domain::PlaylistAlignment> alignments, int itemCountHint);
+                        std::vector<domain::PlaylistAlignment> alignments, int itemCountHint,
+                        std::map<std::string, int> twinsAtScan = {});
 
     static QString idFor(const std::string &playlist);
 
@@ -48,6 +60,10 @@ private:
     std::string m_reference;
     std::vector<domain::PlaylistAlignment> m_alignments;
     int m_itemCountHint = 1;
+    // Libraries that had several playlists at the path when the scan
+    // computed the alignments (twinnedPlaylistPaths): their members may be
+    // the union of both, whatever an earlier change of the save left.
+    std::map<std::string, int> m_twinsAtScan;
 };
 
 }  // namespace seabass::gui

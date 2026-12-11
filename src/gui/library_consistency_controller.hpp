@@ -205,6 +205,10 @@ struct PlaylistFinding
     std::map<std::string, std::vector<domain::PlaylistAlignment>> byReference;
     // Additions left out per reference, for the page to say so.
     std::map<std::string, int> leftOutByReference;
+    // Libraries with several playlists at this path when the scan read
+    // them (twinnedPlaylistPaths): the change refuses on them even when an
+    // earlier change of the save leaves one.
+    std::map<std::string, int> twinsAtScan;
 };
 
 // One bar for the whole scan (#58): what each leg will announce, counted

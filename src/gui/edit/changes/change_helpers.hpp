@@ -287,6 +287,12 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
     SaveContext &ctx, const std::string &pioneerRoot,
     const std::optional<std::string> &realStickRoot = std::nullopt);
 
+// The save's shared writer for `pioneerRoot` if an earlier change opened
+// it, else nullptr: for a read that must not open the stick's live
+// exportLibrary.db itself (#110).
+infrastructure::onelibrary::OneLibraryCueWriter *existingOneLibraryWriter(SaveContext &ctx,
+                                                                           const std::string &pioneerRoot);
+
 // Gives `writer` the save's lead-in source for the stick that holds the
 // Engine library at `realEngineLibraryPath` (the real folder, never a
 // scratch copy) (#50): one metadata cache per stick and save, checked
