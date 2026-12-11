@@ -2303,6 +2303,37 @@ TestCase {
                 sidebar: findChild(page, "playlistList"), card: findChild(page, "trackDragItem")};
     }
 
+    // A choice on the drag card, once its buttons are laid out: before
+    // that they are all at one place, and the click lands on whichever is
+    // on top.
+    // Only once the buttons stand side by side: laid out late, Add and Move
+    // sit on top of each other and the click lands on the wrong one.
+    function clickDropChoice(t, button) {
+        const row = findChild(t.card, "dropChoices");
+        verify(waitForPolish(row), "the card's buttons are laid out");
+        verify(button.visible, button.objectName + " is offered");
+        tryVerify(() => {
+            const shown = [];
+            for (let i = 0; i < row.children.length; ++i) {
+                if (row.children[i].visible) {
+                    shown.push(row.children[i]);
+                }
+            }
+            for (let i = 0; i < shown.length; ++i) {
+                if (shown[i].width <= 0) {
+                    return false;
+                }
+                for (let j = i + 1; j < shown.length; ++j) {
+                    if (shown[i].x < shown[j].x + shown[j].width && shown[j].x < shown[i].x + shown[i].width) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }, 3000, "the card's buttons stand apart");
+        mouseClick(button);
+    }
+
     // The sidebar's row for a playlist, a new one included.
     function playlistRow(t, name) {
         let found = null;
@@ -2618,7 +2649,7 @@ TestCase {
         waitForRendering(t.page);
         saveScreenshot(t.page, "browse_drop_confirm_add");
 
-        mouseClick(add);
+        clickDropChoice(t, add);
         compare(JSON.stringify(t.fake.calls), JSON.stringify([["add", "/nonexistent/TESTSTICK/PIONEER",
                 "/nonexistent/TESTSTICK/Engine Library", "Fresh", "/nonexistent/HELD/Contents/held-1000.mp3",
                 "Held Track 1000"]]));
@@ -2683,46 +2714,310 @@ TestCase {
         cleanupExperimental();
     }
 
-    // Dragged from the popup onto a playlist of the sidebar, the track
-    // comes to the same question and the same staged edit as a drag from
-    // a Browse row.
-    function test_aDropFromThePopupStagesTheSameEdit() {
-        const t = makeDragPage();
-        t.fake.newPlaylists = ["Fresh"];
-        const popup = t.page.openPlaylistPopup("Held Playlist");
+    // A popup for `name`, laid out, its system drag off (it would wait
+    // for a real pointer): the tests take its payload to the page's drop
+    // area themselves.
+    function openTestPopup(t, name) {
+        const popup = t.page.openPlaylistPopup(name);
+        verify(popup !== null);
+        popup.systemDrag = false;
         tryCompare(popup, "visible", true);
         const list = findChild(popup, "playlistPopupList");
-        tryCompare(list, "count", 6);
+        tryVerify(() => list.count > 0 && list.itemAtIndex(0) !== null);
         waitForRendering(list);
-        const row = list.itemAtIndex(0);
-        const area = findChild(row, "playlistPopupRowArea");
+        return {popup: popup, list: list};
+    }
+    // The payload a drag of row `index` of the popup carries, by pressing
+    // and moving on the row as the person would.
+    function popupPayload(p, index) {
+        const area = findChild(p.list.itemAtIndex(index), "playlistPopupRowArea");
+        const before = p.popup.lastDragPayload;
+        p.popup.lastDragPayload = "";
+        mousePress(area, 30, 10, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(area, 30 + 6 * i, 10 + 2 * i, 0, Qt.LeftButton);
+        }
+        mouseRelease(area, 54, 18, Qt.LeftButton);
+        verify(p.popup.lastDragPayload.length > 0, "the row started a drag");
+        return p.popup.lastDragPayload;
+    }
+    // Where `item`'s (`x`, `y`) is in the page's drop area: the
+    // coordinates its DropArea hands the page.
+    function dropPoint(t, item, x, y) {
+        return item.mapToItem(findChild(t.page, "popupDropArea"), x, y);
+    }
+    function dropEnterOver(t, item, payload) {
+        const at = dropPoint(t, item, item.width / 2, item.height / 2);
+        return t.page.popupDropEnter(at.x, at.y, payload);
+    }
+    function dropMoveOver(t, item, dx, dy) {
+        const at = dropPoint(t, item, item.width / 2 + (dx || 0), item.height / 2 + (dy || 0));
+        t.page.popupDropMove(at.x, at.y);
+    }
+    function dropReleaseOver(t, item) {
+        const at = dropPoint(t, item, item.width / 2, item.height / 2);
+        return t.page.popupDropRelease(at.x, at.y);
+    }
+
+    // A row of the popup starts a system drag (the window system carries
+    // it between the windows) whose only data is the track as
+    // seabass/track text, with the page's token and the playlist it came
+    // from. The window is a tool window of Browse's, not kept over every
+    // other program.
+    function test_aPopupRowStartsASystemDragWithTheTrack() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        compare(p.popup.transientParent, t.page.Window.window);
+        compare(p.popup.flags & Qt.WindowStaysOnTopHint, 0, "no stays-on-top hint");
+        const source = findChild(p.list.itemAtIndex(0), "playlistPopupDragSource");
+        compare(source.Drag.dragType, Drag.Automatic);
+        compare(source.Drag.supportedActions, Qt.CopyAction | Qt.MoveAction);
+        compare(JSON.stringify(Object.keys(source.Drag.mimeData)), JSON.stringify(["seabass/track"]),
+                "no file URLs: nothing else takes it");
+        const payload = JSON.parse(popupPayload(p, 0));
+        compare(payload.token, t.page.popupDragToken);
+        verify(payload.token.length >= 8);
+        compare(payload.playlist, "Held Playlist");
+        compare(payload.track.title, "Held Track 1000");
+        compare(payload.track.filePath, "/nonexistent/HELD/Contents/held-1000.mp3");
+        verify(payload.track.sourceId.length > 0);
+        compare(payload.track.playlistNames.indexOf("Held Playlist") >= 0, true);
+        compare(source.Drag.mimeData["seabass/track"], JSON.stringify(payload), "the same text is dragged");
+        compare(t.page.dragging, false, "the page's card waits for the drag to come over");
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // Over the page, the popup's drag is the page's card: onto a playlist
+    // of the sidebar it comes to the same question as a drag from a Browse
+    // row, and Move stages the add and the removal from the popup's
+    // playlist, nothing before the choice.
+    function test_aPopupDropStagesTheSameMove() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const p = openTestPopup(t, "Held Playlist");
+        const payload = popupPayload(p, 0);
         const target = playlistRow(t, "Fresh");
-        const at = target.mapToGlobal(target.width / 2, target.height / 2);
-        const to = area.mapFromGlobal(at.x, at.y);
-        mousePress(area, 30, 20, Qt.LeftButton);
-        for (let i = 1; i <= 4; ++i) {
-            mouseMove(area, 30 - 6 * i, 20 + 2 * i, 0, Qt.LeftButton);
-        }
-        tryCompare(t.page, "dragging", true);
-        for (let i = 1; i <= 4; ++i) {
-            mouseMove(area, to.x + (4 - i) * 12, to.y + (4 - i) * 6, 0, Qt.LeftButton);
-        }
-        mouseMove(area, to.x + 1, to.y, 0, Qt.LeftButton);
-        tryCompare(target, "dropTarget", true);
+        verify(dropEnterOver(t, t.list, payload), "the page takes its own drag");
+        compare(t.page.dragging, true);
+        compare(t.page.dragSource, "Held Playlist", "picked up in the popup's playlist");
         compare(t.page.draggedTrack.title, "Held Track 1000");
-        mouseRelease(area, to.x + 1, to.y, Qt.LeftButton);
+        dropMoveOver(t, target, -12, 0);
+        dropMoveOver(t, target);
+        tryCompare(target, "dropTarget", true);
+        compare(findChild(t.card, "dragHint").text, "Drop to add to \"Fresh\"");
+        verify(dropReleaseOver(t, target), "the drop is taken");
         compare(t.page.dragging, false);
         compare(t.card.confirming, true, "the card asks");
         compare(t.card.targetPlaylist, "Fresh");
         compare(t.fake.calls.length, 0, "nothing staged on the drop");
         const move = findChild(t.card, "dropMoveButton");
         compare(move.visible, true, "picked up in Held Playlist: a Move is offered");
-        mouseClick(move);
+        clickDropChoice(t, move);
         compare(JSON.stringify(t.fake.calls), JSON.stringify([
             ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh",
              "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"],
             ["remove", "Held Playlist", "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"]]));
-        popup.close();
+        tryCompare(t.card, "visible", false);
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // Add after a popup drop stages the one add and nothing else.
+    function test_aPopupDropStagesTheAddAlone() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const p = openTestPopup(t, "Held Playlist");
+        const target = playlistRow(t, "Fresh");
+        verify(dropEnterOver(t, target, popupPayload(p, 0)));
+        dropMoveOver(t, target);
+        tryCompare(target, "dropTarget", true);
+        verify(dropReleaseOver(t, target));
+        compare(t.card.confirming, true);
+        const add = findChild(t.card, "dropAddButton");
+        compare(add.text, "Add to \"Fresh\"");
+        clickDropChoice(t, add);
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([["add", "/nonexistent/TESTSTICK/PIONEER",
+                "/nonexistent/TESTSTICK/Engine Library", "Fresh", "/nonexistent/HELD/Contents/held-1000.mp3",
+                "Held Track 1000"]]), "one add, no removal");
+        tryCompare(t.card, "visible", false);
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // Held over a playlist, the popup's drag opens it as a Browse drag
+    // does, and a release at a place in it stages the add there.
+    function test_aPopupDragSpringLoadsAPlaylist() {
+        const t = makeDragPage();
+        realAppSettings.hideStreamingTracks = false;
+        t.fake.newPlaylists = ["Fresh"];
+        t.sidebar.springLoadDelay = 300;
+        const p = openTestPopup(t, "Held Playlist");
+        const fresh = playlistRow(t, "Fresh");
+        verify(dropEnterOver(t, fresh, popupPayload(p, 0)));
+        dropMoveOver(t, fresh, 2, 0);
+        tryCompare(fresh, "dropTarget", true);
+        tryCompare(t.page, "shownPlaylist", "Fresh", 3000);
+        compare(t.page.dragging, true, "the drag goes on");
+        compare(findChild(t.card, "dragHint").text, "Opened \"Fresh\": drop it where it goes");
+        tryCompare(t.list, "count", 0, 3000);
+        const gap = findChild(t.page, "playlistDropGap");
+        let at = t.list.mapToItem(findChild(t.page, "popupDropArea"), t.list.width / 2 - 20, 20);
+        t.page.popupDropMove(at.x, at.y);
+        at = t.list.mapToItem(findChild(t.page, "popupDropArea"), t.list.width / 2, 20);
+        t.page.popupDropMove(at.x, at.y);
+        tryCompare(gap, "gapIndex", 0, 3000);
+        compare(findChild(t.page, "dropGapLabel").text, "Add track here");
+        verify(t.page.popupDropRelease(at.x, at.y));
+        compare(t.card.confirming, true);
+        compare(t.card.targetPlaylist, "Fresh");
+        compare(t.card.moveFrom, "Held Playlist", "Move takes it out of the popup's playlist");
+        clickDropChoice(t, findChild(t.card, "dropAddButton"));
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh",
+             "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000", 0]]), "one add at the place");
+        tryCompare(t.card, "visible", false);
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // The page takes only a drag of its own popups: another token (another
+    // Seabass, another program), text that is no payload, a playlist with
+    // no popup open, a track with no file. And a drag let go off every
+    // playlist, or out of the page again, stages nothing.
+    function test_aForeignPopupDragIsRefused() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const p = openTestPopup(t, "Held Playlist");
+        const payload = JSON.parse(popupPayload(p, 0));
+        const target = playlistRow(t, "Fresh");
+        const foreign = Object.assign({}, payload, {token: "someone-else"});
+        verify(!dropEnterOver(t, target, JSON.stringify(foreign)), "another token");
+        verify(!dropEnterOver(t, target, "file:///home/someone/track.mp3"), "no payload");
+        verify(!dropEnterOver(t, target, JSON.stringify(Object.assign({}, payload, {playlist: "Held Reversed"}))),
+               "no popup open for that playlist");
+        const streamed = Object.assign({}, payload);
+        streamed.track = Object.assign({}, payload.track, {filePath: ""});
+        verify(!dropEnterOver(t, target, JSON.stringify(streamed)), "no file");
+        compare(t.page.dragging, false);
+        verify(!dropReleaseOver(t, target), "a drop not entered is not taken");
+        compare(t.card.confirming, false);
+
+        verify(dropEnterOver(t, t.list, JSON.stringify(payload)));
+        const header = findChild(t.page, "popupDropArea");
+        t.page.popupDropMove(header.width - 4, 4);
+        verify(!t.page.popupDropRelease(header.width - 4, 4), "let go where nothing takes it: not taken");
+        compare(t.card.confirming, false);
+        verify(dropEnterOver(t, t.list, JSON.stringify(payload)));
+        t.page.popupDropExit();
+        compare(t.page.dragging, false, "out of the page: the card goes");
+        tryCompare(t.card, "visible", false);
+        compare(t.fake.calls.length, 0, "nothing staged");
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // A popup drag that comes while the card still asks replaces the
+    // question, which stages nothing.
+    function test_aPopupDragReplacesAnOpenQuestion() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const p = openTestPopup(t, "Held Playlist");
+        const payload = popupPayload(p, 0);
+        const target = playlistRow(t, "Fresh");
+        verify(dropEnterOver(t, target, payload));
+        dropMoveOver(t, target);
+        tryCompare(target, "dropTarget", true);
+        verify(dropReleaseOver(t, target));
+        compare(t.card.confirming, true);
+        verify(dropEnterOver(t, t.list, payload), "a new drag is taken");
+        compare(t.card.confirming, false, "the question is gone");
+        compare(t.page.dragging, true);
+        t.page.popupDropExit();
+        tryCompare(t.card, "visible", false);
+        compare(t.fake.calls.length, 0, "nothing staged");
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // The popup shows what is staged in its playlist, as Browse would:
+    // a staged move in its new place, italic; a staged removal struck
+    // through.
+    function test_thePopupShowsTheStagedState() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        compare(p.popup.tracks[0].title, "Held Track 1000");
+        t.fake.pendingMoves = {"Held Playlist": [{filePath: "/nonexistent/HELD/Contents/held-1003.mp3", toIndex: 0}]};
+        t.fake.staged["r:Held Playlist|/nonexistent/HELD/Contents/held-1001.mp3"] = true;
+        t.fake.pendingRevision++;
+        tryVerify(() => p.popup.tracks[0].title === "Held Track 1003", 3000, "the staged move is shown");
+        compare(p.popup.tracks[0].pendingMove, true);
+        compare(p.popup.trackCount, 6);
+        tryVerify(() => p.list.itemAtIndex(0) !== null && p.list.itemAtIndex(0).modelData.title === "Held Track 1003");
+        const moved = findChild(p.list.itemAtIndex(0), "playlistPopupTitle");
+        compare(moved.font.italic, true);
+        let removed = null;
+        for (let i = 0; i < p.list.count; ++i) {
+            const row = p.list.itemAtIndex(i);
+            if (row && row.modelData.title === "Held Track 1001") {
+                removed = findChild(row, "playlistPopupTitle");
+            }
+        }
+        verify(removed !== null);
+        compare(removed.font.strikeout, true);
+        compare(removed.font.italic, false);
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // A popup closes when what it lists is no longer its playlist: the
+    // stick changed, the playlist is staged to be deleted, or a staged
+    // rename took or gave its name. Others stay.
+    function test_popupsCloseWhenTheirPlaylistGoes() {
+        const t = makeDragPage();
+        let held = openTestPopup(t, "Held Playlist");
+        const reversed = openTestPopup(t, "Held Reversed");
+        compare(t.page.playlistPopupCount, 2);
+        t.fake.deletePlaylist("/x", "/y", "Held Playlist");
+        tryCompare(t.page, "playlistPopupCount", 1);
+        compare(t.page.playlistPopups["Held Reversed"], reversed.popup, "the other stays");
+        tryCompare(held.popup, "visible", false);
+
+        delete t.fake.staged["p:Held Playlist"];
+        held = openTestPopup(t, "Held Playlist");
+        compare(t.page.playlistPopupCount, 2);
+        t.fake.pendingRenames = {"Held Reversed": "Held Playlist"};
+        t.fake.pendingRevision++;
+        tryCompare(t.page, "playlistPopupCount", 0);
+
+        openTestPopup(t, "Held Playlist");
+        compare(t.page.playlistPopupCount, 1);
+        t.fake.pendingRevision++;
+        wait(50);
+        compare(t.page.playlistPopupCount, 1, "opened under the rename: stays while it stands");
+
+        t.page.forgetAsksOfThisStick();
+        compare(t.page.playlistPopupCount, 0, "another stick: all close");
+        cleanupExperimental();
+    }
+
+    // Closed while its drag is over the page, the popup takes the card
+    // with it: nothing is left hanging, and the drop is not taken.
+    function test_closingThePopupMidDragDropsTheCard() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const p = openTestPopup(t, "Held Playlist");
+        const target = playlistRow(t, "Fresh");
+        verify(dropEnterOver(t, target, popupPayload(p, 0)));
+        dropMoveOver(t, target);
+        tryCompare(target, "dropTarget", true);
+        p.popup.close();
+        compare(t.page.playlistPopupCount, 0);
+        compare(t.page.dragging, false, "the card went with it");
+        verify(!dropReleaseOver(t, target), "the drop is not taken");
+        compare(t.card.confirming, false);
+        tryCompare(t.card, "visible", false);
+        compare(t.fake.calls.length, 0);
         cleanupExperimental();
     }
 
@@ -2759,7 +3054,7 @@ TestCase {
         waitForRendering(t.page);
         saveScreenshot(t.page, "browse_drop_confirm_move");
         compare(t.fake.calls.length, 0);
-        mouseClick(move);
+        clickDropChoice(t, move);
         compare(JSON.stringify(t.fake.calls), JSON.stringify([
             ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh",
              "/nonexistent/HELD/Contents/held-1005.mp3", "Held Track 1005"],
@@ -2809,12 +3104,12 @@ TestCase {
         compare(t.fake.calls.length, 0, "Return cancels");
 
         confirmDrop();
-        mouseClick(findChild(t.card, "dropCancelButton"));
+        clickDropChoice(t, findChild(t.card, "dropCancelButton"));
         tryCompare(t.card, "visible", false);
         compare(t.fake.calls.length, 0, "Cancel stages nothing");
 
         confirmDrop();
-        mouseClick(findChild(t.card, "dropMoveToEndButton"));
+        clickDropChoice(t, findChild(t.card, "dropMoveToEndButton"));
         compare(JSON.stringify(t.fake.calls), JSON.stringify([
             ["move", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Reversed",
              "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000", 5]]), "a move to its last place");
@@ -3174,7 +3469,7 @@ TestCase {
         const move = findChild(t.card, "dropMoveButton");
         compare(move.visible, true, "picked up in Held Playlist");
         compare(t.card.moveFrom, "Held Playlist");
-        mouseClick(move);
+        clickDropChoice(t, move);
         const file = "/nonexistent/HELD/Contents/held-1000.mp3";
         compare(JSON.stringify(t.fake.calls), JSON.stringify([
             ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh", file,
@@ -3271,7 +3566,7 @@ TestCase {
         const at4 = t.list.itemAtIndex(4).mapToItem(area, grabPoint(t.list.itemAtIndex(4)).x, 1);
         mouseRelease(area, at4.x, at4.y, Qt.LeftButton);
         compare(t.card.confirming, true);
-        mouseClick(findChild(t.card, "dropAddButton"));
+        clickDropChoice(t, findChild(t.card, "dropAddButton"));
         compare(JSON.stringify(t.fake.calls), JSON.stringify([
             ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Playlist",
              "/nonexistent/x.mp3", "Stranger", 4]]), "one add, at the place");
@@ -3303,7 +3598,7 @@ TestCase {
         compare(t.card.confirming, true);
         compare(t.card.moveFrom, "Held Playlist", "where it was picked up, not the playlist opened");
         compare(findChild(t.card, "dropMoveButton").text, "Move to \"Held Reversed\"");
-        mouseClick(findChild(t.card, "dropMoveButton"));
+        clickDropChoice(t, findChild(t.card, "dropMoveButton"));
         compare(JSON.stringify(t.fake.calls), JSON.stringify([
             ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Reversed",
              "/nonexistent/c.mp3", "Carried", 1],
@@ -3424,7 +3719,7 @@ TestCase {
         tryVerify(() => below.mapToItem(t.list, 0, 0).y >= oldY + gap.rowHeight - 0.5, 2000);
         const watch = createTemporaryObject(rowWatchComponent, testCase, {list: t.list, title: below.title,
             watching: () => Object.keys(t.fake.pendingAdditions).length === 0});
-        mouseClick(findChild(t.card, "dropAddButton"));
+        clickDropChoice(t, findChild(t.card, "dropAddButton"));
         compare(t.fake.calls.length, 1);
         tryVerify(() => Object.keys(t.fake.pendingAdditions).length > 0, 3000, "staged");
         verify(watch.samples > 5, "watched: " + watch.samples);
@@ -3563,7 +3858,7 @@ TestCase {
         dropOnto(area, target);
         compare(t.card.confirming, true);
         compare(t.fake.calls.length, 0);
-        mouseClick(findChild(t.card, "dropAddButton"));
+        clickDropChoice(t, findChild(t.card, "dropAddButton"));
         compare(JSON.stringify(t.fake.calls[0]), JSON.stringify(["add", "/nonexistent/TESTSTICK/PIONEER",
                 "/nonexistent/TESTSTICK/Engine Library", "Held Playlist", "/nonexistent/m.mp3", "Match"]));
         tryCompare(t.card, "visible", false);

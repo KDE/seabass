@@ -195,6 +195,13 @@ Rectangle {
         anchors.fill: parent
         enabled: root.acceptsTrackDrop
         keys: ["seabass/track"]
+        // The page's drag card only (the drag contract): a system drag of
+        // that type from elsewhere is not taken here.
+        onEntered: drag => {
+            if (!drag.source || drag.source.sourceId === undefined) {
+                drag.accepted = false;
+            }
+        }
         onDropped: drop => {
             drop.accept(Qt.CopyAction);
             root.trackDropped();

@@ -9,29 +9,49 @@ import QtQuick.Window
 import SeabassGui
 
 // A playlist opened as a window of its own (Browse, "Open playlist as
-// popup"): a resizable tool window that stays above Browse and lists the
-// playlist's tracks, read only. A track dragged out of it is dragged by
-// Browse's own drag card (TrackDragItem): this window reports where the
-// pointer is, in screen coordinates, and the page shows the card there
-// and delivers the drop, so a drag from here behaves as one from a
-// Browse row, onto the playlists on the left or into the playlist shown.
-// No system drag: its drop targets would have to be rewritten to follow
-// a mime type, and the card's hints, gaps and spring-loading with them.
+// popup"): a resizable tool window over Browse that lists the playlist's
+// tracks as Browse would show them, staged edits included, read only.
+// A track dragged out of it is a system drag of mime type seabass/track,
+// whose text is JSON: {token, playlist, track} (track: the drag
+// contract's fields, see TrackDragItem). The window system carries it,
+// so no window needs to know where the other is on screen (Wayland tells
+// no client). Browse's popupDropArea takes it when the token is its own
+// and drives its drag card with it: hints, gaps, spring-loading and the
+// Add/Move question work as for a drag from a Browse row. Nothing else
+// takes it: no file URLs go with it.
 Window {
     id: root
     objectName: "playlistPopupWindow"
 
-    // The playlist, as the sidebar names it.
+    // path-ok: #324, the playlist as the sidebar names it; the sidebar
+    // knows no playlist ids.
     property string playlist: ""
     // The page's ScanController, which feeds the rows.
     property var controller: null
-    // The ScanPage, which shows the drag card (popupDragStart,
-    // popupDragMove, popupDragEnd).
+    // The page's PlaylistEditController: staged removals are marked, and
+    // the rows are read again when what is staged changes.
+    property var editController: null
+    // The ScanPage, which owns the drag card (trackDragCard.canDrag).
     property var host: null
+    // Put in every drag's payload: the page takes only its own.
+    property string dragToken: ""
+    // The staged renames that involved this name when the window opened
+    // (ScanPage.renamesInvolving): the page closes the window when they
+    // change.
+    property string renamesWhenOpened: ""
     property string keyNotation: "camelot"
-    // The tracks, in the playlist's order; read again when the stick's
-    // playlists change.
-    property var tracks: root.controller ? root.controller.playlistTracks(root.playlist) : []
+    // A track is dragged out of here right now (the window system's drag
+    // runs until it is let go).
+    property bool dragRunning: false
+    // Set false by the tests: everything up to the window system's drag,
+    // not the drag itself (it would wait for a real pointer).
+    property bool systemDrag: true
+    // The payload of the drag started last.
+    property string lastDragPayload: ""
+    signal dragStarted(string payload)
+
+    // The tracks, in the playlist's order with the staged state.
+    property var tracks: root.read()
     readonly property int trackCount: root.tracks.length
 
     title: root.playlist
@@ -39,16 +59,65 @@ Window {
     height: Theme.scaled(520)
     minimumWidth: Theme.scaled(360)
     minimumHeight: Theme.scaled(200)
-    flags: Qt.Tool | Qt.WindowStaysOnTopHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
-        | Qt.WindowSystemMenuHint
+    // Over Browse through transientParent (set by the page), not through
+    // a stays-on-top hint: Wayland ignores that, and elsewhere it would
+    // keep the window over every other program too.
+    flags: Qt.Tool | Qt.WindowTitleHint | Qt.WindowCloseButtonHint | Qt.WindowSystemMenuHint
     color: Theme.background
     visible: true
 
+    function read() {
+        return root.controller ? root.controller.playlistTracks(root.playlist) : [];
+    }
+    function reread() {
+        root.tracks = root.read();
+    }
     Connections {
         target: root.controller
+        // The stick read again, or a track count changed.
         function onPlaylistNamesChanged() {
-            root.tracks = root.controller.playlistTracks(root.playlist);
+            Qt.callLater(root.reread);
         }
+    }
+    Connections {
+        target: root.editController
+        ignoreUnknownSignals: true
+        function onPendingChanged() {
+            Qt.callLater(root.reread);
+        }
+        function onPendingRevisionChanged() {
+            Qt.callLater(root.reread);
+        }
+    }
+
+    // Closed by the page (stick changed, playlist staged for deletion or
+    // renamed): gone now, or once a drag out of it is over.
+    property bool disposeWhenIdle: false
+    function dispose() {
+        root.hide();
+        if (root.dragRunning) {
+            root.disposeWhenIdle = true;
+            return;
+        }
+        root.destroy(100);
+    }
+
+    function dragPayload(track) {
+        return JSON.stringify({
+            token: root.dragToken,
+            playlist: root.playlist,
+            track: {
+                sourceId: track.sourceId, filePath: track.filePath, title: track.title, artist: track.artist,
+                durationSeconds: track.durationSeconds, bpm: track.bpm, key: track.key,
+                artworkPath: track.artworkPath, fallbackArtworkPath: track.fallbackArtworkPath,
+                streamingSource: track.streamingSource, playlistNames: track.playlistNames
+            }
+        });
+    }
+
+    function removalStaged(filePath) {
+        return root.editController !== null && root.editController.pendingRevision >= 0
+            && root.editController.isRemovalStaged(root.playlist, filePath) === true;
     }
 
     function formatBpm(value) {
@@ -81,6 +150,8 @@ Window {
             id: row
             required property int index
             required property var modelData
+            readonly property bool staged: row.modelData.pendingAddition === true || row.modelData.pendingMove === true
+            readonly property bool removalStaged: root.removalStaged(row.modelData.filePath)
             objectName: "playlistPopupRow"
             width: ListView.view.width
             height: Theme.iconSizeNormal + 2 * Theme.tightSpacing
@@ -110,6 +181,11 @@ Window {
                         objectName: "playlistPopupTitle"
                         text: row.modelData.title
                         font.bold: true
+                        // As Browse shows it: staged in or moved, italic
+                        // and muted; staged out, struck through.
+                        font.italic: row.staged
+                        font.strikeout: row.removalStaged
+                        color: row.staged ? Theme.textMuted : Theme.text
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
@@ -132,50 +208,70 @@ Window {
                 }
             }
 
+            // What the window system drags: the row's picture, the track
+            // as seabass/track text, nothing else.
+            Item {
+                id: dragSource
+                objectName: "playlistPopupDragSource"
+                anchors.fill: parent
+                property var grab: null
+                Drag.dragType: Drag.Automatic
+                Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+                Drag.proposedAction: Qt.CopyAction
+                Drag.mimeData: ({"seabass/track": root.dragPayload(row.modelData)})
+                Drag.onDragFinished: dropAction => {
+                    root.dragRunning = false;
+                    dragSource.grab = null;
+                    // The window system had the button; let the row go.
+                    if (area.pressed) {
+                        area.enabled = false;
+                        area.enabled = true;
+                    }
+                    if (root.disposeWhenIdle) {
+                        root.destroy(100);
+                    }
+                }
+            }
+
             MouseArea {
                 id: area
                 objectName: "playlistPopupRowArea"
                 anchors.fill: parent
                 hoverEnabled: true
-                preventStealing: true
                 property point pressedAt: Qt.point(0, 0)
-                property bool dragging: false
-                cursorShape: area.dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
-                function global(mouse) {
-                    const p = area.mapToGlobal(mouse.x, mouse.y);
-                    return p;
-                }
+                property bool started: false
                 onPressed: mouse => {
                     area.pressedAt = Qt.point(mouse.x, mouse.y);
-                    area.dragging = false;
+                    area.started = false;
+                    if (root.systemDrag) {
+                        row.grabToImage(result => {
+                            dragSource.grab = result;
+                            dragSource.Drag.imageSource = result.url;
+                        });
+                    }
                 }
                 onPositionChanged: mouse => {
-                    if (!area.pressed || !root.host) {
-                        return;
-                    }
-                    const at = area.global(mouse);
-                    if (area.dragging) {
-                        root.host.popupDragMove(at.x, at.y);
+                    if (!area.pressed || area.started || root.dragRunning) {
                         return;
                     }
                     const moved = Math.hypot(mouse.x - area.pressedAt.x, mouse.y - area.pressedAt.y);
-                    if (moved >= Qt.styleHints.startDragDistance) {
-                        area.dragging = root.host.popupDragStart(row.modelData, root.playlist, at.x, at.y);
+                    if (moved < Qt.styleHints.startDragDistance) {
+                        return;
+                    }
+                    area.started = true;
+                    if (!root.host || !root.host.trackDragCard.canDrag(row.modelData)) {
+                        return;
+                    }
+                    root.lastDragPayload = root.dragPayload(row.modelData);
+                    root.dragStarted(root.lastDragPayload);
+                    if (root.systemDrag) {
+                        dragSource.Drag.hotSpot = area.pressedAt;
+                        root.dragRunning = true;
+                        dragSource.Drag.active = true;
                     }
                 }
-                onReleased: mouse => {
-                    if (area.dragging) {
-                        const at = area.global(mouse);
-                        area.dragging = false;
-                        root.host.popupDragEnd(at.x, at.y);
-                    }
-                }
-                onCanceled: {
-                    if (area.dragging) {
-                        area.dragging = false;
-                        root.host.popupDragCancel();
-                    }
-                }
+                onReleased: area.started = false
+                onCanceled: area.started = false
             }
         }
     }

@@ -278,6 +278,11 @@ Page {
                 Qt.callLater(root.settled);
             }
         }
+        // A staged delete or rename may leave a popup listing the wrong
+        // playlist.
+        function onPendingRevisionChanged() {
+            Qt.callLater(root.reviewPlaylistPopups);
+        }
     }
 
     // A move or an add asked for at a place in the list is staged off the
@@ -1698,6 +1703,8 @@ Page {
     // being asked (while the session stays the same).
     function forgetAsksOfThisStick() {
         missingLibrariesDialog.forgetAsks();
+        // Another stick: its playlists are not the ones the popups list.
+        root.closePlaylistPopups();
         if (root.playlistEditController && ("dropWaitingAdditions" in root.playlistEditController)) {
             root.playlistEditController.dropWaitingAdditions();
         }
@@ -2506,13 +2513,34 @@ Page {
     }
 
     // ---- Playlist popups ("Open playlist as popup") ----
-    // One window per playlist; asking again raises it. The popup's drag is
-    // this page's card, driven by the popup with screen coordinates.
+    // One window per playlist; asking again raises it. A track dragged out
+    // of a popup is a system drag (mime type seabass/track, see
+    // PlaylistPopupWindow); over this page popupDropArea takes it and
+    // drives the page's own drag card with it, in this window's
+    // coordinates, so it lands as a drag from a Browse row does.
+    // path-ok: #324, keyed by the playlist's name as the sidebar shows
+    // it: the sidebar and Browse know no playlist ids.
     property var playlistPopups: ({})
     readonly property int playlistPopupCount: Object.keys(root.playlistPopups).length
+    // Proves a drag's payload came from a popup of this page, not from
+    // another program or another Seabass.
+    readonly property string popupDragToken: Math.random().toString(36).slice(2) + Date.now().toString(36)
+    // The popup playlist a drag over this page came from; "" while none.
+    property string popupDragFrom: ""
     Component {
         id: playlistPopupComponent
         PlaylistPopupWindow {}
+    }
+    // The renames staged that involve `name`, as a string to compare: a
+    // popup opened under a name closes when they change.
+    function renamesInvolving(name) {
+        const editor = root.playlistEditController;
+        if (!editor || !("pendingRenames" in editor)) {
+            return "";
+        }
+        const renames = editor.pendingRenames || {};
+        return Object.keys(renames).filter(from => from === name || renames[from] === name).sort()
+            .map(from => from + "\n" + renames[from]).join("\n\n");
     }
     function openPlaylistPopup(name) {
         const have = root.playlistPopups[name];
@@ -2523,52 +2551,124 @@ Page {
             return have;
         }
         const popup = playlistPopupComponent.createObject(root, {
-            playlist: name, host: root, controller: scanController, keyNotation: root.appSettingsController.keyNotation,
-            transientParent: root.Window.window});
+            playlist: name, host: root, controller: scanController, editController: root.playlistEditController,
+            dragToken: root.popupDragToken, renamesWhenOpened: root.renamesInvolving(name),
+            keyNotation: root.appSettingsController.keyNotation, transientParent: root.Window.window});
         if (popup === null) {
             return null;
         }
-        popup.closing.connect(() => {
-            const rest = Object.assign({}, root.playlistPopups);
-            delete rest[name];
-            root.playlistPopups = rest;
-            popup.destroy(100);
-        });
+        popup.closing.connect(() => root.forgetPlaylistPopup(name, popup));
         const all = Object.assign({}, root.playlistPopups);
         all[name] = popup;
         root.playlistPopups = all;
         return popup;
     }
-    function popupDragStart(track, playlist, globalX, globalY) {
-        if (!trackDrag.canDrag(track)) {
-            return false;
-        }
-        const at = trackDrag.parent.mapFromGlobal(globalX, globalY);
-        trackDrag.arm(track, trackDrag.parent, at.x, at.y);
-        trackDrag.start(true);
-        // Where it was picked up: a Move takes it out of that playlist.
-        root.dragSource = playlist;
-        return true;
-    }
-    function popupDragMove(globalX, globalY) {
-        if (trackDrag.dragging) {
-            trackDrag.followGlobal(globalX, globalY);
-        }
-    }
-    function popupDragEnd(globalX, globalY) {
-        if (!trackDrag.dragging) {
+    // The popup is gone (closed by the user or by closePlaylistPopup): a
+    // drag from it over this page goes with it.
+    function forgetPlaylistPopup(name, popup) {
+        if (root.playlistPopups[name] !== popup) {
             return;
         }
-        trackDrag.followGlobal(globalX, globalY);
+        const rest = Object.assign({}, root.playlistPopups);
+        delete rest[name];
+        root.playlistPopups = rest;
+        if (root.popupDragFrom === name) {
+            root.popupDragFrom = "";
+            if (trackDrag.dragging) {
+                trackDrag.close();
+            }
+        }
+        popup.dispose();
+    }
+    function closePlaylistPopup(name) {
+        const popup = root.playlistPopups[name];
+        if (popup) {
+            root.forgetPlaylistPopup(name, popup);
+        }
+    }
+    function closePlaylistPopups() {
+        Object.keys(root.playlistPopups).forEach(name => root.closePlaylistPopup(name));
+    }
+    // After an edit is staged: a popup whose playlist is staged for
+    // deletion closes, and so does one whose name a staged rename took or
+    // gave since it opened (it would list another playlist, or none).
+    function reviewPlaylistPopups() {
+        const editor = root.playlistEditController;
+        Object.keys(root.playlistPopups).forEach(name => {
+            const popup = root.playlistPopups[name];
+            if (editor && editor.isPlaylistStaged(name) === true
+                || popup.renamesWhenOpened !== root.renamesInvolving(name)) {
+                root.closePlaylistPopup(name);
+            }
+        });
+    }
+
+    // A system drag entered this page at `x`, `y` of popupDropArea,
+    // carrying `payload` (the popup's seabass/track text): whether it is
+    // one of ours, in which case the card is under the pointer from here
+    // on. Also the tests' way in.
+    function popupDropEnter(x, y, payload) {
+        let drop = null;
+        try {
+            drop = JSON.parse(payload);
+        } catch (e) {
+            return false;
+        }
+        if (!drop || drop.token !== root.popupDragToken || !drop.track || !root.playlistPopups[drop.playlist]
+            || !trackDrag.canDrag(drop.track)) {
+            return false;
+        }
+        // A drag of this window's own is not interrupted.
+        if (trackDrag.dragging) {
+            return false;
+        }
+        // An answer still asked for: the new drag replaces the question,
+        // as a press elsewhere would.
+        if (trackDrag.confirming) {
+            trackDrag.close();
+        }
+        trackDrag.arm(drop.track, popupDropArea, x, y);
+        trackDrag.start(true);
+        root.popupDragFrom = drop.playlist;
+        // Where it was picked up: a Move takes it out of that playlist,
+        // unless it is staged to go.
+        const editor = root.playlistEditController;
+        root.dragSource = editor && editor.isPlaylistStaged(drop.playlist) === true ? "" : drop.playlist;
+        return true;
+    }
+    function popupDropMove(x, y) {
+        if (root.popupDragFrom.length > 0 && trackDrag.dragging) {
+            trackDrag.follow(popupDropArea, x, y);
+        }
+    }
+    // Left the page, or the drag was called off: the card goes.
+    function popupDropExit() {
+        if (root.popupDragFrom.length === 0) {
+            return;
+        }
+        root.popupDragFrom = "";
+        if (trackDrag.dragging) {
+            trackDrag.close();
+        }
+    }
+    // Let go at `x`, `y` of popupDropArea: whether something takes the
+    // drop (the card then asks, in this window).
+    function popupDropRelease(x, y) {
+        if (root.popupDragFrom.length === 0 || !trackDrag.dragging) {
+            root.popupDragFrom = "";
+            return false;
+        }
+        root.popupDragFrom = "";
+        trackDrag.follow(popupDropArea, x, y);
         trackDrag.release();
-        // The question, if the drop asked one, is in this window.
-        if (trackDrag.confirming && root.Window.window) {
+        if (!trackDrag.confirming) {
+            return false;
+        }
+        if (root.Window.window) {
             root.Window.window.raise();
             root.Window.window.requestActivate();
         }
-    }
-    function popupDragCancel() {
-        trackDrag.close();
+        return true;
     }
 
     // A dragged track held over a playlist opens it, as a click on the row
@@ -4308,6 +4408,12 @@ Page {
                     parent: trackListView
                     anchors.fill: parent
                     keys: ["seabass/track"]
+                    // The page's drag card only, as the playlist rows.
+                    onEntered: drag => {
+                        if (!drag.source || drag.source.sourceId === undefined) {
+                            drag.accepted = false;
+                        }
+                    }
                     onDropped: (drop) => {
                         if (dropGap.release()) {
                             drop.accept(Qt.MoveAction);
@@ -4762,6 +4868,36 @@ Page {
         visible: trackDrag.confirming
         acceptedButtons: Qt.AllButtons
         onPressed: trackDrag.close()
+    }
+
+    // A track dragged out of a playlist popup, over this page: a system
+    // drag, taken only when it carries this page's token, and fed to the
+    // drag card at this window's coordinates. A drag of the card's own
+    // (from a row here) and anything else (files, text) pass by to the
+    // drop areas under it.
+    DropArea {
+        id: popupDropArea
+        objectName: "popupDropArea"
+        anchors.fill: parent
+        z: trackDrag.z + 10
+        keys: ["seabass/track"]
+        onEntered: drag => {
+            if (drag.source === trackDrag || drag.hasUrls
+                || !root.popupDropEnter(drag.x, drag.y, drag.getDataAsString("seabass/track"))) {
+                drag.accepted = false;
+                return;
+            }
+            drag.accept(Qt.CopyAction);
+        }
+        onPositionChanged: drag => root.popupDropMove(drag.x, drag.y)
+        onExited: root.popupDropExit()
+        onDropped: drop => {
+            if (root.popupDropRelease(drop.x, drop.y)) {
+                drop.accept(Qt.CopyAction);
+            } else {
+                drop.accepted = false;
+            }
+        }
     }
 
     TrackDragItem {

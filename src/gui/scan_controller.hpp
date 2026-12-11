@@ -561,7 +561,10 @@ public:
     // sourceId, filePath, title, artist, durationSeconds, bpm, key,
     // artworkPath, fallbackArtworkPath, streamingSource, playlistNames), in
     // the playlist's own order, whatever Browse shows: the playlist popup's
-    // rows. "" or an unknown name gives none.
+    // rows. With the staged state as Browse shows it: staged adds at the
+    // end and staged moves in place (pendingAddition, pendingMove); staged
+    // removals are listed, the page marks them. "" or an unknown name gives
+    // none.
     Q_INVOKABLE QVariantList playlistTracks(const QString &playlist) const;
 
     // Backs Settings' "Hide tracks from streaming services" toggle.
@@ -613,6 +616,13 @@ private:
     // inPlace: the same tracks with more in them, see
     // TrackListModel::updateTracks().
     void applyFilters(bool inPlace = false);
+    // The adds and moves staged for a playlist (scanned path, and the name
+    // it is shown under while a rename is staged) applied to its rows, as
+    // Browse and the playlist popup show them; the rows staged in or moved
+    // are put in the two sets.
+    void applyStagedPlaylistEdits(std::vector<domain::Track> &result, const QString &scannedFilter,
+                                  const QString &shownName, std::set<std::string> &pendingAdditions,
+                                  std::set<std::string> &pendingMoves) const;
     void onTracksRead(std::shared_ptr<ScanTaskResult> result);
     void onScanFinished();
     // Both publications and the task's failures end here.

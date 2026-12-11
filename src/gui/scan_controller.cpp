@@ -1322,6 +1322,87 @@ std::optional<int> playlistPosition(const domain::Track &track, const std::strin
 
 }  // namespace
 
+void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result, const QString &scannedFilter,
+                                              const QString &shownName, std::set<std::string> &pendingAdditions,
+                                              std::set<std::string> &pendingMoves) const
+{
+    // path-ok: #324, a playlist is its joined name here, as everywhere in Browse.
+    const std::string playlistFilter = scannedFilter.toStdString();
+    // The tracks staged into it, after the ones it has, in the order
+    // they were added, as Save will write them.
+    // Staged under either name: before a rename the old, after it the new.
+    QStringList staged = m_pendingAdditions.value(scannedFilter).toStringList();
+    if (scannedFilter != shownName) {
+        staged << m_pendingAdditions.value(shownName).toStringList();
+    }
+    if (!staged.isEmpty()) {
+        int last = -1;
+        std::set<std::string> listed;
+        for (const auto &track : result) {
+            last = std::max(last, playlistPosition(track, playlistFilter).value_or(-1));
+            listed.insert(track.filePath);
+        }
+        for (const QString &file : staged) {
+            const std::string path = file.toStdString();
+            if (listed.count(path) > 0) {
+                continue;
+            }
+            const auto it = std::find_if(m_allTracks.begin(), m_allTracks.end(),
+                                         [&](const domain::Track &t) { return t.filePath == path; });
+            if (it == m_allTracks.end()) {
+                continue;
+            }
+            domain::Track track = *it;
+            domain::PlaylistMembership membership;
+            membership.name = playlistFilter;
+            membership.position = ++last;
+            track.playlists.push_back(membership);
+            listed.insert(path);
+            pendingAdditions.insert(track.sourceId);
+            result.push_back(std::move(track));
+        }
+    }
+    // Then the moves, each in the order the ones before it left (the
+    // additions included), as Save writes them: the playlist renumbered
+    // from 0 in its new order, which is what the playlist sort shows.
+    QVariantList moves = m_pendingMoves.value(scannedFilter).toList();
+    if (scannedFilter != shownName) {
+        moves << m_pendingMoves.value(shownName).toList();
+    }
+    if (!moves.isEmpty()) {
+        std::vector<size_t> order(result.size());
+        std::iota(order.begin(), order.end(), size_t{0});
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            return playlistPosition(result[a], playlistFilter).value_or(std::numeric_limits<int>::max())
+                   < playlistPosition(result[b], playlistFilter).value_or(std::numeric_limits<int>::max());
+        });
+        for (const QVariant &m : moves) {
+            const QVariantMap move = m.toMap();
+            const std::string path = move.value(QStringLiteral("filePath")).toString().toStdString();
+            const auto at = std::find_if(order.begin(), order.end(), [&](size_t i) { return result[i].filePath == path; });
+            if (at == order.end()) {
+                continue;
+            }
+            const size_t row = *at;
+            order.erase(at);
+            const size_t to = std::min(static_cast<size_t>(std::max(move.value(QStringLiteral("toIndex")).toInt(), 0)),
+                                       order.size());
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), row);
+            // A track added at a place is shown as added, not moved.
+            if (!move.value(QStringLiteral("addedAt")).toBool()) {
+                pendingMoves.insert(result[row].sourceId);
+            }
+        }
+        for (size_t k = 0; k < order.size(); ++k) {
+            for (auto &membership : result[order[k]].playlists) {
+                if (membership.name == playlistFilter) {
+                    membership.position = static_cast<int>(k);
+                }
+            }
+        }
+    }
+}
+
 void ScanController::applyFilters(bool inPlace)
 {
     // Own Recordings: the tracks of the recordings' playlist, as any
@@ -1507,79 +1588,7 @@ void ScanController::applyFilters(bool inPlace)
                 }
             }
         }
-        // The tracks staged into it, after the ones it has, in the order
-        // they were added, as Save will write them.
-        // Staged under either name: before a rename the old, after it the new.
-        QStringList staged = m_pendingAdditions.value(scannedFilter).toStringList();
-        if (scannedFilter != m_currentPlaylistFilter) {
-            staged << m_pendingAdditions.value(m_currentPlaylistFilter).toStringList();
-        }
-        if (!staged.isEmpty()) {
-            int last = -1;
-            std::set<std::string> listed;
-            for (const auto &track : result) {
-                last = std::max(last, playlistPosition(track, playlistFilter).value_or(-1));
-                listed.insert(track.filePath);
-            }
-            for (const QString &file : staged) {
-                const std::string path = file.toStdString();
-                if (listed.count(path) > 0) {
-                    continue;
-                }
-                const auto it = std::find_if(m_allTracks.begin(), m_allTracks.end(),
-                                             [&](const domain::Track &t) { return t.filePath == path; });
-                if (it == m_allTracks.end()) {
-                    continue;
-                }
-                domain::Track track = *it;
-                domain::PlaylistMembership membership;
-                membership.name = playlistFilter;
-                membership.position = ++last;
-                track.playlists.push_back(membership);
-                listed.insert(path);
-                pendingAdditions.insert(track.sourceId);
-                result.push_back(std::move(track));
-            }
-        }
-        // Then the moves, each in the order the ones before it left (the
-        // additions included), as Save writes them: the playlist renumbered
-        // from 0 in its new order, which is what the playlist sort shows.
-        QVariantList moves = m_pendingMoves.value(scannedFilter).toList();
-        if (scannedFilter != m_currentPlaylistFilter) {
-            moves << m_pendingMoves.value(m_currentPlaylistFilter).toList();
-        }
-        if (!moves.isEmpty()) {
-            std::vector<size_t> order(result.size());
-            std::iota(order.begin(), order.end(), size_t{0});
-            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-                return playlistPosition(result[a], playlistFilter).value_or(std::numeric_limits<int>::max())
-                       < playlistPosition(result[b], playlistFilter).value_or(std::numeric_limits<int>::max());
-            });
-            for (const QVariant &m : moves) {
-                const QVariantMap move = m.toMap();
-                const std::string path = move.value(QStringLiteral("filePath")).toString().toStdString();
-                const auto at = std::find_if(order.begin(), order.end(), [&](size_t i) { return result[i].filePath == path; });
-                if (at == order.end()) {
-                    continue;
-                }
-                const size_t row = *at;
-                order.erase(at);
-                const size_t to = std::min(static_cast<size_t>(std::max(move.value(QStringLiteral("toIndex")).toInt(), 0)),
-                                           order.size());
-                order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), row);
-                // A track added at a place is shown as added, not moved.
-                if (!move.value(QStringLiteral("addedAt")).toBool()) {
-                    pendingMoves.insert(result[row].sourceId);
-                }
-            }
-            for (size_t k = 0; k < order.size(); ++k) {
-                for (auto &membership : result[order[k]].playlists) {
-                    if (membership.name == playlistFilter) {
-                        membership.position = static_cast<int>(k);
-                    }
-                }
-            }
-        }
+        applyStagedPlaylistEdits(result, scannedFilter, m_currentPlaylistFilter, pendingAdditions, pendingMoves);
     }
 
     // After the playlist's rows, so a row's place among those is its place
@@ -1923,14 +1932,19 @@ QVariantList ScanController::playlistTracks(const QString &playlist) const
     if (playlist.isEmpty()) {
         return result;
     }
-    const std::string name = scannedPlaylistName(playlist).toStdString();
+    // The playlist as Browse shows it with nothing sorted or searched: its
+    // rows, then what is staged into it and moved in it (Browse's own
+    // applyStagedPlaylistEdits). Staged removals stay, marked by the page.
+    // path-ok: #324, the sidebar and Browse know a playlist by its joined name only.
+    const QString scanned = scannedPlaylistName(playlist);
+    const std::string name = scanned.toStdString();
+    std::vector<domain::Track> rows = domain::filterByScope(m_allTracks, domain::TrackScope::playlist(name));
+    std::set<std::string> added;
+    std::set<std::string> moved;
+    applyStagedPlaylistEdits(rows, scanned, playlist, added, moved);
     std::vector<std::pair<int, const domain::Track *>> entries;
-    for (const auto &track : m_allTracks) {
-        for (const auto &membership : track.playlists) {
-            if (membership.name == name) {
-                entries.emplace_back(membership.position, &track);
-            }
-        }
+    for (const auto &track : rows) {
+        entries.emplace_back(playlistPosition(track, name).value_or(std::numeric_limits<int>::max()), &track);
     }
     std::stable_sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
     for (const auto &entry : entries) {
@@ -1951,6 +1965,8 @@ QVariantList ScanController::playlistTracks(const QString &playlist) const
             playlists << aliasedPlaylistName(m_playlistAliases, QString::fromStdString(membership.name));
         }
         m["playlistNames"] = playlists;
+        m["pendingAddition"] = added.count(track.sourceId) > 0;
+        m["pendingMove"] = moved.count(track.sourceId) > 0;
         result.append(m);
     }
     return result;
