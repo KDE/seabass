@@ -1073,7 +1073,7 @@ void alignAndPutBack(Check &check, const fs::path &fixture)
     // The five in rekordbox, and the two with a grid of Engine's own.
     check.is("off-beat-cues-found", align.tracks()->count() == 7 && align.tickableCount() == 7);
     align.tickAll(true);
-    align.stage();
+    // Ticking stages the moves (#225).
     if (!check.is("align-saved", app.session->pendingCount() > 0 && app.write(false).empty())) {
         return;
     }
