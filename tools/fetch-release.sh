@@ -57,6 +57,46 @@ pipeline_status() {  # <id>
     api "$API/projects/$PROJECT/pipelines/$1" | jq -r '.status'
 }
 
+# <dmg> <channel>: the macOS package's main executable carries KDE e.V.'s
+# Developer ID signature. Checked on Linux, without a Mac: only the main
+# executable is pulled out of the image (7z reads a .dmg) and searched for
+# the certificate's name, as `grep -a -c 'Developer ID Application'` shows
+# it (2 in a good one, 0 in an unsigned one). The frameworks inside are
+# signed even in a package Gatekeeper refuses, so they prove nothing; the
+# main executable is the one that counts. The team is 5433B4KXM8 unless
+# SEABASS_SIGN_TEAM_ID says otherwise, as in tools/macos-bundle-check.sh.
+#
+# The channel is NOT checked: it is only a string constant in the binary
+# (seabass_version.hpp.in), not a field anything can be read from
+# reliably, so a wrong channel is caught by "Verifying a build" (Settings
+# shows it), not here.
+seabass_macos_dmg_signed() {
+    local dmg="$1" channel="$2"
+    local team="${SEABASS_SIGN_TEAM_ID:-5433B4KXM8}" tmp
+    local want="Developer ID Application: K Desktop Environment e.V. ($team)"
+    command -v 7z >/dev/null || { echo "  macos: 7z is needed to check $dmg" >&2; return 1; }
+    tmp="$(mktemp -d)"
+    if ! 7z x -y -bd -o"$tmp" "$dmg" '*/seabass.app/Contents/MacOS/seabass' >/dev/null 2>&1; then
+        echo "  macos: could not read $dmg" >&2
+        rm -rf "$tmp"
+        return 1
+    fi
+    local exe; exe="$(find "$tmp" -type f -path '*/seabass.app/Contents/MacOS/seabass' | head -n 1)"
+    if [ -z "$exe" ] || ! grep -a -q -F "$want" "$exe"; then
+        rm -rf "$tmp"
+        echo "  macos: $dmg" >&2
+        echo "         is NOT signed for distribution (no \"$want\" in its main executable)." >&2
+        echo "         Gatekeeper would refuse it on users' Macs. A tag pipeline's macos:universal" >&2
+        echo "         is never signed; KDE's signing service only clears the Seabass/X.Y branches." >&2
+        echo "         Fix: press macos:universal in the Seabass/X.Y branch pipeline at the tag's" >&2
+        echo "         commit, with the variable SEABASS_RELEASE_CHANNEL=$channel, put that .dmg" >&2
+        echo "         here as $(basename "$dmg") and run this again." >&2
+        return 1
+    fi
+    rm -rf "$tmp"
+    return 0
+}
+
 id="$(pipeline_id || true)"
 if [ -z "$id" ]; then
     echo "no pipeline for $tag yet." >&2
@@ -98,7 +138,9 @@ want_linux="linux:package"
 want_windows="craft_windows_qt6_x86_64"
 # One universal package on Qt 6.8, macOS 12 and later, since 2026-10-09;
 # the Craft halves it was merged from are parked. On a tag it is signed ad
-# hoc: see docs/releasing.md, "Signing depends on the ref".
+# hoc, so what this fetches is refused by seabass_macos_dmg_signed below;
+# the publishable one comes from the branch pipeline (docs/releasing.md,
+# "Signing depends on the ref").
 want_macos_universal="macos:universal"
 
 jobs="$(api "$API/projects/$PROJECT/pipelines/$id/jobs?per_page=100")"
@@ -151,7 +193,8 @@ universal="$dest/$(seabass_package_name "$version" "$channel" macos dmg)"
 if [ ! -f "$universal" ]; then
     if ! fetch_job "$want_macos_universal" macos dmg; then
         missing=1
-        echo "         press $want_macos_universal in the tag's pipeline and run this again,"
+        echo "         press $want_macos_universal in the Seabass/X.Y branch pipeline at the tag's"
+        echo "         commit with SEABASS_RELEASE_CHANNEL=$channel (signed; the tag's job is not),"
         echo "         or build it on a Mac (docs/releasing.md, \"A universal macOS package\")"
         echo "         and put it here as:"
         echo "           $(seabass_package_name "$version" "$channel" macos dmg)"
@@ -159,6 +202,11 @@ if [ ! -f "$universal" ]; then
 else
     echo "  macos:   $universal (already here, kept)"
     echo "           $(sha256sum "$universal" | cut -d" " -f1)"
+fi
+# Whatever its source, a macOS package that is not signed for distribution
+# is never complete. The tag pipeline's dmg fails here, on purpose.
+if [ -f "$universal" ] && ! seabass_macos_dmg_signed "$universal" "$channel"; then
+    missing=1
 fi
 
 echo

@@ -185,7 +185,11 @@ development build.
 A release tag runs the full lane: Linux build and the whole `ctest`
 suite including the `integration` label, Windows build, test, installer
 and installer test, and the universal macOS package. None of them is
-signed on a tag: see "Signing depends on the ref" above.
+signed on a tag: see "Signing depends on the ref" above. So the macOS
+package that is published is never the tag job's: it is the
+`macos:universal` job of the `Seabass/X.Y` branch pipeline at the tag's
+commit, pressed with the variable `SEABASS_RELEASE_CHANNEL=<stable|beta|alpha>`
+(without it the channel is `dev`).
 
 | Platform | Job | Package |
 |---|---|---|
@@ -197,9 +201,17 @@ The `<channel>` in a filename is the build channel, which is what the
 binary reports in its own Settings. The directory it is served from is the
 website channel.
 
-`fetch-release.sh` takes the macOS package from `macos:universal`,
-unless one built by hand on a Mac is already in place, and refuses to
-call the release complete without it.
+`fetch-release.sh` takes the macOS package already in place (the branch
+job's, or one built by hand on a Mac) and otherwise tries the tag
+pipeline's `macos:universal`. Either way it checks the main executable
+for KDE e.V.'s Developer ID signature (`7z x` of
+`seabass.app/Contents/MacOS/seabass`, then the string `Developer ID
+Application: K Desktop Environment e.V. (5433B4KXM8)`; team overridable
+with `SEABASS_SIGN_TEAM_ID`) and refuses to call the release complete
+without it. The tag job's `.dmg` always fails that check, which is
+intended: the frameworks inside are signed even then, only the main
+executable shows it, and Gatekeeper refuses such a package (#340). The
+channel inside the binary is not checked; "Verifying a build" covers it.
 
 `tools/fetch-release.sh` puts them in
 `~/Seabass/releases/<channel>/` under exactly those names, which are also
@@ -251,7 +263,10 @@ check one slice and pass. On a `Seabass/X.Y` branch it also has the bundle
 and the image signed and the image notarised by KDE's signing service, the
 nightly runs it by itself, and a failure there fails the pipeline; a push
 to that branch offers it as a button, signed as well. Everywhere else it
-is a button and the package is signed ad hoc. master's nightly does not
+is a button and the package is signed ad hoc. The `.dmg` to publish
+therefore always comes from the branch job, started with
+`SEABASS_RELEASE_CHANNEL` set to the release's channel, never from the
+tag job. master's nightly does not
 run it: there is one macOS runner, and `linux:qt68` builds and tests every
 push against the same Qt.
 
