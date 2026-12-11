@@ -57,6 +57,7 @@ std::optional<std::string> pipeJoinedTitleArtistKey(const Track &track);
 // callers matching across formats (TrackMatcher) or against a local
 // cue backup (the restore path) both consume the result immediately,
 // well within that scope.
+//
 // Whether a row that has its file may still be matched to another file by
 // name. Across sticks it must: a track stored from one stick is the same
 // song on another under a different path, which is what Metadata Backup
@@ -77,18 +78,25 @@ enum class MatchScope { AcrossLibraries, OneStick };
 //
 // Both injected, because the domain neither keys paths nor reads disks:
 // pathKey is application::normalizedPathKey, sameFile asks the filesystem
-// and answers false when it cannot tell (a file not there).
+// and answers true for one file, false for two (a case-sensitive
+// filesystem can hold both spellings), and nullopt when it cannot tell
+// (a file not there).
 struct StickFiles
 {
     std::function<std::string(const std::string &)> pathKey;
-    std::function<bool(const std::string &, const std::string &)> sameFile;
+    std::function<std::optional<bool>(const std::string &, const std::string &)> sameFile;
 };
 
 // With `files`, a row whose exact path finds no partner is paired with the
 // one row on the other side whose path has the same key, when the key
 // names exactly one row on each side and the filesystem says the two are
-// one file. Anything else under a shared key (two rows on a side, two
-// files) is left as the exact path left it, never picked between.
+// one file. Under MatchScope::OneStick it is enough that the filesystem
+// does not say two files: a stick can hold one song twice, and when it
+// cannot tell, the name fallback would pick whichever twin row it reaches
+// first (#307). Only when no row has the track's path key may a
+// metadata-matched twin be used. Anything else under a shared key (two
+// rows on a side, two files) is left as the exact path left it, never
+// picked between.
 std::vector<std::pair<const Track *, const Track *>> matchTracks(const std::vector<Track> &a,
                                                                    const std::vector<Track> &b,
                                                                    MatchScope scope = MatchScope::AcrossLibraries,

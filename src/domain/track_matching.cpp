@@ -151,13 +151,26 @@ std::vector<std::pair<const Track *, const Track *>> matchTracks(const std::vect
         // a case-sensitive filesystem, or a second row for this one, and
         // picking between them is a guess. An `a` row that shares its key
         // with another `a` row is left too, so no `b` row is paired twice.
+        //
+        // Across libraries the filesystem has to confirm one file. Within
+        // one stick it only must not say two files (#307): a stick can
+        // hold one song twice (..._1.mp3 beside ....mp3), and when the
+        // filesystem cannot tell (a spelling with no file behind it, a
+        // catalog read without its audio) the name fallback below paired
+        // the track with whichever twin row it reached first, so a grid
+        // or cue set meant for one file landed on the other's row while
+        // the player loaded the playlist's own row without it. The row
+        // under the track's own path key is that file's row; only when
+        // no row has that key may the fallback pick a twin.
         if (files && !trackA.filePath.empty()) {
             const std::string key = files->pathKey(trackA.filePath);
             const auto keyIt = bByPathKey.find(key);
-            if (keyIt != bByPathKey.end() && keyIt->second.size() == 1 && aCountByPathKey[key] == 1
-                && files->sameFile(trackA.filePath, keyIt->second.front()->filePath)) {
-                matches.emplace_back(&trackA, keyIt->second.front());
-                continue;
+            if (keyIt != bByPathKey.end() && keyIt->second.size() == 1 && aCountByPathKey[key] == 1) {
+                const std::optional<bool> same = files->sameFile(trackA.filePath, keyIt->second.front()->filePath);
+                if (same == true || (scope == MatchScope::OneStick && !same.has_value())) {
+                    matches.emplace_back(&trackA, keyIt->second.front());
+                    continue;
+                }
             }
         }
 

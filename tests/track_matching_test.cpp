@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <cctype>
 #include <iostream>
+#include <optional>
 
 #include "domain/track_matching.hpp"
 
@@ -429,6 +431,83 @@ int main()
         std::vector<Track> namedStored = {stored};
         assert(matchTracks(named, namedStored).size() == 1 && "a shared filename still matches");
         std::cout << "case 10b (matchTracks: an empty filename is no key) OK\n";
+    }
+
+    // matchTracks, MatchScope::OneStick (#307): a stick holding one song
+    // twice has two Engine rows for it, and a rekordbox track for one of
+    // the two files pairs with the row of its own file -- another spelling
+    // of the same path is that file -- not with whichever twin the
+    // metadata fallback reaches first. Only when no row has that path may
+    // a matched twin be used.
+    {
+        StickFiles files;
+        files.pathKey = [](const std::string &p) {
+            std::string key;
+            key.reserve(p.size());
+            for (unsigned char c : p) {
+                key.push_back(static_cast<char>(std::tolower(c)));
+            }
+            return key;
+        };
+        // The filesystem cannot tell (a catalog read without its audio).
+        files.sameFile = [](const std::string &, const std::string &) { return std::optional<bool>{}; };
+
+        const auto song = [](const std::string &id, const std::string &relative, const std::string &filePath) {
+            Track t;
+            t.sourceId = id;
+            t.filename = relative.substr(relative.rfind('/') + 1);
+            t.filePath = filePath;
+            t.title = "Song";
+            t.artist = "Artist";
+            t.durationSeconds = 200.0;
+            return t;
+        };
+        // Two Engine rows for the two identical files; the twin first, so
+        // the metadata fallback's first pick is the twin.
+        std::vector<Track> engine = {
+            song("e-twin", "Contents/02_X.mp3", "/stick/Contents/02_X.mp3"),
+            song("e-own", "Contents/02_X-1.mp3", "/stick/Contents/02_X-1.mp3"),
+        };
+        // The rekordbox track for the second file, its path spelled in
+        // another case.
+        std::vector<Track> rekordbox = {
+            song("r1", "contents/02_x-1.mp3", "/stick/contents/02_x-1.mp3"),
+        };
+
+        auto matches = matchTracks(rekordbox, engine, MatchScope::OneStick, &files);
+        assert(matches.size() == 1);
+        assert(matches[0].second->sourceId == "e-own" && "the row of the track's own file, not the twin's");
+
+        // The files' sizes known (the same bytes on every row): the
+        // OneStick name-skip must not stand in the way either.
+        for (auto &t : engine) {
+            t.fileSizeBytes = 19451704;
+        }
+        rekordbox[0].fileSizeBytes = 19451704;
+        matches = matchTracks(rekordbox, engine, MatchScope::OneStick, &files);
+        assert(matches.size() == 1);
+        assert(matches[0].second->sourceId == "e-own" && "with sizes known, still the own file's row");
+
+        // No row has the track's path: a matched twin may still be used.
+        std::vector<Track> elsewhere = {
+            song("r9", "contents/02_y-1.mp3", "/stick/contents/02_y-1.mp3"),
+        };
+        matches = matchTracks(elsewhere, engine, MatchScope::OneStick, &files);
+        assert(matches.size() == 1 && "a track with no row of its own file still matches a twin");
+
+        // Across libraries the own-path preference does not apply: paths
+        // name files on different sticks there.
+        matches = matchTracks(rekordbox, engine, MatchScope::AcrossLibraries, &files);
+        assert(matches.size() == 1 && matches[0].second->sourceId == "e-twin"
+               && "across libraries the metadata fallback still picks as before");
+
+        // The filesystem's "two files" stands: a case-sensitive
+        // filesystem can hold both spellings of one path as two files,
+        // and those must not be paired by the key alone.
+        files.sameFile = [](const std::string &, const std::string &) { return std::optional<bool>{false}; };
+        matches = matchTracks(rekordbox, engine, MatchScope::OneStick, &files);
+        assert(matches.empty() && "two files the filesystem says apart are not paired by their shared key");
+        std::cout << "case 11 (OneStick: the own file's row wins over a twin) OK\n";
     }
 
     std::cout << "all cases passed\n";

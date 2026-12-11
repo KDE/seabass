@@ -7,6 +7,7 @@
 #include <chrono>
 #include <exception>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -35,16 +36,19 @@ public:
     // through both. On FAT32 and exFAT "Akki (De)/x.mp3" and
     // "AKKI (DE)/x.mp3" do; on a case-sensitive filesystem they are two
     // files or one name for nothing. A path that cannot be opened, or
-    // decoded, is not the same file as anything.
-    static bool sameFileOnDisk(const std::string &a, const std::string &b)
+    // decoded, tells nothing either way.
+    static std::optional<bool> sameFileOnDisk(const std::string &a, const std::string &b)
     {
         try {
             std::error_code ec;
             const bool same = std::filesystem::equivalent(infrastructure::longPathSafe(pathFromUtf8(a)),
                                                           infrastructure::longPathSafe(pathFromUtf8(b)), ec);
-            return same && !ec;
+            if (ec) {
+                return std::nullopt;
+            }
+            return same;
         } catch (const std::exception &) {
-            return false;
+            return std::nullopt;
         }
     }
 

@@ -240,6 +240,83 @@ int main()
         std::cout << "case 1 (the plan) done\n";
     }
 
+    // 1c. One song twice on the stick (#307): two identical files (same
+    // bytes, different names), two Engine rows, and a rekordbox track for
+    // the second file. The plan sends it to the Engine row of its own
+    // file, not to a twin's, even when the two catalogs spell that file's
+    // path differently and the filesystem cannot confirm the spellings
+    // open one file (a catalog read without its audio). Only when no row
+    // has that path may a matched twin be used.
+    {
+        domain::StickFiles files;
+        files.pathKey = [](const std::string &p) { return normalizedPathKey(p); };
+        files.sameFile = [](const std::string &, const std::string &) { return std::optional<bool>{}; };
+
+        const auto song = [](const std::string &format, const std::string &id, const std::string &relative,
+                             const std::string &filePath) {
+            domain::Track t = track(format, id, relative);
+            t.title = "Song";
+            t.artist = "Artist";
+            t.durationSeconds = 200.0;
+            t.filePath = filePath;
+            return t;
+        };
+        // The twin's row first, so the metadata fallback reaches it first.
+        std::vector<domain::Track> engine = {
+            song("engine", "e-twin", "Contents/02_X.mp3", "/stick/Contents/02_X.mp3"),
+            song("engine", "e-own", "Contents/02_X-1.mp3", "/stick/Contents/02_X-1.mp3"),
+        };
+        // The rekordbox track for the second file, its catalog spelling the
+        // path in another case (FAT ignores case; the catalogs need not
+        // agree on it).
+        std::vector<domain::Track> rekordbox = {
+            song("rekordbox", "r1", "contents/02_x-1.mp3", "/stick/contents/02_x-1.mp3"),
+        };
+
+        const BeatGridCopyPlan plan = planBeatGridCopy(rekordbox, engine, "/stick", &files);
+        check(plan.items.size() == 1 && plan.rekordboxOnly == 0 && plan.ambiguous == 0,
+              "one pair, got " + std::to_string(plan.items.size()) + "/" + std::to_string(plan.rekordboxOnly) + "/"
+                  + std::to_string(plan.ambiguous));
+        check(plan.items.size() == 1 && plan.items[0].engineTrackId == "e-own",
+              "the plan pairs the track with its own file's Engine row, got "
+                  + (plan.items.empty() ? std::string("none") : plan.items[0].engineTrackId));
+
+        // The same with the files' sizes known (the same bytes on every
+        // row): the OneStick name-skip must not stand in the way either.
+        for (auto &t : engine) {
+            t.fileSizeBytes = 19451704;
+        }
+        rekordbox[0].fileSizeBytes = 19451704;
+        const BeatGridCopyPlan sized = planBeatGridCopy(rekordbox, engine, "/stick", &files);
+        check(sized.items.size() == 1 && sized.items[0].engineTrackId == "e-own",
+              "with the sizes known the own row is still the one, got "
+                  + (sized.items.empty() ? std::string("none") : sized.items[0].engineTrackId));
+
+        // No Engine row has the track's path: a matched twin may be used.
+        std::vector<domain::Track> elsewhere = {
+            song("rekordbox", "r9", "contents/02_y-1.mp3", "/stick/contents/02_y-1.mp3"),
+        };
+        const BeatGridCopyPlan twin = planBeatGridCopy(elsewhere, engine, "/stick", &files);
+        check(twin.items.size() == 1, "a track with no row of its own file still matches a twin");
+
+        // The row the label is decided from is the same one: the twin row
+        // has an Engine grid, the own row has none, so the own row is
+        // completed ("New", not "Replaces Engine's").
+        FakeAnalysisWriter writer;
+        writer.answers = {
+            {"e-twin", {Outcome::AlreadySame, AnalysisImportResult::Waveform::AlreadySame, false, false}},
+            {"e-own", {Outcome::Written, AnalysisImportResult::Waveform::Written, true, false}},
+        };
+        const AnalysisSource source = [](const BeatGridCopyItem &) { return RekordboxAnalysis{}; };
+        const AnalysisCopyResult result = copyRekordboxAnalysis(plan, source, writer, {}, {});
+        check(writer.calls.size() == 1 && writer.calls[0].first == "e-own",
+              "the copy goes to the own row, got " + (writer.calls.empty() ? std::string("nothing") : writer.calls[0].first));
+        check(result.grids.written == 1 && result.completedRows == 1,
+              "the own row written and completed: the label is New, got written "
+                  + std::to_string(result.grids.written) + ", completed " + std::to_string(result.completedRows));
+        std::cout << "case 1c (twin copies on one stick) done\n";
+    }
+
     // 1b. --track: title or "artist - title", case ignored.
     {
         const auto item = [](const std::string &id, const std::string &artist, const std::string &title) {
