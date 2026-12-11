@@ -199,7 +199,7 @@ TestCase {
         }
         mouseClick(findChild(row, "rowCover"));
         compare(row.expanded, false, "a click on the cover, with nothing to play, does not open it");
-        button.forceActiveFocus(Qt.TabFocusReason);
+        button.forceActiveFocus(Qt.OtherFocusReason);
         keyClick(Qt.Key_Space);
         compare(row.expanded, true, "Space on the arrow");
         waitForPolish(testCase.Window.window);
@@ -339,7 +339,7 @@ TestCase {
         const box = name => findChild(findChild(row, "cueLine_" + id), name);
         for (const [name, key] of [["cueTick", "selected"], ["alsoName", "alsoNameOn"], ["alsoColour", "alsoColourOn"]]) {
             for (const on of [true, false]) {
-                box(name).forceActiveFocus(Qt.TabFocusReason);
+                box(name).forceActiveFocus(Qt.OtherFocusReason);
                 keyClick(Qt.Key_Space);
                 compare(line()[key], on, name);
                 waitForPolish(testCase.Window.window);
@@ -375,7 +375,7 @@ TestCase {
         again.c.setLineLook(at, id, "name", true);
         waitForPolish(testCase.Window.window);
         verify(box("cueTick").enabled && box("cueTick").checked);
-        box("cueTick").forceActiveFocus(Qt.TabFocusReason);
+        box("cueTick").forceActiveFocus(Qt.OtherFocusReason);
         keyClick(Qt.Key_Space);
         verify(!line().selected && !line().alsoNameOn);
         verify(box("cueTick").activeFocus, "it keeps the keyboard");

@@ -532,7 +532,7 @@ TestCase {
         compare(box(15), ticked, "the same box");
         compare(ticked.checked, false);
         compare(box(14).checked, true, "the others as they were");
-        ticked.forceActiveFocus(Qt.TabFocusReason);
+        ticked.forceActiveFocus(Qt.OtherFocusReason);
         keyClick(Qt.Key_Space);
         compare(ticked.checked, true, "by the keyboard too");
         compare(ticked.activeFocus, true, "the box keeps the keyboard");
@@ -552,7 +552,7 @@ TestCase {
 
         // Tab past the last box in sight brings the next one into view.
         list.positionViewAtBeginning();
-        box(0).forceActiveFocus(Qt.TabFocusReason);
+        box(0).forceActiveFocus(Qt.OtherFocusReason);
         for (let i = 1; i <= 12; ++i) {
             keyClick(Qt.Key_Tab);
             tryVerify(() => box(i) !== null && box(i).activeFocus, 2000, "Tab goes to box " + i);
