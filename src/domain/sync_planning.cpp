@@ -9,6 +9,7 @@
 #include "domain/track_matching.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -633,6 +634,55 @@ std::string describeStartCuesReplaced(const std::vector<CuePoint> &written, cons
             + formatCuePosition(cue.positionMs) + " on pad " + std::to_string(cue.hotCueNumber);
     }
     return text;
+}
+
+// "If Engine wins, rekordbox's pads 2 and 5 go.": the hot pads of
+// `target` that `written`, a choice of `winner`, takes off it, but for
+// those the question, `said`, names itself. Three are named and the rest
+// counted, as plain pad choices do. Empty for none.
+std::string describePadsGone(const std::vector<CuePoint> &written, const Track &winner, const Track &target,
+                             const std::string &said, double toleranceMs)
+{
+    const auto named = [&](int pad) {
+        const std::string n = std::to_string(pad);
+        for (const std::string &head : {"Pad " + n + ":", "on pad " + n}) {
+            for (std::size_t at = said.find(head); at != std::string::npos; at = said.find(head, at + 1)) {
+                const std::size_t next = at + head.size();
+                if (next >= said.size() || !std::isdigit(static_cast<unsigned char>(said[next]))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    std::vector<int> pads;
+    for (const CuePoint &cue : target.cues) {
+        if (cue.kind != CuePoint::Kind::Hot || named(cue.hotCueNumber)
+            || std::find(pads.begin(), pads.end(), cue.hotCueNumber) != pads.end()) {
+            continue;
+        }
+        const bool stays = std::any_of(written.begin(), written.end(), [&](const CuePoint &w) {
+            return w.kind == CuePoint::Kind::Hot && w.hotCueNumber == cue.hotCueNumber && w.isLoop == cue.isLoop
+                && sameCuePlace(w, cue, toleranceMs);
+        });
+        if (!stays) {
+            pads.push_back(cue.hotCueNumber);
+        }
+    }
+    if (pads.empty()) {
+        return {};
+    }
+    std::sort(pads.begin(), pads.end());
+    const std::size_t shown = pads.size() > 3 ? 3 : pads.size();
+    std::string list;
+    for (std::size_t i = 0; i < shown; ++i) {
+        list += (i == 0 ? "" : (i + 1 == shown && shown == pads.size() ? " and " : ", ")) + std::to_string(pads[i]);
+    }
+    if (pads.size() > shown) {
+        list += " and " + std::to_string(pads.size() - shown) + " more";
+    }
+    return "If " + catalogDisplayName(winner.format) + " wins, " + catalogDisplayName(target.format) + "'s "
+        + (pads.size() == 1 ? "pad " + list + " goes." : "pads " + list + " go.");
 }
 
 // Turns a conflict into a choice: nothing is applied until the DJ picks.
@@ -1549,6 +1599,21 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             for (const std::string &text :
                  {describeStartCuesReplaced(result.cuesIfAWins, original.trackA, original.trackB, said, tolerance.ms),
                   describeStartCuesReplaced(result.cuesIfBWins, original.trackB, original.trackA, said, tolerance.ms)}) {
+                if (!text.empty()) {
+                    const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
+                    result.reasonText += (last == '?' || last == '.' ? " " : ". ") + text;
+                }
+            }
+            // A question that is not about the pads themselves (an Engine
+            // pad over a memory cue, a missing tempo) names the pads that
+            // Engine winning takes off the other side (#333).
+            const bool aIsEngineHere = original.trackA.format == "engine";
+            if ((result.reason == SyncPlan::Reason::TempoUnsure || result.reason == SyncPlan::Reason::EngineMemoryOrHotCue)
+                && aIsEngineHere != (original.trackB.format == "engine")) {
+                const std::string text = describePadsGone(
+                    aIsEngineHere ? result.cuesIfAWins : result.cuesIfBWins, aIsEngineHere ? original.trackA : original.trackB,
+                    aIsEngineHere ? match.trackB : match.trackA, result.reasonText,
+                    result.reason == SyncPlan::Reason::TempoUnsure ? tolerance.unsureUpToMs : tolerance.ms);
                 if (!text.empty()) {
                     const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
                     result.reasonText += (last == '?' || last == '.' ? " " : ". ") + text;
