@@ -485,12 +485,19 @@ std::optional<std::vector<Id>> orderWithRunAt(const std::vector<Id> &order, cons
 // stay, and an Engine playlist's children follow it) in every library on
 // the stick named, each through its own writer: export.pdb's level
 // rewritten as rekordbox writes a level, OneLibrary's playlist row
-// renamed, Engine's title. A library with no playlist at the old path,
-// two there, or one at the new path already, is left alone and the log
-// says why, and so is an Engine library with smart playlists filed by the
-// old path, and a rekordbox or OneLibrary library where the node at the
-// old path is a folder (the save's summary says that one too); nothing
-// renamed anywhere is a skip. A name that is empty
+// renamed, Engine's title. Every library is checked before the first
+// write (#331), each at the new path worked out from its own tree: one
+// with no playlist at the old path, or where the new path is the old one,
+// has nothing to do; one with two playlists at the old path, one at the
+// new path already, or (Engine) smart playlists filed under the old path
+// refuses the whole rename, and nothing is written anywhere. A refusal is
+// the change's failure, with a text naming the playlist and why, so the
+// whole save goes back, unrelated changes in it included (as a create or
+// delete that refuses does). A rekordbox or OneLibrary library where the
+// node at the old path is a folder is left alone (the save's summary says
+// so); nothing renamed anywhere is a skip. A throw while writing (Engine
+// refusing a child's new spelling, say) fails the change too, and the
+// save loop takes back what was written. A name that is empty
 // (trimmed), or holds "/" or ";", fails.
 class RenamePlaylistChange : public PendingChange
 {

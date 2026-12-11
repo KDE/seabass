@@ -1570,58 +1570,83 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     // level "Techno/House" to "House" spells "Techno/" + "House", the old
     // path, though the leaf really changes. Each library below computes the
     // new path from its own tree, whose parent links say where the last
-    // segment starts (#317), and leaves a playlist whose name is the new
-    // one alone.
-    // Why a library with `atOld` playlists at the old path and `atNew` at
-    // the new one is left alone, or nothing when it is renamed.
-    const auto refusal = [&](const std::string &library, const std::string &at, int atOld,
-                             int atNew) -> std::optional<std::string> {
-        if (atOld == 0) {
-            return library + " has no such playlist";
-        }
-        if (atOld > 1) {
-            return library + " has " + std::to_string(atOld) + " playlists named \"" + m_playlist + "\"";
-        }
-        if (atNew > 0) {
-            return library + " has a playlist \"" + at + "\" already";
-        }
-        return std::nullopt;
+    // segment starts (#317); where that is the old path there is nothing
+    // to do in that library.
+    //
+    // Every library is checked before the first write (#331), so a library
+    // that refuses never leaves the others renamed while the save says it
+    // went through. Per library: no playlist at the old path, or the new
+    // path is the old one: nothing to do there. Two at the old path, one at
+    // the new path already, or (Engine) smart playlists filed under the old
+    // path: the whole rename is refused, nothing written anywhere. The node
+    // at the old path a folder (rekordbox, OneLibrary): left alone there,
+    // said. Otherwise it is renamed, to the path worked out here.
+    struct Plan
+    {
+        bool write = false;
+        std::string renamed;
+        uint32_t pdbId = 0;
     };
-    int done = 0;
+    Plan pdbPlan;
+    Plan oneLibraryPlan;
+    Plan enginePlan;
+    std::vector<std::string> refused;
     std::vector<std::string> leftAlone;
     // The libraries where the node at the old path is a folder: not the
     // playlist Browse renames, so it keeps its name there.
     QStringList folders;
+    // Whether a library with `atOld` playlists at the old path and `atNew`
+    // at `renamed` has anything to do (refusals and nothing-to-do said).
+    const auto check = [&](const std::string &library, const std::string &renamed, int atOld, int atNew,
+                           bool isFolder) {
+        if (atOld == 0) {
+            leftAlone.push_back(library + " has no such playlist");
+            return false;
+        }
+        if (renamed == m_playlist) {
+            leftAlone.push_back(library + " has it by that name already");
+            return false;
+        }
+        if (atOld > 1) {
+            refused.push_back(library + " has " + std::to_string(atOld) + " playlists named \"" + m_playlist
+                              + "\"; rename all but one of them first");
+            return false;
+        }
+        if (isFolder) {
+            leftAlone.push_back(library + "'s \"" + m_playlist + "\" is a folder, not a playlist");
+            return false;
+        }
+        if (atNew > 0) {
+            refused.push_back(library + " has a playlist \"" + renamed + "\" already");
+            return false;
+        }
+        return true;
+    };
+    int done = 0;
     try {
         if (m_libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto ids = pdbPlaylistIds(rows, m_playlist);
-            const std::string renamed = renamedPathOf(rows.playlistTree(), m_playlist, m_newName);
-            if (const auto why = refusal("rekordbox", renamed, static_cast<int>(ids.size()),
-                                         static_cast<int>(pdbPlaylistIds(rows, renamed).size()))) {
-                leftAlone.push_back(*why);
-            } else if (folderAt(rows.playlistTree(), m_playlist)) {
-                leftAlone.push_back("rekordbox's \"" + m_playlist + "\" is a folder, not a playlist");
+            pdbPlan.renamed = renamedPathOf(rows.playlistTree(), m_playlist, m_newName);
+            const bool isFolder = folderAt(rows.playlistTree(), m_playlist);
+            pdbPlan.write = check("rekordbox", pdbPlan.renamed, static_cast<int>(ids.size()),
+                                  static_cast<int>(pdbPlaylistIds(rows, pdbPlan.renamed).size()), isFolder);
+            pdbPlan.pdbId = ids.empty() ? 0 : ids.front();
+            if (isFolder && ids.size() == 1 && pdbPlan.renamed != m_playlist) {
                 folders << QStringLiteral("rekordbox");
-            } else if (rows.renamePlaylist(ids.front(), m_newName)) {
-                rows.endEdit();
-                session.noteItemApplied();
-                ++done;
             }
         }
         if (m_libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), RenameLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-            const std::string renamed = renamedPathOf(writer.playlistTree(), m_playlist, m_newName);
-            if (const auto why = refusal("OneLibrary", renamed, writer.playlistCountAtPath(m_playlist),
-                                         writer.playlistCountAtPath(renamed))) {
-                leftAlone.push_back(*why);
-            } else if (folderAt(writer.playlistTree(), m_playlist)) {
-                leftAlone.push_back("OneLibrary's \"" + m_playlist + "\" is a folder, not a playlist");
+            const int atOld = writer.playlistCountAtPath(m_playlist);
+            oneLibraryPlan.renamed = renamedPathOf(writer.playlistTree(), m_playlist, m_newName);
+            const bool isFolder = folderAt(writer.playlistTree(), m_playlist);
+            oneLibraryPlan.write = check("OneLibrary", oneLibraryPlan.renamed, atOld,
+                                         writer.playlistCountAtPath(oneLibraryPlan.renamed), isFolder);
+            if (isFolder && atOld == 1 && oneLibraryPlan.renamed != m_playlist) {
                 folders << QStringLiteral("onelibrary");
-            } else if (writer.renamePlaylist(m_playlist, m_newName)) {
-                ++done;
             }
         }
         if (m_libraries.contains(QStringLiteral("engine"))) {
@@ -1632,15 +1657,50 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             // From the tree's own parent links, not from the last '/' of the
             // string, which a "/" inside the name would turn into a cut
             // inside the name (#317).
-            const std::string renamed = atOld == 0
-                ? renamedPath(m_playlist, m_newName)
-                : infrastructure::engine::engineRenamedPathOf(root, m_playlist, m_newName);
-            if (const auto why = refusal("Engine", renamed, atOld,
-                                         infrastructure::engine::enginePlaylistCountAtPath(root, renamed))) {
-                leftAlone.push_back(*why);
-            } else if (const int smart = infrastructure::engine::engineSmartlistsFiledUnder(root, m_playlist); smart > 0) {
-                leftAlone.push_back("Engine has " + std::to_string(smart) + " smart playlists filed by its name");
-            } else if (infrastructure::engine::renameEnginePlaylist(root, m_playlist, renamed)) {
+            enginePlan.renamed = atOld == 0 ? renamedPath(m_playlist, m_newName)
+                                            : infrastructure::engine::engineRenamedPathOf(root, m_playlist, m_newName);
+            enginePlan.write = check("Engine DJ", enginePlan.renamed, atOld,
+                                     infrastructure::engine::enginePlaylistCountAtPath(root, enginePlan.renamed), false);
+            if (enginePlan.write) {
+                // Engine files a smart playlist by its parent's path, which
+                // renameEnginePlaylist does not follow: renamed, they would
+                // point at a path that is gone.
+                if (const int smart = infrastructure::engine::engineSmartlistsFiledUnder(root, m_playlist); smart > 0) {
+                    refused.push_back(smart == 1 ? std::string("Engine DJ files a smart playlist under it, which would "
+                                                               "lose its place; move that smart playlist elsewhere in "
+                                                               "Engine DJ first")
+                                                 : "Engine DJ files " + std::to_string(smart)
+                                                       + " smart playlists under it, which would lose their place; "
+                                                         "move those smart playlists elsewhere in Engine DJ first");
+                    enginePlan.write = false;
+                }
+            }
+        }
+        if (!refused.empty()) {
+            std::string joined;
+            for (const auto &why : refused) {
+                ctx.log().record("playlist-rename: not renamed in \"" + m_playlist + "\" anywhere: " + why);
+                joined += (joined.empty() ? "" : "; ") + why;
+            }
+            return ChangeOutcome::failure(QStringLiteral("\"%1\" is not renamed: %2.")
+                                              .arg(QString::fromStdString(m_playlist), QString::fromStdString(joined)));
+        }
+        if (pdbPlan.write) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
+            infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
+            if (rows.renamePlaylist(pdbPlan.pdbId, m_newName)) {
+                rows.endEdit();
+                session.noteItemApplied();
+                ++done;
+            }
+        }
+        if (oneLibraryPlan.write && sharedOneLibraryWriter(ctx, pioneer).renamePlaylist(m_playlist, m_newName)) {
+            ++done;
+        }
+        if (enginePlan.write) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RenameLabel);
+            if (infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_playlist, enginePlan.renamed)) {
                 session.noteItemApplied();
                 ++done;
             }

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <iostream>
 #include <map>
@@ -573,9 +574,9 @@ int main(int argc, char **argv)
 
     // 10. Renaming: Q1 to "Q One" in all three, read back by path with its
     //     tracks in their order; a name taken, an ambiguous path and an
-    //     Engine library with a smart playlist filed by the name are left
-    //     alone, each said; a folder takes its children's paths along; a
-    //     name with "/" fails.
+    //     Engine library with a smart playlist filed by the name refuse
+    //     the whole rename, each said (#331); a folder takes its children's
+    //     paths along; a name with "/" fails.
     {
         const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
         const std::string mdb = pathToUtf8(library / "Database2" / "m.db");
@@ -648,27 +649,38 @@ int main(int argc, char **argv)
             assert(order.count("Q One") && order["Q One"] < order["Fresh"] && "kept its place in the level");
         }
 
-        // A name taken: every library has "Fresher".
+        // A name taken: every library has "Fresher". The rename is refused
+        // as a whole, before any write, the text naming the playlist and
+        // each library's reason (#331).
         size_t mark = logText().size();
-        result = save(rename("Fresh", "Fresher", all));
-        assert(result.skippedIds.size() == 1 && "taken everywhere: a skip");
+        const auto refusedSave = [&](const std::shared_ptr<PendingChange> &change) {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            return runSaveLoop({change}, ctx);
+        };
+        result = refusedSave(rename("Fresh", "Fresher", all));
+        assert(result.appliedIds.isEmpty() && result.skippedIds.isEmpty());
+        assert(result.error.startsWith(QStringLiteral("\"Fresh\" is not renamed: rekordbox has a playlist \"Fresher\" "
+                                                      "already; OneLibrary has a playlist \"Fresher\" already; Engine DJ "
+                                                      "has a playlist \"Fresher\" already.")));
         assert(playlistWhereabouts(pioneerQ, libraryQ, "Fresh").having == all && "left alone");
-        for (const char *name : {"rekordbox", "OneLibrary", "Engine"}) {
-            assert(logText().substr(mark).find("not renamed in \"Fresh\" there: " + std::string(name)
+        for (const char *name : {"rekordbox", "OneLibrary", "Engine DJ"}) {
+            assert(logText().substr(mark).find("not renamed in \"Fresh\" anywhere: " + std::string(name)
                                                + " has a playlist \"Fresher\" already")
                    != std::string::npos);
         }
-        assert(logText().substr(mark).find("playlist-rename: \"Fresh\" renamed nowhere, skipped") != std::string::npos);
 
-        // Engine's "AC/DC" names two playlists (case 6).
+        // Engine's "AC/DC" names two playlists (case 6): refused.
         mark = logText().size();
-        result = save(rename("AC/DC", "Back", QStringList{QStringLiteral("engine")}));
-        assert(result.skippedIds.size() == 1);
+        result = refusedSave(rename("AC/DC", "Back", QStringList{QStringLiteral("engine")}));
+        assert(result.error.contains(QStringLiteral("\"AC/DC\" is not renamed: Engine DJ has 2 playlists named "
+                                                    "\"AC/DC\"; rename all but one of them first.")));
         assert(infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(library), "AC/DC") == 2 && "both still there");
-        assert(logText().substr(mark).find("there: Engine has 2 playlists named \"AC/DC\"") != std::string::npos);
+        assert(infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(library), "Back") == 0);
+        assert(logText().substr(mark).find("anywhere: Engine DJ has 2 playlists named \"AC/DC\"") != std::string::npos);
 
-        // A smart playlist filed under "Q One" in Engine: Engine is left
-        // alone, the other two are renamed.
+        // A smart playlist filed under "Q One" in Engine: the rename is
+        // refused everywhere, saying why and what to do; with the smart
+        // playlist gone it goes through in all three.
         {
             sqlite3 *db = nullptr;
             assert(sqlite3_open(mdb.c_str(), &db) == SQLITE_OK);
@@ -681,22 +693,19 @@ int main(int argc, char **argv)
                                 nullptr, nullptr, nullptr) == SQLITE_OK);
             sqlite3_close(db);
         }
-        mark = logText().size();
-        result = save(rename("Q One", "Q Two", all));
-        assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
-        assert(logText().substr(mark).find("not renamed in \"Q One\" there: Engine has 1 smart playlists filed by its name")
-               != std::string::npos);
-        assert(logText().substr(mark).find("renamed \"Q One\" to \"Q Two\" in 2 libraries") != std::string::npos);
-        assert(infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(library), "Q One") == 1 && "Engine left alone");
-        assert((playlistWhereabouts(pioneerQ, libraryQ, "Q Two").having
-                == QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}));
+        result = refusedSave(rename("Q One", "Q Two", all));
+        assert(result.error.startsWith(QStringLiteral("\"Q One\" is not renamed: Engine DJ files a smart playlist under "
+                                                      "it, which would lose its place; move that smart playlist "
+                                                      "elsewhere in Engine DJ first.")));
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Q One").having == all && "renamed nowhere");
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "Q Two").having.isEmpty());
         {
             sqlite3 *db = nullptr;
             assert(sqlite3_open(mdb.c_str(), &db) == SQLITE_OK);
             assert(sqlite3_exec(db, "DELETE FROM Smartlist;", nullptr, nullptr, nullptr) == SQLITE_OK);
             sqlite3_close(db);
         }
-        result = save(rename("Q One", "Q Two", QStringList{QStringLiteral("engine")}));
+        result = save(rename("Q One", "Q Two", all));
         assert(result.appliedIds.size() == 1 && playlistWhereabouts(pioneerQ, libraryQ, "Q Two").having == all);
         assert(std::get<2>(orderIn("Q Two")) == std::get<2>(before) && "Engine's entries in their order");
 
@@ -1529,6 +1538,142 @@ int main(int argc, char **argv)
                && "a folder is still no playlist to list");
     }
     std::cout << "case 22 (every node's own titles, folders included, from Engine and OneLibrary) OK\n";
+
+    // 23. A rename one library refuses is made nowhere (#331): every
+    //     library is checked before the first write, so rekordbox,
+    //     OneLibrary or Engine alone holding the new name, or Engine having
+    //     smart playlists filed under the old one, leaves all three with
+    //     the old name and the save fails with a text naming the playlist.
+    //     A library where the new path is the old one has nothing to do and
+    //     refuses nothing. A throw while writing Engine, after rekordbox
+    //     and OneLibrary were written, is taken back by the save loop.
+    //     Each step on playlists of its own, every failure said, so one
+    //     run shows them all.
+    {
+        const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const std::string enginePath = pathToUtf8(library);
+        const std::string mdb = pathToUtf8(library / "Database2" / "m.db");
+        bool ok = true;
+        const auto expect = [&](bool holds, const std::string &what) {
+            if (!holds) {
+                std::cerr << "case 23: " << what << "\n";
+                ok = false;
+            }
+        };
+        const auto pdbPlaylist = [&](const std::string &name) {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            rows.createPlaylist(0, name, false);
+            assert(rows.commit());
+        };
+        const auto oneLibraryPlaylist = [&](const std::string &name) {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", name, false);
+        };
+        const auto everywhere = [&](const std::string &name) {
+            pdbPlaylist(name);
+            oneLibraryPlaylist(name);
+            infrastructure::engine::createEnginePlaylist(enginePath, name);
+            assert(playlistWhereabouts(pioneerQ, libraryQ, name).having == all);
+        };
+        const auto saveRename = [&](const std::string &from, const std::string &to) {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            return runSaveLoop({std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, from, to, all)}, ctx);
+        };
+        const auto having = [&](const std::string &path) { return playlistWhereabouts(pioneerQ, libraryQ, path).having; };
+        // One library alone holds the new name.
+        const auto refusedBy = [&](const std::string &step, const std::string &from, const std::string &to,
+                                   const QString &library, const std::function<void(const std::string &)> &plant) {
+            everywhere(from);
+            plant(to);
+            const SaveLoopResult result = saveRename(from, to);
+            expect(!result.error.isEmpty(), step + ": the save reports a failure");
+            expect(result.error.contains(QStringLiteral("\"%1\" is not renamed").arg(QString::fromStdString(from)))
+                       && result.error.contains(QString::fromStdString(to)),
+                   step + ": the text names the playlist and the name (got \"" + result.error.toStdString() + "\")");
+            expect(having(from) == all, step + ": all three keep the old name, it is in "
+                                            + having(from).join(QStringLiteral(", ")).toStdString());
+            expect(having(to) == QStringList{library}, step + ": the new name only where it was, it is in "
+                                                         + having(to).join(QStringLiteral(", ")).toStdString());
+        };
+        refusedBy("rekordbox only", "R23", "R23 New", QStringLiteral("rekordbox"), pdbPlaylist);
+        refusedBy("OneLibrary only", "O23", "O23 New", QStringLiteral("onelibrary"), oneLibraryPlaylist);
+        refusedBy("Engine only", "E23", "E23 New", QStringLiteral("engine"),
+                  [&](const std::string &name) { infrastructure::engine::createEnginePlaylist(enginePath, name); });
+
+        // Engine has a smart playlist filed under the old name.
+        {
+            everywhere("S23");
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(mdb.c_str(), &db) == SQLITE_OK);
+            assert(sqlite3_exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                                    "VALUES ('u-23', 'Smart', 'S23;', '', '', '');",
+                                nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(db);
+            const SaveLoopResult result = saveRename("S23", "S23 New");
+            expect(!result.error.isEmpty() && result.error.contains(QStringLiteral("\"S23\" is not renamed"))
+                       && result.error.contains(QStringLiteral("smart playlist")),
+                   "smart playlist: the save fails, saying why (got \"" + result.error.toStdString() + "\")");
+            expect(having("S23") == all, "smart playlist: all three keep the old name");
+            expect(having("S23 New").isEmpty(), "smart playlist: the new name nowhere");
+            assert(sqlite3_open(mdb.c_str(), &db) == SQLITE_OK);
+            assert(sqlite3_exec(db, "DELETE FROM Smartlist;", nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(db);
+        }
+
+        // The new path is the old one in rekordbox only: there "T23" is a
+        // folder holding "H23", so "H23" stays "T23/H23"; OneLibrary and
+        // Engine have a top-level "T23/H23" that becomes "H23".
+        {
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+                const uint32_t folder = rows.createPlaylist(0, "T23", true);
+                rows.createPlaylist(folder, "H23", false);
+                assert(rows.commit());
+            }
+            {
+                infrastructure::onelibrary::SqlCipherLibrary lib;
+                const std::string dbPath = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+                infrastructure::onelibrary::SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+                db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(dbPath));
+                db.exec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
+                        "VALUES (9231, 923, 'T23/H23', NULL, 0, 0)");
+            }
+            djinterop::engine::load_database(enginePath).create_root_playlist("T23/H23");
+            assert(having("T23/H23") == all);
+            const SaveLoopResult result = saveRename("T23/H23", "H23");
+            expect(result.error.isEmpty() && result.appliedIds.size() == 1,
+                   "same path in one library: not a refusal (got \"" + result.error.toStdString() + "\")");
+            expect(having("T23/H23") == QStringList{QStringLiteral("rekordbox")}, "same path: rekordbox keeps its path");
+            expect((having("H23") == QStringList{QStringLiteral("onelibrary"), QStringLiteral("engine")}),
+                   "same path: renamed in OneLibrary and Engine");
+        }
+
+        // A throw while writing Engine, after rekordbox and OneLibrary were
+        // written: Engine's "W23" holds "Kid", and a top-level playlist
+        // titled "V23/Kid" makes the child's new spelling name two.
+        {
+            everywhere("W23");
+            infrastructure::engine::createEnginePlaylist(enginePath, "W23/Kid");
+            djinterop::engine::load_database(enginePath).create_root_playlist("V23/Kid");
+            const SaveLoopResult result = saveRename("W23", "V23");
+            expect(!result.error.isEmpty(), "write-time throw: the save reports a failure");
+            expect(having("W23") == all, "write-time throw: all three keep the old name, it is in "
+                                             + having("W23").join(QStringLiteral(", ")).toStdString());
+            expect(having("V23").isEmpty(), "write-time throw: the new name nowhere");
+            expect(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "W23/Kid") == 1,
+                   "write-time throw: Engine's child where it was");
+        }
+
+        // An ordinary rename still goes through in all three.
+        {
+            everywhere("G23");
+            const SaveLoopResult result = saveRename("G23", "G23 New");
+            expect(result.error.isEmpty() && result.appliedIds.size() == 1, "ordinary rename: the save goes through");
+            expect(having("G23 New") == all && having("G23").isEmpty(), "ordinary rename: renamed in all three");
+        }
+        assert(ok && "case 23: see above");
+    }
+    std::cout << "case 23 (a rename one library refuses is made nowhere; a write-time throw is taken back) OK\n";
 
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
