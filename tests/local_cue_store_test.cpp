@@ -5,6 +5,7 @@
 #include <sqlite3.h>
 
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -241,9 +242,9 @@ int main()
         std::cout << "case 3e (a key built from other values is left alone, #329) OK\n";
     }
 
-    // The move runs once per store: the open that did it records the
-    // key's format, and a later open does no rekey work. An old key
-    // planted after that stays as it is.
+    // Stable 1.0.x rewrites a key back to the "|" form on its upserts, so
+    // the move is not a one-time step: an old-form row written after the
+    // first open is moved by the next one.
     {
         const fs::path oncePath = seabass::testing::scratchRoot() / "seabass_local_cue_store_once_test.db";
         fs::remove(oncePath);
@@ -251,15 +252,68 @@ int main()
             LocalCueStore store(seabass::pathToUtf8(oncePath));
             store.upsert({makeTrack("n1", "song.mp3", "Song", "Artist", 200.0, {hotCue})}, "engine", "STICK");
         }
-        assert(rawText(oncePath, "SELECT version FROM title_artist_key_version") == "2");
         rawExec(oncePath, "UPDATE tracks SET title_artist_key = 'song|artist';");
         {
             LocalCueStore store(seabass::pathToUtf8(oncePath));
         }
-        assert(rawText(oncePath, "SELECT title_artist_key FROM tracks") == "song|artist"
-               && "the second open did not rekey");
+        assert(rawText(oncePath, "SELECT title_artist_key FROM tracks") != "song|artist"
+               && "the next open moved the old-form key");
         fs::remove(oncePath);
-        std::cout << "case 3f (the move runs on one open only, #329) OK\n";
+        std::cout << "case 3f (an old-form key written after an open is moved at the next, #329) OK\n";
+    }
+
+    // An open with nothing to move takes no write lock: another handle
+    // holding one does not make it wait.
+    {
+        const fs::path freePath = seabass::testing::scratchRoot() / "seabass_local_cue_store_nolock_test.db";
+        fs::remove(freePath);
+        {
+            LocalCueStore store(seabass::pathToUtf8(freePath));
+            store.upsert({makeTrack("f1", "song.mp3", "Song", "Artist", 200.0, {hotCue})}, "engine", "STICK");
+        }
+        sqlite3 *holder = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(freePath).c_str(), &holder) == SQLITE_OK);
+        assert(sqlite3_exec(holder, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+        const auto began = std::chrono::steady_clock::now();
+        {
+            LocalCueStore store(seabass::pathToUtf8(freePath));
+            assert(store.readAll().size() == 1);
+        }
+        assert(std::chrono::steady_clock::now() - began < std::chrono::seconds(2)
+               && "nothing to move: the open did not wait for the write lock");
+        sqlite3_exec(holder, "ROLLBACK", nullptr, nullptr, nullptr);
+        sqlite3_close(holder);
+        fs::remove(freePath);
+        std::cout << "case 3g (an open with nothing to move takes no write lock, #329) OK\n";
+    }
+
+    // A move that cannot be made does not stop the store opening: with a
+    // writer holding the lock past the busy timeout the keys stay as they
+    // are, and the row is still found by its filename.
+    {
+        const fs::path busyPath = seabass::testing::scratchRoot() / "seabass_local_cue_store_busy_test.db";
+        fs::remove(busyPath);
+        {
+            LocalCueStore store(seabass::pathToUtf8(busyPath));
+            store.upsert({makeTrack("b1", "song.mp3", "Song", "Artist", 200.0, {hotCue})}, "engine", "STICK");
+        }
+        rawExec(busyPath, "UPDATE tracks SET title_artist_key = 'song|artist';");
+        sqlite3 *holder = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(busyPath).c_str(), &holder) == SQLITE_OK);
+        assert(sqlite3_exec(holder, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+        {
+            LocalCueStore store(seabass::pathToUtf8(busyPath));
+            assert(store.readAll().size() == 1 && "the store opened and reads its row");
+            sqlite3_exec(holder, "ROLLBACK", nullptr, nullptr, nullptr);
+            CuePoint newCue{CuePoint::Kind::Hot, 5, 5000.0, "#0000FF", "busy"};
+            store.upsert({makeTrack("b2", "song.mp3", "Song", "Artist", 200.0, {newCue})}, "engine", "STICK");
+            auto all = store.readAll();
+            assert(all.size() == 1 && "found by its filename");
+            assert(all[0].cues.size() == 1 && all[0].cues[0].positionMs == 5000.0);
+        }
+        sqlite3_close(holder);
+        fs::remove(busyPath);
+        std::cout << "case 3h (a move that cannot be made leaves the store open, #329) OK\n";
     }
 
     // Snapshots: independent of upsert()'s merged state, each createSnapshot()

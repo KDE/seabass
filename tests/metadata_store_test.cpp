@@ -5,6 +5,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -579,10 +580,10 @@ int main()
         std::cout << "case 5e (a match key built from other values is left alone, #329) OK\n";
     }
 
-    // ---- case 5f: the move runs once per store (#329) -----------------
+    // ---- case 5f: the move is not a one-time step (#329) --------------
     //
-    // The open that did it records the key's format; a later open does
-    // no rekey work, so an old key planted after that stays as it is.
+    // Stable 1.0.x rewrites a key back to the "|" form on its backups, so
+    // an old-form row written after the first open is moved by the next.
     {
         const fs::path onceDb = root / "oncekey" / "metadata.db";
         Track song = sampleTrack(stick, "Contents/Kalte Nacht/Erste.mp3", "Erste");
@@ -590,14 +591,64 @@ int main()
             MetadataStore metadata(onceDb);
             store(metadata, {song}, sourceFor(stick));
         }
-        assert(rawText(onceDb, "SELECT version FROM title_artist_key_version") == "2");
         rawExec(onceDb, "UPDATE tracks SET match_key = 'ta:erste|kaltenacht';");
         {
             MetadataStore again(onceDb);
         }
-        assert(rawText(onceDb, "SELECT match_key FROM tracks") == "ta:erste|kaltenacht"
-               && "the second open did not rekey");
-        std::cout << "case 5f (the move runs on one open only, #329) OK\n";
+        assert(rawText(onceDb, "SELECT match_key FROM tracks") != "ta:erste|kaltenacht"
+               && "the next open moved the old-form key");
+        std::cout << "case 5f (an old-form key written after an open is moved at the next, #329) OK\n";
+    }
+
+    // ---- case 5g: nothing to move, no write lock (#329) ---------------
+    {
+        const fs::path freeDb = root / "nolock" / "metadata.db";
+        Track song = sampleTrack(stick, "Contents/Kalte Nacht/Erste.mp3", "Erste");
+        {
+            MetadataStore metadata(freeDb);
+            store(metadata, {song}, sourceFor(stick));
+        }
+        sqlite3 *holder = nullptr;
+        assert(sqlite3_open(pathToUtf8(freeDb).c_str(), &holder) == SQLITE_OK);
+        assert(sqlite3_exec(holder, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+        const auto began = std::chrono::steady_clock::now();
+        {
+            MetadataStore again(freeDb);
+            assert(again.trackCount() == 1);
+        }
+        assert(std::chrono::steady_clock::now() - began < std::chrono::seconds(2)
+               && "nothing to move: the open did not wait for the write lock");
+        sqlite3_exec(holder, "ROLLBACK", nullptr, nullptr, nullptr);
+        sqlite3_close(holder);
+        std::cout << "case 5g (an open with nothing to move takes no write lock, #329) OK\n";
+    }
+
+    // ---- case 5h: a move that cannot be made (#329) -------------------
+    //
+    // A writer holding the lock past the busy timeout: the store still
+    // opens, the keys stay, and the row is found by its filename.
+    {
+        const fs::path busyDb = root / "busykey" / "metadata.db";
+        Track song = sampleTrack(stick, "Contents/Kalte Nacht/Erste.mp3", "Erste");
+        {
+            MetadataStore metadata(busyDb);
+            store(metadata, {song}, sourceFor(stick));
+        }
+        rawExec(busyDb, "UPDATE tracks SET match_key = 'ta:erste|kaltenacht';");
+        sqlite3 *holder = nullptr;
+        assert(sqlite3_open(pathToUtf8(busyDb).c_str(), &holder) == SQLITE_OK);
+        assert(sqlite3_exec(holder, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+        {
+            MetadataStore opened(busyDb);
+            assert(opened.trackCount() == 1 && "the store opened and reads its row");
+            sqlite3_exec(holder, "ROLLBACK", nullptr, nullptr, nullptr);
+            assert(rawText(busyDb, "SELECT match_key FROM tracks") == "ta:erste|kaltenacht");
+            const auto summary = store(opened, {song}, sourceFor(stick, "RV2", CatalogNew));
+            assert(summary.tracksAdded == 0 && "the row is found by its filename");
+            assert(opened.trackCount() == 1);
+        }
+        sqlite3_close(holder);
+        std::cout << "case 5h (a move that cannot be made leaves the store open, #329) OK\n";
     }
 
     // ---- case 6: rows with no file on this stick --------------------

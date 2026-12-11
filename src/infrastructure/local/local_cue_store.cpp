@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <iostream>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -46,11 +47,6 @@ double durationToleranceSeconds()
 
 constexpr const char *Context = "local cue store";
 
-// How tracks.title_artist_key joins title and artist (#329): 1 (or no
-// title_artist_key_version row) with "|", 2 with \x1f. Its own small
-// table, not a column, so a build that does not know it opens the store
-// as before.
-constexpr int TitleArtistKeyVersion = 2;
 
 // The shared RAII statement and exec() (sqlite_statement.hpp) with this
 // store's error-message context bound in, so every call site below stays
@@ -368,43 +364,45 @@ LocalCueStore::LocalCueStore(std::string path)
     addColumnIfMissing(m_db, "ALTER TABLE cues ADD COLUMN is_loop INTEGER NOT NULL DEFAULT 0");
     addColumnIfMissing(m_db, "ALTER TABLE cues ADD COLUMN loop_end_ms REAL NOT NULL DEFAULT 0");
 
-    // Keys stored before the separator changed (#329): title_artist_key
-    // was packed with "|", which a title or artist can contain. Once per
-    // store (title_artist_key_version records it), a row whose stored key
-    // is exactly the old packing of its own stored title and artist gets
-    // the new key, so the next upsert finds it instead of adding a second
-    // row beside it. A key that is anything else was not built from these
+    // Keys stored with "|" between title and artist (#329): a build before
+    // this one wrote them so, and stable 1.0.x does again on its upserts
+    // when it opens the same file. On every open, a row whose stored key is
+    // exactly the old packing of its own stored title and artist gets the
+    // new key, so the next upsert finds it instead of adding a second row
+    // beside it. A key that is anything else was not built from these
     // fields and is left as it is: it is still found the way it was.
-    // One transaction, so a store is rekeyed whole or not at all.
-    exec(m_db, "CREATE TABLE IF NOT EXISTS title_artist_key_version (version INTEGER NOT NULL);");
-    const auto keyVersion = [&]() {
-        Stmt v(m_db, "SELECT version FROM title_artist_key_version");
-        return v.step() ? v.columnInt(0) : 0;
-    };
-    if (keyVersion() < TitleArtistKeyVersion) {
-        exec(m_db, "BEGIN IMMEDIATE");
-        try {
-            // Asked again under the write lock: another handle may have
-            // rekeyed the store meanwhile.
-            if (keyVersion() < TitleArtistKeyVersion) {
-                std::vector<std::pair<sqlite3_int64, std::optional<std::string>>> rekey;
-                {
-                    Stmt select(m_db, "SELECT id, title, artist, title_artist_key FROM tracks");
-                    while (select.step()) {
-                        Track row;
-                        row.title = select.columnText(1);
-                        row.artist = select.columnText(2);
-                        std::optional<std::string> stored;
-                        if (!select.columnIsNull(3)) {
-                            stored = select.columnText(3);
-                        }
-                        auto key = domain::titleArtistKey(row);
-                        if (stored == domain::pipeJoinedTitleArtistKey(row) && key != stored) {
-                            rekey.emplace_back(select.columnInt64(0), std::move(key));
-                        }
-                    }
+    // Looked for with a read first; the write lock is taken only when a
+    // row is to move, and then in one transaction. If the move cannot be
+    // made (read-only file, a writer holding the lock past the timeout),
+    // the store opens with its keys unmoved: lookups fall back to the
+    // filename, as they did before.
+    try {
+        const auto findRekeys = [&]() {
+            std::vector<std::pair<sqlite3_int64, std::optional<std::string>>> rekey;
+            Stmt select(m_db, "SELECT id, title, artist, title_artist_key FROM tracks WHERE instr(title_artist_key, '|') > 0");
+            while (select.step()) {
+                Track row;
+                row.title = select.columnText(1);
+                row.artist = select.columnText(2);
+                std::optional<std::string> stored;
+                if (!select.columnIsNull(3)) {
+                    stored = select.columnText(3);
                 }
-                for (const auto &[id, key] : rekey) {
+                auto key = domain::titleArtistKey(row);
+                if (stored == domain::pipeJoinedTitleArtistKey(row) && key != stored) {
+                    rekey.emplace_back(select.columnInt64(0), std::move(key));
+                }
+            }
+            return rekey;
+        };
+        if (!findRekeys().empty()) {
+            bool inTransaction = false;
+            try {
+                exec(m_db, "BEGIN IMMEDIATE");
+                inTransaction = true;
+                // Asked again under the write lock: another handle may
+                // have moved the rows meanwhile.
+                for (const auto &[id, key] : findRekeys()) {
                     Stmt update(m_db, "UPDATE tracks SET title_artist_key = ? WHERE id = ?");
                     if (key) {
                         update.bind(1, *key);
@@ -414,16 +412,17 @@ LocalCueStore::LocalCueStore(std::string path)
                     update.bindInt64(2, id);
                     update.run();
                 }
-                exec(m_db, "DELETE FROM title_artist_key_version;");
-                Stmt insert(m_db, "INSERT INTO title_artist_key_version (version) VALUES (?)");
-                insert.bind(1, TitleArtistKeyVersion);
-                insert.run();
+                exec(m_db, "COMMIT");
+                inTransaction = false;
+            } catch (...) {
+                if (inTransaction) {
+                    sqlite3_exec(m_db, "ROLLBACK", nullptr, nullptr, nullptr);
+                }
+                throw;
             }
-            exec(m_db, "COMMIT");
-        } catch (...) {
-            sqlite3_exec(m_db, "ROLLBACK", nullptr, nullptr, nullptr);
-            throw;
         }
+    } catch (const std::exception &e) {
+        std::cerr << "local cue store: left the title and artist keys as they are (" << e.what() << ")\n";
     }
     closeOnThrow.armed = false;
 }
