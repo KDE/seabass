@@ -1074,7 +1074,7 @@ TestCase {
     function test_aFolderInTwoFormatsIsNotRenamed() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0);
-        for (const library of ["rekordbox", "onelibrary"]) {
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
             verify(stickFixture.plantFolder(stick, "Sets", library), library);
         }
         compare(stickFixture.plantPlaylist(stick, "Sets/A", ["rekordbox", "onelibrary", "engine"], 0).length, 0);
