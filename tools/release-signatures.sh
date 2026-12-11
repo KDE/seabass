@@ -8,7 +8,7 @@
 # One place for the answer, so the fetch and the gate before publishing
 # cannot disagree (#340: unsigned macOS packages went out three times,
 # because KDE's signing service clears branches and not tags and the tag
-# pipeline's jobs pass anyway).
+# pipeline's Mac job then made an ad hoc one).
 #
 # Sourced by tools/fetch-release.sh, or run as the gate:
 #
@@ -60,8 +60,8 @@ seabass_macos_dmg_signed() {
     if [ "$hits" -lt 2 ]; then
         echo "  macos: $dmg" >&2
         echo "         is NOT signed for distribution (no \"$want\" in its main executable)." >&2
-        echo "         Gatekeeper would refuse it on users' Macs. A tag pipeline's macos:universal" >&2
-        echo "         is never signed; KDE's signing service only clears the Seabass/X.Y branches." >&2
+        echo "         Gatekeeper would refuse it on users' Macs. A tag has no signed" >&2
+        echo "         macos:universal; KDE's signing service only clears the Seabass/X.Y branches." >&2
         echo "         Fix: press macos:universal in the Seabass/X.Y branch pipeline at the tag's" >&2
         echo "         commit, with the variable SEABASS_RELEASE_CHANNEL=$channel, put that .dmg" >&2
         echo "         here as $(basename "$dmg") and run this again. A .dmg built by hand is refused" >&2
@@ -175,7 +175,7 @@ seabass_windows_exe_signed() {
         echo "  windows: $exe" >&2
         echo "           is NOT signed for distribution: $why." >&2
         echo "           Windows would warn every user who starts it. KDE's signing service clears" >&2
-        echo "           branches, not tags, so a tag pipeline's package is unsigned." >&2
+        echo "           branches, not tags, so a tag has no signed package." >&2
         echo "           Fix: press craft_windows_qt6_x86_64 in the Seabass/X.Y branch pipeline at the" >&2
         echo "           tag's commit, with the variable SEABASS_RELEASE_CHANNEL=$channel, put that .exe" >&2
         echo "           here as $(basename "$exe") and run this again. The branch must still be at" >&2

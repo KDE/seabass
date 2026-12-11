@@ -98,9 +98,9 @@ want_linux="linux:package"
 # (docs/releasing.md, "Packages before the tag").
 want_windows="craft_windows_qt6_x86_64"
 # One universal package on Qt 6.8, macOS 12 and later, since 2026-10-09;
-# the Craft halves it was merged from are parked. On a tag it is signed ad
-# hoc, so what this fetches is refused by seabass_macos_dmg_signed below;
-# the publishable one comes from the branch pipeline (docs/releasing.md,
+# the Craft halves it was merged from are parked. A tag has no such job
+# (and with the key it would fail), so nothing is fetched and the person
+# is told where to press it; the publishable one comes from the branch pipeline (docs/releasing.md,
 # "Signing depends on the ref").
 want_macos_universal="macos:universal"
 
@@ -148,13 +148,19 @@ echo "into $dest:"
 missing=0
 fetch_job "$want_linux" linux tar.gz || missing=1
 # An installer already in place (the branch job's, signed) is kept, as the
-# .dmg is: fetching the tag job's would overwrite it with an unsigned one.
+# .dmg is: a fetch must not overwrite the signed branch job's package.
 winexe="$dest/$(seabass_package_name "$version" "$channel" windows exe)"
 if [ -f "$winexe" ]; then
     echo "  windows: $winexe (already here, kept)"
     echo "           $(sha256sum "$winexe" | cut -d" " -f1)"
 else
-    fetch_job "$want_windows" windows exe || missing=1
+    if ! fetch_job "$want_windows" windows exe; then
+        missing=1
+        echo "         press $want_windows in the Seabass/X.Y branch pipeline at the tag's"
+        echo "         commit with SEABASS_RELEASE_CHANNEL=$channel (signed; a tag has no such job),"
+        echo "         and put the .exe here as:"
+        echo "           $(seabass_package_name "$version" "$channel" windows exe)"
+    fi
 fi
 universal="$dest/$(seabass_package_name "$version" "$channel" macos dmg)"
 # A universal package already in place (built by hand on a Mac with
@@ -163,7 +169,7 @@ if [ ! -f "$universal" ]; then
     if ! fetch_job "$want_macos_universal" macos dmg; then
         missing=1
         echo "         press $want_macos_universal in the Seabass/X.Y branch pipeline at the tag's"
-        echo "         commit with SEABASS_RELEASE_CHANNEL=$channel (signed; the tag's job is not),"
+        echo "         commit with SEABASS_RELEASE_CHANNEL=$channel (signed; a tag has no such job),"
         echo "         and put the .dmg here as:"
         echo "           $(seabass_package_name "$version" "$channel" macos dmg)"
         echo "         (a hand build is refused too, unless signed with KDE e.V.'s Developer ID)"
@@ -173,7 +179,7 @@ else
     echo "           $(sha256sum "$universal" | cut -d" " -f1)"
 fi
 # Whatever its source, a macOS package that is not signed for distribution
-# is never complete. The tag pipeline's dmg fails here, on purpose.
+# is never complete. An ad hoc signed dmg fails here, on purpose.
 if [ -f "$universal" ] && ! seabass_macos_dmg_signed "$universal" "$channel"; then
     missing=1
 fi

@@ -51,7 +51,7 @@ the standard jobs have run green beside them.
 | Nightly schedule, master | `linux:nightly`: full build, every test but the storm (`timing` tests run one at a time after the rest). It ends at once, green, when master is still at the commit of the last nightly that passed. |
 | Weekly schedule | `linux:qt68` (Qt 6.8.3, with `-DSEABASS_STORM_TESTS=ON`, every label), `craft_windows_qt6_x86_64`, `craft_appimage_qt6_x86_64`, `macos:universal`. |
 | Buttons | `linux:qt68` on `Seabass/X.Y` (the release check before a tag), `linux:coverage` on any branch, the package jobs. |
-| Release tag | `tag:tested-commit`, then the packages. No test lane: the job refuses the tag unless a branch pipeline at the same commit passed with `linux:build-test` in it (and, if `linux:qt68` ran there, it passed). |
+| Release tag | `tag:tested-commit`, then `linux:package`. The Mac and Windows packages come from the `Seabass/X.Y` branch pipeline, not the tag (signing clears branches only). No test lane: the job refuses the tag unless a branch pipeline at the same commit passed with `linux:build-test` in it (and, if `linux:qt68` ran there, it passed). |
 
 The numbers behind the split: every build on Invent is cold (there is no
 cache storage, so `cache:` does nothing), about 80 minutes on a loaded
@@ -121,8 +121,10 @@ comes from Invent's project Settings -> CI/CD -> Runners.
 the Windows installer and the AppImage KDE distributes. They package;
 they do not test (craft-ci sets `/.buildTests = False`). The Craft macOS
 halves are parked; the Mac package is `macos:universal`, built on Qt 6.8
-outside Craft. All of them run on the weekly schedule and on release
-tags, and are buttons everywhere else.
+outside Craft. All of them run on the weekly schedule and are buttons
+everywhere else. A release tag gets no Mac or Windows job (the signing
+service clears branches, not tags); the AppImage stays a button there.
+None of the package jobs is interruptible, so a push does not cancel one.
 
 So Windows is built twice, on purpose and by different toolchains:
 Craft/MSVC for what KDE ships, MSYS2/UCRT64 in `windows:*` for what

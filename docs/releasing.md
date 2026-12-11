@@ -157,10 +157,18 @@ service clears a request by project and exact ref name
 on `Seabass/0.8` and `Seabass/1.0` for macOS signing and notarisation and
 Windows signing, and on `master` for Windows signing only: `master` is in
 neither macOS list. A tag is
-its own ref name and is not listed, and the secure services key has not
-reached our tag pipelines either (the tags are not protected). A tag pipeline's
-packages come out unsigned and its jobs still pass; only the log says
-"is not cleared for signing. Skipping."
+its own ref name and is not listed, and the secure services key does not
+reach our tag pipelines either (the tags are not protected). So a tag
+pipeline makes no signed package. Without the key, `macos:universal` and
+`craft_windows_qt6_x86_64` do not exist on a tag, so there is no button to
+press by mistake (#340). If the key ever does reach a tag, `macos:universal`
+runs and asks for signing, the service refuses, and the job goes red; it
+never leaves an ad hoc `.dmg` behind. `craft_appimage_qt6_x86_64` stays a
+button on a tag, as AppImages are not signed, and `linux:package` runs.
+Off a `Seabass/X.Y` branch `macos:universal` is ad hoc signed and refuses
+a release channel (`stable`, `beta`, `alpha`) with exit 1. The package
+jobs are not interruptible, so a push to the branch does not cancel one in
+flight.
 
 The MSYS2 Windows chain (`windows:build` and what follows it) needs a
 self-hosted runner tagged `windows`, and none is registered, so it does
@@ -183,34 +191,33 @@ development build.
 
 ## What CI builds
 
-A release tag runs the full lane: Linux build and the whole `ctest`
-suite including the `integration` label, Windows build, test, installer
-and installer test, and the universal macOS package. None of them is
-signed on a tag: see "Signing depends on the ref" above. So the macOS
-package that is published is never the tag job's: it is the
-`macos:universal` job of the `Seabass/X.Y` branch pipeline at the tag's
-commit, pressed with the variable `SEABASS_RELEASE_CHANNEL=<stable|beta|alpha>`
-(without it the channel is `dev`).
+A release tag builds the Linux tarball (`linux:package`) and checks the
+tag (`tag:tested-commit`). The Mac and Windows packages are not made from
+the tag: see "Signing depends on the ref" above. They come from the
+`Seabass/X.Y` branch pipeline at the tag's commit, where the Mac and
+Windows jobs are pressed with the variable
+`SEABASS_RELEASE_CHANNEL=<stable|beta|alpha>` (without it the channel is
+`dev`).
 
 | Platform | Job | Package |
 |---|---|---|
 | Linux | `linux:package` | `seabass-<version>_<channel>_linux.tar.gz` |
-| Windows | `craft_windows_qt6_x86_64` (Craft; the MSYS2 `windows:package` only once a Windows runner exists) | `seabass-<version>_<channel>_windows.exe` |
-| macOS | `macos:universal` of the `Seabass/X.Y` branch pipeline, pressed with `SEABASS_RELEASE_CHANNEL` (never the tag job's) | `seabass-<version>_<channel>_macos.dmg` |
+| Windows | `craft_windows_qt6_x86_64` of the `Seabass/X.Y` branch pipeline, pressed with `SEABASS_RELEASE_CHANNEL` (Craft; the MSYS2 `windows:package` only once a Windows runner exists) | `seabass-<version>_<channel>_windows.exe` |
+| macOS | `macos:universal` of the `Seabass/X.Y` branch pipeline, pressed with `SEABASS_RELEASE_CHANNEL` | `seabass-<version>_<channel>_macos.dmg` |
 
 The `<channel>` in a filename is the build channel, which is what the
 binary reports in its own Settings. The directory it is served from is the
 website channel.
 
 `fetch-release.sh` takes the macOS package already in place (the branch
-job's) and otherwise tries the tag pipeline's `macos:universal`. Either
-way it checks the main executable for KDE e.V.'s Developer ID signature
+job's) and otherwise tries the tag pipeline's `macos:universal`, which a
+tag does not have, so it says where to press the button. It checks the main executable for KDE e.V.'s Developer ID signature
 (`7z x` of `seabass.app/Contents/MacOS/seabass`, then `Developer ID
 Application: <name> (5433B4KXM8)`; the team is overridable with
 `SEABASS_SIGN_TEAM_ID`) and refuses to call the release complete
-without it. The tag job's `.dmg` always fails that check, which is
+without it. An ad hoc signed `.dmg` fails that check, which is
 intended (#340): Qt's frameworks keep The Qt Company's Developer ID even
-in the tag job's package, so only the main executable shows whether
+in such a package, so only the main executable shows whether
 KDE e.V. signed it, and Gatekeeper refuses an unsigned one. A `.dmg`
 built by hand is refused as well unless it is signed with KDE e.V.'s
 Developer ID; without `SEABASS_SIGN_COMMAND` it is signed ad hoc. The
@@ -219,8 +226,7 @@ notarising fails. The channel inside the binary is not checked;
 "Verifying a build" covers it.
 
 Like the `.dmg`, a Windows installer already in place is kept and not
-fetched over, so the branch job's signed one is never replaced by the
-tag job's unsigned one.
+fetched over, so the branch job's signed one is never replaced.
 
 The Windows installer gets the same treatment: its Authenticode
 signature must be made by a certificate for K Desktop Environment e.V.
@@ -291,12 +297,13 @@ and a `sync --dry-run` that fails or prints no OneLibrary count fails the
 job. It refuses when the runner cannot execute x86_64 code, rather than
 check one slice and pass. On a `Seabass/X.Y` branch it also has the bundle
 and the image signed and the image notarised by KDE's signing service, the
-nightly runs it by itself, and a failure there fails the pipeline; a push
-to that branch offers it as a button, signed as well. Everywhere else it
-is a button and the package is signed ad hoc. The `.dmg` to publish
-therefore always comes from the branch job, started with
-`SEABASS_RELEASE_CHANNEL` set to the release's channel, never from the
-tag job. master's nightly does not
+weekly schedule runs it by itself, and a failure there fails the pipeline;
+a push to that branch offers it as a button, signed as well. Everywhere
+else it is a button and the package is signed ad hoc, and a release channel
+is refused there. On a tag it does not exist without the signing key, and
+with the key it fails, as no tag is cleared for signing. The `.dmg` to
+publish therefore always comes from the branch job, started with
+`SEABASS_RELEASE_CHANNEL` set to the release's channel. master's nightly does not
 run it: there is one macOS runner, and `linux:qt68` builds and tests every
 push against the same Qt.
 
@@ -404,9 +411,9 @@ the download directory.
   release aimed at DJs; that needs a self-contained build, and it is not
   written yet.
 - **The macOS package has to be universal, and CI signs it only on a
-  `Seabass/X.Y` branch.** `macos:universal` builds it on every ref, a tag
-  included, but a tag's package is signed ad hoc, and Gatekeeper will say
-  it cannot be verified.
+  `Seabass/X.Y` branch.** `macos:universal` builds it on every ref but a
+  tag, and off a branch it is ad hoc signed, which Gatekeeper will say
+  it cannot be verified; a release channel is refused there.
   Rosetta translates x86_64 to ARM and never the reverse, so an arm64-only
   `.dmg` mounts on an Intel Mac and refuses to launch -- and
   `publish-release.py` has one macOS slot, which is the right shape only if

@@ -427,10 +427,13 @@ craft_macos_qt6_x86_64:
 # macOS signing (see .macos:universal-craft for why); ad hoc everywhere
 # else.
 #
-# Runs by itself only where a package is wanted: the weekly schedule
-# (so a Mac build that broke is seen within the week, not on release day)
-# and release tags. Everywhere else it is a button: there is one macOS
-# runner, and linux:qt68 tests against the same Qt.
+# Runs by itself only on the weekly schedule (so a Mac build that broke is
+# seen within the week, not on release day). Everywhere else it is a
+# button, except on a tag: there it does not exist unless the signing key
+# reaches the tag (see the rules). There is one macOS runner, and
+# linux:qt68 tests against the same Qt. Off a Seabass/X.Y branch the
+# package is ad hoc signed, and a release channel (stable, beta, alpha) is
+# refused there with exit 1: only dev builds are unsigned.
 #
 # Nothing outside the system is assumed on the runner: cmake and ninja come
 # from pip, Qt from aqtinstall, into the job's own directory. Qt is cached
@@ -441,6 +444,10 @@ craft_macos_qt6_x86_64:
 # one. The venv holding the tools is not cached (see below).
 macos:universal:
   stage: deploy
+  # Not interruptible: a push to Seabass/X.Y must not cancel the release
+  # package being built from it, which is how 1.0.4's was cancelled on
+  # 2026-12-11.
+  interruptible: false
   tags:
     - macOS
   # Nothing to wait for on a push, so it starts at once. On a tag it waits
@@ -463,7 +470,18 @@ macos:universal:
       allow_failure: true
       variables:
         SEABASS_UNIVERSAL_SIGN: "yes"
+    # A tag the key reaches asks for signing, but the signing service
+    # clears exact ref names and no tag is cleared, so it refuses: the job
+    # goes red and never makes an ad hoc stable .dmg.
     - if: '$CI_COMMIT_TAG && $KDECI_SECURE_SERVICES_KEY'
+      variables:
+        SEABASS_UNIVERSAL_SIGN: "yes"
+    # A tag the key does not reach gets no Mac button: pressed, it made a
+    # stable .dmg signed ad hoc, which a Mac refuses to open (#340). The
+    # signed package for a tag comes from its Seabass/X.Y branch pipeline,
+    # with SEABASS_RELEASE_CHANNEL set on the job's page.
+    - if: '$CI_COMMIT_TAG'
+      when: never
     - when: manual
       allow_failure: true
   variables:
@@ -516,6 +534,12 @@ macos:universal:
       channel="${SEABASS_RELEASE_CHANNEL:-dev}"
       case "${CI_COMMIT_TAG:-}" in releases/*/*) channel="$(echo "$CI_COMMIT_TAG" | cut -d/ -f2)" ;; esac
       echo "Channel: $channel"
+      # Only a dev build may go unsigned. A package on a release channel
+      # is meant for people, and macOS refuses one signed ad hoc (#340).
+      if [ "$channel" != "dev" ] && [ "${SEABASS_UNIVERSAL_SIGN:-}" != "yes" ]; then
+        echo "Refusing: a $channel package must be signed, and $CI_COMMIT_REF_NAME is not cleared for signing. Build it from its Seabass/X.Y branch pipeline." >&2
+        exit 1
+      fi
       SEABASS_RELEASE_CHANNEL="$channel" QT_DIR="$qt" src/tools/macos-monterey-dmg.sh src macos-work \
           "kde-ci-unverified/seabass-$CI_COMMIT_REF_SLUG-$CI_PIPELINE_IID-macos-universal.dmg"
     # The same read-only check a release gets on a Mac, against the committed
@@ -567,14 +591,31 @@ macos:universal:
 # The manual branch keeps allow_failure, which is a different thing: a
 # manual job nobody starts must not hold the pipeline open.
 #
-# The rules below are the template's own (sysadmin/ci-utilities,
-# gitlab-templates/blocks/windows-base.yml). Written out in full rather
+# The rules below are the craft lane's rules (the template is
+# sysadmin/craft-ci) plus one for tags. Written out in full rather
 # than setting keys at job level, because a matching rule supplies its
 # own and a job-level value would not reliably win. Overriding `rules`
 # replaces the template's list outright; every other key of the job --
 # image, tags, script, artifacts -- still comes from the template.
+#
+# Windows writes its rules out, to add one: a tag the signing key does not
+# reach gets no button, because pressed it made an installer without
+# KDE's signature, which Windows warns about (the Mac twin of this was
+# #340). The installer for a tag comes from its Seabass/X.Y branch
+# pipeline, pressed with SEABASS_RELEASE_CHANNEL. Not interruptible: a
+# push to the branch must not cancel a release package in flight, which
+# is how 1.0.4's were cancelled on 2026-12-11.
 craft_windows_qt6_x86_64:
-  rules: *craft_lane_rules
+  interruptible: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $SEABASS_SCHEDULE == "weekly" && $KDECI_SECURE_SERVICES_KEY'
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_TAG && $KDECI_SECURE_SERVICES_KEY'
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - when: manual
+      allow_failure: true
 
 # --- Linux AppImage, from the same Craft blueprint as the other two.
 # Built on KDE's AlmaLinux 9 VM image and packaged by linuxdeploy. It
@@ -582,7 +623,10 @@ craft_windows_qt6_x86_64:
 # AppImage cannot use the system's Plasma integration and would otherwise
 # look like Qt's plain Basic style. Same rules as the other Craft jobs: a
 # button on a push, automatic on the weekly schedule and release tags.
+# Not interruptible, as Windows above: a push must not cancel a release
+# package in flight.
 craft_appimage_qt6_x86_64:
+  interruptible: false
   rules: *craft_lane_rules
 
 # ---- Which pipeline runs what ----
