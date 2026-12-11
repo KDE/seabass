@@ -105,6 +105,120 @@ int wholeMs(double offMs)
     return std::max(1, static_cast<int>(std::lround(std::abs(offMs))));
 }
 
+// For each point, its own beat and up to `reach` beats either side of it,
+// as the grid has them (#203): what a cue can be placed on by hand.
+std::vector<std::vector<double>> beatsAroundPoints(const domain::CueBeatAlignment &alignment,
+                                                    const std::vector<double> &beats, int reach)
+{
+    std::vector<std::vector<double>> around;
+    around.reserve(alignment.points.size());
+    for (const domain::CueBeatDistance &point : alignment.points) {
+        const auto at = std::lower_bound(beats.begin(), beats.end(), point.beatMs - 0.001);
+        const auto own = static_cast<std::ptrdiff_t>(at - beats.begin());
+        const auto first = std::max<std::ptrdiff_t>(0, own - reach);
+        const auto last = std::min<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(beats.size()) - 1, own + reach);
+        std::vector<double> some;
+        for (auto i = first; i <= last; ++i) {
+            some.push_back(beats[static_cast<std::size_t>(i)]);
+        }
+        around.push_back(std::move(some));
+    }
+    return around;
+}
+
+// The index of a point's own beat among the beats around it; -1 if none.
+int ownBeatIndex(const std::vector<double> &around, double beatMs)
+{
+    for (std::size_t i = 0; i < around.size(); ++i) {
+        if (std::abs(around[i] - beatMs) < 0.001) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+// Where a point placed `beats` from its own lands; nullopt past the grid
+// or the reach.
+std::optional<double> placedBeatMs(const MeasuredTrack &measured, int point, int beats)
+{
+    if (point < 0 || static_cast<std::size_t>(point) >= measured.beatsAround.size()
+        || std::abs(beats) > CueAlignmentController::MaximumPlacementBeats) {
+        return std::nullopt;
+    }
+    const std::vector<double> &around = measured.beatsAround[static_cast<std::size_t>(point)];
+    const int own = ownBeatIndex(around, measured.alignment.points[static_cast<std::size_t>(point)].beatMs);
+    const int at = own + beats;
+    if (own < 0 || at < 0 || at >= static_cast<int>(around.size())) {
+        return std::nullopt;
+    }
+    return around[static_cast<std::size_t>(at)];
+}
+
+// The track's cues on its grid's timeline, as a staged change hands them
+// over: with Stage Selected every listed point on its own beat, then each
+// placed point on the beat it was placed on. A loop whose start moves
+// keeps its length unless its end was moved too. Nullopt when a placement
+// would put a cue before the track's start or a loop's end before its
+// start.
+std::optional<std::vector<domain::CuePoint>> stagedCues(const MeasuredTrack &measured, bool alignAll,
+                                                        double toleranceMs, const std::map<int, int> &placed,
+                                                        const std::vector<int> &listed, int *moved)
+{
+    std::vector<domain::CuePoint> cues = measured.track.cues;
+    for (domain::CuePoint &cue : cues) {
+        cue.positionMs -= measured.gridShiftMs;
+        if (cue.isLoop) {
+            cue.loopEndMs -= measured.gridShiftMs;
+        }
+    }
+    if (alignAll) {
+        cues = domain::cuesAlignedToBeats(std::move(cues), measured.alignment, toleranceMs);
+    }
+    const auto endMovedToo = [&](std::size_t cueIndex) {
+        for (std::size_t p = 0; p < measured.alignment.points.size(); ++p) {
+            const domain::CueBeatDistance &d = measured.alignment.points[p];
+            if (d.cueIndex != cueIndex || !d.loopEnd) {
+                continue;
+            }
+            const bool isListed = std::find(listed.begin(), listed.end(), static_cast<int>(p)) != listed.end();
+            return placed.count(static_cast<int>(p)) > 0 || (alignAll && isListed);
+        }
+        return false;
+    };
+    for (const auto &[point, beats] : placed) {
+        const std::optional<double> target = placedBeatMs(measured, point, beats);
+        if (!target || *target < 0) {
+            return std::nullopt;
+        }
+        const domain::CueBeatDistance &d = measured.alignment.points[static_cast<std::size_t>(point)];
+        domain::CuePoint &cue = cues[d.cueIndex];
+        if (d.loopEnd) {
+            cue.loopEndMs = *target;
+        } else {
+            const double delta = *target - cue.positionMs;
+            cue.positionMs = *target;
+            if (cue.isLoop && !endMovedToo(d.cueIndex)) {
+                cue.loopEndMs += delta;
+            }
+        }
+    }
+    int count = 0;
+    for (std::size_t i = 0; i < cues.size(); ++i) {
+        const domain::CuePoint &cue = cues[i];
+        if (cue.isLoop && cue.loopEndMs <= cue.positionMs) {
+            return std::nullopt;
+        }
+        const domain::CuePoint &was = measured.track.cues[i];
+        const bool startMoved = std::abs(cue.positionMs - (was.positionMs - measured.gridShiftMs)) > 0.001;
+        const bool endMoved = cue.isLoop && std::abs(cue.loopEndMs - (was.loopEndMs - measured.gridShiftMs)) > 0.001;
+        count += (startMoved ? 1 : 0) + (endMoved ? 1 : 0);
+    }
+    if (moved) {
+        *moved = count;
+    }
+    return cues;
+}
+
 // A library as the page names it, for the bar's steps.
 std::string libraryName(const std::string &format)
 {
@@ -281,6 +395,8 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
                     measured.offByLibraryOffset = off > 0 && all;
                 }
             }
+            measured.beatsAround = beatsAroundPoints(measured.alignment, beats,
+                                                     CueAlignmentController::MaximumPlacementBeats);
             measured.key = junkKeyFor(track);
             measured.path = path;
             measured.track = track;
@@ -335,9 +451,52 @@ QVariant CueAlignmentListModel::data(const QModelIndex &index, int role) const
     case LibraryOffsetRole:
         return measured.offByLibraryOffset;
     case TickedRole:
-        return row.ticked;
+        return row.staged;
     case StagedRole:
         return row.staged;
+    case SourceIdRole:
+        return QString::fromStdString(measured.track.sourceId);
+    case LibraryPathRole:
+        return measured.path;
+    case DurationMsRole:
+        return measured.track.durationSeconds * 1000.0;
+    case CuePointsRole: {
+        QVariantList points;
+        for (const int p : row.listed) {
+            const domain::CueBeatDistance &d = measured.alignment.points[static_cast<std::size_t>(p)];
+            const domain::CuePoint &cue = measured.track.cues[d.cueIndex];
+            const std::vector<double> &around = measured.beatsAround[static_cast<std::size_t>(p)];
+            QVariantList beats;
+            for (const double beat : around) {
+                beats.append(beat);
+            }
+            const auto placed = row.placed.find(p);
+            const bool isPlaced = placed != row.placed.end();
+            double target = -1.0;
+            if (isPlaced) {
+                target = placedBeatMs(measured, p, placed->second).value_or(-1.0);
+            } else if (row.alignAll) {
+                target = d.beatMs;
+            }
+            points.append(QVariantMap{
+                {QStringLiteral("point"), p},
+                {QStringLiteral("name"), cueName(measured.track, cue, d.loopEnd)},
+                {QStringLiteral("hot"), cue.kind == domain::CuePoint::Kind::Hot},
+                {QStringLiteral("hotCueNumber"), cue.hotCueNumber},
+                {QStringLiteral("color"), QString::fromStdString(cue.color)},
+                {QStringLiteral("loopEnd"), d.loopEnd},
+                {QStringLiteral("positionMs"), d.positionMs},
+                {QStringLiteral("beatMs"), d.beatMs},
+                {QStringLiteral("offMs"), d.offMs},
+                {QStringLiteral("beats"), beats},
+                {QStringLiteral("nearest"), ownBeatIndex(around, d.beatMs)},
+                {QStringLiteral("placed"), isPlaced},
+                {QStringLiteral("placedBeats"), isPlaced ? placed->second : 0},
+                {QStringLiteral("targetMs"), target},
+            });
+        }
+        return points;
+    }
     }
     return {};
 }
@@ -349,6 +508,8 @@ QHash<int, QByteArray> CueAlignmentListModel::roleNames() const
         {ArtistRole, "artist"},   {OffCountRole, "offCount"},     {LargestOffMsRole, "largestOffMs"},
         {DetailRole, "detail"},   {SameOffsetRole, "sameOffset"}, {TickedRole, "ticked"},
         {StagedRole, "staged"},   {LibraryOffsetRole, "libraryOffset"},
+        {SourceIdRole, "sourceId"}, {LibraryPathRole, "libraryPath"}, {DurationMsRole, "durationMs"},
+        {CuePointsRole, "cuePoints"},
     };
 }
 
@@ -374,15 +535,6 @@ void CueAlignmentListModel::reset(const std::shared_ptr<const CueAlignmentScan> 
     emit countChanged();
 }
 
-void CueAlignmentListModel::setTicked(int row, bool ticked)
-{
-    if (row < 0 || row >= count() || m_rows[static_cast<std::size_t>(row)].ticked == ticked) {
-        return;
-    }
-    m_rows[static_cast<std::size_t>(row)].ticked = ticked;
-    emit dataChanged(index(row), index(row), {TickedRole});
-}
-
 void CueAlignmentListModel::setStaged(int row, bool staged)
 {
     if (row < 0 || row >= count() || m_rows[static_cast<std::size_t>(row)].staged == staged) {
@@ -390,6 +542,18 @@ void CueAlignmentListModel::setStaged(int row, bool staged)
     }
     m_rows[static_cast<std::size_t>(row)].staged = staged;
     emit dataChanged(index(row), index(row), {StagedRole});
+}
+
+void CueAlignmentListModel::setPlacement(int row, std::map<int, int> placed, bool alignAll, bool staged)
+{
+    if (row < 0 || row >= count()) {
+        return;
+    }
+    Row &r = m_rows[static_cast<std::size_t>(row)];
+    r.placed = std::move(placed);
+    r.alignAll = alignAll;
+    r.staged = staged;
+    emit dataChanged(index(row), index(row), {CuePointsRole, StagedRole, TickedRole});
 }
 
 // ---- The controller ----
@@ -452,6 +616,13 @@ void CueAlignmentController::relist()
             row.offCount = static_cast<int>(off.size());
             QStringList parts;
             for (const domain::CueBeatDistance &point : off) {
+                for (std::size_t p = 0; p < measured.alignment.points.size(); ++p) {
+                    const domain::CueBeatDistance &d = measured.alignment.points[p];
+                    if (d.cueIndex == point.cueIndex && d.loopEnd == point.loopEnd) {
+                        row.listed.push_back(static_cast<int>(p));
+                        break;
+                    }
+                }
                 row.largestOffMs = std::max(row.largestOffMs, wholeMs(point.offMs));
                 parts << QStringLiteral("%1 %2 ms %3")
                              .arg(cueName(measured.track, measured.track.cues[point.cueIndex], point.loopEnd))
@@ -459,14 +630,13 @@ void CueAlignmentController::relist()
                              .arg(point.offMs > 0 ? QStringLiteral("late") : QStringLiteral("early"));
             }
             row.detail = parts.join(QStringLiteral(", "));
-            row.ticked = !measured.held() && m_ticked.contains(measured.key);
             row.staged = m_staged.contains(measured.key);
+            row.placed = m_placed.value(measured.key);
+            row.alignAll = m_alignAll.contains(measured.key);
             listed.insert(measured.key);
             rows.push_back(std::move(row));
         }
     }
-    // A track the tolerance no longer lists is no longer ticked.
-    m_ticked.intersect(listed);
     m_model.reset(m_result, std::move(rows));
     emit listChanged();
 }
@@ -524,7 +694,7 @@ int CueAlignmentController::heldSongCount() const
 
 int CueAlignmentController::tickedCount() const
 {
-    return static_cast<int>(std::count_if(m_model.rows().begin(), m_model.rows().end(), [](const auto &row) { return row.ticked; }));
+    return static_cast<int>(std::count_if(m_model.rows().begin(), m_model.rows().end(), [](const auto &row) { return row.staged; }));
 }
 
 int CueAlignmentController::stagedCount() const
@@ -607,42 +777,96 @@ void CueAlignmentController::cancelScan()
     m_scan.cancel();
 }
 
+LibraryEditSession *CueAlignmentController::sessionToStageIn()
+{
+    attachSession();
+    if (!m_session) {
+        setErrorMessage(QStringLiteral("This stick's library could not be identified; nothing was changed."));
+        return nullptr;
+    }
+    if (m_session->writing()) {
+        setErrorMessage(QStringLiteral("A save is running. Stage more once it has finished."));
+        return nullptr;
+    }
+    return m_session;
+}
+
 void CueAlignmentController::setTicked(int row, bool ticked)
 {
-    if (row < 0 || row >= m_model.count() || !m_staged.isEmpty()) {
+    setErrorMessage({});
+    if (row < 0 || row >= m_model.count() || !m_result) {
         return;
     }
-    const MeasuredTrack &measured = m_model.trackOf(m_model.rows()[static_cast<std::size_t>(row)]);
-    if (measured.held()) {
+    const CueAlignmentListModel::Row &r = m_model.rows()[static_cast<std::size_t>(row)];
+    const MeasuredTrack &measured = m_model.trackOf(r);
+    if (measured.held() || r.staged == ticked || !sessionToStageIn()) {
         return;
     }
     if (ticked) {
-        m_ticked.insert(measured.key);
+        m_alignAll.insert(measured.key);
+        if (!stageRow(row)) {
+            m_alignAll.remove(measured.key);
+        }
     } else {
-        m_ticked.remove(measured.key);
+        unstageRow(row);
     }
-    m_model.setTicked(row, ticked);
     emit listChanged();
 }
 
 void CueAlignmentController::tickAll(bool ticked)
 {
-    if (!m_staged.isEmpty()) {
+    if (ticked) {
+        moveAllOntoNearestBeat();
+    } else {
+        unstage();
+    }
+}
+
+void CueAlignmentController::moveAllOntoNearestBeat()
+{
+    QVariantList rows;
+    for (int i = 0; i < m_model.count(); ++i) {
+        rows.append(i);
+    }
+    moveRowsOntoNearestBeat(rows);
+}
+
+void CueAlignmentController::moveRowsOntoNearestBeat(const QVariantList &rows)
+{
+    setErrorMessage({});
+    if (!m_result || !sessionToStageIn()) {
         return;
     }
-    for (int i = 0; i < m_model.count(); ++i) {
-        const MeasuredTrack &measured = m_model.trackOf(m_model.rows()[static_cast<std::size_t>(i)]);
-        if (measured.held()) {
+    for (const QVariant &value : rows) {
+        const int i = value.toInt();
+        if (i < 0 || i >= m_model.count()) {
             continue;
         }
-        if (ticked) {
-            m_ticked.insert(measured.key);
-        } else {
-            m_ticked.remove(measured.key);
+        const CueAlignmentListModel::Row &row = m_model.rows()[static_cast<std::size_t>(i)];
+        const MeasuredTrack &measured = m_model.trackOf(row);
+        if (row.alignAll || measured.held()) {
+            continue;
         }
-        m_model.setTicked(i, ticked);
+        m_alignAll.insert(measured.key);
+        if (!stageRow(i)) {
+            // The session said why (another page's edits are staged).
+            m_alignAll.remove(measured.key);
+            break;
+        }
     }
     emit listChanged();
+}
+
+void CueAlignmentController::unstageRow(int row)
+{
+    const QString key = m_model.trackOf(m_model.rows()[static_cast<std::size_t>(row)]).key;
+    m_placed.remove(key);
+    m_alignAll.remove(key);
+    if (m_session) {
+        m_session->unstage(QStringLiteral("align-cues:") + key);
+    }
+    m_staged.remove(key);
+    m_model.setPlacement(row, {}, false, false);
 }
 
 void CueAlignmentController::attachSession()
@@ -664,7 +888,8 @@ void CueAlignmentController::attachSession()
     connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
         const QString prefix = QStringLiteral("align-cues:");
         if (changeId.startsWith(prefix) && m_staged.remove(changeId.mid(prefix.size()))) {
-            m_ticked.remove(changeId.mid(prefix.size()));
+            m_placed.remove(changeId.mid(prefix.size()));
+            m_alignAll.remove(changeId.mid(prefix.size()));
             m_rescanAfterSave = true;
         }
         // A save undone puts the cue points back where they were.
@@ -685,51 +910,37 @@ void CueAlignmentController::attachSession()
     connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
         if (!m_staged.isEmpty()) {
             m_staged.clear();
+            m_placed.clear();
+            m_alignAll.clear();
             relist();
         }
     });
 }
 
-void CueAlignmentController::stage()
+bool CueAlignmentController::stageRow(int row)
 {
-    setErrorMessage({});
-    if (m_ticked.isEmpty() || !m_result) {
-        return;
+    const CueAlignmentListModel::Row &r = m_model.rows()[static_cast<std::size_t>(row)];
+    const MeasuredTrack &measured = m_model.trackOf(r);
+    const bool alignAll = m_alignAll.contains(measured.key);
+    const std::map<int, int> placed = m_placed.value(measured.key);
+    int moved = 0;
+    // Aligned on the grid's own timeline, where they were measured, and
+    // handed over on it (see AlignCuesChange).
+    std::optional<std::vector<domain::CuePoint>> cues =
+        stagedCues(measured, alignAll, m_toleranceMs, placed, r.listed, &moved);
+    if (!cues) {
+        setErrorMessage(QStringLiteral("That beat would put a cue point before the start of the track or a loop's end "
+                                       "before its start; nothing was changed."));
+        return false;
     }
-    attachSession();
-    if (!m_session) {
-        setErrorMessage(QStringLiteral("This stick's library could not be identified; nothing was changed."));
-        return;
+    if (!m_session->stage(std::make_unique<AlignCuesChange>(measured.path, measured.track, std::move(*cues),
+                                                            measured.gridShiftMs, moved))) {
+        // The session said why (another page's edits are staged).
+        return false;
     }
-    if (m_session->writing()) {
-        setErrorMessage(QStringLiteral("A save is running. Stage more once it has finished."));
-        return;
-    }
-    for (int i = 0; i < m_model.count(); ++i) {
-        const CueAlignmentListModel::Row &row = m_model.rows()[static_cast<std::size_t>(i)];
-        const MeasuredTrack &measured = m_model.trackOf(row);
-        if (!row.ticked || row.staged || measured.held()) {
-            continue;
-        }
-        // Aligned on the grid's own timeline, where they were measured,
-        // and handed over on it (see AlignCuesChange).
-        std::vector<domain::CuePoint> cues = measured.track.cues;
-        for (domain::CuePoint &cue : cues) {
-            cue.positionMs -= measured.gridShiftMs;
-            if (cue.isLoop) {
-                cue.loopEndMs -= measured.gridShiftMs;
-            }
-        }
-        cues = domain::cuesAlignedToBeats(std::move(cues), measured.alignment, m_toleranceMs);
-        if (!m_session->stage(std::make_unique<AlignCuesChange>(measured.path, measured.track, std::move(cues),
-                                                                measured.gridShiftMs, row.offCount))) {
-            // The session said why (another page's edits are staged).
-            break;
-        }
-        m_staged.insert(measured.key);
-        m_model.setStaged(i, true);
-    }
-    emit listChanged();
+    m_staged.insert(measured.key);
+    m_model.setPlacement(row, placed, alignAll, true);
+    return true;
 }
 
 void CueAlignmentController::unstage()
@@ -740,7 +951,61 @@ void CueAlignmentController::unstage()
         }
     }
     m_staged.clear();
+    m_placed.clear();
+    m_alignAll.clear();
     relist();
+}
+
+bool CueAlignmentController::placeCue(int row, int point, int beatsFromItsOwn)
+{
+    setErrorMessage({});
+    if (row < 0 || row >= m_model.count() || !m_result) {
+        return false;
+    }
+    const CueAlignmentListModel::Row &r = m_model.rows()[static_cast<std::size_t>(row)];
+    const MeasuredTrack &measured = m_model.trackOf(r);
+    if (measured.held() || std::find(r.listed.begin(), r.listed.end(), point) == r.listed.end()
+        || !placedBeatMs(measured, point, beatsFromItsOwn)) {
+        return false;
+    }
+    if (!sessionToStageIn()) {
+        return false;
+    }
+    const QString key = measured.key;
+    const std::map<int, int> before = m_placed.value(key);
+    m_placed[key][point] = beatsFromItsOwn;
+    if (!stageRow(row)) {
+        if (before.empty()) {
+            m_placed.remove(key);
+        } else {
+            m_placed[key] = before;
+        }
+        return false;
+    }
+    emit listChanged();
+    return true;
+}
+
+void CueAlignmentController::unplaceCue(int row, int point)
+{
+    if (row < 0 || row >= m_model.count() || !m_session || m_session->writing()) {
+        return;
+    }
+    const CueAlignmentListModel::Row &r = m_model.rows()[static_cast<std::size_t>(row)];
+    const QString key = m_model.trackOf(r).key;
+    auto placed = m_placed.find(key);
+    if (placed == m_placed.end() || placed->erase(point) == 0) {
+        return;
+    }
+    if (placed->empty()) {
+        m_placed.erase(placed);
+    }
+    if (!m_placed.contains(key) && !m_alignAll.contains(key)) {
+        unstageRow(row);
+    } else {
+        stageRow(row);
+    }
+    emit listChanged();
 }
 
 }  // namespace seabass::gui

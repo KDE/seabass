@@ -4960,6 +4960,26 @@ if(TARGET seabass_edit)
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
 
+    # Align Cue Points one cue at a time (#203) on tests/fixtures/cue-offsets:
+    # a cue placed on a beat of its own grid, staged and saved.
+    add_executable(cue_alignment_placement_test
+        src/gui/cue_alignment_controller.hpp
+        src/gui/cue_alignment_controller.cpp
+        tests/cue_alignment_placement_test.cpp
+    )
+    target_include_directories(cue_alignment_placement_test PRIVATE src tests)
+    target_link_libraries(cue_alignment_placement_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    if(TARGET seabass_taglib)
+        target_link_libraries(cue_alignment_placement_test PRIVATE seabass_taglib)
+    endif()
+    foreach(_placement_case points place save mixed tick)
+        add_test(NAME cue_alignment_placement_${_placement_case}_test COMMAND cue_alignment_placement_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_placement_case})
+        set_tests_properties(cue_alignment_placement_${_placement_case}_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+
     # Sync Cue Points' scan on its one weighed bar, through SyncController:
     # each stretch its count times its weight, forward only, ending at its
     # total, on the fixture, on catalogs with no track, on one format and

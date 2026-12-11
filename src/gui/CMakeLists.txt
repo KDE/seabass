@@ -174,6 +174,7 @@ set(SEABASS_GUI_QML_FILES
     qml/AlignCuePointsPage.qml
     qml/CueOriginsPage.qml
     qml/CueOriginsSection.qml
+    qml/AlignCueTile.qml
     qml/LibraryConsistencyPage.qml
     qml/CuesAtZeroPage.qml
     qml/ImportPromptPage.qml

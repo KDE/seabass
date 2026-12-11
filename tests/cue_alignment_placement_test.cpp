@@ -1,0 +1,407 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Align Cue Points, one cue at a time (#203): a cue placed on a beat of
+// its own grid, the nearest or one or two either side, staged in the
+// library's edit session like every other edit. On tests/fixtures/
+// cue-offsets (seven click tracks, a click every 0.5 s from 1.000 s),
+// through CueAlignmentController as the page drives it.
+//
+//   points  each listed cue says where it is, its beat, how far off, and
+//           the beats around that beat a click can put it on
+//   place   placeCue stages the track, unplaceCue takes it back; a beat
+//           past two either side, a held row and a cue not listed are
+//           refused with nothing staged
+//   save    placed cues are where they were placed once saved, in
+//           rekordbox's analysis and Engine's row; every other cue is as
+//           it was
+//   mixed   a track staged by its tick takes a placement on top, and
+//           keeps its alignment when the placement is taken back
+//   tick    the row's tick is its staging (#225): ticking stages,
+//           unticking takes it back with any placement, a placed cue
+//           ticks its row, Move All Onto Nearest Beat stages every row
+//
+// usage: cue_alignment_placement_test FIXTURE_DIR CASE
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "gui/cue_alignment_controller.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+namespace fs = std::filesystem;
+namespace testing = seabass::testing;
+using seabass::pathFromUtf8;
+using seabass::pathToUtf8;
+using seabass::domain::CuePoint;
+using seabass::domain::Track;
+using seabass::gui::CueAlignmentController;
+using seabass::gui::CueAlignmentListModel;
+using seabass::gui::EditSessionRegistry;
+using seabass::gui::LibraryEditSession;
+
+namespace
+{
+
+fs::path g_fixture;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << "\n";
+        std::exit(1);
+    }
+    std::cout << "  ok: " << what << "\n";
+}
+
+bool near(double a, double b, double within)
+{
+    return std::abs(a - b) <= within;
+}
+
+struct Stick
+{
+    fs::path root;
+    QString pioneer() const { return seabass::gui::pathToQString(root / "PIONEER"); }
+    QString engine() const { return seabass::gui::pathToQString(root / "Engine Library"); }
+};
+
+Stick copyStick(const std::string &name)
+{
+    Stick stick;
+    stick.root = testing::scratchRoot() / name;
+    fs::remove_all(stick.root);
+    fs::create_directories(stick.root.parent_path());
+    fs::copy(g_fixture / "stick", stick.root, fs::copy_options::recursive);
+    return stick;
+}
+
+void waitIdle(CueAlignmentController &c)
+{
+    for (int i = 0; i < 1200 && (c.busy() || !c.checked()); ++i) {
+        QSignalSpy spy(&c, &CueAlignmentController::busyChanged);
+        spy.wait(100);
+    }
+    check(c.checked() && !c.busy(), "the stick is measured");
+    check(c.errorMessage().isEmpty(), "no error: " + c.errorMessage().toStdString());
+}
+
+int rowOf(CueAlignmentController &c, const QString &key)
+{
+    for (int i = 0; i < c.tracks()->count(); ++i) {
+        if (c.tracks()->get(i).value(QStringLiteral("key")).toString() == key) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+QVariantMap rowMap(CueAlignmentController &c, const QString &key)
+{
+    return c.tracks()->get(rowOf(c, key));
+}
+
+QVariantList pointsOf(CueAlignmentController &c, const QString &key)
+{
+    return rowMap(c, key).value(QStringLiteral("cuePoints")).toList();
+}
+
+QVariantMap firstPoint(CueAlignmentController &c, const QString &key)
+{
+    const QVariantList points = pointsOf(c, key);
+    check(!points.isEmpty(), key.toStdString() + " lists its cues");
+    return points.first().toMap();
+}
+
+LibraryEditSession *sessionOf(const Stick &stick)
+{
+    auto *registry = EditSessionRegistry::instance();
+    return registry->sessionFor(registry->libraryIdForPath(stick.pioneer()));
+}
+
+void open(CueAlignmentController &c, const Stick &stick)
+{
+    c.setToleranceMs(100);
+    c.scan(stick.pioneer(), stick.engine());
+    waitIdle(c);
+}
+
+Track trackById(const std::vector<Track> &tracks, const std::string &id)
+{
+    for (const Track &track : tracks) {
+        if (track.sourceId == id) {
+            return track;
+        }
+    }
+    check(false, "a track " + id + " on the stick");
+    return {};
+}
+
+void testPoints()
+{
+    const Stick stick = copyStick("placement_points");
+    CueAlignmentController c;
+    open(c, stick);
+    const QString key = QStringLiteral("rekordbox:102");
+    check(rowOf(c, key) >= 0, "rekordbox:102 is listed");
+    const QVariantMap row = rowMap(c, key);
+    check(row.value(QStringLiteral("sourceId")).toString() == QStringLiteral("102"), "the row names its source id");
+    check(!row.value(QStringLiteral("libraryPath")).toString().isEmpty(), "and its library");
+    check(row.value(QStringLiteral("durationMs")).toDouble() > 0, "and its length");
+    const QVariantList points = pointsOf(c, key);
+    check(points.size() == 1, "one cue listed");
+    const QVariantMap p = points[0].toMap();
+    check(p.value(QStringLiteral("name")).toString() == QStringLiteral("Hot cue B"), "it is hot cue B");
+    check(p.value(QStringLiteral("hot")).toBool() && p.value(QStringLiteral("hotCueNumber")).toInt() == 2,
+          "a hot cue, number 2");
+    const double off = p.value(QStringLiteral("offMs")).toDouble();
+    check(off >= 1.5 && off <= 3, "2 ms late: " + std::to_string(off));
+    const double position = p.value(QStringLiteral("positionMs")).toDouble();
+    const double beat = p.value(QStringLiteral("beatMs")).toDouble();
+    check(near(position - beat, off, 0.01), "offset is position less beat");
+    const QVariantList beats = p.value(QStringLiteral("beats")).toList();
+    check(beats.size() == 5, "five beats around it");
+    check(p.value(QStringLiteral("nearest")).toInt() == 2, "its own beat in the middle");
+    check(near(beats[2].toDouble(), beat, 0.001), "the middle one is its beat");
+    for (int i = 1; i < beats.size(); ++i) {
+        check(near(beats[i].toDouble() - beats[i - 1].toDouble(), 500, 1), "half a second apart");
+    }
+    check(!p.value(QStringLiteral("placed")).toBool(), "not placed");
+    check(p.value(QStringLiteral("targetMs")).toDouble() < 0, "nothing staged for it");
+}
+
+void testPlace()
+{
+    const Stick stick = copyStick("placement_place");
+    CueAlignmentController c;
+    open(c, stick);
+    const QString key = QStringLiteral("rekordbox:102");
+    const int row = rowOf(c, key);
+    const int point = firstPoint(c, key).value(QStringLiteral("point")).toInt();
+
+    check(!c.placeCue(row, point, 3), "three beats away is refused");
+    check(!c.placeCue(row, point, -3), "and three before");
+    check(!c.placeCue(row, point + 100, 0), "a cue not listed is refused");
+    const int held = rowOf(c, QStringLiteral("engine:103"));
+    check(held >= 0, "engine:103 is listed (held)");
+    check(!c.placeCue(held, firstPoint(c, QStringLiteral("engine:103")).value("point").toInt(), 0),
+          "a held row is refused");
+    check(c.stagedCount() == 0, "nothing staged by a refusal");
+
+    check(c.placeCue(row, point, 1), "one beat later is placed");
+    check(c.stagedCount() == 1, "the track is staged");
+    LibraryEditSession *session = sessionOf(stick);
+    check(session && session->pendingCount() == 1, "one change in the session");
+    QVariantMap p = firstPoint(c, key);
+    const QVariantList beats = p.value(QStringLiteral("beats")).toList();
+    check(rowMap(c, key).value(QStringLiteral("staged")).toBool(), "the row says staged");
+    check(p.value(QStringLiteral("placed")).toBool() && p.value(QStringLiteral("placedBeats")).toInt() == 1,
+          "the cue says placed one beat later");
+    check(near(p.value(QStringLiteral("targetMs")).toDouble(), beats[3].toDouble(), 0.001), "on the next beat");
+
+    check(c.placeCue(row, point, -2), "placed again, two beats earlier");
+    check(session->pendingCount() == 1, "still one change: re-staged, not added");
+    p = firstPoint(c, key);
+    check(near(p.value(QStringLiteral("targetMs")).toDouble(), beats[0].toDouble(), 0.001), "two beats earlier");
+
+    c.setToleranceMs(10);
+    check(c.toleranceMs() == 100, "the tolerance holds while placed");
+
+    c.unplaceCue(row, point);
+    check(c.stagedCount() == 0, "taken back");
+    check(session->pendingCount() == 0, "nothing left in the session");
+    p = firstPoint(c, key);
+    check(!p.value(QStringLiteral("placed")).toBool() && p.value(QStringLiteral("targetMs")).toDouble() < 0,
+          "the cue is as listed");
+}
+
+void saveAndWait(const Stick &stick)
+{
+    LibraryEditSession *session = sessionOf(stick);
+    // As the page's EditSessionHost tells it.
+    session->setLibraryPaths(stick.pioneer(), stick.engine());
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->save();
+    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
+        finished.wait(100);
+    }
+    check(!finished.isEmpty(), "the save finished");
+    const QVariantMap summary = finished.takeFirst().at(0).toMap();
+    check(summary.value(QStringLiteral("error")).toString().isEmpty(),
+          "saved without error: " + summary.value(QStringLiteral("error")).toString().toStdString());
+    check(summary.value(QStringLiteral("written")).toInt() == 2, "two tracks written");
+}
+
+void testSave()
+{
+    const Stick stick = copyStick("placement_save");
+    CueAlignmentController c;
+    open(c, stick);
+    const QString rkey = QStringLiteral("rekordbox:102");
+    const QString ekey = QStringLiteral("engine:107");
+    const QVariantMap rp = firstPoint(c, rkey);
+    const QVariantMap ep = firstPoint(c, ekey);
+    const double rMove = rp.value("beats").toList()[3].toDouble() - rp.value("positionMs").toDouble();
+    const double eMove = ep.value("beats").toList()[1].toDouble() - ep.value("positionMs").toDouble();
+
+    const std::vector<Track> rBefore =
+        seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.root / "PIONEER")).readAll();
+    seabass::infrastructure::engine::LibdjinteropEngineReader engineReader(pathToUtf8(stick.root / "Engine Library"));
+    engineReader.setCorrectMp3CueTiming(false);
+    const std::vector<Track> eBefore = engineReader.readAll();
+
+    check(c.placeCue(rowOf(c, rkey), rp.value("point").toInt(), 1), "rekordbox's hot cue B one beat later");
+    check(c.placeCue(rowOf(c, ekey), ep.value("point").toInt(), -1), "Engine's pad 1 one beat earlier");
+    saveAndWait(stick);
+
+    const std::vector<Track> rAfter =
+        seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.root / "PIONEER")).readAll();
+    seabass::infrastructure::engine::LibdjinteropEngineReader engineAfterReader(pathToUtf8(stick.root / "Engine Library"));
+    engineAfterReader.setCorrectMp3CueTiming(false);
+    const std::vector<Track> eAfter = engineAfterReader.readAll();
+
+    const auto compareCues = [](const Track &before, const Track &after, bool hot, int number, double move,
+                                const std::string &what) {
+        check(before.cues.size() == after.cues.size(), what + ": no cue lost or gained");
+        int moved = 0;
+        for (std::size_t i = 0; i < before.cues.size(); ++i) {
+            const CuePoint &was = before.cues[i];
+            const CuePoint &is = after.cues[i];
+            const double delta = is.positionMs - was.positionMs;
+            if (std::abs(delta) > 0.6) {
+                ++moved;
+                check((was.kind == CuePoint::Kind::Hot) == hot && was.hotCueNumber == number,
+                      what + ": only the placed cue moved");
+                check(near(delta, move, 1.5), what + ": moved by " + std::to_string(delta) + ", placed "
+                                                  + std::to_string(move));
+            }
+            check(is.color == was.color, what + ": colour kept");
+        }
+        check(moved == 1, what + ": one cue moved");
+    };
+    compareCues(trackById(rBefore, "102"), trackById(rAfter, "102"), true, 2, rMove, "rekordbox 102");
+    compareCues(trackById(eBefore, "107"), trackById(eAfter, "107"), true, 1, eMove, "engine 107");
+}
+
+void testMixed()
+{
+    const Stick stick = copyStick("placement_mixed");
+    CueAlignmentController c;
+    open(c, stick);
+    const QString key = QStringLiteral("rekordbox:102");
+    const int row = rowOf(c, key);
+    c.setTicked(row, true);
+    check(c.stagedCount() == 1, "ticking staged it");
+    QVariantMap p = firstPoint(c, key);
+    const QVariantList beats = p.value("beats").toList();
+    check(near(p.value("targetMs").toDouble(), beats[2].toDouble(), 0.001), "staged onto its own beat");
+    check(!p.value("placed").toBool(), "by its tick, not placed");
+
+    check(c.placeCue(row, p.value("point").toInt(), 1), "placed one beat later on top");
+    LibraryEditSession *session = sessionOf(stick);
+    check(session->pendingCount() == 1, "one change");
+    p = firstPoint(c, key);
+    check(near(p.value("targetMs").toDouble(), beats[3].toDouble(), 0.001), "the placement wins");
+
+    c.unplaceCue(row, p.value("point").toInt());
+    check(c.stagedCount() == 1 && session->pendingCount() == 1, "still staged by its tick");
+    p = firstPoint(c, key);
+    check(near(p.value("targetMs").toDouble(), beats[2].toDouble(), 0.001), "back onto its own beat");
+
+    c.unstage();
+    check(c.stagedCount() == 0 && session->pendingCount() == 0, "Unstage takes it all back");
+}
+
+// #225: the row's tick is its staging. Ticking stages its listed cues
+// onto their beats, unticking takes them back with any placement, a
+// placed cue ticks its row, and ticking all stages every row that can be.
+void testTick()
+{
+    const Stick stick = copyStick("placement_tick");
+    CueAlignmentController c;
+    open(c, stick);
+    const QString key = QStringLiteral("rekordbox:102");
+    const int row = rowOf(c, key);
+    LibraryEditSession *session = nullptr;
+
+    c.setTicked(row, true);
+    session = sessionOf(stick);
+    check(session != nullptr, "a session");
+    check(c.stagedCount() == 1 && session->pendingCount() == 1, "ticking stages the row");
+    check(rowMap(c, key).value("ticked").toBool() && rowMap(c, key).value("staged").toBool(), "ticked and staged");
+    QVariantMap p = firstPoint(c, key);
+    check(near(p.value("targetMs").toDouble(), p.value("beatMs").toDouble(), 0.001), "onto its own beat");
+
+    c.setTicked(row, false);
+    check(c.stagedCount() == 0 && session->pendingCount() == 0, "unticking takes it back");
+    check(!rowMap(c, key).value("ticked").toBool(), "and unticks it");
+
+    check(c.placeCue(row, p.value("point").toInt(), 1), "a cue placed");
+    check(rowMap(c, key).value("ticked").toBool(), "ticks its row");
+    check(c.tickedCount() == 1 && c.stagedCount() == 1, "counted once");
+    c.setTicked(row, false);
+    check(c.stagedCount() == 0 && session->pendingCount() == 0, "unticking takes the placement back too");
+    p = firstPoint(c, key);
+    check(!p.value("placed").toBool() && p.value("targetMs").toDouble() < 0, "the cue is as listed");
+
+    c.moveAllOntoNearestBeat();
+    check(c.stagedCount() == c.tickableCount() && c.tickableCount() == 3, "every row that can be is staged");
+    check(session->pendingCount() == 3, "one change a row");
+    check(c.tickedCount() == 3, "and ticked");
+    c.unstage();
+    check(c.stagedCount() == 0 && c.tickedCount() == 0 && session->pendingCount() == 0, "Unstage All takes all back");
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    if (argc < 3) {
+        std::cerr << "usage: cue_alignment_placement_test FIXTURE_DIR points|place|save|mixed|tick\n";
+        return 2;
+    }
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    std::cout << std::unitbuf;
+    g_fixture = pathFromUtf8(argv[1]);
+    const std::string which = argv[2];
+    const fs::path scratch = testing::scratchRoot() / ("cue_alignment_placement_" + which);
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    testing::sandboxSeabassHome(scratch / "home");
+    testing::sandboxSettings(scratch / "config");
+    QCoreApplication app(argc, argv);
+    if (which == "points") {
+        testPoints();
+    } else if (which == "place") {
+        testPlace();
+    } else if (which == "save") {
+        testSave();
+    } else if (which == "mixed") {
+        testMixed();
+    } else if (which == "tick") {
+        testTick();
+    } else {
+        std::cerr << "unknown case " << which << "\n";
+        return 2;
+    }
+    std::cout << "PASS " << which << "\n";
+    return 0;
+}

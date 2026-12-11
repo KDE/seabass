@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
@@ -13,6 +14,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -42,6 +44,10 @@ struct MeasuredTrack
     // own, so the cues were measured with this taken off.
     double gridShiftMs = 0.0;
     domain::CueBeatAlignment alignment;
+    // For each of alignment's points, the beats of the grid a cue may be
+    // placed on by hand (#203): its own beat and up to
+    // CueAlignmentController::MaximumPlacementBeats either side, in order.
+    std::vector<std::vector<double>> beatsAround;
     // An Engine row of an MP3 whose cue starts that are off their beat are
     // all off by what the file's audio sits apart in rekordbox and in
     // Engine (its lead-in, read from the file whatever the correction in
@@ -93,6 +99,19 @@ public:
         LibraryOffsetRole,
         TickedRole,
         StagedRole,
+        // What a page needs to draw the track (#203): its id in its
+        // library, that library's folder, and its length.
+        SourceIdRole,
+        LibraryPathRole,
+        DurationMsRole,
+        // The listed cue points, one map each: point (its index among the
+        // alignment's points), name, hot, hotCueNumber, color, loopEnd,
+        // positionMs, beatMs and offMs (on the grid's timeline), beats
+        // (beatsAround) and nearest (its own beat's index in them),
+        // placed and placedBeats (put on a beat by hand, so many from its
+        // own), and targetMs, where the staged change puts it (-1 when
+        // nothing staged moves it).
+        CuePointsRole,
     };
     struct Row
     {
@@ -100,8 +119,14 @@ public:
         int offCount = 0;
         int largestOffMs = 0;
         QString detail;
-        bool ticked = false;
-        bool staged = false;
+        bool staged = false;  // and so ticked (#225)
+        // Indexes into the alignment's points, listed at the tolerance.
+        std::vector<int> listed;
+        // Points put on a beat by hand: point -> beats from its own.
+        std::map<int, int> placed;
+        // Staged by Stage Selected: every listed point onto its own beat
+        // unless placed.
+        bool alignAll = false;
     };
 
     explicit CueAlignmentListModel(QObject *parent = nullptr);
@@ -115,8 +140,8 @@ public:
     void reset(const std::shared_ptr<const CueAlignmentScan> &scan, std::vector<Row> rows);
     const std::vector<Row> &rows() const { return m_rows; }
     const MeasuredTrack &trackOf(const Row &row) const { return m_scan->tracks[row.track]; }
-    void setTicked(int row, bool ticked);
     void setStaged(int row, bool staged);
+    void setPlacement(int row, std::map<int, int> placed, bool alignAll, bool staged);
 
 signals:
     void countChanged();
@@ -181,6 +206,8 @@ public:
     static constexpr int DefaultToleranceMs = 20;
     static constexpr int MinimumToleranceMs = 2;
     static constexpr int MaximumToleranceMs = 250;
+    // How many beats either side of its own a cue can be placed on by hand.
+    static constexpr int MaximumPlacementBeats = 2;
     // What the page was last left at, or the default.
     static int savedToleranceMs();
 
@@ -208,13 +235,32 @@ public:
     // Engine Library folder; either may be empty.
     Q_INVOKABLE void scan(const QString &rekordboxPath, const QString &enginePath);
     Q_INVOKABLE void cancelScan();
+    // A row's tick is its staging (#225): ticked, its listed cue points
+    // are staged onto their own beats (placed ones where they were
+    // placed); unticked, nothing of it is staged, placements included.
+    // A row with a cue placed by hand is ticked too.
     Q_INVOKABLE void setTicked(int row, bool ticked);
-    // Every track that can be ticked, or none.
+    // Every row that can be ticked, or none.
     Q_INVOKABLE void tickAll(bool ticked);
-    // Stages the ticked tracks, each as the list shows it at the
-    // tolerance set; takes back what this page staged.
-    Q_INVOKABLE void stage();
+    // "Move All Onto Nearest Beat": every row that can be moved staged
+    // with its listed cue points on their own beats.
+    Q_INVOKABLE void moveAllOntoNearestBeat();
+    // "Stage Selected": the same for the rows given (the page's
+    // highlighted ones); a held row among them is left alone.
+    Q_INVOKABLE void moveRowsOntoNearestBeat(const QVariantList &rows);
+    // Takes back everything this page staged.
     Q_INVOKABLE void unstage();
+    // One listed cue point (`point`, as cuePoints names it) of a row put
+    // on a beat by hand (#203): its own beat, or up to
+    // MaximumPlacementBeats either side. The track is staged at once,
+    // with any other point placed or, if Stage Selected staged it, on
+    // its own beat. False, with nothing changed, for a held row, a point
+    // not listed, a beat past the reach, or a session that will not take
+    // it (errorMessage says why).
+    Q_INVOKABLE bool placeCue(int row, int point, int beatsFromItsOwn);
+    // Takes that placement back: the track is staged without it, or not
+    // at all when nothing else of it is staged.
+    Q_INVOKABLE void unplaceCue(int row, int point);
 
 signals:
     void busyChanged();
@@ -233,6 +279,14 @@ private:
     // The rows the scan gives at the tolerance set, ticks and staged marks
     // kept for the tracks still listed.
     void relist();
+    // Stages the row's track as its placements and Stage Selected say;
+    // false when the session would not take it.
+    bool stageRow(int row);
+    // Takes the row's staged change back, placements and all.
+    void unstageRow(int row);
+    // The session to stage in, attached; null (errorMessage says why)
+    // when there is none or a save is running.
+    LibraryEditSession *sessionToStageIn();
 
     QString m_rekordboxPath;
     QString m_enginePath;
@@ -243,8 +297,9 @@ private:
     int m_toleranceMs = DefaultToleranceMs;
     std::shared_ptr<const CueAlignmentScan> m_result;
     CueAlignmentListModel m_model;
-    QSet<QString> m_ticked;  // keys
     QSet<QString> m_staged;  // keys
+    QHash<QString, std::map<int, int>> m_placed;  // key -> point -> beats from its own
+    QSet<QString> m_alignAll;                     // keys staged by Stage Selected
     QPointer<LibraryEditSession> m_session;
     bool m_rescanAfterSave = false;
     AsyncRequest<std::shared_ptr<const CueAlignmentScan>> m_scan{this, [this] { emit busyChanged(); }};
