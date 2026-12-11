@@ -629,12 +629,12 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 // Each library's playlist tree, read only when a repair
                 // would create a playlist somewhere (#327).
                 std::map<std::string, PlaylistPathsRead> trees;
-                const auto titlesIn = [&](const std::string &format,
+                const auto titlesIn = [&](const std::string &library,
                                           const std::string &name) -> std::vector<std::string> {
-                    auto tree = trees.find(format);
+                    auto tree = trees.find(library);
                     if (tree == trees.end()) {
-                        const QString at = format == "engine" ? enginePath : rekordboxPath;
-                        tree = trees.emplace(format, playlistPathsIn(format, at.toStdString())).first;
+                        const QString at = library == "engine" ? enginePath : rekordboxPath;
+                        tree = trees.emplace(library, playlistPathsIn(library, at.toStdString())).first;
                     }
                     const std::vector<std::string> *found = nullptr;
                     for (const auto &node : tree->second.nodes) {
