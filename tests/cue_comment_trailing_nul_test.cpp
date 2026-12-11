@@ -215,7 +215,7 @@ int main()
         std::vector<CuePoint> cues = fromAnlz;
         cues.push_back(carried);
         const auto result = engine::EngineLibraryCreator::create(pathToUtf8(created), {rekordboxTrack(root, cues)},
-                                                                 engine::EngineSchemaGeneration::V2);
+                                                                 engine::EngineSchemaGeneration::V2, {});
         assert(result.errorMessage.empty() && result.tracksCreated == 1);
         const auto engineTracks = readEngine(created);
         assert(engineTracks.size() == 1);

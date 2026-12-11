@@ -255,7 +255,7 @@ int main()
         t.bpm = 128.0;
         t.durationSeconds = 300.0;
         const auto created = engine::EngineLibraryCreator::create(pathToUtf8(engineRoot), {t},
-                                                                   engine::EngineSchemaGeneration::V2);
+                                                                   engine::EngineSchemaGeneration::V2, {});
         require(created.errorMessage.empty() && created.tracksCreated == 1, "the Engine library is created");
 
         engine::LibdjinteropEngineReader reader(pathToUtf8(engineRoot));

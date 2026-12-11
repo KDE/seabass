@@ -76,7 +76,7 @@ Library makeLibrary(const std::string &caseName, const fs::path &source)
     t.filePath = lib.file;
     t.bpm = 120.0;
     t.durationSeconds = 10.0;
-    const auto created = EngineLibraryCreator::create(seabass::pathToUtf8(lib.root), {t}, EngineSchemaGeneration::V2);
+    const auto created = EngineLibraryCreator::create(seabass::pathToUtf8(lib.root), {t}, EngineSchemaGeneration::V2, {});
     assert(created.errorMessage.empty() && created.tracksCreated == 1);
     (void)created;
     return lib;

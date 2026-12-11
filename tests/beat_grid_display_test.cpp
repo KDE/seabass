@@ -257,7 +257,7 @@ int main()
             tracks.push_back(track);
         }
         const auto created = infrastructure::engine::EngineLibraryCreator::create(
-            pathToUtf8(libraryPath), tracks, infrastructure::engine::EngineSchemaGeneration::V2);
+            pathToUtf8(libraryPath), tracks, infrastructure::engine::EngineSchemaGeneration::V2, {});
         check(created.errorMessage.empty() && created.tracksCreated == 5, "the scratch library is created");
 
         // Five rows, as Engine libraries have them:

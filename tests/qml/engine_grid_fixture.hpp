@@ -66,7 +66,7 @@ public:
         track.bpm = 120.0;
         track.durationSeconds = 60.0;
         const auto created = seabass::infrastructure::engine::EngineLibraryCreator::create(
-            seabass::pathToUtf8(libraryPath), {track}, seabass::infrastructure::engine::EngineSchemaGeneration::V2);
+            seabass::pathToUtf8(libraryPath), {track}, seabass::infrastructure::engine::EngineSchemaGeneration::V2, {});
         if (!created.errorMessage.empty() || created.tracksCreated != 1) {
             return {};
         }

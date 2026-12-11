@@ -73,9 +73,9 @@ int main()
     fs::create_directories(directLibrary.parent_path());
     fs::create_directories(wholeFileLibrary.parent_path());
     auto tracksTemplate = makeFixtureTracks(root, TrackCount);
-    auto r1 = EngineLibraryCreator::create(seabass::pathToUtf8(directLibrary), tracksTemplate, EngineSchemaGeneration::V2);
+    auto r1 = EngineLibraryCreator::create(seabass::pathToUtf8(directLibrary), tracksTemplate, EngineSchemaGeneration::V2, {});
     assert(r1.errorMessage.empty() && r1.tracksCreated == TrackCount);
-    auto r2 = EngineLibraryCreator::create(seabass::pathToUtf8(wholeFileLibrary), tracksTemplate, EngineSchemaGeneration::V2);
+    auto r2 = EngineLibraryCreator::create(seabass::pathToUtf8(wholeFileLibrary), tracksTemplate, EngineSchemaGeneration::V2, {});
     assert(r2.errorMessage.empty() && r2.tracksCreated == TrackCount);
 
     // Direct path: exactly what sync_controller.cpp does when the

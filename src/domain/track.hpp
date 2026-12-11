@@ -124,6 +124,10 @@ struct PlaylistInfo
     std::uint32_t id = 0;
     std::uint32_t parentId = 0;  // 0 at the top level, as export.pdb has it
     std::string name;            // the node's own name, not the joined path
+    // Where the source lists this node among its siblings (export.pdb's
+    // sort_order). Siblings with equal values keep id order. A reader
+    // that cannot say leaves 0 for all, which also means id order.
+    std::uint32_t sortOrder = 0;
     // The titles of the node and of every folder above it, top level
     // first, when the reader knows them: `path` is them joined with "/",
     // but a title may itself hold a "/", so `path` cannot be cut back into

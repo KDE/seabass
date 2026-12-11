@@ -130,7 +130,7 @@ int main()
 
         const std::vector<Track> tracks{makeTrack("1", "One", first), makeTrack("2", "Two", second)};
         const auto created =
-            EngineLibraryCreator::create(seabass::pathToUtf8(engineLibraryPath(root)), tracks, EngineSchemaGeneration::V2);
+            EngineLibraryCreator::create(seabass::pathToUtf8(engineLibraryPath(root)), tracks, EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty());
         assert(created.tracksCreated == 2);
 
@@ -164,7 +164,7 @@ int main()
 
         const std::vector<Track> tracks{makeTrack("1", "One", first), makeTrack("2", "Two", second)};
         const auto created =
-            EngineLibraryCreator::create(seabass::pathToUtf8(engineLibraryPath(root)), tracks, EngineSchemaGeneration::V2);
+            EngineLibraryCreator::create(seabass::pathToUtf8(engineLibraryPath(root)), tracks, EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty());
 
         fs::remove_all(root / "Contents", ec);
@@ -188,7 +188,7 @@ int main()
 
         const std::vector<Track> tracks{makeTrack("1", "Local", local), makeTrack("2", "Streamed", streamed)};
         const auto created =
-            EngineLibraryCreator::create(seabass::pathToUtf8(engineLibraryPath(root)), tracks, EngineSchemaGeneration::V2);
+            EngineLibraryCreator::create(seabass::pathToUtf8(engineLibraryPath(root)), tracks, EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty());
 
         markStreaming(root, "Streamed", "tidal://track/12345");

@@ -76,7 +76,7 @@ int main()
     // round-trip with their own real fields intact.
     {
         fs::path root = freshRoot("case1");
-        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), oneTrackTemplate(root), EngineSchemaGeneration::V2);
+        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), oneTrackTemplate(root), EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty() && created.tracksCreated == 1);
 
         LibdjinteropEngineReader reader(seabass::pathToUtf8(root));
@@ -117,7 +117,7 @@ int main()
     // back) -- the old hot cue must not survive alongside the new loop.
     {
         fs::path root = freshRoot("case2");
-        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), oneTrackTemplate(root), EngineSchemaGeneration::V2);
+        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), oneTrackTemplate(root), EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty());
 
         LibdjinteropEngineReader reader(seabass::pathToUtf8(root));
@@ -163,7 +163,7 @@ int main()
     // loop-out is just dropped.
     {
         fs::path root = freshRoot("case3");
-        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), oneTrackTemplate(root), EngineSchemaGeneration::V2);
+        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), oneTrackTemplate(root), EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty());
 
         LibdjinteropEngineReader reader(seabass::pathToUtf8(root));

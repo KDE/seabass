@@ -97,7 +97,7 @@ Library makeLibrary(const std::string &caseName, const std::string &fixture, std
     t.bpm = 120.0;
     t.durationSeconds = 300.0;
     t.cues = std::move(cues);
-    lib.created = EngineLibraryCreator::create(seabass::pathToUtf8(lib.root), {t}, EngineSchemaGeneration::V2,
+    lib.created = EngineLibraryCreator::create(seabass::pathToUtf8(lib.root), {t}, EngineSchemaGeneration::V2, {},
                                                seabass::application::NullProgressReporter::instance(),
                                                seabass::application::CancellationToken::none(), std::nullopt,
                                                std::move(sampleRateSource));
@@ -601,7 +601,7 @@ int main(int argc, char **argv)
             t.cues = theCues();
             rows.push_back(t);
         }
-        const auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), rows, EngineSchemaGeneration::V2);
+        const auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), rows, EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty() && created.tracksCreated == 3);
 
         const auto flippingSource = [](bool to) {

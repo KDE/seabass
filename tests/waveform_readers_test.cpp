@@ -143,7 +143,7 @@ struct EngineFixture
         track.bpm = 128.0;
         track.durationSeconds = 300.0;
         const auto created = engine::EngineLibraryCreator::create(seabass::pathToUtf8(libraryPath), {track},
-                                                                   engine::EngineSchemaGeneration::V2);
+                                                                   engine::EngineSchemaGeneration::V2, {});
         if (!created.errorMessage.empty()) {
             std::cerr << "creator said: " << created.errorMessage << "\n";
         }

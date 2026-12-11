@@ -323,6 +323,7 @@ struct PlaylistTreeInfo
     std::string name;
     uint32_t parentId = 0;
     bool isFolder = false;
+    uint32_t sortOrder = 0;
 };
 
 // The titles of a playlist id and of every folder above it, top level
@@ -931,7 +932,7 @@ std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pione
                         continue;
                     }
                     if (auto *p = dynamic_cast<Pdb::playlist_tree_row_t *>(row->body())) {
-                        tree[p->id()] = PlaylistTreeInfo{sqlText(p->name()), p->parent_id(), p->raw_is_folder() != 0};
+                        tree[p->id()] = PlaylistTreeInfo{sqlText(p->name()), p->parent_id(), p->raw_is_folder() != 0, p->sort_order()};
                     }
                 }
             }
@@ -941,7 +942,7 @@ std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pione
     out.reserve(tree.size());
     for (const auto &[id, info] : tree) {
         out.push_back(domain::PlaylistInfo{playlistPath(id, tree), info.isFolder, id, info.parentId, info.name,
-                                           playlistTitles(id, tree)});
+                                           info.sortOrder, playlistTitles(id, tree)});
     }
     std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) { return a.id < b.id; });
     return out;

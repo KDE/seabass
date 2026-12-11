@@ -211,10 +211,10 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         infrastructure::engine::EngineLibraryCreationResult creation;
         try {
             creation = EngineLibraryCreator::create(
-                engineLibraryPath, tracks, schemaFromInt(schemaGeneration), progress, cancel,
+                engineLibraryPath, tracks, schemaFromInt(schemaGeneration), playlistTree, progress, cancel,
                 rekordbox.hasRekordboxLibrary ? std::optional<std::uint64_t>(rekordbox.librarySequence)
                                               : std::nullopt,
-                [&rates](const std::string &file) { return rates.rateOf(file); }, step, playlistTree);
+                [&rates](const std::string &file) { return rates.rateOf(file); }, step);
         } catch (...) {
             // What was probed before it ended is still true.
             rates.save();
@@ -230,8 +230,9 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         result.importNotRecorded = rekordbox.hasRekordboxLibrary && !creation.rekordboxImportRecorded;
         result.memoryCuesDroppedByLeadInShift = creation.memoryCuesDroppedByLeadInShift;
         result.loopsDroppedByLeadInShift = creation.loopsDroppedByLeadInShift;
-        for (const std::string &name : creation.playlistsNotCreated) {
-            result.playlistsNotCreated << QString::fromStdString(name);
+        for (const auto &entry : creation.playlistsNotCreated) {
+            result.playlistsNotCreated << QString::fromStdString(
+                infrastructure::engine::describePlaylistNotCreated(entry));
         }
         if (!creation.errorMessage.empty()) {
             result.errorMessage = QString::fromStdString(creation.errorMessage);

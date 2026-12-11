@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <set>
 
 #include <sqlite3.h>
 
@@ -108,7 +109,7 @@ int main()
             makeTrack("r1", "Song One", "Artist One", pathToUtf8(root / "song1.mp3")),
             makeTrack("r2", "Song Two", "Artist Two", pathToUtf8(root / "song2.mp3"), 140.0, "Gbm", 200.0),
         };
-        auto result = EngineLibraryCreator::create(pathToUtf8(enginePath), tracks, EngineSchemaGeneration::V2);
+        auto result = EngineLibraryCreator::create(pathToUtf8(enginePath), tracks, EngineSchemaGeneration::V2, {});
         assert(result.errorMessage.empty());
         assert(result.tracksCreated == 2);
         assert(result.tracksSkipped == 0);
@@ -143,7 +144,7 @@ int main()
     // Case 2: refuses to overwrite an existing Engine Library.
     {
         std::vector<Track> tracks = {makeTrack("r3", "Song Three", "Artist Three", pathToUtf8(root / "song3.mp3"))};
-        auto result = EngineLibraryCreator::create(pathToUtf8(enginePath), tracks, EngineSchemaGeneration::V2);
+        auto result = EngineLibraryCreator::create(pathToUtf8(enginePath), tracks, EngineSchemaGeneration::V2, {});
         assert(!result.errorMessage.empty());
         assert(result.tracksCreated == 0);
         std::cout << "case 2 (refuses to overwrite an existing library) OK\n";
@@ -155,7 +156,7 @@ int main()
         fs::path secondEnginePath = root / "Engine Library 2";
         Track noFile = makeTrack("r4", "No File", "Nobody", "");
         std::vector<Track> tracks = {noFile};
-        auto result = EngineLibraryCreator::create(pathToUtf8(secondEnginePath), tracks, EngineSchemaGeneration::V2);
+        auto result = EngineLibraryCreator::create(pathToUtf8(secondEnginePath), tracks, EngineSchemaGeneration::V2, {});
         assert(result.errorMessage.empty());
         assert(result.tracksCreated == 0);
         assert(result.tracksSkipped == 1);
@@ -181,7 +182,7 @@ int main()
         for (EngineSchemaGeneration generation : generations) {
             fs::path path = root / ("Engine Library gen" + std::to_string(++which));
             std::vector<Track> tracks = {makeTrack("r1", "Song One", "Artist One", pathToUtf8(root / "song1.mp3"))};
-            auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, generation);
+            auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, generation, {});
             if (!result.errorMessage.empty()) {
                 // Say which generation and why: an assertion that hides the
                 // reason costs an hour every time this fires. On cerr, because
@@ -225,12 +226,12 @@ int main()
         const fs::path given = root / ("Engine Library seq " + std::to_string(static_cast<int>(generation)));
         const fs::path none = root / ("Engine Library noseq " + std::to_string(static_cast<int>(generation)));
         std::vector<Track> tracks = {makeTrack("s1", "Seq", "Artist", pathToUtf8(root / "song1.mp3"))};
-        auto result = EngineLibraryCreator::create(pathToUtf8(given), tracks, generation,
+        auto result = EngineLibraryCreator::create(pathToUtf8(given), tracks, generation, {},
                                                    seabass::application::NullProgressReporter::instance(),
                                                    seabass::application::CancellationToken::none(), 777);
         assert(result.errorMessage.empty() && result.rekordboxImportRecorded);
         assert(seabass::infrastructure::engine::readRekordboxImportState(pathToUtf8(given), {}).engineCounter == 777);
-        auto plain = EngineLibraryCreator::create(pathToUtf8(none), tracks, generation);
+        auto plain = EngineLibraryCreator::create(pathToUtf8(none), tracks, generation, {});
         assert(plain.errorMessage.empty() && !plain.rekordboxImportRecorded);
         assert(seabass::infrastructure::engine::readRekordboxImportState(pathToUtf8(none), {}).engineCounter == 0);
     }
@@ -258,10 +259,9 @@ int main()
             {"Techno/Warm Up", false, 3, 1, "Warm Up"},
         };
 
-        auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2,
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2, tree,
                                                    seabass::application::NullProgressReporter::instance(),
-                                                   seabass::application::CancellationToken::none(), std::nullopt, {}, {},
-                                                   tree);
+                                                   seabass::application::CancellationToken::none(), std::nullopt, {}, {});
         assert(result.errorMessage.empty());
         assert(result.tracksCreated == 3);
         // Two playlists plus the "Techno" folder they share.
@@ -306,6 +306,8 @@ int main()
         slash.playlists = {{"A/B", 0, 20}};              // a "/" inside the name
         semi.playlists = {{"Bad;Name", 0, 30}};          // a ";" inside the name
         child.playlists = {{"No;Folder/Child", 0, 41}};  // under a folder that cannot be created
+        Track deep = makeTrack("s6", "Deep", "Artist", pathToUtf8(root / "song6.mp3"));
+        deep.playlists = {{"Deep/Deeper/Deepest", 0, 72}};  // three levels down
         const std::vector<seabass::domain::PlaylistInfo> tree = {
             {"Twin", false, 10, 0, "Twin"},
             {"Twin", false, 11, 0, "Twin"},
@@ -313,26 +315,44 @@ int main()
             {"Bad;Name", false, 30, 0, "Bad;Name"},
             {"No;Folder", true, 40, 0, "No;Folder"},
             {"No;Folder/Child", false, 41, 40, "Child"},
+            {"Empty", false, 50, 0, "Empty"},  // a playlist with no tracks at all
+            // A folder and a playlist with one name in one parent: Engine
+            // keeps one sibling of a name whatever it is, the first in the
+            // source's order (here the folder, by id) is created and the
+            // playlist is named as not created.
+            {"Mix", true, 60, 0, "Mix"},
+            {"Mix", false, 61, 0, "Mix"},
+            {"Deep", true, 70, 0, "Deep"},
+            {"Deep/Deeper", true, 71, 70, "Deeper"},
+            {"Deep/Deeper/Deepest", false, 72, 71, "Deepest"},
         };
-        std::vector<Track> tracks = {twin1, twin2, slash, semi, child};
+        std::vector<Track> tracks = {twin1, twin2, slash, semi, child, deep};
 
-        auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2,
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2, tree,
                                                    seabass::application::NullProgressReporter::instance(),
-                                                   seabass::application::CancellationToken::none(), std::nullopt, {}, {},
-                                                   tree);
+                                                   seabass::application::CancellationToken::none(), std::nullopt, {}, {});
         assert(result.errorMessage.empty());
-        assert(result.tracksCreated == 5);
-        // Created: the first "Twin" and "A/B". Engine allows only one
+        assert(result.tracksCreated == 6);
+        // Created: the first "Twin" and "A/B", "Empty", the "Mix" folder
+        // and the three levels of "Deep" (see below). Engine allows only one
         // sibling of a given name, so the second "Twin" cannot be created;
         // Engine refuses a ";" in a title, so "Bad;Name" and the "No;Folder"
         // folder cannot either, and with the folder gone its child has no
         // place to go.
-        assert(result.playlistsCreated == 2);
-        assert(result.playlistsNotCreated.size() == 4);
-        assert(result.playlistsNotCreated[0] == "Twin" && "the uncreatable twin is named, not merged");
-        assert(result.playlistsNotCreated[1] == "Bad;Name");
-        assert(result.playlistsNotCreated[2] == "No;Folder");
-        assert(result.playlistsNotCreated[3] == "No;Folder/Child" && "the child is named, not moved to the top");
+        assert(result.playlistsCreated == 7);
+        assert(result.playlistsNotCreated.size() == 5);
+        using Why = seabass::infrastructure::engine::PlaylistNotCreatedWhy;
+        assert(result.playlistsNotCreated[0].path == "Twin" && "the uncreatable twin is named, not merged");
+        assert(result.playlistsNotCreated[0].why == Why::SameNameInFolder);
+        assert(result.playlistsNotCreated[1].path == "Bad;Name");
+        assert(result.playlistsNotCreated[1].why == Why::NameNotAccepted);
+        assert(result.playlistsNotCreated[2].path == "No;Folder");
+        assert(result.playlistsNotCreated[3].path == "No;Folder/Child" && "the child is named, not moved to the top");
+        assert(result.playlistsNotCreated[3].why == Why::FolderNotCreated);
+        assert(result.playlistsNotCreated[4].path == "Mix");
+        assert(result.playlistsNotCreated[4].why == Why::SameNameInFolder);
+        assert(seabass::infrastructure::engine::describePlaylistNotCreated(result.playlistsNotCreated[0])
+               == "Twin (same name as another playlist in that folder)");
 
         sqlite3 *db = nullptr;
         const std::string dbPath = pathToUtf8(path / "Database2" / "m.db");
@@ -364,8 +384,91 @@ int main()
         assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Bad;Name';") == 0);
         // The child of an uncreatable folder did not land at the top level.
         assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Child';") == 0);
+        // An empty playlist is created, with no entries.
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Empty' AND parentListId = 0;") == 1);
+        assert(countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title = "
+                       "'Empty');")
+               == 0);
+        // Folder "Mix" and playlist "Mix" in one parent: one Engine playlist
+        // of that name, the folder (first in the source's order).
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Mix';") == 1);
+        // Three levels deep: each under the one above, the track in the last.
+        assert(countOf("SELECT count(*) FROM Playlist c JOIN Playlist b ON c.parentListId = b.id JOIN Playlist a ON "
+                       "b.parentListId = a.id WHERE a.title = 'Deep' AND a.parentListId = 0 AND b.title = 'Deeper' "
+                       "AND c.title = 'Deepest';")
+               == 1);
+        assert(countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title = "
+                       "'Deepest');")
+               == 1);
         sqlite3_close(db);
         std::cout << "case 6 (the tree is built from ids and parents; uncreatable nodes are named) OK\n";
+    }
+
+    // Case 7 (issue #326 follow-up): nothing is dropped silently when the
+    // tree and the memberships disagree, a node whose parent the tree lacks
+    // is named by its own path, and siblings are created in the source's
+    // sort order, which Engine's own sibling list then reads back in.
+    {
+        using Why = seabass::infrastructure::engine::PlaylistNotCreatedWhy;
+        fs::path path = root / "Engine Library disagreeing";
+        Track one = makeTrack("t1", "One", "Artist", pathToUtf8(root / "song1.mp3"));
+        Track two = makeTrack("t2", "Two", "Artist", pathToUtf8(root / "song2.mp3"));
+        one.playlists = {{"Ghost", 0, 999}, {"No id", 0, 0}, {"Zed", 0, 2}};  // 999 is no node, 0 is no id
+        two.playlists = {{"Ghost", 0, 999}};
+        const std::vector<seabass::domain::PlaylistInfo> tree = {
+            // id order is Mid, Zed, Alpha; alphabetical is Alpha, Mid, Zed;
+            // the source's own order (sortOrder) is Zed, Alpha, Mid.
+            {"Mid", false, 1, 0, "Mid", 2},
+            {"Zed", false, 2, 0, "Zed", 0},
+            {"Alpha", false, 3, 0, "Alpha", 1},
+            // The parent id 500 is not in the tree: named by its own path.
+            {"Gone/Orphan", false, 81, 500, "Orphan", 0},
+        };
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), {one, two}, EngineSchemaGeneration::V2, tree);
+        assert(result.errorMessage.empty());
+        assert(result.playlistsCreated == 3);
+        std::set<std::string> named;
+        for (const auto &entry : result.playlistsNotCreated) {
+            named.insert(entry.path);
+            assert(entry.path == "Gone/Orphan" ? entry.why == Why::FolderNotCreated : entry.why == Why::NotInSourceTree);
+        }
+        assert((named == std::set<std::string>{"Ghost", "No id", "Gone/Orphan"}));
+        assert(result.playlistsNotCreated.size() == 3 && "one entry per playlist, not per membership");
+
+        // A caller that has no tree is told about every playlist, not silently
+        // given none.
+        fs::path bare = root / "Engine Library no tree";
+        auto noTree = EngineLibraryCreator::create(pathToUtf8(bare), {one}, EngineSchemaGeneration::V2, {});
+        assert(noTree.playlistsCreated == 0);
+        assert(noTree.playlistsNotCreated.size() == 3);
+
+        // Sibling order, read back through Engine's own nextListId chain.
+        sqlite3 *db = nullptr;
+        const std::string dbPath = pathToUtf8(path / "Database2" / "m.db");
+        assert(sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        std::map<int, std::pair<std::string, int>> byId;  // id -> title, next
+        sqlite3_stmt *stmt = nullptr;
+        assert(sqlite3_prepare_v2(db, "SELECT id, title, nextListId FROM Playlist WHERE parentListId = 0;", -1, &stmt,
+                                  nullptr) == SQLITE_OK);
+        std::set<int> successors;
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            byId[sqlite3_column_int(stmt, 0)] = {reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1)),
+                                                sqlite3_column_int(stmt, 2)};
+            successors.insert(sqlite3_column_int(stmt, 2));
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        assert(byId.size() == 3);
+        std::vector<std::string> order;
+        for (const auto &[id, row] : byId) {
+            if (successors.count(id) == 0) {  // nobody points at it: the head
+                for (int at = id; at != 0 && order.size() < 4; at = byId.count(at) ? byId[at].second : 0) {
+                    order.push_back(byId[at].first);
+                }
+            }
+        }
+        assert((order == std::vector<std::string>{"Zed", "Alpha", "Mid"}));
+        std::cout << "case 7 (disagreements are named; siblings follow the source's order) OK\n";
     }
 
     // The player is asked to do the analysis itself. This project has no
@@ -381,7 +484,7 @@ int main()
         for (EngineSchemaGeneration generation : modern) {
             fs::path path = root / ("Engine Library analysis" + std::to_string(++which));
             std::vector<Track> tracks = {makeTrack("r1", "Song One", "Artist One", pathToUtf8(root / "song1.mp3"))};
-            auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, generation);
+            auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, generation, {});
             assert(result.errorMessage.empty());
             assert(result.tracksCreated == 1);
             assert(result.tracksLeftForDeviceAnalysis == result.tracksCreated);
@@ -420,7 +523,7 @@ int main()
         // and says so rather than claiming tracks it did not touch.
         fs::path v1Path = root / "Engine Library analysis v1";
         std::vector<Track> v1Tracks = {makeTrack("r1", "Song One", "Artist One", pathToUtf8(root / "song1.mp3"))};
-        auto v1Result = EngineLibraryCreator::create(pathToUtf8(v1Path), v1Tracks, EngineSchemaGeneration::V1);
+        auto v1Result = EngineLibraryCreator::create(pathToUtf8(v1Path), v1Tracks, EngineSchemaGeneration::V1, {});
         assert(v1Result.errorMessage.empty());
         assert(v1Result.tracksCreated == 1);
         assert(v1Result.tracksLeftForDeviceAnalysis == 0);
@@ -465,7 +568,7 @@ int main()
             tracks[1].artworkPath = pathToUtf8(root / "cover.PNG");
             tracks[2].artworkPath = pathToUtf8(root / "cover.webp");
 
-            auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, generation);
+            auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, generation, {});
             assert(result.errorMessage.empty());
 
             // Two of the three: the third is neither JPEG nor PNG, so it
@@ -537,7 +640,7 @@ int main()
         };
         seabass::application::CancellationToken cancel;
         CancelOnFirstTick reporter(cancel);
-        auto result = EngineLibraryCreator::create(pathToUtf8(cancelledPath), tracks, EngineSchemaGeneration::V2,
+        auto result = EngineLibraryCreator::create(pathToUtf8(cancelledPath), tracks, EngineSchemaGeneration::V2, {},
                                                    reporter, cancel);
         assert(result.cancelled);
         assert(result.errorMessage.empty());
@@ -565,8 +668,7 @@ int main()
         seabass::application::CancellationToken cancel;
         CancelAtPlaylists reporter(cancel);
         auto result = EngineLibraryCreator::create(pathToUtf8(cancelledPath), {first, second},
-                                                   EngineSchemaGeneration::V2, reporter, cancel, std::nullopt, {}, {},
-                                                   tree);
+                                                   EngineSchemaGeneration::V2, tree, reporter, cancel, std::nullopt, {}, {});
         assert(reporter.sawPlaylistPass && "the cancel really landed in the playlist pass");
         assert(result.tracksCreated == 2 && "every track was built before it");
         assert(result.cancelled && "a cancel during the playlists is still a cancel");
@@ -596,7 +698,7 @@ int main()
         track.cues[0].isLoop = true;
         track.cues[0].loopEndMs = 12000.0;
 
-        auto created = EngineLibraryCreator::create(pathToUtf8(loopLibrary), {track}, EngineSchemaGeneration::V2);
+        auto created = EngineLibraryCreator::create(pathToUtf8(loopLibrary), {track}, EngineSchemaGeneration::V2, {});
         assert(created.errorMessage.empty());
         assert(created.tracksCreated == 1);
 
@@ -635,7 +737,7 @@ int main()
         std::string builtIn;
         const std::vector<Track> tracks = {makeTrack("o1", "Own", "Artist", pathToUtf8(root / "song1.mp3"))};
         const auto result = EngineLibraryCreator::create(
-            pathToUtf8(root / "own folder" / "Engine Library"), tracks, EngineSchemaGeneration::V2,
+            pathToUtf8(root / "own folder" / "Engine Library"), tracks, EngineSchemaGeneration::V2, {},
             seabass::application::NullProgressReporter::instance(), seabass::application::CancellationToken::none(),
             std::nullopt, {}, [&](const std::string &scratch, const auto &) { builtIn = scratch; });
         assert(result.errorMessage.empty());

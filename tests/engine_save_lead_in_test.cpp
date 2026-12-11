@@ -90,7 +90,7 @@ int main(int argc, char **argv)
     t.durationSeconds = 300.0;
     t.cues = {CuePoint{CuePoint::Kind::Hot, 1, 5000.0, "#ff0000", "drop"}};
     const auto created = seabass::infrastructure::engine::EngineLibraryCreator::create(
-        seabass::pathToUtf8(library), {t}, seabass::infrastructure::engine::EngineSchemaGeneration::V2);
+        seabass::pathToUtf8(library), {t}, seabass::infrastructure::engine::EngineSchemaGeneration::V2, {});
     assert(created.errorMessage.empty() && created.tracksCreated == 1);
 
     auto rawHotCue = [&](int pad) {
@@ -179,7 +179,7 @@ int main(int argc, char **argv)
     bare.filePath = seabass::pathToUtf8(restoreFile);
     bare.cues.clear();
     const auto restoreCreated = seabass::infrastructure::engine::EngineLibraryCreator::create(
-        seabass::pathToUtf8(restoreLibrary), {bare}, seabass::infrastructure::engine::EngineSchemaGeneration::V2);
+        seabass::pathToUtf8(restoreLibrary), {bare}, seabass::infrastructure::engine::EngineSchemaGeneration::V2, {});
     assert(restoreCreated.errorMessage.empty() && restoreCreated.tracksCreated == 1);
     const std::string restoreId = [&] {
         auto db = djinterop::engine::load_database(seabass::pathToUtf8(restoreLibrary));
@@ -293,7 +293,7 @@ int main(int argc, char **argv)
         song.filePath = seabass::pathToUtf8(markedFile);
         const auto created = seabass::infrastructure::engine::EngineSchemaGeneration::V2;
         const auto made = seabass::infrastructure::engine::EngineLibraryCreator::create(
-            seabass::pathToUtf8(markedLibrary), {song}, created);
+            seabass::pathToUtf8(markedLibrary), {song}, created, {});
         assert(made.errorMessage.empty() && made.tracksCreated == 1);
         const std::string libraryPath = seabass::pathToUtf8(markedLibrary);
         const std::int64_t rowId = [&] {

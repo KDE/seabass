@@ -31,6 +31,25 @@ enum class EngineSchemaGeneration
     V3,  // Engine OS 3.x / newest Engine DJ desktop and hardware generations
 };
 
+// Why one source playlist is not in the new library (#326).
+enum class PlaylistNotCreatedWhy
+{
+    SameNameInFolder,   // another playlist of that folder already has the name
+    NameNotAccepted,    // Engine takes no playlist with this name
+    FolderNotCreated,   // its folder could not be created, so it has no place
+    NotInSourceTree,    // a track lists it, but the source's playlist list does not
+};
+
+struct PlaylistNotCreated
+{
+    std::string path;  // spelled "Folder/List", for display only
+    PlaylistNotCreatedWhy why = PlaylistNotCreatedWhy::NameNotAccepted;
+};
+
+// One calm line for a left-out playlist: its path and the reason, e.g.
+// "Sets/Peak (same name as another playlist in that folder)".
+std::string describePlaylistNotCreated(const PlaylistNotCreated &entry);
+
 struct EngineLibraryCreationResult
 {
     int tracksCreated = 0;
@@ -48,7 +67,7 @@ struct EngineLibraryCreationResult
     // allows only one sibling of a given name, and a node whose parent
     // could not be created has no place to go. Counted and named here,
     // never dropped or silently moved to the top level (#326).
-    std::vector<std::string> playlistsNotCreated;
+    std::vector<PlaylistNotCreated> playlistsNotCreated;
     int artworkCopied = 0;     // tracks that ended up with a cover
     int tracksLeftForDeviceAnalysis = 0;  // tracks the player is asked to analyse itself
     int tracksTotal = 0;       // what was asked for, created or not
@@ -163,6 +182,18 @@ public:
     // that stops part way never leaves a database whose rows name overview
     // files it has not copied yet.
     //
+    // playlistTree: the source's own playlist tree, one node per
+    // playlist/folder with id, parent id, leaf name and sort order
+    // (rekordboxPlaylistTree). No default: a caller that leaves it out
+    // would silently lose every playlist, so each one says what it has
+    // (an empty tree for a source without playlists). The new library's
+    // tree is built from these nodes, never from the joined paths in
+    // PlaylistMembership::name: two source playlists can share a path,
+    // and a "/" in a name is part of the name, not a folder chain.
+    // Memberships are placed by their playlistId. Whatever cannot be
+    // created, nodes and memberships whose id is not in the tree
+    // included, is named in EngineLibraryCreationResult::playlistsNotCreated.
+    //
     // sampleRateSource: the rate each cue is converted at, for a file
     // whose rate the creator cannot read itself. Engine stores a cue as a
     // sample offset at the file's own rate; an MP3's comes from its frame
@@ -171,26 +202,14 @@ public:
     static EngineLibraryCreationResult create(const std::string &directory,
                                                const std::vector<domain::Track> &tracks,
                                                EngineSchemaGeneration schemaGeneration,
+                                               const std::vector<domain::PlaylistInfo> &playlistTree,
                                                application::ProgressReporter &reporter =
                                                    application::NullProgressReporter::instance(),
                                                const application::CancellationToken &cancel =
                                                    application::CancellationToken::none(),
                                                std::optional<std::uint64_t> rekordboxLibrarySequence = std::nullopt,
                                                const SampleRateSource &sampleRateSource = {},
-                                               const ScratchLibraryStep &beforeCopy = {},
-                                               // The source's own playlist tree, one node per
-                                               // playlist/folder with its id, parent id and leaf
-                                               // name (rekordboxPlaylistTree). The new library's
-                                               // tree is built from these nodes, never from the
-                                               // joined paths in PlaylistMembership::name: two
-                                               // source playlists can share a path, and a "/" in
-                                               // a name is part of the name, not a folder chain.
-                                               // Memberships are placed by their playlistId
-                                               // against these nodes; one whose id is not a
-                                               // node of the tree is not placed. Nodes that
-                                               // cannot be created are named in
-                                               // EngineLibraryCreationResult::playlistsNotCreated.
-                                               const std::vector<domain::PlaylistInfo> &playlistTree = {});
+                                               const ScratchLibraryStep &beforeCopy = {});
 };
 
 }  // namespace seabass::infrastructure::engine
