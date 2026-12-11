@@ -230,6 +230,9 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         result.importNotRecorded = rekordbox.hasRekordboxLibrary && !creation.rekordboxImportRecorded;
         result.memoryCuesDroppedByLeadInShift = creation.memoryCuesDroppedByLeadInShift;
         result.loopsDroppedByLeadInShift = creation.loopsDroppedByLeadInShift;
+        for (const auto &entry : creation.playlistsRenamed) {
+            result.playlistsRenamed << QString::fromStdString(infrastructure::engine::describePlaylistRenamed(entry));
+        }
         for (const auto &entry : creation.playlistsNotCreated) {
             result.playlistsNotCreated << QString::fromStdString(
                 infrastructure::engine::describePlaylistNotCreated(entry));

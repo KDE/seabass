@@ -31,24 +31,46 @@ enum class EngineSchemaGeneration
     V3,  // Engine OS 3.x / newest Engine DJ desktop and hardware generations
 };
 
-// Why one source playlist is not in the new library (#326).
+// Why one source playlist or folder is not in the new library (#326).
+// Only a node that has no place to go, or that Engine itself refuses, is
+// left out; a name Engine cannot hold as it is gets a changed name instead
+// (see PlaylistRenamed).
 enum class PlaylistNotCreatedWhy
 {
-    SameNameInFolder,   // another playlist of that folder already has the name
-    NameNotAccepted,    // Engine takes no playlist with this name
-    FolderNotCreated,   // its folder could not be created, so it has no place
+    ParentNotInSource,  // its parent id is not in the source's tree
+    InParentCycle,      // the source lists it inside itself (a parent cycle)
+    FolderNotCreated,   // its folder was not created, so it has no place
     NotInSourceTree,    // a track lists it, but the source's playlist list does not
+    CreateFailed,       // Engine refused it for a reason not foreseen here
 };
 
 struct PlaylistNotCreated
 {
     std::string path;  // spelled "Folder/List", for display only
-    PlaylistNotCreatedWhy why = PlaylistNotCreatedWhy::NameNotAccepted;
+    PlaylistNotCreatedWhy why = PlaylistNotCreatedWhy::CreateFailed;
 };
 
 // One calm line for a left-out playlist: its path and the reason, e.g.
-// "Sets/Peak (same name as another playlist in that folder)".
+// "Gone/Orphan (its folder is not in the source)".
 std::string describePlaylistNotCreated(const PlaylistNotCreated &entry);
+
+// A source playlist or folder created under another name, because Engine
+// could not hold its own (#326): nothing in it is lost, it is only called
+// differently.
+struct PlaylistRenamed
+{
+    std::string path;        // the source's spelled path, for display only
+    std::string folderPath;  // its parent's spelled path, empty at the top
+    std::string newName;     // the name it has in the new library
+    bool folder = false;
+    bool sameNameInFolder = false;  // a sibling already had the name: "Name (2)"
+    bool semicolon = false;         // ";" became "," (Engine takes no ";")
+    bool unnamed = false;           // the source name was empty
+};
+
+// One calm sentence, e.g. "Twin was renamed to Twin (2), because another
+// playlist in that folder has the same name".
+std::string describePlaylistRenamed(const PlaylistRenamed &entry);
 
 struct EngineLibraryCreationResult
 {
@@ -62,11 +84,15 @@ struct EngineLibraryCreationResult
     int memoryCuesDroppedByLeadInShift = 0;
     int loopsDroppedByLeadInShift = 0;
     int playlistsCreated = 0;  // folders included; they are playlists too
+    // Source playlists and folders created under a changed name (#326):
+    // a second sibling of one name becomes "Name (2)", a ";" becomes ","
+    // and an empty name "Untitled playlist". Named here, not done quietly.
+    std::vector<PlaylistRenamed> playlistsRenamed;
     // Source playlists and folders that could NOT be created in the new
-    // library, spelled by their paths: Engine refuses a ";" in a name and
-    // allows only one sibling of a given name, and a node whose parent
-    // could not be created has no place to go. Counted and named here,
-    // never dropped or silently moved to the top level (#326).
+    // library, spelled by their paths: a node whose parent is missing or
+    // that sits inside itself has no place to go, and neither has its
+    // children. Counted and named here, never dropped or silently moved to
+    // the top level (#326).
     std::vector<PlaylistNotCreated> playlistsNotCreated;
     int artworkCopied = 0;     // tracks that ended up with a cover
     int tracksLeftForDeviceAnalysis = 0;  // tracks the player is asked to analyse itself
@@ -190,7 +216,8 @@ public:
     // tree is built from these nodes, never from the joined paths in
     // PlaylistMembership::name: two source playlists can share a path,
     // and a "/" in a name is part of the name, not a folder chain.
-    // Memberships are placed by their playlistId. Whatever cannot be
+    // Memberships are placed by their playlistId. A name Engine cannot
+    // hold as it is is changed (playlistsRenamed); whatever cannot be
     // created, nodes and memberships whose id is not in the tree
     // included, is named in EngineLibraryCreationResult::playlistsNotCreated.
     //

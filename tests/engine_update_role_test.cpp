@@ -32,6 +32,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <string>
 
 #include "application/path_key.hpp"
@@ -213,6 +214,44 @@ int main(int argc, char **argv)
             seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(pathToUtf8(pioneer));
             const auto tracks = reader.readAll();
             const auto tree = seabass::infrastructure::rekordbox::rekordboxPlaylistTree(pathToUtf8(pioneer));
+            // The reader fills each node's parentId, own name and sortOrder
+            // from export.pdb (#326: Create Engine Library builds its tree
+            // from these): a nested node names a folder that is in the tree,
+            // its path is that folder's path plus its own name, and the
+            // sort orders are read, not all left at 0.
+            {
+                std::map<std::uint32_t, const seabass::domain::PlaylistInfo *> byId;
+                for (const auto &node : tree) {
+                    byId[node.id] = &node;
+                }
+                int nested = 0;
+                bool sortOrderRead = false;
+                for (const auto &node : tree) {
+                    sortOrderRead = sortOrderRead || node.sortOrder != 0;
+                    if (node.parentId == 0) {
+                        assert(node.path == node.name);
+                        continue;
+                    }
+                    ++nested;
+                    const auto parent = byId.find(node.parentId);
+                    assert(parent != byId.end() && parent->second->folder);
+                    assert(!node.name.empty() && node.path == parent->second->path + "/" + node.name);
+                }
+                // This fixture's tree is flat (24 playlists, no folder), so
+                // the nested check above has nothing to look at here; pin the
+                // values read for two known rows instead.
+                assert(tree.size() == 24 && nested == 0 && sortOrderRead);
+                const auto first = byId.find(5);
+                assert(first != byId.end() && first->second->name == "Playlist 001"
+                       && first->second->parentId == 0 && first->second->sortOrder == 1);
+                const auto last = byId.find(1);
+                assert(last != byId.end() && last->second->name == "Playlist 009"
+                       && last->second->sortOrder == 23);
+                (void)nested;
+                (void)sortOrderRead;
+                (void)first;
+                (void)last;
+            }
             const std::string rootText = pathToUtf8(root);
             const auto baseline = seabass::domain::baselineFrom(
                 tracks, tree, 15132,

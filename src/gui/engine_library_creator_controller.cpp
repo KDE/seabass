@@ -185,9 +185,14 @@ void EngineLibraryCreatorController::onCreateFinished()
         if (!leftOut.empty()) {
             detailLines << QString::fromStdString(leftOut) + QStringLiteral(".");
         }
+        for (const QString &renamed : result.playlistsRenamed) {
+            // Named, not done quietly (#326): Engine cannot hold every name
+            // a rekordbox playlist can have, so those get a changed one.
+            detailLines << renamed + QStringLiteral(".");
+        }
         if (!result.playlistsNotCreated.isEmpty()) {
-            // Named, not dropped quietly (#326): Engine cannot hold every
-            // name a rekordbox playlist can have.
+            // Named, not dropped quietly (#326): a playlist whose folder
+            // is missing in the source has no place to go.
             detailLines << QStringLiteral("%1 could not be created in the new library: %2.")
                                .arg(result.playlistsNotCreated.size() == 1 ? QStringLiteral("One playlist")
                                                                             : QStringLiteral("Some playlists"))

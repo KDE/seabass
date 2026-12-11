@@ -186,19 +186,25 @@ using PlaylistMembers = std::map<std::uint32_t, std::vector<PlaylistMember>>;
 
 // Rebuilds the source's playlist tree in the new library, from the source
 // tree's own nodes (ids and parents) rather than from joined path strings:
-// a path is an ambiguous identifier -- two nodes can share one, and a "/"
-// inside a name is part of the name, not a folder chain -- while the id
+// a path is an ambiguous identifier (two nodes can share one, and a "/"
+// inside a name is part of the name, not a folder chain), while the id
 // and parentId are not.
 //
 // Each node is created once, keyed by its source id, under the Engine
-// playlist made for its parent node; names are copied as they are, where
-// Engine allows them. Engine models folders and playlists with the same
-// Playlist table, so a folder is simply a playlist with children.
+// playlist made for its parent node. Engine models folders and playlists
+// with the same Playlist table, so a folder is simply a playlist with
+// children.
 //
-// Whatever cannot be created -- a name Engine refuses (a ";" in it), a
-// second sibling of the same name, a node whose parent could not be
-// created and so has no place to go -- is not created, not moved to the
-// top level, and is spelled into result.playlistsNotCreated: no silent
+// Names are copied as they are where Engine allows them. Where it does
+// not, the node is created under a changed name and the change is named in
+// result.playlistsRenamed, so nothing in it is lost: a second sibling of
+// one name becomes "Name (2)" (the first free number), a ";" becomes ","
+// and an empty name "Untitled playlist" ("Untitled folder" for a folder).
+//
+// Only a node that has no place to go (its parent is not in the tree, it
+// sits inside itself, or its folder was not created) or that Engine
+// refuses for a reason not foreseen here is left out. It is not moved to
+// the top level, and is spelled into result.playlistsNotCreated: no silent
 // drop. The tracks themselves are already in and playable regardless.
 //
 // Order matters to a DJ: a playlist is not a set. Tracks go in by the
@@ -222,7 +228,7 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
         nodeById.emplace(node.id, &node);
     }
 
-    // The node's spelled path, for the report only -- never used to build
+    // The node's spelled path, for the report only, never used to build
     // anything. Walks the parents like the reader's own playlistPath.
     const std::function<std::string(std::uint32_t)> spelled = [&](std::uint32_t id) {
         std::vector<std::string> parts;
@@ -256,10 +262,48 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
         return path;
     };
 
+    // Nodes that sit inside themselves: walking up from them comes back to
+    // them (a node that is its own parent included). Their descendants are
+    // not on the cycle; they are left out because their folder is.
+    std::set<std::uint32_t> inCycle;
+    for (const domain::PlaylistInfo &node : tree) {
+        std::set<std::uint32_t> seen;
+        std::uint32_t current = node.id;
+        while (current != 0 && seen.insert(current).second) {
+            const auto it = nodeById.find(current);
+            if (it == nodeById.end()) {
+                break;
+            }
+            current = it->second->parentId;
+        }
+        if (current == node.id) {
+            inCycle.insert(node.id);
+        }
+    }
+
+    // A name as Engine can hold it: Engine takes no ";" and no empty name.
+    const auto acceptable = [](const domain::PlaylistInfo &node) {
+        if (node.name.empty()) {
+            return std::string(node.folder ? "Untitled folder" : "Untitled playlist");
+        }
+        std::string name = node.name;
+        std::replace(name.begin(), name.end(), ';', ',');
+        return name;
+    };
+    // Every name a source node keeps as it is, per parent: a changed name
+    // never takes one of these, so a sibling really called "Twin (2)" keeps
+    // its own name.
+    std::set<std::pair<std::uint32_t, std::string>> ownNames;
+    for (const domain::PlaylistInfo &node : tree) {
+        if (acceptable(node) == node.name) {
+            ownNames.insert({node.parentId, node.name});
+        }
+    }
+
     std::map<std::uint32_t, djinterop::playlist> made;    // source id -> Engine playlist
     std::map<std::uint32_t, PlaylistNotCreated> refused;  // source id -> why not
     std::set<std::pair<std::uint32_t, std::string>> taken;  // (parent id, name) already made
-    std::set<std::uint32_t> visiting;                     // guards a parent cycle
+    std::set<std::uint32_t> visiting;                     // a second guard against a cycle
 
     // Creates the node `id`, and every ancestor above it, once.
     const std::function<std::optional<djinterop::playlist>(std::uint32_t)> ensure =
@@ -267,7 +311,8 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
         if (const auto it = made.find(id); it != made.end()) {
             return it->second;
         }
-        if (refused.count(id) != 0 || !visiting.insert(id).second) {
+        const auto nodeIt = nodeById.find(id);
+        if (refused.count(id) != 0 || nodeIt == nodeById.end()) {
             return std::nullopt;
         }
         const auto refuse = [&](PlaylistNotCreatedWhy why) -> std::optional<djinterop::playlist> {
@@ -275,39 +320,58 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
             refused.emplace(id, PlaylistNotCreated{spelled(id), why});
             return std::nullopt;
         };
-        const auto nodeIt = nodeById.find(id);
-        if (nodeIt == nodeById.end()) {
-            // A parent id the tree lacks: nothing to name here, the child
-            // that pointed at it is named by its own refusal.
-            visiting.erase(id);
-            return std::nullopt;
+        if (inCycle.count(id) != 0 || !visiting.insert(id).second) {
+            return refuse(PlaylistNotCreatedWhy::InParentCycle);
         }
         const domain::PlaylistInfo &node = *nodeIt->second;
-        if (taken.count({node.parentId, node.name}) != 0) {
-            return refuse(PlaylistNotCreatedWhy::SameNameInFolder);
-        }
-        try {
-            std::optional<djinterop::playlist> playlist;
-            if (node.parentId == 0) {
-                playlist = db.create_root_playlist(node.name);
-            } else {
-                auto parent = ensure(node.parentId);
-                if (!parent) {
-                    // The parent could not be created, so this node has no
-                    // place to go: not created, and not silently moved to
-                    // the top level either.
-                    return refuse(PlaylistNotCreatedWhy::FolderNotCreated);
-                }
-                playlist = parent->create_sub_playlist(node.name);
+
+        std::optional<djinterop::playlist> parent;
+        if (node.parentId != 0) {
+            if (nodeById.count(node.parentId) == 0) {
+                return refuse(PlaylistNotCreatedWhy::ParentNotInSource);
             }
+            parent = ensure(node.parentId);
+            if (!parent) {
+                // The parent could not be created, so this node has no
+                // place to go: not created, and not silently moved to the
+                // top level either.
+                return refuse(PlaylistNotCreatedWhy::FolderNotCreated);
+            }
+        }
+
+        // The name Engine can hold, and free among the siblings made so far.
+        const std::string base = acceptable(node);
+        const auto isFree = [&](const std::string &name) {
+            return taken.count({node.parentId, name}) == 0
+                   && (name == node.name || ownNames.count({node.parentId, name}) == 0);
+        };
+        std::string name = base;
+        for (int n = 2; !isFree(name); ++n) {
+            name = base + " (" + std::to_string(n) + ")";
+        }
+
+        try {
+            djinterop::playlist playlist =
+                parent ? parent->create_sub_playlist(name) : db.create_root_playlist(name);
             visiting.erase(id);
-            taken.insert({node.parentId, node.name});
-            made.emplace(id, *playlist);
+            taken.insert({node.parentId, name});
+            made.emplace(id, playlist);
+            if (name != node.name) {
+                PlaylistRenamed renamed;
+                renamed.path = spelled(id);
+                renamed.folderPath = node.parentId != 0 ? spelled(node.parentId) : std::string();
+                renamed.newName = name;
+                renamed.folder = node.folder;
+                renamed.unnamed = node.name.empty();
+                renamed.semicolon = node.name.find(';') != std::string::npos;
+                renamed.sameNameInFolder = name != base;
+                result.playlistsRenamed.push_back(std::move(renamed));
+            }
             return playlist;
         } catch (const std::exception &) {
-            // A name Engine will not take (a ";" in it, an empty name)
-            // costs that one node, not the whole library.
-            return refuse(PlaylistNotCreatedWhy::NameNotAccepted);
+            // Engine refused it for a reason not foreseen above: that costs
+            // this one node (and its children), not the whole library.
+            return refuse(PlaylistNotCreatedWhy::CreateFailed);
         }
     };
 
@@ -829,11 +893,11 @@ std::string describePlaylistNotCreated(const PlaylistNotCreated &entry)
 {
     const char *reason = "";
     switch (entry.why) {
-    case PlaylistNotCreatedWhy::SameNameInFolder:
-        reason = "same name as another playlist in that folder";
+    case PlaylistNotCreatedWhy::ParentNotInSource:
+        reason = "its folder is not in the source";
         break;
-    case PlaylistNotCreatedWhy::NameNotAccepted:
-        reason = "Engine does not take a character in this name";
+    case PlaylistNotCreatedWhy::InParentCycle:
+        reason = "the source lists it inside itself";
         break;
     case PlaylistNotCreatedWhy::FolderNotCreated:
         reason = "its folder could not be created";
@@ -841,8 +905,32 @@ std::string describePlaylistNotCreated(const PlaylistNotCreated &entry)
     case PlaylistNotCreatedWhy::NotInSourceTree:
         reason = "it is not in the source's playlist list";
         break;
+    case PlaylistNotCreatedWhy::CreateFailed:
+        reason = "Engine did not accept it";
+        break;
     }
     return entry.path + " (" + reason + ")";
+}
+
+std::string describePlaylistRenamed(const PlaylistRenamed &entry)
+{
+    const std::string kind = entry.folder ? "folder" : "playlist";
+    if (entry.unnamed) {
+        return "A " + kind + " without a name"
+               + (entry.folderPath.empty() ? std::string() : " in " + entry.folderPath) + " is now called "
+               + entry.newName + ", because Engine needs a name";
+    }
+    std::string because;
+    if (entry.semicolon) {
+        because = "Engine does not take a \";\" in a name";
+    }
+    if (entry.sameNameInFolder) {
+        // Engine keeps folders as playlists, and one name per folder for
+        // both: "another playlist" covers a folder of that name too.
+        because += std::string(because.empty() ? "" : " and ")
+                   + "another playlist in that folder has the same name";
+    }
+    return entry.path + " was renamed to " + entry.newName + ", because " + because;
 }
 
 EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &directory,

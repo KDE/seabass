@@ -292,8 +292,9 @@ int main()
     }
 
     // Case 6 (issue #326): the new library's tree is built from the source
-    // tree's nodes (ids and parents), never from joined path strings, and
-    // whatever cannot be created is counted and named in the result.
+    // tree's nodes (ids and parents), never from joined path strings, and a
+    // name Engine cannot hold as it is gets a changed name, said in the
+    // result: nothing is left out.
     {
         fs::path path = root / "Engine Library shapes";
         Track twin1 = makeTrack("s1", "Twin One", "Artist", pathToUtf8(root / "song1.mp3"));
@@ -305,54 +306,63 @@ int main()
         twin2.playlists = {{"Twin", 0, 11}};            // same path as id 10, another playlist
         slash.playlists = {{"A/B", 0, 20}};              // a "/" inside the name
         semi.playlists = {{"Bad;Name", 0, 30}};          // a ";" inside the name
-        child.playlists = {{"No;Folder/Child", 0, 41}};  // under a folder that cannot be created
+        child.playlists = {{"No;Folder/Child", 0, 41}};  // under a folder whose name has a ";"
         Track deep = makeTrack("s6", "Deep", "Artist", pathToUtf8(root / "song6.mp3"));
         deep.playlists = {{"Deep/Deeper/Deepest", 0, 72}};  // three levels down
+        Track unnamed = makeTrack("s7", "Unnamed", "Artist", pathToUtf8(root / "song7.mp3"));
+        unnamed.playlists = {{"", 0, 91}};
         const std::vector<seabass::domain::PlaylistInfo> tree = {
             {"Twin", false, 10, 0, "Twin"},
             {"Twin", false, 11, 0, "Twin"},
+            // A sibling really called "Twin (2)" keeps its own name, so the
+            // second "Twin" takes the next free one, "Twin (3)".
+            {"Twin (2)", false, 12, 0, "Twin (2)"},
             {"A/B", false, 20, 0, "A/B"},
             {"Bad;Name", false, 30, 0, "Bad;Name"},
             {"No;Folder", true, 40, 0, "No;Folder"},
             {"No;Folder/Child", false, 41, 40, "Child"},
             {"Empty", false, 50, 0, "Empty"},  // a playlist with no tracks at all
             // A folder and a playlist with one name in one parent: Engine
-            // keeps one sibling of a name whatever it is, the first in the
-            // source's order (here the folder, by id) is created and the
-            // playlist is named as not created.
+            // keeps one sibling of a name whatever it is, so the first in
+            // the source's order (here the folder, by id) keeps the name.
             {"Mix", true, 60, 0, "Mix"},
             {"Mix", false, 61, 0, "Mix"},
             {"Deep", true, 70, 0, "Deep"},
             {"Deep/Deeper", true, 71, 70, "Deeper"},
             {"Deep/Deeper/Deepest", false, 72, 71, "Deepest"},
+            {"Deep/", false, 73, 70, ""},  // no name, inside a folder
+            {"", false, 90, 0, ""},        // no name, twice at the top
+            {"", false, 91, 0, ""},
         };
-        std::vector<Track> tracks = {twin1, twin2, slash, semi, child, deep};
+        std::vector<Track> tracks = {twin1, twin2, slash, semi, child, deep, unnamed};
 
         auto result = EngineLibraryCreator::create(pathToUtf8(path), tracks, EngineSchemaGeneration::V2, tree,
                                                    seabass::application::NullProgressReporter::instance(),
                                                    seabass::application::CancellationToken::none(), std::nullopt, {}, {});
         assert(result.errorMessage.empty());
-        assert(result.tracksCreated == 6);
-        // Created: the first "Twin" and "A/B", "Empty", the "Mix" folder
-        // and the three levels of "Deep" (see below). Engine allows only one
-        // sibling of a given name, so the second "Twin" cannot be created;
-        // Engine refuses a ";" in a title, so "Bad;Name" and the "No;Folder"
-        // folder cannot either, and with the folder gone its child has no
-        // place to go.
-        assert(result.playlistsCreated == 7);
-        assert(result.playlistsNotCreated.size() == 5);
-        using Why = seabass::infrastructure::engine::PlaylistNotCreatedWhy;
-        assert(result.playlistsNotCreated[0].path == "Twin" && "the uncreatable twin is named, not merged");
-        assert(result.playlistsNotCreated[0].why == Why::SameNameInFolder);
-        assert(result.playlistsNotCreated[1].path == "Bad;Name");
-        assert(result.playlistsNotCreated[1].why == Why::NameNotAccepted);
-        assert(result.playlistsNotCreated[2].path == "No;Folder");
-        assert(result.playlistsNotCreated[3].path == "No;Folder/Child" && "the child is named, not moved to the top");
-        assert(result.playlistsNotCreated[3].why == Why::FolderNotCreated);
-        assert(result.playlistsNotCreated[4].path == "Mix");
-        assert(result.playlistsNotCreated[4].why == Why::SameNameInFolder);
-        assert(seabass::infrastructure::engine::describePlaylistNotCreated(result.playlistsNotCreated[0])
-               == "Twin (same name as another playlist in that folder)");
+        assert(result.tracksCreated == 7);
+        // Every node of the source is created, under a changed name where
+        // Engine cannot hold its own.
+        assert(result.playlistsCreated == static_cast<int>(tree.size()));
+        assert(result.playlistsNotCreated.empty() && "nothing is left out");
+        using seabass::infrastructure::engine::describePlaylistRenamed;
+        std::vector<std::string> said;
+        for (const auto &entry : result.playlistsRenamed) {
+            said.push_back(describePlaylistRenamed(entry));
+        }
+        const std::vector<std::string> expected = {
+            "Twin was renamed to Twin (3), because another playlist in that folder has the same name",
+            "Bad;Name was renamed to Bad,Name, because Engine does not take a \";\" in a name",
+            "No;Folder was renamed to No,Folder, because Engine does not take a \";\" in a name",
+            "Mix was renamed to Mix (2), because another playlist in that folder has the same name",
+            "A playlist without a name in Deep is now called Untitled playlist, because Engine needs a name",
+            "A playlist without a name is now called Untitled playlist, because Engine needs a name",
+            "A playlist without a name is now called Untitled playlist (2), because Engine needs a name",
+        };
+        for (const auto &line : said) {
+            std::cout << "  renamed: " << line << "\n";
+        }
+        assert(said == expected);
 
         sqlite3 *db = nullptr;
         const std::string dbPath = pathToUtf8(path / "Database2" / "m.db");
@@ -365,33 +375,48 @@ int main()
             sqlite3_finalize(stmt);
             return value;
         };
+        const auto entriesOf = [&countOf](const std::string &title, const std::string &parentTitle) {
+            return countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT p.id FROM Playlist p WHERE "
+                           "p.title = '" + title + "' AND " +
+                           (parentTitle.empty() ? std::string("p.parentListId = 0")
+                                                : "p.parentListId = (SELECT id FROM Playlist WHERE title = '" +
+                                                      parentTitle + "')") +
+                           ");");
+        };
         // A "/" in a name is part of the name: one root playlist titled
         // "A/B", not a folder "A" with a child "B".
         assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'A/B' AND parentListId = 0;") == 1);
         assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'A';") == 0);
         assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'B';") == 0);
-        // Its track landed in it.
-        assert(countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title = "
-                       "'A/B' AND parentListId = 0);")
-               == 1);
-        // Twin paths: one Engine playlist, holding only the first twin's
-        // track -- the second was reported, not merged in.
-        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Twin' AND parentListId = 0;") == 1);
-        assert(countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title = "
-                       "'Twin' AND parentListId = 0);")
-               == 1);
-        // A ";" in a name: no such playlist, and it is in the result.
-        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Bad;Name';") == 0);
-        // The child of an uncreatable folder did not land at the top level.
-        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Child';") == 0);
+        assert(entriesOf("A/B", "") == 1 && "its track landed in it");
+        // Twin paths: two Engine playlists, each holding its own twin's
+        // track, nothing merged; the real "Twin (2)" is there, empty.
+        assert(entriesOf("Twin", "") == 1);
+        assert(entriesOf("Twin (3)", "") == 1);
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Twin (2)' AND parentListId = 0;") == 1);
+        assert(entriesOf("Twin (2)", "") == 0);
+        // A ";" in a name: there as ",", with its track.
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title LIKE '%;%';") == 0);
+        assert(entriesOf("Bad,Name", "") == 1);
+        // The folder with a ";" is there as ",", its child in it, not at
+        // the top level.
+        assert(entriesOf("Child", "No,Folder") == 1);
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Child' AND parentListId = 0;") == 0);
+        // The unnamed playlists: two at the top, one in "Deep", the
+        // track in the one the membership means (id 91, the second).
+        assert(entriesOf("Untitled playlist (2)", "") == 1);
+        assert(entriesOf("Untitled playlist", "") == 0);
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Untitled playlist' AND parentListId = "
+                       "(SELECT id FROM Playlist WHERE title = 'Deep');") == 1);
         // An empty playlist is created, with no entries.
         assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Empty' AND parentListId = 0;") == 1);
         assert(countOf("SELECT count(*) FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title = "
                        "'Empty');")
                == 0);
-        // Folder "Mix" and playlist "Mix" in one parent: one Engine playlist
-        // of that name, the folder (first in the source's order).
+        // Folder "Mix" and playlist "Mix" in one parent: the folder keeps
+        // the name (first in the source's order), the playlist is "Mix (2)".
         assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Mix';") == 1);
+        assert(countOf("SELECT count(*) FROM Playlist WHERE title = 'Mix (2)';") == 1);
         // Three levels deep: each under the one above, the track in the last.
         assert(countOf("SELECT count(*) FROM Playlist c JOIN Playlist b ON c.parentListId = b.id JOIN Playlist a ON "
                        "b.parentListId = a.id WHERE a.title = 'Deep' AND a.parentListId = 0 AND b.title = 'Deeper' "
@@ -401,20 +426,21 @@ int main()
                        "'Deepest');")
                == 1);
         sqlite3_close(db);
-        std::cout << "case 6 (the tree is built from ids and parents; uncreatable nodes are named) OK\n";
+        std::cout << "case 6 (the tree is built from ids and parents; names Engine cannot hold are changed and said) OK\n";
     }
 
     // Case 7 (issue #326 follow-up): nothing is dropped silently when the
     // tree and the memberships disagree, a node whose parent the tree lacks
-    // is named by its own path, and siblings are created in the source's
-    // sort order, which Engine's own sibling list then reads back in.
+    // or that sits inside itself is named by its own path and created
+    // nowhere, and siblings are created in the source's sort order, which
+    // Engine's own sibling list then reads back in.
     {
         using Why = seabass::infrastructure::engine::PlaylistNotCreatedWhy;
         fs::path path = root / "Engine Library disagreeing";
         Track one = makeTrack("t1", "One", "Artist", pathToUtf8(root / "song1.mp3"));
         Track two = makeTrack("t2", "Two", "Artist", pathToUtf8(root / "song2.mp3"));
         one.playlists = {{"Ghost", 0, 999}, {"No id", 0, 0}, {"Zed", 0, 2}};  // 999 is no node, 0 is no id
-        two.playlists = {{"Ghost", 0, 999}};
+        two.playlists = {{"Ghost", 0, 999}, {"Loop A/Under", 0, 103}};        // 103 sits under a cycle
         const std::vector<seabass::domain::PlaylistInfo> tree = {
             // id order is Mid, Zed, Alpha; alphabetical is Alpha, Mid, Zed;
             // the source's own order (sortOrder) is Zed, Alpha, Mid.
@@ -423,17 +449,35 @@ int main()
             {"Alpha", false, 3, 0, "Alpha", 1},
             // The parent id 500 is not in the tree: named by its own path.
             {"Gone/Orphan", false, 81, 500, "Orphan", 0},
+            // A parent cycle of two folders, a folder that is its own
+            // parent, and a playlist under the cycle: none has a place.
+            {"Loop A", true, 100, 101, "Loop A", 0},
+            {"Loop B", true, 101, 100, "Loop B", 0},
+            {"Self", true, 102, 102, "Self", 0},
+            {"Loop A/Under", false, 103, 100, "Under", 0},
         };
         auto result = EngineLibraryCreator::create(pathToUtf8(path), {one, two}, EngineSchemaGeneration::V2, tree);
         assert(result.errorMessage.empty());
         assert(result.playlistsCreated == 3);
-        std::set<std::string> named;
+        assert(result.playlistsRenamed.empty());
+        std::map<std::string, Why> named;
         for (const auto &entry : result.playlistsNotCreated) {
-            named.insert(entry.path);
-            assert(entry.path == "Gone/Orphan" ? entry.why == Why::FolderNotCreated : entry.why == Why::NotInSourceTree);
+            named[entry.path] = entry.why;
         }
-        assert((named == std::set<std::string>{"Ghost", "No id", "Gone/Orphan"}));
-        assert(result.playlistsNotCreated.size() == 3 && "one entry per playlist, not per membership");
+        assert((named == std::map<std::string, Why>{
+                             {"Ghost", Why::NotInSourceTree},
+                             {"No id", Why::NotInSourceTree},
+                             {"Gone/Orphan", Why::ParentNotInSource},
+                             {"Loop A", Why::InParentCycle},
+                             {"Loop B", Why::InParentCycle},
+                             {"Self", Why::InParentCycle},
+                             {"Loop A/Under", Why::FolderNotCreated},
+                         }));
+        assert(result.playlistsNotCreated.size() == 7 && "one entry per playlist, not per membership");
+        assert(seabass::infrastructure::engine::describePlaylistNotCreated({"Gone/Orphan", Why::ParentNotInSource})
+               == "Gone/Orphan (its folder is not in the source)");
+        assert(seabass::infrastructure::engine::describePlaylistNotCreated({"Self", Why::InParentCycle})
+               == "Self (the source lists it inside itself)");
 
         // A caller that has no tree is told about every playlist, not silently
         // given none.
@@ -441,6 +485,22 @@ int main()
         auto noTree = EngineLibraryCreator::create(pathToUtf8(bare), {one}, EngineSchemaGeneration::V2, {});
         assert(noTree.playlistsCreated == 0);
         assert(noTree.playlistsNotCreated.size() == 3);
+
+        {
+            // Nothing of the cycle or the orphan is anywhere in the library.
+            sqlite3 *db = nullptr;
+            const std::string dbPath = pathToUtf8(path / "Database2" / "m.db");
+            assert(sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(db,
+                                      "SELECT count(*) FROM Playlist WHERE title IN ('Loop A', 'Loop B', 'Self', "
+                                      "'Under', 'Orphan', 'Gone');",
+                                      -1, &stmt, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(stmt) == SQLITE_ROW);
+            assert(sqlite3_column_int(stmt, 0) == 0);
+            sqlite3_finalize(stmt);
+            sqlite3_close(db);
+        }
 
         // Sibling order, read back through Engine's own nextListId chain.
         sqlite3 *db = nullptr;
@@ -468,7 +528,7 @@ int main()
             }
         }
         assert((order == std::vector<std::string>{"Zed", "Alpha", "Mid"}));
-        std::cout << "case 7 (disagreements are named; siblings follow the source's order) OK\n";
+        std::cout << "case 7 (disagreements, orphans and parent cycles are named; siblings follow the source's order) OK\n";
     }
 
     // The player is asked to do the analysis itself. This project has no

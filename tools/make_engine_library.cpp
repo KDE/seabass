@@ -341,8 +341,12 @@ int main(int argc, char **argv)
 #else
         application::NullTrackMetadataProbe probe;
 #endif
+        // The source's own playlist tree: the new library's playlists are
+        // built from its nodes, not from the joined paths (#326).
+        const std::vector<domain::PlaylistInfo> playlistTree =
+            infrastructure::rekordbox::rekordboxPlaylistTree(pathToUtf8(pioneer));
         const auto result = infrastructure::engine::EngineLibraryCreator::create(
-            pathToUtf8(out), tracks, generation, reporter, cancel,
+            pathToUtf8(out), tracks, generation, playlistTree, reporter, cancel,
             rekordbox.hasRekordboxLibrary ? std::optional<std::uint64_t>(rekordbox.librarySequence) : std::nullopt,
             [&probe](const std::string &file) -> std::optional<double> {
                 const auto metadata = probe.read(file);
@@ -370,6 +374,15 @@ int main(int argc, char **argv)
         }
         std::cout << "  created " << result.tracksCreated << " track(s), skipped " << result.tracksSkipped
                   << ", carried " << result.cuesCopied << " cue(s)\n";
+        std::cout << "  created " << result.playlistsCreated << " playlist(s) and folder(s) of "
+                  << playlistTree.size() << " in the source, renamed " << result.playlistsRenamed.size()
+                  << ", not created " << result.playlistsNotCreated.size() << "\n";
+        for (const auto &entry : result.playlistsRenamed) {
+            std::cout << "    " << infrastructure::engine::describePlaylistRenamed(entry) << "\n";
+        }
+        for (const auto &entry : result.playlistsNotCreated) {
+            std::cout << "    not created: " << infrastructure::engine::describePlaylistNotCreated(entry) << "\n";
+        }
 
         // Where this library will actually live, which is what every
         // stored path has to be relative to.
