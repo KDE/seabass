@@ -2348,7 +2348,7 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
         // A damaged Engine row: Seabass has no way to bring those back, so
         // the reason names no hint (unread_cues_text.hpp).
         expected << QString::fromStdString(pathToUtf8(fs::path(track.path).filename()))
-                        + QStringLiteral(": its cue points could not be read");
+                        + QStringLiteral(": its cue points could not be read.");
     }
     expected.sort();
     check.is("engine-cues-damaged:analysing-again-leaves-them-out",
