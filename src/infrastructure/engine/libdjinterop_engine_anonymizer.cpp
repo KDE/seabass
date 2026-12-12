@@ -97,6 +97,35 @@ int scrubFilenameColumn(const std::string &destinationRoot)
 }
 
 
+// OfflineStreamingMetadata (schema 3.0.3, Engine DJ 5.4 on) goes whole:
+// each row is a track saved for offline play, with the service's product
+// id and a licence token for it. Returns how many rows were removed, or -1.
+int scrubOfflineStreamingMetadata(const std::string &destinationRoot)
+{
+    const std::string dbPath = pathToUtf8(pathFromUtf8(destinationRoot) / "Database2" / "m.db");
+    sqlite3 *db = nullptr;
+    if (sqlite3_open(dbPath.c_str(), &db) != SQLITE_OK) {
+        sqlite3_close(db);
+        return -1;
+    }
+    int removed = 0;
+    try {
+        if (hasColumn(db, "OfflineStreamingMetadata", "trackId")) {
+            char *error = nullptr;
+            if (sqlite3_exec(db, "DELETE FROM OfflineStreamingMetadata;", nullptr, nullptr, &error) == SQLITE_OK) {
+                removed = sqlite3_changes(db);
+            } else {
+                removed = -1;
+            }
+            sqlite3_free(error);
+        }
+    } catch (const std::exception &) {
+        removed = -1;
+    }
+    sqlite3_close(db);
+    return removed;
+}
+
 }  // namespace
 
 // Compacts the database so that no value any earlier step overwrote is
@@ -455,6 +484,11 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
         result.albumArtImagesRemoved = stripAlbumArtImages(destinationRoot);
         if (result.albumArtImagesRemoved < 0) {
             result.errorMessage = "the cover images kept in the Engine database could not be removed. "
+                                  "This export must not be shared.";
+        }
+        result.offlineStreamingRowsRemoved = scrubOfflineStreamingMetadata(destinationRoot);
+        if (result.offlineStreamingRowsRemoved < 0 && result.errorMessage.empty()) {
+            result.errorMessage = "the offline streaming records in the Engine database could not be removed. "
                                   "This export must not be shared.";
         }
         // Last thing, after every writer above: see compactDatabase().

@@ -42,6 +42,9 @@ struct EngineAnonymizationResult
     // was dropped. Artwork/ files are never copied into an export, so the
     // covers kept in the database go too.
     int albumArtImagesRemoved = 0;
+    // OfflineStreamingMetadata rows (schema 3.0.3) removed: each holds a
+    // streaming service's product id and a licence token.
+    int offlineStreamingRowsRemoved = 0;
     int tracksRefused = 0;
     std::string firstRefusalReason;
     std::string errorMessage;  // empty on success

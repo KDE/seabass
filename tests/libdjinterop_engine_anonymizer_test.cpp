@@ -306,6 +306,51 @@ int main()
     }
     std::cout << "case 12 (covers leave the file as they are cleared, and a failed compaction is said) OK\n";
 
+    // A schema 3.0.3 library keeps a row per track saved for offline
+    // streaming, with the service's product id and a licence token. Those
+    // rows go whole.
+    {
+        const fs::path offSource = root / "off-source" / "Engine Library";
+        const fs::path offDest = root / "off-dest" / "Engine Library";
+        fs::create_directories(offSource.parent_path());
+        int64_t offId = 0;
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(offSource),
+                                                         djinterop::engine::engine_schema::schema_3_0_3);
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Offline";
+            snapshot.relative_path = "../Contents/offline.mp4";
+            offId = db.create_track(snapshot).id();
+        }
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(offSource / "Database2" / "m.db").c_str(), &handle) == SQLITE_OK);
+        assert(sqlite3_exec(handle,
+                            ("INSERT INTO OfflineStreamingMetadata (trackId, productId, licenseSecurityToken) "
+                             "VALUES (" + std::to_string(offId) + ", '918273645', 'REALLICENCETOKEN');").c_str(),
+                            nullptr, nullptr, nullptr)
+               == SQLITE_OK);
+        sqlite3_close(handle);
+
+        const auto offline = anonymizeEngineLibrary(seabass::pathToUtf8(offSource), seabass::pathToUtf8(offDest));
+        assert(offline.errorMessage.empty());
+        assert(offline.offlineStreamingRowsRemoved == 1);
+
+        const fs::path exported = offDest / "Database2" / "m.db";
+        assert(sqlite3_open(seabass::pathToUtf8(exported).c_str(), &handle) == SQLITE_OK);
+        sqlite3_stmt *stmt = nullptr;
+        assert(sqlite3_prepare_v2(handle, "SELECT count(*) FROM OfflineStreamingMetadata;", -1, &stmt, nullptr)
+               == SQLITE_OK);
+        assert(sqlite3_step(stmt) == SQLITE_ROW);
+        assert(sqlite3_column_int(stmt, 0) == 0);
+        sqlite3_finalize(stmt);
+        sqlite3_close(handle);
+        std::ifstream in(exported, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        assert(bytes.find("918273645") == std::string::npos);
+        assert(bytes.find("REALLICENCETOKEN") == std::string::npos);
+    }
+    std::cout << "case 13 (offline streaming rows leave an export) OK\n";
+
     std::cout << "all cases passed\n";
     return 0;
 }
