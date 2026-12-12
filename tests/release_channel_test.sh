@@ -50,6 +50,8 @@ check "Seabass/1.0 at 1.0.0 is stable"  1.0.0 ""   Seabass/1.0 ""     stable 1.0
 check "Seabass/1.0 at 1.0.8 is stable"  1.0.8 ""   Seabass/1.0 ""     stable 1.0.8
 check "Seabass/1.1 at 1.0.9 is beta"    1.0.9 ""   Seabass/1.1 ""     beta   1.0.9
 check "Seabass/1.1 at 1.0.12 is beta"   1.0.12 ""  Seabass/1.1 ""     beta   1.0.12
+check "Seabass/1.2 at 1.1.9 is beta"    1.1.9 ""   Seabass/1.2 ""     beta   1.1.9
+check "Seabass/1.1 at 1.1.0 is stable"  1.1.0 ""   Seabass/1.1 ""     stable 1.1.0
 check "master is dev"                   1.1.8 ""   master      ""     dev    1.1.8
 check "no ref at all is dev"            1.1.8 ""   ""          ""     dev    1.1.8
 check "a merge request is dev"          1.0.9 ""   "" ""              dev    1.0.9
