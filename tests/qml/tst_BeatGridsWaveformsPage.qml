@@ -2902,6 +2902,8 @@ TestCase {
         // A conflict row ticked in another playlist is unticked by it.
         o.c.shownPlaylist = "Spare";
         waitSettled(o.c);
+        // c2 must be of the kind, or the old code left it alone anyway.
+        compare(o.c.selectionCount(kind), 4, "every Spare row, c2 too, is of the kind");
         o.c.setTicked(c2, true);
         compare(o.c.isTicked(c2), true);
         o.c.shownPlaylist = "Lists Apart";

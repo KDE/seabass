@@ -2126,8 +2126,9 @@ void BeatGridsController::selectOnly(const QString &kind)
     bool moved = false;
     for (const std::string &id : tickableIn(m_shownPlaylist, true)) {
         const QString qid = QString::fromStdString(id);
-        // A row in conflict has no state (runPreview skips it) and is never
-        // ticked here: it only takes the untick side.
+        // A row in conflict may have no state (runPreview skips it unless it
+        // was ticked or shown elsewhere) and is never ticked here: it only
+        // takes the untick side.
         const auto state = m_states.find(id);
         const bool takesTick = state != m_states.end() && isOfKind(state->second, kind)
             && !conflictIn(id, m_shownPlaylist);
