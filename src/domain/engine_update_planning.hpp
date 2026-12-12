@@ -17,6 +17,7 @@
 #include "domain/rekordbox_baseline.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
+#include "domain/track_matching.hpp"
 
 namespace seabass::domain
 {
@@ -471,6 +472,10 @@ struct EngineUpdateInput
     // Whether the stick has the file at this stick-relative path. Unset
     // means it does.
     std::function<bool(const std::string &)> fileExists;
+    // For the pairing: within one stick, a rekordbox row meets its own
+    // file's Engine row, never a twin copy's with the same tags (#307,
+    // #337). Unset means paths and tags only.
+    const StickFiles *stickFiles = nullptr;
 };
 
 class EngineUpdatePlanner

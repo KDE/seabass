@@ -469,7 +469,7 @@ private:
         // Pairing: matchTracks within one stick, then the rekordbox row's
         // key, so a row paired by name still lands on its partner.
         std::map<const Track *, std::string> pairedKey;
-        for (const auto &[r, e] : matchTracks(in.rekordbox, engine, MatchScope::OneStick)) {
+        for (const auto &[r, e] : matchTracks(in.rekordbox, engine, MatchScope::OneStick, in.stickFiles)) {
             const std::string key = keyOf(*r);
             if (!key.empty()) {
                 pairedKey.emplace(e, key);

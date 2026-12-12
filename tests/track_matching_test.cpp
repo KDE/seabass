@@ -508,6 +508,21 @@ int main()
         matches = matchTracks(rekordbox, engine, MatchScope::OneStick, &files);
         assert(matches.empty() && "two files the filesystem says apart are not paired by their shared key");
         std::cout << "case 11 (OneStick: the own file's row wins over a twin) OK\n";
+
+        // Compare Playlists' way (PlaylistDiffController::resolveIdentities,
+        // #337): every path already replaced by its key before the call,
+        // so the own file meets its row by path alone, with no StickFiles,
+        // before the metadata fallback could reach the twin.
+        for (auto &t : engine) {
+            t.fileSizeBytes = 0;
+            t.filePath = files.pathKey(t.filePath);
+        }
+        rekordbox[0].fileSizeBytes = 0;
+        rekordbox[0].filePath = files.pathKey(rekordbox[0].filePath);
+        matches = matchTracks(rekordbox, engine, MatchScope::OneStick);
+        assert(matches.size() == 1 && matches[0].second->sourceId == "e-own"
+               && "paths given as keys: the own file's row without StickFiles");
+        std::cout << "case 11b (paths as keys: the own file's row without StickFiles) OK\n";
     }
 
     std::cout << "all cases passed\n";

@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "application/use_cases/sync_libraries.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
@@ -57,7 +58,27 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
     };
     in.pathKeyOf = [](const std::string &stickRelativePath) { return normalizedPathKey(stickRelativePath); };
     in.fileExists = std::move(facts.fileExists);
+    in.stickFiles = &SyncLibraries::stickFiles();
     return in;
+}
+
+std::vector<std::pair<const domain::Track *, const domain::Track *>>
+engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine)
+{
+    std::vector<domain::Track> rows;
+    std::vector<const domain::Track *> original;
+    for (const auto &track : engine) {
+        if (track.streamingSource.empty()) {
+            rows.push_back(track);
+            original.push_back(&track);
+        }
+    }
+    std::vector<std::pair<const domain::Track *, const domain::Track *>> pairs;
+    for (const auto &[r, e] :
+         domain::matchTracks(rekordbox, rows, domain::MatchScope::OneStick, &SyncLibraries::stickFiles())) {
+        pairs.emplace_back(r, original[static_cast<std::size_t>(e - rows.data())]);
+    }
+    return pairs;
 }
 
 

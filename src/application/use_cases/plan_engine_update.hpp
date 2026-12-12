@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "domain/engine_update_planning.hpp"
@@ -66,6 +67,13 @@ std::function<bool(const std::string &)> fileExistsUnder(const std::string &stic
 // from normalizedPathKey, the keys the baseline was recorded with.
 domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> rekordbox,
                                                  std::vector<domain::Track> engine, EngineUpdateStickFacts facts);
+
+// The planner's own pairing (EngineUpdatePlanner::plan): Engine's
+// streaming rows left out, then matchTracks within one stick with
+// SyncLibraries::stickFiles(), so a row meets its own file's Engine row
+// and not a twin copy's (#337). Each pair points into the arguments.
+std::vector<std::pair<const domain::Track *, const domain::Track *>>
+engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine);
 
 
 // The sentence the page and seabass-cli lead with: what the proposal was

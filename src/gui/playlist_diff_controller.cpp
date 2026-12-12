@@ -397,6 +397,9 @@ void PlaylistDiffController::resolveIdentities(std::map<QString, Catalog> &catal
         for (std::size_t y = x + 1; y < keyed.size(); ++y) {
             const auto &a = keyed[x];
             const auto &b = keyed[y];
+            // No StickFiles needed (#337): every path is already its
+            // normalizedPathKey, so a row's own file meets it by path
+            // before any tag fallback could pick a twin copy.
             for (const auto &[trackA, trackB] : domain::matchTracks(a, b, domain::MatchScope::OneStick)) {
                 identities.join(offsets[x] + static_cast<std::size_t>(trackA - a.data()),
                                 offsets[y] + static_cast<std::size_t>(trackB - b.data()));

@@ -523,16 +523,10 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             }
         }
         {
-            // The planner's own pairing (EngineUpdatePlanner::plan):
-            // streaming rows left out, then matchTracks within one stick.
-            std::vector<domain::Track> engineRows;
-            for (const auto &track : engineTracks) {
-                if (track.streamingSource.empty()) {
-                    engineRows.push_back(track);
-                }
-            }
+            // The planner's own pairing, so the file a membership is
+            // written to is the row the planner compared (#337).
             std::set<std::string> notCompared;
-            for (const auto &[r, e] : domain::matchTracks(result.rekordbox, engineRows, domain::MatchScope::OneStick)) {
+            for (const auto &[r, e] : application::engineUpdatePairs(result.rekordbox, engineTracks)) {
                 if (const std::string key = keyOf(*r); !key.empty() && !e->filePath.empty()) {
                     result.engineFileByKey[key] = e->filePath;
                     if (const domain::Track *unread = domain::unreadAmong({r, e})) {

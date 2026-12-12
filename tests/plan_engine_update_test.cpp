@@ -162,6 +162,61 @@ void testPlanFromBuiltInput()
     assert(unchecked.notAdded.empty());
 }
 
+// #337: two copies of one track on the stick with the same tags (a
+// "02_X.mp3" and its "02_X-1.mp3" twin), rekordbox pointing at the second
+// in another case and Engine holding a row for each. The pairing takes
+// each row's own file's row: the twin is not paired by its tags, so no
+// false "Engine lists this file 2 times" and the twin stays Engine's own.
+// The paths do not exist, so sameFile says nothing and the key decides,
+// as on a stick with case-folding names.
+void testTwinCopyPairsWithItsOwnRow()
+{
+    const std::string root = "/media/me/STICK";
+    const auto twin = [](const std::string &format, const std::string &id, const std::string &filePath) {
+        Track t = track(format, id, filePath);
+        t.title = "Song";
+        t.fileSizeBytes = 0;  // unknown size: the tag fallback is open
+        return t;
+    };
+    std::vector<Track> rekordbox = {twin("rekordbox", "r1", root + "/contents/02_x-1.mp3")};
+    rekordbox[0].playlists = {{"List", 1}};
+    std::vector<Track> engine = {
+        twin("engine", "e-twin", root + "/Contents/02_X.mp3"),
+        twin("engine", "e-own", root + "/Contents/02_X-1.mp3"),
+    };
+    EngineUpdateStickFacts facts;
+    facts.stickRoot = root;
+    facts.rekordboxPlaylists = {{"List", false, 7}};
+    facts.currentSequence = 3;
+    facts.enginePdbImportKey = {{"e-twin", 0}, {"e-own", 1}};
+
+    const EngineUpdateProposal p = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, engine, facts));
+    for (const auto &c : p.conflicts) {
+        assert(c.header.reason != EngineUpdateReason::DuplicateEngineRows);
+    }
+    assert(p.tracksToAdd.empty());
+    int twinKept = 0;
+    for (const auto &k : p.engineOwnKept) {
+        if (k.header.reason == EngineUpdateReason::NoBaselineEngineOnly && k.playlistPath.empty()) {
+            assert(k.engine.sourceId == "e-twin");
+            ++twinKept;
+        }
+    }
+    assert(twinKept == 1);
+
+    // The GUI's own copy of that pairing (the file a membership is
+    // written to): the own row, pointing into the caller's vector, and a
+    // streaming row left out.
+    Track streaming = twin("engine", "e-stream", "");
+    streaming.streamingSource = "tidal";
+    engine.insert(engine.begin(), streaming);
+    const auto pairs = application::engineUpdatePairs(rekordbox, engine);
+    assert(pairs.size() == 1);
+    assert(pairs[0].first == &rekordbox[0]);
+    assert(pairs[0].second == &engine[2]);
+    assert(pairs[0].second->sourceId == "e-own");
+}
+
 void testFileExistsUnder()
 {
     namespace fs = std::filesystem;
@@ -184,6 +239,7 @@ int main()
     testStickRelativePath();
     testPathFunctionsAndFacts();
     testPlanFromBuiltInput();
+    testTwinCopyPairsWithItsOwnRow();
     testFileExistsUnder();
     std::cout << "plan_engine_update_test: all passed\n";
     return 0;
