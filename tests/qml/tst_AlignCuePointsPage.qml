@@ -737,13 +737,30 @@ TestCase {
     function rowItem(o, key) {
         return findChild(o.page, "alignRow_" + key);
     }
-    // The row scrolled to the top of the list and laid out, so that a
-    // click in its tile lands on the screen whatever the font size.
+    // The row scrolled to the top of the list and laid out. A click inside
+    // an open row goes through showInRow: with a large font the row's
+    // waveform can still sit below the list's edge.
     function showRow(o, key) {
         const index = rows(o.c).findIndex(row => row.key === key);
         verify(index >= 0, key + " is listed");
         findChild(o.page, "alignList").positionViewAtIndex(index, ListView.Beginning);
         verify(waitForPolish(testCase.Window.window));
+    }
+    // The row on the screen, then the list scrolled on until all of item
+    // shows: with a large font an open row is taller, and its waveform can
+    // sit below the list's edge even with the row's top at the top
+    // (macOS at 14 pt), where a click reaches nothing.
+    function showInRow(o, key, item) {
+        showRow(o, key);
+        const list = findChild(o.page, "alignList");
+        // The page's own rule: wholly in view and clear of the bottom
+        // margin the floating Save button sits over.
+        list.scrollBoxIntoView(item);
+        verify(waitForPolish(testCase.Window.window));
+        const middle = item.mapToItem(list, item.width / 2, item.height / 2);
+        verify(middle.y >= 0 && middle.y <= list.height - list.bottomMargin,
+               "the item's middle is in view, clear of the bottom margin: y " + middle.y + " of "
+               + (list.height - list.bottomMargin));
     }
     function tileOf(o, key) {
         const row = rowItem(o, key);
@@ -908,7 +925,7 @@ TestCase {
         const beats = tile.beats;
         compare(beats.length, 5);
         // The tile on the screen before its place there is read.
-        showRow(o, "rekordbox:102");
+        showInRow(o, "rekordbox:102", wave);
         // A little after the beat one later: snapped onto it.
         mouseClick(wave, wave.xAt(beats[3] + 40), wave.height / 2);
         compare(o.c.stagedCount, 1, "staged");
@@ -977,7 +994,7 @@ TestCase {
         verify(Math.abs(wave.viewSpanMs - beatMs) < 1, "one beat: " + wave.viewSpanMs);
         verify(wave.viewStartMs < tile.beats[2] && wave.viewStartMs + wave.viewSpanMs > tile.beats[2], "round its beat");
         // Zoomed, a click anywhere still snaps to the beat shown.
-        verify(waitForPolish(testCase.Window.window));
+        showInRow(o, "rekordbox:102", wave);
         mouseClick(wave, 4, wave.height / 2);
         compare(byKey(o.c)["rekordbox:102"].cuePoints[0].placedBeats, 0);
         compare(o.c.stagedCount, 1);
@@ -1003,7 +1020,7 @@ TestCase {
         verify(tile !== null);
         const wave = findChild(tile, "tileWaveform");
         tryVerify(() => wave.beatTicks.length >= 4, 10000, "the player's grid is drawn in the tile");
-        showRow(o, "rekordbox:102");
+        showInRow(o, "rekordbox:102", wave);
         mouseClick(wave, wave.xAt(tile.beats[3]), wave.height / 2);
         compare(o.c.stagedCount, 1);
         const other = tileOf(o, "engine:107");
@@ -1111,7 +1128,7 @@ TestCase {
         compare(findChild(row, "rowTick").checked, false, "taken back: unticked");
         const tile = tileOf(o, "rekordbox:102");
         const wave = findChild(tile, "tileWaveform");
-        showRow(o, "rekordbox:102");
+        showInRow(o, "rekordbox:102", wave);
         mouseClick(wave, wave.xAt(tile.beats[1]), wave.height / 2);
         compare(findChild(row, "rowTick").checked, true, "placed by a click: ticked");
     }
