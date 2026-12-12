@@ -1593,7 +1593,10 @@ TestCase {
         const badge = findChild(delegateInView(o.page, b01), "stateBadge");
         verify(badge !== null);
         compare(badge.visible, true, "B01's state is worked out");
-        tryCompare(badge, "opacity", 1, 5000);
+        // Exactly 1, not tryCompare's "within 0.00001": the first blend in
+        // can still be finishing, and its last step to 1 would be recorded
+        // first (seen on macOS).
+        tryVerify(() => badge.opacity === 1, 5000, "B01's first blend in is over");
 
         const recorder = createTemporaryObject(opacityRecorder, testCase, {target: badge});
         o.c.replaceEngineEdits = true;
