@@ -53,7 +53,10 @@ djinterop::engine::engine_schema schemaFor(EngineSchemaGeneration generation)
     switch (generation) {
     case EngineSchemaGeneration::V1: return djinterop::engine::latest_v1_schema;
     case EngineSchemaGeneration::V2: return djinterop::engine::latest_v2_schema;
-    case EngineSchemaGeneration::V3: return djinterop::engine::latest_v3_schema;
+    // Not latest_v3_schema (3.0.3, Engine DJ 5.4): 3.0.2 is what a Prime 4
+    // took from Create Engine Library on 2026-11-08, a 5.3 player likely
+    // refuses 3.0.3, and a 5.4 player updates a 3.0.2 library itself.
+    case EngineSchemaGeneration::V3: return djinterop::engine::engine_schema::schema_3_0_2;
     }
     return djinterop::engine::latest_v2_schema;
 }
