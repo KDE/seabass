@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/update_checker.hpp"
+#include "gui/download_page.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -24,7 +25,7 @@ namespace
 // fetched whole: see the class comment for what that does and does not
 // tell the server.
 const auto FeedUrl = QStringLiteral("https://vizzzion.org/seabass/releases.json");
-const auto DownloadPage = QStringLiteral("https://vizzzion.org/seabass/get-it.html");
+const auto DownloadPage = seabass::gui::seabassDownloadPage();
 
 // A day. Both the "is it due" test at startup and the timer while the
 // app is running, so there is one number rather than two that could

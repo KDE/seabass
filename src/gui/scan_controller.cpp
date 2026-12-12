@@ -7,6 +7,7 @@
 #include "gui/async_request.hpp"
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
+#include "gui/unsupported_schema.hpp"
 
 #include <QDateTime>
 #include <QtConcurrent/QtConcurrentRun>
@@ -564,6 +565,10 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         failed.phase = tracksPublished ? ScanTaskResult::Phase::Cues : ScanTaskResult::Phase::Tracks;
         failed.errorMessage = QString::fromStdString(e.what());
         failed.accessDenied = catalogRefused(catalog, path.toStdString());
+        if (const auto version = unsupportedSchemaVersion(failed.errorMessage); version && !failed.accessDenied) {
+            failed.unsupportedSchema = *version;
+            failed.errorMessage = unsupportedSchemaMessage(*version);
+        }
         return report(std::move(failed));
     } catch (...) {
         ScanTaskResult failed;
@@ -723,7 +728,7 @@ void ScanController::handleResult(ScanTaskResult &result)
             supersedeLandedRows();
             applyFilters(true);
         }
-        setErrorMessage(result.errorMessage, result.accessDenied);
+        setErrorMessage(result.errorMessage, result.accessDenied, result.unsupportedSchema);
         setCuesPending(false);
         setBusy(false);
         return;
@@ -2187,13 +2192,24 @@ void ScanController::setScanProgress(int current, int total)
     emit scanProgressChanged();
 }
 
-void ScanController::setErrorMessage(const QString &message, bool accessDenied)
+QString ScanController::unsupportedSchemaTitle() const
 {
-    if (m_errorMessage == message && m_accessDenied == accessDenied) {
+    return m_unsupportedSchema.isEmpty() ? QString() : seabass::gui::unsupportedSchemaTitle(m_unsupportedSchema);
+}
+
+bool ScanController::unsupportedSchemaNewer() const
+{
+    return !m_unsupportedSchema.isEmpty() && schemaRelation(m_unsupportedSchema) == SchemaRelation::Newer;
+}
+
+void ScanController::setErrorMessage(const QString &message, bool accessDenied, const QString &unsupportedSchema)
+{
+    if (m_errorMessage == message && m_accessDenied == accessDenied && m_unsupportedSchema == unsupportedSchema) {
         return;
     }
     m_errorMessage = message;
     m_accessDenied = accessDenied;
+    m_unsupportedSchema = unsupportedSchema;
     emit errorMessageChanged();
 }
 

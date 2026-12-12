@@ -5177,12 +5177,16 @@ TestCase {
         }
     }
 
-    function openFailingPage(pioneer) {
+    function openFailingPage(pioneer, extra) {
         const stack = createTemporaryObject(stackComponent, testCase);
         verify(stack !== null);
-        const page = stack.push(pageComponent, {
+        const props = {
             stickLabel: "REFUSED", rekordboxPath: pioneer, enginePath: "",
-            playbackController: realPlayback, appSettingsController: realAppSettings});
+            playbackController: realPlayback, appSettingsController: realAppSettings};
+        for (const key in (extra || {})) {
+            props[key] = extra[key];
+        }
+        const page = stack.push(pageComponent, props);
         verify(page !== null);
         const dialog = findChild(page, "scanErrorDialog");
         verify(dialog !== null);
@@ -5221,6 +5225,165 @@ TestCase {
         verify(t.dialog.headline.indexOf("could not open") === 0, t.dialog.headline);
         compare(t.dialog.detailText, "");
         compare(findChild(t.dialog, "openPrivacySettingsButton").visible, false);
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
+    Component {
+        id: fakeCheckerComponent
+        QtObject {
+            property int asked: 0
+            property string state: "idle"
+            property string message: ""
+            property string answer: "upToDate"
+            readonly property string downloadPage: "https://example.org/get"
+            function checkNow() {
+                asked++;
+                message = answer === "upToDate" ? "Seabass 9.9 is the newest." : "Seabass 9.9 is available.";
+                state = answer;
+            }
+        }
+    }
+
+    // A library from newer player software than Seabass reads (Engine DJ
+    // 5.4.0 writes schema 3.0.3): Seabass's own words, nothing about
+    // permissions, and a button that looks for a newer Seabass.
+    function test_aLibraryNewerThanSeabassOffersAVersionCheck() {
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const checker = createTemporaryObject(fakeCheckerComponent, testCase);
+        const t = openFailingPage(pioneer, {updateChecker: checker});
+        compare(t.dialog.title, "This library is newer than Seabass");
+        verify(t.dialog.headline.indexOf("3.0.3") >= 0, t.dialog.headline);
+        verify(t.dialog.headline.indexOf("Unsupported schema") < 0, "not the reader's words");
+        verify(t.dialog.headline.indexOf("\u2014") < 0 && t.dialog.headline.indexOf("--") < 0);
+        compare(findChild(t.dialog, "openPrivacySettingsButton").visible, false);
+        const check = findChild(t.dialog, "checkForNewVersionButton");
+        verify(check !== null);
+        compare(check.visible, true);
+        compare(t.dialog.detailText, "", "nothing about a check before one is asked for");
+        check.clicked();
+        compare(checker.asked, 1, "the button asks the checker");
+        compare(t.dialog.detailText, "Seabass 9.9 is the newest.", "and the dialog says what it found");
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
+    // A version below the oldest Seabass reads, or one between the ones it
+    // reads: libdjinterop says the same words, but the library is not newer,
+    // so no check for a new Seabass is offered, and the hint is another.
+    function test_anOlderLibraryIsSaidSoWithoutAVersionCheck() {
+        const pioneer = browseFixture.failReadingUnsupportedSchema("1.5.0");
+        const checker = createTemporaryObject(fakeCheckerComponent, testCase);
+        const t = openFailingPage(pioneer, {updateChecker: checker});
+        compare(t.dialog.title, "This library is older than Seabass reads");
+        verify(t.dialog.headline.indexOf("1.5.0") >= 0, t.dialog.headline);
+        verify(t.dialog.headline.indexOf("Opening the stick once in Engine DJ") >= 0, t.dialog.headline);
+        verify(t.dialog.headline.indexOf("newer than") < 0, t.dialog.headline);
+        compare(findChild(t.dialog, "checkForNewVersionButton").visible, false);
+        compare(findChild(t.dialog, "getNewVersionButton").visible, false);
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
+    function test_aVersionInAGapIsSaidSoWithoutAVersionCheck() {
+        const pioneer = browseFixture.failReadingUnsupportedSchema("2.19.0");
+        const checker = createTemporaryObject(fakeCheckerComponent, testCase);
+        const t = openFailingPage(pioneer, {updateChecker: checker});
+        compare(t.dialog.title, "Seabass does not know this library version");
+        verify(t.dialog.headline.indexOf("2.19.0") >= 0, t.dialog.headline);
+        verify(t.dialog.headline.indexOf("Nothing on the stick was changed") >= 0, t.dialog.headline);
+        compare(findChild(t.dialog, "checkForNewVersionButton").visible, false);
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
+    // No update checker (a build or a test without one): the dialog still
+    // says everything, and offers no button that would need it.
+    function test_aNewerLibraryWithoutAnUpdateCheckerStillOpens() {
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const t = openFailingPage(pioneer);
+        compare(t.dialog.title, "This library is newer than Seabass");
+        verify(t.dialog.headline.indexOf("3.0.3") >= 0, t.dialog.headline);
+        compare(findChild(t.dialog, "checkForNewVersionButton").visible, false);
+        compare(findChild(t.dialog, "getNewVersionButton").visible, false);
+        compare(t.dialog.detailText, "");
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
+    // The check found a newer Seabass: the dialog offers to get it, and
+    // closing the dialog forgets the answer.
+    function test_aNewSeabassFoundIsOfferedToGetAndForgottenOnClose() {
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const checker = createTemporaryObject(fakeCheckerComponent, testCase, {answer: "updateAvailable"});
+        const t = openFailingPage(pioneer, {updateChecker: checker});
+        const get = findChild(t.dialog, "getNewVersionButton");
+        verify(get !== null);
+        compare(get.visible, false, "nothing to get before a check");
+        findChild(t.dialog, "checkForNewVersionButton").clicked();
+        compare(get.visible, true);
+        compare(t.dialog.detailText, "Seabass 9.9 is available.");
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
+    // A newer Seabass the checker already knows of is offered at once,
+    // without asking again.
+    function test_aNewSeabassAlreadyKnownIsOfferedAtOnce() {
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const checker = createTemporaryObject(fakeCheckerComponent, testCase, {answer: "updateAvailable"});
+        checker.state = "updateAvailable";
+        checker.message = "Seabass 9.9 is available.";
+        const t = openFailingPage(pioneer, {updateChecker: checker});
+        compare(findChild(t.dialog, "getNewVersionButton").visible, true);
+        compare(checker.asked, 0);
+        compare(t.dialog.detailText, "", "what the check said is shown once it is asked for");
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
+    // What the check said is forgotten when the dialog closes: the page
+    // stays (it had a list), a second failure opens the same dialog, and
+    // it starts as it did the first time.
+    function test_whatTheCheckSaidIsForgottenWhenTheDialogCloses() {
+        browseFixture.holdCues(3);
+        const checker = createTemporaryObject(fakeCheckerComponent, testCase, {answer: "updateAvailable"});
+        const stack = createTemporaryObject(stackComponent, testCase);
+        const page = stack.push(pageComponent, {
+            stickLabel: "TESTSTICK", rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "",
+            playbackController: realPlayback, appSettingsController: realAppSettings, updateChecker: checker});
+        const controller = findChild(page, "scanController");
+        tryCompare(findChild(page, "trackListView"), "count", 3);
+        tryCompare(controller, "busy", false);
+
+        browseFixture.failReadingUnsupportedSchema("3.0.3");
+        page.rescan();
+        const dialog = findChild(page, "scanErrorDialog");
+        tryCompare(dialog, "opened", true, 10000);
+        findChild(dialog, "checkForNewVersionButton").clicked();
+        compare(dialog.checkAsked, true);
+        compare(dialog.detailText, "Seabass 9.9 is available.");
+        findChild(dialog, "scanErrorOkButton").clicked();
+        tryCompare(dialog, "visible", false);
+        compare(stack.currentItem, page, "the page stays");
+        compare(dialog.checkAsked, false, "closing forgets the check, before anything opens it again");
+
+        page.rescan();
+        tryCompare(dialog, "opened", true, 10000);
+        compare(dialog.checkAsked, false, "the same dialog starts again without the answer");
+        compare(dialog.detailText, "", "nothing about a check until one is asked for");
+        compare(findChild(dialog, "getNewVersionButton").visible, true, "what the checker knows is still offered");
+        findChild(dialog, "scanErrorOkButton").clicked();
+        tryCompare(dialog, "visible", false);
+    }
+
+    // Any other failure has no version check offered.
+    function test_anotherFailureOffersNoVersionCheck() {
+        const pioneer = browseFixture.failReading(false);
+        const t = openFailingPage(pioneer);
+        const check = findChild(t.dialog, "checkForNewVersionButton");
+        verify(check !== null);
+        compare(check.visible, false);
         findChild(t.dialog, "scanErrorOkButton").clicked();
         tryCompare(t.stack, "depth", 1, 5000);
     }

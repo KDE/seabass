@@ -400,6 +400,8 @@ set(SEABASS_GUI_SOURCES
     qt_workarounds.cpp
     interface_font.hpp
     interface_font.cpp
+    download_page.hpp
+    unsupported_schema.hpp
     update_decision.hpp
     update_decision.cpp
     update_checker.hpp

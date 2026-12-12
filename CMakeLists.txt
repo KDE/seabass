@@ -4259,6 +4259,11 @@ if(TARGET seabass_edit)
     target_link_libraries(update_decision_test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME update_decision_test COMMAND update_decision_test)
 
+    add_executable(unsupported_schema_test tests/unsupported_schema_test.cpp)
+    target_include_directories(unsupported_schema_test PRIVATE src)
+    target_link_libraries(unsupported_schema_test PRIVATE Qt6::Core Qt6::Test DjInterop)
+    add_test(NAME unsupported_schema_test COMMAND unsupported_schema_test)
+
     # The checker around that decision: a releases.json fetched through
     # file:// by its own QNetworkAccessManager, so reply, parse, decision
     # and message all run as they do against the website, with no network.

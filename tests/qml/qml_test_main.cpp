@@ -2762,6 +2762,27 @@ public:
         return QString::fromStdString(seabass::pathToUtf8(pioneer));
     }
 
+    // A catalog whose read fails the way libdjinterop's does for a library
+    // from newer player software: "Unsupported schema: <version>".
+    Q_INVOKABLE QString failReadingUnsupportedSchema(const QString &version)
+    {
+        restore();
+        const std::filesystem::path pioneer = seabass::pathFromUtf8(m_artDir.filePath(QStringLiteral("refused/PIONEER")).toStdString());
+        const std::filesystem::path pdb = pioneer / "rekordbox" / "export.pdb";
+        std::filesystem::create_directories(pdb.parent_path());
+        { std::ofstream(pdb, std::ios::binary) << "a catalog"; }
+        const std::string message = "unsupported_database: Unsupported schema: " + version.toStdString();
+        auto stage = [message](seabass::gui::LibraryCatalogCache::Detail, const std::string &, const std::string &,
+                               std::vector<seabass::domain::Track> &, seabass::gui::LibraryCatalogCache::StageNotes &,
+                               seabass::application::ProgressReporter &, seabass::application::CancellationToken) {
+            throw std::runtime_error(message);
+        };
+        auto mtime = [](const std::string &, const std::string &) { return std::chrono::system_clock::time_point{}; };
+        m_caches.push_back(std::make_unique<seabass::gui::LibraryCatalogCache>(stage, mtime));
+        seabass::gui::ScanController::setCatalogCacheForTesting(m_caches.back().get());
+        return QString::fromStdString(seabass::pathToUtf8(pioneer));
+    }
+
 private:
     std::string m_refusedPdb;
 };

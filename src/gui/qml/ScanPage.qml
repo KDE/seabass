@@ -37,6 +37,8 @@ Page {
     // recording of Own Recordings runs through, as the Recordings page's
     // does; null: nothing is offered to save.
     property var keepController: null
+    // Looks for a newer Seabass when a library is newer than this one reads.
+    property var updateChecker: null
 
     readonly property bool hasRekordbox: rekordboxPath.length > 0
     readonly property bool hasEngine: enginePath.length > 0
@@ -3514,10 +3516,20 @@ Page {
         objectName: "scanErrorDialog"
         severity: SeabassDialog.Error
         closePolicy: Popup.CloseOnEscape
-        title: scanController.accessDenied ? "Not allowed to read this library" : "Cannot read this library"
+        // A library whose database version this Seabass does not read: said
+        // in Seabass's own words. Only when it is newer than Seabass reads
+        // is there a way to look for a newer Seabass.
+        readonly property bool unsupported: scanController.unsupportedSchema.length > 0
+        // What the check said, once it was asked for.
+        property bool checkAsked: false
+        readonly property bool newerThanSeabass: unsupported && scanController.unsupportedSchemaNewer
+        title: unsupported ? scanController.unsupportedSchemaTitle
+                           : scanController.accessDenied ? "Not allowed to read this library" : "Cannot read this library"
         headline: scanController.accessDenied ? LibraryAccess.deniedHeadline + " " + LibraryAccess.deniedAdvice
                                               : scanController.errorMessage
-        detailText: scanController.accessDenied ? scanController.errorMessage : ""
+        detailText: scanController.accessDenied ? scanController.errorMessage
+                    : (unsupported && checkAsked && root.updateChecker !== null) ? root.updateChecker.message : ""
+        onOpened: checkAsked = false
         footer: DialogButtonBox {
             Button {
                 objectName: "openPrivacySettingsButton"
@@ -3527,6 +3539,25 @@ Page {
                 onClicked: Qt.openUrlExternally(LibraryAccess.privacySettingsUrl)
             }
             Button {
+                objectName: "checkForNewVersionButton"
+                visible: scanErrorDialog.newerThanSeabass && root.updateChecker !== null
+                enabled: root.updateChecker === null || root.updateChecker.state !== "checking"
+                text: "Check for a New Version"
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    scanErrorDialog.checkAsked = true;
+                    root.updateChecker.checkNow();
+                }
+            }
+            Button {
+                objectName: "getNewVersionButton"
+                visible: scanErrorDialog.newerThanSeabass
+                         && root.updateChecker !== null && root.updateChecker.state === "updateAvailable"
+                text: "Get It"
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: Qt.openUrlExternally(root.updateChecker.downloadPage)
+            }
+            Button {
                 objectName: "scanErrorOkButton"
                 text: "OK"
                 highlighted: true
@@ -3534,6 +3565,7 @@ Page {
             }
         }
         onClosed: {
+            checkAsked = false;
             const stack = root.StackView.view;
             if (!root.everListed && stack && stack.currentItem === root) {
                 editHost.requestLeave(() => stack.pop());

@@ -699,6 +699,7 @@ ApplicationWindow {
             id: scanPage
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
+            updateChecker: updateCtrl
             // Save as FLAC on Own Recordings: the Recordings page's.
             keepController: recordingsKeepCtrl
             onRecordingsPageRequested: path => stackView.push(recordingsPageComponent, {

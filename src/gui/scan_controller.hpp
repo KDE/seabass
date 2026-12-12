@@ -209,6 +209,10 @@ struct ScanTaskResult
     // The read failed because the system refused to open the catalog
     // (infrastructure::ReadAccess::Denied), not because it is damaged.
     bool accessDenied = false;
+    // The read failed because the library is newer than this Seabass
+    // knows: its database version, "" for any other failure. The message
+    // is then Seabass's own words (unsupported_schema.hpp).
+    QString unsupportedSchema;
     bool cancelled = false;  // stopped via cancelScan(); tracks is empty, errorMessage too
     // The scan() this belongs to, so a result from a scan that has since
     // been replaced or cancelled is dropped.
@@ -260,6 +264,14 @@ class ScanController : public QObject
     // catalog: the page says how to allow it (LibraryAccess) rather than
     // only which file it could not open.
     Q_PROPERTY(bool accessDenied READ accessDenied NOTIFY errorMessageChanged)
+    // The last error was a library from newer player software than this
+    // Seabass reads: its database version ("3.0.3"), "" for any other
+    // error. The page offers to look for a newer Seabass.
+    Q_PROPERTY(QString unsupportedSchema READ unsupportedSchema NOTIFY errorMessageChanged)
+    // For that error: the dialog's title, and whether the library is newer
+    // than this Seabass reads (only then can a newer Seabass help).
+    Q_PROPERTY(QString unsupportedSchemaTitle READ unsupportedSchemaTitle NOTIFY errorMessageChanged)
+    Q_PROPERTY(bool unsupportedSchemaNewer READ unsupportedSchemaNewer NOTIFY errorMessageChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistNamesChanged)
     // True when the last scan read the tracks but not the playlists: the
     // sidebar says so where the playlists would be (#159).
@@ -337,6 +349,9 @@ public:
     int scanTotal() const { return m_scanTotal; }
     QString errorMessage() const { return m_errorMessage; }
     bool accessDenied() const { return m_accessDenied; }
+    QString unsupportedSchema() const { return m_unsupportedSchema; }
+    QString unsupportedSchemaTitle() const;
+    bool unsupportedSchemaNewer() const;
     QStringList playlistNames() const { return m_playlistNames; }
     bool playlistsUnreadable() const { return m_playlistsUnreadable; }
     QString playlistReadError() const { return m_playlistReadError; }
@@ -622,7 +637,7 @@ private:
     void setBusy(bool busy);
     void setCuesPending(bool pending);
     void setScanProgress(int current, int total);
-    void setErrorMessage(const QString &message, bool accessDenied);
+    void setErrorMessage(const QString &message, bool accessDenied, const QString &unsupportedSchema = {});
     // `error` why the last scan's playlists could not be read, empty when
     // they could: playlistsUnreadable and playlistReadError follow it.
     void setPlaylistsRead(const QString &error);
@@ -743,6 +758,7 @@ private:
     int m_scanTotal = 0;
     QString m_errorMessage;
     bool m_accessDenied = false;
+    QString m_unsupportedSchema;
     // The last scan read the tracks but not the playlists, and why.
     bool m_playlistsUnreadable = false;
     QString m_playlistReadError;

@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Which failed reads are "this library is newer than Seabass", and what
+// the dialog then says. Only libdjinterop's own refusal counts; a damaged
+// or unreadable library keeps the reader's words.
+
+#include <QTest>
+
+#include <djinterop/engine/engine_schema.hpp>
+
+#include "gui/unsupported_schema.hpp"
+
+using namespace seabass::gui;
+
+class UnsupportedSchemaTest : public QObject
+{
+    Q_OBJECT
+private slots:
+    void theVersionIsFoundInLibdjinteropsWords_data()
+    {
+        QTest::addColumn<QString>("what");
+        QTest::addColumn<QString>("version");
+        QTest::newRow("bare") << "Unsupported schema: 3.0.3" << "3.0.3";
+        QTest::newRow("exception prefix") << "unsupported_database: Unsupported schema: 3.0.3" << "3.0.3";
+        QTest::newRow("our prefix") << "could not read /x/Engine Library: Unsupported schema: 4.1.0 (stick)" << "4.1.0";
+        QTest::newRow("lower case, no colon") << "unsupported schema 3.1" << "3.1";
+    }
+    void theVersionIsFoundInLibdjinteropsWords()
+    {
+        QFETCH(QString, what);
+        QFETCH(QString, version);
+        const auto found = unsupportedSchemaVersion(what);
+        QVERIFY(found.has_value());
+        QCOMPARE(*found, version);
+    }
+
+    void otherFailuresAreNotThis_data()
+    {
+        QTest::addColumn<QString>("what");
+        QTest::newRow("empty") << "";
+        QTest::newRow("could not open") << "could not open /x/export.pdb";
+        QTest::newRow("damaged") << "database disk image is malformed";
+        QTest::newRow("schema without a version") << "Unsupported schema: unknown";
+        QTest::newRow("other unsupported") << "unsupported sample rate";
+    }
+    void otherFailuresAreNotThis()
+    {
+        QFETCH(QString, what);
+        QVERIFY(!unsupportedSchemaVersion(what).has_value());
+    }
+
+    void theMessageIsCalmAndNamesTheVersion()
+    {
+        const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.3"));
+        QVERIFY(message.contains(QStringLiteral("3.0.3")));
+        QVERIFY(message.contains(QStringLiteral("Nothing on the stick was changed")));
+        QVERIFY(message.contains(QStringLiteral("newer Seabass")));
+        QCOMPARE(unsupportedSchemaTitle(QStringLiteral("3.0.3")), QStringLiteral("This library is newer than Seabass"));
+    }
+
+    // libdjinterop throws the same sentence for newer, older and in-between
+    // versions: only the newer one is "newer than Seabass".
+    void theVersionIsPlacedAgainstWhatSeabassReads_data()
+    {
+        QTest::addColumn<QString>("version");
+        QTest::addColumn<int>("relation");
+        QTest::newRow("just above the latest") << "3.0.3" << int(SchemaRelation::Newer);
+        QTest::newRow("a new major") << "4.0.0" << int(SchemaRelation::Newer);
+        QTest::newRow("two parts, above") << "3.1" << int(SchemaRelation::Newer);
+        QTest::newRow("below the oldest") << "1.5.0" << int(SchemaRelation::Older);
+        QTest::newRow("far below") << "0.9.0" << int(SchemaRelation::Older);
+        QTest::newRow("a gap in 2.x") << "2.19.0" << int(SchemaRelation::Unknown);
+        QTest::newRow("a gap in 1.x") << "1.8.0" << int(SchemaRelation::Unknown);
+        QTest::newRow("a gap after 2.x") << "2.21.3" << int(SchemaRelation::Unknown);
+    }
+    void theVersionIsPlacedAgainstWhatSeabassReads()
+    {
+        QFETCH(QString, version);
+        QFETCH(int, relation);
+        QCOMPARE(int(schemaRelation(version)), relation);
+    }
+
+    // What happened, that nothing changed, why, what this Seabass reads,
+    // and where next, in every case, and never a dash.
+    void everyMessageSaysWhatWhyAndWhereNext_data()
+    {
+        QTest::addColumn<QString>("version");
+        QTest::addColumn<QString>("why");
+        QTest::addColumn<QString>("next");
+        QTest::addColumn<QString>("title");
+        QTest::newRow("newer") << "3.0.3" << "newer player software" << "A newer Seabass may be able to read it"
+                               << "This library is newer than Seabass";
+        QTest::newRow("older") << "1.5.0" << "older than this version of Seabass reads" << "Opening the stick once in Engine DJ"
+                               << "This library is older than Seabass reads";
+        QTest::newRow("gap") << "2.19.0" << "a database version that Seabass does not know" << "Opening the stick once in Engine DJ"
+                             << "Seabass does not know this library version";
+    }
+    void everyMessageSaysWhatWhyAndWhereNext()
+    {
+        QFETCH(QString, version);
+        QFETCH(QString, why);
+        QFETCH(QString, next);
+        QFETCH(QString, title);
+        const QString message = unsupportedSchemaMessage(version);
+        QVERIFY2(message.contains(version), qPrintable(message));
+        QVERIFY2(message.contains(why), qPrintable(message));
+        QVERIFY2(message.contains(next), qPrintable(message));
+        QVERIFY2(message.contains(QStringLiteral("Nothing on the stick was changed")), qPrintable(message));
+        // What this Seabass reads, from libdjinterop, with the player software.
+        QVERIFY2(message.contains(QStringLiteral("This Seabass reads Engine libraries")), qPrintable(message));
+        const QString latest = QString::fromStdString(djinterop::engine::to_string(djinterop::engine::latest_schema));
+        const QString latestPlayer = QString::fromStdString(djinterop::engine::to_application_version_string(djinterop::engine::latest_schema));
+        QVERIFY2(message.contains(latest + QStringLiteral(" (") + latestPlayer + QStringLiteral(")")), qPrintable(message));
+        QVERIFY2(message.startsWith(QStringLiteral("Seabass cannot open the Engine library on this stick. Nothing on the stick was changed.")),
+                 qPrintable(message));
+        QCOMPARE(unsupportedSchemaTitle(version), title);
+        // No dash on screen, em or doubled.
+        QVERIFY(!message.contains(QChar(0x2014)));
+        QVERIFY(!message.contains(QStringLiteral("--")));
+        QVERIFY(!unsupportedSchemaTitle(version).contains(QStringLiteral("--")));
+    }
+    // Newer: where to look for a newer Seabass, from the code's own words.
+    void aNewerLibraryIsToldWhereToLookForANewSeabass()
+    {
+        const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.3"));
+        QVERIFY2(message.contains(QStringLiteral("Preferences, System, Updates, Check Now")), qPrintable(message));
+        QVERIFY2(message.contains(seabassDownloadPage()), qPrintable(message));
+        QVERIFY(seabassDownloadPage().startsWith(QStringLiteral("https://")));
+        QVERIFY(!unsupportedSchemaMessage(QStringLiteral("1.5.0")).contains(seabassDownloadPage()));
+    }
+    void aVersionThatIsNotANumberIsUnknown()
+    {
+        QCOMPARE(int(schemaRelation(QStringLiteral("x.y"))), int(SchemaRelation::Unknown));
+    }
+    void onlyAnOlderOrUnknownVersionIsNotToldToUpdateSeabass()
+    {
+        QVERIFY(!unsupportedSchemaMessage(QStringLiteral("1.5.0")).contains(QStringLiteral("newer Seabass may")));
+        QVERIFY(!unsupportedSchemaMessage(QStringLiteral("2.19.0")).contains(QStringLiteral("newer Seabass may be able")));
+        QVERIFY(!unsupportedSchemaMessage(QStringLiteral("1.5.0")).contains(QStringLiteral("newer player software")));
+    }
+
+    // The one helper every screen goes through.
+    void userFacingReadErrorRewritesOnlyTheSchemaRefusal()
+    {
+        QCOMPARE(userFacingReadError(QStringLiteral("unsupported_database: Unsupported schema: 3.0.3")),
+                 unsupportedSchemaMessage(QStringLiteral("3.0.3")));
+        QCOMPARE(userFacingReadError(QStringLiteral("Unsupported schema: 1.5.0")), unsupportedSchemaMessage(QStringLiteral("1.5.0")));
+        QCOMPARE(userFacingReadError(QStringLiteral("database disk image is malformed")), QStringLiteral("database disk image is malformed"));
+        QCOMPARE(userFacingReadError(QString()), QString());
+        QCOMPARE(userFacingReadError(QStringLiteral("Unsupported schema: unknown")), QStringLiteral("Unsupported schema: unknown"));
+    }
+};
+
+QTEST_APPLESS_MAIN(UnsupportedSchemaTest)
+#include "unsupported_schema_test.moc"
