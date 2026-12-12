@@ -492,7 +492,7 @@ Page {
                 Button {
                     id: stageButton
                     objectName: "stageButton"
-                    text: "Stage Selected for Deletion"
+                    text: "Stage to Deduplicate"
                     enabled: !cleanupController.busy && !cleanupController.writing && cleanupController.includedCount > 0
                     ToolTip.visible: hovered
                     ToolTip.text: "Stage cleaning up every checked group; Clean Up writes them"

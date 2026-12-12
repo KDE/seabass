@@ -878,7 +878,7 @@ TestCase {
         verify(list !== null);
         tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
         tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
-        const above = TabWalk.findButton(page, "Stage Selected for Deletion");
+        const above = TabWalk.findButton(page, "Stage to Deduplicate");
         verify(above !== null && above.visible && above.enabled, "the control above the list");
         const below = createTemporaryObject(belowButtonComponent, testCase, {});
         verify(below !== null);
