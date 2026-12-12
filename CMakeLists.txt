@@ -2002,6 +2002,16 @@ add_test(NAME engine_track_rows_test COMMAND engine_track_rows_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(engine_track_rows_test PROPERTIES LABELS "integration")
 
+# An Engine DJ 5.4 library (schema 3.0.3, a 3.0.2 one with the new table
+# OfflineStreamingMetadata) reads and takes a cue write as 3.0.2 does,
+# and stays 3.0.3.
+add_executable(engine_schema_3_0_3_test tests/engine_schema_3_0_3_test.cpp)
+target_include_directories(engine_schema_3_0_3_test PRIVATE src)
+target_link_libraries(engine_schema_3_0_3_test PRIVATE seabass_core DjInterop SQLite::SQLite3)
+add_test(NAME engine_schema_3_0_3_test COMMAND engine_schema_3_0_3_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(engine_schema_3_0_3_test PROPERTIES LABELS "integration")
+
 # createEnginePlaylist, renameEnginePlaylist and insertIntoEnginePlaylist
 # over a copy of the fixture's Engine library, every chain walked both
 # ways after each call.
