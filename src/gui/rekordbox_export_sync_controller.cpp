@@ -890,6 +890,9 @@ void RekordboxExportSyncController::stageSelected()
             tickedKeys.insert(row.header.key);
         }
     }
+    // A conflict on a stick with a record answered with a side that writes
+    // nothing: decided all the same, and only the record says so.
+    bool answeredWithoutAWrite = false;
     const auto untickedWithADependency = [&](const Row &row) {
         return std::any_of(row.header.dependsOn.begin(), row.header.dependsOn.end(), [&](const std::string &key) {
             return listedKeys.count(key) && !tickedKeys.count(key);
@@ -923,6 +926,7 @@ void RekordboxExportSyncController::stageSelected()
                     for (const auto &key : withCueItems(conflict->header)) {
                         applied.insert(key);
                     }
+                    answeredWithoutAWrite = answeredWithoutAWrite || emptyAnswer;
                 }
             }
             continue;  // unanswered: comes back, never declined
@@ -975,7 +979,7 @@ void RekordboxExportSyncController::stageSelected()
         declined.erase(key);
     }
 
-    if (changes.empty() && declined.empty() && analysis.proposal.hasBaseline) {
+    if (changes.empty() && declined.empty() && !answeredWithoutAWrite && analysis.proposal.hasBaseline) {
         setStatusMessage(QStringLiteral("Nothing is selected, so there is nothing to stage."));
         return;
     }
@@ -1028,8 +1032,8 @@ void RekordboxExportSyncController::stageSelected()
     setStagedStatusMessage(changeCount > 0
                                ? QStringLiteral("Staged %1 change(s). Press Sync Engine to write them to the stick.")
                                      .arg(changeCount)
-                               : QStringLiteral("Staged the record of what was left unselected. Press Sync Engine to "
-                                                "write it to the stick."));
+                               : QStringLiteral("Staged the record of your choices. Press Sync Engine to write it "
+                                                "to the stick."));
 }
 
 }  // namespace seabass::gui
