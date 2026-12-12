@@ -23,6 +23,40 @@
 set -euo pipefail
 
 remote_name="$1"
+remote_url="${2:-}"
+
+# Read the refs once: both checks below need them.
+pushed="$(cat)"
+
+# A push to a branch on Invent makes GitLab cancel that branch's older
+# pipeline, package jobs included. That happened twice (2026-10-09 and
+# 2026-12-12), both times to jobs Sebastian had started by hand. So a
+# push to master or a Seabass/* branch is refused while the branch has a
+# pipeline that is not finished. Reading the API needs no token.
+case "$remote_url" in
+    *invent.kde.org*multimedia/seabass*)
+        while read -r _l local_sha remote_ref _r; do
+            [ -z "$remote_ref" ] && continue
+            branch="${remote_ref#refs/heads/}"
+            case "$branch" in master|Seabass/*) ;; *) continue ;; esac
+            enc="$(printf '%s' "$branch" | sed 's|/|%2F|g')"
+            busy="$(curl -fsS --max-time 20 \
+                "https://invent.kde.org/api/v4/projects/multimedia%2Fseabass/pipelines?ref=$enc&per_page=20" \
+                | jq -r '[.[] | select(.status|test("^(running|pending|created|waiting_for_resource|preparing|scheduled)$")) | .id] | join(" ")')" || {
+                echo "seabass: refusing to push to $branch: could not ask Invent which pipelines are running." >&2
+                exit 1
+            }
+            if [ -n "$busy" ]; then
+                cat >&2 <<EOF2
+seabass: refusing to push to $branch: pipeline(s) $busy on it are not
+finished, and a push would cancel their jobs. Wait until they are done,
+or ask Sebastian. Only he decides to cancel them (git push --no-verify).
+EOF2
+                exit 1
+            fi
+        done <<<"$pushed"
+        ;;
+esac
 
 zero="$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')"
 offenders=""
@@ -67,7 +101,7 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
             offenders="$offenders  $(git log -1 --format='%h %s' "$sha")"$'\n'
         fi
     done < <(git rev-list "${range[@]}")
-done
+done <<<"$pushed"
 
 if [ -n "$offenders" ]; then
     cat >&2 <<EOF
