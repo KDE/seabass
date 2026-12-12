@@ -2129,8 +2129,9 @@ void BeatGridsController::selectOnly(const QString &kind)
         // A row in conflict has no state (runPreview skips it) and is never
         // ticked here: it only takes the untick side.
         const auto state = m_states.find(id);
-        const bool ofKind = state != m_states.end() && isOfKind(state->second, kind) && !conflictIn(id, m_shownPlaylist);
-        if (ofKind) {
+        const bool takesTick = state != m_states.end() && isOfKind(state->second, kind)
+            && !conflictIn(id, m_shownPlaylist);
+        if (takesTick) {
             if (!m_ticked.contains(qid)) {
                 m_ticked.insert(qid);
                 moved = true;

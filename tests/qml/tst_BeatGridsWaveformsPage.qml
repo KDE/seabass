@@ -2885,7 +2885,24 @@ TestCase {
         waitSettled(o.c);
         o.c.grids = true;
         waitSettled(o.c);
-        o.c.selectOnly(o.c.selectionCount("unedited") > 0 ? "unedited" : "unanalysed");
-        verify(o.c.tickedCount >= 0);
+        const kind = o.c.selectionCount("unedited") > 0 ? "unedited" : "unanalysed";
+        verify(o.c.selectionCount(kind) > 0, "something to select");
+        verify(row(o.c, spare[2]).conflict, "spare[2] is in conflict");
+        verify(row(o.c, spare[3]).conflict, "spare[3] is in conflict");
+        o.c.selectOnly(kind);
+        compare(o.c.tickedCount, o.c.selectionCount(kind));
+        compare(o.c.isTicked(spare[2]), false);
+        compare(o.c.isTicked(spare[3]), false);
+
+        // A conflict row ticked in another playlist is unticked by it.
+        o.c.shownPlaylist = "Spare";
+        waitSettled(o.c);
+        o.c.setTicked(spare[2], true);
+        compare(o.c.isTicked(spare[2]), true);
+        o.c.shownPlaylist = "Lists Apart";
+        waitSettled(o.c);
+        o.c.selectOnly(kind);
+        compare(o.c.isTicked(spare[2]), false, "Select only unticks the conflict row");
+        compare(o.c.isTicked(spare[3]), false);
     }
 }
