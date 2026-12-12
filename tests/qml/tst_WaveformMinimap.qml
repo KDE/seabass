@@ -341,8 +341,17 @@ TestCase {
         compare(popup.showingBoth, false);
         compare(player.waveform.length, 0, "the player has no overview of Engine's copy");
         tryVerify(() => popup.hasDetail, 2000, "the zoomed view has its columns");
-        verify(mm.columns !== null && mm.columns.byteLength >= 3, "the strip draws the columns instead");
-        compare(mm.look, popup.look);
+        verify(mm.columns !== undefined && mm.columns !== null, "the strip is handed the columns");
+        verify(mm.columns.byteLength >= 3, "columns, not an empty buffer");
+        fuzzyCompare(mm.columnMs, popup.detail.msPerColumn, 0.001, "on the zoom's timeline");
+        verify(mm.columnMs > 0);
+        compare(mm.columnStartMs, popup.detail.startMs || 0);
+        const strip = findChild(mm, "minimapStrip");
+        const view = strip.children.find(c => c.overview === true);
+        verify(view, "the strip's overview view");
+        verify(view.hasWaveform, "it has something to draw");
+        verify(view.drawsBars, "and draws it");
+        compare(mm.look, "engine");
     }
 
     function test_timesAndPlayedTint() {
