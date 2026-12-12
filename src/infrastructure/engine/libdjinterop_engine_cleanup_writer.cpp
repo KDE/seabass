@@ -4,6 +4,7 @@
 
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_sqlite.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <filesystem>
@@ -170,6 +171,25 @@ void LibdjinteropEngineCleanupWriter::removeTrackReplacingWith(const std::string
         sqlite3_step(stmt);
     }
     sqlite3_finalize(stmt);
+    stmt = nullptr;
+
+    // Its OfflineStreamingMetadata row too (schema 3.0.3, Engine DJ 5.4 on),
+    // left behind the same way, and removed the same way (an orphaned row
+    // is untidy, not lost data, so a failure here is not worth failing the
+    // save), also when the PerformanceData delete failed.
+    bool hasOffline = raw != nullptr;
+    try {
+        hasOffline = hasOffline && hasColumn(raw, "OfflineStreamingMetadata", "trackId");
+    } catch (const std::exception &) {
+    }
+    if (hasOffline) {
+        if (sqlite3_prepare_v2(raw, "DELETE FROM OfflineStreamingMetadata WHERE trackId = ?;", -1, &stmt, nullptr)
+            == SQLITE_OK) {
+            sqlite3_bind_int64(stmt, 1, doomedId);
+            sqlite3_step(stmt);
+        }
+        sqlite3_finalize(stmt);
+    }
     sqlite3_close(raw);
 }
 

@@ -263,6 +263,50 @@ int main()
         std::cout << "case 4 (the doomed track's performance data goes with it) OK\n";
     }
 
+    // Schema 3.0.3 (Engine DJ 5.4): the doomed track's OfflineStreamingMetadata
+    // row goes too, for the same reason; the survivor's stays.
+    {
+        fs::path fifth = root.parent_path() / "cleanup_writer_offline";
+        fs::remove_all(fifth);
+        fs::create_directories(fifth);
+        std::int64_t doomedId = 0;
+        std::int64_t survivorId = 0;
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(fifth),
+                                                         djinterop::engine::engine_schema::schema_3_0_3);
+            djinterop::track_snapshot snapshot;
+            snapshot.relative_path = "doomed.mp3";
+            doomedId = db.create_track(snapshot).id();
+            snapshot.relative_path = "survivor.mp3";
+            survivorId = db.create_track(snapshot).id();
+        }
+        const std::string dbPath = seabass::pathToUtf8(fifth / "Database2" / "m.db");
+        {
+            sqlite3 *raw = nullptr;
+            assert(sqlite3_open_v2(dbPath.c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+            const std::string insert = "INSERT INTO OfflineStreamingMetadata (trackId, productId) VALUES ("
+                + std::to_string(doomedId) + ", 'p1'), (" + std::to_string(survivorId) + ", 'p2');";
+            assert(sqlite3_exec(raw, insert.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(raw);
+        }
+        LibdjinteropEngineCleanupWriter writer(seabass::pathToUtf8(fifth));
+
+        writer.removeTrackReplacingWith(std::to_string(doomedId), std::to_string(survivorId));
+
+        sqlite3 *raw = nullptr;
+        assert(sqlite3_open_v2(dbPath.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        sqlite3_stmt *stmt = nullptr;
+        assert(sqlite3_prepare_v2(raw, "SELECT group_concat(trackId) FROM OfflineStreamingMetadata;", -1, &stmt,
+                                   nullptr)
+               == SQLITE_OK);
+        assert(sqlite3_step(stmt) == SQLITE_ROW);
+        const std::string left = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+        sqlite3_finalize(stmt);
+        sqlite3_close(raw);
+        assert(left == std::to_string(survivorId) && "only the survivor's row is left");
+        std::cout << "case 5 (the doomed track's OfflineStreamingMetadata row goes with it) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

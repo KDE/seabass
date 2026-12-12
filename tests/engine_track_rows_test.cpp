@@ -25,6 +25,11 @@
 // tracks and PerformanceData a view: the ChangeLog rows stay with their
 // trackId set to NULL, as the schema's ON DELETE SET NULL asks.
 //
+// And over a fresh 3.0.3 database (Engine DJ 5.4) whose track has an
+// OfflineStreamingMetadata row: the row goes with the track (foreign keys
+// are off, so its ON DELETE CASCADE does nothing); the other track's
+// stays.
+//
 // createEngineTrack adds a row to an existing library, over a second copy
 // of the fixture with two WAV files written beside it (the fixture has no
 // audio), one at 48 kHz and one at 44.1 kHz, both read by TagLib for their
@@ -118,6 +123,21 @@ std::int64_t scalar(const std::string &file, const std::string &sql)
     const auto r = rows(file, sql);
     assert(r.size() == 1 && r[0].size() == 1);
     return r[0][0];
+}
+
+void writeSql(const std::string &file, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    const int opened = sqlite3_open_v2(file.c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr);
+    assert(opened == SQLITE_OK);
+    char *message = nullptr;
+    const int ran = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message);
+    if (ran != SQLITE_OK) {
+        std::cerr << sql << ": " << (message ? message : "?") << "\n";
+    }
+    sqlite3_free(message);
+    sqlite3_close(handle);
+    assert(ran == SQLITE_OK);
 }
 
 std::int64_t countWhere(const std::string &file, const std::string &table, const std::string &column, std::int64_t id)
@@ -472,6 +492,35 @@ int main(int argc, char **argv)
         assert(oldAfter.begin()->second == (std::vector<std::int64_t>{id['a'], id['c']}) && "a and c, in order");
     }
     std::cout << "case 7 (schema 2.18: ChangeLog kept with trackId NULL) OK\n";
+
+    // 7b. Schema 3.0.3: OfflineStreamingMetadata names tracks.
+    {
+        const fs::path newer = scratch / "Engine 3.0.3";
+        std::int64_t gone = 0;
+        std::int64_t kept = 0;
+        {
+            auto engine =
+                djinterop::engine::create_database(pathToUtf8(newer), djinterop::engine::engine_schema::schema_3_0_3);
+            djinterop::track_snapshot s;
+            s.relative_path = std::string("../Music/a.mp3");
+            gone = engine.create_track(s).id();
+            s.relative_path = std::string("../Music/b.mp3");
+            kept = engine.create_track(s).id();
+        }
+        const std::string newDb = pathToUtf8(newer / "Database2" / "m.db");
+        writeSql(newDb, "INSERT INTO OfflineStreamingMetadata (trackId, productId) VALUES (" + std::to_string(gone)
+                     + ", 'p1'), (" + std::to_string(kept) + ", 'p2');");
+
+        error = "stale";
+        const int removed = removeEngineTrackRows(newDb, {gone}, &error);
+
+        assert(removed == 1 && error.empty());
+        assert(countWhere(newDb, "Track", "id", gone) == 0);
+        assert(countWhere(newDb, "OfflineStreamingMetadata", "trackId", gone) == 0 && "its row goes with it");
+        assert(countWhere(newDb, "OfflineStreamingMetadata", "trackId", kept) == 1 && "the other track's stays");
+        assert(engineRowsNamingTrack(newDb, gone, &error) == 0 && error.empty());
+    }
+    std::cout << "case 7b (schema 3.0.3: OfflineStreamingMetadata row removed with the track) OK\n";
 
     // 8. createEngineTrack, over a second copy of the fixture with audio
     //    files beside it, as on a stick: <root>/Engine Library and

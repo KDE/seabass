@@ -240,7 +240,7 @@ int removeEngineTrackRows(const std::string &databaseFile, const std::vector<std
     // The playlist entries first, so Engine's trigger relinks each chain
     // while the rest of the list is still intact; Track last.
     std::vector<std::string> statements;
-    for (const char *table : {"PlaylistEntity", "PreparelistEntity", "PerformanceData"}) {
+    for (const char *table : {"PlaylistEntity", "PreparelistEntity", "PerformanceData", "OfflineStreamingMetadata"}) {
         if (contains(named, table)) {
             statements.push_back(std::string("DELETE FROM ") + table + " WHERE trackId = ?1;");
         }

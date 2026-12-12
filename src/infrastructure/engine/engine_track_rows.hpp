@@ -30,6 +30,7 @@ namespace seabass::infrastructure::engine
 //   - their PreparelistEntity rows;
 //   - their PerformanceData row (a table from 2.20 on, a view over Track
 //     before, which goes with the row);
+//   - their OfflineStreamingMetadata row (schema 3.0.3, Engine DJ 5.4 on);
 //   - ChangeLog, where it is a table (2.18 to 2.20; a view after): its
 //     trackId is set to NULL, which is what its declared foreign key
 //     (ON DELETE SET NULL) asks for. The log entry itself stays;
