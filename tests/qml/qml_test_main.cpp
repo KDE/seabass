@@ -84,6 +84,7 @@
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
+#include <QAccessible>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QWheelEvent>
@@ -4580,6 +4581,32 @@ public:
     }
 };
 
+// Runs an action on an item the way a screen reader does: through the
+// item's QAccessible interface, so Qt's own dispatch decides what happens.
+// Emitting Accessible.toggleAction() from QML would skip that dispatch,
+// and the dispatch is where Qt before 6.12 ticked a check box without
+// telling anyone.
+class AccessibilityFixture : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    // False when the item has no accessible interface or does not offer
+    // the action, so a test cannot pass on an action that never ran.
+    Q_INVOKABLE bool doAction(QQuickItem *item, const QString &action)
+    {
+        QAccessibleInterface *iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        QAccessibleActionInterface *actions = iface ? iface->actionInterface() : nullptr;
+        const QString name = action == QStringLiteral("toggle") ? QAccessibleActionInterface::toggleAction()
+                                                                : QAccessibleActionInterface::pressAction();
+        if (!actions || !actions->actionNames().contains(name)) {
+            return false;
+        }
+        actions->doAction(name);
+        return true;
+    }
+};
+
 class Setup : public QObject
 {
     Q_OBJECT
@@ -5000,6 +5027,8 @@ void seedMetadataStoreForTests()
         engine->rootContext()->setContextProperty(QStringLiteral("artworkFixture"), new ArtworkFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("stickFixture"), new StickFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("backupFixture"), new BackupFixture(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("accessibilityFixture"),
+                                                  new AccessibilityFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("controllerFixture"), new ControllerFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("browseFixture"), new BrowseFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("engineGridFixture"), new EngineGridFixture(engine));

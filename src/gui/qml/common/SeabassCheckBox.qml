@@ -23,6 +23,18 @@ import SeabassGui
 CheckBox {
     id: control
 
+    // A screen reader ticks the box as a click would. Before Qt 6.12
+    // (qtdeclarative 94b6ebbf7f) its toggle action set `checked` directly,
+    // with no toggled() and no clicked(), and its press action emitted
+    // clicked() without changing the box. A page that listens to toggled(),
+    // as every list of tracks here does, never heard of it: the box showed a
+    // tick, the page counted 0 selected. click() runs the real press and
+    // release, so the state moves as for the mouse and both signals come,
+    // and a disabled box stays as it is. With these handlers Qt takes this
+    // path on every version, its own default never runs as well.
+    Accessible.onToggleAction: control.click()
+    Accessible.onPressAction: control.click()
+
     // Some, not all: a playlist's box when only part of it is ticked. Drawn
     // as the ticked box with a bar for its mark.
     readonly property bool partial: control.checkState === Qt.PartiallyChecked
