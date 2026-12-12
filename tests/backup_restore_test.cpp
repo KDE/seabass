@@ -354,6 +354,14 @@ int main()
         RestoreSummary summary = RestoreStickBackup::execute(f.restore);
         assert(summary.status == RestoreSummary::Status::RestoredWithProblems);
         assert(summary.missingTrackPaths && summary.missingTrackPaths->size() == 1);
+        // A check that throws a whole message: the warning is exactly it.
+        Fixture g("check-message");
+        assert(BackupStick::execute(g.backup).status == BackupOutcomeStatus::Complete);
+        g.restore.libraryCheck = [](const fs::path &) -> std::optional<std::vector<std::string>> {
+            throw seabass::application::LibraryCheckMessage("Whole message for the user.");
+        };
+        RestoreSummary messaged = RestoreStickBackup::execute(g.restore);
+        assert(messaged.warnings.size() == 1 && messaged.warnings.front() == "Whole message for the user.");
         std::cout << "case 5 (post-restore library check result surfaces as a problem) OK\n";
     }
 

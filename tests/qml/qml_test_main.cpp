@@ -85,6 +85,7 @@
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include <QAccessible>
+#include <QScopeGuard>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QWheelEvent>
@@ -4734,9 +4735,12 @@ public:
         // As with a screen reader running. Without it Qt makes no
         // interface for an item that never asked for one, and the test
         // would fail on that instead of on the box. setActive is Qt's
-        // internal API: it only tells the items alive now that a reader
-        // came; isActive() and every event gated on it stay as they were.
+        // internal API. It is put back as it was when the action is done,
+        // so isActive() and every event gated on it stay as they were
+        // for the tests that follow.
+        const bool wasActive = QAccessible::isActive();
         QAccessible::setActive(true);
+        const auto restore = qScopeGuard([wasActive] { QAccessible::setActive(wasActive); });
         QAccessibleInterface *iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
         QAccessibleActionInterface *actions = iface ? iface->actionInterface() : nullptr;
         const QString name = action == QStringLiteral("toggle") ? QAccessibleActionInterface::toggleAction()

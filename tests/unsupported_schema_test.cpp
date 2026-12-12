@@ -154,6 +154,75 @@ private slots:
         QCOMPARE(userFacingReadError(QString()), QString());
         QCOMPARE(userFacingReadError(QStringLiteral("Unsupported schema: unknown")), QStringLiteral("Unsupported schema: unknown"));
     }
+
+    // Each site says what it can honestly claim: a read leaves things as
+    // they were, the check after a restore says the files were written.
+    void theWordsFitWhereTheLibraryWasRead()
+    {
+        const QString refusal = QStringLiteral("Unsupported schema: 3.0.4");
+        const QString older = QStringLiteral("Unsupported schema: 1.5.0");
+
+        const QString operation = userFacingReadError(refusal, ReadSite::Operation);
+        QVERIFY2(operation.startsWith(QStringLiteral("Seabass copied the backup to the target, but cannot open its Engine library to check it.")),
+                 qPrintable(operation));
+        QVERIFY2(operation.contains(QStringLiteral("3.0.4")), qPrintable(operation));
+        QVERIFY2(!operation.contains(QStringLiteral("Nothing")), qPrintable(operation));
+        QVERIFY2(operation.contains(QStringLiteral("A newer Seabass may be able to read it")), qPrintable(operation));
+        QVERIFY2(userFacingReadError(older, ReadSite::Operation).contains(QStringLiteral("Opening the target stick once in Engine DJ")),
+                 "an older library names a next step");
+
+        const QString backup = userFacingReadError(refusal, ReadSite::Backup);
+        QVERIFY2(backup.startsWith(QStringLiteral("Seabass cannot open the Engine library in this backup. Nothing was changed.")), qPrintable(backup));
+        const QString backupOlder = userFacingReadError(older, ReadSite::Backup);
+        QVERIFY2(backupOlder.contains(QStringLiteral("making a new backup")), qPrintable(backupOlder));
+        QVERIFY2(!backupOlder.contains(QStringLiteral("Opening the stick")), qPrintable(backupOlder));
+
+        const QString stick = userFacingReadError(older);
+        QVERIFY2(stick.startsWith(QStringLiteral("Seabass cannot open the Engine library on this stick. Nothing on the stick was changed.")), qPrintable(stick));
+        QVERIFY2(stick.contains(QStringLiteral("Opening the stick once")), qPrintable(stick));
+
+        // The default stays the stick, and other errors stay the reader's.
+        QCOMPARE(userFacingReadError(refusal), unsupportedSchemaMessage(QStringLiteral("3.0.4")));
+        for (const ReadSite site : {ReadSite::Stick, ReadSite::Backup, ReadSite::Operation}) {
+            QCOMPARE(userFacingReadError(QStringLiteral("disk full"), site), QStringLiteral("disk full"));
+            for (const char *version : {"3.0.4", "1.5.0", "2.19.0"}) {
+                const QString m = unsupportedSchemaMessage(QString::fromLatin1(version), site);
+                QVERIFY2(!m.contains(QChar(0x2014)) && !m.contains(QString(2, QLatin1Char(0x2d))), qPrintable(m));
+            }
+        }
+    }
+
+    void aPrefixIsDroppedForTheWholeMessageOnly()
+    {
+        const QString prefix = QStringLiteral("Could not read the backup: ");
+        QCOMPARE(prefixedReadError(prefix, QStringLiteral("disk full"), ReadSite::Backup), prefix + QStringLiteral("disk full"));
+        QCOMPARE(prefixedReadError(prefix, QStringLiteral("Unsupported schema: 3.0.4"), ReadSite::Backup),
+                 unsupportedSchemaMessage(QStringLiteral("3.0.4"), ReadSite::Backup));
+    }
+
+    // What the restore and clone warnings carry when the check of the
+    // restored library meets a version it does not read.
+    void theRestoredLibraryCheckSaysItInSeabassWords()
+    {
+        auto refuses = [](const std::string &) -> int { throw std::runtime_error("unsupported_database: Unsupported schema: 3.0.4"); };
+        const auto wrapped = withSchemaWording(refuses);
+        try {
+            wrapped(std::string("/target"));
+            QFAIL("the check should have thrown");
+        } catch (const std::exception &e) {
+            QVERIFY(dynamic_cast<const seabass::application::LibraryCheckMessage *>(&e) != nullptr);
+            QCOMPARE(QString::fromUtf8(e.what()), unsupportedSchemaMessage(QStringLiteral("3.0.4"), ReadSite::Operation));
+        }
+
+        auto other = [](const std::string &) -> int { throw std::runtime_error("database disk image is malformed"); };
+        try {
+            withSchemaWording(other)(std::string("/target"));
+            QFAIL("the check should have thrown");
+        } catch (const std::exception &e) {
+            QCOMPARE(QString::fromUtf8(e.what()), QStringLiteral("database disk image is malformed"));
+        }
+        QCOMPARE(withSchemaWording([](const std::string &) { return 7; })(std::string("/target")), 7);
+    }
 };
 
 QTEST_APPLESS_MAIN(UnsupportedSchemaTest)

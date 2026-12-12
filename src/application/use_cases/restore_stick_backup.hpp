@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +56,14 @@ struct RestoreProgress
 // the Engine reader (libdjinterop); see infrastructure/engine/
 // engine_restore_check.hpp. Returns nullopt when there is no database to
 // open.
+// Thrown by a library check whose message is already a whole sentence
+// for the user: the restore reports it as it is, without adding its own
+// words in front.
+struct LibraryCheckMessage : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
 using RestoredLibraryCheck = std::function<std::optional<std::vector<std::string>>(const std::filesystem::path &targetRoot)>;
 
 struct RestoreOptions

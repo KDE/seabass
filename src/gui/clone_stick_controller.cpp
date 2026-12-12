@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/stick_path.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/sleep_inhibitor.hpp"
 #include "clone_stick_controller.hpp"
@@ -248,7 +249,7 @@ void CloneStickController::refreshPreview(bool restart)
 void CloneStickController::onPreviewFinished(const std::shared_ptr<PreviewResult> &result, const QString &thrown)
 {
     if (!thrown.isEmpty()) {
-        setErrorMessage(QStringLiteral("Could not read the source stick or its backup: ") + thrown);
+        setErrorMessage(prefixedReadError(QStringLiteral("Could not read the source stick or its backup: "), thrown));
     }
     if (result) {
         if (m_shownArchivePath != result->archivePath) {
@@ -387,7 +388,7 @@ void CloneStickController::start(bool exact)
     options.exact = exact;
     options.cancel = m_cancel;
     options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
-    options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
+    options.libraryCheck = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary);
     options.targetLabel = m_targetLabel.toStdString();
     QPointer<CloneStickController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();

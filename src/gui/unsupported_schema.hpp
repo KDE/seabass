@@ -6,6 +6,7 @@
 
 #include <djinterop/engine/engine_schema.hpp>
 
+#include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/download_page.hpp"
 
 #include <QRegularExpression>
@@ -14,6 +15,8 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <stdexcept>
+#include <utility>
 
 namespace seabass::gui
 {
@@ -118,14 +121,49 @@ inline QString schemaRangeText(SchemaRelation relation)
         .arg(detail::describeReadable(detail::oldestSchema()), detail::describeReadable(latest_schema));
 }
 
+// Where the refused library was being read, which decides the first
+// sentence: what it is called and what is said about changes.
+enum class ReadSite {
+    Stick,      // a stick's own library; the read leaves it as it was
+    Backup,     // a stick backup read for a preview; writes nothing
+    Operation,  // the check of a restored or cloned library, after its files were copied
+};
+
+inline QString readSiteSentence(ReadSite site)
+{
+    switch (site) {
+    case ReadSite::Stick:
+        break;
+    case ReadSite::Backup:
+        return QStringLiteral("Seabass cannot open the Engine library in this backup. Nothing was changed.");
+    case ReadSite::Operation:
+        return QStringLiteral("Seabass copied the backup to the target, but cannot open its Engine library to check it.");
+    }
+    return QStringLiteral("Seabass cannot open the Engine library on this stick. Nothing on the stick was changed.");
+}
+
+// How a library is brought up to date, by where it is read.
+inline QString readSiteOpening(ReadSite site)
+{
+    switch (site) {
+    case ReadSite::Backup:
+        return QStringLiteral("Updating the library in Engine DJ and then making a new backup of it");
+    case ReadSite::Operation:
+        return QStringLiteral("Opening the target stick once in Engine DJ, or on the player,");
+    case ReadSite::Stick:
+        break;
+    }
+    return QStringLiteral("Opening the stick once in Engine DJ, or on the player,");
+}
+
 // What the dialog says instead of the reader's words: what happened and
-// that nothing was touched, why, and where next, calm and with no dash.
-// Every read path leaves the stick as it was.
-inline QString unsupportedSchemaMessage(const QString &version)
+// what was touched, why, and where next, calm and with no dash.
+inline QString unsupportedSchemaMessage(const QString &version, ReadSite site = ReadSite::Stick)
 {
     const SchemaRelation relation = schemaRelation(version);
     const QString range = schemaRangeText(relation);
-    const QString what = QStringLiteral("Seabass cannot open the Engine library on this stick. Nothing on the stick was changed.");
+    const QString what = readSiteSentence(site);
+    const QString opening = readSiteOpening(site);
     switch (relation) {
     case SchemaRelation::Newer:
         return QStringLiteral(
@@ -136,17 +174,17 @@ inline QString unsupportedSchemaMessage(const QString &version)
     case SchemaRelation::Older:
         return QStringLiteral(
                    "%1 It is older than this version of Seabass reads (database version %2). %3 "
-                   "Opening the stick once in Engine DJ, or on the player, brings the library up to date, "
+                   "%4 brings the library up to date, "
                    "and Seabass can read it after that.")
-            .arg(what, version, range);
+            .arg(what, version, range, opening);
     case SchemaRelation::Unknown:
         break;
     }
     return QStringLiteral(
                "%1 It has a database version that Seabass does not know (%2). %3 "
-               "Opening the stick once in Engine DJ, or on the player, may bring the library up to date, "
+               "%4 may bring the library up to date, "
                "and a newer Seabass may also know this version.")
-        .arg(what, version, range);
+        .arg(what, version, range, opening);
 }
 
 // The title for the same case.
@@ -166,12 +204,39 @@ inline QString unsupportedSchemaTitle(const QString &version)
 // Every place that puts a library reader's error on screen goes through
 // this: the unsupported-schema refusal is said in Seabass's words, any
 // other error keeps its own text.
-inline QString userFacingReadError(const QString &what)
+inline QString userFacingReadError(const QString &what, ReadSite site = ReadSite::Stick)
 {
     if (const auto version = unsupportedSchemaVersion(what)) {
-        return unsupportedSchemaMessage(*version);
+        return unsupportedSchemaMessage(*version, site);
     }
     return what;
+}
+
+// A read error behind a prefix ("Could not read the backup: "): the
+// schema refusal is a whole message of its own and goes without it.
+inline QString prefixedReadError(const QString &prefix, const QString &what, ReadSite site = ReadSite::Stick)
+{
+    const QString shown = userFacingReadError(what, site);
+    return shown == what ? prefix + what : shown;
+}
+
+// Wraps a restored-library check so that an unsupported-schema refusal
+// it throws reaches the restore or clone warnings in Seabass's words.
+// Other errors pass through unchanged.
+template<typename Check>
+auto withSchemaWording(Check check, ReadSite site = ReadSite::Operation)
+{
+    return [check = std::move(check), site](const auto &root) {
+        try {
+            return check(root);
+        } catch (const std::exception &e) {
+            const QString what = QString::fromUtf8(e.what());
+            if (unsupportedSchemaVersion(what)) {
+                throw application::LibraryCheckMessage(userFacingReadError(what, site).toStdString());
+            }
+            throw;
+        }
+    };
 }
 
 }  // namespace seabass::gui

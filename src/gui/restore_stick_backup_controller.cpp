@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "gui/unsupported_schema.hpp"
 #include "gui/async_request.hpp"
 #include "gui/backup_status_map.hpp"
 
@@ -373,7 +374,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
                                                      const QString &thrown)
 {
     if (!thrown.isEmpty()) {
-        setErrorMessage(QStringLiteral("Could not read the backup: ") + thrown);
+        setErrorMessage(prefixedReadError(QStringLiteral("Could not read the backup: "), thrown, ReadSite::Backup));
     }
     if (result) {
         const RestorePreview &p = result->preview;
@@ -408,7 +409,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
             m_analyzedTargetIdentifier = result->targetIdentifier;
         }
         if (!p.error.empty()) {
-            setErrorMessage(QString::fromStdString(p.error));
+            setErrorMessage(userFacingReadError(QString::fromStdString(p.error), ReadSite::Backup));
         } else {
             setErrorMessage({});
         }
@@ -518,7 +519,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.exact = exact;
     options.cancel = m_cancel;
     options.targetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot).toStdString();
-    options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
+    options.libraryCheck = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary);
     // The label the drive carries, from the same list the page picked it
     // in: a restore onto a stick called something else than the backup's
     // makes its Engine covers label-proof. A folder has none, and gets

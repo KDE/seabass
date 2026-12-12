@@ -1821,6 +1821,8 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         report(RestoreProgress::Phase::Checking);
         try {
             summary.missingTrackPaths = options.libraryCheck(options.targetRoot);
+        } catch (const LibraryCheckMessage &e) {
+            summary.warnings.push_back(e.what());
         } catch (const std::exception &e) {
             summary.warnings.push_back(std::string("the restored database could not be checked: ") + e.what());
         }
