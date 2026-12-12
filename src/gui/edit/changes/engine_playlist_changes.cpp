@@ -179,6 +179,28 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
             ctx.log().record(label + ": Engine has \"" + m_to + "\" and no \"" + m_from + "\"; already renamed");
             return ChangeOutcome::skip();
         }
+        if (infrastructure::engine::enginePlaylistCountAtPath(root, m_from) == 0) {
+            return ChangeOutcome::failure(
+                QStringLiteral("Engine has no playlist %1 any more (probably renamed or removed on the player or in "
+                               "Engine DJ since the scan), so it was not renamed; scan the stick again and Sync shows "
+                               "what is left to do.")
+                    .arg(quotedPath(m_from)));
+        }
+        if (const int named = infrastructure::engine::enginePlaylistCountAtPath(root, m_from); named > 1) {
+            return ChangeOutcome::failure(QStringLiteral("Engine has %1 playlists named %2; not guessing which to rename.")
+                                              .arg(named)
+                                              .arg(quotedPath(m_from)));
+        }
+        if (m_from == m_to) {
+            ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
+            return ChangeOutcome::skip();
+        }
+        // Read from this save's own write session, so a folder an earlier
+        // change of the same save made is there to be found.
+        if (const std::string why = infrastructure::engine::engineRenameRefusal(root, m_from, m_to); !why.empty()) {
+            return ChangeOutcome::failure(QStringLiteral("The playlist %1 was not renamed to %2: Engine %3.")
+                                              .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(why)));
+        }
         if (!infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)) {
             ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
             return ChangeOutcome::skip();
@@ -191,7 +213,10 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         session.noteItemApplied();
         ctx.log().record(label + ": renamed the Engine playlist \"" + m_from + "\" to \"" + m_to + "\"");
     } catch (const std::exception &e) {
-        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+        return ChangeOutcome::failure(
+            QStringLiteral("Engine could not rename the playlist %1 to %2. Scan the stick again and run Sync once "
+                           "more; if it fails the same way, this is the detail to report: %3")
+                .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(e.what())));
     }
     return ChangeOutcome::success();
 }

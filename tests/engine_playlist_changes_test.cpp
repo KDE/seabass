@@ -209,10 +209,34 @@ int main(int argc, char **argv)
         refusedWith(std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "Twice/Child", 1),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\""));
         refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Twice/Child", "Once", 1),
-                    QStringLiteral("Twice/Child"));
+                    QStringLiteral("Engine has 2 playlists named \"Twice/Child\"; not guessing which to rename"));
         refusedWith(std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Twice/Child", 1)),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\""));
         std::cout << "case 4 (a path two playlists spell: create, rename and delete refuse it) OK\n";
+    }
+
+    // 5. A playlist gone from Engine since the scan: a
+    // message that says what, why and next, not the raw "engine: no playlist".
+    {
+        const std::string planted = testing::fileBytes(pathFromUtf8(stick.db));
+        const auto messageOf = [&](const QString &from, const QString &to) {
+            auto change = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), from.toStdString(), to.toStdString(), 1);
+            const SaveLoopResult r = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            assert(r.failedId == change->id());
+            assert(testing::fileBytes(pathFromUtf8(stick.db)) == planted && "nothing written");
+            return r.error;
+        };
+        const QString gone = messageOf(QStringLiteral("Gone Playlist"), QStringLiteral("Gone Playlist 2"));
+        assert(gone.contains(QStringLiteral("Engine has no playlist \"Gone Playlist\" any more")));
+        assert(gone.contains(QStringLiteral("so it was not renamed; scan the stick again")));
+        assert(!gone.contains(QStringLiteral("engine: no playlist")));
+        assert(gone.contains(QStringLiteral("probably")));
+        // The parent folder is missing at apply time.
+        const QString noParent = messageOf(QStringLiteral("Playlist 006"), QStringLiteral("Gone Folder/Playlist 006"));
+        assert(noParent.contains(QStringLiteral("was not renamed to")));
+        assert(noParent.contains(QStringLiteral("Engine has no playlist or folder \"Gone Folder\" to move it into; create that folder first")));
+        assert(!noParent.contains(QStringLiteral("engine: no playlist")));
+        std::cout << "case 5/6 (a playlist or a parent folder missing from Engine: what, why and next) OK\n";
     }
 
     std::cout << "engine_playlist_changes_test: all cases passed\n";
