@@ -105,6 +105,10 @@ int scrubFilenameColumn(const std::string &destinationRoot)
 // gone. The service and the shape stay, so the row still reads as a
 // streaming track. Same rtrim() idiom as scrubFilenameColumn(): it
 // strips the last path component. Returns how many rows changed, or -1.
+//
+// OfflineStreamingMetadata (schema 3.0.3, Engine DJ 5.4 on) goes whole:
+// each row is a track saved for offline play, with the service's product
+// id and a licence token for it.
 int scrubStreamingLinks(const std::string &destinationRoot)
 {
     const std::string dbPath = pathToUtf8(pathFromUtf8(destinationRoot) / "Database2" / "m.db");
@@ -129,6 +133,19 @@ int scrubStreamingLinks(const std::string &destinationRoot)
     int changed = -1;
     if (sqlite3_exec(db, sql, nullptr, nullptr, &error) == SQLITE_OK) {
         changed = sqlite3_changes(db);
+    }
+    sqlite3_free(error);
+    error = nullptr;
+    try {
+        if (changed >= 0 && hasColumn(db, "OfflineStreamingMetadata", "trackId")) {
+            if (sqlite3_exec(db, "DELETE FROM OfflineStreamingMetadata;", nullptr, nullptr, &error) == SQLITE_OK) {
+                changed += sqlite3_changes(db);
+            } else {
+                changed = -1;
+            }
+        }
+    } catch (const std::exception &) {
+        changed = -1;
     }
     sqlite3_free(error);
     sqlite3_close(db);

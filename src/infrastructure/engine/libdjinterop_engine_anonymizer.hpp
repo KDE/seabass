@@ -47,7 +47,8 @@ struct EngineAnonymizationResult
     // the stick's label nor anything of the computer it came from.
     int artworkLinksScrubbed = 0;
     // Streaming tracks whose link ("streaming://TIDAL/Track/<id>") lost
-    // the service's id for the recording.
+    // the service's id for the recording, plus the OfflineStreamingMetadata
+    // rows (schema 3.0.3) removed with their licence tokens.
     int streamingLinksScrubbed = 0;
     int tracksRefused = 0;
     std::string firstRefusalReason;

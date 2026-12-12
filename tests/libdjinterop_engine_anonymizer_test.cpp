@@ -378,14 +378,17 @@ int main()
     // A streaming track's link names the recording on the service as
     // surely as its title does: "streaming://TIDAL/Track/<the service's
     // id>". The service and the shape stay, so it still reads as a
-    // streaming track; the id does not.
+    // streaming track; the id does not. Its OfflineStreamingMetadata row
+    // (schema 3.0.3), with the service's product id and a licence token,
+    // goes whole.
     {
         const fs::path streamSource = root / "stream-source" / "Engine Library";
         const fs::path streamDest = root / "stream-dest" / "Engine Library";
         fs::create_directories(streamSource.parent_path());
         int64_t streamId = 0;
         {
-            auto db = djinterop::engine::create_database(seabass::pathToUtf8(streamSource));
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(streamSource),
+                                                         djinterop::engine::engine_schema::schema_3_0_3);
             djinterop::track_snapshot snapshot;
             snapshot.title = "Streamed";
             snapshot.relative_path = "../Contents/streamed.mp4";
@@ -398,11 +401,16 @@ int main()
                              "WHERE id = " + std::to_string(streamId) + ";").c_str(),
                             nullptr, nullptr, nullptr)
                == SQLITE_OK);
+        assert(sqlite3_exec(handle,
+                            ("INSERT INTO OfflineStreamingMetadata (trackId, productId, licenseSecurityToken) "
+                             "VALUES (" + std::to_string(streamId) + ", '918273645', 'REALLICENCETOKEN');").c_str(),
+                            nullptr, nullptr, nullptr)
+               == SQLITE_OK);
         sqlite3_close(handle);
 
         const auto streamed = anonymizeEngineLibrary(seabass::pathToUtf8(streamSource), seabass::pathToUtf8(streamDest));
         assert(streamed.errorMessage.empty());
-        assert(streamed.streamingLinksScrubbed == 1);
+        assert(streamed.streamingLinksScrubbed == 2);  // the link and the offline row
 
         const fs::path exported = streamDest / "Database2" / "m.db";
         assert(sqlite3_open(seabass::pathToUtf8(exported).c_str(), &handle) == SQLITE_OK);
@@ -415,10 +423,17 @@ int main()
                == "streaming://TIDAL/Track/" + std::to_string(streamId));
         assert(std::string(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1))) == "TIDAL");
         sqlite3_finalize(stmt);
+        stmt = nullptr;
+        assert(sqlite3_prepare_v2(handle, "SELECT count(*) FROM OfflineStreamingMetadata;", -1, &stmt, nullptr)
+               == SQLITE_OK);
+        assert(sqlite3_step(stmt) == SQLITE_ROW);
+        assert(sqlite3_column_int(stmt, 0) == 0);
+        sqlite3_finalize(stmt);
         sqlite3_close(handle);
         std::ifstream in(exported, std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         assert(bytes.find("918273645") == std::string::npos);
+        assert(bytes.find("REALLICENCETOKEN") == std::string::npos);
     }
     std::cout << "case 14 (a streaming link loses the service's id for the recording) OK\n";
 
