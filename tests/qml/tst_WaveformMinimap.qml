@@ -323,6 +323,28 @@ TestCase {
         compare(mm.look, popup.lanes[1].look);
     }
 
+    // Both first, then Engine only, with a track Engine has no overview of
+    // (it keeps none until Engine OS has loaded the track): the strip must
+    // not be left empty, it draws the columns the zoomed view draws.
+    function test_bothThenEngineOnlyWithoutOverview() {
+        const player = createTemporaryObject(fakePlayer, testCase);
+        const popup = openPopup(player);
+        const engine = {format: "engine", libraryPath: "/fixture/Engine Library", sourceId: "9", filePath: "/x.mp3"};
+        const rekordbox = {format: "rekordbox", libraryPath: "/fixture/PIONEER", sourceId: "7", filePath: "/x.mp3"};
+        popup.sides = [{label: "rekordbox", available: true, track: rekordbox, look: "rekordbox-3band"},
+                       {label: "Engine", available: true, track: engine, look: "engine"}];
+        popup.wantBoth = true;
+        tryCompare(popup, "showingBoth", true);
+        const mm = findChild(popup.contentItem, "waveformMinimap");
+        popup.chooseSide(1);
+        tryCompare(popup, "loadedSide", 1);
+        compare(popup.showingBoth, false);
+        compare(player.waveform.length, 0, "the player has no overview of Engine's copy");
+        tryVerify(() => popup.hasDetail, 2000, "the zoomed view has its columns");
+        verify(mm.columns !== null && mm.columns.byteLength >= 3, "the strip draws the columns instead");
+        compare(mm.look, popup.look);
+    }
+
     function test_timesAndPlayedTint() {
         const player = createTemporaryObject(fakePlayer, testCase);
         player.position = 61000;

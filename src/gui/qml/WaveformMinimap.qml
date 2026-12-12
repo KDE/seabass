@@ -18,6 +18,10 @@ Item {
 
     // The overview's bars, as WaveformView takes them, and their look.
     property var waveform: []
+    // Where the track has no overview: the finer columns instead (WaveformView.columnBytes).
+    property var columns: null
+    property real columnMs: 0
+    property real columnStartMs: 0
     property string look: ""
     // The track's hot cues (the side's, as the popup draws them).
     property var cues: []
@@ -111,6 +115,9 @@ Item {
             overview: true
             look: root.look
             waveformData: root.waveform
+            columnBytes: root.columns
+            columnMs: root.columnMs
+            columnStartMs: root.columnStartMs
             trackDurationMs: root.durationMs
             progress: root.durationMs > 0 ? root.shownMs / root.durationMs : -1
             gridStyle: "none"

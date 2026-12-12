@@ -388,7 +388,15 @@ SeabassDialog {
             return {waveform: lane.waveform, look: lane.look || root.look};
         }
         const c = root.controller;
-        return {waveform: c && c.waveform ? c.waveform : [],
+        const overview = c && c.waveform ? c.waveform : [];
+        // A track with no overview of its own (Engine keeps none until
+        // Engine OS has loaded the track): the strip draws the columns
+        // the zoomed view draws, in the look they come with.
+        if (overview.length === 0 && lane.columns && lane.columns.byteLength >= 3) {
+            return {waveform: [], look: lane.look || root.look, columns: lane.columns,
+                    columnMs: lane.columnMs || 0, startMs: lane.startMs || 0};
+        }
+        return {waveform: overview,
                 look: c && c.waveformLook !== undefined && c.waveformLook !== "" ? c.waveformLook : root.look};
     }
 
@@ -907,6 +915,9 @@ SeabassDialog {
             // analysis has no overview of its own).
             waveform: root.minimapShown.waveform
             look: root.minimapShown.look
+            columns: root.minimapShown.columns || null
+            columnMs: root.minimapShown.columnMs || 0
+            columnStartMs: root.minimapShown.startMs || 0
             cues: root.minimapLane.cues || []
             durationMs: root.durationMs
             positionMs: root.controller ? root.controller.position || 0 : 0
