@@ -20,7 +20,8 @@
 #   5. no pipeline on the branch is running, pending or created (the push
 #      would cancel it), and manual jobs nobody pressed are named;
 #   6. the push itself, with the explicit refspec HEAD:refs/heads/<branch>.
-# .githooks/pre-push repeats checks 4 and 5 for any push.
+# .githooks/pre-push repeats check 5 and the trailer check for any push
+# to Invent; the author, date and count checks live only here.
 
 set -euo pipefail
 
@@ -40,7 +41,7 @@ esac
 
 # 2
 base=""
-if git ls-remote --exit-code --heads "$remote" "$branch" >/dev/null; then
+if git ls-remote --exit-code "$remote" "refs/heads/$branch" >/dev/null; then
     git fetch --quiet "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" || fail "fetch of $branch failed"
     base="$remote/$branch"
 fi
@@ -64,7 +65,7 @@ while read -r sha; do
     who="$(git log -1 --format='%an <%ae>|%cn <%ce>' "$sha")"
     [ "$who" = "Sebastian Kügler <sebas@kde.org>|Sebastian Kügler <sebas@kde.org>" ] \
         || { echo "  $sha: author/committer is $who" >&2; bad=1; }
-    git log -1 --format='%B' "$sha" | grep -qiE '^(Co-Authored-By: Claude|Claude-Session: )' \
+    git log -1 --format='%B' "$sha" | grep -qiE '^(co-authored-by:[[:space:]]*claude|claude-session:)' \
         && { echo "  $sha: carries an AI trailer" >&2; bad=1; }
     for stamp in "$(git log -1 --format='%at' "$sha")" "$(git log -1 --format='%ct' "$sha")"; do
         [ "$stamp" -le "$now" ] || { echo "  $sha: dated in the future" >&2; bad=1; }
@@ -77,14 +78,14 @@ done < <(git rev-list "$range")
 [ "$bad" = 0 ] || fail "commit checks failed (above)"
 
 # 5
-enc="$(printf '%s' "$branch" | sed 's|/|%2F|g')"
-pipes="$(curl -fsS --max-time 20 "$api/pipelines?ref=$enc&per_page=20")" || fail "could not ask Invent about pipelines"
+enc="$(jq -rn --arg r "$branch" '$r|@uri')"
+pipes="$(curl -fsS --max-time 20 "$api/pipelines?ref=$enc&per_page=100")" || fail "could not ask Invent about pipelines"
 busy="$(jq -r '[.[] | select(.status|test("^(running|pending|created|waiting_for_resource|preparing|scheduled)$")) | "\(.id) (\(.status))"] | join(", ")' <<<"$pipes")"
 [ -z "$busy" ] || fail "pipeline(s) $busy on $branch would be cancelled. Wait, or ask Sebastian."
 manual="$(jq -r '[.[] | select(.status=="manual") | .id] | join(" ")' <<<"$pipes")"
 for id in $manual; do
     jobs="$(curl -fsS --max-time 20 "$api/pipelines/$id/jobs?per_page=100&scope[]=manual" | jq -r '[.[].name] | join(", ")')"
-    echo "push-invent: note: pipeline $id has unpressed manual jobs ($jobs); a push replaces them with a new pipeline"
+    echo "push-invent: note: pipeline $id has unpressed manual jobs ($jobs); a push does not cancel them, but a job pressed there before the push would be"
 done
 
 echo "push-invent: $count commit(s) $range to $branch, all checks passed"

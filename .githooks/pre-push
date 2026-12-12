@@ -36,12 +36,13 @@ pushed="$(cat)"
 case "$remote_url" in
     *invent.kde.org*multimedia/seabass*)
         while read -r _l local_sha remote_ref _r; do
-            [ -z "$remote_ref" ] && continue
+            # Only branches start pipelines; a deletion starts none.
+            case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+            [ "$local_sha" = "$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')" ] && continue
             branch="${remote_ref#refs/heads/}"
-            case "$branch" in master|Seabass/*) ;; *) continue ;; esac
-            enc="$(printf '%s' "$branch" | sed 's|/|%2F|g')"
+            enc="$(jq -rn --arg r "$branch" '$r|@uri')"
             busy="$(curl -fsS --max-time 20 \
-                "https://invent.kde.org/api/v4/projects/multimedia%2Fseabass/pipelines?ref=$enc&per_page=20" \
+                "https://invent.kde.org/api/v4/projects/multimedia%2Fseabass/pipelines?ref=$enc&per_page=100" \
                 | jq -r '[.[] | select(.status|test("^(running|pending|created|waiting_for_resource|preparing|scheduled)$")) | .id] | join(" ")')" || {
                 echo "seabass: refusing to push to $branch: could not ask Invent which pipelines are running." >&2
                 exit 1
@@ -70,7 +71,7 @@ has_violation()
 {
     local message
     message="$(git log -1 --format='%B' "$1")"
-    printf '%s' "$message" | grep -qE '^(Co-Authored-By: Claude|Claude-Session: )' && return 0
+    printf '%s' "$message" | grep -qiE '^(co-authored-by:[[:space:]]*claude|claude-session:)' && return 0
     case "$message" in
         *"$em_dash"*) return 0 ;;
     esac
