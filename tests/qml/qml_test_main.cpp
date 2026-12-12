@@ -2010,6 +2010,121 @@ public:
         return false;
     }
 
+    // A playlist entry for `file` in export.pdb's playlist `name` alone,
+    // made through the save loop as Browse would: export.pdb then lists a
+    // track OneLibrary does not (#338). False on failure.
+    Q_INVOKABLE bool addRekordboxRow(const QString &stickRoot, const QString &name, const QString &file)
+    {
+        namespace gui = seabass::gui;
+        const QString pioneer = stickRoot + QStringLiteral("/PIONEER");
+        const QString engine = stickRoot + QStringLiteral("/Engine Library");
+        std::vector<std::shared_ptr<gui::PendingChange>> changes;
+        changes.push_back(std::make_shared<gui::AddToPlaylistChange>(pioneer, engine, name.toStdString(), file.toStdString(),
+                                                                     file, QStringList{QStringLiteral("rekordbox")}));
+        seabass::application::CancellationToken token;
+        gui::SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), nullptr, {}, engine);
+        const gui::SaveLoopResult result = gui::runSaveLoop(changes, ctx);
+        if (!result.error.isEmpty() || !result.skippedIds.isEmpty()) {
+            qWarning() << "addRekordboxRow:" << result.error << result.skippedIds;
+            return false;
+        }
+        return true;
+    }
+
+    // A second export.pdb track row for the file of `file`, and playlist
+    // `name`'s entry of it moved onto that second row, as a catalog with
+    // two rows of one file lists it (#338): the playlist names the row
+    // that is not the first. False on failure.
+    Q_INVOKABLE bool duplicateRekordboxRowInPlaylist(const QString &stickRoot, const QString &name, const QString &file)
+    {
+        namespace rb = seabass::infrastructure::rekordbox;
+        try {
+            rb::PdbRowWriter rows((stickRoot + QStringLiteral("/PIONEER/rekordbox/export.pdb")).toStdString());
+            // The file as export.pdb spells it, from the stick's root.
+            const std::string path = file.startsWith(stickRoot) ? file.mid(stickRoot.size()).toStdString()
+                                                                : file.toStdString();
+            uint32_t first = 0;
+            for (const auto &row : rows.trackPathRows()) {
+                if (row.filePath == path) {
+                    first = row.id;
+                    break;
+                }
+            }
+            uint32_t playlist = 0;
+            for (const auto &node : rows.playlistTree()) {
+                if (!node.isFolder && node.name == name.toStdString()) {
+                    playlist = node.id;
+                }
+            }
+            const size_t dot = path.rfind('.');
+            if (first == 0 || playlist == 0 || dot == std::string::npos || dot < 2) {
+                qWarning() << "duplicateRekordboxRowInPlaylist: no row" << first << "or playlist" << playlist << "for" << file;
+                return false;
+            }
+            // Another spelling of the same length, as addTrack() refuses
+            // a path a row names already; the path is then set back.
+            rb::PdbRowWriter::NewTrack track;
+            track.pathOnStick = path;
+            track.pathOnStick[dot - 1] = path[dot - 1] == 'Z' ? 'Y' : 'Z';
+            track.title = "Second row";
+            track.date = "2026-12-12";
+            const uint32_t second = rows.addTrack(track);
+            std::string refusal;
+            if (!rows.setTrackFilePath(second, path.substr(path.rfind('/') + 1), path, &refusal)) {
+                qWarning() << "duplicateRekordboxRowInPlaylist:" << QString::fromStdString(refusal);
+                return false;
+            }
+            if (!rows.repointPlaylistEntry(playlist, first, second)) {
+                qWarning() << "duplicateRekordboxRowInPlaylist: no entry to repoint";
+                return false;
+            }
+            return rows.commit();
+        } catch (const std::exception &e) {
+            qWarning() << "duplicateRekordboxRowInPlaylist:" << e.what();
+        }
+        return false;
+    }
+
+    // A OneLibrary row of its own for a file export.pdb has no row for:
+    // a copy of the row of `file` under the stored path `path`
+    // ("/Contents/..."), put first in OneLibrary's playlist `name`, as
+    // rekordbox left a fresh copy of a track whose export.pdb row it
+    // deleted (#338). The new row's content id, or empty on failure.
+    Q_INVOKABLE QString addOneLibraryOnlyRow(const QString &stickRoot, const QString &name, const QString &file,
+                                             const QString &path)
+    {
+        namespace ol = seabass::infrastructure::onelibrary;
+        try {
+            const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
+            const std::vector<int64_t> rows = ol::OneLibraryCueWriter(pioneer).contentIdsForFile(file.toStdString());
+            if (rows.empty()) {
+                return {};
+            }
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor(pioneer);
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            const std::string copy = seabass::testing::copyOneLibraryRow(conn, std::to_string(rows.front()));
+            ol::SqlCipherStatement setPath(conn, "UPDATE content SET path = ? WHERE content_id = ?");
+            setPath.bindText(1, path.toStdString());
+            setPath.bindInt64(2, std::stoll(copy));
+            setPath.step();
+            ol::SqlCipherStatement list(conn, "SELECT playlist_id FROM playlist WHERE name = ?");
+            list.bindText(1, name.toStdString());
+            if (!list.step()) {
+                return {};
+            }
+            const std::string playlist = std::to_string(list.columnInt64(0));
+            conn.exec("UPDATE playlist_content SET sequenceNo = sequenceNo + 1 WHERE playlist_id = " + playlist);
+            conn.exec("INSERT INTO playlist_content (content_id, playlist_id, sequenceNo) VALUES (" + copy + ", " + playlist
+                      + ", 1)");
+            return QString::fromStdString(copy);
+        } catch (const std::exception &e) {
+            qWarning() << "addOneLibraryOnlyRow:" << e.what();
+        }
+        return {};
+    }
+
     // `count` of the Engine library's own tracks (by id) put into its
     // playlist `name` on a stick copy, the playlist made first when it is
     // missing; written straight to the file. How many went in.

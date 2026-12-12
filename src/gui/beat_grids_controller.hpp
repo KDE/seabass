@@ -76,6 +76,7 @@ public:
         StateRole,
         StateToneRole,
         StateTipRole,
+        ConflictRole,
     };
 
     struct Row
@@ -90,6 +91,10 @@ public:
         // In the Engine library, as one row for one rekordbox track: only
         // such a track can be ticked.
         bool matched = false;
+        // Only one of export.pdb and OneLibrary lists this track in the
+        // shown playlist, or only OneLibrary has it: which track the
+        // players play there is not known, so it cannot be ticked (#338).
+        bool conflict = false;
         // Below: refreshed by the controller from its ticks and states.
         bool ticked = false;
         bool pending = false;
@@ -180,13 +185,24 @@ struct BeatGridLibrary
         std::vector<domain::CuePoint> engineCues;
         // Into plan.items, -1 for a track with no Engine row of its own.
         int item = -1;
+        // Only OneLibrary has a row for this file (deleted from export.pdb
+        // or never written there): its id is "onelibrary:" and OneLibrary's
+        // content id, and it is in conflict wherever it is listed (#338).
+        bool conflict = false;
+        // The playlists only one of export.pdb and OneLibrary lists this
+        // track in. Its row there is in conflict and is not copied: which
+        // track the players play in that playlist is not known (#338).
+        std::set<std::string> conflictIn;
     };
-    // rekordbox's tracks in the catalog's order: "All tracks".
+    // rekordbox's tracks in the catalog's order: "All tracks", then the
+    // tracks only OneLibrary has, which are shown in their playlists only.
     std::vector<Track> tracks;
     std::map<std::string, std::size_t> trackIndex;
     application::BeatGridCopyPlan plan;
     // Each playlist (its full path, "Folder/List") with its tracks' ids in
-    // the playlist's order, by name.
+    // the playlist's order, by name. On a stick with OneLibrary, its
+    // playlists and their order, as the players read them, then what only
+    // export.pdb lists in each (#338).
     std::map<std::string, std::vector<std::string>> playlists;
     QVariantMap playlistThumbnails;
     std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> anlzIndex;
@@ -670,8 +686,12 @@ private:
     void setLoadProgress(int current, int total);
     void setPreviewProgress(int current, int total);
     // The rekordbox ids of a playlist ("" for every track) that can be ticked.
-    std::vector<std::string> tickableIn(const QString &name) const;
+    // With conflicts, the rows that cannot be ticked but can be unticked.
+    std::vector<std::string> tickableIn(const QString &name, bool withConflicts = false) const;
+    bool conflictIn(const std::string &id, const QString &playlist) const;
     const std::vector<std::string> *playlistIds(const QString &name) const;
+    // A track's row is in conflict in this playlist (empty: All tracks).
+    static bool inConflict(const BeatGridLibrary::Track &track, const QString &playlist);
     void describe(BeatGridTrackListModel::Row &row) const;
     bool canStageAnything() const;
     void stageEngineAnalysisChanges(bool restore);

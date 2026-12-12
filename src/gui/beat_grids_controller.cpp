@@ -16,10 +16,13 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 #include <utility>
 
+#include "application/path_key.hpp"
 #include "application/phased_progress.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/sync_libraries.hpp"
 #include "gui/beat_grid_display.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
@@ -48,6 +51,7 @@
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/rekordbox_analysis_source.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
@@ -117,6 +121,8 @@ QVariant BeatGridTrackListModel::data(const QModelIndex &index, int role) const
         return stateOf(row).tone;
     case StateTipRole:
         return stateOf(row).tip;
+    case ConflictRole:
+        return row.conflict;
     default:
         return {};
     }
@@ -146,6 +152,7 @@ QHash<int, QByteArray> BeatGridTrackListModel::roleNames() const
         {StateRole, "state"},
         {StateToneRole, "stateTone"},
         {StateTipRole, "stateTip"},
+        {ConflictRole, "conflict"},
     };
 }
 
@@ -162,6 +169,9 @@ void BeatGridTrackListModel::setRows(std::vector<Row> rows)
 
 BeatGridTrackListModel::State BeatGridTrackListModel::stateOf(const Row &row)
 {
+    if (row.conflict) {
+        return {QStringLiteral("Lists differ"), QStringLiteral("warn"), row.note};
+    }
     if (!row.matched) {
         return {QStringLiteral("Not in Engine"), QStringLiteral("muted"), row.note};
     }
@@ -337,6 +347,12 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
         };
         addUnits(cache.plannedUnits("rekordbox", rekordbox, LibraryCatalogCache::Detail::Full, cancel));
         addUnits(cache.plannedUnits("engine", engine, LibraryCatalogCache::Detail::Full, cancel));
+        // The players read their playlists from OneLibrary where the stick
+        // has one, so the page shows them from there too (#338).
+        const bool oneLibrary = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(rekordbox);
+        if (oneLibrary) {
+            addUnits(cache.plannedUnits("onelibrary", rekordbox, LibraryCatalogCache::Detail::Tracks, cancel));
+        }
         application::PhasedProgress progress(*reporter, "Reading the libraries", planned.value_or(0));
 
         // Full, as Sync Cue Points reads them: matching refuses to pair
@@ -348,6 +364,9 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
         engineTracks.erase(std::remove_if(engineTracks.begin(), engineTracks.end(),
                                           [](const domain::Track &t) { return !t.streamingSource.empty(); }),
                            engineTracks.end());
+        const std::vector<domain::Track> oneLibraryTracks =
+            oneLibrary ? cache.tracksFor("onelibrary", rekordbox, LibraryCatalogCache::Detail::Tracks, progress, cancel)
+                       : std::vector<domain::Track>();
         out->plan = application::planBeatGridCopy(rekordboxTracks, engineTracks, stickRoot,
                                                   &application::SyncLibraries::stickFiles());
         if (cancel.cancelled()) {
@@ -378,6 +397,53 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
             }
             engineById[t.sourceId] = &t;
         }
+        // A file's playlists in each catalog, by its path on the stick.
+        // Where only one catalog lists a file in a playlist, that row is in
+        // conflict there.
+        const auto keyOf = [&stickRoot](const std::string &file) {
+            const std::string relative = file.empty() ? std::string() : application::stickRelativePathOf(file, stickRoot);
+            return relative.empty() ? std::string() : application::normalizedPathKey(relative);
+        };
+        std::map<std::string, std::set<std::string>> conflictsOf;
+        if (oneLibrary) {
+            std::map<std::string, std::set<std::string>> pdbListsOf;
+            std::map<std::string, std::set<std::string>> oneLibraryListsOf;
+            for (const domain::Track &t : rekordboxTracks) {
+                const std::string key = keyOf(t.filePath);
+                if (key.empty()) {
+                    continue; // no path on the stick to compare by
+                }
+                auto &names = pdbListsOf[key];
+                for (const auto &membership : t.playlists) {
+                    names.insert(membership.name);
+                }
+            }
+            for (const domain::Track &t : oneLibraryTracks) {
+                const std::string key = keyOf(t.filePath);
+                if (key.empty()) {
+                    continue;
+                }
+                auto &names = oneLibraryListsOf[key];
+                for (const auto &membership : t.playlists) {
+                    names.insert(membership.name);
+                }
+            }
+            const std::set<std::string> none;
+            for (const domain::Track &t : rekordboxTracks) {
+                const std::string key = keyOf(t.filePath);
+                if (key.empty()) {
+                    continue;
+                }
+                const auto listed = oneLibraryListsOf.find(key);
+                const std::set<std::string> &inOneLibrary = listed == oneLibraryListsOf.end() ? none : listed->second;
+                std::set<std::string> apart;
+                std::set_symmetric_difference(pdbListsOf[key].begin(), pdbListsOf[key].end(), inOneLibrary.begin(),
+                                              inOneLibrary.end(), std::inserter(apart, apart.end()));
+                if (!apart.empty()) {
+                    conflictsOf[t.sourceId] = std::move(apart);
+                }
+            }
+        }
         std::map<std::string, std::vector<std::pair<int, std::string>>> members;
         out->tracks.reserve(rekordboxTracks.size());
         for (const domain::Track &t : rekordboxTracks) {
@@ -391,6 +457,9 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
             track.filePath = t.filePath;
             track.durationMs = t.durationSeconds > 0.0 ? t.durationSeconds * 1000.0 : 0.0;
             track.cues = t.cues;
+            if (const auto apart = conflictsOf.find(t.sourceId); apart != conflictsOf.end()) {
+                track.conflictIn = std::move(apart->second);
+            }
             if (const auto item = itemOf.find(t.sourceId); item != itemOf.end()) {
                 track.item = item->second;
                 const std::string &engineTrackId = out->plan.items[static_cast<size_t>(item->second)].engineTrackId;
@@ -408,6 +477,78 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
                 members[membership.name].emplace_back(membership.position, t.sourceId);
             }
             out->tracks.push_back(std::move(track));
+        }
+        if (oneLibrary) {
+            // OneLibrary's playlists in its order, each entry as export.pdb's
+            // row of the same file, or as OneLibrary's own row where
+            // export.pdb has none (deleted or never written).
+            // A file can have several export.pdb rows: an entry maps to the
+            // one that is in the same playlist, so the file is listed once.
+            std::map<std::string, std::vector<const domain::Track *>> pdbRowsOf;
+            for (const domain::Track &t : rekordboxTracks) {
+                if (const std::string key = keyOf(t.filePath); !key.empty()) {
+                    pdbRowsOf[key].push_back(&t);
+                }
+            }
+            const auto pdbRowIn = [](const std::vector<const domain::Track *> &rows, const std::string &playlist) {
+                for (const domain::Track *row : rows) {
+                    for (const auto &membership : row->playlists) {
+                        if (membership.name == playlist) {
+                            return row->sourceId;
+                        }
+                    }
+                }
+                return rows.front()->sourceId;
+            };
+            std::map<std::string, std::vector<std::pair<int, std::string>>> listed;
+            for (const domain::Track &t : oneLibraryTracks) {
+                if (t.playlists.empty()) {
+                    continue;
+                }
+                const std::string key = keyOf(t.filePath);
+                const auto pdb = pdbRowsOf.find(key);
+                const bool inPdb = !key.empty() && pdb != pdbRowsOf.end();
+                const std::string ownId = "onelibrary:" + t.sourceId;
+                if (!inPdb) {
+                    const std::string &id = ownId;
+                    if (!out->trackIndex.contains(id)) {
+                        BeatGridLibrary::Track track;
+                        track.rekordboxId = id;
+                        track.title = t.title.empty() ? t.filename : t.title;
+                        track.artist = t.artist;
+                        track.bpm = t.bpm;
+                        track.key = t.key;
+                        track.artworkUrl = toLocalFileUrl(t.artworkPath);
+                        track.filePath = t.filePath;
+                        track.durationMs = t.durationSeconds > 0.0 ? t.durationSeconds * 1000.0 : 0.0;
+                        track.conflict = true;
+                        out->trackIndex[id] = out->tracks.size();
+                        out->tracks.push_back(std::move(track));
+                    }
+                }
+                for (const auto &membership : t.playlists) {
+                    listed[membership.name].emplace_back(membership.position,
+                                                         inPdb ? pdbRowIn(pdb->second, membership.name) : ownId);
+                }
+            }
+            // Then, after them, what only export.pdb lists in each.
+            for (auto &[name, entries] : members) {
+                std::stable_sort(entries.begin(), entries.end(),
+                                 [](const auto &a, const auto &b) { return a.first < b.first; });
+                auto &into = listed[name];
+                std::set<std::string> there;
+                int last = 0;
+                for (const auto &[position, id] : into) {
+                    there.insert(id);
+                    last = std::max(last, position);
+                }
+                for (const auto &[position, id] : entries) {
+                    if (!there.contains(id)) {
+                        into.emplace_back(++last, id);
+                    }
+                }
+            }
+            members = std::move(listed);
         }
         // A playlist's tracks in its own order, and its small cover from
         // the first four distinct covers in that order, as Browse makes it.
@@ -1622,6 +1763,17 @@ void BeatGridsController::adoptLibrary(std::shared_ptr<BeatGridLibrary> library)
     schedulePreview();
 }
 
+bool BeatGridsController::conflictIn(const std::string &id, const QString &playlist) const
+{
+    const auto at = m_library ? m_library->trackIndex.find(id) : std::map<std::string, size_t>::const_iterator();
+    return m_library && at != m_library->trackIndex.end() && inConflict(m_library->tracks[at->second], playlist);
+}
+
+bool BeatGridsController::inConflict(const BeatGridLibrary::Track &track, const QString &playlist)
+{
+    return track.conflict || (!playlist.isEmpty() && track.conflictIn.contains(playlist.toStdString()));
+}
+
 const std::vector<std::string> *BeatGridsController::playlistIds(const QString &name) const
 {
     if (!m_library || name.isEmpty()) {
@@ -1631,7 +1783,7 @@ const std::vector<std::string> *BeatGridsController::playlistIds(const QString &
     return it == m_library->playlists.end() ? nullptr : &it->second;
 }
 
-std::vector<std::string> BeatGridsController::tickableIn(const QString &name) const
+std::vector<std::string> BeatGridsController::tickableIn(const QString &name, bool withConflicts) const
 {
     std::vector<std::string> out;
     if (!m_library || m_library->engineTooOld) {
@@ -1649,7 +1801,8 @@ std::vector<std::string> BeatGridsController::tickableIn(const QString &name) co
         std::set<std::string> seen;
         for (const std::string &id : *ids) {
             const auto at = m_library->trackIndex.find(id);
-            if (at != m_library->trackIndex.end() && m_library->tracks[at->second].item >= 0 && seen.insert(id).second) {
+            if (at != m_library->trackIndex.end() && m_library->tracks[at->second].item >= 0
+                && (withConflicts || !inConflict(m_library->tracks[at->second], name)) && seen.insert(id).second) {
                 out.push_back(id);
             }
         }
@@ -1671,6 +1824,7 @@ void BeatGridsController::rebuildRows()
             row.artworkUrl = track.artworkUrl;
             row.fallbackArtworkUrl = track.fallbackArtworkUrl;
             row.matched = track.item >= 0;
+            row.conflict = inConflict(track, m_shownPlaylist);
             describe(row);
             rows.push_back(std::move(row));
         };
@@ -1684,13 +1838,16 @@ void BeatGridsController::rebuildRows()
         } else {
             rows.reserve(m_library->tracks.size());
             for (const auto &track : m_library->tracks) {
-                add(track);
+                // A track only OneLibrary has is shown in its playlists.
+                if (!track.conflict) {
+                    add(track);
+                }
             }
         }
     }
     int notInEngine = 0;
     for (const auto &row : rows) {
-        notInEngine += row.matched ? 0 : 1;
+        notInEngine += row.matched || row.conflict ? 0 : 1;
     }
     m_tracks.setRows(std::move(rows));
     if (notInEngine != m_notInEngineShown) {
@@ -1711,6 +1868,12 @@ void BeatGridsController::describe(BeatGridTrackListModel::Row &row) const
     row.waveformTip.clear();
     row.note.clear();
     row.noteTone.clear();
+    if (row.conflict) {
+        row.note = QStringLiteral("rekordbox's two lists on this stick do not agree on this track. Export the "
+                                  "playlist from rekordbox again, then copy.");
+        row.noteTone = QStringLiteral("warn");
+        return;
+    }
     if (!row.matched) {
         row.note = QStringLiteral("Not in the Engine library yet: sync the libraries first");
         row.noteTone = QStringLiteral("muted");
@@ -1859,9 +2022,12 @@ void BeatGridsController::setTicked(const QString &rekordboxId, bool ticked)
         return;
     }
     const auto at = m_library->trackIndex.find(rekordboxId.toStdString());
-    if (at == m_library->trackIndex.end() || m_library->tracks[at->second].item < 0 || m_library->engineTooOld) {
+    if (at == m_library->trackIndex.end() || m_library->tracks[at->second].item < 0 || m_library->engineTooOld
+        || (ticked && inConflict(m_library->tracks[at->second], m_shownPlaylist))) {
         return;
     }
+    // Unticking stays open on a conflict row: the tick may have been made in
+    // a playlist where the lists agree, and would otherwise be stuck.
     if (ticked == m_ticked.contains(rekordboxId)) {
         return;
     }
@@ -1879,7 +2045,9 @@ void BeatGridsController::setPlaylistTicked(const QString &name, bool ticked)
         return;
     }
     bool moved = false;
-    for (const std::string &id : tickableIn(name)) {
+    // Unticking also clears a conflict row, which cannot be ticked, so the
+    // box and the rows never disagree.
+    for (const std::string &id : tickableIn(name, !ticked)) {
         const QString qid = QString::fromStdString(id);
         if (ticked && !m_ticked.contains(qid)) {
             m_ticked.insert(qid);
@@ -1953,10 +2121,10 @@ void BeatGridsController::selectOnly(const QString &kind)
         return;
     }
     bool moved = false;
-    for (const std::string &id : tickableIn(m_shownPlaylist)) {
+    for (const std::string &id : tickableIn(m_shownPlaylist, true)) {
         const QString qid = QString::fromStdString(id);
         if (isOfKind(m_states.at(id), kind)) {
-            if (!m_ticked.contains(qid)) {
+            if (!m_ticked.contains(qid) && !conflictIn(id, m_shownPlaylist)) {
                 m_ticked.insert(qid);
                 moved = true;
             }
@@ -2009,7 +2177,9 @@ void BeatGridsController::runPreview()
         items.push_back(m_library->plan.items[static_cast<size_t>(m_library->tracks[at->second].item)]);
     };
     for (const auto &row : m_tracks.rows()) {
-        want(row.rekordboxId.toStdString());
+        if (!row.conflict) {
+            want(row.rekordboxId.toStdString());
+        }
     }
     QStringList ticked(m_ticked.begin(), m_ticked.end());
     ticked.sort();

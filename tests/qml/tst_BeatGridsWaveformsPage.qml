@@ -1057,6 +1057,137 @@ TestCase {
         compare(o.c.notInEngineText, "");
     }
 
+    // A stick whose export.pdb and OneLibrary list one playlist apart, as
+    // rekordbox left WHALESHARK2's (#338): the page shows the playlist as
+    // OneLibrary lists it, which is what the players read, then what only
+    // export.pdb lists. Every track the two list apart is a conflict in
+    // that playlist: nothing is copied from its row there, whichever list
+    // is right. Where the two agree, the same track is copied as ever.
+    function test_aPlaylistTheTwoCatalogsListApart() {
+        const stick = t73();
+        const both = stickFixture.plantPlaylist(stick, "Lists Apart", ["rekordbox", "onelibrary", "engine"], 2);
+        compare(both.length, 2);
+        // The same first two, then two more.
+        const spare = stickFixture.plantPlaylist(stick, "Spare", ["rekordbox", "onelibrary", "engine"], 4);
+        compare(spare.length, 4);
+        verify(stickFixture.addOneLibraryRow(stick, "Lists Apart", spare[2]), "only OneLibrary lists a third");
+        verify(stickFixture.addRekordboxRow(stick, "Lists Apart", spare[3]), "only export.pdb lists a fourth");
+        const fresh = stickFixture.addOneLibraryOnlyRow(stick, "Lists Apart", spare[0], "/Contents/Fresh/01 Fresh.mp3");
+        verify(fresh.length > 0, "OneLibrary lists first a file export.pdb has no row for");
+        const o = openOn(stick);
+        waitSettled(o.c);
+        o.c.shownPlaylist = "Lists Apart";
+        waitSettled(o.c);
+        const rows = [];
+        for (let i = 0; i < o.c.tracks.count; ++i) {
+            rows.push(o.c.tracks.get(i));
+        }
+        compare(rows.length, 5, "OneLibrary's four in its order, then export.pdb's own: "
+                + JSON.stringify(rows.map(r => [r.rekordboxId, r.title])));
+        compare(o.c.playlistTrackCounts["Lists Apart"], 5);
+        compare(rows[0].rekordboxId, "onelibrary:" + fresh, "the fresh copy is OneLibrary's row");
+        for (const i of [1, 2]) {
+            compare(rows[i].conflict, false, "row " + i + " is listed by both");
+            compare(rows[i].matched, true);
+        }
+        for (const i of [0, 3, 4]) {
+            const r = rows[i];
+            compare(r.conflict, true, "row " + i + " is listed by one catalog only");
+            compare(r.state, "Lists differ");
+            compare(r.stateTone, "warn");
+            compare(r.note, "rekordbox's two lists on this stick do not agree on this track. Export the playlist "
+                    + "from rekordbox again, then copy.");
+            compare(r.stateTip, r.note);
+            // Row 0 has no Engine match, which refuses it as well; the
+            // other two are matched, so the conflict alone refuses them.
+            if (i !== 0) {
+                compare(r.matched, true, "row " + i);
+            }
+            o.c.setTicked(r.rekordboxId, true);
+        }
+        compare(rows[0].matched, false, "export.pdb has no row of the fresh copy");
+        compare(rows[3].matched, true);
+        compare(rows[4].matched, true);
+        compare(o.c.tickedCount, 0, "no conflict is ticked");
+        compare(o.c.notInEngineShown, 0, "a conflict is not said to be missing from Engine");
+        clickPlaylistBox(o.page, "Lists Apart");
+        compare(o.c.tickedCount, 2, "the box ticks the two both list");
+        for (const i of [1, 2]) {
+            compare(row(o.c, rows[i].rekordboxId).ticked, true);
+        }
+        // In Spare both list the same four: no conflict, and the box
+        // ticks all four.
+        o.c.shownPlaylist = "Spare";
+        waitSettled(o.c);
+        compare(o.c.tracks.count, 4);
+        for (let i = 0; i < o.c.tracks.count; ++i) {
+            compare(o.c.tracks.get(i).conflict, false, "Spare row " + i);
+        }
+        o.c.setPlaylistTicked("Spare", true);
+        compare(o.c.tickedCount, 4, "the box ticks all of Spare");
+        // Back in Lists Apart, the two conflict rows Spare ticked show a
+        // box that can untick them, and once unticked one that is off.
+        o.c.shownPlaylist = "Lists Apart";
+        waitSettled(o.c);
+        const ticked3 = rows[3].rekordboxId;
+        const ticked4 = rows[4].rekordboxId;
+        compare(row(o.c, ticked3).conflict, true);
+        compare(row(o.c, ticked3).ticked, true, "ticked in Spare");
+        const box3 = findChild(delegateInView(o.page, ticked3), "selectCheckBox");
+        compare(box3.enabled, true, "a ticked conflict row's box can untick it");
+        clickOn(box3);
+        compare(row(o.c, ticked3).ticked, false, "a conflict row can be unticked");
+        compare(o.c.tickedCount, 3);
+        o.c.setTicked(ticked3, true);
+        compare(row(o.c, ticked3).ticked, false, "and not ticked again");
+        compare(o.c.tickedCount, 3);
+        compare(findChild(delegateInView(o.page, ticked3), "selectCheckBox").enabled, false,
+                "an unticked conflict row's box is off");
+        compare(findChild(delegateInView(o.page, rows[1].rekordboxId), "selectCheckBox").enabled, true,
+                "a row both list keeps its box");
+        // Unticking the playlist's box clears its conflict rows too, so the
+        // box never reads Unchecked beside a ticked row.
+        compare(row(o.c, ticked4).ticked, true);
+        o.c.setPlaylistTicked("Lists Apart", false);
+        compare(row(o.c, ticked4).ticked, false);
+        compare(o.c.tickedCount, 0);
+        compare(o.c.playlistCheckState("Lists Apart"), Qt.Unchecked);
+        o.c.setPlaylistTicked("Spare", true);
+        compare(o.c.tickedCount, 4);
+        // All tracks shows export.pdb's tracks, none in conflict: the
+        // fresh copy is shown in its playlist only.
+        o.c.shownPlaylist = "";
+        waitSettled(o.c);
+        for (let i = 0; i < o.c.tracks.count; ++i) {
+            const r = o.c.tracks.get(i);
+            compare(r.conflict, false, "All tracks row " + r.title);
+            verify(r.rekordboxId !== "onelibrary:" + fresh, "the fresh copy is not in All tracks");
+        }
+    }
+
+    // export.pdb with two track rows of one file, the playlist naming the
+    // second: OneLibrary's entry of the file maps to that row, so the
+    // playlist lists the file once, in no conflict (#338).
+    function test_aFileWithTwoRekordboxRowsIsListedOnce() {
+        const stick = t73();
+        const files = stickFixture.plantPlaylist(stick, "Twice", ["rekordbox", "onelibrary", "engine"], 2);
+        compare(files.length, 2);
+        verify(stickFixture.duplicateRekordboxRowInPlaylist(stick, "Twice", files[0]), "a second row for the first file");
+        const o = openOn(stick);
+        waitSettled(o.c);
+        o.c.shownPlaylist = "Twice";
+        waitSettled(o.c);
+        const titles = [];
+        for (let i = 0; i < o.c.tracks.count; ++i) {
+            titles.push([o.c.tracks.get(i).rekordboxId, o.c.tracks.get(i).title, o.c.tracks.get(i).conflict]);
+        }
+        compare(o.c.tracks.count, 2, "each file once: " + JSON.stringify(titles));
+        compare(o.c.playlistTrackCounts["Twice"], 2);
+        for (let i = 0; i < o.c.tracks.count; ++i) {
+            compare(o.c.tracks.get(i).conflict, false, "row " + i);
+        }
+    }
+
     // What is staged holds no copy of rekordbox's analysis: the save reads
     // it again, and a track whose analysis changed in rekordbox since the
     // preview is skipped, saying so, never written with what the page did

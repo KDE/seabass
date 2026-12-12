@@ -766,10 +766,14 @@ Page {
                 artist: trackRow.model.artist
                 artworkUrl: trackRow.model.artworkUrl.length > 0 ? trackRow.model.artworkUrl
                                                                  : trackRow.model.fallbackArtworkUrl
-                selectable: trackRow.matched && root.ticksEnabled
+                readonly property bool conflict: trackRow.model.conflict
+                // A conflict row cannot be ticked, but one ticked where the
+                // lists agree can be unticked.
+                selectable: trackRow.matched && root.ticksEnabled && (!trackRow.conflict || trackRow.model.ticked)
                 reserveSelectionSpace: true
                 selected: trackRow.model.ticked
-                selectTooltip: trackRow.matched ? "Copy this track's beat grid and waveform"
+                selectTooltip: trackRow.conflict ? "rekordbox export and OneLibrary disagree about this track in this playlist"
+                    : trackRow.matched ? "Copy this track's beat grid and waveform"
                     : "Not in the Engine library yet: sync the libraries first"
                 onSelectionToggled: selected => root.controller.setTicked(trackRow.rekordboxId, selected)
 
