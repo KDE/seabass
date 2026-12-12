@@ -4597,7 +4597,9 @@ public:
     {
         // As with a screen reader running. Without it Qt makes no
         // interface for an item that never asked for one, and the test
-        // would fail on that instead of on the box.
+        // would fail on that instead of on the box. setActive is Qt's
+        // internal API: it only tells the items alive now that a reader
+        // came; isActive() and every event gated on it stay as they were.
         QAccessible::setActive(true);
         QAccessibleInterface *iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
         QAccessibleActionInterface *actions = iface ? iface->actionInterface() : nullptr;
