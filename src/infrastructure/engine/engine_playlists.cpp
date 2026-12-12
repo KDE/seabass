@@ -1556,6 +1556,31 @@ std::string engineRenameRefusal(const std::string &engineLibraryPath, const std:
         return {};
     }
     const std::int64_t subject = tree.at(fromPath).front();
+    // A move, as renameEnginePlaylist takes it: the new parent path must
+    // spell exactly one playlist, and not the playlist itself or one in it.
+    // Said now rather than thrown while writing, after the other libraries
+    // were written.
+    const std::int64_t oldParent = tree.rows.at(subject).parent;
+    const auto oldParentSpelled = tree.spelled.find(oldParent);
+    const std::string inPlace = oldParent == 0 ? toParts.back()
+                                : oldParentSpelled == tree.spelled.end()
+                                    ? std::string()
+                                    : oldParentSpelled->second + "/" + toParts.back();
+    if (fromPath != toPath && toPath != inPlace && toParts.size() > 1) {
+        const std::string newParentPath = joinPlaylistPath(toParts, toParts.size() - 1);
+        const auto parents = tree.at(newParentPath);
+        if (parents.empty()) {
+            return "has no playlist or folder \"" + newParentPath + "\" to move it into; create that folder first, "
+                   "or rename it without the '/'";
+        }
+        if (parents.size() > 1) {
+            return "has more than one playlist or folder spelled \"" + newParentPath
+                   + "\", so it cannot tell which to move it into; rename one of them first";
+        }
+        if (tree.within(parents.front(), subject)) {
+            return "has no way to move a playlist into itself (\"" + toPath + "\"); choose a parent outside it";
+        }
+    }
     // The same walk renameEnginePlaylist makes: each child's new spelling
     // may not already belong to a playlist outside the renamed one.
     for (const auto &[id, spelled] : tree.spelled) {

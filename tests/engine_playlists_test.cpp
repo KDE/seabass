@@ -451,6 +451,20 @@ int main(int argc, char **argv)
     assert(throws([&] { renameEnginePlaylist(library, "Playlist 404", "Playlist 405"); }, "no source"));
     assert(throws([&] { renameEnginePlaylist(library, "New Folder/New List", "Elsewhere"); }, "ambiguous source"));
     assert(throws([&] { renameEnginePlaylist(library, "Playlist 001", "Ghost/Child"); }, "target spelled by a title"));
+    // The check a caller makes before writing anything says what the move
+    // would throw on while writing: a new parent that is missing, or the
+    // playlist itself. A good move and a rename in place say nothing.
+    {
+        const std::string missing = engineRenameRefusal(library, "Playlist 001", "No Such/Playlist 001");
+        assert(missing.find("no playlist or folder \"No Such\"") != std::string::npos && "a missing new parent is said");
+        assert(missing.find("create that folder first") != std::string::npos && "and what to do next");
+        const std::string itself = engineRenameRefusal(library, "New Folder", "New Folder/Second List/Folder");
+        assert(itself.find("into itself") != std::string::npos && "a move into itself is said");
+        assert(engineRenameRefusal(library, "Playlist 001", "New Folder/New List/X").find("more than one") != std::string::npos
+               && "a parent spelled by two playlists");
+        assert(engineRenameRefusal(library, "Playlist 001", "New Folder/Moved 001").empty() && "a good move");
+        assert(engineRenameRefusal(library, "Playlist 001", "Playlist 001 renamed").empty() && "a rename in place");
+    }
     // Renaming "New Folder" to "Ghost" would respell its "Child"-less
     // children only, so make one that collides: "Ghost/Child" is taken.
     createEnginePlaylist(library, "New Folder/Child");
