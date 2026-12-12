@@ -5,6 +5,7 @@
 #include "stick_statistics_controller.hpp"
 
 #include "gui/stick_path.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/future_result.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
@@ -358,7 +359,7 @@ StickStatisticsScanResult runScanTask(QString stickLabel, QString rekordboxPath,
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }

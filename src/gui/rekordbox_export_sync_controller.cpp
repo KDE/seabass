@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/rekordbox_export_sync_controller.hpp"
+#include "gui/unsupported_schema.hpp"
 
 #include "domain/unread_cues.hpp"
 #include "gui/unread_cues_text.hpp"
@@ -558,7 +559,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromUtf8(e.what());
+        result.errorMessage = userFacingReadError(QString::fromUtf8(e.what()));
     }
     return result;
 }

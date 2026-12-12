@@ -5,6 +5,7 @@
 #include "metadata_backup_controller.hpp"
 
 #include "gui/stick_path.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/sleep_inhibitor.hpp"
@@ -227,7 +228,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromUtf8(e.what());
+        result.errorMessage = userFacingReadError(QString::fromUtf8(e.what()));
     }
     return result;
 }
@@ -303,7 +304,7 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
         result.succeeded = true;
         result.summary.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromUtf8(e.what());
+        result.errorMessage = userFacingReadError(QString::fromUtf8(e.what()));
     }
     progress.finish();
     if (total > 0) {
@@ -581,7 +582,7 @@ MetadataStore *MetadataBackupController::store()
         try {
             m_store = std::make_unique<MetadataStore>();
         } catch (const std::exception &e) {
-            setErrorMessage(QString::fromUtf8(e.what()));
+            setErrorMessage(userFacingReadError(QString::fromUtf8(e.what())));
             return nullptr;
         }
     }
@@ -606,7 +607,7 @@ void MetadataBackupController::refresh()
         // page went on insisting three tracks were staged.
         emit selectionChanged();
     } catch (const std::exception &e) {
-        setErrorMessage(QString::fromUtf8(e.what()));
+        setErrorMessage(userFacingReadError(QString::fromUtf8(e.what())));
     }
 }
 
@@ -1185,9 +1186,9 @@ bool MetadataBackupController::applyStagedDeletions()
     try {
         removed = db->removeTracks(std::vector<std::int64_t>(ids.begin(), ids.end()));
     } catch (const std::exception &e) {
-        setErrorMessage(QString::fromUtf8(e.what()));
+        setErrorMessage(userFacingReadError(QString::fromUtf8(e.what())));
         emit selectionChanged();
-        emit actionFeedback(QStringLiteral("Nothing was deleted: %1").arg(QString::fromUtf8(e.what())), true);
+        emit actionFeedback(QStringLiteral("Nothing was deleted: %1").arg(userFacingReadError(QString::fromUtf8(e.what()))), true);
         return false;
     }
     // The rows they referred to are gone, so the marks go with them.
@@ -1240,7 +1241,7 @@ void MetadataBackupController::loadMore()
         m_browseModel.append(db->browse(m_search.toStdString(), PageSize, m_browseModel.rowCount()));
         emit storeChanged();
     } catch (const std::exception &e) {
-        setErrorMessage(QString::fromUtf8(e.what()));
+        setErrorMessage(userFacingReadError(QString::fromUtf8(e.what())));
     }
 }
 

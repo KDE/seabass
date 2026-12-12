@@ -4,6 +4,7 @@
 
 #include "stick_performance_controller.hpp"
 #include "gui/sleep_inhibitor.hpp"
+#include "gui/unsupported_schema.hpp"
 
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -639,12 +640,12 @@ StickPerformanceResult runMeasureTask(QString stickLabel, QString rekordboxPath,
             // Not fatal to the measurement, but not silent either: with
             // no record there is no trend and no backup time estimate.
             result.trend = unavailableTrend(QStringLiteral("The measurement could not be recorded on this computer: %1")
-                                                .arg(QString::fromStdString(e.what())));
+                                                .arg(userFacingReadError(QString::fromStdString(e.what()))));
         }
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }
@@ -772,13 +773,13 @@ StickWearResult runWearTask(std::string stickRoot, std::string stickLabel, std::
                 }
             } catch (const std::exception &e) {
                 result.trend = unavailableTrend(QStringLiteral("The wear result could not be recorded on this computer: %1")
-                                                    .arg(QString::fromStdString(e.what())));
+                                                    .arg(userFacingReadError(QString::fromStdString(e.what()))));
             }
         }
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }
@@ -793,7 +794,7 @@ StickWriteResult runWriteTask(std::string stickRoot, application::CancellationTo
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }

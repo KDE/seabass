@@ -24,6 +24,7 @@
 #include "domain/clustered_cue.hpp"
 #include "domain/moved_files.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -751,7 +752,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             } catch (const application::OperationCancelled &) {
                 throw;
             } catch (const std::exception &e) {
-                result.playlistsError = e.what();
+                result.playlistsError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
             }
         }
 
@@ -773,7 +774,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             } catch (const application::OperationCancelled &) {
                 throw;
             } catch (const std::exception &e) {
-                result.cueTablesError = e.what();
+                result.cueTablesError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
             }
         }
 
@@ -1002,13 +1003,13 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             } catch (const application::OperationCancelled &) {
                 throw;
             } catch (const std::exception &e) {
-                result.movedFilesError = e.what();
+                result.movedFilesError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
             }
         }
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }

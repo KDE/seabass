@@ -15,6 +15,7 @@
 #include "application/path_key.hpp"
 #include "domain/track_matching.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/stick_path.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 
@@ -279,7 +280,7 @@ void PlaylistDiffController::scan(const QString &rekordboxPath, const QString &e
                     return result;
                 } catch (const std::exception &e) {
                     result.failures << QStringLiteral("%1: %2").arg(
-                        catalogLabel(QString::fromStdString(format)), QString::fromStdString(e.what()));
+                        catalogLabel(QString::fromStdString(format)), userFacingReadError(QString::fromStdString(e.what())));
                 }
             }
             for (auto &[format, catalog] : result.catalogs) {

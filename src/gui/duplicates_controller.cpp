@@ -5,6 +5,7 @@
 #include "duplicates_controller.hpp"
 
 #include "gui/unread_cues_text.hpp"
+#include "gui/unsupported_schema.hpp"
 
 #include "gui/stick_path.hpp"
 #include "gui/future_result.hpp"
@@ -445,7 +446,7 @@ DuplicatesTaskResult runRescanTask(QString format, QString path, std::shared_ptr
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }

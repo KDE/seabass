@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/beat_grids_controller.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/track_analysis_cache.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
@@ -446,7 +447,7 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
     } catch (const application::OperationCancelled &) {
         out->cancelled = true;
     } catch (const std::exception &e) {
-        out->error = QString::fromStdString(e.what());
+        out->error = userFacingReadError(QString::fromStdString(e.what()));
     }
     return out;
 }
@@ -546,7 +547,7 @@ QString runPreviewBatch(const PreviewInput &in, const std::function<void(Preview
             restoreNs += step.nsecsElapsed();
         } catch (const std::exception &e) {
             state.failed = true;
-            state.failure = QString::fromStdString(e.what());
+            state.failure = userFacingReadError(QString::fromStdString(e.what()));
         }
         chunk.emplace_back(item.rekordboxTrackId, std::move(state));
         if (chunk.size() >= ChunkSize) {

@@ -17,6 +17,7 @@
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_merge.hpp"
 #include "gui/stick_path.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/edit/changes/restore_backed_up_analysis_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -154,7 +155,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromUtf8(e.what());
+        result.errorMessage = userFacingReadError(QString::fromUtf8(e.what()));
     }
     return result;
 }
@@ -235,7 +236,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromUtf8(e.what());
+        result.errorMessage = userFacingReadError(QString::fromUtf8(e.what()));
     }
     return result;
 }

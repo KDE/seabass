@@ -17,6 +17,7 @@
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -133,7 +134,7 @@ std::shared_ptr<const PlaylistTracksRead> readPlaylistTracks(const QString &reko
         read->plan = domain::planPlaylistTracksDeletion(
             catalogs, [](const std::string &file) { return application::normalizedPathKey(file); }, playlist, alone);
     } catch (const std::exception &e) {
-        read->error = QString::fromUtf8(e.what());
+        read->error = userFacingReadError(QString::fromUtf8(e.what()));
     }
     return read;
 }

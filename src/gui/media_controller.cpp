@@ -26,6 +26,7 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/summarize_engine_update.hpp"
 #include "gui/async_request.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "application/stick_presence_diff.hpp"
 #include "application/use_cases/open_stick_backup.hpp"
@@ -520,7 +521,7 @@ EngineUpdateReading MediaController::readEngineUpdate(const std::string &rekordb
     } catch (const application::OperationCancelled &) {
         throw;
     } catch (const std::exception &e) {
-        reading.error = QString::fromStdString(e.what());
+        reading.error = userFacingReadError(QString::fromStdString(e.what()));
         return reading;
     }
     const application::EngineUpdateNeed need = application::summarizeEngineUpdate(

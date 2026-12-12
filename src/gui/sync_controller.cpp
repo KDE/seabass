@@ -6,6 +6,7 @@
 
 #include "domain/unread_cues.hpp"
 #include "gui/unread_cues_text.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
@@ -792,7 +793,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }

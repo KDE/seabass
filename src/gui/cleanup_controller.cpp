@@ -5,6 +5,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 
 #include "gui/unread_cues_text.hpp"
+#include "gui/unsupported_schema.hpp"
 
 #include "gui/stick_path.hpp"
 #include "gui/detached_write.hpp"
@@ -856,7 +857,7 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
         result.cancelled = true;
         result.statusMessage = QStringLiteral("Stopped. Nothing was deleted.");
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }
@@ -953,9 +954,9 @@ StaleBackupsPruneResult runPruneStaleBackupsTask(QString path, std::set<std::str
             }
         }
     } catch (const infrastructure::backup::StickBusyError &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }
@@ -1177,7 +1178,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }
@@ -1245,7 +1246,7 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }

@@ -5,6 +5,7 @@
 #include "anonymize_library_controller.hpp"
 
 #include "gui/future_result.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/main_thread_shared.hpp"
 
 #include <QtConcurrent/QtConcurrentRun>
@@ -124,7 +125,7 @@ AnonymizeLibraryTaskResult runAnonymizeTask(QString rekordboxPath, QString engin
                      .arg(outputMb, 0, 'f', 1);
         result.summaryText = lines.join("\n");
     } catch (const std::exception &e) {
-        result.errorMessage = QString::fromStdString(e.what());
+        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }
