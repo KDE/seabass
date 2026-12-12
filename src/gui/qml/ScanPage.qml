@@ -1097,6 +1097,9 @@ Page {
                                 .arg(newBpm.toFixed(2)) : "")
                 }
                 Switch {
+                    // A screen reader ticks it as a click does (see SeabassCheckBox).
+                    Accessible.onToggleAction: click()
+                    Accessible.onPressAction: click()
                     id: moveCuesSwitch
                     objectName: "moveCuesSwitch"
                     text: qsTr("Move these cue points onto the new grid")

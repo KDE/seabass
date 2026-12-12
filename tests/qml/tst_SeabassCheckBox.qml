@@ -164,6 +164,7 @@ TestCase {
         verify(!row.box.checked);
         verify(!row.included, "unticking did not reach the page");
         compare(toggledSpy.count, 2);
+        compare(clickedSpy.count, 2);
     }
 
     function test_aScreenReaderCannotTickADisabledBox() {
@@ -172,10 +173,58 @@ TestCase {
         row.box.enabled = false;
         toggledSpy.target = row.box;
         toggledSpy.clear();
-        accessibilityFixture.doAction(row.box, "toggle");
-        accessibilityFixture.doAction(row.box, "press");
+        verify(accessibilityFixture.doAction(row.box, "toggle"), "the box offers no toggle action");
+        verify(accessibilityFixture.doAction(row.box, "press"), "the box offers no press action");
         verify(!row.box.checked, "a disabled box was ticked");
         verify(!row.included);
         compare(toggledSpy.count, 0);
+    }
+
+    // The Switches and RadioButtons on the pages carry the same two
+    // handlers as SeabassCheckBox, unqualified: this is that pattern.
+    Component {
+        id: radioComponent
+        Item {
+            property alias first: firstRadio
+            property alias second: secondRadio
+            property int chosen: 0
+            width: 220
+            height: 80
+            ButtonGroup { id: radioGroup }
+            RadioButton {
+                id: firstRadio
+                Accessible.onToggleAction: click()
+                Accessible.onPressAction: click()
+                text: "First"
+                ButtonGroup.group: radioGroup
+                checked: parent.chosen === 1
+                onToggled: if (checked) parent.chosen = 1
+            }
+            RadioButton {
+                id: secondRadio
+                y: 40
+                Accessible.onToggleAction: click()
+                Accessible.onPressAction: click()
+                text: "Second"
+                ButtonGroup.group: radioGroup
+                checked: parent.chosen === 2
+                onToggled: if (checked) parent.chosen = 2
+            }
+        }
+    }
+
+    function test_aScreenReaderChoosesARadioButtonAsAClickDoes_data() {
+        return [{tag: "toggle", action: "toggle"}, {tag: "press", action: "press"}];
+    }
+    function test_aScreenReaderChoosesARadioButtonAsAClickDoes(data) {
+        var scene = createTemporaryObject(radioComponent, testCase);
+        verify(scene !== null);
+        verify(accessibilityFixture.doAction(scene.second, data.action), "no " + data.action + " action");
+        compare(scene.chosen, 2, "the choice did not reach the page");
+        verify(scene.second.checked && !scene.first.checked);
+        // Again on the chosen one: it stays chosen, as for the mouse.
+        verify(accessibilityFixture.doAction(scene.second, data.action));
+        verify(scene.second.checked, "a chosen radio button was unchosen");
+        compare(scene.chosen, 2);
     }
 }

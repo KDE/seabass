@@ -36,6 +36,9 @@ PreferencesCategory {
         Repeater {
             model: root.appSettingsController.analysisTempoRanges
             RadioButton {
+                // A screen reader ticks it as a click does (see SeabassCheckBox).
+                Accessible.onToggleAction: click()
+                Accessible.onPressAction: click()
                 required property string modelData
                 readonly property string note: tempoRange.notes[modelData] || ""
                 objectName: "analysisTempoRange_" + modelData

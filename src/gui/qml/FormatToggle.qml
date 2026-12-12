@@ -26,6 +26,9 @@ RowLayout {
     // symbol font that has these glyphs has no Latin letters of its own.
     component FormatButton: Button {
         id: btn
+        // A screen reader ticks it as a click does (see SeabassCheckBox).
+        Accessible.onToggleAction: click()
+        Accessible.onPressAction: click()
         property string glyph
         property string label
         checkable: true

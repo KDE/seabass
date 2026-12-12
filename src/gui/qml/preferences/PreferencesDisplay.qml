@@ -27,6 +27,9 @@ PreferencesCategory {
         Subtitle { text: "Theme" }
         ButtonGroup { id: themeGroup }
         RadioButton {
+            // A screen reader ticks it as a click does (see SeabassCheckBox).
+            Accessible.onToggleAction: click()
+            Accessible.onPressAction: click()
             Layout.leftMargin: root.settingIndent
             text: "Dark"
             ButtonGroup.group: themeGroup
@@ -34,6 +37,9 @@ PreferencesCategory {
             onCheckedChanged: if (checked) root.appSettingsController.useSystemTheme = false
         }
         RadioButton {
+            // A screen reader ticks it as a click does (see SeabassCheckBox).
+            Accessible.onToggleAction: click()
+            Accessible.onPressAction: click()
             Layout.leftMargin: root.settingIndent
             text: "Match System Theme"
             ButtonGroup.group: themeGroup
@@ -55,6 +61,9 @@ PreferencesCategory {
         Subtitle { text: "Musical key notation" }
         ButtonGroup { id: keyNotationGroup }
         RadioButton {
+            // A screen reader ticks it as a click does (see SeabassCheckBox).
+            Accessible.onToggleAction: click()
+            Accessible.onPressAction: click()
             Layout.leftMargin: root.settingIndent
             objectName: "keyNotationCamelot"
             text: "Camelot (e.g. 6A)"
@@ -65,6 +74,9 @@ PreferencesCategory {
             ToolTip.text: parent.keyNotationExplanation
         }
         RadioButton {
+            // A screen reader ticks it as a click does (see SeabassCheckBox).
+            Accessible.onToggleAction: click()
+            Accessible.onPressAction: click()
             Layout.leftMargin: root.settingIndent
             text: "Traditional (e.g. F♯m)"
             ButtonGroup.group: keyNotationGroup

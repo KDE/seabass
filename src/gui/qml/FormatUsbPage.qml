@@ -402,6 +402,9 @@ Page {
                     Repeater {
                         model: root.disks
                         delegate: RadioButton {
+                            // A screen reader ticks it as a click does (see SeabassCheckBox).
+                            Accessible.onToggleAction: click()
+                            Accessible.onPressAction: click()
                             id: driveRadio
                             objectName: "driveRadio"
                             required property var modelData
@@ -528,6 +531,9 @@ Page {
                     ButtonGroup { id: fsGroup }
 
                     RadioButton {
+                        // A screen reader ticks it as a click does (see SeabassCheckBox).
+                        Accessible.onToggleAction: click()
+                        Accessible.onPressAction: click()
                         id: fat32Radio
                         objectName: "fat32Radio"
                         Layout.fillWidth: true
@@ -595,6 +601,9 @@ Page {
                     }
 
                     RadioButton {
+                        // A screen reader ticks it as a click does (see SeabassCheckBox).
+                        Accessible.onToggleAction: click()
+                        Accessible.onPressAction: click()
                         id: exfatRadio
                         objectName: "exfatRadio"
                         Layout.fillWidth: true

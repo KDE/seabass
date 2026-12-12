@@ -4595,6 +4595,10 @@ public:
     // the action, so a test cannot pass on an action that never ran.
     Q_INVOKABLE bool doAction(QQuickItem *item, const QString &action)
     {
+        // As with a screen reader running. Without it Qt makes no
+        // interface for an item that never asked for one, and the test
+        // would fail on that instead of on the box.
+        QAccessible::setActive(true);
         QAccessibleInterface *iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
         QAccessibleActionInterface *actions = iface ? iface->actionInterface() : nullptr;
         const QString name = action == QStringLiteral("toggle") ? QAccessibleActionInterface::toggleAction()
