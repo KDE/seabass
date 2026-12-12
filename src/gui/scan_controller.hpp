@@ -265,7 +265,7 @@ class ScanController : public QObject
     // only which file it could not open.
     Q_PROPERTY(bool accessDenied READ accessDenied NOTIFY errorMessageChanged)
     // The last error was a library from newer player software than this
-    // Seabass reads: its database version ("3.0.3"), "" for any other
+    // Seabass reads: its database version ("3.0.4"), "" for any other
     // error. The page offers to look for a newer Seabass.
     Q_PROPERTY(QString unsupportedSchema READ unsupportedSchema NOTIFY errorMessageChanged)
     // For that error: the dialog's title, and whether the library is newer

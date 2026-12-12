@@ -22,8 +22,8 @@ private slots:
     {
         QTest::addColumn<QString>("what");
         QTest::addColumn<QString>("version");
-        QTest::newRow("bare") << "Unsupported schema: 3.0.3" << "3.0.3";
-        QTest::newRow("exception prefix") << "unsupported_database: Unsupported schema: 3.0.3" << "3.0.3";
+        QTest::newRow("bare") << "Unsupported schema: 3.0.4" << "3.0.4";
+        QTest::newRow("exception prefix") << "unsupported_database: Unsupported schema: 3.0.4" << "3.0.4";
         QTest::newRow("our prefix") << "could not read /x/Engine Library: Unsupported schema: 4.1.0 (stick)" << "4.1.0";
         QTest::newRow("lower case, no colon") << "unsupported schema 3.1" << "3.1";
     }
@@ -53,11 +53,11 @@ private slots:
 
     void theMessageIsCalmAndNamesTheVersion()
     {
-        const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.3"));
-        QVERIFY(message.contains(QStringLiteral("3.0.3")));
+        const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.4"));
+        QVERIFY(message.contains(QStringLiteral("3.0.4")));
         QVERIFY(message.contains(QStringLiteral("Nothing on the stick was changed")));
         QVERIFY(message.contains(QStringLiteral("newer Seabass")));
-        QCOMPARE(unsupportedSchemaTitle(QStringLiteral("3.0.3")), QStringLiteral("This library is newer than Seabass"));
+        QCOMPARE(unsupportedSchemaTitle(QStringLiteral("3.0.4")), QStringLiteral("This library is newer than Seabass"));
     }
 
     // libdjinterop throws the same sentence for newer, older and in-between
@@ -66,7 +66,10 @@ private slots:
     {
         QTest::addColumn<QString>("version");
         QTest::addColumn<int>("relation");
-        QTest::newRow("just above the latest") << "3.0.3" << int(SchemaRelation::Newer);
+        // 3.0.3 (Engine DJ 5.4) is read now; move this up when libdjinterop
+        // learns a newer schema, here, below and in tst_ScanPage.
+        QTest::newRow("the latest itself, read") << "3.0.3" << int(SchemaRelation::Unknown);
+        QTest::newRow("just above the latest") << "3.0.4" << int(SchemaRelation::Newer);
         QTest::newRow("a new major") << "4.0.0" << int(SchemaRelation::Newer);
         QTest::newRow("two parts, above") << "3.1" << int(SchemaRelation::Newer);
         QTest::newRow("below the oldest") << "1.5.0" << int(SchemaRelation::Older);
@@ -90,7 +93,7 @@ private slots:
         QTest::addColumn<QString>("why");
         QTest::addColumn<QString>("next");
         QTest::addColumn<QString>("title");
-        QTest::newRow("newer") << "3.0.3" << "newer player software" << "A newer Seabass may be able to read it"
+        QTest::newRow("newer") << "3.0.4" << "newer player software" << "A newer Seabass may be able to read it"
                                << "This library is newer than Seabass";
         QTest::newRow("older") << "1.5.0" << "older than this version of Seabass reads" << "Opening the stick once in Engine DJ"
                                << "This library is older than Seabass reads";
@@ -124,7 +127,7 @@ private slots:
     // Newer: where to look for a newer Seabass, from the code's own words.
     void aNewerLibraryIsToldWhereToLookForANewSeabass()
     {
-        const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.3"));
+        const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.4"));
         QVERIFY2(message.contains(QStringLiteral("Preferences, System, Updates, Check Now")), qPrintable(message));
         QVERIFY2(message.contains(seabassDownloadPage()), qPrintable(message));
         QVERIFY(seabassDownloadPage().startsWith(QStringLiteral("https://")));
@@ -144,8 +147,8 @@ private slots:
     // The one helper every screen goes through.
     void userFacingReadErrorRewritesOnlyTheSchemaRefusal()
     {
-        QCOMPARE(userFacingReadError(QStringLiteral("unsupported_database: Unsupported schema: 3.0.3")),
-                 unsupportedSchemaMessage(QStringLiteral("3.0.3")));
+        QCOMPARE(userFacingReadError(QStringLiteral("unsupported_database: Unsupported schema: 3.0.4")),
+                 unsupportedSchemaMessage(QStringLiteral("3.0.4")));
         QCOMPARE(userFacingReadError(QStringLiteral("Unsupported schema: 1.5.0")), unsupportedSchemaMessage(QStringLiteral("1.5.0")));
         QCOMPARE(userFacingReadError(QStringLiteral("database disk image is malformed")), QStringLiteral("database disk image is malformed"));
         QCOMPARE(userFacingReadError(QString()), QString());

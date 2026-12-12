@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // Sync Cue Points' scan puts a library read error on screen through
-// userFacingReadError(): libdjinterop's "Unsupported schema: 3.0.3" is said
+// userFacingReadError(): libdjinterop's "Unsupported schema: 3.0.4" is said
 // in Seabass's words, any other error keeps its own text. Through
 // SyncController, on a catalog whose read throws, the way the page sees it.
 
@@ -70,8 +70,8 @@ private slots:
 
     void anUnsupportedSchemaIsSaidInSeabasssWords()
     {
-        const QString error = analyzeFailingWith("unsupported_database: Unsupported schema: 3.0.3");
-        QCOMPARE(error, seabass::gui::unsupportedSchemaMessage(QStringLiteral("3.0.3")));
+        const QString error = analyzeFailingWith("unsupported_database: Unsupported schema: 3.0.4");
+        QCOMPARE(error, seabass::gui::unsupportedSchemaMessage(QStringLiteral("3.0.4")));
         QVERIFY(!error.contains(QStringLiteral("Unsupported schema")));
     }
 

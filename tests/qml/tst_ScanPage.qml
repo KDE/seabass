@@ -5245,15 +5245,16 @@ TestCase {
         }
     }
 
-    // A library from newer player software than Seabass reads (Engine DJ
-    // 5.4.0 writes schema 3.0.3): Seabass's own words, nothing about
+    // A library from newer player software than Seabass reads (3.0.4,
+    // just above the 3.0.3 of Engine DJ 5.4; move it up when libdjinterop
+    // learns a newer schema): Seabass's own words, nothing about
     // permissions, and a button that looks for a newer Seabass.
     function test_aLibraryNewerThanSeabassOffersAVersionCheck() {
-        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.4");
         const checker = createTemporaryObject(fakeCheckerComponent, testCase);
         const t = openFailingPage(pioneer, {updateChecker: checker});
         compare(t.dialog.title, "This library is newer than Seabass");
-        verify(t.dialog.headline.indexOf("3.0.3") >= 0, t.dialog.headline);
+        verify(t.dialog.headline.indexOf("3.0.4") >= 0, t.dialog.headline);
         verify(t.dialog.headline.indexOf("Unsupported schema") < 0, "not the reader's words");
         verify(t.dialog.headline.indexOf("\u2014") < 0 && t.dialog.headline.indexOf("--") < 0);
         compare(findChild(t.dialog, "openPrivacySettingsButton").visible, false);
@@ -5300,10 +5301,10 @@ TestCase {
     // No update checker (a build or a test without one): the dialog still
     // says everything, and offers no button that would need it.
     function test_aNewerLibraryWithoutAnUpdateCheckerStillOpens() {
-        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.4");
         const t = openFailingPage(pioneer);
         compare(t.dialog.title, "This library is newer than Seabass");
-        verify(t.dialog.headline.indexOf("3.0.3") >= 0, t.dialog.headline);
+        verify(t.dialog.headline.indexOf("3.0.4") >= 0, t.dialog.headline);
         compare(findChild(t.dialog, "checkForNewVersionButton").visible, false);
         compare(findChild(t.dialog, "getNewVersionButton").visible, false);
         compare(t.dialog.detailText, "");
@@ -5314,7 +5315,7 @@ TestCase {
     // The check found a newer Seabass: the dialog offers to get it, and
     // closing the dialog forgets the answer.
     function test_aNewSeabassFoundIsOfferedToGetAndForgottenOnClose() {
-        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.4");
         const checker = createTemporaryObject(fakeCheckerComponent, testCase, {answer: "updateAvailable"});
         const t = openFailingPage(pioneer, {updateChecker: checker});
         const get = findChild(t.dialog, "getNewVersionButton");
@@ -5330,7 +5331,7 @@ TestCase {
     // A newer Seabass the checker already knows of is offered at once,
     // without asking again.
     function test_aNewSeabassAlreadyKnownIsOfferedAtOnce() {
-        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.3");
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.4");
         const checker = createTemporaryObject(fakeCheckerComponent, testCase, {answer: "updateAvailable"});
         checker.state = "updateAvailable";
         checker.message = "Seabass 9.9 is available.";
@@ -5356,7 +5357,7 @@ TestCase {
         tryCompare(findChild(page, "trackListView"), "count", 3);
         tryCompare(controller, "busy", false);
 
-        browseFixture.failReadingUnsupportedSchema("3.0.3");
+        browseFixture.failReadingUnsupportedSchema("3.0.4");
         page.rescan();
         const dialog = findChild(page, "scanErrorDialog");
         tryCompare(dialog, "opened", true, 10000);

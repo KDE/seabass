@@ -20,7 +20,7 @@ namespace seabass::gui
 
 // The version a failed read names when libdjinterop refuses an Engine
 // library whose database version it does not read: its message is
-// "Unsupported schema: 3.0.3", sometimes behind a prefix of ours or its
+// "Unsupported schema: 3.0.4", sometimes behind a prefix of ours or its
 // own ("unsupported_database: ..."). Nothing else counts: a damaged or
 // unreadable library says other words and keeps them.
 inline std::optional<QString> unsupportedSchemaVersion(const QString &what)
