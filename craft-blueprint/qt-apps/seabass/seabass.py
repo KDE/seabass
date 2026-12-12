@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -106,29 +107,32 @@ class Package(CMakePackageBase):
             self.subinfo.options.configure.args += [f"-DSEABASS_RELEASE_CHANNEL={channel}"]
 
     def _channelFromRef(self):
-        """The build channel from the ref, asked of tools/release-version.sh.
-        When that cannot be run (no bash, a Craft that does not pass
-        CI_COMMIT_BRANCH on, a tree without the script) it is what it was
-        before: the variable, else the tag, else dev."""
+        """The build channel from the ref. The same rule as
+        seabass_channel_from_ref in tools/release-version.sh, written out
+        here because a Windows Craft VM has no usable bash: a release tag
+        wins, else a valid SEABASS_RELEASE_CHANNEL, else a Seabass/*
+        branch (X.Y.9 and up is beta, otherwise stable), else dev."""
         env = os.environ
         tag = env.get("CI_COMMIT_TAG", "")
         branch = env.get("CI_COMMIT_BRANCH", "")
-        script = Path(self.sourceDir()) / "tools" / "release-version.sh"
-        bash = shutil.which("bash")
-        if bash and script.is_file():
-            try:
-                done = subprocess.run(
-                    [bash, "-c", '. "$1" && seabass_release_from_tag "$2" "$3" "$4" && printf %s "$SEABASS_CHANNEL"',
-                     "bash", str(script), str(script.parent.parent), tag, branch],
-                    capture_output=True, text=True, timeout=60)
-                if done.returncode == 0 and done.stdout.strip():
-                    return done.stdout.strip()
-                CraftCore.log.warning(f"seabass: release-version.sh refused: {done.stderr.strip()}")
-            except (OSError, subprocess.SubprocessError) as error:
-                CraftCore.log.warning(f"seabass: release-version.sh did not run: {error}")
-        channel = env.get("SEABASS_RELEASE_CHANNEL", "")
-        if not channel and tag.startswith("releases/"):
+        explicit = env.get("SEABASS_RELEASE_CHANNEL", "")
+        channel = "dev"
+        if tag.startswith("releases/"):
             channel = tag.split("/")[1]
+        elif explicit in ("dev", "alpha", "beta", "stable"):
+            channel = explicit
+        else:
+            if explicit:
+                CraftCore.log.warning(f"seabass: SEABASS_RELEASE_CHANNEL={explicit} ignored: expected dev, alpha, beta or stable")
+            if branch.startswith("Seabass/"):
+                cmake = Path(self.sourceDir()) / "CMakeLists.txt"
+                found = re.search(r"^project\(seabass VERSION ([0-9][0-9.]*)", cmake.read_text(encoding="utf-8"), re.M) if cmake.is_file() else None
+                if found:
+                    patch = found.group(1).split(".")[-1]
+                    channel = "beta" if patch.isdigit() and int(patch) >= 9 else "stable"
+                else:
+                    CraftCore.log.warning("seabass: no project(seabass VERSION X.Y.Z in CMakeLists.txt, channel dev")
+        CraftCore.log.info(f"seabass: release channel {channel} (tag '{tag}', branch '{branch}')")
         return channel
 
     def preArchive(self):

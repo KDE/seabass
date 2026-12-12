@@ -11,7 +11,7 @@
 #
 # Without a tag the ref decides, so no CI variable has to be remembered:
 #   branch Seabass/*   the version in CMakeLists.txt says: X.Y.9 and up is a
-#                      pre-release of the next train, "beta"; X.Y.0 to X.Y.7
+#                      pre-release of the next train, "beta"; X.Y.0 to X.Y.8
 #                      is "stable". (The version cannot tell an alpha from a
 #                      beta, so a pre-release package is a beta; tag it
 #                      releases/alpha/... to have it called an alpha.)
@@ -35,8 +35,9 @@ seabass_set_project_version() {  # <repo root> <X.Y.Z>
         && [ "$(seabass_project_version "$1")" = "$2" ]
 }
 
-# The channel a build gets when no tag names one. The one place that rule
-# lives: CI, the Craft blueprint and the macOS job all come here.
+# The channel a build gets when no tag names one. CI and the macOS job come
+# here; the Craft blueprint (craft-blueprint/qt-apps/seabass/seabass.py) and
+# the PowerShell in .gitlab-ci.yml carry copies of this rule, so change all.
 seabass_channel_from_ref() {  # <declared version> <branch or empty>
     local declared="$1"
     local branch="${2:-}"

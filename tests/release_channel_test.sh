@@ -47,6 +47,7 @@ check "tag wins over the variable"      1.0.5 releases/stable/1.0.5 Seabass/1.0 
 check "tag still checked against cmake" 1.0.5 releases/stable/1.0.6 Seabass/1.0 ""   refused ""
 check "Seabass/1.0 at 1.0.5 is stable"  1.0.5 ""   Seabass/1.0 ""     stable 1.0.5
 check "Seabass/1.0 at 1.0.0 is stable"  1.0.0 ""   Seabass/1.0 ""     stable 1.0.0
+check "Seabass/1.0 at 1.0.8 is stable"  1.0.8 ""   Seabass/1.0 ""     stable 1.0.8
 check "Seabass/1.1 at 1.0.9 is beta"    1.0.9 ""   Seabass/1.1 ""     beta   1.0.9
 check "Seabass/1.1 at 1.0.12 is beta"   1.0.12 ""  Seabass/1.1 ""     beta   1.0.12
 check "master is dev"                   1.1.8 ""   master      ""     dev    1.1.8
@@ -54,6 +55,8 @@ check "no ref at all is dev"            1.1.8 ""   ""          ""     dev    1.1
 check "a merge request is dev"          1.0.9 ""   "" ""              dev    1.0.9
 check "variable overrides on a branch"  1.0.5 ""   Seabass/1.0 dev   dev    1.0.5
 check "variable can say beta"           1.0.5 ""   Seabass/1.0 beta  beta   1.0.5
+check "variable wins off a branch"      1.0.5 ""   master      beta   beta   1.0.5
+check "bad variable, a tag still wins"  1.0.5 releases/stable/1.0.5 Seabass/1.0 gold stable 1.0.5
 check "an unknown variable is refused"  1.0.5 ""   Seabass/1.0 gold  refused ""
 
 exit "$failed"
