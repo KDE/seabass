@@ -107,4 +107,124 @@ TestCase {
         verify(scene.box.checked, "a click ticks it, as any CheckBox");
         verify(mark.visible);
     }
+
+    // A list row's box as the pages use it: ticked from the model, and the
+    // model told only through toggled().
+    Component {
+        id: rowComponent
+        Item {
+            property alias box: rowBox
+            property bool included: false
+            width: 220
+            height: 40
+            SeabassCheckBox {
+                id: rowBox
+                x: 10
+                text: "Include this track"
+                checked: parent.included
+                onToggled: {
+                    parent.included = checked;
+                    checked = Qt.binding(function() { return parent.included; });
+                }
+            }
+        }
+    }
+
+    SignalSpy {
+        id: toggledSpy
+        signalName: "toggled"
+    }
+    SignalSpy {
+        id: clickedSpy
+        signalName: "clicked"
+    }
+
+    // Through Qt's own accessible dispatch, as a screen reader or AT-SPI
+    // does. Before Qt 6.12 the toggle action set the tick with no toggled()
+    // and the press action left the box alone: the box showed a tick and
+    // the Sync page counted 0 selected (the 1.0.5 smoke on Ubuntu, Qt 6.10).
+    function test_aScreenReaderTicksTheBoxAsAClickDoes_data() {
+        return [{tag: "toggle", action: "toggle"}, {tag: "press", action: "press"}];
+    }
+    function test_aScreenReaderTicksTheBoxAsAClickDoes(data) {
+        var row = createTemporaryObject(rowComponent, testCase);
+        verify(row !== null);
+        toggledSpy.target = row.box;
+        clickedSpy.target = row.box;
+        toggledSpy.clear();
+        clickedSpy.clear();
+
+        verify(accessibilityFixture.doAction(row.box, data.action), "the box offers no " + data.action + " action");
+        verify(row.box.checked, "the " + data.action + " action did not tick the box");
+        verify(row.included, "the box shows a tick the page never heard of");
+        compare(toggledSpy.count, 1);
+        compare(clickedSpy.count, 1);
+
+        verify(accessibilityFixture.doAction(row.box, data.action));
+        verify(!row.box.checked);
+        verify(!row.included, "unticking did not reach the page");
+        compare(toggledSpy.count, 2);
+        compare(clickedSpy.count, 2);
+    }
+
+    function test_aScreenReaderCannotTickADisabledBox() {
+        var row = createTemporaryObject(rowComponent, testCase);
+        verify(row !== null);
+        row.box.enabled = false;
+        toggledSpy.target = row.box;
+        toggledSpy.clear();
+        verify(accessibilityFixture.doAction(row.box, "toggle"), "the box offers no toggle action");
+        verify(accessibilityFixture.doAction(row.box, "press"), "the box offers no press action");
+        verify(!row.box.checked, "a disabled box was ticked");
+        verify(!row.included);
+        compare(toggledSpy.count, 0);
+    }
+
+    // The Switches and RadioButtons on the pages carry the same two
+    // handlers as SeabassCheckBox, unqualified: this is that pattern.
+    Component {
+        id: radioComponent
+        Item {
+            property alias first: firstRadio
+            property alias second: secondRadio
+            property int chosen: 0
+            width: 220
+            height: 80
+            ButtonGroup { id: radioGroup }
+            RadioButton {
+                id: firstRadio
+                Accessible.onToggleAction: click()
+                Accessible.onPressAction: click()
+                text: "First"
+                ButtonGroup.group: radioGroup
+                checked: parent.chosen === 1
+                onToggled: if (checked) parent.chosen = 1
+            }
+            RadioButton {
+                id: secondRadio
+                y: 40
+                Accessible.onToggleAction: click()
+                Accessible.onPressAction: click()
+                text: "Second"
+                ButtonGroup.group: radioGroup
+                checked: parent.chosen === 2
+                onToggled: if (checked) parent.chosen = 2
+            }
+        }
+    }
+
+    function test_aScreenReaderChoosesARadioButtonAsAClickDoes_data() {
+        return [{tag: "toggle", action: "toggle"}, {tag: "press", action: "press"}];
+    }
+    function test_aScreenReaderChoosesARadioButtonAsAClickDoes(data) {
+        var scene = createTemporaryObject(radioComponent, testCase);
+        verify(scene !== null);
+        verify(accessibilityFixture.doAction(scene.second, data.action), "no " + data.action + " action");
+        compare(scene.chosen, 2, "the choice did not reach the page");
+        verify(scene.second.checked && !scene.first.checked);
+        // Again on the chosen one: it stays chosen, as for the mouse.
+        verify(accessibilityFixture.doAction(scene.second, data.action));
+        verify(scene.second.checked, "a chosen radio button was unchosen");
+        compare(scene.chosen, 2);
+    }
 }

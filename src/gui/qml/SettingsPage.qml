@@ -201,6 +201,9 @@ Page {
                                 Layout.preferredHeight: valueCombo.implicitHeight
 
                             Switch {
+                                // A screen reader ticks it as a click does (see SeabassCheckBox).
+                                Accessible.onToggleAction: click()
+                                Accessible.onPressAction: click()
                                 id: valueSwitch
                                 objectName: "settingSwitch"
                                 anchors.left: parent.left

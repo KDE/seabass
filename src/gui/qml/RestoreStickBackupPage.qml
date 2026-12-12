@@ -475,6 +475,9 @@ Page {
                     Repeater {
                         model: root.knownBackups
                         delegate: RadioButton {
+                            // A screen reader ticks it as a click does (see SeabassCheckBox).
+                            Accessible.onToggleAction: click()
+                            Accessible.onPressAction: click()
                             id: backupRadio
                             objectName: "backupRadio"
                             required property var modelData
@@ -552,6 +555,9 @@ Page {
                         }
                     }
                     RadioButton {
+                        // A screen reader ticks it as a click does (see SeabassCheckBox).
+                        Accessible.onToggleAction: click()
+                        Accessible.onPressAction: click()
                         id: customRadio
                         objectName: "customBackupRadio"
                         visible: root.archiveIsCustom
@@ -634,6 +640,9 @@ Page {
                     Repeater {
                         model: root.disks
                         delegate: RadioButton {
+                            // A screen reader ticks it as a click does (see SeabassCheckBox).
+                            Accessible.onToggleAction: click()
+                            Accessible.onPressAction: click()
                             id: driveRadio
                             required property var modelData
                             required property int index

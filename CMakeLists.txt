@@ -1858,6 +1858,10 @@ add_executable(no_plain_checkboxes_test tests/no_plain_checkboxes_test.cpp)
 target_compile_definitions(no_plain_checkboxes_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_plain_checkboxes_test COMMAND no_plain_checkboxes_test)
 
+add_executable(no_silent_toggles_test tests/no_silent_toggles_test.cpp)
+target_compile_definitions(no_silent_toggles_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_silent_toggles_test COMMAND no_silent_toggles_test)
+
 add_executable(no_plain_dialogs_test tests/no_plain_dialogs_test.cpp)
 target_compile_definitions(no_plain_dialogs_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_plain_dialogs_test COMMAND no_plain_dialogs_test)

@@ -190,18 +190,27 @@ Page {
                     spacing: 4
                     ButtonGroup { id: schemaGroup }
                     RadioButton {
+                        // A screen reader ticks it as a click does (see SeabassCheckBox).
+                        Accessible.onToggleAction: click()
+                        Accessible.onPressAction: click()
                         text: "Engine Prime 1.x (MCX8000, units never updated)"
                         ButtonGroup.group: schemaGroup
                         checked: root.schemaGeneration === 0
                         onToggled: if (checked) root.schemaGeneration = 0
                     }
                     RadioButton {
+                        // A screen reader ticks it as a click does (see SeabassCheckBox).
+                        Accessible.onToggleAction: click()
+                        Accessible.onPressAction: click()
                         text: "Engine OS 2.x (hardware not updated since 2023)"
                         ButtonGroup.group: schemaGroup
                         checked: root.schemaGeneration === 1
                         onToggled: if (checked) root.schemaGeneration = 1
                     }
                     RadioButton {
+                        // A screen reader ticks it as a click does (see SeabassCheckBox).
+                        Accessible.onToggleAction: click()
+                        Accessible.onPressAction: click()
                         text: "Engine OS 3.x and newer (all current hardware, Engine DJ 3.0 and later)"
                         ButtonGroup.group: schemaGroup
                         checked: root.schemaGeneration === 2

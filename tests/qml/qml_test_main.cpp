@@ -4,6 +4,8 @@
 
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QAccessible>
+#include <QQuickItem>
 #if SEABASS_HAVE_QUICK_PRIVATE
 #include <QtQmlModels/private/qqmlobjectmodel_p.h>
 #include <QtQuick/private/qquickitemview_p_p.h>
@@ -2855,6 +2857,38 @@ public:
     }
 };
 
+// Runs an action on an item the way a screen reader does: through the
+// item's QAccessible interface, so Qt's own dispatch decides what happens.
+// Emitting Accessible.toggleAction() from QML would skip that dispatch,
+// and the dispatch is where Qt before 6.12 ticked a check box without
+// telling anyone.
+class AccessibilityFixture : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    // False when the item has no accessible interface or does not offer
+    // the action, so a test cannot pass on an action that never ran.
+    Q_INVOKABLE bool doAction(QQuickItem *item, const QString &action)
+    {
+        // As with a screen reader running. Without it Qt makes no
+        // interface for an item that never asked for one, and the test
+        // would fail on that instead of on the box. setActive is Qt's
+        // internal API: it only tells the items alive now that a reader
+        // came; isActive() and every event gated on it stay as they were.
+        QAccessible::setActive(true);
+        QAccessibleInterface *iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        QAccessibleActionInterface *actions = iface ? iface->actionInterface() : nullptr;
+        const QString name = action == QStringLiteral("toggle") ? QAccessibleActionInterface::toggleAction()
+                                                                : QAccessibleActionInterface::pressAction();
+        if (!actions || !actions->actionNames().contains(name)) {
+            return false;
+        }
+        actions->doAction(name);
+        return true;
+    }
+};
+
 class Setup : public QObject
 {
     Q_OBJECT
@@ -3237,6 +3271,8 @@ void seedMetadataStoreForTests()
         engine->rootContext()->setContextProperty(QStringLiteral("artworkFixture"), new ArtworkFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("stickFixture"), new StickFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("backupFixture"), new BackupFixture(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("accessibilityFixture"),
+                                                  new AccessibilityFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("controllerFixture"), new ControllerFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("browseFixture"), new BrowseFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("catalogGate"), new CatalogGateFixture(engine));
