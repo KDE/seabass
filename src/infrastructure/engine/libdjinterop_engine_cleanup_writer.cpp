@@ -4,6 +4,7 @@
 
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_sqlite.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <filesystem>
@@ -177,6 +178,31 @@ void LibdjinteropEngineCleanupWriter::removeTrackReplacingWith(const std::string
               + (raw ? sqlite3_errmsg(raw) : "no database to open"));
     }
     sqlite3_finalize(stmt);
+    stmt = nullptr;
+
+    // Its OfflineStreamingMetadata row too (schema 3.0.3, Engine DJ 5.4 on),
+    // left behind the same way and logged the same way if it stays, also
+    // when the PerformanceData delete failed. A table that cannot be looked
+    // up is tried anyway, so the failure is logged rather than taken for a
+    // schema without it.
+    bool hasOffline = raw != nullptr;
+    try {
+        hasOffline = hasOffline && hasColumn(raw, "OfflineStreamingMetadata", "trackId");
+    } catch (const std::exception &) {
+    }
+    if (hasOffline) {
+        bool offlineDeleted = false;
+        if (sqlite3_prepare_v2(raw, "DELETE FROM OfflineStreamingMetadata WHERE trackId = ?;", -1, &stmt, nullptr)
+            == SQLITE_OK) {
+            sqlite3_bind_int64(stmt, 1, doomedId);
+            offlineDeleted = sqlite3_step(stmt) == SQLITE_DONE;
+        }
+        if (!offlineDeleted && m_log) {
+            m_log("engine: removed track id=" + std::to_string(doomedId)
+                  + ", but its OfflineStreamingMetadata row may be left: " + sqlite3_errmsg(raw));
+        }
+        sqlite3_finalize(stmt);
+    }
     sqlite3_close(raw);
 }
 
