@@ -2867,4 +2867,25 @@ TestCase {
         waitSettled(o.c);
         verify(o.c.tracks.count > 0);
     }
+
+    // A playlist whose lists differ has rows in conflict, which have no
+    // state; "Select only" once read their state and aborted.
+    function test_selectOnlyWithConflictRows() {
+        const stick = t73();
+        const spare = stickFixture.plantPlaylist(stick, "Spare", ["rekordbox", "onelibrary", "engine"], 4);
+        stickFixture.plantPlaylist(stick, "Lists Apart", ["rekordbox", "onelibrary", "engine"], 2);
+        verify(stickFixture.addOneLibraryRow(stick, "Lists Apart", spare[2]));
+        verify(stickFixture.addRekordboxRow(stick, "Lists Apart", spare[3]));
+        const o = openOn(stick);
+        waitSettled(o.c);
+        o.c.shownPlaylist = "Lists Apart";
+        waitSettled(o.c);
+        // An option changed clears the states; the conflict rows get none.
+        o.c.grids = false;
+        waitSettled(o.c);
+        o.c.grids = true;
+        waitSettled(o.c);
+        o.c.selectOnly(o.c.selectionCount("unedited") > 0 ? "unedited" : "unanalysed");
+        verify(o.c.tickedCount >= 0);
+    }
 }

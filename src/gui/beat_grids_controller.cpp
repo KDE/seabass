@@ -542,6 +542,9 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
                     there.insert(id);
                     last = std::max(last, position);
                 }
+                // A file export.pdb lists twice in the one playlist is
+                // appended as often as it is listed (the second listing is
+                // export.pdb's own duplicate, rare, and kept as it is).
                 for (const auto &[position, id] : entries) {
                     if (!there.contains(id)) {
                         into.emplace_back(++last, id);
@@ -2123,8 +2126,12 @@ void BeatGridsController::selectOnly(const QString &kind)
     bool moved = false;
     for (const std::string &id : tickableIn(m_shownPlaylist, true)) {
         const QString qid = QString::fromStdString(id);
-        if (isOfKind(m_states.at(id), kind)) {
-            if (!m_ticked.contains(qid) && !conflictIn(id, m_shownPlaylist)) {
+        // A row in conflict has no state (runPreview skips it) and is never
+        // ticked here: it only takes the untick side.
+        const auto state = m_states.find(id);
+        const bool ofKind = state != m_states.end() && isOfKind(state->second, kind) && !conflictIn(id, m_shownPlaylist);
+        if (ofKind) {
+            if (!m_ticked.contains(qid)) {
                 m_ticked.insert(qid);
                 moved = true;
             }
