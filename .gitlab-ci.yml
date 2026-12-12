@@ -510,11 +510,14 @@ macos:universal:
       else
         echo "Signing: none, $CI_COMMIT_REF_NAME is not a Seabass/X.Y branch the key reaches; the package is signed ad hoc"
       fi
-      # A release tag says which channel; otherwise dev, unless whoever
-      # starts the job sets SEABASS_RELEASE_CHANNEL on its page -- a build
-      # handed to a person goes out on a testing channel, never dev.
-      channel="${SEABASS_RELEASE_CHANNEL:-dev}"
-      case "${CI_COMMIT_TAG:-}" in releases/*/*) channel="$(echo "$CI_COMMIT_TAG" | cut -d/ -f2)" ;; esac
+      # The channel is worked out by tools/release-version.sh, the same
+      # rule as the Linux package: a release tag says it; on a Seabass/X.Y
+      # branch the version does (X.Y.9 and up beta, otherwise stable);
+      # anywhere else dev. SEABASS_RELEASE_CHANNEL on the job's page
+      # overrides it on a branch, and a tag always wins.
+      . src/tools/release-version.sh
+      seabass_release_from_tag src "${CI_COMMIT_TAG:-}" "${CI_COMMIT_BRANCH:-}" || exit 1
+      channel="$SEABASS_CHANNEL"
       echo "Channel: $channel"
       SEABASS_RELEASE_CHANNEL="$channel" QT_DIR="$qt" src/tools/macos-monterey-dmg.sh src macos-work \
           "kde-ci-unverified/seabass-$CI_COMMIT_REF_SLUG-$CI_PIPELINE_IID-macos-universal.dmg"
@@ -633,7 +636,7 @@ craft_appimage_qt6_x86_64:
 #   SEABASS_WINDOWS_RUNNER: "yes"
 # in the top-level `variables:` of this file, and the chain comes back:
 # weekly, on tags, and as a button on a Seabass/X.Y branch (built
-# without a tag as channel "dev", like every pre-tag package).
+# without a tag, on the channel its version says, like every pre-tag package).
 .windows_lane_manual_rules: &windows_lane_manual_rules
   - if: '$SEABASS_WINDOWS_RUNNER != "yes"'
     when: never
@@ -1229,7 +1232,8 @@ linux:package:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
       when: never
     # A button on a train's branch, for a package before the tag: built
-    # without one it is channel "dev", never published.
+    # without one it gets the channel its version says (beta for X.Y.9 and
+    # up, otherwise stable), but it is never published.
     - if: '$CI_COMMIT_BRANCH =~ /^Seabass\//'
       when: manual
       allow_failure: true
@@ -1248,7 +1252,9 @@ linux:package:
     - . tools/release-version.sh
     # Refuses a tag whose version disagrees with CMakeLists.txt, before
     # anything is built under a name that would then be wrong.
-    - seabass_release_from_tag . "$CI_COMMIT_TAG"
+    # And the channel: the tag's, else the branch's by its version
+    # (Seabass/X.Y: X.Y.9 and up beta, otherwise stable), else dev.
+    - seabass_release_from_tag . "$CI_COMMIT_TAG" "$CI_COMMIT_BRANCH"
     # SEABASS_PUBLISHED_BUILD: a package to hand out, so even a dev one
     # checks for updates (see CMakeLists.txt).
     - cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -1363,8 +1369,10 @@ windows:package:
     # thing nobody notices until a user reports a bug against the wrong
     # release. Without a tag -- a test build from a Seabass/X.Y branch --
     # the version comes from CMakeLists.txt, as linux:package's does, and
-    # the channel is "dev": the .iss default would label a test build of
-    # 0.7.9 as 0.1.0.
+    # the channel follows the branch as in tools/release-version.sh
+    # (X.Y.9 and up beta, otherwise stable; PowerShell cannot source that
+    # file, so the rule is written out again here): the .iss default would
+    # label a test build of 0.7.9 as 0.1.0.
     - |
       $chan = "dev"
       if ($env:CI_COMMIT_TAG) {
@@ -1374,6 +1382,11 @@ windows:package:
         $m = Select-String -Path CMakeLists.txt -Pattern '^project\(seabass VERSION ([0-9.]+)' | Select-Object -First 1
         if (-not $m) { Write-Error "no project(seabass VERSION ...) in CMakeLists.txt"; exit 1 }
         $ver = $m.Matches[0].Groups[1].Value
+        if ($env:SEABASS_RELEASE_CHANNEL) {
+          $chan = $env:SEABASS_RELEASE_CHANNEL
+        } elseif ($env:CI_COMMIT_BRANCH -like "Seabass/*") {
+          $chan = if ([int]($ver -split "\.")[-1] -ge 9) { "beta" } else { "stable" }
+        }
       }
       $defs = @("/DMyAppVersion=$ver", "/DMyAppChannel=$chan")
       # Quoted path: "Inno Setup 6" has a space in it.

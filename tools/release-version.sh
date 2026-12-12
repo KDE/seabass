@@ -9,8 +9,16 @@
 # tag whose version disagrees with CMakeLists.txt -- one version, written
 # in one place, and the tag says which commit of it is the release.
 #
-# Without a tag it sets channel "dev" and takes the version from
-# CMakeLists.txt, which is what a build from a working tree is.
+# Without a tag the ref decides, so no CI variable has to be remembered:
+#   branch Seabass/*   the version in CMakeLists.txt says: X.Y.9 and up is a
+#                      pre-release of the next train, "beta"; X.Y.0 to X.Y.7
+#                      is "stable". (The version cannot tell an alpha from a
+#                      beta, so a pre-release package is a beta; tag it
+#                      releases/alpha/... to have it called an alpha.)
+#   anything else      "dev", which is what a build from a working tree is.
+# SEABASS_RELEASE_CHANNEL, when set, overrides that on a branch (to build
+# dev on purpose, say); a tag always wins over it. The version comes from
+# CMakeLists.txt in every case.
 
 seabass_project_version() {  # <repo root>
     sed -n 's/^project(seabass VERSION \([0-9][0-9.]*\).*/\1/p' "$1/CMakeLists.txt" | head -1
@@ -27,9 +35,38 @@ seabass_set_project_version() {  # <repo root> <X.Y.Z>
         && [ "$(seabass_project_version "$1")" = "$2" ]
 }
 
-seabass_release_from_tag() {  # <repo root> <tag or empty>
+# The channel a build gets when no tag names one. The one place that rule
+# lives: CI, the Craft blueprint and the macOS job all come here.
+seabass_channel_from_ref() {  # <declared version> <branch or empty>
+    local declared="$1"
+    local branch="${2:-}"
+    local explicit="${SEABASS_RELEASE_CHANNEL:-}"
+    if [ -n "$explicit" ]; then
+        case "$explicit" in
+            dev|alpha|beta|stable) echo "$explicit"; return 0 ;;
+            *)
+                echo "SEABASS_RELEASE_CHANNEL=$explicit: expected dev, alpha, beta or stable" >&2
+                return 1
+                ;;
+        esac
+    fi
+    case "$branch" in
+        Seabass/*)
+            local patch="${declared##*.}"
+            if [ "$patch" -ge 9 ] 2>/dev/null; then
+                echo beta
+            else
+                echo stable
+            fi
+            ;;
+        *) echo dev ;;
+    esac
+}
+
+seabass_release_from_tag() {  # <repo root> <tag or empty> [<branch or empty>]
     local root="$1"
     local tag="${2:-}"
+    local branch="${3:-}"
     local declared
     declared="$(seabass_project_version "$root")"
     if [ -z "$declared" ]; then
@@ -37,7 +74,7 @@ seabass_release_from_tag() {  # <repo root> <tag or empty>
         return 1
     fi
     if [ -z "$tag" ]; then
-        SEABASS_CHANNEL="dev"
+        SEABASS_CHANNEL="$(seabass_channel_from_ref "$declared" "$branch")" || return 1
         SEABASS_VERSION="$declared"
         return 0
     fi

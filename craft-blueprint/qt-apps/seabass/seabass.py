@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import info
@@ -90,20 +92,44 @@ class Package(CMakePackageBase):
         # where one from a working tree never checks.
         self.subinfo.options.configure.args += ["-DSEABASS_PUBLISHED_BUILD=ON"]
         # The channel the app reports and checks for updates on, which
-        # CMake defaults to "dev". A release tag names it,
-        # releases/<channel>/X.Y.Z, and CI hands the tag to Craft as
-        # CI_COMMIT_TAG; a package built by hand takes it from
-        # SEABASS_RELEASE_CHANNEL, which is how the universal .dmg is made
-        # until the macOS job signs on Invent (docs/releasing.md). Anything
-        # else stays "dev", which, being published (above), checks for
-        # updates as a test build does: the packages a train branch's
-        # pipeline signs are dev builds, and testers run them.
-        channel = os.environ.get("SEABASS_RELEASE_CHANNEL", "")
-        tag = os.environ.get("CI_COMMIT_TAG", "")
-        if not channel and tag.startswith("releases/"):
-            channel = tag.split("/")[1]
+        # CMake defaults to "dev". The rule is tools/release-version.sh's
+        # (one place, with a test): a release tag names it,
+        # releases/<channel>/X.Y.Z; a Seabass/X.Y branch takes it from the
+        # version (X.Y.9 and up beta, otherwise stable); anything else is
+        # "dev"; SEABASS_RELEASE_CHANNEL overrides on a branch, which is
+        # how the universal .dmg is made by hand (docs/releasing.md). CI
+        # hands the ref to Craft as CI_COMMIT_TAG and CI_COMMIT_BRANCH.
+        # A "dev" package is published (above), so it checks for updates as
+        # a test build does.
+        channel = self._channelFromRef()
         if channel in ("alpha", "beta", "stable"):
             self.subinfo.options.configure.args += [f"-DSEABASS_RELEASE_CHANNEL={channel}"]
+
+    def _channelFromRef(self):
+        """The build channel from the ref, asked of tools/release-version.sh.
+        When that cannot be run (no bash, a Craft that does not pass
+        CI_COMMIT_BRANCH on, a tree without the script) it is what it was
+        before: the variable, else the tag, else dev."""
+        env = os.environ
+        tag = env.get("CI_COMMIT_TAG", "")
+        branch = env.get("CI_COMMIT_BRANCH", "")
+        script = Path(self.sourceDir()) / "tools" / "release-version.sh"
+        bash = shutil.which("bash")
+        if bash and script.is_file():
+            try:
+                done = subprocess.run(
+                    [bash, "-c", '. "$1" && seabass_release_from_tag "$2" "$3" "$4" && printf %s "$SEABASS_CHANNEL"',
+                     "bash", str(script), str(script.parent.parent), tag, branch],
+                    capture_output=True, text=True, timeout=60)
+                if done.returncode == 0 and done.stdout.strip():
+                    return done.stdout.strip()
+                CraftCore.log.warning(f"seabass: release-version.sh refused: {done.stderr.strip()}")
+            except (OSError, subprocess.SubprocessError) as error:
+                CraftCore.log.warning(f"seabass: release-version.sh did not run: {error}")
+        channel = env.get("SEABASS_RELEASE_CHANNEL", "")
+        if not channel and tag.startswith("releases/"):
+            channel = tag.split("/")[1]
+        return channel
 
     def preArchive(self):
         # libOpenGL.so.0, which every Qt library here is linked to. linuxdeploy
