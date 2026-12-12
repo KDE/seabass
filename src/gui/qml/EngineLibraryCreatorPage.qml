@@ -32,9 +32,10 @@ Page {
 
     // 0=V1, 1=V2, 2=V3 -- see infrastructure::engine::EngineSchemaGeneration.
     // 3.x is the default: it is what current Engine OS firmware and Engine
-    // DJ 3.0 and later write (schema 3.0.2 on every Denon-written stick
-    // this project has seen, and the one a Prime 4 took from Create Engine
-    // Library on 2026-11-08). 2.x is for a unit not updated since 2023;
+    // DJ 3.0 and later write. Create Engine Library writes schema 3.0.2,
+    // what Engine DJ 4.5 to 5.3 write and the one a Prime 4 took from it
+    // on 2026-11-08; Engine DJ 5.4 writes 3.0.3 and updates a 3.0.2
+    // library itself. 2.x is for a unit not updated since 2023;
     // 1.x for the MCX8000, which never left Engine Prime 1.6.1, and units
     // never updated past it. Still a real choice, so a mismatch can be
     // fixed by trying another generation, not a new build.

@@ -20,7 +20,10 @@ int main()
 {
     namespace e = djinterop::engine;
     bool created;
-    auto db = e::create_or_load_database("tests/fixtures/duplicate_engine_library", e::latest_schema, created);
+    // 3.0.2, the schema the committed fixture has and Create Engine Library
+    // writes; latest_schema would make it 3.0.3.
+    auto db = e::create_or_load_database("tests/fixtures/duplicate_engine_library",
+                                         e::engine_schema::schema_3_0_2, created);
 
     for (auto &tr : db.tracks()) {
         db.remove_track(tr);
