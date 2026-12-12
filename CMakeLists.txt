@@ -2483,11 +2483,13 @@ if(WIN32)
 elseif(SEABASS_BASH AND SEABASS_FILE)
     add_test(NAME macos_bundle_check_test
         COMMAND ${SEABASS_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_bundle_check_test.sh)
-    # Which channel a build gets from its ref (tools/release-version.sh).
-    add_test(NAME release_channel_test
-        COMMAND ${SEABASS_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/release_channel_test.sh)
 else()
     message(STATUS "bash or file(1) not found: tools/macos-bundle-check.sh is not tested by ctest")
+endif()
+# Which channel a build gets from its ref (tools/release-version.sh).
+if(SEABASS_BASH)
+    add_test(NAME release_channel_test
+        COMMAND ${SEABASS_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/release_channel_test.sh)
 endif()
 
 # tools/rig-human-gated.sh, the rule for when a shakedown round asks for
