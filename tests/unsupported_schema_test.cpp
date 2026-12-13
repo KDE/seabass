@@ -127,11 +127,28 @@ private slots:
     // Newer: where to look for a newer Seabass, from the code's own words.
     void aNewerLibraryIsToldWhereToLookForANewSeabass()
     {
+        // A surface without a button spells the where-next out.
         const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.4"));
-        QVERIFY2(message.contains(QStringLiteral("Preferences, System, Updates, Check Now")), qPrintable(message));
+        QVERIFY2(message.endsWith(QStringLiteral("A newer Seabass may be able to read it. ") + checkForUpdatesSentence()), qPrintable(message));
+        QVERIFY2(message.contains(QStringLiteral("Check for updates in Preferences, System, Updates")), qPrintable(message));
         QVERIFY2(message.contains(seabassDownloadPage()), qPrintable(message));
+        // A dialog with the button ends at the sentence, with no menu path.
+        const QString dialog = unsupportedSchemaMessage(QStringLiteral("3.0.4"), ReadSite::Stick, true);
+        QVERIFY2(dialog.endsWith(QStringLiteral("A newer Seabass may be able to read it.")), qPrintable(dialog));
+        QVERIFY2(!dialog.contains(QStringLiteral("Preferences")) && !dialog.contains(QStringLiteral("Check Now")), qPrintable(dialog));
+        QVERIFY2(!dialog.contains(seabassDownloadPage()), qPrintable(dialog));
+        QCOMPARE(userFacingReadError(QStringLiteral("Unsupported schema: 3.0.4"), ReadSite::Stick, true), dialog);
         QVERIFY(seabassDownloadPage().startsWith(QStringLiteral("https://")));
         QVERIFY(!unsupportedSchemaMessage(QStringLiteral("1.5.0")).contains(seabassDownloadPage()));
+    }
+    // The flag the dialogs ask instead of matching the text.
+    void onlyANewerSchemaRefusalOffersAnUpdateCheck()
+    {
+        QVERIFY(isNewerSchemaError(QStringLiteral("unsupported_database: Unsupported schema: 3.0.4")));
+        QVERIFY(!isNewerSchemaError(QStringLiteral("Unsupported schema: 1.5.0")));
+        QVERIFY(!isNewerSchemaError(QStringLiteral("Unsupported schema: 2.19.0")));
+        QVERIFY(!isNewerSchemaError(QStringLiteral("disk full")));
+        QVERIFY(!isNewerSchemaError(QString()));
     }
     void aVersionThatIsNotANumberIsUnknown()
     {
@@ -174,7 +191,11 @@ private slots:
         const QString backup = userFacingReadError(refusal, ReadSite::Backup);
         QVERIFY2(backup.startsWith(QStringLiteral("Seabass cannot open the Engine library in this backup. Nothing was changed.")), qPrintable(backup));
         const QString backupOlder = userFacingReadError(older, ReadSite::Backup);
-        QVERIFY2(backupOlder.contains(QStringLiteral("making a new backup")), qPrintable(backupOlder));
+        const QString sentence = QStringLiteral("Restoring the backup and opening it in Engine DJ once will likely make it readable in Seabass.");
+        QVERIFY2(backupOlder.endsWith(sentence), qPrintable(backupOlder));
+        QVERIFY2(userFacingReadError(QStringLiteral("Unsupported schema: 2.19.0"), ReadSite::Backup).endsWith(sentence), "unknown too");
+        QVERIFY2(!backupOlder.contains(QStringLiteral("making a new backup")), qPrintable(backupOlder));
+        QVERIFY2(!backup.contains(QStringLiteral("Restoring the backup")), "a newer backup is not told to restore it");
         QVERIFY2(!backupOlder.contains(QStringLiteral("Opening the stick")), qPrintable(backupOlder));
 
         const QString stick = userFacingReadError(older);

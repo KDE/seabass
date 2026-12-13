@@ -146,8 +146,8 @@ inline QString readSiteSentence(ReadSite site)
 inline QString readSiteOpening(ReadSite site)
 {
     switch (site) {
-    case ReadSite::Backup:
-        return QStringLiteral("Updating the library in Engine DJ and then making a new backup of it");
+    case ReadSite::Backup:  // said whole by backupRestoreSentence()
+        return QStringLiteral("Restoring the backup and opening it in Engine DJ once");
     case ReadSite::Operation:
         return QStringLiteral("Opening the target stick once in Engine DJ, or on the player,");
     case ReadSite::Stick:
@@ -156,22 +156,52 @@ inline QString readSiteOpening(ReadSite site)
     return QStringLiteral("Opening the stick once in Engine DJ, or on the player,");
 }
 
+// True when the refusal is for a library newer than this Seabass reads:
+// the one case where looking for a newer Seabass helps. The dialogs ask
+// this instead of matching the message.
+inline bool isNewerSchemaError(const QString &what)
+{
+    const auto version = unsupportedSchemaVersion(what);
+    return version && schemaRelation(*version) == SchemaRelation::Newer;
+}
+
+// Where the newer case goes next on a surface with no button (a log, the
+// command line, a line in a list). The dialogs have a button instead.
+inline QString checkForUpdatesSentence()
+{
+    return QStringLiteral("Check for updates in Preferences, System, Updates, or get the latest from %1.").arg(seabassDownloadPage());
+}
+
+// What to do with a backup whose library is too old or not known.
+inline QString backupRestoreSentence()
+{
+    return QStringLiteral("Restoring the backup and opening it in Engine DJ once will likely make it readable in Seabass.");
+}
+
 // What the dialog says instead of the reader's words: what happened and
-// what was touched, why, and where next, calm and with no dash.
-inline QString unsupportedSchemaMessage(const QString &version, ReadSite site = ReadSite::Stick)
+// what was touched, why, and where next, calm and with no dash. With
+// `button` the newer case ends at "A newer Seabass may be able to read
+// it." because the dialog carries a Check for updates button; without it
+// (the default) the where-next is spelled out.
+inline QString unsupportedSchemaMessage(const QString &version, ReadSite site = ReadSite::Stick, bool button = false)
 {
     const SchemaRelation relation = schemaRelation(version);
     const QString range = schemaRangeText(relation);
     const QString what = readSiteSentence(site);
     const QString opening = readSiteOpening(site);
     switch (relation) {
-    case SchemaRelation::Newer:
-        return QStringLiteral(
-                   "%1 It was written by newer player software than this version of Seabass knows "
-                   "(database version %2). %3 A newer Seabass may be able to read it: "
-                   "Preferences, System, Updates, Check Now looks for one, and %4 has the latest.")
-            .arg(what, version, range, seabassDownloadPage());
+    case SchemaRelation::Newer: {
+        const QString message = QStringLiteral(
+                                    "%1 It was written by newer player software than this version of Seabass knows "
+                                    "(database version %2). %3 A newer Seabass may be able to read it.")
+                                    .arg(what, version, range);
+        return button ? message : message + QLatin1Char(' ') + checkForUpdatesSentence();
+    }
     case SchemaRelation::Older:
+        if (site == ReadSite::Backup) {
+            return QStringLiteral("%1 It is older than this version of Seabass reads (database version %2). %3 %4")
+                .arg(what, version, range, backupRestoreSentence());
+        }
         return QStringLiteral(
                    "%1 It is older than this version of Seabass reads (database version %2). %3 "
                    "%4 brings the library up to date, "
@@ -179,6 +209,10 @@ inline QString unsupportedSchemaMessage(const QString &version, ReadSite site = 
             .arg(what, version, range, opening);
     case SchemaRelation::Unknown:
         break;
+    }
+    if (site == ReadSite::Backup) {
+        return QStringLiteral("%1 It has a database version that Seabass does not know (%2). %3 %4")
+            .arg(what, version, range, backupRestoreSentence());
     }
     return QStringLiteral(
                "%1 It has a database version that Seabass does not know (%2). %3 "
@@ -204,10 +238,10 @@ inline QString unsupportedSchemaTitle(const QString &version)
 // Every place that puts a library reader's error on screen goes through
 // this: the unsupported-schema refusal is said in Seabass's words, any
 // other error keeps its own text.
-inline QString userFacingReadError(const QString &what, ReadSite site = ReadSite::Stick)
+inline QString userFacingReadError(const QString &what, ReadSite site = ReadSite::Stick, bool button = false)
 {
     if (const auto version = unsupportedSchemaVersion(what)) {
-        return unsupportedSchemaMessage(*version, site);
+        return unsupportedSchemaMessage(*version, site, button);
     }
     return what;
 }

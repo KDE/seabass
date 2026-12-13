@@ -3542,7 +3542,7 @@ Page {
                 objectName: "checkForNewVersionButton"
                 visible: scanErrorDialog.newerThanSeabass && root.updateChecker !== null
                 enabled: root.updateChecker === null || root.updateChecker.state !== "checking"
-                text: "Check for a New Version"
+                text: "Check for updates"
                 DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: {
                     scanErrorDialog.checkAsked = true;
@@ -3559,8 +3559,8 @@ Page {
             }
             Button {
                 objectName: "scanErrorOkButton"
-                text: "OK"
-                highlighted: true
+                text: scanErrorDialog.newerThanSeabass ? "Cancel" : "OK"
+                highlighted: !scanErrorDialog.newerThanSeabass
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }

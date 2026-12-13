@@ -567,7 +567,7 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         failed.accessDenied = catalogRefused(catalog, path.toStdString());
         if (const auto version = unsupportedSchemaVersion(failed.errorMessage); version && !failed.accessDenied) {
             failed.unsupportedSchema = *version;
-            failed.errorMessage = unsupportedSchemaMessage(*version);
+            failed.errorMessage = unsupportedSchemaMessage(*version, ReadSite::Stick, true);  // the dialog has a Check for updates button
         }
         return report(std::move(failed));
     } catch (...) {

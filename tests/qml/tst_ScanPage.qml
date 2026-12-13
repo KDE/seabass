@@ -5279,6 +5279,11 @@ TestCase {
         const check = findChild(t.dialog, "checkForNewVersionButton");
         verify(check !== null);
         compare(check.visible, true);
+        compare(check.text, "Check for updates");
+        compare(findChild(t.dialog, "scanErrorOkButton").text, "Cancel");
+        verify(t.dialog.headline.indexOf("Check Now") < 0, "the button replaces the menu path");
+        verify(t.dialog.headline.indexOf("Preferences") < 0, t.dialog.headline);
+        verify(t.dialog.headline.endsWith("A newer Seabass may be able to read it."), t.dialog.headline);
         compare(t.dialog.detailText, "", "nothing about a check before one is asked for");
         check.clicked();
         compare(checker.asked, 1, "the button asks the checker");
