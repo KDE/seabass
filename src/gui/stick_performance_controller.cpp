@@ -994,7 +994,7 @@ void StickPerformanceController::onWriteFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_stickHold.release();
+    m_stickHold.release(result.errorMessage.isEmpty());
     setWriteBusy(false);
     if (result.cancelled) {
         return;
@@ -1169,7 +1169,7 @@ void StickPerformanceController::onFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_stickHold.release();
+    m_stickHold.release(result.errorMessage.isEmpty());
     setBusy(false);
     applyResult(std::move(result));
 }

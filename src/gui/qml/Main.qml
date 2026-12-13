@@ -307,9 +307,14 @@ ApplicationWindow {
             window.checkCurrentPageStick();
             const page = stackView.currentItem;
             const stickPath = window.currentPageStickPath();
-            if (page && typeof page.stickReturned === "function" && stickPath.length > 0
-                    && mediaCtrl.pathIsPresent(stickPath)) {
-                page.stickReturned();
+            if (page && stickPath.length > 0) {
+                if (mediaCtrl.pathIsPresent(stickPath)) {
+                    if (typeof page.stickReturned === "function") {
+                        page.stickReturned();
+                    }
+                } else if (typeof page.stickWentAway === "function") {
+                    page.stickWentAway();
+                }
             }
         }
     }
@@ -329,6 +334,9 @@ ApplicationWindow {
             if (label.length > 0) {
                 window.stickGoneLabel = label;
                 window.stickGoneLibraryId = EditSessionRegistry.libraryIdForPath(path);
+            } else {
+                // Another page, not a stick going: no id of the last one.
+                window.stickGoneLibraryId = "";
             }
             window.checkCurrentPageStick();
         }

@@ -50,7 +50,7 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
     return std::nullopt;
 }
 
-void DirectWriteHold::release()
+void DirectWriteHold::release(bool succeeded)
 {
     if (m_held.isEmpty()) {
         return;
@@ -60,7 +60,7 @@ void DirectWriteHold::release()
         if (m_kind == Kind::Shared) {
             registry->leaveSharedHold(id);
         } else {
-            registry->leaveDirectWrite(id);
+            registry->leaveDirectWrite(id, succeeded);
         }
     }
     m_held.clear();

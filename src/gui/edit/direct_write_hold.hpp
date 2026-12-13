@@ -57,7 +57,10 @@ public:
     std::optional<Refusal> acquire(const QStringList &libraryIds, const QString &stickLabel,
                                    std::function<void()> retry = {}, const QStringList &writePaths = {},
                                    const QStringList &expectedStrongIds = {}, Kind kind = Kind::Exclusive);
-    void release();
+    // `succeeded`: the write is known to have finished well, so a pull
+    // right after it says nothing about it (see writeWhenPulled()). Left
+    // false when unknown or failed.
+    void release(bool succeeded = false);
     bool held() const { return !m_held.isEmpty(); }
 
     // The locks held, handed to a new hold; this one holds none after.

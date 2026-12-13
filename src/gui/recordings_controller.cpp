@@ -591,7 +591,7 @@ void RecordingsController::onRunFinished()
     if (!thrown.isEmpty()) {
         result.error = thrown;
     }
-    m_writeHold.release();
+    m_writeHold.release(result.error.isEmpty());
     m_working = false;
     if (m_keep) {
         m_keep->setDeleteRunning(m_deleteRoot, false);

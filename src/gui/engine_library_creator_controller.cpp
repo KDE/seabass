@@ -139,7 +139,7 @@ void EngineLibraryCreatorController::onCreateFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_writeHold.release();
+    m_writeHold.release(result.errorMessage.isEmpty() && !result.cancelled);
     setBusy(false);
     emit cancellableChanged();
     if (!result.errorMessage.isEmpty()) {

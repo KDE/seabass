@@ -246,7 +246,7 @@ public:
     // LibraryEditSession::stage() as well as tryEnterDirectWrite(), so
     // one dialog (Main.qml) shows every such refusal.
     void reportReadOnlyRefusal(const QString &libraryId, const QString &label);
-    Q_INVOKABLE void leaveDirectWrite(const QString &libraryId);
+    Q_INVOKABLE void leaveDirectWrite(const QString &libraryId, bool succeeded = false);
 
     Q_INVOKABLE void refreshLocks();
     Q_INVOKABLE void saveAll();

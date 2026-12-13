@@ -1939,7 +1939,7 @@ void CleanupController::onPruneFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_writeHold.release();
+    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty());
     m_pruning = false;
     setDeleting(false);
     setWriting(false);
@@ -2044,7 +2044,7 @@ void CleanupController::onDeletePendingFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_writeHold.release();
+    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty());
 
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);

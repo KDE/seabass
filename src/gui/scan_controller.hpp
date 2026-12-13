@@ -391,6 +391,11 @@ public:
     // The message a read gets when the stick went away under it; the page
     // retries when the stick is back only for this one.
     Q_INVOKABLE QString stickGoneText() const;
+    // The stick was reported removed. A read that failed with the
+    // failing-drive text (the folder still looked there, as it can before
+    // the system has unmounted) is now a removed stick, and is retried
+    // once when it returns.
+    Q_INVOKABLE void stickWentAway();
     Q_INVOKABLE void scan(const QString &format, const QString &path, const QString &siblingRekordboxPath = QString());
 
     // True if exportLibrary.db (OneLibrary) exists for the stick at this

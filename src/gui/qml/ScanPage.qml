@@ -3073,6 +3073,10 @@ Page {
     // Called by the window when a stick is plugged in again. A read that
     // failed because the stick went is tried once more, so the list fills
     // without Browse being reopened (issue #287).
+    function stickWentAway() {
+        scanController.stickWentAway();
+    }
+
     function stickReturned() {
         // Once, and only for a read the stick's going cut short: the
         // rescan clears the message, so a later call finds nothing to do.

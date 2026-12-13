@@ -2214,6 +2214,13 @@ QString ScanController::unsupportedSchemaAdvice() const
     return unsupportedSchemaNewer() ? checkForUpdatesSentence() : QString();
 }
 
+void ScanController::stickWentAway()
+{
+    if (m_errorMessage == failingDriveMessage()) {
+        setErrorMessage(stickGoneMessage(), false, QString());
+    }
+}
+
 QString ScanController::stickGoneText() const
 {
     return stickGoneMessage();

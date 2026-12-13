@@ -569,7 +569,7 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
     return std::nullopt;
 }
 
-void EditSessionRegistry::leaveDirectWrite(const QString &libraryId)
+void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succeeded)
 {
     auto it = m_directHolds.find(libraryId);
     if (it == m_directHolds.end() || it->second.writes == 0) {
@@ -578,7 +578,14 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId)
     if (--it->second.writes == 0) {
         it->second.writeKind = HoldKind::Plain;
         releaseCookieIfUnneeded(libraryId);
-        // The write ended. Forgotten only once the stick has stayed there
+        if (succeeded) {
+            // Done and said so: a pull right after ("Done, pull the
+            // stick") has nothing to warn about.
+            m_pulledWrites.erase(libraryId);
+            emit stateChanged();
+            return;
+        }
+        // The write ended, how unknown. Forgotten only once the stick has stayed there
         // for a while: a write cut by a pull ends first, and the stick
         // list hears of the pull later.
         QTimer::singleShot(m_writeSettleMs, this, [this, libraryId]() {

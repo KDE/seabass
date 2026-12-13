@@ -79,6 +79,15 @@ int main(int argc, char **argv)
     settle();
     CHECK(r->writeWhenPulled(a).isEmpty());
 
+    // A write that succeeded, then a pull straight away ("Done, pull the
+    // stick"): nothing to warn about, no waiting for the settle time.
+    CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+    r->leaveDirectWrite(a, true);
+    CHECK(r->writeWhenPulled(a).isEmpty());
+    r->onStickRemoved(a, QStringLiteral("A"));
+    CHECK(r->writeWhenPulled(a).isEmpty());
+    r->onStickReturned(a, QStringLiteral("hardware"), QString());
+
     // Dismissed by the page.
     CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
     CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));

@@ -300,7 +300,7 @@ void FormatUsbController::onFormatFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_writeHold.release();
+    m_writeHold.release(result.errorMessage.isEmpty());
     setBusy(false);
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);
