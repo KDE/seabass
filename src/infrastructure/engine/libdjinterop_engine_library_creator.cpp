@@ -478,17 +478,28 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
                     }
                 } catch (const std::exception &e) {
                     // Any other refusal is one missing entry, not a failed
-                    // build. Counted per playlist and said in our own words;
-                    // the library's raw text goes to the log, not the screen.
-                    std::cerr << "Engine library: could not add \"" << member.title << "\" to playlist "
-                              << spelled(id) << ": " << e.what() << "\n";
+                    // build. Counted per playlist and said in a calm sentence that
+                    // quotes the first refusal; every refusal's text goes to
+                    // the log through the reporter.
+                    reporter.warn("Engine library: could not add \"" + member.title + "\" to playlist " + spelled(id)
+                                  + ": " + e.what());
                     const auto seen = failureIndex.find(id);
                     if (seen != failureIndex.end()) {
-                        ++result.playlistEntriesNotAdded[seen->second].failedTracks;
+                        PlaylistEntryNotAdded &existing = result.playlistEntriesNotAdded[seen->second];
+                        ++existing.failedTracks;
+                        if (existing.failedExamples.size() < 3) {
+                            existing.failedExamples.push_back(member.title);
+                        }
                     } else {
                         PlaylistEntryNotAdded notAdded;
                         notAdded.playlistPath = spelled(id);
                         notAdded.failedTracks = 1;
+                        notAdded.failedExamples.push_back(member.title);
+                        notAdded.failedReason = e.what();
+                        while (!notAdded.failedReason.empty()
+                               && (notAdded.failedReason.back() == '.' || notAdded.failedReason.back() == ' ')) {
+                            notAdded.failedReason.pop_back();
+                        }
                         failureIndex.emplace(id, result.playlistEntriesNotAdded.size());
                         result.playlistEntriesNotAdded.push_back(std::move(notAdded));
                     }
@@ -971,16 +982,28 @@ std::string describePlaylistNotCreated(const PlaylistNotCreated &entry)
 std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry)
 {
     if (entry.failedTracks > 0) {
-        return (entry.failedTracks == 1 ? std::string("One track") : std::to_string(entry.failedTracks) + " tracks")
-               + " could not be added to " + entry.playlistPath
-               + "; " + (entry.failedTracks == 1 ? "it is" : "they are")
-               + " in the library, so you can add "
-               + (entry.failedTracks == 1 ? "it" : "them") + " to the playlist by hand";
+        std::string named;
+        for (std::size_t i = 0; i < entry.failedExamples.size(); ++i) {
+            named += (i == 0 ? "" : ", ") + entry.failedExamples[i];
+        }
+        const int more = entry.failedTracks - static_cast<int>(entry.failedExamples.size());
+        if (more > 0) {
+            named += " and " + std::to_string(more) + " more";
+        }
+        const bool one = entry.failedTracks == 1;
+        return (one ? std::string("One track (") : std::to_string(entry.failedTracks) + " tracks (") + named
+               + ") could not be added to " + entry.playlistPath
+               + (entry.failedReason.empty()
+                  ? std::string()
+                  : std::string(one ? ", because the library said: " : ", the first because the library said: ")
+                        + entry.failedReason)
+               + ". " + (one ? "It is" : "They are") + " in the library, so you can add "
+               + (one ? "it" : "them") + " to the playlist by hand";
     }
     const std::string track = entry.artist.empty() ? entry.trackTitle : entry.trackTitle + " by " + entry.artist;
     const std::string times = entry.extraCopies <= 1 ? std::string("twice") : std::to_string(entry.extraCopies + 1) + " times";
     return track + " is in " + entry.playlistPath + " " + times
-           + "; Engine keeps one entry; remove the extra ones in rekordbox if you like";
+           + ". Engine keeps one entry, so you can remove the extra ones in rekordbox if you like";
 }
 
 std::string describePlaylistRenamed(const PlaylistRenamed &entry)

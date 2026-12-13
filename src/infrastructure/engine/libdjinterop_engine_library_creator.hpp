@@ -84,13 +84,15 @@ struct PlaylistEntryNotAdded
     std::string artist;        // empty when the track has none
     int extraCopies = 0;       // copies refused as duplicates: 1 means "twice"
     // When Engine refused tracks for another reason: how many, for this
-    // playlist (title and artist then stay empty). The raw reason is logged,
-    // not shown.
+    // playlist (title and artist then stay empty). Every raw reason is also
+    // logged (ProgressReporter::warn); the sentence shows the first one.
     int failedTracks = 0;
+    std::vector<std::string> failedExamples;  // up to 3 of their titles
+    std::string failedReason;                 // the first refusal's text, trimmed; shown with the sentence
 };
 
-// One calm sentence, e.g. "Song One by Artist is in Techno/Peak Time twice;
-// Engine keeps one entry; remove the extra ones in rekordbox if you like".
+// One calm sentence, e.g. "Song One by Artist is in Techno/Peak Time twice.
+// Engine keeps one entry, so you can remove the extra ones in rekordbox if you like".
 std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry);
 
 struct EngineLibraryCreationResult

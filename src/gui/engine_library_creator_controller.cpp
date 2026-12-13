@@ -12,6 +12,7 @@
 #include "gui/async_request.hpp"
 #include "gui/sleep_inhibitor.hpp"
 
+#include <QDebug>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <filesystem>
@@ -73,6 +74,11 @@ std::shared_ptr<QtProgressReporter> EngineLibraryCreatorController::makeReporter
     });
     connect(reporter.get(), &QtProgressReporter::progressed, this,
             [this](int current) { setScanProgress(current, m_scanTotal); });
+    // Warnings from the create (a track a playlist refused, with the
+    // library's own text) go through qWarning to stderr, where std::cerr
+    // output used to land; the summary dialog says it in calm words.
+    connect(reporter.get(), &QtProgressReporter::warningRaised, this,
+            [](const QString &text) { qWarning("%s", qUtf8Printable(text)); });
     return reporter;
 }
 

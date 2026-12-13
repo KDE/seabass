@@ -633,20 +633,32 @@ int main()
         }
         assert((said
                 == std::set<std::string>{
-                    "On Twice by Artist is in Techno/Peak Time twice; Engine keeps one entry; remove the extra ones in "
+                    "On Twice by Artist is in Techno/Peak Time twice. Engine keeps one entry, so you can remove the extra ones in "
                     "rekordbox if you like",
-                    "song2.mp3 is in Techno/Peak Time 3 times; Engine keeps one entry; remove the extra ones in "
+                    "song2.mp3 is in Techno/Peak Time 3 times. Engine keeps one entry, so you can remove the extra ones in "
                     "rekordbox if you like"}));
         // Another refusal is said per playlist, in our words. No cheap way
         // exists to make libdjinterop's add_track_back() fail other than
         // with a duplicate (the tracks are created by the same call), so only
         // the sentence is checked here, not the catch that records it.
-        assert(describePlaylistEntryNotAdded({"Techno/Peak Time", "", "", 0, 3})
-               == "3 tracks could not be added to Techno/Peak Time; they are in the library, so you can add them to "
-                  "the playlist by hand");
-        assert(describePlaylistEntryNotAdded({"Techno/Peak Time", "", "", 0, 1})
-               == "One track could not be added to Techno/Peak Time; it is in the library, so you can add it to the "
-                  "playlist by hand");
+        {
+            seabass::infrastructure::engine::PlaylistEntryNotAdded many;
+            many.playlistPath = "Techno/Peak Time";
+            many.failedTracks = 5;
+            many.failedExamples = {"A", "B", "C"};
+            many.failedReason = "disk full";
+            assert(describePlaylistEntryNotAdded(many)
+                   == "5 tracks (A, B, C and 2 more) could not be added to Techno/Peak Time, the first because the library said: "
+                      "disk full. They are in the library, so you can add them to the playlist by hand");
+            seabass::infrastructure::engine::PlaylistEntryNotAdded one;
+            one.playlistPath = "Techno/Peak Time";
+            one.failedTracks = 1;
+            one.failedExamples = {"A"};
+            one.failedReason = "disk full";
+            assert(describePlaylistEntryNotAdded(one)
+                   == "One track (A) could not be added to Techno/Peak Time, because the library said: disk full. It is in the library, so you can add it "
+                      "to the playlist by hand");
+        }
         // And Engine really kept only one entry per track in the playlist.
         {
             sqlite3 *db = nullptr;
