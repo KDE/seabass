@@ -1548,7 +1548,7 @@ void RekordboxExportSyncController::stageSelected()
         stagedRenames.emplace_back(e.fromPath, e.toPath);
         planned.push_back({{i}, true, [enginePath, e](int hint) -> std::unique_ptr<PendingChange> {
                                return std::make_unique<RenameEnginePlaylistChange>(enginePath, e.fromPath, e.toPath,
-                                                                                   hint);
+                                                                                   hint, e.toTitles);
                            }});
     };
     const auto stageRenamesNeededBy = [&](std::size_t create) {

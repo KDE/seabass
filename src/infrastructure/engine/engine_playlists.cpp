@@ -541,35 +541,49 @@ int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::s
 namespace
 {
 
-void renamedSpelled(const djinterop::playlist &pl, const std::string &prefix, const std::string &wanted,
-                    const std::string &newName, std::string &out, bool &found)
+// `titles`: the titles of pl's parents, top level first.
+void renamedTitles(const djinterop::playlist &pl, const std::string &prefix, std::vector<std::string> titles,
+                   const std::string &wanted, const std::string &newName, std::vector<std::string> &out, bool &found)
 {
     const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
     if (spelled == wanted) {
-        out = prefix.empty() ? newName : prefix + "/" + newName;
+        out = titles;
+        out.push_back(newName);
         found = true;
     }
+    titles.push_back(pl.name());
     for (const auto &child : pl.children()) {
-        renamedSpelled(child, spelled, wanted, newName, out, found);
+        renamedTitles(child, spelled, titles, wanted, newName, out, found);
     }
 }
 
 }  // namespace
 
-std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std::string &playlistPath,
-                                const std::string &newName, ReadFor purpose)
+std::vector<std::string> engineRenamedTitlesOf(const std::string &engineLibraryPath, const std::string &playlistPath,
+                                               const std::string &newName, ReadFor purpose)
 {
     // Live for a save, else from the shared read copy, as
     // enginePlaylistCountAtPath() opens its read (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, purpose);
     auto db = openEngineForReading(read, purpose);
-    std::string out;
+    std::vector<std::string> out;
     bool found = false;
     for (const auto &root : db.root_playlists()) {
-        renamedSpelled(root, "", playlistPath, newName, out, found);
+        renamedTitles(root, "", {}, playlistPath, newName, out, found);
     }
     if (!found) {
         throw std::runtime_error("engine: no playlist \"" + playlistPath + "\"");
+    }
+    return out;
+}
+
+std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std::string &playlistPath,
+                                const std::string &newName, ReadFor purpose)
+{
+    const auto titles = engineRenamedTitlesOf(engineLibraryPath, playlistPath, newName, purpose);
+    std::string out;
+    for (size_t i = 0; i < titles.size(); ++i) {
+        out += (i ? "/" : "") + titles[i];
     }
     return out;
 }
@@ -934,6 +948,84 @@ std::int64_t uniquePlaylist(const PlaylistTree &tree, const std::string &path)
     return ids.front();
 }
 
+// The titles of `id` and of every playlist above it, top level first;
+// empty for 0, the top level itself.
+std::vector<std::string> titlesOf(const PlaylistTree &tree, std::int64_t id)
+{
+    std::vector<std::string> titles;
+    for (size_t steps = 0; id != 0 && steps <= tree.rows.size(); ++steps) {
+        const auto it = tree.rows.find(id);
+        if (it == tree.rows.end()) {
+            break;
+        }
+        titles.insert(titles.begin(), it->second.title);
+        id = it->second.parent;
+    }
+    return titles;
+}
+
+// The playlists `titles` name, each level found among the children of
+// the one above by its own title, never by cutting a spelling at its
+// slashes: a title may hold a "/" (#324). Empty when a level is missing,
+// more than one when two siblings share a title. {0} for no titles.
+std::vector<std::int64_t> playlistsByTitles(const PlaylistTree &tree, const std::vector<std::string> &titles)
+{
+    std::vector<std::int64_t> level{0};
+    for (const auto &title : titles) {
+        std::vector<std::int64_t> next;
+        for (const auto &[id, row] : tree.rows) {
+            if (row.title == title && std::find(level.begin(), level.end(), row.parent) != level.end()) {
+                next.push_back(id);
+            }
+        }
+        level = std::move(next);
+        if (level.empty()) {
+            break;
+        }
+    }
+    return level;
+}
+
+// Where renameEnginePlaylist puts the playlist `subject` for `toTitles`:
+// its own parent when the new place only swaps the last title, else the
+// new parent the titles name. `parents` is what the titles find for a
+// move (empty: missing, more than one: ambiguous, also when the parent's
+// spelling names more than one playlist); for a rename in place it holds
+// the old parent alone.
+struct RenameTarget
+{
+    std::int64_t oldParent = 0;
+    bool inPlace = true;
+    std::vector<std::int64_t> parents;
+    std::string parentPath;
+};
+
+RenameTarget renameTarget(const PlaylistTree &tree, std::int64_t subject, const std::vector<std::string> &toTitles)
+{
+    RenameTarget target;
+    target.oldParent = tree.rows.at(subject).parent;
+    const std::vector<std::string> parentTitles(toTitles.begin(), toTitles.end() - 1);
+    target.parentPath = joinPlaylistPath(parentTitles, parentTitles.size());
+    // The same parent by its titles, or (#331) by its spelling: a move to
+    // a parent spelled like the old one is taken as staying in place, not
+    // thrown at, since a caller with only a spelling cannot say which was
+    // meant.
+    const auto oldParentSpelled = tree.spelled.find(target.oldParent);
+    const std::string oldParentPath = target.oldParent == 0                ? std::string()
+                                      : oldParentSpelled == tree.spelled.end() ? std::string("\n")
+                                                                               : oldParentSpelled->second;
+    target.inPlace = titlesOf(tree, target.oldParent) == parentTitles || oldParentPath == target.parentPath;
+    if (target.inPlace) {
+        target.parents = {target.oldParent};
+        return target;
+    }
+    target.parents = playlistsByTitles(tree, parentTitles);
+    if (!parentTitles.empty() && target.parents.size() == 1 && tree.at(target.parentPath).size() > 1) {
+        target.parents = tree.at(target.parentPath);
+    }
+    return target;
+}
+
 // A linked list as Engine keeps one: each row's id and the id of the row
 // after it, 0 after the last. The ids from the head in order when the
 // walk is whole (one head, no loop, no pointer outside the list, every
@@ -1138,9 +1230,22 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
 
 bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath, const std::string &toPath)
 {
-    splitPlaylistPath(fromPath);
-    const auto toParts = splitPlaylistPath(toPath);
-    refuseUnwritableTitle(toParts.back(), toPath);
+    return renameEnginePlaylist(engineLibraryPath, fromPath, splitPlaylistPath(toPath));
+}
+
+bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath,
+                          const std::vector<std::string> &toTitles)
+{
+    const std::string toPath = joinPlaylistPath(toTitles, toTitles.size());
+    if (toTitles.empty()) {
+        throw std::runtime_error("engine: no titles to rename \"" + fromPath + "\" to");
+    }
+    for (const auto &title : toTitles) {
+        if (title.empty()) {
+            throw std::runtime_error("engine: \"" + toPath + "\" is not a playlist path (an empty title)");
+        }
+    }
+    refuseUnwritableTitle(toTitles.back(), toPath);
     PlaylistWriter db(engineLibraryPath);
     const PlaylistTree tree = readPlaylistTree(db);
 
@@ -1151,30 +1256,25 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
     if (!tree.at(toPath).empty()) {
         throw std::runtime_error("engine: cannot rename \"" + fromPath + "\": \"" + toPath + "\" already exists");
     }
-    // A new path that only swaps the last title keeps the playlist in its
+    // A new place that only swaps the last title keeps the playlist in its
     // own parent, found by the row's parent link. Resolving that parent
     // again by its path would throw where another playlist spells the
     // same path, a root playlist titled "P/Q" beside the folder chain
     // P, Q (#331); renaming in place keeps the parent, so it has no need to.
-    const std::int64_t oldParent = tree.rows.at(subject).parent;
-    const auto oldParentSpelled = tree.spelled.find(oldParent);
-    const std::string inPlace = oldParent == 0 ? toParts.back()
-                                : oldParentSpelled == tree.spelled.end()
-                                    ? std::string()
-                                    : oldParentSpelled->second + "/" + toParts.back();
-    std::int64_t newParent = oldParent;
-    if (toPath != inPlace) {
-        // A move whose new parent path is spelled like the old parent is
-        // taken as staying in place (above), not thrown at, because
-        // Engine's paths cannot say which parent was meant.
-        // A move: the new parent is the one playlist its path spells.
-        newParent = 0;
-        if (toParts.size() > 1) {
-            newParent = uniquePlaylist(tree, joinPlaylistPath(toParts, toParts.size() - 1));
-            if (tree.within(newParent, subject)) {
-                throw std::runtime_error("engine: cannot move \"" + fromPath + "\" into itself (\"" + toPath + "\")");
-            }
-        }
+    // A move: the new parent is the one playlist its titles name, found
+    // level by level, and its spelling must name it alone (#324).
+    const RenameTarget target = renameTarget(tree, subject, toTitles);
+    const std::int64_t oldParent = target.oldParent;
+    if (target.parents.empty()) {
+        throw std::runtime_error("engine: no playlist \"" + target.parentPath + "\"");
+    }
+    if (target.parents.size() > 1) {
+        throw std::runtime_error("engine: " + std::to_string(target.parents.size()) + " playlists spell \""
+                                 + target.parentPath + "\"; refusing to pick one");
+    }
+    const std::int64_t newParent = target.parents.front();
+    if (!target.inPlace && tree.within(newParent, subject)) {
+        throw std::runtime_error("engine: cannot move \"" + fromPath + "\" into itself (\"" + toPath + "\")");
     }
     // Its children are respelled under the new path; none of those
     // spellings may already belong to a playlist outside it.
@@ -1195,7 +1295,7 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
     const std::int64_t oldNext = tree.rows.at(subject).next;
     const std::string editTime = engineEditTime();
     if (newParent == oldParent) {
-        db.run("UPDATE Playlist SET title = ?, lastEditTime = ? WHERE id = ?;", {toParts.back(), editTime, subject});
+        db.run("UPDATE Playlist SET title = ?, lastEditTime = ? WHERE id = ?;", {toTitles.back(), editTime, subject});
     } else {
         // libdjinterop's playlist_table::update for a changed parent, with
         // nextListId 0 (Engine has no UPDATE trigger for this): detach the
@@ -1208,7 +1308,7 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
                {oldNext, subject, oldParent});
         db.run("UPDATE Playlist SET nextListId = ? WHERE nextListId = 0 AND parentListId = ?;", {subject, newParent});
         db.run("UPDATE Playlist SET title = ?, parentListId = ?, nextListId = 0, lastEditTime = ? WHERE id = ?;",
-               {toParts.back(), newParent, editTime, subject});
+               {toTitles.back(), newParent, editTime, subject});
     }
 
     const PlaylistTree after = readPlaylistTree(db);
@@ -1546,15 +1646,25 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::
 std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
                                 const std::string &toPath)
 {
-    std::vector<std::string> toParts;
+    std::vector<std::string> toTitles;
     try {
-        toParts = splitPlaylistPath(toPath);
+        toTitles = splitPlaylistPath(toPath);
     } catch (const std::runtime_error &) {
         return "does not take a playlist or folder without a name; give every playlist and folder in the path a name and try again";
     }
-    if (toParts.back().find(';') != std::string::npos) {
+    return engineRenameRefusal(engineLibraryPath, fromPath, toTitles);
+}
+
+std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
+                                const std::vector<std::string> &toTitles)
+{
+    if (toTitles.empty() || std::find(toTitles.begin(), toTitles.end(), std::string()) != toTitles.end()) {
+        return "does not take a playlist or folder without a name; give every playlist and folder in the path a name and try again";
+    }
+    if (toTitles.back().find(';') != std::string::npos) {
         return "does not take a ';' in a playlist name";
     }
+    const std::string toPath = joinPlaylistPath(toTitles, toTitles.size());
     PlaylistWriter db(engineLibraryPath);
     const PlaylistTree tree = readPlaylistTree(db);
     // renameEnginePlaylist throws on this while writing; said now instead.
@@ -1565,28 +1675,20 @@ std::string engineRenameRefusal(const std::string &engineLibraryPath, const std:
         return {};
     }
     const std::int64_t subject = tree.at(fromPath).front();
-    // A move, as renameEnginePlaylist takes it: the new parent path must
-    // spell exactly one playlist, and not the playlist itself or one in it.
-    // Said now rather than thrown while writing, after the other libraries
-    // were written.
-    const std::int64_t oldParent = tree.rows.at(subject).parent;
-    const auto oldParentSpelled = tree.spelled.find(oldParent);
-    const std::string inPlace = oldParent == 0 ? toParts.back()
-                                : oldParentSpelled == tree.spelled.end()
-                                    ? std::string()
-                                    : oldParentSpelled->second + "/" + toParts.back();
-    if (fromPath != toPath && toPath != inPlace && toParts.size() > 1) {
-        const std::string newParentPath = joinPlaylistPath(toParts, toParts.size() - 1);
-        const auto parents = tree.at(newParentPath);
-        if (parents.empty()) {
-            return "has no playlist or folder \"" + newParentPath + "\" to move it into; create that folder first, "
-                   "or rename it without the '/'";
+    // A move, as renameEnginePlaylist takes it: the new parent's titles
+    // must name exactly one playlist, and not the playlist itself or one
+    // in it. Said now rather than thrown while writing, after the other
+    // libraries were written.
+    const RenameTarget target = renameTarget(tree, subject, toTitles);
+    if (fromPath != toPath && !target.inPlace) {
+        if (target.parents.empty()) {
+            return "has no playlist or folder \"" + target.parentPath + "\" to move it into; create that folder first";
         }
-        if (parents.size() > 1) {
-            return "has more than one playlist or folder spelled \"" + newParentPath
+        if (target.parents.size() > 1) {
+            return "has more than one playlist or folder spelled \"" + target.parentPath
                    + "\", so it cannot tell which to move it into; rename one of them first";
         }
-        if (tree.within(parents.front(), subject)) {
+        if (tree.within(target.parents.front(), subject)) {
             return "has no way to move a playlist into itself (\"" + toPath + "\"); choose a parent outside it";
         }
     }

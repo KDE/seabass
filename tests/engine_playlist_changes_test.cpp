@@ -245,6 +245,23 @@ int main(int argc, char **argv)
         std::cout << "case 5/6 (a playlist or a parent folder missing from Engine: what, why and next) OK\n";
     }
 
+    // 7. A "/" in the new name: the titles go through whole, the
+    // joined path is display only.
+    {
+        const std::int64_t id008 = playlistId(stick.db, "Playlist 008");
+        auto slashRename = std::make_shared<RenameEnginePlaylistChange>(
+            stick.enginePath(), "Playlist 008", "Iranian Chillout / Isfahan", 1,
+            std::vector<std::string>{"Iranian Chillout / Isfahan"});
+        const SaveLoopResult r = testing::saveChanges({slashRename}, stick.pioneerPath(), stick.enginePath());
+        if (!r.error.isEmpty()) {
+            std::cerr << "slash rename: " << r.error.toStdString() << "\n";
+        }
+        assert(r.error.isEmpty() && r.appliedIds == QStringList{slashRename->id()});
+        assert(playlistId(stick.db, "Iranian Chillout / Isfahan") == id008 && "renamed in place, same id");
+        assert(enginePlaylistCountAtPath(library, "Playlist 008") == 0);
+        std::cout << "case 7 (a rename to a name with a \"/\" by titles) OK\n";
+    }
+
     std::cout << "engine_playlist_changes_test: all cases passed\n";
     return 0;
 }

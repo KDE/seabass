@@ -114,8 +114,12 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
 }
 
 RenameEnginePlaylistChange::RenameEnginePlaylistChange(QString enginePath, std::string from, std::string to,
-                                                       int itemCountHint)
-    : m_enginePath(std::move(enginePath)), m_from(std::move(from)), m_to(std::move(to)), m_itemCountHint(itemCountHint)
+                                                       int itemCountHint, std::vector<std::string> toTitles)
+    : m_enginePath(std::move(enginePath))
+    , m_from(std::move(from))
+    , m_to(std::move(to))
+    , m_toTitles(std::move(toTitles))
+    , m_itemCountHint(itemCountHint)
 {
 }
 
@@ -197,11 +201,15 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         }
         // Read from this save's own write session, so a folder an earlier
         // change of the same save made is there to be found.
-        if (const std::string why = infrastructure::engine::engineRenameRefusal(root, m_from, m_to); !why.empty()) {
+        const std::string why = m_toTitles.empty() ? infrastructure::engine::engineRenameRefusal(root, m_from, m_to)
+                                                   : infrastructure::engine::engineRenameRefusal(root, m_from, m_toTitles);
+        if (!why.empty()) {
             return ChangeOutcome::failure(QStringLiteral("The playlist %1 was not renamed to %2: Engine %3.")
                                               .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(why)));
         }
-        if (!infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)) {
+        const bool renamed = m_toTitles.empty() ? infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)
+                                                : infrastructure::engine::renameEnginePlaylist(root, m_from, m_toTitles);
+        if (!renamed) {
             ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
             return ChangeOutcome::skip();
         }

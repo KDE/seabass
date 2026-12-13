@@ -1240,6 +1240,7 @@ private:
             rename.pdbId = r.id;
             rename.fromPath = from;
             rename.toPath = r.path;
+            rename.toTitles = titlesOf(r.path);
             rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
                                        "Rename " + quoted(from) + " to " + quoted(r.path), state, parentDeps);
             choice.emplace_back(std::move(rename));
@@ -1739,6 +1740,7 @@ private:
                 move.pdbId = r.id;
                 move.fromPath = from;
                 move.toPath = r.path;
+                move.toTitles = titlesOf(r.path);
                 move.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
                                          "Move " + quoted(from) + " to " + quoted(r.path), state, parentDeps);
                 conflict.rekordboxChoice.emplace_back(std::move(move));
@@ -1778,6 +1780,7 @@ private:
                     rename.pdbId = r.id;
                     rename.fromPath = pathAfterRenames(b->path);
                     rename.toPath = r.path;
+                    rename.toTitles = titlesOf(r.path);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
                                                unsureWhich ? keptByTheRenameText(*b, r)
                                                            : "rekordbox renamed this playlist from " + quoted(b->path)
@@ -1842,6 +1845,7 @@ private:
                     rename.pdbId = r.id;
                     rename.fromPath = pathAfterRenames(*guess);
                     rename.toPath = r.path;
+                    rename.toTitles = titlesOf(r.path);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::NoBaselineRenameGuess,
                                                "Rename " + quoted(*guess) + " to " + quoted(r.path), state, parentDeps);
                     create.header = makeHeader(key, true, false, EngineUpdateReason::NoBaselineRenameGuess,

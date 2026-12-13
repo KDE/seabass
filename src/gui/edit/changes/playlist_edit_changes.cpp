@@ -1585,6 +1585,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     {
         bool write = false;
         std::string renamed;
+        // Engine: `renamed` as titles, top level first (#324).
+        std::vector<std::string> renamedTitles;
         uint32_t pdbId = 0;
     };
     Plan pdbPlan;
@@ -1662,15 +1664,21 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             // From the tree's own parent links, not from the last '/' of the
             // string, which a "/" inside the name would turn into a cut
             // inside the name (#317).
-            enginePlan.renamed = atOld == 0 ? renamedPath(m_playlist, m_newName)
-                                            : infrastructure::engine::engineRenamedPathOf(root, m_playlist, m_newName);
+            if (atOld == 0) {
+                enginePlan.renamed = renamedPath(m_playlist, m_newName);
+            } else {
+                enginePlan.renamedTitles = infrastructure::engine::engineRenamedTitlesOf(root, m_playlist, m_newName);
+                for (size_t i = 0; i < enginePlan.renamedTitles.size(); ++i) {
+                    enginePlan.renamed += (i ? "/" : "") + enginePlan.renamedTitles[i];
+                }
+            }
             enginePlan.write = check("Engine DJ", enginePlan.renamed, atOld,
                                      infrastructure::engine::enginePlaylistCountAtPath(root, enginePlan.renamed), false,
                                      false);
             if (enginePlan.write) {
                 // What renameEnginePlaylist would throw on while writing:
                 // said now, before anything is written (#331).
-                if (const std::string why = infrastructure::engine::engineRenameRefusal(root, m_playlist, enginePlan.renamed);
+                if (const std::string why = infrastructure::engine::engineRenameRefusal(root, m_playlist, enginePlan.renamedTitles);
                     !why.empty()) {
                     refused.push_back("Engine DJ " + why);
                     enginePlan.write = false;
@@ -1715,7 +1723,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         if (enginePlan.write) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RenameLabel);
-            if (infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_playlist, enginePlan.renamed)) {
+            if (infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_playlist, enginePlan.renamedTitles)) {
                 session.noteItemApplied();
                 ++done;
             }

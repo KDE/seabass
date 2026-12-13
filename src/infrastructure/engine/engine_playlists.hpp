@@ -218,6 +218,12 @@ int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::s
 std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std::string &playlistPath,
                                 const std::string &newName, ReadFor purpose = ReadFor::Writing);
 
+// The same, as titles from the top level down: the titles of the
+// playlist's parents and newName last, for renameEnginePlaylist's titles
+// form. A "/" inside a parent's title stays inside that title.
+std::vector<std::string> engineRenamedTitlesOf(const std::string &engineLibraryPath, const std::string &playlistPath,
+                                               const std::string &newName, ReadFor purpose = ReadFor::Writing);
+
 // Every playlist and folder in the library, depth first in Engine's
 // order, each with its path as the Engine reader spells it, whether it
 // has children (Engine's only notion of a folder), and how many
@@ -331,7 +337,17 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
 // that only changes the last title is a rename in place: the playlist
 // keeps its own parent, whatever else spells that parent's path. Returns
 // false when fromPath and toPath are the same, true when it renamed.
+// toPath is cut at every "/": a stopgap for callers that know no titles.
 bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath, const std::string &toPath);
+
+// The same, given the new place as titles from the top level down: a
+// title may hold a "/" and stays one playlist ({"A / B"} renames to one
+// top-level playlist, never to " B" in a folder "A "). The new parent of
+// a move is found level by level, by its parent and its own title, and
+// its spelling must name it alone. fromPath is matched whole against the
+// spelled paths, never cut. A stopgap for #324's playlist path type.
+bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath,
+                          const std::vector<std::string> &toTitles);
 
 // How many smart playlists (the Smartlist table, Engine 3) are filed by
 // a path at or below playlistPath: Engine keeps a smart playlist's place
@@ -353,6 +369,11 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::
 // ';' answer is never reached; it is for other callers.
 std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
                                 const std::string &toPath);
+
+// The same, for renameEnginePlaylist's titles form: a "/" in a title is
+// part of the title.
+std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
+                                const std::vector<std::string> &toTitles);
 
 // Puts the track into the playlist at playlistPath right after the entry
 // for afterTrackId. With no anchor, or an anchor that is not in the list

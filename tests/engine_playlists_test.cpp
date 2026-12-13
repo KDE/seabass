@@ -477,6 +477,50 @@ int main(int argc, char **argv)
     unchangedApartFrom({}, {folder});
     assert(throws([&] { renameEnginePlaylist(library, "New Folder", "Ghost"); }, "a child would become ambiguous"));
     unchangedApartFrom({}, {});
+
+    // By titles: a "/" in the new name, or in a title on the way, is part of
+    // that title. The joined path used to be cut at every "/".
+    {
+        const std::int64_t id011 = playlistId(db, "Playlist 011", 0);
+        assert(engineRenameRefusal(library, "Playlist 011", Titles{"Iranian Chillout / Isfahan"}).empty());
+        assert(renameEnginePlaylist(library, "Playlist 011", Titles{"Iranian Chillout / Isfahan"}));
+        assert(playlistId(db, "Iranian Chillout / Isfahan", 0) == id011 && "renamed in place, same id");
+        assert(!enginePlaylistExists(library, "Playlist 011"));
+        assert(!renameEnginePlaylist(library, "Iranian Chillout / Isfahan", Titles{"Iranian Chillout / Isfahan"}));
+        unchangedApartFrom({}, {});
+
+        const std::int64_t slashKid = createEnginePlaylist(library, Titles{"F", "A / B"});
+        const std::int64_t f = playlistId(db, "F", 0);
+        unchangedApartFrom({}, {0, f});
+        createEnginePlaylist(library, Titles{"G"});
+        const std::int64_t g = playlistId(db, "G", 0);
+        unchangedApartFrom({}, {0});
+        assert(engineRenameRefusal(library, "F/A / B", Titles{"G", "A / B"}).empty());
+        assert(renameEnginePlaylist(library, "F/A / B", Titles{"G", "A / B"}));
+        assert(playlistId(db, "A / B", g) == slashKid && "moved into G, same id");
+        assert(enginePlaylistCountAtPath(library, "F/A / B") == 0);
+        assert(playlistId(db, "A / B", 0) == slashTop && "the top-level \"A / B\" untouched");
+        unchangedApartFrom({}, {f, g});
+
+        const std::int64_t id012 = playlistId(db, "Playlist 012", 0);
+        assert(renameEnginePlaylist(library, "Playlist 012", Titles{"Fold / er", "Moved 012"}));
+        assert(playlistId(db, "Moved 012", slashFolder) == id012 && "moved into a folder with a \"/\" in its title");
+        unchangedApartFrom({}, {0, slashFolder});
+
+        assert(renameEnginePlaylist(library, "Fold / er/Kid", Titles{"Fold / er", "Kid / Two"}));
+        assert(playlistId(db, "Kid / Two", slashFolder) == kid && "renamed in place inside \"Fold / er\"");
+        unchangedApartFrom({}, {});
+
+        const std::string missing = engineRenameRefusal(library, "Playlist 013", Titles{"No Such", "X"});
+        assert(missing.find("no playlist or folder \"No Such\"") != std::string::npos);
+        assert(engineRenameRefusal(library, "Playlist 013", Titles{"New Folder/New List", "X"}).find("more than one")
+                   != std::string::npos
+               && "a parent spelled by two playlists, by titles too");
+        assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{"No Such", "X"}); }, "titles: no new parent"));
+        assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{}); }, "titles: none"));
+        assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{"G", ""}); }, "titles: empty title"));
+        unchangedApartFrom({}, {});
+    }
     (void)child;
     (void)plantedAmbiguous;
     (void)plantedGhost;

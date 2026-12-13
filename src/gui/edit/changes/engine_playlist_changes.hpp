@@ -70,7 +70,11 @@ private:
 class RenameEnginePlaylistChange : public PendingChange
 {
 public:
-    RenameEnginePlaylistChange(QString enginePath, std::string from, std::string to, int itemCountHint);
+    // `toTitles`: the titles `to` joins, top level first, when known. A
+    // title may hold a "/", so the new place is found from these, never by
+    // cutting `to` (#324). Empty: cut `to` at "/". Stopgap for #324.
+    RenameEnginePlaylistChange(QString enginePath, std::string from, std::string to, int itemCountHint,
+                               std::vector<std::string> toTitles = {});
 
     static QString idFor(const std::string &from);
 
@@ -89,6 +93,7 @@ private:
     QString m_enginePath;
     std::string m_from;
     std::string m_to;
+    std::vector<std::string> m_toTitles;
     int m_itemCountHint = 1;
 };
 

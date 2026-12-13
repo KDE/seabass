@@ -225,6 +225,10 @@ struct PlaylistRename
     // them in order finds it there.
     std::string fromPath;
     std::string toPath;
+    // The titles `toPath` joins, top level first, when known: a title may
+    // hold a "/", so the writer finds the new place from these, never by
+    // cutting `toPath` (#324). Empty: not known. A stopgap for #324.
+    std::vector<std::string> toTitles;
 };
 
 struct PlaylistDelete
