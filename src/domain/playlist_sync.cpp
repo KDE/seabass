@@ -324,4 +324,37 @@ std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, con
     return out;
 }
 
+std::optional<std::vector<PlaylistAlignment>> alignFromOneEnginePlaylist(
+    const std::vector<PlaylistCatalog> &catalogs, const PlaylistDifference &difference, const std::string &reference,
+    std::int64_t engineId, const std::function<std::string(const std::string &)> &key)
+{
+    if (engineId == 0 || reference == "engine") {
+        return std::nullopt;
+    }
+    std::vector<PlaylistCatalog> narrowed = catalogs;
+    for (auto &catalog : narrowed) {
+        if (catalog.format != "engine") {
+            continue;
+        }
+        for (auto &track : catalog.tracks) {
+            bool unkeyed = false;
+            std::erase_if(track.playlists, [&](const PlaylistMembership &m) {
+                unkeyed = unkeyed || (m.name == difference.name && m.playlistId == 0);
+                return m.name == difference.name && static_cast<std::int64_t>(m.playlistId) != engineId;
+            });
+            if (unkeyed) {
+                return std::nullopt;
+            }
+        }
+    }
+    const PlaylistIndex one(narrowed, key);
+    auto alignments = alignTo(difference, reference, one);
+    for (const auto &alignment : alignments) {
+        if (alignment.format == "engine" && alignment.create) {
+            return std::nullopt;
+        }
+    }
+    return alignments;
+}
+
 }  // namespace seabass::domain

@@ -668,6 +668,49 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     }
                     return found != nullptr ? *found : std::vector<std::string>{};
                 };
+                // Engine's playlist nodes, read once and only when a
+                // twinned path needs one.
+                std::optional<std::vector<domain::EnginePlaylistInfo>> engineNodes;
+                // The alignments from the one Engine playlist `titles`
+                // name, when they name exactly one and its tracks carry its
+                // id: the index keys members by path, so two Engine
+                // playlists that spell it would be merged (#324). Without
+                // that the plan stays the union and the twins still refuse.
+                const auto planFromOneEngineList = [&](const domain::PlaylistDifference &difference,
+                                                       const std::string &reference,
+                                                       const std::vector<std::string> &titles)
+                    -> std::optional<std::pair<std::vector<domain::PlaylistAlignment>, std::int64_t>> {
+                    if (titles.empty() || reference == "engine" || enginePath.isEmpty()) {
+                        return std::nullopt;
+                    }
+                    try {
+                        if (!engineNodes) {
+                            engineNodes = infrastructure::engine::listEnginePlaylists(enginePath.toStdString());
+                        }
+                    } catch (const std::exception &) {
+                        return std::nullopt;
+                    }
+                    std::int64_t id = 0;
+                    int named = 0;
+                    for (const auto &node : *engineNodes) {
+                        if (node.titles == titles) {
+                            id = node.id;
+                            ++named;
+                        }
+                    }
+                    if (named != 1 || id == 0) {
+                        return std::nullopt;
+                    }
+                    auto alignments = domain::alignFromOneEnginePlaylist(
+                        catalogs, difference, reference, id, [&cancel, &key](const std::string &file) {
+                            cancel.throwIfCancelled();
+                            return key(file);
+                        });
+                    if (!alignments) {
+                        return std::nullopt;
+                    }
+                    return std::pair{std::move(*alignments), id};
+                };
                 for (auto &difference : differences) {
                     cancel.throwIfCancelled();
                     PlaylistFinding finding;
@@ -691,6 +734,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                         int leftOut = 0;
                         std::vector<domain::PlaylistAlignment> kept;
                         auto alignments = domain::alignTo(difference, side.format, index);
+                        std::vector<std::string> engineTitles;
+                        if (finding.twinsAtScan.contains("engine") && finding.twinsAtScan.at("engine") > 1) {
+                            engineTitles = titlesIn(side.format, difference.name);
+                            if (auto one = planFromOneEngineList(difference, side.format, engineTitles)) {
+                                alignments = std::move(one->first);
+                                finding.enginePlannedById[side.format] = one->second;
+                            } else {
+                                engineTitles.clear();
+                            }
+                        }
                         // What rekordbox's copy will hold after this repair:
                         // what it holds, and what the repair adds to it
                         // (export.pdb takes appended entries since #62).
@@ -730,7 +783,9 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                                 kept.push_back(std::move(alignment));
                             }
                         }
-                        if (std::any_of(kept.begin(), kept.end(), [](const auto &a) { return a.create; })) {
+                        if (!engineTitles.empty()) {
+                            finding.titlesByReference[side.format] = std::move(engineTitles);
+                        } else if (std::any_of(kept.begin(), kept.end(), [](const auto &a) { return a.create; })) {
                             auto titles = titlesIn(side.format, difference.name);
                             if (!titles.empty()) {
                                 finding.titlesByReference[side.format] = std::move(titles);
@@ -2564,9 +2619,15 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     // Staged first (it replaces a match staged before): refused, the
     // choice made before, staged or being read, stays as it was.
     const auto titles = finding->titlesByReference.find(ref);
+    std::map<std::string, int> twins = finding->twinsAtScan;
+    std::int64_t engineId = 0;
+    if (const auto planned = finding->enginePlannedById.find(ref); planned != finding->enginePlannedById.end()) {
+        twins.erase("engine");
+        engineId = planned->second;
+    }
     if (!m_session->stage(std::make_unique<AlignPlaylistChange>(
-            m_rekordboxPath, m_enginePath, name, ref, alignments->second, 1, finding->twinsAtScan,
-            titles == finding->titlesByReference.end() ? std::vector<std::string>{} : titles->second))) {
+            m_rekordboxPath, m_enginePath, name, ref, alignments->second, 1, std::move(twins),
+            titles == finding->titlesByReference.end() ? std::vector<std::string>{} : titles->second, engineId))) {
         emit playlistsChanged();
         return;
     }

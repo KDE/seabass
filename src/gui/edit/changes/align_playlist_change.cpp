@@ -124,10 +124,11 @@ PlaylistTwins twinnedPlaylistPaths(const QString &pioneerRoot, const QString &en
 AlignPlaylistChange::AlignPlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist,
                                          std::string reference, std::vector<domain::PlaylistAlignment> alignments,
                                          int itemCountHint, std::map<std::string, int> twinsAtScan,
-                                         std::vector<std::string> referenceTitles)
+                                         std::vector<std::string> referenceTitles, std::int64_t scannedEngineId)
     : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_playlist(std::move(playlist)),
       m_reference(std::move(reference)), m_alignments(std::move(alignments)), m_itemCountHint(itemCountHint),
-      m_twinsAtScan(std::move(twinsAtScan)), m_referenceTitles(std::move(referenceTitles))
+      m_twinsAtScan(std::move(twinsAtScan)), m_referenceTitles(std::move(referenceTitles)),
+      m_scannedEngineId(scannedEngineId)
 {
 }
 
@@ -288,9 +289,9 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
             }();
             if (one) {
-                // The scan keyed Engine's members by path, so the plan came
-                // from the union of twins: a twin count seen then still
-                // refuses, until the scan keys members by id (#324).
+                // The one playlist the titles name: the scan planned from
+                // it alone when it passed no Engine twin count, and a count
+                // it did pass (a plan from the union) still refuses.
                 spellings["engine"] = std::max(spellings["engine"], 1);
             } else {
                 count("engine", infrastructure::engine::enginePlaylistCountAtPath(
@@ -310,7 +311,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         // path; without them the path has to name one. Found before any
         // library is written, unless this save creates it below.
         std::optional<std::int64_t> engineListId;
-        const auto resolveEngineList = [&](const std::string &root) {
+        const auto resolveEngineListByName = [&](const std::string &root) {
             if (!engineByTitles()) {
                 return infrastructure::engine::resolveEnginePlaylistId(root, m_playlist);
             }
@@ -327,6 +328,19 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
                 throw;
             }
+        };
+        // The scan planned from one Engine playlist (m_scannedEngineId): an
+        // earlier change of this save may have deleted and recreated it,
+        // and the titles then name a new playlist the plan was not built
+        // from, which it would fill only in part.
+        const auto resolveEngineList = [&](const std::string &root) {
+            const std::int64_t id = resolveEngineListByName(root);
+            if (m_scannedEngineId != 0 && id != m_scannedEngineId) {
+                throw std::runtime_error("Engine's playlist \"" + m_playlist
+                                         + "\" is not the one the scan planned from, so nothing was changed. "
+                                           "Scan the stick again and run Align once more.");
+            }
+            return id;
         };
         for (const auto &a : m_alignments) {
             if (a.format == "engine" && !a.create && (!a.add.empty() || !a.remove.empty())) {

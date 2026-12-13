@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <map>
 #include <string>
 
@@ -42,7 +43,8 @@ class AlignPlaylistChange : public PendingChange
 public:
     AlignPlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, std::string reference,
                         std::vector<domain::PlaylistAlignment> alignments, int itemCountHint,
-                        std::map<std::string, int> twinsAtScan = {}, std::vector<std::string> referenceTitles = {});
+                        std::map<std::string, int> twinsAtScan = {}, std::vector<std::string> referenceTitles = {},
+                        std::int64_t scannedEngineId = 0);
 
     static QString idFor(const std::string &playlist);
 
@@ -69,6 +71,10 @@ private:
     // the union of both, whatever an earlier change of the save left.
     std::map<std::string, int> m_twinsAtScan;
     std::vector<std::string> m_referenceTitles;
+    // Playlist.id of the Engine playlist the scan planned from when the
+    // titles named one of several that spell the path, else 0: the save
+    // refuses when the titles name another one by then (#324).
+    std::int64_t m_scannedEngineId = 0;
 };
 
 }  // namespace seabass::gui

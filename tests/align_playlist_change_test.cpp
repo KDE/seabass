@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -1055,6 +1057,14 @@ int main(int argc, char **argv)
         const std::int64_t flat = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Tw/Pl"});
         const std::int64_t nested = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Tw", "Pl"});
         assert(flat != nested);
+        {
+            // The scan tells the two apart by the id its members carry.
+            std::map<std::vector<std::string>, std::int64_t> scanned;
+            for (const auto &node : infrastructure::engine::listEnginePlaylists(pathToUtf8(engine))) {
+                scanned[node.titles] = node.id;
+            }
+            assert(scanned.at(Titles{"Tw/Pl"}) == flat && scanned.at(Titles{"Tw", "Pl"}) == nested);
+        }
         const auto listed = [&](std::int64_t id) {
             return infrastructure::engine::engineTrackIdsInPlaylistById(pathToUtf8(engine), id);
         };
@@ -1072,9 +1082,10 @@ int main(int argc, char **argv)
         assert(!refused.error.isEmpty() && "twins by path, no titles: refused");
         assert(listed(flat).empty() && listed(nested).empty() && "nothing written");
         {
-            // As production passes it: the scan saw two Engine playlists at
-            // the path and planned from the union of both, so titles at
-            // apply do not make it safe. Refused, nothing written.
+            // As production passes it when the scan could not plan from one
+            // playlist: it saw two Engine playlists at the path and planned
+            // from the union of both, so titles at apply do not make it
+            // safe. Refused, nothing written.
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
             const auto r = runSaveLoop({std::make_shared<AlignPlaylistChange>(
                                            pioneerQ, engineQ, "Tw/Pl", "rekordbox",
@@ -1095,6 +1106,53 @@ int main(int argc, char **argv)
         assert(nestedSaved.error.isEmpty());
         assert((listed(nested) == std::vector<std::int64_t>{engineId[A03]}));
         assert((listed(flat) == std::vector<std::int64_t>{engineId[A01], engineId[A02]}) && "the flat one is untouched");
+        {
+            // What the scan plans from: the ids the reader puts on each
+            // member are the ids listEnginePlaylists reports for the twins.
+            std::map<std::int64_t, std::set<std::uint32_t>> idsOfTrack;
+            for (const auto &track : infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(engine)).readTracks()) {
+                for (const auto &m : track.playlists) {
+                    if (m.name == "Tw/Pl") {
+                        idsOfTrack[std::stoll(track.sourceId)].insert(m.playlistId);
+                    }
+                }
+            }
+            assert((idsOfTrack.at(engineId[A01]) == std::set<std::uint32_t>{static_cast<std::uint32_t>(flat)}));
+            assert((idsOfTrack.at(engineId[A02]) == std::set<std::uint32_t>{static_cast<std::uint32_t>(flat)}));
+            assert((idsOfTrack.at(engineId[A03]) == std::set<std::uint32_t>{static_cast<std::uint32_t>(nested)}));
+        }
+        {
+            // The scan found the flat playlist and the save, by then, finds
+            // another (an earlier change of the save deleted and recreated
+            // the folder's playlist): refused, nothing written.
+            const auto bytesOfDb = [&] {
+                QFile f(pathToQString(engine / "Database2" / "m.db"));
+                assert(f.open(QIODevice::ReadOnly));
+                return f.readAll();
+            };
+            const QByteArray before = bytesOfDb();
+            domain::PlaylistAlignment more;
+            more.format = "engine";
+            more.add = {engineRow(engineId[A03])};
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            const auto r = runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                           pioneerQ, engineQ, "Tw/Pl", "rekordbox",
+                                           std::vector<domain::PlaylistAlignment>{more}, 1, std::map<std::string, int>{},
+                                           Titles{"Tw", "Pl"}, flat)},
+                                       ctx);
+            assert(!r.error.isEmpty() && r.error.contains(QStringLiteral("scan the stick again"), Qt::CaseInsensitive));
+            assert(bytesOfDb() == before && "m.db unchanged");
+            assert((listed(nested) == std::vector<std::int64_t>{engineId[A03]}));
+            // The same plan against the playlist it was built from goes through.
+            SaveContext ok(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            const auto r2 = runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                            pioneerQ, engineQ, "Tw/Pl", "rekordbox",
+                                            std::vector<domain::PlaylistAlignment>{more}, 1, std::map<std::string, int>{},
+                                            Titles{"Tw/Pl"}, flat)},
+                                        ok);
+            assert(r2.error.isEmpty());
+            assert((listed(flat) == std::vector<std::int64_t>{engineId[A01], engineId[A02], engineId[A03]}));
+        }
         // The reference spells it "Ch/Pl" as one title; Engine has only the
         // chain Ch > Pl. The one playlist that spells the path is written.
         {

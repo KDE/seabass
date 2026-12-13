@@ -597,15 +597,45 @@ std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std:
 namespace
 {
 
+using PlaylistIdByParentAndTitle = std::map<std::pair<std::int64_t, std::string>, std::int64_t>;
+
+// Playlist.id by (parentListId, title) from a read-only open of m.db under
+// `databaseRoot`; m.db allows one title once under one parent. libdjinterop's
+// playlist has no id to ask for. Empty when the table cannot be read: every
+// id is then 0, "not known".
+PlaylistIdByParentAndTitle readPlaylistIdsOf(const std::string &databaseRoot)
+{
+    PlaylistIdByParentAndTitle ids;
+    sqlite3 *db = nullptr;
+    const std::string file = pathToUtf8(pathFromUtf8(databaseRoot) / "Database2" / "m.db");
+    if (sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(db, 5000);
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db, "SELECT id, parentListId, title FROM Playlist;", -1, &stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
+                ids.emplace(std::pair{sqlite3_column_int64(stmt, 1), std::string(title ? title : "")},
+                            sqlite3_column_int64(stmt, 0));
+            }
+            sqlite3_finalize(stmt);
+        }
+    }
+    sqlite3_close(db);
+    return ids;
+}
+
 void collectPlaylists(const djinterop::playlist &pl, const std::string &prefix, std::vector<std::string> titles,
+                      std::int64_t parentId, const PlaylistIdByParentAndTitle &ids,
                       std::vector<domain::EnginePlaylistInfo> &out)
 {
     const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
     const auto children = pl.children();
     titles.push_back(pl.name());
-    out.push_back(domain::EnginePlaylistInfo{spelled, !children.empty(), 1, titles});
+    const auto found = ids.find({parentId, pl.name()});
+    const std::int64_t id = found != ids.end() ? found->second : 0;
+    out.push_back(domain::EnginePlaylistInfo{spelled, !children.empty(), 1, titles, id});
     for (const auto &child : children) {
-        collectPlaylists(child, spelled, titles, out);
+        collectPlaylists(child, spelled, titles, id, ids, out);
     }
 }
 
@@ -617,8 +647,9 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
     auto db = openEngineForReading(read);
     std::vector<domain::EnginePlaylistInfo> out;
+    const PlaylistIdByParentAndTitle ids = readPlaylistIdsOf(read.rootUtf8());
     for (const auto &root : db.root_playlists()) {
-        collectPlaylists(root, "", {}, out);
+        collectPlaylists(root, "", {}, 0, ids, out);
     }
     std::map<std::string, int> spellings;
     for (const auto &playlist : out) {

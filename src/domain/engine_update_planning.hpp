@@ -461,6 +461,10 @@ struct EnginePlaylistInfo
     // a "/", so `path` cannot be cut back into them (#327, #328). A stopgap
     // for #324's playlist path type.
     std::vector<std::string> titles;
+    // Playlist.id: what PlaylistMembership::playlistId carries for the
+    // tracks this node holds, so a scan can tell two nodes that spell one
+    // path apart (#324).
+    std::int64_t id = 0;
 };
 
 struct EngineUpdateInput

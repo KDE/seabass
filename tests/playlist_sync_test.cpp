@@ -6,6 +6,7 @@
 // matching them to one library would add and remove.
 
 #include <cassert>
+#include <cstdint>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -208,6 +209,52 @@ int main()
     assert(findPlaylistDifferences(agreeing, key).empty());
     assert(findPlaylistDifferences({catalogs[0]}, key).empty());
     std::cout << "case 3 (agreeing libraries, or one library, report nothing) OK\n";
+
+    // 4. Two Engine playlists spell one path (#324). The index merges them;
+    //    narrowed to one id the plan is that playlist's alone.
+    {
+        const auto inEngineList = [](Track t, std::uint32_t id) {
+            t.playlists.push_back({"Tw/Pl", -1, id});
+            return t;
+        };
+        const std::vector<PlaylistCatalog> twinned = {
+            {"rekordbox", {row("rekordbox", "1", "a.mp3", {"Tw/Pl"}), row("rekordbox", "2", "b.mp3", {"Tw/Pl"}),
+                           row("rekordbox", "3", "c.mp3", {"Tw/Pl"})}},
+            {"engine", {inEngineList(row("engine", "21", "a.mp3", {}), 5), inEngineList(row("engine", "22", "b.mp3", {}), 7),
+                        row("engine", "23", "c.mp3", {})}},
+        };
+        const auto diff = findPlaylistDifferences(twinned, key);
+        assert(diff.size() == 1);
+        const auto engineAlignment = [](const std::vector<PlaylistAlignment> &all) {
+            for (const auto &a : all) {
+                if (a.format == "engine") {
+                    return a;
+                }
+            }
+            assert(false && "no engine alignment");
+            return PlaylistAlignment{};
+        };
+        const auto five = alignFromOneEnginePlaylist(twinned, diff[0], "rekordbox", 5, key);
+        assert(five);
+        const auto toFive = engineAlignment(*five);
+        assert(!toFive.create && toFive.add.size() == 2 && toFive.add[0].sourceId == "22" && toFive.add[1].sourceId == "23"
+               && "playlist 5 holds a: b and c are added to it, b is not counted as held");
+        const auto seven = alignFromOneEnginePlaylist(twinned, diff[0], "rekordbox", 7, key);
+        assert(seven);
+        const auto toSeven = engineAlignment(*seven);
+        assert(toSeven.add.size() == 2 && toSeven.add[0].sourceId == "21" && toSeven.add[1].sourceId == "23");
+        assert(twinned[1].tracks[0].playlists.size() == 1 && "the caller's catalogs are left as they were");
+        // Not narrowable: no id, or an Engine member the reader gave no id.
+        assert(!alignFromOneEnginePlaylist(twinned, diff[0], "rekordbox", 0, key));
+        auto unkeyed = twinned;
+        unkeyed[1].tracks[1].playlists[0].playlistId = 0;
+        assert(!alignFromOneEnginePlaylist(unkeyed, diff[0], "rekordbox", 5, key));
+        // The chosen id holds nothing: it would be created, so the plan
+        // stays the union's (and the twins refuse at the scan).
+        assert(!alignFromOneEnginePlaylist(twinned, diff[0], "rekordbox", 9, key));
+        assert(!alignFromOneEnginePlaylist(twinned, diff[0], "engine", 5, key) && "an Engine reference is not narrowed");
+        std::cout << "case 4 (one of two Engine playlists spelling a path is planned alone) OK\n";
+    }
     std::cout << "playlist_sync_test: all cases passed\n";
     return 0;
 }

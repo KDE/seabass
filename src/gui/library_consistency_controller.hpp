@@ -209,10 +209,18 @@ struct PlaylistFinding
     // them (twinnedPlaylistPaths): the change refuses on them even when an
     // earlier change of the save leaves one.
     std::map<std::string, int> twinsAtScan;
+    // References whose alignments were computed from the one Engine
+    // playlist the reference's titles name, not from the union of the
+    // Engine playlists that spell the path, with that playlist's id
+    // (#324): Engine's twins in twinsAtScan do not apply to those plans,
+    // and the save refuses unless it finds that very playlist.
+    std::map<std::string, std::int64_t> enginePlannedById;
     // The playlist's titles from the top level down in each reference
-    // whose alignments create it somewhere, when exactly one node there
+    // whose alignments create it somewhere, or whose Engine plan came from
+    // one Engine playlist (enginePlannedById), when exactly one node there
     // spells it: what a library lacking its folder builds that folder
-    // from (#327; a stopgap for #324's playlist path type).
+    // from, and what the save finds the one Engine playlist by (#327;
+    // a stopgap for #324's playlist path type).
     std::map<std::string, std::vector<std::string>> titlesByReference;
 };
 

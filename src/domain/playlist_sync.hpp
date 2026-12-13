@@ -4,8 +4,10 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -116,6 +118,18 @@ std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, con
                                        const std::function<std::string(const std::string &)> &key);
 std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, const std::string &reference,
                                        const PlaylistIndex &index);
+
+// alignTo() as if Engine's copy of the playlist were only the Engine
+// playlist with Playlist.id `engineId`: the index keys members by path, so
+// two Engine playlists that spell one path are otherwise merged (#324).
+// nullopt, "plan from the union as before", when the id is 0, when a
+// member of the path in Engine carries no id (its reader did not know it),
+// or when the narrowed plan would create Engine's copy (the chosen
+// playlist holds nothing the other libraries list, so it cannot be told
+// from an absent one). `reference` is not "engine".
+std::optional<std::vector<PlaylistAlignment>> alignFromOneEnginePlaylist(
+    const std::vector<PlaylistCatalog> &catalogs, const PlaylistDifference &difference, const std::string &reference,
+    std::int64_t engineId, const std::function<std::string(const std::string &)> &key);
 
 // The "same song" rule alignTo() swaps copies by.
 bool sameSong(const Track &a, const Track &b);
