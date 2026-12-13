@@ -23,6 +23,10 @@
 // 3. B with the playlist now: asked, nothing staged; a new name answers
 //    it, the save adds a playlist and no track, and Undo takes it away.
 // 4. Undo of the first save: B as it was before it.
+// 5. B with one of the playlist's own tracks under another name, title
+//    and tempo: the matching does not take that file for it, the copy's
+//    plan finds the very bytes on B, and the tempo that differs is asked about as for a track
+//    found the same.
 
 #include <QString>
 #include <QStringList>
@@ -42,8 +46,10 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "domain/imported_track.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/playlist_export_prepare.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -668,6 +674,55 @@ int main(int argc, char **argv)
         require(databaseBytes(a) == aBytes, "A is still as it was");
     }
     std::cout << "case 4 (Undo: B as before the export) OK\n";
+
+    // 5. The very bytes of a track on B under another name, with another
+    //    title and tempo: the matching does not take that file for it,
+    //    the copy's plan finds it on B, and what B's rows say of it is compared as
+    //    for a track found the same.
+    {
+        const domain::Track &onA = sourceTracks.at(key(plan.going.front().filePath));
+        require(onA.bpm > 0.0, "the track has a tempo on A");
+        domain::TrackTags tags5;
+        tags5.title = "Renamed Copy";
+        tags5.artist = "Someone Else";
+        tags5.bpm = onA.bpm + 7.0;
+        domain::AudioFormat audio;
+        audio.durationSeconds = 180.0;
+        audio.bitrate = 320;
+        audio.sampleRateHz = 44100;
+        const std::string renamedPlace = "/Contents/Elsewhere/renamed copy.mp3";
+        const auto placed = testing::saveChanges(
+            {std::make_shared<ImportTrackChange>(onA.filePath, pathToQString(b.root), b.pioneerPath(), b.enginePath(),
+                                                 domain::describeImportedTrack(tags5, audio, renamedPlace, "2026-12-13"), all, 1)},
+            b.pioneerPath(), b.enginePath());
+        require(placed.error.isEmpty() && placed.skippedIds.isEmpty(),
+                "B gets the track under another name: " + placed.error.toStdString());
+
+        PlaylistExportRequest renamed = requestFor(a, b, playlist, probe, tags);
+        PreparedPlaylistExport asked = prepare(renamed, b);
+        require(asked.refusal.empty() && !asked.playlistExists, "the export is not refused");
+        // The renamed file is no candidate: another name, another title.
+        copyTheUnsure(renamed, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+        require(asked.differing == 1 && asked.openQuestions == 1 && !asked.staged,
+                "the track B has under another name differs and is asked about (" + std::to_string(asked.differing)
+                    + " differing, " + std::to_string(asked.openQuestions) + " asked)");
+        require(asked.toCopy == 1 && asked.onTarget == 2, "the other track is to copy, the seed's two are on B");
+        const auto differing = std::find_if(asked.rows.begin(), asked.rows.end(), [&](const PlaylistExportRow &row) {
+            return row.status == PlaylistExportRow::Status::Differs;
+        });
+        require(differing != asked.rows.end() && key(differing->sourceFile) == key(onA.filePath)
+                    && key(differing->targetFile) == key(pathToUtf8(b.root / pathFromUtf8(renamedPlace.substr(1))))
+                    && differing->reason.find("tempo") != std::string::npos,
+                "the row names B's file and says the tempo differs");
+        renamed.choices.differing[differing->sourceFile] = true;
+        asked = prepare(renamed, b);
+        require(asked.openQuestions == 0 && asked.staged && asked.differing == 1, "keeping B's answers it");
+
+        const auto undone = testing::undoSave(placed, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty(), "Undo of the renamed track runs: " + undone.error.toStdString());
+        require(databaseBytes(b) == bBytesBefore, "B's libraries are as they were before the export");
+    }
+    std::cout << "case 5 (the same bytes on B under another name, the tempo other: asked as differing) OK\n";
 
     return 0;
 }

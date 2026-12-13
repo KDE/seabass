@@ -574,6 +574,30 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 row.status = Row::Status::OnTarget;
                 row.targetFile = entry->second.existingPath;
                 row.reason = "the other stick has the very same file";
+                // The same track as one the matching found the same: what
+                // B's rows hold of it may differ from A's all the same.
+                const std::string targetKey = pathKey(row.targetFile);
+                const auto onB = std::find_if(targetTracks.begin(), targetTracks.end(),
+                                              [&](const domain::Track &one) { return pathKey(one.filePath) == targetKey; });
+                const auto onA = sourceTrackOf.find(row.sourceFile);
+                if (onB != targetTracks.end() && onA != sourceTrackOf.end()) {
+                    row.targetCueCount = cueCountOf(*onB);
+                    row.targetBpm = onB->bpm;
+                    const std::string differs = differenceOf(*onA->second, *onB);
+                    if (!differs.empty()) {
+                        row.status = Row::Status::Differs;
+                        row.reason = differs;
+                        row.answered = false;
+                        row.choice.clear();
+                        const auto chosen = request.choices.differing.find(row.sourceFile);
+                        if (chosen != request.choices.differing.end()) {
+                            row.answered = true;
+                            row.choice = chosen->second ? "keep" : "leave";
+                        } else {
+                            ++prepared.openQuestions;
+                        }
+                    }
+                }
             } else {
                 row.targetFile = targetRootText + "/" + entry->second.destination;
                 row.bytes = entry->second.offered.file.fileSizeBytes;
