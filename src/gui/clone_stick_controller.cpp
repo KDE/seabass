@@ -502,7 +502,8 @@ void CloneStickController::onRunFinished()
     if (thrown.isEmpty() && result) {
         const Status status = result->outcome.status;
         const bool nothingWritten = !result->refusal.isEmpty() || status == Status::Refused
-                                    || (status == Status::BackupIncomplete && !m_archiveOnSource && !m_archiveOnTarget);
+                                    || (status == Status::BackupIncomplete && !m_archiveOnSource && !m_archiveOnTarget)
+                                    || (status == Status::Cancelled && !result->outcome.restoreStarted);
         if (nothingWritten) {
             m_writeHold.releaseNothingWritten();
         } else {

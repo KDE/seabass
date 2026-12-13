@@ -799,8 +799,9 @@ void StickBackupController::deleteBackup()
     // too, and not a write-protected one or a link.
     const application::DeleteStickBackupResult result =
         application::ManageStickBackups::remove(pathFromQString(m_archivePath));
-    m_writeHold.release();
     const bool gone = result.status == application::DeleteStickBackupResult::Status::Gone;
+    // A clean delete lets the mark go at once; a failed one leaves it to the settle timer.
+    m_writeHold.release(gone || result.status == application::DeleteStickBackupResult::Status::Deleted);
     if (result.status != application::DeleteStickBackupResult::Status::Deleted && !gone) {
         setErrorMessage(QString::fromStdString(result.message));
         emit actionFeedback(m_errorMessage, true);
@@ -1110,7 +1111,20 @@ void StickBackupController::onRunFinished()
 {
     QString thrown;
     std::shared_ptr<RunResult> result = takeResult(m_runWatcher, &thrown);
-    m_writeHold.release();
+    // Clean when the run finished without a refusal, an exception or a
+    // failure; anything else leaves the mark to the settle timer.
+    bool clean = thrown.isEmpty() && result && result->refusal.isEmpty();
+    if (clean && result->backup) {
+        const BackupOutcomeStatus st = result->backup->status;
+        clean = st == BackupOutcomeStatus::Complete || st == BackupOutcomeStatus::NothingToDo
+            || st == BackupOutcomeStatus::KeptPartial || st == BackupOutcomeStatus::Discarded;
+    } else if (clean && result->activity == QStringLiteral("verify")) {
+        clean = result->verify.error.empty();
+    } else if (clean && result->activity == QStringLiteral("compact")) {
+        clean = result->compaction.status == CompactionOutcome::Status::Compacted
+            || result->compaction.status == CompactionOutcome::Status::NothingToReclaim;
+    }
+    m_writeHold.release(clean);
     setActivity({});
     // A name typed while this run wrote its archive: the page now targets
     // the archive that name picks, before any preview below looks.
