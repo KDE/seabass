@@ -444,19 +444,44 @@ int main(int argc, char **argv)
 
     StandInProbe probe;
     StandInTags tags;
-    // A copy whose name B has for another file is asked about; copying it
-    // answers that.
-    const auto copyTheUnsure = [&](PlaylistExportRequest &request, PreparedPlaylistExport &prepared) {
+    // The fixture's Engine library has a file of each of these tracks'
+    // names under "Engine Library/Contents", another size: the matching
+    // asks about those (Unsure), and copying answers it. What it found is
+    // checked before: the tracks at `unsurePlaces` unsure, each with that
+    // one file to choose, `same` found on B, `missing` to copy.
+    const auto copyTheUnsure = [&](PlaylistExportRequest &request, PreparedPlaylistExport &prepared,
+                                   const std::set<std::string> &unsurePlaces, int same, int missing) {
+        std::set<std::string> unsure;
+        int found = 0;
+        int notOnB = 0;
         for (const auto &row : prepared.rows) {
             if (row.status == PlaylistExportRow::Status::Unsure) {
+                const std::string place = placeOf(row.sourceFile, a.root);
+                unsure.insert(place);
+                const std::string engineCopy = pathToUtf8(b.root / "Engine Library" / pathFromUtf8(place));
+                require(row.candidates.size() == 1 && key(row.candidates.front().first) == key(engineCopy),
+                        "an unsure track has the Engine library's file of its name to choose: " + place);
                 request.choices.unsure[row.sourceFile] = "copy";
+            } else if (row.status == PlaylistExportRow::Status::OnTarget) {
+                ++found;
+            } else if (row.status == PlaylistExportRow::Status::Copy) {
+                ++notOnB;
             }
         }
+        require(unsure == unsurePlaces, "the tracks asked about are the ones the Engine library has a name of ("
+                                            + std::to_string(unsure.size()) + " unsure)");
+        require(found == same && notOnB == missing, "found on B " + std::to_string(found) + " (" + std::to_string(same)
+                                                         + " expected), missing " + std::to_string(notOnB) + " ("
+                                                         + std::to_string(missing) + " expected)");
         if (!request.choices.unsure.empty()) {
             std::cout << "  " << request.choices.unsure.size() << " unsure, copied\n";
             prepared = prepare(request, b);
         }
     };
+    std::set<std::string> goingPlaces;
+    for (const auto &track : plan.going) {
+        goingPlaces.insert(placeOf(track.filePath, a.root));
+    }
 
     // B without any of the four tracks, then with the seed's two in all
     // three libraries.
@@ -486,7 +511,7 @@ int main(int argc, char **argv)
 
         PlaylistExportRequest seeding = requestFor(a, b, seed, probe, tags);
         PreparedPlaylistExport seeded = prepare(seeding, b);
-        copyTheUnsure(seeding, seeded);
+        copyTheUnsure(seeding, seeded, std::set<std::string>(seedPlaces.begin(), seedPlaces.end()), 0, 0);
         require(seeded.refusal.empty() && seeded.openQuestions == 0 && seeded.toCopy == 2,
                 "the seed's two tracks are to copy to B");
         const auto saved = testing::saveChanges(seeded.staging.changes, b.pioneerPath(), b.enginePath());
@@ -512,7 +537,7 @@ int main(int argc, char **argv)
     PreparedPlaylistExport prepared = prepare(request, b);
     require(prepared.refusal.empty(), "the export is not refused: " + prepared.refusal);
     require(!prepared.playlistExists, "B has no playlist of that name");
-    copyTheUnsure(request, prepared);
+    copyTheUnsure(request, prepared, goingPlaces, static_cast<int>(plan.staying.size()), 0);
     require(prepared.openQuestions == 0 && prepared.staged, "nothing is asked and the export is staged");
     require(prepared.toCopy == static_cast<int>(plan.going.size()),
             "the tracks only the playlist held are to copy (" + std::to_string(prepared.toCopy) + ")");
