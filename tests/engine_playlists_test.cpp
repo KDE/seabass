@@ -415,6 +415,24 @@ int main(int argc, char **argv)
     assert(engineSmartlistsFiledUnder(library, "Kid") == 0 && "a title that is not the top is not it");
     assert(engineSmartlistsFiledUnder(library, "Playlist 000") == 0);
     assert(exec(db, "DELETE FROM Smartlist;"));
+
+    // Twin paths: the folder "New Folder" holding "New List" (spelled
+    // "New Folder;New List;") and the root playlist titled "New Folder/New
+    // List" (spelled "New Folder/New List;") both read "New Folder/New List".
+    // The guard counts the most any one of them holds, so smart playlists
+    // filed under either keep the path guarded, and it never adds them up.
+    assert(enginePlaylistCountAtPath(library, "New Folder/New List") == 2);
+    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 0);
+    assert(exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                    "VALUES ('u-twin-a', 'Twin A', 'New Folder/New List;', '', '', '');"));
+    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 1 && "filed under the slash-titled twin only");
+    assert(exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                    "VALUES ('u-twin-b1', 'Twin B1', 'New Folder;New List;', '', '', ''), "
+                    "('u-twin-b2', 'Twin B2', 'New Folder;New List;', 'New Folder;New List;Twin B1;', '', '');"));
+    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 2 && "the most one twin holds, not the sum");
+    assert(exec(db, "DELETE FROM Smartlist WHERE listUuid = 'u-twin-a';"));
+    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 2 && "filed under the folder twin only");
+    assert(exec(db, "DELETE FROM Smartlist;"));
     assert(throws([&] { createEnginePlaylist(library, Titles{}); }, "titles: none"));
     assert(throws([&] { createEnginePlaylist(library, Titles{"X", ""}); }, "titles: empty title"));
     assert(throws([&] { createEnginePlaylist(library, Titles{"New Folder/New List", "Deeper"}); }, "titles: two spell it"));
