@@ -2203,7 +2203,8 @@ void LibraryConsistencyController::onFilesystemRepairFinished()
     const auto result = gui::takeResult(m_repairWatcher, &thrown);
     // The hold goes now, and not when the page does: it is keyed by the
     // library id, so the unmount did not end it.
-    m_filesystemRepairHold.release(thrown.isEmpty() && result.repaired && !result.declined);
+    // A declined prompt ran nothing, so it leaves no pulled-write mark.
+    m_filesystemRepairHold.release(thrown.isEmpty() && (result.declined || result.repaired));
     m_repairingFilesystem = false;
     m_filesystemMessage = thrown.isEmpty() ? QString::fromStdString(result.message) : thrown;
     const std::string stickRoot =

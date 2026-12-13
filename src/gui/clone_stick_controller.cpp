@@ -363,10 +363,15 @@ void CloneStickController::start(bool exact)
     }
     // The source's archive on disk is updated and the target is
     // overwritten: both libraries' locks, or neither.
+    // The source is only read (its backup goes to the host), so a pull of
+    // it is not a pulled write; the target is the one written.
     auto *registry = EditSessionRegistry::instance();
-    if (auto refusal = m_writeHold.acquire({registry->libraryIdForPath(m_sourceRoot), registry->libraryIdForPath(m_targetRoot)},
-                                          m_sourceLabel, [this, exact] { start(exact); }, {m_sourceRoot, m_targetRoot},
-                                          {m_sourceIdAtRead, m_targetIdAtRead})) {
+    const QString sourceId = registry->libraryIdForPath(m_sourceRoot);
+    const QString targetId = registry->libraryIdForPath(m_targetRoot);
+    if (auto refusal = m_writeHold.acquire({sourceId, targetId}, m_sourceLabel, [this, exact] { start(exact); },
+                                          {m_sourceRoot, m_targetRoot}, {m_sourceIdAtRead, m_targetIdAtRead},
+                                          DirectWriteHold::Kind::Exclusive,
+                                          sourceId == targetId ? QStringList() : QStringList{sourceId})) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
             setErrorMessage(refusal->message);
         }
@@ -482,10 +487,16 @@ void CloneStickController::onRunFinished()
     std::shared_ptr<RunResult> result = takeResult(m_runWatcher, &thrown);
     // The target stick's catalogs were replaced wholesale.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_targetRoot.toStdString());
-    // Clean only when the clone finished as Cloned: a pull right after has
-    // nothing to warn about. Anything else leaves it to the settle timer.
-    m_writeHold.release(thrown.isEmpty() && result && result->refusal.isEmpty()
-                        && result->outcome.status == application::CloneStickOutcome::Status::Cloned);
+    // Clean when the clone finished as Cloned, or never wrote the target
+    // (a refusal, DJ software running, or the backup step not capturing
+    // the library): a pull right after has nothing to warn about.
+    // Anything else leaves it to the settle timer.
+    using Status = application::CloneStickOutcome::Status;
+    const bool targetUntouched = result
+        && (!result->refusal.isEmpty() || result->outcome.status == Status::Refused
+            || result->outcome.status == Status::BackupIncomplete);
+    m_writeHold.release(thrown.isEmpty() && result
+                        && (targetUntouched || result->outcome.status == Status::Cloned));
     m_cloning = false;
     emit busyChanged();
     if (!thrown.isEmpty()) {

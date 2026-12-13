@@ -185,10 +185,11 @@ signals:
 private:
     // Takes this stick's edit lock for a run; emits lockRefused() and
     // returns false when another instance holds it.
-    // `writesStick` false: the task only reads the stick (the archive is on
-    // the host), so a pull during it is not a pulled write.
-    bool enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind = DirectWriteHold::Kind::Exclusive,
-                          bool writesStick = true);
+    // A pull of the stick during the task counts as a pulled write only
+    // when the archive is on that stick (archiveOnStick()); otherwise the
+    // task only reads it.
+    bool enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind = DirectWriteHold::Kind::Exclusive);
+    bool archiveOnStick() const;
 
     struct PreviewResult;
     struct RunResult;

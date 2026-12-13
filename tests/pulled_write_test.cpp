@@ -134,9 +134,31 @@ int main(int argc, char **argv)
         CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
         r->dismissPulledWrite(a);
         seabass::gui::DirectWriteHold backup;
-        CHECK(!backup.acquire({a}, QStringLiteral("A"), {}, {}, {}, seabass::gui::DirectWriteHold::Kind::Exclusive, false)
+        CHECK(!backup.acquire({a}, QStringLiteral("A"), {}, {}, {}, seabass::gui::DirectWriteHold::Kind::Exclusive, {a})
                    .has_value());
         CHECK(r->writeWhenPulled(a).isEmpty());
+        backup.release();
+
+        // Per id: a clone reads its source and writes its target, so only
+        // the target latches.
+        seabass::gui::DirectWriteHold clone;
+        CHECK(!clone.acquire({a, b}, QStringLiteral("A"), {}, {}, {}, seabass::gui::DirectWriteHold::Kind::Exclusive, {a})
+                   .has_value());
+        CHECK(r->writeWhenPulled(a).isEmpty());
+        CHECK(r->writeWhenPulled(b) == QLatin1String("direct"));
+        clone.release(true);
+        CHECK(r->writeWhenPulled(b).isEmpty());
+
+        // A refusal on the second id: nothing ran, so the first leaves no
+        // mark behind either.
+        CHECK(!r->enterDirectWrite(b, QStringLiteral("B")).has_value());
+        seabass::gui::DirectWriteHold refused;
+        const auto refusal = refused.acquire({a, b}, QStringLiteral("A"), {}, {}, {},
+                                             seabass::gui::DirectWriteHold::Kind::Exclusive);
+        CHECK(refusal.has_value());
+        CHECK(!refused.held());
+        CHECK(r->writeWhenPulled(a).isEmpty());
+        r->leaveDirectWrite(b, true);
     }
 
     return failures == 0 ? 0 : 1;

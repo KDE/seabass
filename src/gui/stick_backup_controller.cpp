@@ -592,10 +592,27 @@ void StickBackupController::applyProgress(const BackupProgress &progress)
                         static_cast<qlonglong>(progress.bytesTotal));
 }
 
-bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind, bool writesStick)
+bool StickBackupController::archiveOnStick() const
+{
+    // The backup folder is a setting and may be on a removable stick. Only
+    // then does a backup task write to the stick it backs up.
+    // The folder may not exist yet: then its plain absolute path stands.
+    const auto resolved = [](const QDir &dir) {
+        const QString real = dir.canonicalPath();
+        return real.isEmpty() ? QDir::cleanPath(dir.absolutePath()) : real;
+    };
+    const QString archiveDir = resolved(QFileInfo(m_archivePath).absoluteDir());
+    const QString root = resolved(QDir(m_stickRoot));
+    return !m_archivePath.isEmpty() && !m_stickRoot.isEmpty()
+           && (archiveDir == root || archiveDir.startsWith(root + QLatin1Char('/')));
+}
+
+bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind)
 {
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
-    if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, std::move(retry), {}, {}, kind, writesStick)) {
+    // Latches a pulled write only when the archive is on this stick.
+    if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, std::move(retry), {}, {}, kind,
+                                          archiveOnStick() ? QStringList() : QStringList{libraryId})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
@@ -615,7 +632,8 @@ void StickBackupController::backUp()
     // changed since are all on the page.
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
     if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, [this] { backUp(); }, {m_stickRoot},
-                                          {m_stickIdAtRead}, DirectWriteHold::Kind::ExclusiveOfWrites, false)) {
+                                          {m_stickIdAtRead}, DirectWriteHold::Kind::ExclusiveOfWrites,
+                                          archiveOnStick() ? QStringList() : QStringList{libraryId})) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
             configure(m_stickLabel, m_rekordboxPath, m_enginePath, m_backupDirectory);
             setStatusMessage({});
@@ -732,7 +750,7 @@ void StickBackupController::keepPartial()
     if (!m_pending || busy()) {
         return;
     }
-    if (!enterDirectWrite([this] { keepPartial(); }, DirectWriteHold::Kind::ExclusiveOfWrites, false)) {
+    if (!enterDirectWrite([this] { keepPartial(); }, DirectWriteHold::Kind::ExclusiveOfWrites)) {
         return;
     }
     // Every other action clears the banner on the way in; these two did
@@ -756,7 +774,7 @@ void StickBackupController::discardPartial()
     if (!m_pending || busy()) {
         return;
     }
-    if (!enterDirectWrite([this] { discardPartial(); }, DirectWriteHold::Kind::ExclusiveOfWrites, false)) {
+    if (!enterDirectWrite([this] { discardPartial(); }, DirectWriteHold::Kind::ExclusiveOfWrites)) {
         return;
     }
     // Every other action clears the banner on the way in; these two did
@@ -783,7 +801,7 @@ void StickBackupController::deleteBackup()
     // The archive is part of this stick's library as far as other
     // instances are concerned; deleting it takes the same lock a backup
     // writing to it does.
-    if (!enterDirectWrite([this] { deleteBackup(); }, DirectWriteHold::Kind::Exclusive, false)) {
+    if (!enterDirectWrite([this] { deleteBackup(); }, DirectWriteHold::Kind::Exclusive)) {
         return;
     }
     // As Manage Backups deletes one: the archive's own lock, its journal
@@ -870,7 +888,7 @@ void StickBackupController::compact()
     if (busy() || m_pending) {
         return;
     }
-    if (!enterDirectWrite([this] { compact(); }, DirectWriteHold::Kind::Exclusive, false)) {
+    if (!enterDirectWrite([this] { compact(); }, DirectWriteHold::Kind::Exclusive)) {
         return;
     }
     setErrorMessage({});

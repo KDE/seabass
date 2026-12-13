@@ -488,8 +488,11 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // right now, that one's.
     const QString targetId = EditSessionRegistry::instance()->libraryIdForPath(targetRoot);
     const QString archiveId = m_archiveInfo.value("identifier").toString();
+    // The archive's own library is only read.
     if (auto refusal = m_writeHold.acquire({targetId, archiveId}, QString(),
-                                          [this, targetRoot, exact] { restore(targetRoot, exact); })) {
+                                          [this, targetRoot, exact] { restore(targetRoot, exact); }, {}, {},
+                                          DirectWriteHold::Kind::Exclusive,
+                                          archiveId == targetId ? QStringList() : QStringList{archiveId})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
@@ -613,8 +616,9 @@ void RestoreStickBackupController::onRestoreFinished()
     // A restore replaces the catalogs wholesale, so nothing that read them
     // before may be trusted afterwards.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_restoreTarget.toStdString());
-    m_writeHold.release(thrown.isEmpty() && result && result->refusal.isEmpty()
-                        && result->summary.status == RestoreSummary::Status::Restored);
+    // A refusal (DJ software running) came before anything was written.
+    m_writeHold.release(thrown.isEmpty() && result
+                        && (!result->refusal.isEmpty() || result->summary.status == RestoreSummary::Status::Restored));
     m_restoring = false;
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);

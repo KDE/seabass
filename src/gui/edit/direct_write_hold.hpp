@@ -43,7 +43,8 @@ public:
     // of this process and is refused beside (EditSessionRegistry::HoldKind;
     // exclusive unless told otherwise, #170). On the first refusal every
     // lock taken so far is given back and the refusal is returned; nothing
-    // is held.
+    // is held, and since no write ran those locks leave no pulled-write
+    // mark behind (release(true)).
     // `retry` is kept for retryLockedAction().
     // `writePaths` and `expectedStrongIds`, when given, pair with
     // `libraryIds` by index: where the write goes on that library's stick,
@@ -57,10 +58,10 @@ public:
     std::optional<Refusal> acquire(const QStringList &libraryIds, const QString &stickLabel,
                                    std::function<void()> retry = {}, const QStringList &writePaths = {},
                                    const QStringList &expectedStrongIds = {}, Kind kind = Kind::Exclusive,
-                                   bool writesStick = true);
-    // `writesStick` false: a full-stick backup operation: it reads the
-    // stick and writes the archive on the host, so pulling the stick during it is
-    // not reported as a pulled write.
+                                   const QStringList &readOnlyIds = {});
+    // `readOnlyIds`: the ids among `libraryIds` the run only reads (a clone
+    // source, a stick whose backup archive is on the host): locked, but a
+    // pull of that stick during the run is not reported as a pulled write.
     // `succeeded`: the write is known to have finished well, so a pull
     // right after it says nothing about it (see writeWhenPulled()). Left
     // false when unknown or failed.
