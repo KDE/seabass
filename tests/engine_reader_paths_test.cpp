@@ -23,7 +23,6 @@
 #include <iostream>
 #include <set>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -143,29 +142,6 @@ int main()
         std::cout << "case 1b (" << memberships << " memberships carry their Playlist row id) OK\n";
     }
 
-    // Every membership the fixture's playlists give carries the Engine
-    // Playlist row's id (#324), and the ids differ per playlist.
-    {
-        std::size_t memberships = 0;
-        std::map<std::string, std::uint32_t> idOfName;
-        for (const auto &track : tracks) {
-            for (const auto &membership : track.playlists) {
-                ++memberships;
-                assert(membership.playlistId != 0 && "a membership carries its playlist id");
-                const auto [it, added] = idOfName.emplace(membership.name, membership.playlistId);
-                assert(it->second == membership.playlistId && "one playlist, one id");
-                (void)added;
-            }
-        }
-        assert(memberships > 0);
-        std::set<std::uint32_t> distinct;
-        for (const auto &entry : idOfName) {
-            distinct.insert(entry.second);
-        }
-        assert(distinct.size() == idOfName.size() && "different playlists, different ids");
-        std::cout << "case 1b (" << memberships << " memberships all carry a playlist id) OK\n";
-    }
-
     fs::remove_all(library.parent_path(), ec);
 
     // An Engine 1.x library: m.db at its top level, no Database2/, and no
@@ -194,37 +170,6 @@ int main()
         assert(legacyReporter.warnings.empty() && "an Engine 1.x library reads without a warning");
         fs::remove_all(legacy.parent_path(), ec);
     }
-    // Two playlists of one name in different folders: a path cannot tell
-    // them apart, the ids can (#324).
-    {
-        const fs::path dupes = seabass::testing::scratchRoot() / "seabass_engine_reader_paths_dupes" / "Engine Library";
-        fs::remove_all(dupes.parent_path(), ec);
-        fs::create_directories(dupes.parent_path());
-        {
-            auto db = djinterop::engine::create_database(seabass::pathToUtf8(dupes), djinterop::engine::latest_v2_schema);
-            djinterop::track_snapshot snapshot;
-            snapshot.title = "Member";
-            snapshot.relative_path = "../Music/member.mp3";
-            auto member = db.create_track(snapshot);
-            for (const char *folderName : {"Folder A", "Folder B"}) {
-                auto folderList = db.create_root_playlist(folderName);
-                auto same = folderList.create_sub_playlist("Same");
-                same.add_track_back(member);
-            }
-        }
-        seabass::infrastructure::engine::LibdjinteropEngineReader dupesReader(seabass::pathToUtf8(dupes));
-        RecordingReporter dupesReporter;
-        dupesReader.setProgressReporter(dupesReporter);
-        const auto dupesTracks = dupesReader.readAll();
-        assert(dupesTracks.size() == 1);
-        const auto &lists = dupesTracks[0].playlists;
-        assert(lists.size() == 2);
-        assert(lists[0].playlistId != 0 && lists[1].playlistId != 0);
-        assert(lists[0].playlistId != lists[1].playlistId && "same name in two folders, two ids");
-        assert(lists[0].name != lists[1].name);
-        fs::remove_all(dupes.parent_path(), ec);
-    }
-    std::cout << "case 1c (same-named playlists in two folders get different ids) OK\n";
 
     // Two playlists of one name in different folders, and a title holding
     // a "/": a path cannot tell them apart, the ids can (#324).
