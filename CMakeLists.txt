@@ -1396,6 +1396,15 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
     set_tests_properties(audio_detail_waveform_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
+# Where a restore of a stick backup ZIP spends its time, against a plain copy
+# of the same files (issue #341). Not built by default and not a test: build
+# it by name, run it with tools/restore-bench.sh.
+if(UNIX)
+    add_executable(restore_bench EXCLUDE_FROM_ALL tools/restore_bench.cpp)
+    target_include_directories(restore_bench PRIVATE src)
+    target_link_libraries(restore_bench PRIVATE seabass_core Threads::Threads ZLIB::ZLIB)
+endif()
+
 if(SEABASS_GUI AND Qt6_FOUND)
     qt_standard_project_setup(REQUIRES 6.8)
     if(WIN32)
