@@ -494,6 +494,89 @@ int main(int argc, char **argv)
                 run.save();
                 run.scan();
                 check(!controller.dirty(), "6b: and kept with the whole stick selected");
+                // 6c. A track with a grid and a cue origins record both to
+                //     keep is one change, not two.
+                {
+                    domain::CueOrigins record;
+                    for (const domain::Track &track :
+                         infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+                        if (!track.analysisFile.empty()
+                            && local::anlzSetFile(root / "PIONEER", track.analysisFile, "DAT") == inside) {
+                            record.pathKey = local::cueOriginsKeyOf(pioneer, track);
+                        }
+                    }
+                    check(!record.pathKey.empty(), "6c: the stored track's key");
+                    record.stickPath = "/" + record.pathKey;
+                    domain::CueOrigin line;
+                    line.library = "engine";
+                    line.origin.kind = domain::CuePoint::Kind::Hot;
+                    line.origin.hotCueNumber = 2;
+                    line.origin.positionMs = 2000.0;
+                    line.lastMs = 2030.0;
+                    line.movedBy = line.lastBy = "align-cues";
+                    line.firstUnix = line.lastUnix = 200;
+                    record.cues.push_back(line);
+                    local::StickCueOriginsStore(root).keep(record);
+                    check(shiftOneBeat(inside), "6c: the grid shifted");
+                    run.scan();
+                    check(controller.analysesToKeep() == 1 && controller.cueOriginsToKeep() == 1
+                              && controller.pendingCount() == 1,
+                          "6c: one track with both is one change ("
+                              + std::to_string(controller.pendingCount()) + ")");
+                    run.save();
+                    run.scan();
+                    check(!controller.dirty(), "6c: and both kept");
+                }
+
+                // 6d. Rows staged outside the picked playlist: not counted, not
+                //     saved, kept staged through the Save and its refresh, and
+                //     counted for the guards that would drop them.
+                {
+                    {
+                        local::MetadataStore store;
+                        std::vector<std::int64_t> ids;
+                        for (const auto &one : store.readAll()) {
+                            ids.push_back(std::stoll(one.sourceId));
+                        }
+                        store.removeTracks(ids);
+                    }
+                    run.scan();
+                    controller.stageAllForAdd();
+                    const int total = controller.stagedAddCount();
+                    controller.setPlaylist(QString::fromStdString(picked));
+                    const int inPicked = controller.scopedProposalCount();
+                    check(inPicked > 0 && inPicked < total && controller.stagedAddCount() == inPicked
+                              && controller.pendingCount() == inPicked && controller.stagedAddCountAll() == total,
+                          "6d: the playlist's rows are counted, not the stick's ("
+                              + std::to_string(controller.pendingCount()) + " of " + std::to_string(total) + ")");
+                    controller.unstageAllForAdd();
+                    check(controller.stagedAddCount() == 0 && controller.stagedAddCountAll() == total - inPicked
+                              && controller.pendingCount() == 0 && controller.dirty(),
+                          "6d: Unstage all clears the playlist's rows only, and the rest still asks to be kept");
+                    check(!controller.selectStick(QStringLiteral("/nonexistent/OTHER/PIONEER"), QStringLiteral("other"),
+                                                  QStringLiteral("OTHER"))
+                              && !controller.browseStore(),
+                          "6d: another stick or the store is not taken over staging outside the playlist");
+                    controller.stageAllForAdd();
+                    run.save();
+                    // What the rescan still proposes: some copies of a saved recording
+                    // outside the playlist are folded into it now, so not all of them.
+                    const int outside = controller.stagedAddCountAll();
+                    check(controller.selectedPlaylist() == QString::fromStdString(picked)
+                              && controller.stagedAddCount() == 0 && outside > 0 && outside <= total - inPicked
+                              && outside == controller.proposalCount(),
+                          "6d: after the Save every row the refresh still proposes outside is still staged ("
+                              + std::to_string(outside) + " of " + std::to_string(controller.proposalCount()) + ")");
+                    const int storedNow = local::MetadataStore().trackCount();
+                    check(storedNow > 0 && storedNow < total, "6d: and were left out of it (" + std::to_string(storedNow) + ")");
+                    controller.setPlaylist(QString());
+                    check(controller.stagedAddCount() == outside, "6d: counted again with the whole stick ("
+                                                                    + std::to_string(controller.stagedAddCount()) + ")");
+                    run.save();
+                    run.scan();
+                    check(!controller.dirty(), "6d: and saved with it");
+                }
+
                 // Something for 7 to keep.
                 check(shiftOneBeat(outside), "6b: a grid shifted for the next case");
             }

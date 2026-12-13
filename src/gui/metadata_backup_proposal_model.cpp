@@ -299,7 +299,39 @@ void BackupProposalListModel::unstageAll()
     if (m_proposals.empty()) {
         return;
     }
-    m_staged.assign(m_proposals.size(), false);
+    for (std::size_t i = 0; i < m_proposals.size(); ++i) {
+        if (inPlaylist(m_proposals[i])) {
+            m_staged[i] = false;
+        }
+    }
+    if (!m_visible.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1), {StagedRole});
+    }
+}
+
+int BackupProposalListModel::stagedCountAll() const
+{
+    return static_cast<int>(std::count(m_staged.begin(), m_staged.end(), true));
+}
+
+std::set<std::string> BackupProposalListModel::stagedKeys() const
+{
+    std::set<std::string> keys;
+    for (std::size_t i = 0; i < m_proposals.size(); ++i) {
+        if (m_staged[i]) {
+            keys.insert(backupTrackKey(m_proposals[i].stickTrack));
+        }
+    }
+    return keys;
+}
+
+void BackupProposalListModel::restage(const std::set<std::string> &keys)
+{
+    for (std::size_t i = 0; i < m_proposals.size(); ++i) {
+        if (keys.count(backupTrackKey(m_proposals[i].stickTrack)) > 0) {
+            m_staged[i] = true;
+        }
+    }
     if (!m_visible.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1), {StagedRole});
     }

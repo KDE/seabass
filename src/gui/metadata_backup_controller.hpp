@@ -16,6 +16,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -330,6 +332,8 @@ public:
     int scopedProposalCount() const { return m_proposalModel.scopedCount(); }
     int visibleProposalCount() const { return m_proposalModel.rowCount(); }
     int stagedAddCount() const { return m_proposalModel.stagedCount(); }
+    // Whatever the picked playlist: for the guards that would drop staging.
+    int stagedAddCountAll() const { return m_proposalModel.stagedCountAll(); }
     bool allProposalsStaged() const
     {
         return m_proposalModel.scopedCount() > 0 && m_proposalModel.stagedCount() == m_proposalModel.scopedCount();
@@ -358,11 +362,11 @@ public:
     void setDetailedWaveforms(bool on);
     qint64 detailedWaveformBytes() const { return m_detailedWaveformBytes; }
     qint64 analysisBytes() const { return m_analysisBytes; }
-    int pendingCount() const
-    {
-        return stagedAddCount() + stagedForDeletionCount() + analysisTracksToKeep();
-    }
-    bool dirty() const { return pendingCount() > 0; }
+    // What a Save would do: the picked playlist's, each track once.
+    int pendingCount() const;
+    // Something staged anywhere, a row outside the picked playlist
+    // included: what asks before the page is left or the stick changed.
+    bool dirty() const { return pendingCount() > 0 || stagedAddCountAll() > 0; }
     QString state() const;
     QStringList pendingDescriptions() const;
 
@@ -535,6 +539,9 @@ private:
     int m_analysesToKeep = 0;
     int m_cueOriginsToKeep = 0;
     // Which of m_stickTracks they are, to count the picked playlist's.
+    // Staged rows a Save left alone (outside the picked playlist), staged
+    // again in the plan the refresh after it brings.
+    std::set<std::string> m_keptStaging;
     std::vector<std::size_t> m_analysesAt;
     std::vector<std::size_t> m_cueOriginsAt;
     bool m_analysesStaged = false;

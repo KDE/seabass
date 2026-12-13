@@ -14,9 +14,9 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
-#include <set>
 #include <exception>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -251,7 +251,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
 MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::Track> wholeStick,
                                        std::vector<domain::Track> analysisScope, QString libraryPath, QString libraryId, QString stickLabel,
                                        infrastructure::local::AnalysisBackupOptions analysisOptions,
-                                       bool analysesOfWholeStick, std::shared_ptr<QtProgressReporter> reporter,
+                                       bool analysesOfScope, std::shared_ptr<QtProgressReporter> reporter,
                                        application::CancellationToken cancel)
 {
     MetadataBackupTaskResult result;
@@ -265,8 +265,8 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
     // nothing of the tracks outside it. What the store already holds of
     // them stays as it is: a record is only ever added to, and the sweep
     // takes only parts no record names, whoever's run it was.
-    const bool wholeStickAnalyses = analysesOfWholeStick && !analysisScope.empty();
-    const size_t analysisTracks = !analysisOptions.analyses ? 0 : wholeStickAnalyses ? analysisScope.size() : tracks.size();
+    const bool scopeAnalyses = analysesOfScope && !analysisScope.empty();
+    const size_t analysisTracks = !analysisOptions.analyses ? 0 : scopeAnalyses ? analysisScope.size() : tracks.size();
     // The store, then each track's beat grids and waveforms, then the
     // re-read.
     const size_t total = refreshUnits ? tracks.size() + analysisTracks + *refreshUnits + 1 : 0;
@@ -293,9 +293,9 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
         // they are committed, and the result says what failed after them.
         if (analysisOptions.analyses && !result.summary.cancelled) {
             try {
-                const std::vector<domain::Track> &analysed = wholeStickAnalyses ? analysisScope : tracks;
+                const std::vector<domain::Track> &analysed = scopeAnalyses ? analysisScope : tracks;
                 const std::vector<std::int64_t> rowIds =
-                    wholeStickAnalyses ? store.rowIdsFor(analysed, source) : result.summary.rowIds;
+                    scopeAnalyses ? store.rowIdsFor(analysed, source) : result.summary.rowIds;
                 progress.start("Storing beat grids and waveforms", analysed.size());
                 result.analyses = infrastructure::local::backUpAnalyses(store, analysed, rowIds, source.stickRoot,
                                                                         analysisOptions, progress, cancel);
@@ -556,6 +556,26 @@ MetadataBackupController::~MetadataBackupController()
     awaitQuietly(m_saveWatcher);
 }
 
+int MetadataBackupController::pendingCount() const
+{
+    int count = stagedAddCount() + stagedForDeletionCount() + analysisTracksToKeep();
+    if (m_analysesStaged && stagedAddCount() > 0) {
+        // A track staged and also with an analysis to keep is one change.
+        std::set<std::string> analysed;
+        std::set<std::size_t> at(m_analysesAt.begin(), m_analysesAt.end());
+        at.insert(m_cueOriginsAt.begin(), m_cueOriginsAt.end());
+        for (const std::size_t one : at) {
+            if (one < m_stickTracks.size() && inPickedPlaylist(m_stickTracks[one])) {
+                analysed.insert(backupTrackKey(m_stickTracks[one]));
+            }
+        }
+        for (const domain::Track &staged : m_proposalModel.stagedTracks()) {
+            count -= analysed.count(backupTrackKey(staged)) > 0 ? 1 : 0;
+        }
+    }
+    return count;
+}
+
 bool MetadataBackupController::inPickedPlaylist(const domain::Track &track) const
 {
     if (m_playlist.isEmpty()) {
@@ -699,7 +719,7 @@ bool MetadataBackupController::selectStick(const QString &libraryPath, const QSt
     }
     // Staged by the person: the analyses a scan stages are counted again
     // by the next one, so they are no reason to ask.
-    if (stagedAddCount() + stagedForDeletionCount() > 0) {
+    if (stagedAddCountAll() + stagedForDeletionCount() > 0) {
         // The page puts the question; this only refuses. Staging was
         // decided against numbers a new scan replaces, so carrying it
         // over would stage a choice made about a different stick.
@@ -720,6 +740,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
                                           const QString &stickLabel, std::optional<ContinuedBar> continuing)
 {
     m_refreshingAfterSave = false;
+    m_keptStaging.clear();
     // A save is writing the store: the stick is read once it is over,
     // from the save's own ending. Dropped here, as it used to be, the page
     // was told yes and then shown the stick it had just left.
@@ -793,7 +814,7 @@ bool MetadataBackupController::browseStore()
     if (m_browsingStore) {
         return true;
     }
-    if (stagedAddCount() + stagedForDeletionCount() > 0) {
+    if (stagedAddCountAll() + stagedForDeletionCount() > 0) {
         return false;
     }
     discardStagingAndBrowseStore();
@@ -954,6 +975,7 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_playlistNames = result.playlistNames;
     m_playlistTrackCounts = result.playlistTrackCounts;
     m_proposalModel.setProposals(result.plan.proposals);
+    m_proposalModel.restage(std::exchange(m_keptStaging, {}));
     m_proposalModel.setFilter(m_search, m_playlist);
     m_analysesToKeep = result.analysesToKeep;
     m_cueOriginsToKeep = result.cueOriginsToKeep;
@@ -1033,7 +1055,7 @@ void MetadataBackupController::clearAllStaging()
 
 void MetadataBackupController::save()
 {
-    if (busy() || !dirty()) {
+    if (busy() || pendingCount() == 0) {
         return;
     }
     if (stagedForDeletionCount() > 0) {
@@ -1048,7 +1070,7 @@ void MetadataBackupController::save()
 
 void MetadataBackupController::saveConfirmed()
 {
-    if (busy() || !dirty()) {
+    if (busy() || pendingCount() == 0) {
         return;
     }
     beginSave();
@@ -1082,13 +1104,13 @@ void MetadataBackupController::beginSave()
     m_saveWatcher.setFuture(QtConcurrent::run(
         [keepAwake, tracks, wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
          libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = stickAnalysisOptions(),
-         wholeStickAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
+         scopeAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
             if (gate) {
                 gate();
             }
             return runStoreTask(tracks, wholeStick, std::move(analysisScope), libraryPath, libraryId, stickLabel,
-                                analysisOptions, wholeStickAnalyses, reporter, cancel);
+                                analysisOptions, scopeAnalyses, reporter, cancel);
         }));
 }
 
@@ -1184,8 +1206,11 @@ void MetadataBackupController::onSaveFinished()
         return;
     }
 
-    // Staged additions have landed, so they are no longer staged.
+    // Staged additions have landed, so they are no longer staged: those of
+    // the picked playlist, which is what the Save was of. A row staged
+    // outside it was not saved and stays staged, through the refresh.
     m_proposalModel.unstageAll();
+    const std::set<std::string> keptStaging = m_proposalModel.stagedKeys();
     m_analysesStaged = false;
     // Deletions ride along in the same Save, after the write, so a run
     // that fails to store does not also forget things.
@@ -1217,6 +1242,7 @@ void MetadataBackupController::onSaveFinished()
         const QString playlist = m_playlist;
         startScan(m_sourceLibraryPath, m_sourceLibraryId, m_sourceStickLabel, result.bar);
         m_playlist = playlist;
+        m_keptStaging = keptStaging;
         // After startScan(), which clears it: this read is the refresh of
         // a backup that is over, not a scan anyone asked for.
         m_refreshingAfterSave = true;

@@ -8,6 +8,7 @@
 #include <QQmlEngine>
 #include <QString>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,12 @@
 
 namespace seabass::gui
 {
+
+// What names a track across two reads of the same stick.
+inline std::string backupTrackKey(const domain::Track &track)
+{
+    return track.filePath + '\n' + track.format + '\n' + track.sourceId;
+}
 
 // What one planned backup run would change on the stick in front of you,
 // one row per track, ticked to stage it.
@@ -77,7 +84,18 @@ public:
     void setStaged(int index, bool staged);
     bool isStaged(int index) const;
     void stageAll();
+    // Unstages the proposals in the picked playlist (all where none is),
+    // the scope Select All stages: the rows hidden by the picker are not
+    // the picker's to clear.
     void unstageAll();
+    // Staged proposals whatever playlist is picked: what the guards that
+    // would throw staging away ask, since a row outside the playlist is
+    // still a choice the person made.
+    int stagedCountAll() const;
+    // The identity of every staged proposal, and staging them again by it
+    // in a new plan (the same track, whatever its place in the list).
+    std::set<std::string> stagedKeys() const;
+    void restage(const std::set<std::string> &keys);
     // The staged proposals in the picked playlist, or all of them where
     // none is picked: a backup of a playlist is of that playlist's tracks,
     // so what is staged outside it is neither counted nor saved (it stays

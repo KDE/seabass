@@ -65,10 +65,28 @@ int main(int argc, char **argv)
            && "the whole stick counts it again");
     std::cout << "case (staging outside the playlist is kept, not counted or saved) OK\n";
 
+
     model.unstageAll();
     model.setFilter(QString(), QString());
     model.stageAll();
     assert(model.stagedCount() == 3 && "no playlist picked: every track");
     std::cout << "case (no playlist: the whole stick) OK\n";
+
+    // Unstage all is of the picked playlist too: the rows it hides are not
+    // its to clear. Whatever is staged anywhere stays counted for the
+    // guards, and can be staged again by identity in a new plan.
+    model.setFilter(QString(), QString());
+    model.stageAll();
+    model.setFilter(QString(), QStringLiteral("Warmup"));
+    model.unstageAll();
+    assert(model.stagedCount() == 0 && model.stagedCountAll() == 1 && model.isStaged(2)
+           && "only the playlist's rows are cleared");
+    const auto keys = model.stagedKeys();
+    assert(keys.size() == 1);
+    model.setProposals({proposal("Closer", {"Peak"}), proposal("Aria", {"Warmup"})});
+    assert(model.stagedCountAll() == 0);
+    model.restage(keys);
+    assert(model.stagedCountAll() == 1 && model.isStaged(0) && !model.isStaged(1) && "found again by identity");
+    std::cout << "case (Unstage all is of the playlist; outside rows found again) OK\n";
     return 0;
 }
