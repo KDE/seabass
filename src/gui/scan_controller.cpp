@@ -2199,7 +2199,12 @@ QString ScanController::unsupportedSchemaTitle() const
 
 bool ScanController::unsupportedSchemaNewer() const
 {
-    return !m_unsupportedSchema.isEmpty() && schemaRelation(m_unsupportedSchema) == SchemaRelation::Newer;
+    return !m_unsupportedSchema.isEmpty() && isNewerSchemaError(QStringLiteral("Unsupported schema: ") + m_unsupportedSchema);
+}
+
+QString ScanController::unsupportedSchemaAdvice() const
+{
+    return unsupportedSchemaNewer() ? checkForUpdatesSentence() : QString();
 }
 
 void ScanController::setErrorMessage(const QString &message, bool accessDenied, const QString &unsupportedSchema)

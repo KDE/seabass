@@ -146,8 +146,7 @@ inline QString readSiteSentence(ReadSite site)
 inline QString readSiteOpening(ReadSite site)
 {
     switch (site) {
-    case ReadSite::Backup:  // said whole by backupRestoreSentence()
-        return QStringLiteral("Restoring the backup and opening it in Engine DJ once");
+    case ReadSite::Backup:  // said whole by backupRestoreSentence(), never through here
     case ReadSite::Operation:
         return QStringLiteral("Opening the target stick once in Engine DJ, or on the player,");
     case ReadSite::Stick:
@@ -157,8 +156,8 @@ inline QString readSiteOpening(ReadSite site)
 }
 
 // True when the refusal is for a library newer than this Seabass reads:
-// the one case where looking for a newer Seabass helps. The dialogs ask
-// this instead of matching the message.
+// the one case where looking for a newer Seabass helps. ScanController
+// asks this for the dialog's Check for updates button.
 inline bool isNewerSchemaError(const QString &what)
 {
     const auto version = unsupportedSchemaVersion(what);
@@ -169,7 +168,7 @@ inline bool isNewerSchemaError(const QString &what)
 // command line, a line in a list). The dialogs have a button instead.
 inline QString checkForUpdatesSentence()
 {
-    return QStringLiteral("Check for updates in Preferences, System, Updates, or get the latest from %1.").arg(seabassDownloadPage());
+    return QStringLiteral("Click Check Now in Preferences, System, Updates, or get the latest from %1.").arg(seabassDownloadPage());
 }
 
 // What to do with a backup whose library is too old or not known.

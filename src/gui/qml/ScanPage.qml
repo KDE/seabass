@@ -3523,10 +3523,14 @@ Page {
         // What the check said, once it was asked for.
         property bool checkAsked: false
         readonly property bool newerThanSeabass: unsupported && scanController.unsupportedSchemaNewer
+        // With a checker the button is the way on; without one the words say it.
+        readonly property bool offersCheck: newerThanSeabass && root.updateChecker !== null
         title: unsupported ? scanController.unsupportedSchemaTitle
                            : scanController.accessDenied ? "Not allowed to read this library" : "Cannot read this library"
         headline: scanController.accessDenied ? LibraryAccess.deniedHeadline + " " + LibraryAccess.deniedAdvice
-                                              : scanController.errorMessage
+                                              : (newerThanSeabass && !offersCheck)
+                                                ? scanController.errorMessage + " " + scanController.unsupportedSchemaAdvice
+                                                : scanController.errorMessage
         detailText: scanController.accessDenied ? scanController.errorMessage
                     : (unsupported && checkAsked && root.updateChecker !== null) ? root.updateChecker.message : ""
         onOpened: checkAsked = false
@@ -3540,8 +3544,9 @@ Page {
             }
             Button {
                 objectName: "checkForNewVersionButton"
-                visible: scanErrorDialog.newerThanSeabass && root.updateChecker !== null
+                visible: scanErrorDialog.offersCheck
                 enabled: root.updateChecker === null || root.updateChecker.state !== "checking"
+                highlighted: true
                 text: "Check for updates"
                 DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: {
@@ -3559,9 +3564,9 @@ Page {
             }
             Button {
                 objectName: "scanErrorOkButton"
-                text: scanErrorDialog.newerThanSeabass ? "Cancel" : "OK"
-                highlighted: !scanErrorDialog.newerThanSeabass
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                text: scanErrorDialog.offersCheck ? "Cancel" : "OK"
+                highlighted: !scanErrorDialog.offersCheck
+                DialogButtonBox.buttonRole: scanErrorDialog.offersCheck ? DialogButtonBox.RejectRole : DialogButtonBox.AcceptRole
             }
         }
         onClosed: {

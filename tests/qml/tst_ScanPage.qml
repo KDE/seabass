@@ -5322,7 +5322,8 @@ TestCase {
     }
 
     // No update checker (a build or a test without one): the dialog still
-    // says everything, and offers no button that would need it.
+    // says everything (the where-next in words, since there is no button
+    // to run a check) and is closed by OK.
     function test_aNewerLibraryWithoutAnUpdateCheckerStillOpens() {
         const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.4");
         const t = openFailingPage(pioneer);
@@ -5330,6 +5331,8 @@ TestCase {
         verify(t.dialog.headline.indexOf("3.0.4") >= 0, t.dialog.headline);
         compare(findChild(t.dialog, "checkForNewVersionButton").visible, false);
         compare(findChild(t.dialog, "getNewVersionButton").visible, false);
+        verify(t.dialog.headline.indexOf("Click Check Now in Preferences, System, Updates") >= 0, t.dialog.headline);
+        compare(findChild(t.dialog, "scanErrorOkButton").text, "OK");
         compare(t.dialog.detailText, "");
         findChild(t.dialog, "scanErrorOkButton").clicked();
         tryCompare(t.stack, "depth", 1, 5000);

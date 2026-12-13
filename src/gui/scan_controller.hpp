@@ -272,6 +272,8 @@ class ScanController : public QObject
     // than this Seabass reads (only then can a newer Seabass help).
     Q_PROPERTY(QString unsupportedSchemaTitle READ unsupportedSchemaTitle NOTIFY errorMessageChanged)
     Q_PROPERTY(bool unsupportedSchemaNewer READ unsupportedSchemaNewer NOTIFY errorMessageChanged)
+    // Where to look for a newer Seabass in words, for a dialog with no update checker to run.
+    Q_PROPERTY(QString unsupportedSchemaAdvice READ unsupportedSchemaAdvice NOTIFY errorMessageChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistNamesChanged)
     // True when the last scan read the tracks but not the playlists: the
     // sidebar says so where the playlists would be (#159).
@@ -352,6 +354,7 @@ public:
     QString unsupportedSchema() const { return m_unsupportedSchema; }
     QString unsupportedSchemaTitle() const;
     bool unsupportedSchemaNewer() const;
+    QString unsupportedSchemaAdvice() const;
     QStringList playlistNames() const { return m_playlistNames; }
     bool playlistsUnreadable() const { return m_playlistsUnreadable; }
     QString playlistReadError() const { return m_playlistReadError; }

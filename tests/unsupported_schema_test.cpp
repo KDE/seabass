@@ -130,7 +130,7 @@ private slots:
         // A surface without a button spells the where-next out.
         const QString message = unsupportedSchemaMessage(QStringLiteral("3.0.4"));
         QVERIFY2(message.endsWith(QStringLiteral("A newer Seabass may be able to read it. ") + checkForUpdatesSentence()), qPrintable(message));
-        QVERIFY2(message.contains(QStringLiteral("Check for updates in Preferences, System, Updates")), qPrintable(message));
+        QVERIFY2(message.contains(QStringLiteral("Click Check Now in Preferences, System, Updates")), qPrintable(message));
         QVERIFY2(message.contains(seabassDownloadPage()), qPrintable(message));
         // A dialog with the button ends at the sentence, with no menu path.
         const QString dialog = unsupportedSchemaMessage(QStringLiteral("3.0.4"), ReadSite::Stick, true);
