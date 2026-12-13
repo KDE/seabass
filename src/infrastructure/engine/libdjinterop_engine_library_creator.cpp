@@ -178,9 +178,11 @@ struct PlaylistMember
 };
 
 // Memberships that name a playlist the source's tree does not have (id 0,
-// or an id that is no node), by the name the membership carried. Their
-// tracks are in the library; the playlist cannot be placed, and is said so.
-using UnplacedPlaylists = std::set<std::string>;
+// or an id that is no node), keyed by the membership's own (playlist id,
+// name): two unknown ids with no name, or the same name, are two playlists,
+// not one (#326). Their tracks are in the library; the playlist cannot be
+// placed, and is said so.
+using UnplacedPlaylists = std::set<std::pair<std::uint32_t, std::string>>;
 
 // Keyed by the source playlist's own id (PlaylistMembership::playlistId),
 // never by a spelled path: two source playlists can share one path, and
@@ -460,8 +462,10 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
     for (const auto &[id, entry] : refused) {
         result.playlistsNotCreated.push_back(entry);
     }
-    for (const std::string &name : unplaced) {
-        result.playlistsNotCreated.push_back({name, PlaylistNotCreatedWhy::NotInSourceTree});
+    for (const auto &key : unplaced) {
+        const std::string &name = key.second;
+        result.playlistsNotCreated.push_back({name.empty() ? std::string("a playlist without a name") : name,
+                                              PlaylistNotCreatedWhy::NotInSourceTree});
     }
     return static_cast<int>(made.size());
 }
@@ -1115,9 +1119,10 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                     if (membership.playlistId != 0 && treeIds.count(membership.playlistId) != 0) {
                         playlistMembers[membership.playlistId].push_back({membership.position, created});
                     } else {
-                        // Not placeable, and not silent: named in the result.
-                        unplacedPlaylists.insert(membership.name.empty() ? std::string("a playlist without a name")
-                                                                         : membership.name);
+                        // Not placeable, and not silent: named in the result,
+                        // keyed by the membership's own id so two unknown
+                        // playlists do not collapse into one (#326).
+                        unplacedPlaylists.insert({membership.playlistId, membership.name});
                     }
                 }
                 reporter.tick(++processed);

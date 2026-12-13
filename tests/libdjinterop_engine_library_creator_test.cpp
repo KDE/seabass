@@ -582,6 +582,27 @@ int main()
         std::cout << "case 8 (reasons for playlists not created are plain) OK\n";
     }
 
+    // Case 9 (issue #326): memberships naming a playlist the tree does not
+    // have are keyed by their own id, so two unknown ids with no name count
+    // as two playlists, not one "a playlist without a name".
+    {
+        fs::path path = root / "Engine Library unplaced playlists";
+        Track unknown = makeTrack("u1", "Unplaced", "Artist", pathToUtf8(root / "song1.mp3"));
+        unknown.playlists = {{"", 0, 991},  // two unknown ids, no name
+                             {"", 0, 992}};
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), {unknown}, EngineSchemaGeneration::V2, {});
+        assert(result.errorMessage.empty());
+        assert(result.tracksCreated == 1);
+        int namelessCount = 0;
+        for (const auto &entry : result.playlistsNotCreated) {
+            if (entry.path == "a playlist without a name") {
+                ++namelessCount;
+            }
+        }
+        assert(namelessCount == 2);
+        std::cout << "case 9 (nameless unknown playlist ids count each) OK\n";
+    }
+
     // The player is asked to do the analysis itself. This project has no
     // waveform to give -- no rekordbox->Engine waveform conversion exists
     // yet -- and libdjinterop marks every track it creates as analysed,
