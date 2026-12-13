@@ -316,20 +316,29 @@ ApplicationWindow {
         }
     }
 
-    MessageDialog {
+    StickGoneDialog {
         id: stickGoneDialog
-        objectName: "stickGoneDialog"
-        severity: SeabassDialog.Warning
-        closePolicy: Popup.NoAutoClose
-        title: "USB stick removed"
-        headline: (window.stickGoneLabel.length > 0
-                    ? "USB stick " + window.stickGoneLabel : "The USB stick")
-            + " this page is reading has been removed."
-        detailText: "Nothing was being written, so nothing is damaged. Plug the stick back in to carry "
-            + "on, or go back to the stick list."
-        acceptText: "Back to the stick list"
-        showReject: false
+        stickLabel: window.stickGoneLabel
+        saveWasUnderWay: window.saveWasUnderWay
         onAccepted: stackView.pop(null)
+        onClosed: window.saveWasUnderWay = false
+    }
+
+    // A save started on some stick and had not finished when it went.
+    // Latched here because by the time the stick's row has gone the
+    // write may already have failed, so asking then would say "no".
+    // Cleared when the write ends with the stick still there, or when
+    // the dialog is dismissed.
+    property bool saveWasUnderWay: false
+    Connections {
+        target: EditSessionRegistry
+        function onStateChanged() {
+            if (EditSessionRegistry.anyWriting) {
+                window.saveWasUnderWay = true;
+            } else if (!stickGoneDialog.opened && mediaCtrl.pathIsPresent(window.currentPageStickPath())) {
+                window.saveWasUnderWay = false;
+            }
+        }
     }
 
     // Pushes the resolved Material colors + the theme toggle into the
