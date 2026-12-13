@@ -47,7 +47,12 @@ inline QString resolvedPathOf(const QString &path)
         existing += QLatin1Char('/');
     }
     const QString real = QFileInfo(existing).canonicalFilePath();
-    return (real.isEmpty() ? existing : real) + rest;
+    const QString base = real.isEmpty() ? existing : real;
+    // A root ("/", "E:/") already ends in the slash the rest starts with.
+    if (base.endsWith(QLatin1Char('/')) && rest.startsWith(QLatin1Char('/'))) {
+        rest.remove(0, 1);
+    }
+    return base + rest;
 }
 
 // Whether a backup archive in `archiveDir` is written onto the stick

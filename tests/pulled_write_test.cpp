@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QStorageInfo>
 #include <QString>
 
 #include <cstdlib>
@@ -194,6 +195,19 @@ int main(int argc, char **argv)
         CHECK(r->writeWhenPulled(a).isEmpty());
     }
 
+    // Two plain holds on one library: the first latched the mark, and the
+    // second letting go with nothing written must not take it away while
+    // the first still runs.
+    {
+        CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+        CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        r->leaveDirectWriteNothingWritten(a, true);
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        r->leaveDirectWrite(a, true);
+        CHECK(r->writeWhenPulled(a).isEmpty());
+    }
+
     // Where the backup folder is, against the stick.
     {
         using seabass::gui::archiveDirIsOnStick;
@@ -222,8 +236,11 @@ int main(int argc, char **argv)
         const QString shallow = r->libraryIdOfDriveHolding(seabass::gui::pathToQString(root / "stick" / "Backups"));
         const QString deep = r->libraryIdOfDriveHolding(seabass::gui::pathToQString(root / "stick" / "Backups" / "X"));
         CHECK(!shallow.isEmpty());
+        CHECK(shallow == r->libraryIdForPath(QStorageInfo(stick).rootPath()));
         CHECK(shallow == deep);
         CHECK(r->libraryIdOfDriveHolding(seabass::gui::pathToQString(root / "no" / "such")).isEmpty());
+        // A folder not there yet below a root: one slash, not two.
+        CHECK(seabass::gui::resolvedPathOf(QStringLiteral("/no_such_dir_287/a/b")) == QLatin1String("/no_such_dir_287/a/b"));
         // Not there yet, under a link onto the stick.
         std::error_code ec;
         fs::create_directory_symlink(root / "stick", root / "link", ec);
