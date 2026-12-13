@@ -281,6 +281,42 @@ TestCase {
         asking.close();
     }
 
+    // The footer view's current item follows whichever button has the
+    // focus, however it got there. Every style lays the buttons out in a
+    // ListView, a focus scope that hands the focus to its current item on
+    // a relayout; under the macOS button order a stale current item
+    // (Cancel) took the focus from the default, and Return pressed Cancel.
+    function test_theFooterViewFollowsTheFocusedButton() {
+        const dialog = createTemporaryObject(plainFooterComponent, testCase);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        const first = findChild(dialog.footer, "first");
+        const second = findChild(dialog.footer, "second");
+        const view = dialog.footer.contentItem;
+        const model = dialog.footer.contentModel;
+        verify(view && typeof view.currentIndex === "number", "the footer is a view");
+        const indexOf = button => {
+            for (let i = 0; i < model.count; ++i) {
+                if (model.get(i) === button) { return i; }
+            }
+            return -1;
+        };
+        tryCompare(first, "activeFocus", true, 5000);
+        compare(view.currentIndex, indexOf(first), "the default, on opening");
+        // Focus that arrives without the dialog's own helpers, as a click
+        // or Tab gives it.
+        second.forceActiveFocus();
+        compare(view.currentIndex, indexOf(second), "a button focused from outside");
+        keyClick(Qt.Key_Left);
+        compare(view.currentIndex, indexOf(first), "after the arrows");
+        first.forceActiveFocus();
+        second.forceActiveFocus();
+        relayout(dialog.footer);
+        compare(view.currentIndex, indexOf(second), "after a relayout");
+        verify(!first.activeFocus, "the relayout does not give the focus back to the first button");
+        dialog.close();
+    }
+
     // A dialog whose own default cannot be pressed at opening (a
     // MessageDialog with acceptEnabled: false, CleanupPage) keeps that
     // default: the last-button fallback is not made the default in its
